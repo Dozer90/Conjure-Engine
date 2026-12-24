@@ -261,6 +261,21 @@ namespace conjure::editor::support {
             prefab_cleanup cleanup = {};
         };
 
+        /// <summary>
+        /// Runs the finish of a prefab command, whose change goes on to succeed_mutation() with the selection and the
+        /// unsaved mark of before it.
+        /// </summary>
+        [[nodiscard]] core::result<command_outcome> finish_noted(
+          editor_context &context,
+          prefab_completion &completion,
+          const scene::prefab_asset &asset
+        ) {
+            const scene_note before = context.dispatcher().note_scene();
+            CONJURE_TRY_ASSIGN(command_outcome outcome, completion.finish(context, asset));
+            outcome.before = before;
+            return outcome;
+        }
+
         // The old payload stays LOADED after a failed reread. Check before the completion can replace
         // an instance or write it back to disk, including when load_blocking encountered the failure itself.
         [[nodiscard]] bool stripped_prefab(const assets::asset_slot *slot) noexcept {
@@ -391,7 +406,7 @@ namespace conjure::editor::support {
                         );
                     }
                     CONJURE_TRY_ASSIGN(const scene::prefab_asset *asset, prefab_payload(mHandle));
-                    return mCompletion.finish(context, *asset);
+                    return finish_noted(context, mCompletion, *asset);
                 }
 
                 /// <summary>
@@ -428,7 +443,7 @@ namespace conjure::editor::support {
             if (!asset.has_value()) {
                 return failed(asset.get_error());
             }
-            core::result<command_outcome> finished = completion.finish(invocation.context, *asset.value());
+            core::result<command_outcome> finished = finish_noted(invocation.context, completion, *asset.value());
             if (!finished.has_value()) {
                 return failed(finished.get_error());
             }
@@ -874,6 +889,7 @@ namespace conjure::editor::support {
             if (!written.has_value()) {
                 return io_error(std::format("cannot write '{}': {}", *filePath, written.get_error().message()));
             }
+            note_asset_write(context, *assetPath, bytes);
             CONJURE_TRY(import_now(context, *database, id));
             refresh_imported_asset(context, id);
             const std::string guid = markers->root.to_string();
@@ -1036,6 +1052,7 @@ namespace conjure::editor::support {
             if (!written.has_value()) {
                 return io_error(std::format("cannot write '{}': {}", filePath, written.get_error().message()));
             }
+            note_asset_write(context, path, bytes);
             assets::asset_meta meta = {};
             meta.id = wanted.has_value() ? *wanted : assets::asset_id::generate();
             meta.importerId = std::string(scene::PREFAB_IMPORTER_ID);

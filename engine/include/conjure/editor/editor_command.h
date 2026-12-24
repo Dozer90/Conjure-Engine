@@ -10,6 +10,7 @@
 #include "conjure/core/json/value.h"
 #include "conjure/core/result.h"
 #include "conjure/core/types.h"
+#include "conjure/core/uuid.h"
 
 #include <functional>
 #include <memory>
@@ -53,6 +54,14 @@ namespace conjure::editor {
         std::vector<std::shared_ptr<undo_payload>> payloads = {};   // keep the undo files the args name
     };
 
+    /// <summary>
+    /// The selection and the unsaved mark of the scene at one moment (command_dispatcher::note_scene).
+    /// </summary>
+    struct scene_note {
+        std::shared_ptr<const std::vector<core::uuid>> selection = {};  // the primary last, as selection_set::set()
+        bool dirty = false;                                             // takes it
+    };
+
     struct command_outcome {
         core::json::document result = core::json::document::object();
         std::optional<command_inverse> inverse = std::nullopt;      // mandatory for MUTATES without NO_UNDO
@@ -61,6 +70,8 @@ namespace conjure::editor {
         bool skipRecording = false;                                 // this run of a MUTATES command has nothing to undo
         bool unrecorded = false;            // too large to undo and allowed: no record, and the history starts new
         std::string unrecordedReason = "";  // why, a sentence for the notice
+        std::optional<scene_note> before = std::nullopt;    // what a change too large to undo gives back beside its
+                                                            // inverse; set by the dispatcher for a synchronous command
     };
 
     /// <summary>

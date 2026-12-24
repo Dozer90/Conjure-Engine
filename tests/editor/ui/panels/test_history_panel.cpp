@@ -10,6 +10,8 @@
 #include "conjure/core/json/document.h"
 #include "conjure/core/log.h"
 #include "conjure/core/math.h"
+#include "conjure/core/string_utils.h"
+#include "conjure/core/types.h"
 #include "conjure/editor/event_broadcaster.h"
 #include "conjure/editor/kit/containers.h"
 #include "conjure/editor/kit/kit_context.h"
@@ -31,6 +33,7 @@
 #include <array>
 #include <filesystem>
 #include <format>
+#include <fstream>
 #include <memory>
 #include <sstream>
 #include <string>
@@ -460,7 +463,7 @@ TEST_SUITE("editor/ui/panels/history_panel") {
         CHECK_FALSE(label_shown("Frozen while playing"));
     }
 
-    TEST_CASE("history_panel - an entry's tooltip counts its commands and bytes, each noun as people read it") {
+    TEST_CASE("history_panel - an entry's tooltip counts its commands and gives its size, each as people read it") {
         editor_test::headless_editor editor = {};
         (void) editor.create_entity("one");
         history_panel panel = {};
@@ -473,13 +476,12 @@ TEST_SUITE("editor/ui/panels/history_panel") {
             return count == 1 ? one : many;
         };
         const std::string expected = std::format(
-          "{} undo {}, {} redo {}, {} {}",
+          "{} undo {}, {} redo {}, {}",
           entry.undo.size(),
           noun(entry.undo.size(), "command", "commands"),
           entry.redo.size(),
           noun(entry.redo.size(), "command", "commands"),
-          entry.byteSize,
-          noun(entry.byteSize, "byte", "bytes")
+          core::str::format_bytes(entry.byteSize)
         );
         CHECK(expected.find("(s)") == std::string::npos);
         const kit::rect row = entries()[0].bounds;
@@ -509,13 +511,12 @@ TEST_SUITE("editor/ui/panels/history_panel") {
         frames(editor, panel, scope, 2);
         const undo_entry &entry = *editor.context().undo().entries()[0];
         const std::string counts = std::format(
-          "{} undo {}, {} redo {}, {} {}",
+          "{} undo {}, {} redo {}, {}",
           entry.undo.size(),
           entry.undo.size() == 1 ? "command" : "commands",
           entry.redo.size(),
           entry.redo.size() == 1 ? "command" : "commands",
-          entry.byteSize,
-          entry.byteSize == 1 ? "byte" : "bytes"
+          core::str::format_bytes(entry.byteSize)
         );
         const kit::rect row = entries()[0].bounds;
         scope.set_mouse(math::vec2(row.min.x + 40.0f, row.centre().y), false);
@@ -754,6 +755,34 @@ TEST_SUITE("editor/ui/panels/history_panel") {
         CHECK(label_shown("1 entry"));
         const usize kib = editor.context().undo().byte_size() / 1024;
         CHECK(label_shown(std::to_string(kib) + " KiB"));
+    }
+
+    TEST_CASE("history_panel - a step that keeps a large file on disk counts it, in the footer and the tooltip") {
+        editor_test::headless_editor editor = {};
+        std::string text = R"({"name": "large"})";
+        text.resize(11 * MIB, ' ');
+        const std::filesystem::path source = editor.project_directory() / "incoming" / "large.cmat";
+        std::filesystem::create_directories(source.parent_path());
+        {
+            std::ofstream file(source, std::ios::binary | std::ios::trunc);
+            REQUIRE(file.is_open());
+            file << text;
+        }
+        (void) editor.ok(
+          "asset.import", core::json::object({{"source", source.generic_string()}, {"destination", "large.cmat"}})
+        );
+        (void) editor.ok("asset.delete", core::json::object({{"asset", "large.cmat"}}));
+        history_panel panel = {};
+        panel.set_open(true);
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        CHECK(label_shown("2 entries"));
+        CHECK(label_shown("11 MiB"));
+        const kit::rect row = entries()[1].bounds;
+        scope.set_mouse(math::vec2(row.min.x + 40.0f, row.centre().y), false);
+        frames(editor, panel, scope, 40);
+        CHECK(label_shown("1 undo command, 1 redo command, 11.0 MiB"));
     }
 
     TEST_CASE("history_panel - source_text names the editor, an agent and any other client") {

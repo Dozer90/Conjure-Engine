@@ -17,7 +17,7 @@ kind: header
 
 | File | Description |
 |---|---|
-| [`kit::edit_result`](widget/kit-edit-result.md) | What a text, number or vector field reports in a frame, which feeds the undo stack&#x27;s coalescing: started (an edit began), changed (the edit text changed), committed (the edit ended with a new value) or cancelled (it ended without one, Escape or the same text). submitted is <code>true</code> when Enter (or the keypad&#x27;s) ended the edit, committed or not: a form submits on it, as ImGui&#x27;s EnterReturnsTrue did. |
+| [`kit::edit_result`](widget/kit-edit-result.md) | What a text, number or vector field reports in a frame, which feeds the undo stack&#x27;s coalescing: started (an edit began), changed (the edit text changed), committed (the edit ended with a new value) or cancelled (it ended without one, Escape or the same text). submitted is <code>true</code> when Enter (or the keypad&#x27;s) ended the edit, committed or not: a form submits on it, as ImGui&#x27;s EnterReturnsTrue did. refused, of a number field alone, is a cancelled edit whose text was no number the field&#x27;s type holds. |
 | [`kit::layout_state`](widget/kit-layout-state.md) | The layout cursor of the current window as its last item left it: the position and the line state ImGui keeps for the next item. A composite widget (a vector field, a segmented control) or a container places its parts at explicit rectangles, each of which moves the cursor; it saves the state after taking its own rectangle and puts it back when it closes, so what follows is laid out as if the composite were one item. |
 | [`kit::widget_options`](widget/kit-widget-options.md) | How a widget takes part in ImGui&#x27;s behaviour. |
 

@@ -179,6 +179,16 @@ namespace conjure::editor::ui {
         }
 
         /// <summary>
+        /// Why no other scene can be opened while a client's transaction is open: the commands say it for programs.
+        /// </summary>
+        [[nodiscard]] core::result<void> grouped_change_open() {
+            return core::make_error(
+              core::error_code::INVALID_STATE,
+              "A connected program is in the middle of a grouped change. Try again when it is done."
+            );
+        }
+
+        /// <summary>
         /// scene.open, after the unsaved-changes prompt (guard_action): the user saved or chose Discard. A scene that
         /// uses files whose import the start put off opens once they are imported. The dialog that asked for it is gone
         /// by then: when it does not open, a message says why. A client's requests go first, and what they leave
@@ -210,7 +220,8 @@ namespace conjure::editor::ui {
                     *askAgain = path;
                     return;
                 }
-                const core::result<void> opened = open();
+                const core::result<void> opened = context.undo().has_open_transaction() ?
+                  grouped_change_open() : open();
                 if (!opened.has_value()) {
                     context.imports().refuse_action(opened.get_error().message());
                 }
@@ -430,13 +441,30 @@ namespace conjure::editor::ui {
         }
 
         /// <summary>
-        /// A whole number across the dialog's width under its label, as support::labelled_field draws a text.
+        /// A whole number across the dialog's width under its label, as support::labelled_field draws a text. Only a
+        /// drag stops at the ends of the range: a typed number stays as it is, marked while it is outside, for the
+        /// dialog to say so.
         /// </summary>
-        void number_row(std::string_view key, std::string_view label, i64 &value, kit::number_field_props props) {
+        kit::edit_result number_row(
+          std::string_view key,
+          std::string_view label,
+          i64 &value,
+          i64 minimum,
+          i64 maximum,
+          kit::number_field_props props
+        ) {
             kit::label({.text = label, .role = kit::type_role::BODY, .colour = kit::colour_token::MUTED});
             props.decimals = 0;
             props.height = kit::field_height::REGULAR;
-            (void) kit::number_field(key, value, props);
+            if (value < minimum || value > maximum) {
+                props.marks = kit::field_mark_flags::INVALID;
+            }
+            const i64 before = value;
+            const kit::edit_result edited = kit::number_field(key, value, props);
+            if (value != before && !edited.committed) {
+                value = std::clamp(value, minimum, maximum);
+            }
+            return edited;
         }
 
         /// <summary>
@@ -751,6 +779,10 @@ namespace conjure::editor::ui {
     }
 
     core::result<void> editor_workspace::guard_action(editor_context &context, pending_action action) {
+        const bool replacesScene = action.kind == pending_kind::OPEN_SCENE || action.kind == pending_kind::NEW_SCENE;
+        if (replacesScene && context.undo().has_open_transaction()) {
+            return grouped_change_open();
+        }
         // What waits for the imports gives way to what the person asks for now, rather than start behind a question.
         context.imports().cancel_wait();
         mSceneToAskAgain->clear();
@@ -1234,6 +1266,7 @@ namespace conjure::editor::ui {
         if (kind == dialog_kind::UNDO_HISTORY) {
             mUndoStepsField = i64{context.user_settings().undoSteps};
             mUndoSizeField = i64{context.user_settings().undoSizeMib};
+            mUndoRefusedField = {};
         }
         if (kind == dialog_kind::ATTACH_SCRIPT || kind == dialog_kind::CREATE_PREFAB) {
             prepare_entity_dialog(context, kind);
@@ -1571,42 +1604,7 @@ namespace conjure::editor::ui {
                 break;
             }
             case dialog_kind::UNDO_HISTORY: {
-                number_row(STEPS_FIELD, "Steps", mUndoStepsField, {
-                  .speed = 1.0,
-                  .minimum = f64{MIN_UNDO_STEPS},
-                  .maximum = f64{MAX_UNDO_STEPS},
-                });
-                support::hint_line(
-                  "The most changes you can undo. When the history is full, each new change drops the oldest step."
-                );
-                number_row(SIZE_FIELD, "Size", mUndoSizeField, {
-                  .speed = 16.0,
-                  .minimum = f64{MIN_UNDO_SIZE_MIB},
-                  .maximum = f64{MAX_UNDO_SIZE_MIB},
-                  .unit = "MiB",
-                });
-                support::hint_line(
-                  "The most space the undo history may use, in memory (at most 256 MiB of it) and on disk together. "
-                  "Files over 1 MiB that you replace or delete are kept in the project's .conjure/undo folder while "
-                  "the editor runs."
-                );
-                support::hint_line(
-                  "A change that needs more room drops as many of the oldest steps as it takes; one that cannot fit at "
-                  "all asks first. A lower limit drops the oldest steps at once."
-                );
-                support::problem_line(mDialogProblem);
-                const kit::dialog_choice choice = dialog.buttons({.confirm = "Apply", .cancel = "Cancel"});
-                if (choice != kit::dialog_choice::CONFIRM) {
-                    close = choice == kit::dialog_choice::CANCEL;
-                    break;
-                }
-                core::json::document args = core::json::object({
-                  {"undoSteps", mUndoStepsField},
-                  {"undoSizeMib", mUndoSizeField},
-                });
-                const core::result<void> applied =
-                  support::run_status(context, "editor.preferences.set", std::move(args));
-                close = support::succeeded(applied, mDialogProblem);
+                close = draw_undo_history(context, dialog);
                 break;
             }
             case dialog_kind::MESSAGE: {
@@ -1622,5 +1620,84 @@ namespace conjure::editor::ui {
             dialog.close();
         }
         return close;
+    }
+
+    bool editor_workspace::draw_undo_history(editor_context &context, kit::modal_dialog &dialog) {
+        const auto take_edit = [this](std::string_view field, const kit::edit_result &edited, std::string_view range) {
+            if (edited.refused) {
+                mUndoRefusedField = field;
+                mDialogProblem = range;
+            } else if (edited.committed && (mUndoRefusedField.empty() || mUndoRefusedField == field)) {
+                mUndoRefusedField = {};
+                mDialogProblem.clear();
+            }
+        };
+        const std::string stepsRange = std::format(
+          "Steps takes a whole number from {} to {}.", MIN_UNDO_STEPS, MAX_UNDO_STEPS
+        );
+        const std::string sizeRange = std::format(
+          "Size takes a whole number of MiB from {} to {}.", MIN_UNDO_SIZE_MIB, MAX_UNDO_SIZE_MIB
+        );
+        take_edit(
+          STEPS_FIELD,
+          number_row(STEPS_FIELD, "Steps", mUndoStepsField, MIN_UNDO_STEPS, MAX_UNDO_STEPS, {.speed = 1.0}),
+          stepsRange
+        );
+        support::hint_line(std::format(
+          "The most changes you can undo, from {} to {}. When the history is full, each new change drops the oldest "
+          "step.",
+          MIN_UNDO_STEPS,
+          MAX_UNDO_STEPS
+        ));
+        take_edit(
+          SIZE_FIELD,
+          number_row(
+            SIZE_FIELD, "Size", mUndoSizeField, MIN_UNDO_SIZE_MIB, MAX_UNDO_SIZE_MIB, {.speed = 16.0, .unit = "MiB"}
+          ),
+          sizeRange
+        );
+        support::hint_line(std::format(
+          "The most space the undo history may use, from {} to {} MiB, in memory (at most 256 MiB of it) and on disk "
+          "together. Files over 1 MiB that you replace or delete are kept in the project's .conjure/undo folder while "
+          "the editor runs.",
+          MIN_UNDO_SIZE_MIB,
+          MAX_UNDO_SIZE_MIB
+        ));
+        support::hint_line(
+          "A change that needs more room drops as many of the oldest steps as it takes; one that cannot fit at all "
+          "asks first. A lower limit drops the oldest steps at once."
+        );
+        support::problem_line(mDialogProblem);
+        const kit::dialog_choice choice = dialog.buttons({.confirm = "Apply", .cancel = "Cancel"});
+        if (choice != kit::dialog_choice::CONFIRM) {
+            return choice == kit::dialog_choice::CANCEL;
+        }
+        // The Enter or the click that ends an edit is the one that applies, so what the field did not take is told
+        // here, once: the number it shows again is applied by the next Apply.
+        if (!std::exchange(mUndoRefusedField, {}).empty()) {
+            return false;
+        }
+        if (mUndoStepsField < i64{MIN_UNDO_STEPS} || mUndoStepsField > i64{MAX_UNDO_STEPS}) {
+            mDialogProblem = stepsRange;
+            return false;
+        }
+        if (mUndoSizeField < i64{MIN_UNDO_SIZE_MIB} || mUndoSizeField > i64{MAX_UNDO_SIZE_MIB}) {
+            mDialogProblem = sizeRange;
+            return false;
+        }
+        // Only what was changed: the settings file is shared, and another editor may have written the other limit.
+        core::json::document args = core::json::document::object();
+        if (mUndoStepsField != i64{context.user_settings().undoSteps}) {
+            args.set("undoSteps", mUndoStepsField);
+        }
+        if (mUndoSizeField != i64{context.user_settings().undoSizeMib}) {
+            args.set("undoSizeMib", mUndoSizeField);
+        }
+        if (args.root().size() == 0) {
+            return true;
+        }
+        return support::succeeded(
+          support::run_status(context, "editor.preferences.set", std::move(args)), mDialogProblem
+        );
     }
 }

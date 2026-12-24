@@ -121,6 +121,11 @@ namespace conjure::editor::ui::support {
             );
 
             /// <summary>
+            /// The same for a whole request, which gets such an id in place of its own.
+            /// </summary>
+            [[nodiscard]] core::result<void> start(editor_context &context, protocol_request request);
+
+            /// <summary>
             /// True from the start of a request the dispatcher parked until its answer arrives; false before any
             /// request and once the answer is there, taken or not.
             /// </summary>

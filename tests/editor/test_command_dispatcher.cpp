@@ -1065,6 +1065,47 @@ TEST_SUITE("editor/command_dispatcher") {
         CHECK(*value == 2);
     }
 
+    TEST_CASE("regression - F756 a group whose command no longer fits says that the earlier history went") {
+        editor_test::headless_editor editor = {};
+        const std::shared_ptr<i64> value = std::make_shared<i64>(0);
+        add_blob(editor.context().registry(), value);
+        (void) editor.create_entity("first");
+        (void) editor.ok("editor.begin_transaction", core::json::object({{"label", "Blobs"}}));
+        (void) editor.ok("test.blob", blob_of(40 * KIB));
+        editor.context().undo().set_size_limit(16 * KIB);
+        editor.clear_events();
+        const testing::log_capture logs = {};
+        (void) editor.ok("editor.end_transaction");
+        CHECK(editor.context().undo().size() == 0);
+        CHECK(logs.contains(core::log_level::WARN, "The undo history starts again from there"));
+        CHECK(editor.warnings("UNDO_STEP_SPLIT").size() == 1);
+        CHECK(editor.warnings("UNDO_HISTORY_RESET").size() == 1);
+    }
+
+    TEST_CASE("command_dispatcher - the notes of a scene share one copy of its selection until that changes") {
+        editor_test::headless_editor editor = {};
+        const std::string first = editor.create_entity("first");
+        const std::string second = editor.create_entity("second");
+        command_dispatcher &dispatcher = editor.context().dispatcher();
+        (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({first})}}));
+        editor.context().set_scene_dirty(false);
+        const auto selection_of = [](const std::string &guid) {
+            // The primary comes once more at the end: set() takes the last one for it.
+            return std::vector<core::uuid>(2, core::uuid::parse(guid).value());
+        };
+        const scene_note before = dispatcher.note_scene();
+        CHECK_FALSE(before.dirty);
+        CHECK(*before.selection == selection_of(first));
+        editor.context().set_scene_dirty(true);
+        const scene_note edited = dispatcher.note_scene();
+        CHECK(edited.dirty);
+        CHECK(edited.selection == before.selection);
+        (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({second})}}));
+        const scene_note selected = dispatcher.note_scene();
+        CHECK(*selected.selection == selection_of(second));
+        CHECK(*before.selection == selection_of(first));
+    }
+
     TEST_CASE("command_dispatcher - an unrecorded command inside a transaction leaves it open and empty") {
         editor_test::headless_editor editor = {};
         const std::shared_ptr<i64> value = std::make_shared<i64>(0);
@@ -1123,20 +1164,30 @@ TEST_SUITE("editor/command_dispatcher") {
     TEST_CASE("command_dispatcher - a change of the UI too large to undo raises the window's question") {
         editor_test::headless_editor editor = {};
         const std::shared_ptr<i64> value = std::make_shared<i64>(0);
-        add_blob(editor.context().registry(), value);
         (void) editor.create_entity("first");
         undo_stack &stack = editor.context().undo();
         stack.set_byte_budget(64 * KIB);
         editor.context().set_unrecorded_prompt_enabled(true);
         usize bytes = 100 * KIB;
-        bool canRaiseLimit = false;
+        u64 neededSizeMib = 0;
+        bool deletes = false;
         SUBCASE("above the memory of one step, which no setting raises") {
         }
         SUBCASE("above the size limit") {
             stack.set_size_limit(32 * KIB);
             bytes = 40 * KIB;
-            canRaiseLimit = true;
+            neededSizeMib = 1;
         }
+        SUBCASE("a little above a size limit of whole MiB") {
+            stack.set_byte_budget(4 * MIB);
+            stack.set_size_limit(2 * MIB);
+            bytes = 2 * MIB;
+            neededSizeMib = 3;
+        }
+        SUBCASE("a delete") {
+            deletes = true;
+        }
+        add_blob(editor.context().registry(), value, deletes ? command_flags::DELETES : command_flags::NONE);
         editor.context().set_scene_dirty(false);
         protocol_request request = request_of("test.blob", blob_of(bytes), 0);
         request.coalesceKey = 7;
@@ -1152,7 +1203,8 @@ TEST_SUITE("editor/command_dispatcher") {
         REQUIRE(asked.has_value());
         CHECK(asked->label == "Blob");
         CHECK(asked->reason == refused->errorDetails.root()["reason"].as_string());
-        CHECK(asked->canRaiseLimit == canRaiseLimit);
+        CHECK(asked->neededSizeMib == neededSizeMib);
+        CHECK(asked->deletes == deletes);
         CHECK(asked->request.command == "test.blob");
         CHECK(asked->request.args == request.args);
         CHECK(asked->request.coalesceKey == 7);

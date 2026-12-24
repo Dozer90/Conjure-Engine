@@ -31,6 +31,7 @@ struct command_outcome
 <table class="variable-table">
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
+<tr><td>public</td><td><code class="signature">before</code></td><td><code class="signature">std::<wbr>optional&lt;<wbr><a href="scene-note.html">scene_<wbr>note</a>&gt;</code></td><td><code class="signature">std::nullopt</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">inverse</code></td><td><code class="signature">std::<wbr>optional&lt;<wbr><a href="command-inverse.html">command_<wbr>inverse</a>&gt;</code></td><td><code class="signature">std::nullopt</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">label</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">replay</code></td><td><code class="signature">std::<wbr>optional&lt;<wbr><a href="command-request.html">command_<wbr>request</a>&gt;</code></td><td><code class="signature">std::nullopt</code></td><td></td></tr>

@@ -99,6 +99,28 @@ namespace conjure::editor {
             return bytes;
         }
 
+        /// <summary>
+        /// Deletes the files that nothing needs once this step, which is undone, cannot be redone: the copies of files
+        /// the undo has put back, and what the undo of a drop took out of the project. A drop never overwrites, so its
+        /// files are copies of what was dropped. Any other step may hold the only copy of what it brought. A step that
+        /// was left alone has put nothing back.
+        /// </summary>
+        void discard_for_redo(const undo_entry &entry) noexcept {
+            const auto discard = [isDrop = entry.independent](const auto &request) {
+                if (support::was_left_alone(request.fileEdit)) {
+                    return;
+                }
+                for (const std::shared_ptr<undo_payload> &payload : request.payloads) {
+                    const undo_payload_use use = payload->use();
+                    if (use == undo_payload_use::COPY || (isDrop && use == undo_payload_use::REDO)) {
+                        payload->discard();
+                    }
+                }
+            };
+            std::ranges::for_each(entry.undo, discard);
+            std::ranges::for_each(entry.redo, discard);
+        }
+
         void expire_all(std::span<const std::shared_ptr<undo_payload>> payloads) noexcept {
             for (const std::shared_ptr<undo_payload> &payload : payloads) {
                 payload->expire();
@@ -385,25 +407,29 @@ namespace conjure::editor {
         return true;
     }
 
+    // A limit that did not go down drops nothing: a redone entry above it (settle_step) may hold the only copy of a
+    // file.
+
     void undo_stack::set_byte_budget(usize bytes) noexcept {
+        const bool isLower = bytes < mByteBudget;
         mByteBudget = bytes;
-        evict();
+        evict(false, isLower);
     }
 
     void undo_stack::set_limits(usize steps, u64 sizeBytes) noexcept {
-        mMaxDepth = std::max<usize>(steps, 1);
-        mSizeLimit = sizeBytes;
-        evict();
+        set_max_depth(steps);
+        set_size_limit(sizeBytes);
     }
 
     void undo_stack::set_size_limit(u64 bytes) noexcept {
+        const bool isLower = bytes < mSizeLimit;
         mSizeLimit = bytes;
-        evict();
+        evict(false, isLower);
     }
 
     void undo_stack::set_max_depth(usize depth) noexcept {
         mMaxDepth = std::max<usize>(depth, 1);
-        evict();
+        evict(true, false);
     }
 
     std::vector<const undo_entry *> undo_stack::entries() const {
@@ -500,8 +526,11 @@ namespace conjure::editor {
         evict();
     }
 
-    void undo_stack::evict() {
-        while (!mEntries.empty() && (mEntries.size() > mMaxDepth || is_over_size())) {
+    void undo_stack::evict(bool byDepth, bool bySize) {
+        const auto isOver = [this, byDepth, bySize]() {
+            return (byDepth && mEntries.size() > mMaxDepth) || (bySize && is_over_size());
+        };
+        while (!mEntries.empty() && isOver()) {
             if (mCursor > 0) {
                 subtract_size(mEntries.front());
                 mEntries.front().expire_files();
@@ -525,6 +554,8 @@ namespace conjure::editor {
         undo_entry blocked = support::take_blocked_restores(entry);
         if (expires) {
             entry.expire_files();
+        } else {
+            discard_for_redo(entry);
         }
         if (blocked.undo.empty()) {
             return;

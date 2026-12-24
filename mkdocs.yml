@@ -1879,6 +1879,7 @@ nav:
                   - "command_outcome": handbook/editor/editor/editor-command/command-outcome.md
                   - "command_request": handbook/editor/editor/editor-command/command-request.md
                   - "file_history_step": handbook/editor/editor/editor-command/file-history-step.md
+                  - "scene_note": handbook/editor/editor/editor-command/scene-note.md
               - "entity_ref.h":
                   - handbook/editor/editor/entity-ref.md
                   - "entity_ref": handbook/editor/editor/entity-ref/entity-ref.md

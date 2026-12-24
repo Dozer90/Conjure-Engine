@@ -703,6 +703,7 @@ namespace conjure::editor::kit {
                 return;
             }
             const bool written = ended.committed && apply_number_text(text, value, props);
+            result.refused = ended.committed && !written;
             if (!session.dragging(id)) {
                 if (written) {
                     result.committed = true;

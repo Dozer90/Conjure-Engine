@@ -66,7 +66,8 @@ namespace conjure::editor {
         std::string label = "";             // the change: "Delete 'assets://video/intro.mov'"
         std::string reason = "";            // one sentence: which limit it passes, and by how much
         u64 sceneEdits = 0;                 // scene_edits() of when the question was raised
-        bool canRaiseLimit = false;         // a higher size limit, within its range, would fit it
+        u64 neededSizeMib = 0;              // the least size limit that would fit it; 0 when none in the range does
+        bool deletes = false;               // it takes a file or an entity away, so the question always comes
     };
 }
 
@@ -303,6 +304,7 @@ namespace conjure::editor {
             std::unique_ptr<screenshot_service> mScreenshots = nullptr;
             std::unique_ptr<editor_module_consumer> mModuleConsumer = nullptr;
             std::vector<protocol_request> mInbound = {};
+            std::vector<u32> mLeftClients = {};         // closed, their held requests not all carried out
             // Requests polled behind a project.open, held for the next tick so they run on the new project; rebind()
             // keeps them (code sweep F091).
             std::vector<protocol_request> mDeferredInbound = {};

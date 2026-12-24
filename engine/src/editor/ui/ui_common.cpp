@@ -98,6 +98,13 @@ namespace conjure::editor::ui::support {
       std::string_view name,
       core::json::document args
     ) {
+        protocol_request request = {};
+        request.command = std::string(name);
+        request.args = std::move(args);
+        return start(context, std::move(request));
+    }
+
+    core::result<void> tracked_command::start(editor_context &context, protocol_request request) {
         CONJURE_ASSERT(!mWaiting, "tracked_command::start: '{}' is still waiting for its answer", mId);
         if (mWaiting) {
             return core::make_error(
@@ -107,15 +114,9 @@ namespace conjure::editor::ui::support {
         }
         const u64 number = sNextTrackedRequest;
         ++sNextTrackedRequest;
-        mId = std::format("ui-{}-{}", name, number);
+        mId = std::format("ui-{}-{}", request.command, number);
         mAnswer.reset();
-
-        protocol_request request = {};
         request.id = make_id(std::string_view(mId));
-        request.command = std::string(name);
-        request.args = std::move(args);
-        request.clientId = 0;
-        request.coalesceKey = 0;
         std::optional<protocol_response> answered = context.dispatcher().dispatch(request);
         if (answered.has_value()) {
             mAnswer = std::move(answered);

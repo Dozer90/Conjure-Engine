@@ -269,11 +269,20 @@ namespace conjure::editor {
               " The first {} of {} no longer {} and cannot be undone.", lost, commands, lost == 1 ? "fits" : "fit"
             );
         }
+        if (pushed == undo_push::TOO_LARGE) {
+            message += " The undo history starts again from there; the steps before it can no longer be undone.";
+        }
         CONJURE_LOG_WARN(LOG_EDITOR, "{}", message);
         mEvents.emit(
           editor_event::WARNING,
           core::json::object({{"code", "UNDO_STEP_SPLIT"}, {"message", std::string_view(message)}})
         );
+        if (pushed == undo_push::TOO_LARGE) {
+            mEvents.emit(
+              editor_event::WARNING,
+              core::json::object({{"code", "UNDO_HISTORY_RESET"}, {"message", std::string_view(message)}})
+            );
+        }
     }
 
     void editor_context::start_new_history(
@@ -668,6 +677,7 @@ namespace conjure::editor {
             for (const u32 clientId : closed) {
                 mDispatcher->cancel_client(clientId);
                 unregister_response_sink(clientId);
+                mLeftClients.push_back(clientId);
                 // A script may send its edits, project.export and editor.quit and leave: all of it still happens.
                 const auto isDropped = [clientId](const protocol_request &request) {
                     return request.clientId == clientId && !request.waited;
@@ -722,6 +732,15 @@ namespace conjure::editor {
             }
         }
         mInbound.clear();
+        // What such a client left open is committed only now: a transaction one of its held requests began after it
+        // was gone has nobody else to end it.
+        std::erase_if(mLeftClients, [this](u32 clientId) {
+            if (holds_work_of(clientId)) {
+                return false;
+            }
+            mDispatcher->cancel_client(clientId);
+            return true;
+        });
 
         // The imports first: what they bring is there for the scene that asked for it. An action of the person that
         // waits for them comes after the requests that wait as well: run before them, a Play would take a client's

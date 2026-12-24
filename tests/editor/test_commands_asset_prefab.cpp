@@ -62,6 +62,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <filesystem>
 #include <format>
@@ -1846,6 +1847,57 @@ TEST_SUITE("editor/commands_asset_prefab") {
         SUBCASE("redo an edit") {
             exercise(true);
         }
+    }
+
+    TEST_CASE("regression - F756 a large file a step skipped because of a read failure can still be brought back") {
+        editor_test::headless_editor editor = {};
+        const auto root = editor.project_directory() / "assets";
+        const auto file = root / "large.cmat";
+        const auto import_material = [&editor](f32 metallic, usize size) {
+            std::string text = std::format(R"({{"name": "large", "metallicFactor": {}}})", metallic);
+            text.resize(size, ' ');
+            const auto source = editor.project_directory() / "incoming" / "large.cmat";
+            write_file(source, text);
+            (void) editor.ok("asset.import", core::json::object({
+              {"source", source.generic_string()}, {"destination", "large.cmat"}, {"overwrite", true},
+            }));
+            return text;
+        };
+        const std::string before = import_material(0.25f, 1 * MIB + 1);
+        (void) editor.ok("editor.begin_transaction", core::json::object({{"label", "Files"}}));
+        const std::string after = import_material(0.75f, 64);
+        (void) editor.ok("asset.create_folder", core::json::object({{"path", "later"}}));
+        (void) editor.ok("editor.end_transaction");
+        // Another write time: the undo has to read the file to know it.
+        std::filesystem::last_write_time(file, std::filesystem::last_write_time(file) + std::chrono::seconds(2));
+        const testing::log_capture logs = {};
+        {
+            const source_read_blocker blocked(file);
+            const bool readable = std::ifstream(file, std::ios::binary).is_open();
+            if constexpr (CONJURE_PLATFORM_WINDOWS == 0) {
+                if (readable) {
+                    MESSAGE("This account bypasses read permissions. The unreadable case did not run.");
+                    return;
+                }
+            }
+            REQUIRE_FALSE(readable);
+            CHECK(editor.ok("history.undo").root()["applied"].as_u64() == 1);
+        }
+        CHECK_FALSE(std::filesystem::exists(root / "later"));
+        CHECK(editor_test::read_text_file(file) == after);
+        CHECK(logs.contains(core::log_level::WARN, "Redo, then Undo to try again"));
+        usize undos = 1;
+        SUBCASE("after a redo, as the message says") {
+            (void) editor.ok("history.redo");
+        }
+        SUBCASE("after a new edit") {
+            (void) editor.ok("asset.create_folder", core::json::object({{"path", "new"}}));
+            undos = 2;
+        }
+        for (usize step = 0; step < undos; ++step) {
+            (void) editor.ok("history.undo");
+        }
+        CHECK(editor_test::read_text_file(file) == before);
     }
 
     TEST_CASE("regression - #379 unreadable importer or prefab steps do not discard their transaction") {
@@ -4790,7 +4842,6 @@ TEST_SUITE("editor/commands_asset_prefab") {
             if (where == restore_failure::LATER_COMMAND) {
                 const auto initial = editor.ok("entity.get", core::json::object({{"entity", marker}}));
                 REQUIRE(initial.root()["name"].as_string() == (undo ? "After" : "Before"));
-                editor.log().allow_errors();   // the dispatcher logs a partially applied step as an error
             }
             const protocol_response reply = editor.send(command, core::json::object({{"count", 2}}));
             CHECK_FALSE(reply.ok);
@@ -4802,31 +4853,28 @@ TEST_SUITE("editor/commands_asset_prefab") {
             CHECK(missing == protocol_error_code::ENTITY_NOT_FOUND);
             CHECK(editor_test::read_text_file(meta) == before);
 
+            CHECK(reply.errorCode == protocol_error_code::PATH_NOT_FOUND);
+            CHECK(reply.errorMessage.find("skip") != std::string::npos);
+            CHECK(history.size() == 3);
+            CHECK(history.cursor() == (undo ? 2u : 1u));
             if (where == restore_failure::LATER_COMMAND) {
-                CHECK(reply.errorCode == protocol_error_code::INTERNAL);
+                // The rename ran and was taken back.
                 const auto renamed = editor.ok("entity.get", core::json::object({{"entity", marker}}));
-                CHECK(renamed.root()["name"].as_string() == (undo ? "Before" : "After"));
-                CHECK(history.size() == 2);
-                CHECK(history.cursor() == 1);
-            } else {
-                CHECK(reply.errorCode == protocol_error_code::PATH_NOT_FOUND);
-                CHECK(reply.errorMessage.find("skip") != std::string::npos);
+                CHECK(renamed.root()["name"].as_string() == (undo ? "After" : "Before"));
+            }
+            if (where == restore_failure::AFTER_HISTORY_MOVE) {
+                // Return to the same cursor. A failure here is a fresh first attempt.
+                (void) editor.ok(undo ? "history.redo" : "history.undo");
+                (void) editor.ok(command);
+                const auto again = editor.send(command);
+                CHECK_FALSE(again.ok);
+                CHECK(again.errorCode == protocol_error_code::PATH_NOT_FOUND);
+                CHECK(again.errorMessage.find("skip") != std::string::npos);
                 CHECK(history.size() == 3);
                 CHECK(history.cursor() == (undo ? 2u : 1u));
-                if (where == restore_failure::AFTER_HISTORY_MOVE) {
-                    // Return to the same cursor. A failure here is a fresh first attempt.
-                    (void) editor.ok(undo ? "history.redo" : "history.undo");
-                    (void) editor.ok(command);
-                    const auto again = editor.send(command);
-                    CHECK_FALSE(again.ok);
-                    CHECK(again.errorCode == protocol_error_code::PATH_NOT_FOUND);
-                    CHECK(again.errorMessage.find("skip") != std::string::npos);
-                    CHECK(history.size() == 3);
-                    CHECK(history.cursor() == (undo ? 2u : 1u));
-                }
             }
 
-            // A partial step is already gone. A wholly blocked step is skipped on this consecutive failure.
+            // The blocked step is skipped on this consecutive failure.
             const auto next = editor.ok(command);
             CHECK(next.root()["applied"].as_u64() == 1);
             CHECK(next.root()["labels"].size() == 1);
@@ -4849,12 +4897,75 @@ TEST_SUITE("editor/commands_asset_prefab") {
         SUBCASE("a history change resets the redo warning") {
             exercise(false, restore_failure::AFTER_HISTORY_MOVE);
         }
-        SUBCASE("undo discards a partially applied group") {
+        SUBCASE("undo takes back a group that fails at a later command") {
             exercise(true, restore_failure::LATER_COMMAND);
         }
-        SUBCASE("redo discards a partially applied group") {
+        SUBCASE("redo takes back a group that fails at a later command") {
             exercise(false, restore_failure::LATER_COMMAND);
         }
+    }
+
+    TEST_CASE("regression - F756 a group that was taken back runs as a whole once the missing file is there again") {
+        editor_test::headless_editor editor = {};
+        constexpr std::string_view PATH = "models/history.gltf";
+        const auto meta = import_triangle_with_settings(editor, PATH);
+        const auto file = editor.project_directory() / "assets" / PATH;
+        const std::string marker = editor.create_entity("Before");
+        const auto name = [&editor, &marker]() {
+            const auto entity = editor.ok("entity.get", core::json::object({{"entity", marker}}));
+            return std::string(entity.root()["name"].as_string());
+        };
+        const std::string oldSettings = editor_test::read_text_file(meta);
+        bool undo = true;
+        SUBCASE("undo") {
+        }
+        SUBCASE("redo") {
+            undo = false;
+        }
+        const auto reimport = core::json::object({
+          {"cmd", "asset.reimport"},
+          {"args", core::json::object({{"asset", PATH}, {"importer", "conjure.renderer.gltf"}})},
+        });
+        const auto rename = core::json::object({
+          {"cmd", "entity.rename"},
+          {"args", core::json::object({{"entity", marker}, {"name", "After"}})},
+        });
+        // The rename runs before the restore, which needs the file, in either direction.
+        const auto commands = undo ? core::json::array({reimport, rename}) : core::json::array({rename, reimport});
+        (void) editor.ok("editor.batch", core::json::object({{"commands", commands}}));
+        const std::string newSettings = editor_test::read_text_file(meta);
+        REQUIRE(newSettings != oldSettings);
+        const undo_stack &history = editor.context().undo();
+        const usize steps = history.size();
+        const std::string_view command = undo ? "history.undo" : "history.redo";
+        if (!undo) {
+            (void) editor.ok("history.undo");
+        }
+        const usize cursor = history.cursor();
+        const auto away = editor.project_directory() / "history.gltf";
+        std::filesystem::rename(file, away);
+        CHECK(editor.fail(command) == protocol_error_code::PATH_NOT_FOUND);
+        CHECK(name() == (undo ? "After" : "Before"));
+        CHECK(history.size() == steps);
+        CHECK(history.cursor() == cursor);
+
+        std::filesystem::rename(away, file);
+        const auto done = editor.ok(command);
+        CHECK(done.root()["applied"].as_u64() == 1);
+        CHECK(done.root()["skipped"].size() == 0);
+        CHECK(name() == (undo ? "Before" : "After"));
+        // The renderer added a mesh. Undo restores all old settings but keeps the mesh's identity.
+        auto expected = assets::parse_asset_meta(undo ? oldSettings : newSettings);
+        CONJURE_REQUIRE_OK(expected);
+        const auto current = assets::parse_asset_meta(editor_test::read_text_file(meta));
+        CONJURE_REQUIRE_OK(current);
+        if (undo) {
+            REQUIRE(expected.value().subAssets.empty());
+            expected.value().subAssets = current.value().subAssets;
+        }
+        CHECK(editor_test::read_text_file(meta) == assets::serialize_asset_meta(expected.value()));
+        CHECK(history.size() == steps);
+        CHECK(history.cursor() == (undo ? cursor - 1 : cursor + 1));
     }
 
     TEST_CASE("regression - #341 a failed metadata cook keeps the step clean and retryable after rollback") {
@@ -5569,10 +5680,14 @@ TEST_SUITE("editor/commands_asset_prefab") {
         editor_test::headless_editor editor = {};
         const std::string root = editor.create_entity("Cell");
         const std::string part = editor.create_entity("Part", root);
+        (void) editor.ok("scene.save");
+        (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({part})}}));
         editor.context().undo().set_byte_budget(1);
         CHECK(editor.fail(
           "prefab.create", core::json::object({{"entity", root}, {"path", "prefabs/cell"}})
         ) == protocol_error_code::UNDO_TOO_LARGE);
+        CHECK_FALSE(editor.context().scene_dirty());
+        CHECK(editor.context().selection().contains(core::uuid::parse(part).value()));
         CHECK_FALSE(std::filesystem::exists(prefab_file(editor, "prefabs/cell")));
         CHECK_FALSE(is_instance(editor, root));
         CHECK(prefab_link_of(editor, root).empty());
@@ -6204,6 +6319,23 @@ TEST_SUITE("editor/commands_asset_prefab") {
 
         // Nothing left to revert: no override.
         CHECK(editor.ok("prefab.revert", core::json::object({{"entity", copy}})).root()["overrides"].as_i64() == 0);
+    }
+
+    TEST_CASE("regression - F756 a prefab.revert too large to undo leaves the selection and the saved scene") {
+        editor_test::headless_editor editor = {};
+        const std::string root = editor.create_entity("Cell");
+        (void) editor.ok("prefab.create", core::json::object({{"entity", root}, {"path", "prefabs/cell"}}));
+        (void) editor.create_entity("Extra", root);
+        (void) editor.ok("scene.save");
+        (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({root})}}));
+        const editor_test::editor_snapshot before = editor_test::capture_snapshot(editor);
+        editor.context().undo().set_byte_budget(1);
+        CHECK(editor.fail("prefab.revert", core::json::object({{"entity", root}})) ==
+          protocol_error_code::UNDO_TOO_LARGE);
+        const editor_test::editor_snapshot after = editor_test::capture_snapshot(editor);
+        CHECK_MESSAGE(after == before, editor_test::describe_difference(before, after));
+        CHECK_FALSE(editor.context().scene_dirty());
+        CHECK(editor.context().selection().contains(core::uuid::parse(root).value()));
     }
 
     TEST_CASE("prefab.revert - an entity of no instance is INVALID_ARGS and changes nothing") {

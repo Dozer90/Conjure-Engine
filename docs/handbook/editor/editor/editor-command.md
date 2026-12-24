@@ -23,6 +23,7 @@ kind: header
 | [`command_outcome`](editor-command/command-outcome.md) |  |
 | [`command_request`](editor-command/command-request.md) |  |
 | [`file_history_step`](editor-command/file-history-step.md) | File ownership recorded for a synchronous history step. The undo entry owns the edit. Only the dispatcher supplies this information. It is never read from a client&#x27;s arguments. |
+| [`scene_note`](editor-command/scene-note.md) | The selection and the unsaved mark of the scene at one moment (<code>command_dispatcher::note_scene</code>). |
 
 ## Classes
 

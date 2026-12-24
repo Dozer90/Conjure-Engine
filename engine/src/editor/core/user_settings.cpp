@@ -111,9 +111,6 @@ namespace conjure::editor {
             return core::result<void>::success();
         }
 
-        /// <summary>
-        /// The settings a parsed settings document holds; see parse_user_settings for the rules.
-        /// </summary>
         [[nodiscard]] core::error wrong_undo_steps() {
             return invalid_settings(
               std::format("undoSteps: expected a whole number from {} to {}", MIN_UNDO_STEPS, MAX_UNDO_STEPS)
@@ -126,6 +123,9 @@ namespace conjure::editor {
             ));
         }
 
+        /// <summary>
+        /// The settings a parsed settings document holds; see parse_user_settings for the rules.
+        /// </summary>
         [[nodiscard]] core::result<editor_user_settings> settings_from_document(const core::json::document &document) {
             const core::json::value root = document.root();
             if (!root.is_object()) {

@@ -4,8 +4,11 @@
 
 #include "conjure/core/file_lock.h"
 #include "conjure/core/log.h"
+#include "conjure/core/platform_detect.h"
 #include "conjure/core/process.h"
+#include "conjure/core/result.h"
 #include "conjure/core/types.h"
+#include "conjure/core/vfs/file_system.h"
 #include "conjure/core/vfs/memory_file_system.h"
 #include "conjure/core/vfs/native_file_system.h"
 #include "conjure/editor/editor_error.h"
@@ -48,7 +51,7 @@ namespace {
     }
 
     /// <summary>
-    /// The files the store keeps in the project's undo folder, the lock files apart.
+    /// The files the store keeps in the project's undo folder: those of its payloads, and those it could not rescue.
     /// </summary>
     std::vector<std::filesystem::path> undo_files(const std::filesystem::path &project) {
         std::vector<std::filesystem::path> files = {};
@@ -56,12 +59,85 @@ namespace {
             return files;
         }
         for (const auto &entry : std::filesystem::recursive_directory_iterator(undo_root(project))) {
-            if (entry.path().extension() == ".tmp") {
+            const bool isStuck = entry.path().filename().string().starts_with("kept-");
+            if (entry.path().extension() == ".tmp" || isStuck) {
                 files.push_back(entry.path());
             }
         }
         return files;
     }
+
+    /// <summary>
+    /// Gives the folder of a session that has ended the name of one of another process: the next start is one.
+    /// </summary>
+    std::filesystem::path rename_session(const std::filesystem::path &project, const std::filesystem::path &session) {
+        const std::filesystem::path other = undo_root(project) / "s1-0badf00d";
+        std::filesystem::rename(session, other);
+        return other;
+    }
+
+    /// <summary>
+    /// A file system in memory whose stat can fail, as on a drive that stops answering.
+    /// </summary>
+    class failing_file_system final : public core::vfs::file_system {
+        private:
+            core::vfs::memory_file_system mFiles = {};
+            bool mFailing = false;
+
+        public:
+            void set_failing(bool failing) noexcept {
+                mFailing = failing;
+            }
+
+            [[nodiscard]] core::result<std::vector<std::byte>> read_file(std::string_view path) override {
+                return mFiles.read_file(path);
+            }
+
+            [[nodiscard]] core::result<void> write_file(
+              std::string_view path,
+              std::span<const std::byte> data
+            ) override {
+                return mFiles.write_file(path, data);
+            }
+
+            [[nodiscard]] core::result<void> write_file_atomic(
+              std::string_view path,
+              std::span<const std::byte> data
+            ) override {
+                return mFiles.write_file_atomic(path, data);
+            }
+
+            [[nodiscard]] core::result<core::vfs::file_stat> stat(std::string_view path) override {
+                if (mFailing) {
+                    return core::make_error(core::error_code::IO_FAILURE, "the drive does not answer");
+                }
+                return mFiles.stat(path);
+            }
+
+            [[nodiscard]] core::result<void> enumerate(
+              std::string_view directory,
+              core::vfs::enumerate_flags flags,
+              const core::vfs::enumerate_callback &callback
+            ) override {
+                return mFiles.enumerate(directory, flags, callback);
+            }
+
+            [[nodiscard]] core::result<void> rename(std::string_view from, std::string_view to) override {
+                return mFiles.rename(from, to);
+            }
+
+            [[nodiscard]] core::result<void> remove(std::string_view path) override {
+                return mFiles.remove(path);
+            }
+
+            [[nodiscard]] core::result<void> create_directories(std::string_view path) override {
+                return mFiles.create_directories(path);
+            }
+
+            [[nodiscard]] core::result<std::unique_ptr<core::vfs::file>> open_read(std::string_view path) override {
+                return mFiles.open_read(path);
+            }
+    };
 
     std::filesystem::path recovered_file(const std::filesystem::path &project, std::string_view name) {
         return project / ".conjure" / "recovered" / std::filesystem::path(name);
@@ -199,14 +275,155 @@ TEST_SUITE("editor/undo_payload_store") {
             CHECK(logs.contains(core::log_level::WARN, "could not move its file"));
         }
         REQUIRE(undo_files(project.path()).size() == 1);
-        // The next start is another process: give the folder the name one that is gone had.
-        const std::filesystem::path left = undo_files(project.path()).front().parent_path();
-        std::filesystem::rename(left, undo_root(project.path()) / "s1-0badf00d");
+        (void) rename_session(project.path(), undo_files(project.path()).front().parent_path());
         REQUIRE(std::filesystem::remove(project.path() / ".conjure" / "recovered"));
         const undo_payload_store next(project.path());
         CHECK(text_of(recovered_file(project.path(), "stone.bin")) == "stone");
         CHECK(std::filesystem::is_empty(undo_root(project.path())));
         CHECK(logs.contains(core::log_level::WARN, "'.conjure/recovered/stone.bin'"));
+    }
+
+    TEST_CASE("regression - F756 a stuck file is marked by its own name, which needs no room on the drive") {
+        const testing::temp_directory project("undo");
+        (void) project.write_file(".conjure/recovered", "in the way");
+        const testing::log_capture logs = {};
+        {
+            undo_payload_store store(project.path());
+            std::shared_ptr<undo_payload> payload = store.reserve(undo_payload_use::UNDO, STONE);
+            CONJURE_REQUIRE_OK(store.store(*payload, bytes_of("stone")));
+            // The note cannot be written, as on a full drive.
+            const std::filesystem::path session = undo_files(project.path()).front().parent_path();
+            std::error_code ignored = {};
+            std::filesystem::remove(session / "moving.txt", ignored);
+            std::filesystem::create_directories(session / "moving.txt" / "in the way");
+            payload.reset();
+            CHECK(logs.contains(core::log_level::WARN, "closing the project tries again"));
+            std::filesystem::remove_all(session / "moving.txt");
+        }
+        REQUIRE(undo_files(project.path()).size() == 1);
+        const std::filesystem::path stuck = undo_files(project.path()).front();
+        CHECK(stuck.filename().string().ends_with("-stone.bin"));
+        CHECK_FALSE(std::filesystem::exists(stuck.parent_path() / "moving.txt"));
+        const std::filesystem::path session = rename_session(project.path(), stuck.parent_path());
+
+        // Still in the way at the next start: it stays, whatever else goes.
+        {
+            const undo_payload_store next(project.path());
+            CHECK(text_of(session / stuck.filename()) == "stone");
+        }
+        REQUIRE(std::filesystem::remove(project.path() / ".conjure" / "recovered"));
+        const undo_payload_store last(project.path());
+        CHECK(text_of(recovered_file(project.path(), "stone.bin")) == "stone");
+        CHECK(std::filesystem::is_empty(undo_root(project.path())));
+    }
+
+    TEST_CASE("regression - F756 the sweep leaves a session whose note cannot be read") {
+        const testing::temp_directory project("undo");
+        (void) project.write_file(".conjure/undo/s1-0badf00d/session.lock", "");
+        (void) project.write_file(".conjure/undo/s1-0badf00d/0000000000000001.tmp", "the only copy");
+        std::filesystem::create_directory(undo_root(project.path()) / "s1-0badf00d" / "moving.txt");
+        const testing::log_capture logs = {};
+        const undo_payload_store store(project.path());
+        CHECK(text_of(undo_root(project.path()) / "s1-0badf00d" / "0000000000000001.tmp") == "the only copy");
+        CHECK(logs.contains(core::log_level::WARN, "s1-0badf00d"));
+    }
+
+    TEST_CASE("regression - F756 the sweep leaves the sessions of other computers") {
+        const testing::temp_directory project("undo");
+        const std::string name = core::computer_name();
+        REQUIRE_FALSE(name.empty());
+        const auto add_session = [&project](std::string_view session, std::string_view computer) {
+            const std::string folder = std::format(".conjure/undo/{}/", session);
+            (void) project.write_file(folder + "session.lock", "");
+            (void) project.write_file(folder + "computer.txt", computer);
+            (void) project.write_file(folder + "0000000000000001.tmp", "left");
+        };
+        add_session("s1-0badf00d", std::format("{} {}", CONJURE_PLATFORM_NAME, name));
+        add_session("s1-0badf00e", std::format("{} {}-other", CONJURE_PLATFORM_NAME, name));
+        const undo_payload_store store(project.path());
+        CHECK_FALSE(std::filesystem::exists(undo_root(project.path()) / "s1-0badf00d"));
+        CHECK(text_of(undo_root(project.path()) / "s1-0badf00e" / "0000000000000001.tmp") == "left");
+    }
+
+    TEST_CASE("undo_payload_store - a session says which computer it is of") {
+        const testing::temp_directory project("undo");
+        undo_payload_store store(project.path());
+        CONJURE_REQUIRE_OK(store.prepare());
+        const std::filesystem::directory_iterator sessions(undo_root(project.path()));
+        CHECK(text_of(sessions->path() / "computer.txt") ==
+          std::format("{} {}", CONJURE_PLATFORM_NAME, core::computer_name()));
+    }
+
+    TEST_CASE("regression - F756 the sweep does not rescue a copy that was not complete") {
+        const testing::temp_directory project("undo");
+        (void) project.write_file(".conjure/undo/s1-0badf00d/session.lock", "");
+        (void) project.write_file(".conjure/undo/s1-0badf00d/0000000000000001.part", "cut o");
+        (void) project.write_file(".conjure/undo/s1-0badf00d/moving.txt", "0000000000000001.tmp\tstone.bin\n");
+        const undo_payload_store store(project.path());
+        CHECK(std::filesystem::is_empty(undo_root(project.path())));
+        CHECK_FALSE(std::filesystem::exists(project.path() / ".conjure" / "recovered"));
+    }
+
+    TEST_CASE("regression - F756 the undo file of a refused deletion goes only when its original is seen") {
+        const testing::temp_directory project("undo");
+        failing_file_system files = {};
+        CONJURE_REQUIRE_OK(files.write_file("stone.bin", bytes_of("stone")));
+        undo_payload_store store(project.path());
+        const std::shared_ptr<undo_payload> payload = store.reserve(undo_payload_use::UNDO, STONE);
+        bool goes = false;
+        SUBCASE("a copy, its original there") {
+            CONJURE_REQUIRE_OK(store.take(*payload, files, "stone.bin"));
+            REQUIRE(payload->copied());
+            goes = true;
+        }
+        SUBCASE("a copy, and the drive does not answer") {
+            CONJURE_REQUIRE_OK(store.take(*payload, files, "stone.bin"));
+            files.set_failing(true);
+        }
+        SUBCASE("a copy, and another file in its place") {
+            CONJURE_REQUIRE_OK(store.take(*payload, files, "stone.bin"));
+            CONJURE_REQUIRE_OK(files.write_file("stone.bin", bytes_of("somebody else's")));
+        }
+        SUBCASE("a file that was moved, and one of its size in its place") {
+            (void) project.write_file("assets/stone.bin", "stone");
+            core::vfs::native_file_system assets(project.path() / "assets");
+            CONJURE_REQUIRE_OK(store.take(*payload, assets, "stone.bin"));
+            REQUIRE_FALSE(payload->copied());
+        }
+        CHECK(discard_if_redundant(*payload, files, "stone.bin") == goes);
+        CHECK(payload->stored() == !goes);
+        CHECK(undo_files(project.path()).size() == (goes ? 0 : 1));
+    }
+
+    TEST_CASE("undo_payload_store - the contents of a file have one number until something writes it") {
+        const testing::temp_directory project("undo");
+        (void) project.write_file("assets/stone.bin", "stone");
+        core::vfs::native_file_system files(project.path() / "assets");
+        undo_payload_store store(project.path());
+        const auto is_placed = [&](u64 contents) {
+            const core::result<bool> placed = store.is_placed(files, "stone.bin", contents, false);
+            CONJURE_REQUIRE_OK(placed);
+            return placed.value();
+        };
+        const u64 first = store.contents_at(files, "stone.bin");
+        CHECK(store.contents_at(files, "stone.bin") == first);
+        CHECK(is_placed(first));
+        (void) project.write_file("assets/stone.bin", "another stone");
+        CHECK_FALSE(is_placed(first));
+        const u64 second = store.contents_at(files, "stone.bin");
+        CHECK(second != first);
+        // The editor writes the first contents again, as an undo does.
+        (void) project.write_file("assets/stone.bin", "stone");
+        store.note_placed(files, "stone.bin", first);
+        CHECK(is_placed(first));
+        CHECK_FALSE(is_placed(second));
+        // Under another name it is still the same file when an undo step takes it.
+        CONJURE_REQUIRE_OK(files.rename("stone.bin", "aside.bin"));
+        const std::shared_ptr<undo_payload> payload = store.reserve(undo_payload_use::UNDO, STONE);
+        CONJURE_REQUIRE_OK(store.take(*payload, files, "aside.bin"));
+        CHECK(payload->contents() == first);
+        CONJURE_REQUIRE_OK(store.give_back(*payload, files, "stone.bin"));
+        CHECK(is_placed(first));
     }
 
     TEST_CASE("undo_payload_store - the state folder is one git leaves out, unless it says otherwise") {
@@ -286,7 +503,10 @@ TEST_SUITE("editor/undo_payload_store") {
         undo_payload_store store(project.path());
         const std::shared_ptr<undo_payload> payload = store.reserve(undo_payload_use::UNDO, STONE);
         const auto is_same = [&](bool strict) {
-            const core::result<bool> same = is_placed_file(*payload, files, "stone.bin", strict);
+            if (!payload->contents().has_value()) {
+                return false;
+            }
+            const core::result<bool> same = store.is_placed(files, "stone.bin", *payload->contents(), strict);
             CONJURE_REQUIRE_OK(same);
             return same.value();
         };

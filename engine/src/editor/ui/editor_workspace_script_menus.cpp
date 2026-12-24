@@ -70,6 +70,26 @@ namespace conjure::editor::ui {
         constexpr std::string_view SCRIPT_LIST_KEY = "scripts";
         constexpr std::string_view EDITOR_WORKSPACE_SCRIPT_MENUS_PATH_FIELD = "path";
 
+        /// <summary>
+        /// What the person is told when a change they let run without undo is refused after all, because something
+        /// changed while the question was up; "" when it ran. The commands' own messages are for programs.
+        /// </summary>
+        [[nodiscard]] std::string unrecorded_refusal(std::string_view label, const protocol_response &answer) {
+            // Cancelled: the engine went away (a project switch, the editor closing).
+            if (answer.ok || answer.errorCode == protocol_error_code::CANCELLED) {
+                return "";
+            }
+            std::string_view cause = answer.errorMessage;
+            if (answer.errorCode == protocol_error_code::STALE_STATE) {
+                cause = "The scene or what it was about changed meanwhile, or Play started or stopped.";
+            } else if (answer.errorCode == protocol_error_code::WRONG_PLAY_STATE) {
+                cause = "The game was started meanwhile. Stop playing first.";
+            } else if (answer.errorDetails.root()["unsaved"].as_bool(false)) {
+                cause = "The open scene was changed meanwhile. Save it first.";
+            }
+            return std::format("{} was not carried out. {}", label, cause);
+        }
+
         // What Attach script and Create prefab say when the entity they act on was destroyed while they were up.
         constexpr std::string_view ENTITY_GONE = "The entity is gone: select another one.";
 
@@ -334,6 +354,12 @@ namespace conjure::editor::ui {
                 take_prefab_answer(*answer);
             }
         }
+        if (mUnrecordedRequest != nullptr) {
+            const std::optional<protocol_response> answer = mUnrecordedRequest->take();
+            if (answer.has_value()) {
+                mUnrecordedMessageWaiting = unrecorded_refusal(mUnrecordedLabel, *answer);
+            }
+        }
         // What an answer opens waits until no other dialog is up: replacing one would drop what the user typed in
         // it, or an action the unsaved-changes prompt holds. The questions the context holds are among them (the trust
         // question, D27), as they are for the global shortcuts, and so are a drop's import, whose dialog holds its
@@ -349,6 +375,10 @@ namespace conjure::editor::ui {
         }
         if (!mPrefabMessageWaiting.empty()) {
             show_message(std::exchange(mPrefabMessageWaiting, std::string()));
+            return;
+        }
+        if (!mUnrecordedMessageWaiting.empty()) {
+            show_message(std::exchange(mUnrecordedMessageWaiting, std::string()));
             return;
         }
         if (std::string refusal = context.imports().take_refusal(); !refusal.empty()) {

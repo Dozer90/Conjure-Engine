@@ -27,6 +27,7 @@
 
 #include <algorithm>
 #include <format>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -568,8 +569,9 @@ namespace conjure::editor::ui {
         const kit::stock_canary_scope canary;
         // Two dialogs at this level would close each other every frame, so the trust question goes first; and a drop's
         // import keeps its progress and its Cancel until it is done.
+        // So does a Quit or another action that is held for an answer of its own: replacing its question would drop it.
         const bool isDue = context.unrecorded_prompt().has_value() && !context.trust_prompt().has_value() &&
-          !assets_importing();
+          !assets_importing() && !mPending.has_value() && !mSaveAsPending;
         if (isDue && !kit::is_popup_open(UNRECORDED_DIALOG_KEY)) {
             kit::open_popup(UNRECORDED_DIALOG_KEY);
         }
@@ -584,12 +586,9 @@ namespace conjure::editor::ui {
             return;
         }
         if (!isDue) {
-            // Another project was opened: the change it asked about went with the old one.
+            // Another project was opened, and the change it asked about went with the old one; or it waits.
             dialog.close();
             return;
-        }
-        if (dialog.appearing()) {
-            mUnrecordedUnasked = false;
         }
         const unrecorded_request &asked = *context.unrecorded_prompt();
         // The change it is about, whole: a label is as wide as its text, so a long path widens the dialog.
@@ -605,12 +604,17 @@ namespace conjure::editor::ui {
           kit::type_role::BODY,
           kit::colour_token::BODY_TEXT
         );
-        if (asked.canRaiseLimit) {
-            support::hint_line(
-              "To keep it undoable, cancel and raise Size in Edit > Preferences > Undo history."
-            );
+        if (asked.neededSizeMib != 0) {
+            support::hint_line(std::format(
+              "To keep it undoable, cancel and set Size to at least {} MiB in Edit > Preferences > Undo history.",
+              asked.neededSizeMib
+            ));
         }
-        if (kit::checkbox(UNRECORDED_UNASKED_KEY, {.label = "Don't show this again", .checked = mUnrecordedUnasked})) {
+        if (asked.deletes) {
+            support::hint_line("Deleting something this large always asks.");
+        } else if (kit::checkbox(
+          UNRECORDED_UNASKED_KEY, {.label = "Don't show this again", .checked = mUnrecordedUnasked}
+        )) {
             mUnrecordedUnasked = !mUnrecordedUnasked;
         }
         if (mUnrecordedUnasked) {
@@ -628,6 +632,7 @@ namespace conjure::editor::ui {
         const kit::dialog_choice choice = dialog.buttons(row);
         if (choice == kit::dialog_choice::CANCEL) {
             // A ticked box is not kept: it would mean "always continue" for somebody who never did.
+            mUnrecordedUnasked = false;
             context.dismiss_unrecorded_prompt();
             dialog.close();
             return;
@@ -636,12 +641,15 @@ namespace conjure::editor::ui {
             return;
         }
         dialog.close();
-        const std::optional<protocol_request> request = context.take_unrecorded_prompt();
-        if (mUnrecordedUnasked) {
+        mUnrecordedLabel = asked.label;
+        std::optional<protocol_request> request = context.take_unrecorded_prompt();
+        if (std::exchange(mUnrecordedUnasked, false)) {
             support::fire_command(context, "editor.preferences.set", core::json::object({{"warnUnrecorded", false}}));
         }
         if (request.has_value()) {
-            (void) support::run_request(context, *request);
+            // A new one each time: an earlier request may still wait for its answer.
+            mUnrecordedRequest = std::make_unique<support::tracked_command>();
+            (void) mUnrecordedRequest->start(context, *std::move(request));
         }
     }
 

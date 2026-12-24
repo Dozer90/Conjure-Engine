@@ -92,7 +92,8 @@ namespace conjure::editor::kit {
     /// What a text, number or vector field reports in a frame, which feeds the undo stack's coalescing: started (an
     /// edit began), changed (the edit text changed), committed (the edit ended with a new value) or cancelled (it ended
     /// without one, Escape or the same text). submitted is true when Enter (or the keypad's) ended the edit, committed
-    /// or not: a form submits on it, as ImGui's EnterReturnsTrue did.
+    /// or not: a form submits on it, as ImGui's EnterReturnsTrue did. refused, of a number field alone, is a
+    /// cancelled edit whose text was no number the field's type holds.
     /// </summary>
     struct edit_result {
         bool started = false;
@@ -100,6 +101,7 @@ namespace conjure::editor::kit {
         bool committed = false;
         bool cancelled = false;
         bool submitted = false;
+        bool refused = false;
 
         [[nodiscard]] bool operator==(const edit_result &) const = default;
     };

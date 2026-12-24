@@ -14,6 +14,7 @@
 #include "conjure/core/types.h"
 #include "conjure/core/uuid.h"
 
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -83,6 +84,8 @@ namespace conjure::editor {
             u32 mSuppressRecording = 0;
             u32 mSuppressRevision = 0;                      // > 0 while history.undo / redo apply a step
             f64 mAsyncTimeoutSeconds = DEFAULT_ASYNC_TIMEOUT_SECONDS;
+            std::shared_ptr<const std::vector<core::uuid>> mNotedSelection = {};    // note_scene(); null once changed
+            core::event_subscription mSelectionChanged = {};
 
         public:
             command_dispatcher(editor_context &context, command_registry &registry, undo_stack &undo);
@@ -192,6 +195,13 @@ namespace conjure::editor {
             /// Asserted: the ticket is pending and its command is MUTATES.
             /// </summary>
             void complete_mutation(u64 ticket, command_outcome outcome);
+
+            /// <summary>
+            /// The selection and the unsaved mark as they are, for command_outcome::before. A handler that completes
+            /// its reply with succeed_mutation() calls it directly before it changes the scene; for any other command
+            /// the dispatcher does. The notes share one copy of the selection until that changes.
+            /// </summary>
+            [[nodiscard]] scene_note note_scene();
 
             /// <summary>
             /// True while the ticket is parked and not completed.
@@ -379,7 +389,6 @@ namespace conjure::editor {
 
         private:
             struct undo_excess;                             // which limit an undo record passes, and by how much
-            struct scene_before;                            // what put_back() gives back beside the inverse
             struct step_failure;                            // why a command of an undo or redo step failed
 
             // The commands of one undo ('undo') or redo step. When one fails, what ran before it is taken back with the
@@ -448,20 +457,14 @@ namespace conjure::editor {
               command_flags flags,
               const protocol_request &request,
               const command_outcome &outcome,
-              const undo_excess &excess,
-              const scene_before *before
+              const undo_excess &excess
             );
             void record_outcome(command_flags flags, const protocol_request &request, command_outcome &outcome);
 
-            /// <summary>
-            /// 'before' is the state a scene edit began in; null when nobody noted it (an ON_DISK command, an
-            /// asynchronous completion).
-            /// </summary>
             [[nodiscard]] protocol_response conclude_mutation(
               command_flags flags,
               const protocol_request &request,
-              command_outcome &outcome,
-              const scene_before *before = nullptr
+              command_outcome &outcome
             );
             [[nodiscard]] protocol_response announce_mutation(
               const protocol_request &request,

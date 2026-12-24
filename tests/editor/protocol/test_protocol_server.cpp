@@ -27,6 +27,7 @@
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -2812,6 +2813,28 @@ TEST_SUITE("editor/protocol/protocol_server") {
             CHECK(std::filesystem::is_regular_file(game));
             const std::string saved = editor_test::read_text_file(editor_test::test_scene_file(editor));
             CHECK(saved.find("of_the_client") != std::string::npos);
+        }
+        SUBCASE("with a transaction in front of it that the client, which leaves, never ends") {
+            // Begun after its client was gone, it stayed open for good: no undo and no other scene (F756).
+            const core::json::document create = core::json::object({{"name", "of_the_client"}});
+            const core::json::document group = core::json::object({{"label", "Of the client"}});
+            commands.insert(commands.begin(), pipelined_command("entity.create", create));
+            commands.insert(commands.begin(), pipelined_command("entity.create", create));
+            commands.insert(commands.begin(), pipelined_command("editor.begin_transaction", group));
+            const usize steps = editor.context().undo().size();
+            client.send_raw(pipelined_packet(commands));
+            editor.pump(1);
+            client.disconnect();
+            REQUIRE(editor_test::pump_until(editor, [&game]() {
+                std::error_code ignored = {};
+                return std::filesystem::is_regular_file(game, ignored);
+            }));
+            editor.pump(5);
+            CHECK_FALSE(editor.context().undo().has_open_transaction());
+            REQUIRE(editor.context().undo().size() == steps + 1);
+            CHECK(editor.context().undo().entries().back()->label == "Of the client");
+            CHECK(editor.context().undo().entries().back()->undo.size() == 2);
+            (void) editor.ok("scene.new", core::json::object({{"name", "Other"}, {"discard", true}}));
         }
         editor.context().imports().set_clock(nullptr);
     }

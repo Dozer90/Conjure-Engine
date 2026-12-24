@@ -1118,6 +1118,43 @@ TEST_SUITE("editor/kit/fields") {
         CHECK(log.cancelled == 2);
     }
 
+    TEST_CASE("number_field - an edit that ends with a text that is no number says so, no other end does") {
+        kit_test::kit_test_frame frame;
+        f64 value = 2.5;
+        u32 refused = 0;
+        u32 cancelled = 0;
+        u32 id = 0;
+        const rect bounds = rect::at(math::vec2(20.0f, 100.0f), math::vec2(100.0f, 22.0f));
+        const std::function<void()> draw = [&] {
+            (void) frame.frame([&] {
+                id = field_id("value");
+                const edit_result result = number_field("value", value, {}, bounds);
+                refused += result.refused ? 1 : 0;
+                cancelled += result.cancelled ? 1 : 0;
+            });
+        };
+        const auto type_and_press = [&](const char *text, ImGuiKey key) {
+            enter_on(id);
+            draw();
+            draw();
+            kit_test::type_text(text);
+            draw();
+            tap(key, draw);
+        };
+        draw();
+        type_and_press("8 GiB", ImGuiKey_Enter);
+        CHECK(refused == 1);
+        CHECK(cancelled == 1);
+        CHECK(value == 2.5);
+        // The same number, another one, and a text that was given up.
+        type_and_press("2.5", ImGuiKey_Enter);
+        type_and_press("4", ImGuiKey_Enter);
+        CHECK(value == 4.0);
+        type_and_press("8 GiB", ImGuiKey_Escape);
+        CHECK(value == 4.0);
+        CHECK(refused == 1);
+    }
+
     TEST_CASE("number_field - a press drags until released, Ctrl+click and a double click edit the text at once") {
         kit_test::kit_test_frame frame;
         f64 value = 4.0;

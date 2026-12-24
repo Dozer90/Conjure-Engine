@@ -123,7 +123,7 @@ class CONJURE_API undo_stack
 
 <div class="function-declaration" id="function-drop-redo-tail-1"><pre><code><a href="../../../engine/core/types.html#symbol-usize">usize</a> drop_redo_tail();</code></pre></div>
 
-<p>Removes every entry from the cursor up (the redo tail), with the same bookkeeping as <code>discard_at_cursor</code> (the bytes they held, one revision step when anything went). <code>history.undo</code> calls it after applying an entry that cannot be redone (a file it needs could not be kept). A deletion whose undo is still blocked, because something else has the place, is the only one to have its file: it becomes the next step to undo. So it does wherever else the redo tail goes. Returns how many entries left the redo tail.</p>
+<p>Removes every entry from the cursor up (the redo tail), with the same bookkeeping as <code>discard_at_cursor</code> (the bytes they held, one revision step when anything went). <code>history.undo</code> calls it after applying an entry that cannot be redone (a file it needs could not be kept). The files of a drop are deleted, being copies of what was dropped; one that may be the only copy is moved to .conjure/recovered. A deletion whose undo is still blocked, because something else has the place, is the only one to have its file: it becomes the next step to undo. So it does wherever else the redo tail goes. Returns how many entries left the redo tail.</p>
 
 #### `end_transaction` {#function-end-transaction}
 
@@ -227,7 +227,7 @@ class CONJURE_API undo_stack
 <div class="function-declaration" id="function-set-byte-budget-1"><pre><code><span class="k">void</span> set_byte_budget(
     <a href="../../../engine/core/types.html#symbol-usize">usize</a> bytes) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Changes the budget of the entries&#x27; memory and evicts entries until it holds: the oldest undo steps, then, with none left, the redo steps furthest from the cursor (a redo needs those before it).</p>
+<p>Changes the budget of the entries&#x27; memory and evicts entries until it holds: the oldest undo steps, then, with none left, the redo steps furthest from the cursor (a redo needs those before it). A budget that is not lower than before evicts nothing, also not a redone entry above it (<code>settle_step</code>).</p>
 
 #### `set_frozen` {#function-set-frozen}
 
@@ -331,7 +331,9 @@ class CONJURE_API undo_stack
 
 #### `evict` {#function-evict}
 
-<div class="function-declaration" id="function-evict-1"><pre><code><span class="k">void</span> evict();</code></pre></div>
+<div class="function-declaration" id="function-evict-1"><pre><code><span class="k">void</span> evict(
+    <span class="k">bool</span> byDepth = true,
+    <span class="k">bool</span> bySize = true);</code></pre></div>
 
 #### `find_transaction` {#function-find-transaction}
 

@@ -42,12 +42,15 @@ namespace conjure::editor {
         }
 
         /// <summary>
-        /// Lets the files of a change that was taken back for good be deleted: nobody can redo it.
+        /// Lets go of the files of a change that was taken back for good: nobody can redo it, and the project has the
+        /// contents of a copy again.
         /// </summary>
-        void expire_redo_files(const command_inverse &inverse) noexcept {
+        void release_files_of(const command_inverse &inverse) noexcept {
             for (const std::shared_ptr<undo_payload> &payload : inverse.payloads) {
                 if (payload->use() == undo_payload_use::REDO) {
                     payload->expire();
+                } else if (payload->use() == undo_payload_use::COPY) {
+                    payload->discard();
                 }
             }
         }
@@ -135,11 +138,6 @@ namespace conjure::editor {
     struct command_dispatcher::step_failure {
         std::optional<core::error> cause = std::nullopt;
         bool unchanged = false;
-    };
-
-    struct command_dispatcher::scene_before {
-        std::vector<core::uuid> selection = {};     // the primary last, as selection_set::set() takes it
-        bool dirty = false;
     };
 
     command_dispatcher::command_dispatcher(editor_context &context, command_registry &registry, undo_stack &undo) :
@@ -408,6 +406,19 @@ namespace conjure::editor {
         complete(ticket, std::move(response));
     }
 
+    scene_note command_dispatcher::note_scene() {
+        if (!mSelectionChanged.is_active()) {
+            mSelectionChanged = mContext->selection().on_changed().subscribe([this]() {
+                mNotedSelection.reset();
+            });
+            mNotedSelection.reset();
+        }
+        if (mNotedSelection == nullptr) {
+            mNotedSelection = std::make_shared<const std::vector<core::uuid>>(selection_of(*mContext));
+        }
+        return scene_note{mNotedSelection, mContext->scene_dirty()};
+    }
+
     bool command_dispatcher::is_pending(u64 ticket) const noexcept {
         for (const pending_request &pending : mPending) {
             if (pending.ticket == ticket) {
@@ -540,7 +551,7 @@ namespace conjure::editor {
                 } else {
                     step.complete(*mContext, inverse.fileEdit, true);
                     if (forGood) {
-                        expire_redo_files(inverse);
+                        release_files_of(inverse);
                     }
                 }
             }
@@ -652,7 +663,7 @@ namespace conjure::editor {
                 CONJURE_LOG_ERROR(LOG_EDITOR, "step rollback: '{}' failed: {}", inverse.name, rolledBack->errorMessage);
             } else {
                 step.complete(*mContext, inverse.fileEdit, true);
-                expire_redo_files(inverse);
+                release_files_of(inverse);
             }
         }
         --mSuppressRecording;
@@ -916,12 +927,13 @@ namespace conjure::editor {
         invocation.allowUnrecorded = allows_unrecorded(request);
         invocation.mayDiscard = request.changedScene != mContext->scene_generation();
         invocation.heldSince = request.heldSince;
-        const bool editsScene = has_flag(descriptor->flags, command_flags::MUTATES) &&
-          !has_flag(descriptor->flags, command_flags::NO_UNDO) && !has_flag(descriptor->flags, command_flags::ON_DISK);
-        scene_before before = {};
-        if (editsScene) {
-            before.selection = selection_of(*mContext);
-            before.dirty = mContext->scene_dirty();
+        // Only a scene edit that gets an undo record can turn out too large for one and be put back.
+        const bool mayBePutBack = has_flag(descriptor->flags, command_flags::MUTATES) &&
+          !has_flag(descriptor->flags, command_flags::ASYNC) && !has_flag(descriptor->flags, command_flags::NO_UNDO) &&
+          !has_flag(descriptor->flags, command_flags::ON_DISK) && mSuppressRecording == 0 && !mUndo->frozen();
+        std::optional<scene_note> before = std::nullopt;
+        if (mayBePutBack) {
+            before = note_scene();
         }
 
         if (has_flag(descriptor->flags, command_flags::ASYNC)) {
@@ -1033,7 +1045,8 @@ namespace conjure::editor {
         }
         command_outcome &value = outcome.value();
         if (has_flag(descriptor->flags, command_flags::MUTATES)) {
-            return conclude_mutation(descriptor->flags, request, value, editsScene ? &before : nullptr);
+            value.before = std::move(before);
+            return conclude_mutation(descriptor->flags, request, value);
         }
         if (!value.result.root().is_object()) {
             value.result = core::json::document::object();
@@ -1068,8 +1081,12 @@ namespace conjure::editor {
         asked.request = request;
         asked.label = std::string(details["label"].as_string());
         asked.reason = std::string(details["reason"].as_string());
-        asked.canRaiseLimit = details["limit"].as_string() == "size" &&
-          details["neededBytes"].as_u64() <= u64{MAX_UNDO_SIZE_MIB} * MIB;
+        const u64 neededBytes = details["neededBytes"].as_u64();
+        if (details["limit"].as_string() == "size" && neededBytes <= u64{MAX_UNDO_SIZE_MIB} * MIB) {
+            asked.neededSizeMib = (neededBytes + MIB - 1) / MIB;
+        }
+        const command_descriptor *descriptor = mRegistry->find(request.command);
+        asked.deletes = descriptor != nullptr && has_flag(descriptor->flags, command_flags::DELETES);
         response.asked = mContext->raise_unrecorded_prompt(std::move(asked));
     }
 
@@ -1113,8 +1130,7 @@ namespace conjure::editor {
     protocol_response command_dispatcher::conclude_mutation(
       command_flags flags,
       const protocol_request &request,
-      command_outcome &outcome,
-      const scene_before *before
+      command_outcome &outcome
     ) {
         if (!outcome.result.root().is_object()) {
             outcome.result = core::json::document::object();
@@ -1129,7 +1145,7 @@ namespace conjure::editor {
             if (!mUndo->fits(size)) {
                 const undo_excess excess = excess_of(size);
                 if (!allows_unrecorded(request)) {
-                    return put_back(flags, request, outcome, excess, before);
+                    return put_back(flags, request, outcome, excess);
                 }
                 outcome.unrecorded = true;
                 outcome.unrecordedReason = excess.reason;
@@ -1251,6 +1267,9 @@ namespace conjure::editor {
       u64 bytes,
       std::string_view cause
     ) {
+        if (cause.ends_with('.')) {
+            cause.remove_suffix(1);     // a message of the operating system: the reason ends the sentence itself
+        }
         undo_excess excess = {};
         excess.limit = "copy";
         excess.neededBytes = bytes;
@@ -1267,11 +1286,11 @@ namespace conjure::editor {
       command_flags flags,
       const protocol_request &request,
       const command_outcome &outcome,
-      const undo_excess &excess,
-      const scene_before *before
+      const undo_excess &excess
     ) {
         const bool editsScene = !has_flag(flags, command_flags::ON_DISK);
-        const bool wasDirty = before != nullptr ? before->dirty : mContext->scene_dirty();
+        const std::optional<scene_note> &before = outcome.before;
+        const bool wasDirty = before.has_value() ? before->dirty : mContext->scene_dirty();
         // Set aside, or the batch would collect what the inverse itself can take back, and its rollback make the
         // change again. It would also refuse an inverse that is a batch.
         batch_state *const batch = std::exchange(mBatch, nullptr);
@@ -1281,12 +1300,12 @@ namespace conjure::editor {
             restored = support::io_error("its files changed meanwhile");
         }
         if (restored.has_value()) {
-            expire_redo_files(*outcome.inverse);
+            release_files_of(*outcome.inverse);
             if (mContext->scene_dirty() != wasDirty) {
                 mContext->set_scene_dirty(wasDirty);
             }
-            if (before != nullptr) {
-                mContext->selection().set(before->selection);
+            if (before.has_value()) {
+                mContext->selection().set(*before->selection);
                 if (mContext->has_scene()) {
                     mContext->selection().rebuild(mContext->scene());
                 }

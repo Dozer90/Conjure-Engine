@@ -485,6 +485,13 @@ namespace conjure::editor::support {
     );
 
     /// <summary>
+    /// Notes the source at the asset path 'path' as written by the editor with the contents 'written'
+    /// (undo_payload_store::note_placed). For each write that history can undo, right after it: what another program
+    /// writes while the file is imported is not the editor's.
+    /// </summary>
+    void note_asset_write(editor_context &context, std::string_view path, std::span<const std::byte> written);
+
+    /// <summary>
     /// Record both versions of a file. A command that writes several files checks all of them together.
     /// </summary>
     void guard_asset_write(

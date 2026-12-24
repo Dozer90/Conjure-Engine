@@ -261,47 +261,62 @@ change. Open transactions stay open and empty, and the file edits kept while pla
 be allowed, and a step of undo, redo or a rollback is never checked. The asset commands know the size of their files, so
 they ask before they change anything (`command_dispatcher::reserve_undo`, `refuse_undo_files`). For every other command
 the dispatcher measures the record afterwards and takes the change back through its own inverse, with the selection and
-the unsaved mark of before (`put_back`); if that fails the change stands, the answer is `INTERNAL` and the history
+the unsaved mark of before (`put_back`; `command_outcome::before`, which a command that completes later notes itself
+with `command_dispatcher::note_scene`); if that fails the change stands, the answer is `INTERNAL` and the history
 starts new. A group whose commands fit one by one but not together (a batch, a transaction, the file edits of a play
 session, a drop) becomes one step per command, `<label> (2 of 3)`, with a WARN and `warning {code: "UNDO_STEP_SPLIT",
-message}` that says how many of its first commands no longer fit (`editor_context::push_undo_step`).
+message}` that says how many of its first commands no longer fit (`editor_context::push_undo_step`). When one of them
+does not fit even alone, because a limit was lowered meanwhile, the history starts new there; the message says so, and
+`UNDO_HISTORY_RESET` follows without a `cmd`.
 
 The window asks about such a change of its own ("Continue without undo?"). In a session run by a person the dispatcher
 hands a refused request of client 0 that `allowUnrecorded` would let run to the context
 (`editor_context::raise_unrecorded_prompt`), marks the answer `protocol_response::asked`, and nobody logs the refusal.
-`editor_workspace::draw_unrecorded_prompt` shows the question, after the trust question and after a drop's import.
-**Continue** sends the kept request with `allowUnrecorded` as if it had been sent when the question came: another scene
-or a change of play refuses a scene edit, and unsaved changes made meanwhile are not discarded. **Cancel** leaves no
-trace. A second refusal while the question is up is only logged. "Don't show this again" sets `warnUnrecorded` false
-once the person continues, and such changes then run at once; the commands flagged `deletes` ask either way.
+`editor_workspace::draw_unrecorded_prompt` shows the question, after the trust question, after a drop's import and after
+the question of an action that is held, such as a Quit. It names the least Size that would keep the change undoable, in
+the whole MiB its field takes. **Continue** sends the kept request with `allowUnrecorded` as if it had been sent when
+the question came: another scene or a change of play refuses a scene edit, and unsaved changes made meanwhile are not
+discarded; a message then says why nothing happened. **Cancel** leaves no trace. A second refusal while the question is
+up is only logged. "Don't show this again" sets `warnUnrecorded` false once the person continues, and such changes then
+run at once; the commands flagged `deletes` always ask, so their question has no such box.
 
 Files undo keeps on disk (F756). `undo_payload_store` holds them in `<project>/.conjure/undo/s<process>-<random>/`,
 one folder per editor session, made when the first file comes, marked by a lock file and removed with the store; the
-folder of an editor that crashed goes when the project is opened next, with a line in the log. A file is **moved** in
-when a command takes it out of the project and moved back when a step brings it back, so neither direction takes time
-or a second copy; it is copied only when the assets are on another drive or their mount is no folder on disk. An
+folder of an editor that crashed goes when the project is opened next, with a line in the log. `computer.txt` says whose
+folder it is: each computer cleans up its own only, since the lock of another one that shares the project may not be
+seen. A file is **moved** in when a command takes it out of the project and moved back when a step brings it back, so
+neither direction takes time or a second copy; it is copied only when the assets are on another drive or their mount is
+no folder on disk, under a `.part` name until the copy is complete. An
 `undo_payload` is the place of one such file, empty while the file is in the project. A request names it in its
 arguments and holds it in `command_request::payloads` / `command_inverse::payloads`; the arguments alone
 (`editor.batch`, `support::batch_args`) are not enough to carry one. Because steps move files, `history.undo` and
 `redo` count each step they applied anew (`undo_stack::settle_step`): over the limit the redo steps furthest away go
-first, then the oldest undo steps.
+first, then the oldest undo steps. A redone step above the limit stays, and only a limit that is lowered drops it: it
+may hold the only copy of a file.
 
 **A file that was moved out of the project is never deleted because its last holder goes.** Deleting is an act of its
 own: a limit pushes the step out, the history is cleared or starts new, a new edit drops the redo steps, the editor
-closes (all through `undo_entry::expire_files`), or the project has the contents again (a restore that is done, a
-rollback carried out to its end). In every other case the payload's destructor moves the file to
-`<project>/.conjure/recovered/` under its own name, numbered if that is taken, and a WARN names it. No sweep touches
-that folder. While a file moves, a note in the session's folder names it, so the next start rescues it should the
-editor end right then. A file that cannot be reached (an unplugged drive) is not "gone": the step stays.
+closes (all through `undo_entry::expire_files`), a drop that was undone cannot be redone (`undo_stack::drop_redo_tail`;
+a drop never overwrites, so its files are copies of what was dropped), or the project has the contents again (a restore
+that is done, a rollback carried out to its end, `discard_if_redundant` for a copy). In every other case the payload's
+destructor moves the file to `<project>/.conjure/recovered/` under its own name, numbered if that is taken, and a WARN
+names it. No sweep touches that folder. While a file moves, a note in the session's folder names it, so the next start
+rescues it should the editor end right then. A file that cannot be rescued is renamed in its place to
+`kept-<number>-<name>`, which takes no room on a full drive: no sweep deletes such a file, and every later one tries to
+rescue it. A folder whose note cannot be read stays as it is. A file that cannot be reached (an unplugged drive) is not
+"gone": the step stays.
 
 A step that fails halfway is taken back with its other direction, newest change first (`dispatch_inverses` and
 `dispatch_replays` get both); when all of that works, the step stays and can be tried again. A deletion whose undo is
 blocked by something in its place is still in effect: wherever the redo steps go, it moves below the cursor and stays
-a step to undo.
+a step to undo. So does every undo that left files alone, or skipped one it could not read, while it still has a file to
+bring back (`asset_edit::blockedRestore`).
 
-`support::matches_file` knows a file that undo moved, or an import placed, by its size, write time and file id
-(`core::vfs::identify_native_file`) and reads it only when they differ. A moved file was never hashed, so one that
-differs counts as changed and is left alone.
+`support::matches_file` knows a file the editor has written or moved by its size, write time and file id
+(`core::vfs::identify_native_file`) and reads it only when they differ. The store gives the contents of a file a number
+and notes, per path, which file has them (`undo_payload_store::note_placed`, `contents_at`). Every write the editor makes
+to an asset renews that note, so a step still knows its file after other steps wrote it anew. A moved file was never
+hashed, so one that differs counts as changed and is left alone.
 
 `<project>/.conjure` holds what belongs to one machine: the undo files, the cache, the agents' tokens. The editor makes
 the folder with a `.gitignore` of `*` when a project opens (`make_state_folder`) and leaves one that is there alone.
@@ -399,7 +414,8 @@ trust re-check dropped it) emits `warning {code: "PROJECT_OPEN_FAILED", message,
 in 64 KiB chunks through a `line_splitter` on a reader thread whose state is shared through a `shared_ptr`: the
 thread is left blocked at exit (documented) and never touches the destroyed transport. Once standard input
 has ended and every request that arrived before its end is answered (`protocol_server::poll` keeps the client until
-its backlog is empty and `editor_context::holds_work_of` finds nothing of it held, pending or unanswered, #356),
+its backlog is empty and `editor_context::holds_work_of` finds nothing of it held, pending or unanswered, #356; what a
+client that left opened with a held request is committed at that point, `mLeftClients`),
 `protocol_server::stdio_closed()` turns true and a headless `--ai-stdio` editor without a TCP server quits
 with 0 (`editor_application::run`). A headless session with a transport is paced
 (`make_engine_desc` sets `pacing.paceForcedDelta`, 06_engine_loop.md 3.3): 60 frames a second or `--target-hz`,

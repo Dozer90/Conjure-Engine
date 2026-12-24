@@ -674,6 +674,33 @@ TEST_SUITE("editor/ui/panels/asset_drop") {
         }
     }
 
+    TEST_CASE("regression - F756 a drop that cannot be redone deletes no file somebody changed after it") {
+        editor_test::headless_editor editor = {};
+        const testing::temp_directory outside("drop");
+        const std::array<std::string, 1> paths = {dropped_path(write_pack(outside))};
+        auto progress = std::make_shared<drop_progress>();
+        core::manual_clock clock = {};
+        drop_import_task task(progress, plan_drop(editor.context(), paths, 100), 0.0, clock);
+        (void) tick_out(task, editor.context());
+        REQUIRE(progress->phase == drop_phase::DONE);
+        const std::filesystem::path project = editor.project_directory();
+        const std::filesystem::path pack = project / "assets" / "Pack";
+        const std::filesystem::path changed = pack / "notes.txt";
+        std::ofstream(changed, std::ios::binary) << "changed by a person";
+        // This one makes the redo impossible.
+        std::ofstream(pack / "model" / "mine.txt", std::ios::binary) << "kept";
+
+        const core::json::document undone = editor.ok("history.undo");
+        CHECK(undone.root()["redoDropped"].as_u64() == 1);
+        CHECK_FALSE(editor.context().undo().can_redo());
+        CHECK(editor_test::read_text_file(changed) == "changed by a person");
+        CHECK(editor_test::read_text_file(pack / "model" / "mine.txt") == "kept");
+        CHECK_FALSE(std::filesystem::exists(pack / "art"));
+        // What the undo took out for the redo alone is gone with it.
+        CHECK(editor.context().undo().disk_size() == 0);
+        CHECK_FALSE(std::filesystem::exists(project / ".conjure" / "recovered"));
+    }
+
     TEST_CASE("drop_import_task - a file a protocol client deletes during the import does not stop the drop's undo") {
         editor_test::headless_editor editor = {};
         const testing::temp_directory outside("drop");

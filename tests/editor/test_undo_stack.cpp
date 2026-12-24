@@ -547,6 +547,37 @@ TEST_SUITE("editor/undo_stack") {
         CHECK(undo_file_count(project.path()) == 0);
     }
 
+    TEST_CASE("regression - F756 a limit that is not lowered leaves a redone entry above it alone") {
+        const testing::temp_directory project("undo");
+        undo_payload_store store(project.path());
+        undo_stack stack = {};
+        std::shared_ptr<undo_payload> payload = store.reserve(undo_payload_use::UNDO, "assets://stone.bin");
+        stack.push(entry_with("delete", payload));
+        (void) stack.pop_for_undo();
+        stack.set_limits(500, 4 * KIB);
+        (void) stack.pop_for_redo();
+        CONJURE_REQUIRE_OK(store.store(*payload, std::vector<std::byte>(9 * KIB)));
+        payload.reset();
+        (void) stack.settle_step(false);
+        SUBCASE("the same limits") {
+            stack.set_limits(500, 4 * KIB);
+        }
+        SUBCASE("a higher size, still too low") {
+            stack.set_limits(500, 8 * KIB);
+        }
+        SUBCASE("more steps") {
+            stack.set_limits(1000, 4 * KIB);
+        }
+        SUBCASE("fewer steps, which it is within") {
+            stack.set_limits(100, 4 * KIB);
+        }
+        CHECK(labels_of(stack) == std::vector<std::string>{"delete"});
+        CHECK(undo_file_count(project.path()) == 1);
+        stack.set_size_limit(2 * KIB);
+        CHECK(stack.size() == 0);
+        CHECK(undo_file_count(project.path()) == 0);
+    }
+
     TEST_CASE("undo_stack - the size limit counts memory and disk together and evicts the oldest entries' files") {
         const testing::temp_directory project("undo");
         undo_payload_store store(project.path());

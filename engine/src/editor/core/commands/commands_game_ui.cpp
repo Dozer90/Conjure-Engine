@@ -176,6 +176,7 @@ namespace conjure::editor::support {
             if (!written.has_value()) {
                 return io_error(std::format("cannot write '{}': {}", assetPath, written.get_error().message()));
             }
+            note_asset_write(context, assetPath, bytes_of(text));
             std::optional<assets::asset_id> id = database.find_by_path(assetPath);
             const bool added = !id.has_value();
             core::result<void> registered = core::result<void>::success();
@@ -205,6 +206,9 @@ namespace conjure::editor::support {
                 putBack = database.delete_asset(*id);
             } else if (previous.has_value()) {
                 putBack = files.write_file_atomic(assetPath, bytes_of(*previous));
+                if (putBack.has_value()) {
+                    note_asset_write(context, assetPath, bytes_of(*previous));
+                }
                 if (putBack.has_value() && id.has_value()) {
                     (void) import_now(context, database, *id);
                 }

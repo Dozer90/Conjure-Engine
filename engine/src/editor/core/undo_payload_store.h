@@ -18,7 +18,8 @@
 
 // The files undo keeps on disk instead of in memory (docs/design/04_editor.md D3, F756). They lie in
 // <project>/.conjure/undo/s<process>-<8 hex digits>/, one folder per editor session, which a lock file marks as in use.
-// The folder goes when the store does; one a crashed editor left goes when the project is opened next.
+// The folder goes when the store does; one a crashed editor left goes when the project is opened next on the same
+// computer. It says which one that was: another computer that shares the project may not see the lock.
 //
 // A file is moved in when a command takes it out of the project, and moved back when a step brings it back: the disk
 // holds it once, and on the project's own drive a move takes no time, whatever the size. A payload is therefore a place
@@ -28,7 +29,8 @@
 // out, the history is cleared or starts anew, a new edit drops the redo steps, the editor closes, or the project has
 // the file again. A payload that goes in any other way, because a step failed for example, moves its file to
 // <project>/.conjure/recovered/ under its own name and says so in the Console. Nothing in the editor removes a file
-// from there.
+// from there. A file that cannot be moved there gets a name in the session's folder that no clean-up deletes, and every
+// later one tries again.
 
 namespace conjure::editor {
 
@@ -68,18 +70,13 @@ namespace conjure::editor {
             std::string mName = "";                 // "0000000000000001.tmp"
             std::string mAsset = "";                // "assets://props/stone.png"
             std::optional<std::vector<std::byte>> mMemory = std::nullopt;   // undo_payload_store::remember
-            std::optional<core::vfs::native_file_identity> mPlaced = std::nullopt;  // undo_payload_store::note_placed
+            std::optional<u64> mContents = std::nullopt;
             u64 mByteSize = 0;
             undo_payload_use mUse = undo_payload_use::UNDO;
+            bool mCopied = false;
             bool mExpired = false;
 
             friend class undo_payload_store;
-            friend core::result<bool> is_placed_file(
-              const undo_payload &payload,
-              const core::vfs::file_system &files,
-              std::string_view path,
-              bool strict
-            );
 
         public:
             undo_payload(
@@ -134,6 +131,29 @@ namespace conjure::editor {
             }
 
             /// <summary>
+            /// Whether undo_payload_store::take() copied the file that is stored, so that the original was still in its
+            /// place then. One it moved exists nowhere else.
+            /// </summary>
+            [[nodiscard]] bool copied() const noexcept {
+                return stored() && mCopied;
+            }
+
+            /// <summary>
+            /// The number of the contents it has or had last (undo_payload_store::contents_at): take() sets it, and
+            /// give_back() notes the file under it.
+            /// </summary>
+            [[nodiscard]] std::optional<u64> contents() const noexcept {
+                return mContents;
+            }
+
+            /// <summary>
+            /// The same for contents that came from memory.
+            /// </summary>
+            void set_contents(u64 contents) noexcept {
+                mContents = contents;
+            }
+
+            /// <summary>
             /// The undo step is over by an act of its own: the last handle now deletes the file.
             /// </summary>
             void expire() noexcept {
@@ -180,6 +200,26 @@ namespace conjure::editor {
     /// </summary>
     [[nodiscard]] bool is_read_only_file(const core::vfs::file_system &files, std::string_view path);
 
+    /// <summary>
+    /// Which file is at 'path' of 'files' and which state of it, without reading it. std::nullopt when nothing is
+    /// there or it cannot be told, and for a file system that is no folder on disk.
+    /// </summary>
+    [[nodiscard]] std::optional<core::vfs::native_file_identity> identify_file(
+      const core::vfs::file_system &files,
+      std::string_view path
+    );
+
+    /// <summary>
+    /// After a deletion that failed: deletes the file of 'payload' when nobody can need it, because take() has copied
+    /// it and the original is seen at 'path' of 'files' in the same size. False, with nothing done, when that is not
+    /// certain, also when the place cannot be looked at. The payload's file may then be the only one there is.
+    /// </summary>
+    [[nodiscard]] bool discard_if_redundant(
+      undo_payload &payload,
+      core::vfs::file_system &files,
+      std::string_view path
+    );
+
     class undo_payload_store {
         public:
             static constexpr usize INLINE_LIMIT = 1 * MIB;      // of one request: more goes to files
@@ -188,19 +228,28 @@ namespace conjure::editor {
             static constexpr usize REMEMBERED_COUNT = 256;              // of the session
 
         private:
+            /// <summary>
+            /// A file as the editor put it in its place, or saw it there, and the number of its contents.
+            /// </summary>
+            struct placed_file {
+                core::vfs::native_file_identity identity = {};
+                u64 contents = 0;
+            };
+
             std::filesystem::path mProject = {};    // empty without a project
             std::shared_ptr<undo_session> mSession = {};
             core::file_lock mLock = {};             // on the session folder's lock file
             std::unordered_map<std::string, std::weak_ptr<undo_payload>> mLive = {};    // by name
             usize mPruneAt = 64;                    // how many of them let reserve() drop those that are gone
             std::deque<std::weak_ptr<undo_payload>> mRemembered = {};       // the oldest first
+            std::unordered_map<std::string, placed_file> mPlaced = {};      // by the path on disk (note_placed)
             u64 mNextIndex = 1;
 
         public:
             /// <summary>
-            /// Removes the folders that editors which are gone left in the project's undo folder, with a line in the
-            /// log, and creates nothing. A file such an editor was moving when it ended is rescued. An empty
-            /// 'projectRoot' makes a store that is not available.
+            /// Removes the folders that editors of this computer which are gone left in the project's undo folder, with
+            /// a line in the log, and creates nothing. A file such an editor was moving when it ended is rescued. An
+            /// empty 'projectRoot' makes a store that is not available.
             /// </summary>
             explicit undo_payload_store(const std::filesystem::path &projectRoot);
 
@@ -306,10 +355,33 @@ namespace conjure::editor {
             );
 
             /// <summary>
-            /// Has the payload know the file at 'path' of 'files' as the one it will take or has given back
-            /// (is_placed_file). give_back() does so itself.
+            /// Notes that the editor itself has just put the file at 'path' of 'files' there, with contents of the
+            /// number 'contents': their hash for contents that were in memory. To be called after every write of an
+            /// asset's source that history can undo, because several steps may know one file, and each undo and redo of
+            /// any of them writes it anew. give_back() does so itself.
             /// </summary>
-            void note_placed(undo_payload &payload, const core::vfs::file_system &files, std::string_view path) const;
+            void note_placed(const core::vfs::file_system &files, std::string_view path, u64 contents);
+
+            /// <summary>
+            /// The number of the contents that the file at 'path' of 'files' has now: the noted one while the file is
+            /// as it was noted, otherwise a new one, which is noted. So a file too large to read is told from another
+            /// one, and from itself once it has changed.
+            /// </summary>
+            [[nodiscard]] u64 contents_at(const core::vfs::file_system &files, std::string_view path);
+
+            /// <summary>
+            /// Whether the file at 'path' of 'files' is noted there with the contents 'contents' and was not written to
+            /// since: told from size, write time and file id, without reading it. 'strict' is for a caller that can
+            /// compare the contents otherwise: then any change of the file makes it false, so that a write whose time
+            /// was set back is not missed, and so does a volume that does not tell when a file changed. An error when
+            /// the file cannot be looked at.
+            /// </summary>
+            [[nodiscard]] core::result<bool> is_placed(
+              const core::vfs::file_system &files,
+              std::string_view path,
+              u64 contents,
+              bool strict
+            ) const;
 
         private:
             [[nodiscard]] core::result<std::string> write_beside(
@@ -319,25 +391,13 @@ namespace conjure::editor {
             );
             [[nodiscard]] core::result<void> make_session();
             void note_move(const undo_payload &payload) const;
+            [[nodiscard]] u64 contents_of(const std::filesystem::path &file) const;
             [[nodiscard]] bool file_is_intact(const undo_payload &payload) const;
             [[nodiscard]] std::filesystem::path file_of(const undo_payload &payload) const;
             void remove_dead_sessions() const;
 
             friend class undo_move_scope;
     };
-
-    /// <summary>
-    /// Whether the file at 'path' of 'files' is the one 'payload' has seen there last, not written to since: told from
-    /// size, write time and file id, without reading it. 'strict' is for a caller that can compare the contents
-    /// otherwise: then any change of the file makes it false, so that a write whose time was set back is not missed.
-    /// False too when nothing was noted; an error when the file cannot be looked at.
-    /// </summary>
-    [[nodiscard]] core::result<bool> is_placed_file(
-      const undo_payload &payload,
-      const core::vfs::file_system &files,
-      std::string_view path,
-      bool strict
-    );
 
     /// <summary>
     /// While one lives, a note in the undo folder names the files that are moved in and out of it. Should the editor

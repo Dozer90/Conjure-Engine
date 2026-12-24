@@ -186,9 +186,11 @@ namespace conjure::editor {
             /// <summary>
             /// Removes every entry from the cursor up (the redo tail), with the same bookkeeping as discard_at_cursor
             /// (the bytes they held, one revision step when anything went). history.undo calls it after applying an
-            /// entry that cannot be redone (a file it needs could not be kept). A deletion whose undo is still blocked,
-            /// because something else has the place, is the only one to have its file: it becomes the next step to
-            /// undo. So it does wherever else the redo tail goes. Returns how many entries left the redo tail.
+            /// entry that cannot be redone (a file it needs could not be kept). The files of a drop are deleted, being
+            /// copies of what was dropped; one that may be the only copy is moved to .conjure/recovered. A deletion
+            /// whose undo is still blocked, because something else has the place, is the only one to have its file: it
+            /// becomes the next step to undo. So it does wherever else the redo tail goes. Returns how many entries
+            /// left the redo tail.
             /// </summary>
             usize drop_redo_tail();
 
@@ -226,7 +228,8 @@ namespace conjure::editor {
 
             /// <summary>
             /// Changes the budget of the entries' memory and evicts entries until it holds: the oldest undo steps,
-            /// then, with none left, the redo steps furthest from the cursor (a redo needs those before it).
+            /// then, with none left, the redo steps furthest from the cursor (a redo needs those before it). A budget
+            /// that is not lower than before evicts nothing, also not a redone entry above it (settle_step).
             /// </summary>
             void set_byte_budget(usize bytes) noexcept;
 
@@ -345,7 +348,7 @@ namespace conjure::editor {
         private:
             undo_push push_entry(undo_entry entry);
             void append(undo_entry entry);
-            void evict();
+            void evict(bool byDepth = true, bool bySize = true);
             void drop_last_redo(usize blockedAt, bool expires);
             [[nodiscard]] bool is_over_size() const noexcept;
             void add_size(undo_entry &entry);

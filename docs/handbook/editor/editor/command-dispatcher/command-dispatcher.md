@@ -60,9 +60,11 @@ class CONJURE_API command_dispatcher
 <tr><td>private</td><td><code class="signature">m<wbr>Dispatching<wbr>Ticket</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Max<wbr>Pending<wbr>Per<wbr>Client</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature">DEFAULT_<wbr>MAX_<wbr>PENDING_<wbr>PER_<wbr>CLIENT</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mNextTicket</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">1</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Noted<wbr>Selection</code></td><td><code class="signature">std::<wbr>shared_<wbr>ptr&lt;<wbr><span class="k">const</span> std::<wbr>vector&lt;<wbr><a href="../../../engine/core/uuid/uuid.html">core::<wbr>uuid</a>&gt;&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>On<wbr>Local<wbr>Response</code></td><td><code class="signature"><a href="../../../engine/core/event/event.html">core::<wbr>event</a>&lt;<wbr><span class="k">const</span> <a href="../protocol/protocol-message/protocol-response.html">protocol_<wbr>response</a> &amp;&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mPending</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="command-dispatcher-pending-request.html">pending_<wbr>request</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mRegistry</code></td><td><code class="signature"><a href="../command-registry/command-registry.html">command_registry</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Selection<wbr>Changed</code></td><td><code class="signature"><a href="../../../engine/core/event/event-subscription.html">core::event_subscription</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Suppress<wbr>Recording</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Suppress<wbr>Revision</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Synchronous<wbr>Response</code></td><td><code class="signature">std::<wbr>optional&lt;<wbr><a href="../protocol/protocol-message/protocol-response.html">protocol_<wbr>response</a>&gt;</code></td><td><code class="signature">std::nullopt</code></td><td></td></tr>
@@ -215,6 +217,12 @@ class CONJURE_API command_dispatcher
 #### `max_pending_per_client` {#function-max-pending-per-client}
 
 <div class="function-declaration" id="function-max-pending-per-client-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/types.html#symbol-u32">u32</a> max_pending_per_client() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+#### `note_scene` {#function-note-scene}
+
+<div class="function-declaration" id="function-note-scene-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../editor-command/scene-note.html">scene_note</a> note_scene();</code></pre></div>
+
+<p>The selection and the unsaved mark as they are, for <code>command_outcome::before</code>. A handler that completes its reply with <code>succeed_mutation()</code> calls it directly before it changes the scene; for any other command the dispatcher does. The notes share one copy of the selection until that changes.</p>
 
 #### `on_local_response` {#function-on-local-response}
 
@@ -383,10 +391,7 @@ class CONJURE_API command_dispatcher
 <div class="function-declaration" id="function-conclude-mutation-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../protocol/protocol-message/protocol-response.html">protocol_response</a> conclude_mutation(
     <a href="../command-desc.html#symbol-command-flags">command_flags</a> flags,
     <span class="k">const</span> <a href="../protocol/protocol-message/protocol-request.html">protocol_request</a> &amp;request,
-    <a href="../editor-command/command-outcome.html">command_outcome</a> &amp;outcome,
-    <span class="k">const</span> <a href="../command-dispatcher.html">scene_before</a> *before = nullptr);</code></pre></div>
-
-<p><code>before</code> is the state a scene edit began in; <code>null</code> when nobody noted it (an <code>ON_DISK</code> command, an asynchronous completion).</p>
+    <a href="../editor-command/command-outcome.html">command_outcome</a> &amp;outcome);</code></pre></div>
 
 #### `dispatch_internal` {#function-dispatch-internal}
 
@@ -437,8 +442,7 @@ class CONJURE_API command_dispatcher
     <a href="../command-desc.html#symbol-command-flags">command_flags</a> flags,
     <span class="k">const</span> <a href="../protocol/protocol-message/protocol-request.html">protocol_request</a> &amp;request,
     <span class="k">const</span> <a href="../editor-command/command-outcome.html">command_outcome</a> &amp;outcome,
-    <span class="k">const</span> <a href="../command-dispatcher.html">undo_excess</a> &amp;excess,
-    <span class="k">const</span> <a href="../command-dispatcher.html">scene_before</a> *before);</code></pre></div>
+    <span class="k">const</span> <a href="../command-dispatcher.html">undo_excess</a> &amp;excess);</code></pre></div>
 
 <p>Takes back a change whose undo record turned out too large, through its own inverse, and answers <code>UNDO_TOO_LARGE</code>. When the inverse fails the change stands: <code>INTERNAL</code>, and the history starts new.</p>
 

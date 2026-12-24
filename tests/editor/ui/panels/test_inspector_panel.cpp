@@ -1165,6 +1165,35 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         CHECK(editor_test::read_text_file(file).find("Renamed cell") != std::string::npos);
     }
 
+    TEST_CASE("inspector_panel - an Apply too large to undo asks, and nothing is said below its button") {
+        editor_test::headless_editor editor = {};
+        const std::string root = editor.create_entity("Cell");
+        (void) editor.ok("prefab.create", core::json::object({{"entity", root}, {"path", "prefabs/cell"}}));
+        (void) editor.ok("entity.rename", core::json::object({{"entity", root}, {"name", "Renamed cell"}}));
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        select(editor, root);
+        draw(editor, panel, scope);
+        editor.context().undo().set_byte_budget(1);
+        editor.context().set_unrecorded_prompt_enabled(true);
+        const kit::record_item *apply = record().find(inspector_panel::APPLY_PREFAB_KEY);
+        REQUIRE(apply != nullptr);
+        activate(editor, panel, scope, apply->id);
+        REQUIRE(editor_test::pump_until(editor, [&] {
+            draw(editor, panel, scope);
+            return editor.context().unrecorded_prompt().has_value();
+        }));
+        draw(editor, panel, scope);
+        for (const kit::record_item &item : record().items()) {
+            const bool isProblem = item.kind == kit::widget_kind::LABEL && item.text == kit::colour_token::ERR;
+            CHECK_MESSAGE(!isProblem, text_of(item));
+        }
+        const std::filesystem::path file = editor.project_directory() / "assets" / "prefabs" / "cell.prefab.json";
+        CHECK(editor_test::read_text_file(file).find("Renamed cell") == std::string::npos);
+    }
+
     TEST_CASE("inspector_panel - says below Apply why a prefab inside another one was not applied") {
         editor_test::headless_editor editor = {};
         const testing::log_capture logs = {};

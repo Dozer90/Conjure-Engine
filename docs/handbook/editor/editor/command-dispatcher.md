@@ -28,12 +28,6 @@ kind: header
 
 ## Forward Declarations
 
-### `command_dispatcher::scene_before` {#symbol-command-dispatcher-scene-before}
-
-```cpp
-struct scene_before;
-```
-
 ### `command_dispatcher::step_failure` {#symbol-command-dispatcher-step-failure}
 
 ```cpp
@@ -141,6 +135,7 @@ an id of its own and keeps the response that echoes it; see [Panels](../user-int
 <a id="functions"></a>
 <a id="internals-and-algorithms"></a>
 <a id="structs-and-types"></a>
+<a id="symbol-command-dispatcher-scene-before"></a>
 <a id="tests"></a>
 <a id="threading-model"></a>
 <a id="variables-and-properties"></a>

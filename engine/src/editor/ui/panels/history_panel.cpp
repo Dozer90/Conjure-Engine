@@ -7,6 +7,7 @@
 #include "conjure/editor/undo_stack.h"
 
 #include "conjure/core/json/document.h"
+#include "conjure/core/string_utils.h"
 
 #include <algorithm>
 #include <array>
@@ -199,13 +200,12 @@ namespace conjure::editor::ui {
         const std::format_to_n_result written = std::format_to_n(
           mHint.data(),
           static_cast<std::ptrdiff_t>(mHint.size()),
-          "{} undo {}, {} redo {}, {} {}{}{}",
+          "{} undo {}, {} redo {}, {}{}{}",
           undo,
           display::noun_for(undo, "command", "commands"),
           redo,
           display::noun_for(redo, "command", "commands"),
-          bytes,
-          display::noun_for(bytes, "byte", "bytes"),
+          core::str::format_bytes(bytes),
           frozen ? "\n" : "",
           frozen ? FROZEN_HINT : std::string_view()
         );

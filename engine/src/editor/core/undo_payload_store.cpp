@@ -6,6 +6,7 @@
 #include "conjure/core/error.h"
 #include "conjure/core/log.h"
 #include "conjure/core/native_path.h"
+#include "conjure/core/platform_detect.h"
 #include "conjure/core/process.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/core/uuid.h"
@@ -13,6 +14,7 @@
 #include "conjure/core/vfs/path_utils.h"
 
 #include <algorithm>
+#include <array>
 #include <format>
 #include <fstream>
 #include <ios>
@@ -27,7 +29,7 @@ namespace conjure::editor {
         /// A file of the undo folder and the name to rescue it under: a line of the note.
         /// </summary>
         struct moved_file {
-            std::string file = "";      // "0000000000000001.tmp"
+            std::string file = "";      // "0000000000000001.tmp"; "kept-0000000000000001-stone.png" once marked
             std::string name = "";      // "stone.png"
         };
     }
@@ -47,7 +49,11 @@ namespace conjure::editor {
         constexpr std::string_view RECOVERED_FOLDER = "recovered";
         constexpr std::string_view LOCK_FILE_NAME = "session.lock";
         constexpr std::string_view NOTE_FILE_NAME = "moving.txt";
+        constexpr std::string_view COMPUTER_FILE_NAME = "computer.txt";     // whose session it is (names_this_computer)
         constexpr std::string_view PAYLOAD_EXTENSION = ".tmp";
+        constexpr std::string_view PART_EXTENSION = ".part";    // a copy that is not complete, its original still there
+        constexpr std::string_view KEPT_PREFIX = "kept-";       // a file no clean-up deletes (mark_stuck)
+        constexpr usize PAYLOAD_DIGITS = 16;
 
         [[nodiscard]] std::string utf8_of(const std::filesystem::path &path) {
             const std::u8string text = path.generic_u8string();
@@ -86,9 +92,24 @@ namespace conjure::editor {
         /// Whether 'name' is a payload's: 16 hex digits and ".tmp".
         /// </summary>
         [[nodiscard]] bool is_payload_name(std::string_view name) noexcept {
-            constexpr usize HEX_DIGITS = 16;
-            return name.size() == HEX_DIGITS + PAYLOAD_EXTENSION.size() && name.ends_with(PAYLOAD_EXTENSION) &&
-              name.find_first_not_of("0123456789abcdef") == HEX_DIGITS;
+            return name.size() == PAYLOAD_DIGITS + PAYLOAD_EXTENSION.size() && name.ends_with(PAYLOAD_EXTENSION) &&
+              name.find_first_not_of("0123456789abcdef") == PAYLOAD_DIGITS;
+        }
+
+        /// <summary>
+        /// Whether 'name' is one that mark_stuck() gives.
+        /// </summary>
+        [[nodiscard]] bool is_kept_name(std::string_view name) noexcept {
+            return name.starts_with(KEPT_PREFIX);
+        }
+
+        /// <summary>
+        /// This computer as a session's folder names it; "" when it has no name. Windows and a Linux under it share
+        /// their name, and neither sees the other's locks.
+        /// </summary>
+        [[nodiscard]] std::string this_computer() {
+            const std::string name = core::computer_name();
+            return name.empty() ? name : std::format("{} {}", CONJURE_PLATFORM_NAME, name);
         }
 
         /// <summary>
@@ -98,6 +119,14 @@ namespace conjure::editor {
         [[nodiscard]] std::string rescue_name(std::string_view text, std::string_view file) {
             const std::string_view name = text.substr(text.find_last_of("/\\") + 1);
             return std::string(core::vfs::path_utils::is_portable_name(name) ? name : file);
+        }
+
+        /// <summary>
+        /// The name to rescue the file under that mark_stuck() called 'file'.
+        /// </summary>
+        [[nodiscard]] std::string name_of_kept(std::string_view file) {
+            const usize start = KEPT_PREFIX.size() + PAYLOAD_DIGITS + 1;
+            return rescue_name(file.substr(std::min(start, file.size())), file);
         }
 
         /// <summary>
@@ -156,6 +185,19 @@ namespace conjure::editor {
 
         [[nodiscard]] bool is_there(const std::filesystem::path &path) {
             return core::vfs::native_kind_of(path).has_value();
+        }
+
+        /// <summary>
+        /// Whether the session's folder 'folder' is one of this computer, called 'computer'. A folder that does not say
+        /// belongs to nobody yet: its editor writes that before the folder gets anything else (make_session).
+        /// </summary>
+        [[nodiscard]] bool names_this_computer(const std::filesystem::path &folder, std::string_view computer) {
+            if (is_missing(folder / COMPUTER_FILE_NAME)) {
+                return is_there(folder);
+            }
+            const core::result<std::string> named =
+              core::vfs::native_file_system(folder, true).read_text_file(COMPUTER_FILE_NAME);
+            return !computer.empty() && named.has_value() && named.value() == computer;
         }
 
         /// <summary>
@@ -219,44 +261,113 @@ namespace conjure::editor {
         }
 
         /// <summary>
-        /// Adds a line to the note of 'folder'. A note that cannot be written does not stop the move: it only matters
-        /// should the editor end before the move does.
+        /// Adds a line to the note of 'folder'; false when it cannot be written. That does not stop a move: the note
+        /// only matters should the editor end before the move does.
         /// </summary>
-        void append_note(const std::filesystem::path &folder, const moved_file &moved) {
+        bool append_note(const std::filesystem::path &folder, const moved_file &moved) {
             std::ofstream stream(core::native_path(folder / NOTE_FILE_NAME), std::ios::binary | std::ios::app);
             stream << moved.file << '\t' << moved.name << '\n';
+            stream.close();
+            return stream.good();
         }
 
         /// <summary>
-        /// The files the note of 'folder' names. The folder may come with a project from anywhere, so nothing but the
-        /// names of payloads is taken from it.
+        /// The files the note of 'folder' names, none without a note. IO_ERROR when there is one that cannot be read.
+        /// The folder may come with a project from anywhere, so nothing but the names of payloads is taken from it.
         /// </summary>
-        [[nodiscard]] std::vector<moved_file> read_note(const std::filesystem::path &folder) {
+        [[nodiscard]] core::result<std::vector<moved_file>> read_note(const std::filesystem::path &folder) {
+            const std::filesystem::path note = folder / NOTE_FILE_NAME;
             std::vector<moved_file> files = {};
-            std::ifstream stream(core::native_path(folder / NOTE_FILE_NAME), std::ios::binary);
-            std::string line = "";
-            while (std::getline(stream, line)) {
-                const usize end = line.find('\t');
-                const std::string file = line.substr(0, end);
+            if (is_missing(note) && is_there(folder)) {
+                return files;
+            }
+            const core::result<std::string> text =
+              core::vfs::native_file_system(folder, true).read_text_file(NOTE_FILE_NAME);
+            if (!text.has_value()) {
+                return undo_io_error(std::format("cannot read '{}': {}", utf8_of(note), text.get_error().message()));
+            }
+            std::string_view rest = text.value();
+            while (!rest.empty()) {
+                const usize lineEnd = std::min(rest.find('\n'), rest.size());
+                const std::string_view line = rest.substr(0, lineEnd);
+                rest.remove_prefix(std::min(lineEnd + 1, rest.size()));
+                // A line that was cut short, as on a full drive, still names its file.
+                const usize tab = std::min(line.find('\t'), line.size());
+                const std::string file(line.substr(0, tab));
                 const bool isKnown = std::ranges::any_of(files, [&file](const moved_file &known) {
                     return known.file == file;
                 });
-                if (end != std::string::npos && is_payload_name(file) && !isKnown) {
-                    files.push_back({file, rescue_name(std::string_view(line).substr(end + 1), file)});
+                if (is_payload_name(file) && !isKnown) {
+                    files.push_back({file, rescue_name(line.substr(std::min(tab + 1, line.size())), file)});
                 }
             }
             return files;
         }
 
         /// <summary>
-        /// Writes the note of 'session' anew: the files that are stuck, or no note when there are none.
+        /// The files of 'folder' that mark_stuck() has marked. IO_ERROR when the folder cannot be listed.
         /// </summary>
-        void rewrite_note(undo_session &session) {
-            static_cast<void>(core::vfs::remove_native_entry(session.folder / NOTE_FILE_NAME));
-            for (const moved_file &moved : session.stuck) {
-                append_note(session.folder, moved);
+        [[nodiscard]] core::result<std::vector<moved_file>> marked_files(const std::filesystem::path &folder) {
+            const core::result<std::vector<core::vfs::native_entry>> entries =
+              core::vfs::list_native_directory(folder);
+            if (!entries.has_value()) {
+                return undo_io_error(entries.get_error().message());
             }
-            session.noted = !session.stuck.empty();
+            std::vector<moved_file> files = {};
+            for (const core::vfs::native_entry &entry : entries.value()) {
+                const std::string name = utf8_of(entry.path.filename());
+                if (is_kept_name(name)) {
+                    files.push_back({name, name_of_kept(name)});
+                }
+            }
+            return files;
+        }
+
+        /// <summary>
+        /// Gives a file that is stuck in 'folder' a name there that no clean-up deletes and every later one tries to
+        /// rescue. Unlike a line of the note, that takes no room on a full drive. False when it cannot be renamed.
+        /// </summary>
+        bool mark_stuck(const std::filesystem::path &folder, moved_file &moved) {
+            if (is_kept_name(moved.file)) {
+                return true;
+            }
+            constexpr usize MOST_EXTENSION_BYTES = 32;
+            const std::string prefix = std::format("{}{}-", KEPT_PREFIX, moved.file.substr(0, PAYLOAD_DIGITS));
+            const std::string extension = moved.name.substr(core::vfs::path_utils::stem(moved.name).size());
+            // The second one is for a file whose own name leaves no room for more.
+            const std::array<std::string, 2> names = {
+                prefix + moved.name,
+                prefix + "file" + (extension.size() <= MOST_EXTENSION_BYTES ? extension : std::string())
+            };
+            for (const std::string &name : names) {
+                if (core::vfs::move_native_entry(folder / path_of(moved.file), folder / path_of(name)).has_value()) {
+                    moved.file = name;
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Writes the note of 'session' anew: the stuck files that could not be marked, or no note when there are none.
+        /// False when it does not name them all now.
+        /// </summary>
+        bool rewrite_note(undo_session &session) {
+            std::string text = "";
+            for (const moved_file &moved : session.stuck) {
+                if (!is_kept_name(moved.file)) {
+                    text += std::format("{}\t{}\n", moved.file, moved.name);
+                }
+            }
+            session.noted = !text.empty();
+            if (text.empty()) {
+                static_cast<void>(core::vfs::remove_native_entry(session.folder / NOTE_FILE_NAME));
+                return true;
+            }
+            // In one step: on a full drive the note that is there stays.
+            return core::vfs::native_file_system(session.folder)
+              .write_file_atomic(NOTE_FILE_NAME, std::as_bytes(std::span(text)))
+              .has_value();
         }
 
         /// <summary>
@@ -285,12 +396,17 @@ namespace conjure::editor {
             rescue_stuck(session);
             report_rescued(session);
             if (!session.stuck.empty()) {
-                rewrite_note(session);
+                for (moved_file &moved : session.stuck) {
+                    static_cast<void>(mark_stuck(session.folder, moved));
+                }
+                const bool isMarked = rewrite_note(session);
                 CONJURE_LOG_WARN(
                   LOG_EDITOR,
-                  "The file of '{}' cannot be moved out of '{}'. The project's next start tries again.",
+                  "The file of '{}' cannot be moved out of '{}'. {}",
                   session.stuck.front().name,
-                  utf8_of(session.folder)
+                  utf8_of(session.folder),
+                  isMarked ? "The project's next start tries again." :
+                    "Copy it to a safe place before you open the project again: that may delete it."
                 );
                 lock.release();
                 return;
@@ -302,14 +418,20 @@ namespace conjure::editor {
                 return;
             }
             const std::filesystem::path lockFile = session.folder / LOCK_FILE_NAME;
+            const std::filesystem::path computerFile = session.folder / COMPUTER_FILE_NAME;
             usize files = 0;
             u64 bytes = 0;
             bool isEmpty = true;
             for (const core::vfs::native_entry &entry : entries.value()) {
-                if (entry.path.filename() == lockFile.filename()) {
+                if (entry.path.filename() == lockFile.filename() || entry.path.filename() == computerFile.filename()) {
                     continue;
                 }
-                const bool isPayload = is_payload_name(utf8_of(entry.path.filename()));
+                const std::string name = utf8_of(entry.path.filename());
+                if (is_kept_name(name)) {
+                    isEmpty = false;
+                    continue;
+                }
+                const bool isPayload = is_payload_name(name);
                 const core::result<u64> size = isPayload ? size_on_disk(entry.path) : core::result<u64>(u64{0});
                 if (!core::vfs::remove_native_entry(entry.path, core::vfs::read_only_files::REMOVE).has_value()) {
                     isEmpty = false;
@@ -332,6 +454,7 @@ namespace conjure::editor {
                 lock.release();
                 return;
             }
+            static_cast<void>(core::vfs::remove_native_entry(computerFile));
             if (!lock.held() || !lock.release_and_remove().has_value()) {
                 static_cast<void>(core::vfs::remove_native_entry(lockFile));
             }
@@ -408,25 +531,31 @@ namespace conjure::editor {
           (status.permissions() & ANY_WRITE) == std::filesystem::perms::none;
     }
 
-    core::result<bool> is_placed_file(
-      const undo_payload &payload,
-      const core::vfs::file_system &files,
-      std::string_view path,
-      bool strict
-    ) {
-        const std::optional<std::filesystem::path> file = path_on_disk(files, path);
-        if (!payload.mPlaced.has_value() || !file.has_value()) {
+    bool discard_if_redundant(undo_payload &payload, core::vfs::file_system &files, std::string_view path) {
+        if (!payload.copied()) {
             return false;
         }
-        const core::result<core::vfs::native_file_identity> now = core::vfs::identify_native_file(*file);
-        if (!now.has_value()) {
-            if (now.get_error().generic_code() == core::error_code::NOT_FOUND) {
-                return false;
-            }
-            return undo_io_error(now.get_error().message());
+        const core::result<core::vfs::file_stat> there = files.stat(path);
+        if (!there.has_value() || !there.value().isRegular || there.value().size != payload.byte_size()) {
+            return false;
         }
-        const core::vfs::native_file_identity &noted = *payload.mPlaced;
-        return now.value().same_file_and_time(noted) && (!strict || now.value().changeTime == noted.changeTime);
+        payload.discard();
+        return true;
+    }
+
+    std::optional<core::vfs::native_file_identity> identify_file(
+      const core::vfs::file_system &files,
+      std::string_view path
+    ) {
+        const std::optional<std::filesystem::path> file = path_on_disk(files, path);
+        if (!file.has_value()) {
+            return std::nullopt;
+        }
+        const core::result<core::vfs::native_file_identity> identity = core::vfs::identify_native_file(*file);
+        if (!identity.has_value()) {
+            return std::nullopt;
+        }
+        return identity.value();
     }
 
     /*===========================================================================*/
@@ -482,19 +611,24 @@ namespace conjure::editor {
         if (is_missing(file) && is_there(file.parent_path())) {
             return;     // somebody deleted it
         }
+        moved_file stuck = {mName, name};
+        bool isMarked = mark_stuck(mSession->folder, stuck);
+        if (!isMarked) {
+            isMarked = append_note(mSession->folder, stuck);
+            mSession->noted = true;
+        }
         CONJURE_LOG_WARN(
           LOG_EDITOR,
-          "Undo cannot bring back '{}' and could not move its file to '{}/{}': {}. It stays at '{}'; closing the "
-          "project tries again.",
+          "Undo cannot bring back '{}' and could not move its file to '{}/{}': {}. It stays at '{}'{}",
           mAsset,
           STATE_FOLDER,
           RECOVERED_FOLDER,
           moved.get_error().message(),
-          utf8_of(file)
+          utf8_of(mSession->folder / path_of(stuck.file)),
+          isMarked ? "; closing the project tries again." :
+            ". Copy it to a safe place before you close the editor: a later start may delete it."
         );
-        mSession->stuck.push_back({mName, name});
-        append_note(mSession->folder, mSession->stuck.back());
-        mSession->noted = true;
+        mSession->stuck.push_back(std::move(stuck));
     }
 
     /*===========================================================================*/
@@ -512,7 +646,7 @@ namespace conjure::editor {
             return;
         }
         if (mSession->noted && !mSession->folder.empty()) {
-            rewrite_note(*mSession);
+            static_cast<void>(rewrite_note(*mSession));
         }
         report_rescued(*mSession);
     }
@@ -586,6 +720,7 @@ namespace conjure::editor {
             ));
         }
         constexpr u32 ATTEMPTS = 4;
+        const std::string computer = this_computer();
         std::string failure = "every name tried is taken";
         for (u32 attempt = 0; attempt < ATTEMPTS; ++attempt) {
             const std::filesystem::path session = root / std::format(
@@ -604,20 +739,34 @@ namespace conjure::editor {
             if (!made) {
                 continue;
             }
-            core::result<core::file_lock> lock = core::file_lock::try_acquire(
-              session / LOCK_FILE_NAME,
-              core::file_lock_open::CREATE
-            );
-            // A volume without locks keeps the files all the same: nothing tells them from a live editor's later, so
-            // the folder of a crashed editor stays there.
-            const bool isHeld = lock.has_value() && lock.value().held();
-            if (isHeld || (!lock.has_value() && lock.get_error().generic_code() == core::error_code::UNSUPPORTED)) {
-                mLock = isHeld ? std::move(lock).value() : core::file_lock();
-                mSession->folder = session;
-                return core::result<void>::success();
+            // Before the lock file, which another computer may take for one nobody holds.
+            const core::result<void> named =
+              core::vfs::native_file_system(session).write_text_file(COMPUTER_FILE_NAME, computer);
+            if (named.has_value()) {
+                core::result<core::file_lock> lock = core::file_lock::try_acquire(
+                  session / LOCK_FILE_NAME,
+                  core::file_lock_open::CREATE
+                );
+                // A volume without locks keeps the files all the same: nothing tells them from a live editor's later,
+                // so the folder of a crashed editor stays there.
+                const bool isHeld = lock.has_value() && lock.value().held();
+                const bool hasNoLocks =
+                  !lock.has_value() && lock.get_error().generic_code() == core::error_code::UNSUPPORTED;
+                if (hasNoLocks) {
+                    // It was made all the same, and prepare() must not take it for one that is held.
+                    static_cast<void>(core::vfs::remove_native_entry(session / LOCK_FILE_NAME));
+                }
+                if (isHeld || hasNoLocks) {
+                    mLock = isHeld ? std::move(lock).value() : core::file_lock();
+                    mSession->folder = session;
+                    return core::result<void>::success();
+                }
+                failure = lock.has_value() ? "another program holds its lock file" : lock.get_error().message();
+            } else {
+                failure = named.get_error().message();
             }
             // Another editor that starts now may have removed the folder while it was still empty.
-            failure = lock.has_value() ? "another program holds its lock file" : lock.get_error().message();
+            static_cast<void>(core::vfs::remove_native_entry(session / COMPUTER_FILE_NAME));
             std::error_code ignored = {};
             std::filesystem::remove(core::native_path(session), ignored);
         }
@@ -709,12 +858,28 @@ namespace conjure::editor {
         }
         payload.mFile = file_of(payload);
         payload.mByteSize = bytes.size();
+        payload.mCopied = false;
         return core::result<void>::success();
     }
 
     void undo_payload_store::note_move(const undo_payload &payload) const {
-        append_note(mSession->folder, {payload.mName, rescue_name(payload.mAsset, payload.mName)});
+        static_cast<void>(append_note(
+          mSession->folder, {payload.mName, rescue_name(payload.mAsset, payload.mName)}
+        ));
         mSession->noted = true;
+    }
+
+    u64 undo_payload_store::contents_of(const std::filesystem::path &file) const {
+        // By the file and not by its path: a deletion renames it before the store gets it.
+        const core::result<core::vfs::native_file_identity> identity = core::vfs::identify_native_file(file);
+        if (identity.has_value()) {
+            for (const auto &entry : mPlaced) {
+                if (entry.second.identity.same_file_and_time(identity.value())) {
+                    return entry.second.contents;
+                }
+            }
+        }
+        return core::uuid::generate().high();
     }
 
     core::result<bool> undo_payload_store::take(
@@ -734,6 +899,8 @@ namespace conjure::editor {
                 return undo_io_error(std::format("cannot read '{}': {}", path, bytes.get_error().message()));
             }
             CONJURE_TRY(store(payload, bytes.value()));
+            payload.mContents = core::uuid::generate().high();
+            payload.mCopied = true;
             return false;
         }
         const undo_move_scope moving(*this);
@@ -741,16 +908,25 @@ namespace conjure::editor {
         const std::filesystem::path target = file_of(payload);
         // A link stays where it is, its file is copied: moved, it would name another place.
         const core::result<core::vfs::native_entry_kind> kind = core::vfs::native_kind_of(*source);
-        bool moved = false;
-        if (kind.has_value() && kind.value() == core::vfs::native_entry_kind::REGULAR_FILE) {
-            note_move(payload);
-            moved = core::vfs::move_native_entry(*source, target).has_value();
-        }
+        const u64 contents = contents_of(*source);
+        note_move(payload);
+        const bool moved = kind.has_value() && kind.value() == core::vfs::native_entry_kind::REGULAR_FILE &&
+          core::vfs::move_native_entry(*source, target).has_value();
         if (!moved) {
-            CONJURE_TRY(copy_on_disk(*source, target));
+            // The note names a copy only once it is complete: a part of a file is not worth a rescue, and the original
+            // is still in its place.
+            const std::filesystem::path part = std::filesystem::path(target).replace_extension(path_of(PART_EXTENSION));
+            CONJURE_TRY(copy_on_disk(*source, part));
+            const core::result<void> completed = core::vfs::move_native_entry(part, target);
+            if (!completed.has_value()) {
+                static_cast<void>(core::vfs::remove_native_entry(part, core::vfs::read_only_files::REMOVE));
+                return undo_io_error(completed.get_error().message());
+            }
         }
         payload.mFile = target;
         payload.mByteSize = size;
+        payload.mContents = contents;
+        payload.mCopied = !moved;
         return moved;
     }
 
@@ -767,7 +943,7 @@ namespace conjure::editor {
             if (core::vfs::move_native_entry(payload.mFile, *target).has_value()) {
                 payload.mFile.clear();
                 payload.mByteSize = 0;
-                note_placed(payload, files, path);
+                note_placed(files, path, payload.mContents.value_or(core::uuid::generate().high()));
                 return core::result<void>::success();
             }
         }
@@ -856,7 +1032,7 @@ namespace conjure::editor {
         if (!placed.has_value()) {
             return undo_io_error(std::format("cannot write '{}': {}", path, placed.get_error().message()));
         }
-        note_placed(payload, files, path);
+        note_placed(files, path, payload.mContents.value_or(core::uuid::generate().high()));
         if (payload.use() != undo_payload_use::COPY) {
             payload.discard();      // the project has the file again
         }
@@ -864,19 +1040,53 @@ namespace conjure::editor {
     }
 
     void undo_payload_store::note_placed(
-      undo_payload &payload,
       const core::vfs::file_system &files,
-      std::string_view path
-    ) const {
-        payload.mPlaced.reset();
+      std::string_view path,
+      u64 contents
+    ) {
         const std::optional<std::filesystem::path> file = path_on_disk(files, path);
-        if (!file.has_value()) {
-            return;
+        const std::optional<core::vfs::native_file_identity> identity = identify_file(files, path);
+        if (file.has_value() && identity.has_value()) {
+            mPlaced.insert_or_assign(utf8_of(*file), placed_file{*identity, contents});
         }
-        const core::result<core::vfs::native_file_identity> identity = core::vfs::identify_native_file(*file);
-        if (identity.has_value()) {
-            payload.mPlaced = identity.value();
+    }
+
+    u64 undo_payload_store::contents_at(const core::vfs::file_system &files, std::string_view path) {
+        const std::optional<std::filesystem::path> file = path_on_disk(files, path);
+        const std::optional<core::vfs::native_file_identity> identity = identify_file(files, path);
+        if (file.has_value() && identity.has_value()) {
+            const auto noted = mPlaced.find(utf8_of(*file));
+            if (noted != mPlaced.end() && noted->second.identity.same_file_and_time(*identity) &&
+              noted->second.identity.changeTime == identity->changeTime) {
+                return noted->second.contents;
+            }
         }
+        const u64 contents = core::uuid::generate().high();
+        note_placed(files, path, contents);
+        return contents;
+    }
+
+    core::result<bool> undo_payload_store::is_placed(
+      const core::vfs::file_system &files,
+      std::string_view path,
+      u64 contents,
+      bool strict
+    ) const {
+        const std::optional<std::filesystem::path> file = path_on_disk(files, path);
+        const auto found = file.has_value() ? mPlaced.find(utf8_of(*file)) : mPlaced.end();
+        if (found == mPlaced.end() || found->second.contents != contents) {
+            return false;
+        }
+        const core::result<core::vfs::native_file_identity> now = core::vfs::identify_native_file(*file);
+        if (!now.has_value()) {
+            if (now.get_error().generic_code() == core::error_code::NOT_FOUND) {
+                return false;
+            }
+            return undo_io_error(now.get_error().message());
+        }
+        const core::vfs::native_file_identity &noted = found->second.identity;
+        const bool isUntouched = noted.changeTime != 0 && now.value().changeTime == noted.changeTime;
+        return now.value().same_file_and_time(noted) && (!strict || isUntouched);
     }
 
     bool undo_payload_store::file_is_intact(const undo_payload &payload) const {
@@ -899,6 +1109,7 @@ namespace conjure::editor {
         }
         constexpr usize MOST_REMOVED = 8;       // a start must not wait for the leftovers of many crashes
         const std::string self = std::to_string(core::current_process_id());
+        const std::string computer = this_computer();
         usize removed = 0;
         for (const core::vfs::native_entry &entry : entries.value()) {
             const std::string name = utf8_of(entry.path.filename());
@@ -906,6 +1117,10 @@ namespace conjure::editor {
             // This process's own sessions are alive, and a network drive may give a process its own lock again.
             if (entry.kind != core::vfs::native_entry_kind::DIRECTORY || !is_session_name(name, process) ||
                 process == self) {
+                continue;
+            }
+            // One of another computer may be in use, whatever its lock looks like from here.
+            if (!names_this_computer(entry.path, computer)) {
                 continue;
             }
             core::result<core::file_lock> lock = core::file_lock::try_acquire(
@@ -923,10 +1138,23 @@ namespace conjure::editor {
             if (!lock.value().held()) {
                 continue;       // another editor has the project open
             }
+            core::result<std::vector<moved_file>> noted = read_note(entry.path);
+            const core::result<std::vector<moved_file>> marked = marked_files(entry.path);
+            if (!noted.has_value() || !marked.has_value()) {
+                // It may name the only copy of a file.
+                CONJURE_LOG_WARN(
+                  LOG_EDITOR,
+                  "The undo files of an editor that did not close stay in '{}': {}.",
+                  utf8_of(entry.path),
+                  (noted.has_value() ? marked : noted).get_error().message()
+                );
+                continue;
+            }
             undo_session dead = {};
             dead.recovered = mSession->recovered;
             dead.folder = entry.path;
-            dead.stuck = read_note(entry.path);
+            dead.stuck = std::move(noted).value();
+            dead.stuck.insert(dead.stuck.end(), marked.value().begin(), marked.value().end());
             remove_session(dead, lock.value(), true);
             ++removed;
             if (removed == MOST_REMOVED) {

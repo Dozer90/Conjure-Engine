@@ -262,6 +262,10 @@ namespace conjure::editor::ui {
             // Create prefab's prefab.create, answered once the new prefab loaded; made by the first Create.
             std::unique_ptr<support::tracked_command> mPrefabRequest{};
             std::string mPrefabMessageWaiting = "";     // a refusal that came after the dialog closed, held likewise
+            // The request of the last "Continue without undo", which may still be refused; and what it changes.
+            std::unique_ptr<support::tracked_command> mUnrecordedRequest{};
+            std::string mUnrecordedLabel = "";
+            std::string mUnrecordedMessageWaiting = "";     // its refusal, held likewise
             // A scene that waited for its imports while the open one got unsaved changes: its opening is asked for
             // anew once no dialog is up, so that the person decides about them. Shared with the action that waits.
             std::shared_ptr<std::string> mSceneToAskAgain = std::make_shared<std::string>();
@@ -283,6 +287,7 @@ namespace conjure::editor::ui {
             kit::rect mTabMenuAnchor = {};              // where that menu opens: the pointer at the right click
             i64 mUndoStepsField = 0;                    // Undo history's Steps, as typed
             i64 mUndoSizeField = 0;                     // and its Size, in MiB
+            std::string_view mUndoRefusedField = {};    // the one whose typed text was no number, until Apply said so
             void *mSettingsContext = nullptr;           // the ImGui context (opaque here) the open-panel settings
                                                         // handler is registered on
             const editor_module_consumer *mModuleConsumer = nullptr;   // the consumer mModulePanelsSubscription is on
@@ -738,6 +743,11 @@ namespace conjure::editor::ui {
             /// The question about a change too large to undo ("Continue without undo?").
             /// </summary>
             void draw_unrecorded_prompt(editor_context &context);
+
+            /// <summary>
+            /// The body of Edit > Preferences > Undo history. True when the dialog closes.
+            /// </summary>
+            [[nodiscard]] bool draw_undo_history(editor_context &context, kit::modal_dialog &dialog);
 
             /// <summary>
             /// True while the context holds a question for the person: whether to trust a project, or to go on
