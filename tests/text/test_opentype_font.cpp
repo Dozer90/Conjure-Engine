@@ -335,6 +335,76 @@ TEST_SUITE("text/opentype_font") {
         }
     }
 
+    TEST_CASE("opentype_font - maps a character through format 4 as OpenType defines when its caller asks for it") {
+        constexpr character_map_rule RULE = character_map_rule::OPENTYPE;
+        testing::ligature_font_options options = {};
+        const core::result<opentype_font> usual = opentype_font::parse(testing::make_ligature_font(options));
+        CONJURE_REQUIRE_OK(usual);
+        // On a map that is as it should be the rules agree, about unmapped characters too.
+        const core::result<opentype_font> same = opentype_font::parse(testing::make_ligature_font(options), RULE);
+        CONJURE_REQUIRE_OK(same);
+        for (u32 character = 0; character <= 0x10010; ++character) {
+            const char32_t at = static_cast<char32_t>(character);
+            if (same.value().glyph_for(at) != usual.value().glyph_for(at)) {
+                FAIL("U+", character, " maps to ", same.value().glyph_for(at));
+            }
+        }
+
+        SUBCASE("a glyphIdArray entry has its segment's idDelta added, modulo 65536, unless it is 0") {
+            options.equalGlyphArrayDelta = 5;
+            const core::result<opentype_font> up = opentype_font::parse(testing::make_ligature_font(options), RULE);
+            CONJURE_REQUIRE_OK(up);
+            CHECK(up.value().glyph_for(U'=') == glyph_id(ligature_glyph::EQUAL) + 5);
+            CHECK(up.value().glyph_for(U'-') == glyph_id(ligature_glyph::HYPHEN));
+            options.equalGlyphArrayDelta = 0xFFFF;
+            std::vector<std::byte> font = testing::make_ligature_font(options);
+            const core::result<opentype_font> down = opentype_font::parse(font, RULE);
+            CONJURE_REQUIRE_OK(down);
+            CHECK(down.value().glyph_for(U'=') == glyph_id(ligature_glyph::EQUAL) - 1);
+
+            // The array's one entry ends the subtable, whose length is two bytes in: 0 is no glyph, whatever idDelta.
+            const usize subtable = read_u32(font, table_record(font, "cmap") + 8) + 12;
+            const usize entry = subtable + read_u16(font, subtable + 2) - 2;
+            REQUIRE(read_u16(font, entry) == glyph_id(ligature_glyph::EQUAL));
+            write_u16(font, entry, 0);
+            const core::result<opentype_font> none = opentype_font::parse(font, RULE);
+            CONJURE_REQUIRE_OK(none);
+            CHECK(none.value().glyph_for(U'=') == 0);
+        }
+        SUBCASE("the three search fields are not read") {
+            std::vector<std::byte> font = testing::make_ligature_font(options);
+            const usize subtable = read_u32(font, table_record(font, "cmap") + 8) + 12;
+            for (const u16 value : {u16{0}, u16{0x7FF0}}) {
+                CAPTURE(value);
+                write_u16(font, subtable + 8, value);
+                write_u16(font, subtable + 10, value);
+                write_u16(font, subtable + 12, value);
+                const core::result<opentype_font> parsed = opentype_font::parse(font, RULE);
+                CONJURE_REQUIRE_OK(parsed);
+                CHECK(parsed.value().characters() == usual.value().characters());
+            }
+        }
+        SUBCASE("a glyphIdArray entry outside the character map gives glyph 0") {
+            options.equalGlyphArrayDelta = 5;
+            std::vector<std::byte> font = testing::make_ligature_font(options);
+            const usize subtable = read_u32(font, table_record(font, "cmap") + 8) + 12;
+            const usize segments = static_cast<usize>(read_u16(font, subtable + 6)) / 2;
+            usize ranged = 0;
+            for (usize segment = 0; segment < segments; ++segment) {
+                const usize rangeOffset = subtable + 16 + segments * 6 + segment * 2;
+                if (read_u16(font, rangeOffset) != 0) {
+                    write_u16(font, rangeOffset, 0xFFF0);
+                    ++ranged;
+                }
+            }
+            REQUIRE(ranged == 1);
+            const core::result<opentype_font> parsed = opentype_font::parse(font, RULE);
+            CONJURE_REQUIRE_OK(parsed);
+            CHECK(parsed.value().glyph_for(U'=') == 0);
+            CHECK(parsed.value().glyph_for(U'-') == glyph_id(ligature_glyph::HYPHEN));
+        }
+    }
+
     TEST_CASE("opentype_font - characters() is every character glyph_for() gives a glyph, in order") {
         const auto swept = [](const opentype_font &font) {
             std::vector<std::pair<char32_t, u16>> characters = {};

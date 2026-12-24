@@ -574,7 +574,7 @@ TEST_SUITE("text/font_importer") {
             {static_cast<char16_t>(0xFFFE), static_cast<u16>(first + 3)},
         };
         std::vector<std::byte> face = make_ligature_font(options);
-        const core::result<opentype_font> parsed = opentype_font::parse(face);
+        const core::result<opentype_font> parsed = opentype_font::parse(face, character_map_rule::OPENTYPE);
         CONJURE_REQUIRE_OK(parsed);
         const std::span<const std::byte> cmap = parsed.value().table(opentype_tag("cmap"));
         // The format 4 subtable starts 12 bytes in: 14 bytes, the end codes, 2 bytes, the start codes, the deltas.
@@ -595,6 +595,26 @@ TEST_SUITE("text/font_importer") {
         CHECK(family.glyph_for(U'\uFFFD') == first + 2);
         CHECK(family.glyph_for(static_cast<char32_t>(0xFFFE)) == 0);
         CHECK(family.glyph_for(static_cast<char32_t>(0xFFFF)) == 0);
+    }
+
+    TEST_CASE("font importers - a character map is read as OpenType defines it, not as the editor's rasteriser does") {
+        // Search fields of 0 leave stb_truetype on the first segment, and it adds no idDelta to the glyph of '='.
+        ligature_font_options options = {};
+        const font_family expected = text_import_fixture().family_of(make_ligature_font(options));
+        options.zeroSearchFields = true;
+        const std::vector<std::byte> searched = make_ligature_font(options);
+        text_import_fixture fixture = {};
+        const font_family family = fixture.family_of(searched);
+        CHECK(fixture.warnings.empty());
+        for (const char32_t character : MUTATION_CHARACTERS) {
+            CHECK(family.glyph_for(character) == expected.glyph_for(character));
+        }
+        CHECK(file_facts(searched).root()["coverage"]["BASIC_LATIN"].as_u64() == 10);
+        options.zeroSearchFields = false;
+        options.equalGlyphArrayDelta = 5;
+        const font_family shifted = fixture.family_of(make_ligature_font(options));
+        CHECK(shifted.glyph_for(U'=') == glyph_id(ligature_glyph::EQUAL) + 5);
+        CHECK(shifted.glyph_for(U'-') == glyph_id(ligature_glyph::HYPHEN));
     }
 
     TEST_CASE("font_importer - kerning is cooked between 1024 glyphs at most, those of the glyph sets first") {
@@ -1085,7 +1105,9 @@ TEST_SUITE("text/font_importer") {
             }
             const core::result<face_metrics> metrics = read_face_metrics(mutated);
             checksum += metrics.has_value() ? static_cast<u64>(metrics.value().unitsPerEm) : u64{0};
-            const core::result<opentype_font> font = opentype_font::parse(mutated);
+            const character_map_rule rule =
+              copy % 2 == 0 ? character_map_rule::OPENTYPE : character_map_rule::STB_TRUETYPE;
+            const core::result<opentype_font> font = opentype_font::parse(mutated, rule);
             if (!font.has_value()) {
                 ++refused;
                 continue;

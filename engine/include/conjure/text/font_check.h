@@ -1,5 +1,7 @@
 #pragma once
 
+#include "conjure/text/opentype_font.h"
+
 #include "conjure/core/api.h"
 #include "conjure/core/result.h"
 #include "conjure/core/types.h"
@@ -23,9 +25,10 @@
 // table directory, the tables the rasteriser reads at load (the em within the 16 to 16384 units OpenType allows), and
 // the glyph locations of every glyph: each lies inside the glyph table, in order, and each glyph that is not empty
 // holds at least its 10-byte header, so the glyph box the rasteriser reads for any glyph id below the glyph count lies
-// inside the file. It computes the glyph of every character the caller names the way the rasteriser does
-// (opentype_font.h's format4_glyph and format12_glyph): every read stays inside the character map, every glyph id is
-// below the glyph count, and some printable ASCII character among them has a glyph.
+// inside the file. It computes the glyph of every character the caller names (opentype_font.h's format4_glyph and
+// format12_glyph) the way the rasteriser does, or, for a caller that hands its rasteriser glyph ids as the font
+// importers do, the way OpenType defines (character_map_rule): every read stays inside the character map, every glyph
+// id is below the glyph count, and some printable ASCII character among them has a glyph.
 //
 // Rasterisers load each component of a composite glyph as often as it is named, so a font of a kilobyte whose glyphs
 // each name the next one twice would keep them busy for hours. The check follows the components of every composite
@@ -63,11 +66,13 @@ namespace conjure::text {
     /// <summary>
     /// Checks that a rasteriser can load the data and give every character of the ranges a glyph without reading
     /// outside it (see the header comment); INVALID_ARGUMENT with a sentence saying what is wrong otherwise. The ranges
-    /// should hold some printable ASCII, which the check requires a glyph for.
+    /// should hold some printable ASCII, which the check requires a glyph for. 'rule' is how the caller gets its
+    /// characters' glyphs: the one it gives opentype_font::parse, or the default where the rasteriser maps them itself.
     /// </summary>
     [[nodiscard]] CONJURE_API core::result<void> check_font_data(
       std::span<const std::byte> data,
       std::span<const character_range> characters,
-      font_outlines outlines = font_outlines::TRUE_TYPE
+      font_outlines outlines = font_outlines::TRUE_TYPE,
+      character_map_rule rule = character_map_rule::STB_TRUETYPE
     );
 }

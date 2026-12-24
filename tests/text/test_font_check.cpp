@@ -258,6 +258,27 @@ TEST_SUITE("text/font_check") {
         CHECK(check_font_data(tilde, belowTilde).has_value());
     }
 
+    TEST_CASE("check_font_data - computes a character's glyph by its caller's character map rule") {
+        constexpr font_outlines TRUE_TYPE = font_outlines::TRUE_TYPE;
+        // '=' takes a glyph the font has from the map's array; with its segment's idDelta it is one it does not have.
+        testing::ligature_font_options options = {};
+        options.equalGlyphArrayDelta = 5000;
+        const std::vector<std::byte> shifted = testing::make_ligature_font(options);
+        CHECK(check_font_data(shifted, ASCII).has_value());
+        const core::result<void> refused = check_font_data(shifted, ASCII, TRUE_TYPE, character_map_rule::OPENTYPE);
+        REQUIRE_FALSE(refused.has_value());
+        CHECK(std::string(refused.get_error().message()).find("U+003D glyph 50") != std::string::npos);
+
+        // A search range far past the map: stb_truetype would read there, and OpenType's rule does not look at it.
+        std::vector<std::byte> font = testing::make_ligature_font();
+        const std::size_t rangeShift = table_offset(font, "cmap") + 12 + 12;
+        REQUIRE(rangeShift + 2 <= font.size());
+        font[rangeShift] = std::byte{0x7F};
+        font[rangeShift + 1] = std::byte{0xF0};
+        CHECK(refusal(font, ASCII) == "its character map points outside itself");
+        CHECK(check_font_data(font, ASCII, TRUE_TYPE, character_map_rule::OPENTYPE).has_value());
+    }
+
     TEST_CASE("check_font_data - a font that passes is checked without allocating") {
         // The module's memory budget (tools/portability/memory_budgets.json): the check reads the caller's bytes in
         // place and allocates only the message of a refusal.

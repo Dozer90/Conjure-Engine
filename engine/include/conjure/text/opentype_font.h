@@ -15,11 +15,13 @@
 // specification; no other engine's code. ImGui-free.
 //
 // The character map is the subtable stb_truetype (ImGui's rasteriser) selects, the last Unicode record of the table
-// (Windows Unicode BMP or full repertoire, or any Unicode platform record), and a character's glyph is computed the
-// way stb_truetype computes it (format4_glyph, format12_glyph, which the font check shares, font_check.h), so a
-// character maps to the glyph ImGui draws for it, even where stb_truetype departs from the specification; formats 4
-// and 12 are read, as the font check requires. Every read is bounds-checked: parse() refuses data whose directory,
-// required tables or character map do not fit, and a lookup that would leave the character map gives glyph 0.
+// (Windows Unicode BMP or full repertoire, or any Unicode platform record); formats 4 and 12 are read, as the font
+// check requires. Who draws decides how a format 4 map is read (character_map_rule). The editor's kit draws with
+// stb_truetype, so there a character maps to the glyph ImGui draws for it, even where stb_truetype departs from the
+// specification. A game's text hands FreeType glyph ids, so the font importers read the map as OpenType defines it. The
+// font check shares both ways (format4_glyph, format12_glyph; font_check.h). Every read is bounds-checked: parse()
+// refuses data whose directory, required tables or character map do not fit, and a lookup that would leave the
+// character map gives glyph 0.
 //
 // Kerning (docs/design/19_ui_system.md 12.1.5): neither stb_truetype nor FreeType reads it fully, so the reader does.
 // A font whose GPOS table has a 'kern' feature with lookups kerns through the pair adjustment lookups (type 2,
@@ -48,17 +50,29 @@ namespace conjure::text {
     inline constexpr u16 MAX_UNITS_PER_EM = 16384;
 
     /// <summary>
-    /// The glyph a format 4 character map subtable (at 'subtable' inside 'table', the cmap table) gives a character,
-    /// computed the way stb_truetype's stbtt_FindGlyphIndex computes it: its binary search driven by the header's
-    /// searchRange, entrySelector and rangeShift, whatever their values, then the segment it lands on, and a glyph
-    /// read from glyphIdArray taken as it is (stb_truetype adds no idDelta to it, unlike the specification). 0 for an
-    /// unmapped character. False when a read it takes would leave the table ('outGlyph' is then 0).
+    /// How a format 4 character map is read. The two agree on a map whose search fields are right and whose
+    /// glyphIdArray segments have an idDelta of 0, as most fonts' are.
+    /// </summary>
+    enum class character_map_rule : u8 {
+        STB_TRUETYPE = 0,   // as ImGui's rasteriser reads it, for text that ImGui draws
+        OPENTYPE            // as the specification defines it, for text whose glyph ids the engine chooses
+    };
+
+    /// <summary>
+    /// The glyph a format 4 character map subtable (at 'subtable' inside 'table', the cmap table) gives a character.
+    /// STB_TRUETYPE computes it the way stb_truetype's stbtt_FindGlyphIndex does: a binary search driven by the
+    /// header's searchRange, entrySelector and rangeShift, whatever their values, then the segment it lands on, and a
+    /// glyph read from glyphIdArray taken as it is. OPENTYPE searches the segments by their count for the first that
+    /// ends at or after the character, whatever those three fields say, and adds the segment's idDelta, modulo 65536,
+    /// to a glyphIdArray entry other than 0. 0 for an unmapped character. False when a read it takes would leave the
+    /// table ('outGlyph' is then 0).
     /// </summary>
     [[nodiscard]] CONJURE_API bool format4_glyph(
       std::span<const std::byte> table,
       u64 subtable,
       char32_t character,
-      u16 &outGlyph
+      u16 &outGlyph,
+      character_map_rule rule = character_map_rule::STB_TRUETYPE
     ) noexcept;
 
     /// <summary>
@@ -138,6 +152,7 @@ namespace conjure::text {
             font_table mCharacterMapTable = {};                     // the cmap table
             u32 mCharacterMap = 0;                                  // the selected subtable, from the table start
             u16 mCharacterMapFormat = 0;                            // 4 or 12
+            character_map_rule mCharacterMapRule = character_map_rule::STB_TRUETYPE;
             u16 mGlyphCount = 0;
             u16 mLongMetrics = 0;                                   // hhea numberOfHMetrics
             u32 mHorizontalMetrics = 0;                             // hmtx offset
@@ -162,9 +177,13 @@ namespace conjure::text {
             /// <summary>
             /// Parses font data: INVALID_ARGUMENT with a sentence saying what is wrong when it is not a single sfnt
             /// font (collections are refused), its directory or a table lies outside it, head, hhea, hmtx, maxp or
-            /// cmap is missing or short, or it has no Unicode character map of format 4 or 12 that fits.
+            /// cmap is missing or short, or it has no Unicode character map of format 4 or 12 that fits. 'rule' is how
+            /// glyph_for() and characters() read a format 4 map.
             /// </summary>
-            [[nodiscard]] static core::result<opentype_font> parse(std::vector<std::byte> data);
+            [[nodiscard]] static core::result<opentype_font> parse(
+              std::vector<std::byte> data,
+              character_map_rule rule = character_map_rule::STB_TRUETYPE
+            );
 
             [[nodiscard]] std::span<const std::byte> data() const noexcept {
                 return mData;
@@ -184,7 +203,7 @@ namespace conjure::text {
             [[nodiscard]] std::span<const std::byte> table(u32 tag) const noexcept;
 
             /// <summary>
-            /// The glyph the character map gives a character, as stb_truetype computes it (see the header comment);
+            /// The glyph the character map gives a character, by the rule parse() was given (see the header comment);
             /// 0 (.notdef) when it maps none, maps one the font does not have, or the lookup would leave the map.
             /// </summary>
             [[nodiscard]] u16 glyph_for(char32_t character) const noexcept;

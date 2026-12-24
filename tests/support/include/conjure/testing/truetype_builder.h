@@ -313,9 +313,9 @@ namespace conjure::testing {
         // Not 0: '~' maps to this glyph (an extra one), so a test can start a chain of substitutions anywhere.
         u16 tildeGlyph = 0;
         // Not 0: '=' maps through the character map's glyphIdArray, its segment's idDelta this value (which
-        // stb_truetype does not add to a glyphIdArray entry).
+        // OpenType adds to a glyphIdArray entry and stb_truetype does not).
         u16 equalGlyphArrayDelta = 0;
-        // The format 4 subtable's searchRange, entrySelector and rangeShift are 0 (the rasteriser's search then
+        // The format 4 subtable's searchRange, entrySelector and rangeShift are 0 (stb_truetype's search then
         // only ever lands on the first segment, ' ').
         bool zeroSearchFields = false;
         // The outline glyphs of outline_glyph, mapped from 'o' and 'v' (outline_glyph_id gives their ids).

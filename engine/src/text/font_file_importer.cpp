@@ -203,7 +203,8 @@ namespace conjure::text::detail {
         const core::result<void> checked = check_font_data(
           context.source_bytes(),
           printable,
-          font_outlines::TRUE_TYPE_OR_CFF
+          font_outlines::TRUE_TYPE_OR_CFF,
+          character_map_rule::OPENTYPE
         );
         if (!checked.has_value()) {
             return core::make_error(
@@ -214,7 +215,8 @@ namespace conjure::text::detail {
             );
         }
         core::result<opentype_font> parsed = opentype_font::parse(
-          std::vector<std::byte>(context.source_bytes().begin(), context.source_bytes().end())
+          std::vector<std::byte>(context.source_bytes().begin(), context.source_bytes().end()),
+          character_map_rule::OPENTYPE
         );
         if (!parsed.has_value()) {
             return core::make_error(

@@ -91,7 +91,8 @@ namespace conjure::text {
           std::span<const std::byte> table,
           u64 subtable,
           u16 glyphCount,
-          std::span<const character_range> characters
+          std::span<const character_range> characters,
+          character_map_rule rule
         ) {
             if (!in_range(table, subtable, 14)) {
                 return unusable("its character map is cut short");
@@ -109,7 +110,7 @@ namespace conjure::text {
             for (const character_range &range : characters) {
                 for (char32_t character = range.first; character <= range.last; ++character) {
                     u16 glyph = 0;
-                    if (!format4_glyph(table, subtable, character, glyph)) {
+                    if (!format4_glyph(table, subtable, character, glyph, rule)) {
                         return unusable("its character map points outside itself");
                     }
                     CONJURE_TRY(check_glyph_id(character, glyph, glyphCount));
@@ -163,7 +164,8 @@ namespace conjure::text {
         [[nodiscard]] core::result<void> check_character_map(
           std::span<const std::byte> table,
           u16 glyphCount,
-          std::span<const character_range> characters
+          std::span<const character_range> characters,
+          character_map_rule rule
         ) {
             if (table.size() < 4) {
                 return unusable("its character map is cut short");
@@ -193,7 +195,7 @@ namespace conjure::text {
             }
             const u16 format = read_u16(table, subtable);
             if (format == 4) {
-                return check_format4(table, subtable, glyphCount, characters);
+                return check_format4(table, subtable, glyphCount, characters, rule);
             }
             if (format == 12) {
                 return check_format12(table, subtable, glyphCount, characters);
@@ -577,7 +579,8 @@ namespace conjure::text {
     core::result<void> check_font_data(
       std::span<const std::byte> data,
       std::span<const character_range> characters,
-      font_outlines outlines
+      font_outlines outlines,
+      character_map_rule rule
     ) {
         if (data.size() < TABLE_DIRECTORY_OFFSET) {
             return unusable("it is too short to be a font");
@@ -683,6 +686,6 @@ namespace conjure::text {
             CONJURE_TRY(check_glyph_locations(data, head, loca, glyf, glyphCount));
             CONJURE_TRY(composite_walk(data, head, loca, glyf, glyphCount).check());
         }
-        return check_character_map(data.subspan(cmap.offset, cmap.length), glyphCount, characters);
+        return check_character_map(data.subspan(cmap.offset, cmap.length), glyphCount, characters, rule);
     }
 }

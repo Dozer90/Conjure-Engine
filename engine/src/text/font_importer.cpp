@@ -335,11 +335,16 @@ namespace conjure::text::detail {
             for (const code_point_range &range : ranges) {
                 checkRanges.push_back({range.first, range.last});
             }
-            const core::result<void> checked = check_font_data(bytes, checkRanges, font_outlines::TRUE_TYPE_OR_CFF);
+            const core::result<void> checked = check_font_data(
+              bytes,
+              checkRanges,
+              font_outlines::TRUE_TYPE_OR_CFF,
+              character_map_rule::OPENTYPE
+            );
             if (!checked.has_value()) {
                 return refused(checked.get_error().message());
             }
-            core::result<opentype_font> face = opentype_font::parse(std::move(bytes));
+            core::result<opentype_font> face = opentype_font::parse(std::move(bytes), character_map_rule::OPENTYPE);
             if (!face.has_value()) {
                 return refused(face.get_error().message());
             }

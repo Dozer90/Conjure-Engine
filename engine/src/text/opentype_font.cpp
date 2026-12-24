@@ -360,44 +360,96 @@ namespace conjure::text {
     /*===========================================================================*/
     // Character maps
 
-    bool format4_glyph(std::span<const std::byte> table, u64 subtable, char32_t character, u16 &outGlyph) noexcept {
+    namespace {
+        /// <summary>
+        /// The segment stb_truetype's search lands on; false when the search would leave the table.
+        /// </summary>
+        [[nodiscard]] bool opentype_font_stb_segment(
+          std::span<const std::byte> table,
+          u64 subtable,
+          char32_t character,
+          u64 &outSegment
+        ) noexcept {
+            u64 searchRange = read_u16(table, subtable + 8) >> 1;
+            u64 entrySelector = read_u16(table, subtable + 10);
+            const u64 rangeShift = read_u16(table, subtable + 12) >> 1;
+            const u64 endCodes = subtable + 14;
+
+            // The search: an optional jump by rangeShift, then entrySelector halving steps from one entry before.
+            u64 search = endCodes;
+            if (!in_range(table, search + rangeShift * 2, 2)) {
+                return false;
+            }
+            if (character >= read_u16(table, search + rangeShift * 2)) {
+                search += rangeShift * 2;
+            }
+            search -= 2;
+            while (entrySelector != 0) {
+                searchRange >>= 1;
+                if (!in_range(table, search + searchRange * 2, 2)) {
+                    return false;
+                }
+                if (character > read_u16(table, search + searchRange * 2)) {
+                    search += searchRange * 2;
+                }
+                --entrySelector;
+                // Once the range is 0 every further step reads the same entry and moves nowhere.
+                if (searchRange == 0) {
+                    break;
+                }
+            }
+            search += 2;
+            // The rasteriser keeps the segment's index in 16 bits.
+            outSegment = static_cast<u16>((search - endCodes) >> 1);
+            return true;
+        }
+
+        /// <summary>
+        /// The first of the segments that ends at or after the character; 'segmentCount' when none does. The segments
+        /// are ordered by their ends; of a map where they are not, some segment comes out, or none.
+        /// </summary>
+        [[nodiscard]] u64 opentype_font_segment(
+          std::span<const std::byte> table,
+          u64 endCodes,
+          u64 segmentCount,
+          char32_t character
+        ) noexcept {
+            u64 low = 0;
+            u64 high = segmentCount;
+            while (low < high) {
+                const u64 middle = low + ((high - low) >> 1);
+                if (read_u16(table, endCodes + middle * 2) < character) {
+                    low = middle + 1;
+                } else {
+                    high = middle;
+                }
+            }
+            return low;
+        }
+    }
+
+    bool format4_glyph(
+      std::span<const std::byte> table,
+      u64 subtable,
+      char32_t character,
+      u16 &outGlyph,
+      character_map_rule rule
+    ) noexcept {
         outGlyph = 0;
         if (character > 0xFFFFu) {
             return true;
         }
         const u64 segmentCount = read_u16(table, subtable + 6) >> 1;
-        u64 searchRange = read_u16(table, subtable + 8) >> 1;
-        u64 entrySelector = read_u16(table, subtable + 10);
-        const u64 rangeShift = read_u16(table, subtable + 12) >> 1;
         const u64 endCodes = subtable + 14;
-
-        // The search: an optional jump by rangeShift, then entrySelector halving steps from one entry before.
-        u64 search = endCodes;
-        if (!in_range(table, search + rangeShift * 2, 2)) {
+        u64 item = 0;
+        if (rule == character_map_rule::OPENTYPE) {
+            item = opentype_font_segment(table, endCodes, segmentCount, character);
+            if (item == segmentCount) {
+                return true;
+            }
+        } else if (!opentype_font_stb_segment(table, subtable, character, item)) {
             return false;
         }
-        if (character >= read_u16(table, search + rangeShift * 2)) {
-            search += rangeShift * 2;
-        }
-        search -= 2;
-        while (entrySelector != 0) {
-            searchRange >>= 1;
-            if (!in_range(table, search + searchRange * 2, 2)) {
-                return false;
-            }
-            if (character > read_u16(table, search + searchRange * 2)) {
-                search += searchRange * 2;
-            }
-            --entrySelector;
-            // Once the range is 0 every further step reads the same entry and moves nowhere.
-            if (searchRange == 0) {
-                break;
-            }
-        }
-        search += 2;
-
-        // The segment it landed on; the rasteriser keeps its index in 16 bits.
-        const u64 item = static_cast<u16>((search - endCodes) >> 1);
         const u64 startCodes = endCodes + segmentCount * 2 + 2;
         const u64 deltas = startCodes + segmentCount * 2;
         if (!in_range(table, startCodes + item * 2, 2) || !in_range(table, endCodes + item * 2, 2)) {
@@ -412,21 +464,24 @@ namespace conjure::text {
         if (!in_range(table, rangeOffsetAddress, 2)) {
             return false;
         }
+        if (!in_range(table, deltas + item * 2, 2)) {
+            return false;
+        }
+        const u16 delta = read_u16(table, deltas + item * 2);
         const u16 rangeOffset = read_u16(table, rangeOffsetAddress);
         if (rangeOffset == 0) {
-            // idDelta, added modulo 65536.
-            if (!in_range(table, deltas + item * 2, 2)) {
-                return false;
-            }
-            outGlyph = static_cast<u16>(character + read_u16(table, deltas + item * 2));
+            outGlyph = static_cast<u16>(character + delta);         // modulo 65536
             return true;
         }
-        // stb_truetype returns the glyphIdArray entry as it is, without idDelta.
         const u64 glyphAddress = rangeOffsetAddress + rangeOffset + (character - start) * 2;
         if (!in_range(table, glyphAddress, 2)) {
             return false;
         }
         outGlyph = read_u16(table, glyphAddress);
+        // stb_truetype returns the glyphIdArray entry as it is; OpenType adds idDelta to one that is a glyph.
+        if (rule == character_map_rule::OPENTYPE && outGlyph != 0) {
+            outGlyph = static_cast<u16>(outGlyph + delta);
+        }
         return true;
     }
 
@@ -525,9 +580,10 @@ namespace conjure::text {
     /*===========================================================================*/
     // Parsing
 
-    core::result<opentype_font> opentype_font::parse(std::vector<std::byte> data) {
+    core::result<opentype_font> opentype_font::parse(std::vector<std::byte> data, character_map_rule rule) {
         opentype_font font = {};
         font.mData = std::move(data);
+        font.mCharacterMapRule = rule;
         const std::span<const std::byte> bytes = font.mData;
         if (bytes.size() < OPENTYPE_FONT_TABLE_DIRECTORY_OFFSET) {
             return opentype_font_unusable("it is too short to be a font");
@@ -661,7 +717,7 @@ namespace conjure::text {
             glyph = format12_glyph(map, mCharacterMap, read_u32(map, static_cast<u64>(mCharacterMap) + 12), character);
         } else {
             u16 found = 0;
-            glyph = format4_glyph(map, mCharacterMap, character, found) ? found : 0u;
+            glyph = format4_glyph(map, mCharacterMap, character, found, mCharacterMapRule) ? found : 0u;
         }
         return glyph < mGlyphCount ? static_cast<u16>(glyph) : 0;
     }
