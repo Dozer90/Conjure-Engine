@@ -11,7 +11,9 @@
 // Startup step 8 (docs/design/06_engine_loop.md 3.4, R33): the asset manager over the cache source (a
 // development project) or the pack source (a cooked project), the database with its "assets" mount and the
 // polling file watcher + hot reload controller (development, non-Distribution). scan() and import_stale()
-// wait for post_startup (step 17) so every module registered its importers first. Every frame:
+// wait for post_startup (step 17) so every module registered its importers first. With
+// assets_settings::deferStartupImports only the startup scene and what it uses are imported there, and the asset
+// manager's load hook imports what a load needs before its turn. Every frame:
 // begin_frame / update / hot reload at frame step 5, end_frame at step 13.
 
 namespace conjure::engine {
@@ -55,5 +57,11 @@ namespace conjure::engine {
             /// The pack file name inside the cooked root.
             /// </summary>
             static constexpr std::string_view PACK_FILE_NAME = "content.cpak";
+
+        private:
+            /// <summary>
+            /// Lists the stale sources, has every load import the ones it needs, and imports the startup scene.
+            /// </summary>
+            [[nodiscard]] core::result<void> defer_imports(const engine_config &config);
     };
 }

@@ -114,6 +114,15 @@ schedules the watcher's 500 ms stat pass on a job thread. Schema 1 reserves the 
 these settings: a `project.json` that used the key for its own data is no longer preserved in `extensions`, and
 unknown members of the section are dropped on `save()` like those of every other section.
 
+`assets_settings::deferStartupImports` (off everywhere; a host sets it in code, `project.json` cannot) shortens the
+start of a project with many new or changed sources (code sweep F732). `post_startup` still scans, then lists the stale
+sources in the database and imports only the startup scene and what it uses, round by round, since the dependencies of a
+new source are known once it is imported. The rest is the host's to import between its frames with
+`asset_database::import_deferred`; the engine never does it. The asset manager's load hook imports what a load needs
+before its turn, so no load from native code finds an asset missing because its import was put off. `AssetRef.Load()` in
+a script refuses an asset without a type before the manager hears of it, so the host runs no script until the list is
+done. Closing early saves what was done, and the next start lists the rest again.
+
 Module load, unload and reload requests apply in `application::run_frame` before the frame opens
 (`module_manager::apply_pending`, code sweep A14-1), not in the modules subsystem's `begin_frame`. The component
 registry is held across them (`hold_for_redefinition`, A14-3); while it cannot be held (an off-thread reader is

@@ -33,6 +33,7 @@
 #include "conjure/modules/module_types.h"
 #include "conjure/platform/null_backend.h"
 #include "conjure/platform/window.h"
+#include "conjure/scene/register.h"
 #include "conjure/scene/scene.h"
 #include "conjure/scene/scene_manager.h"
 #include "conjure/scene/scene_serializer.h"
@@ -119,6 +120,14 @@ namespace {
         authoring.shutdown();
     }
 
+    void write_text(const std::filesystem::path &path, std::string_view text) {
+        std::error_code ignored = {};
+        std::filesystem::create_directories(path.parent_path(), ignored);
+        std::ofstream stream(path, std::ios::binary | std::ios::trunc);
+        REQUIRE(stream.is_open());
+        stream << text;
+    }
+
 #if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
     /// <summary>
     /// Writes "scenes/start.scene.json" holding one dynamic sphere body of the given radius.
@@ -167,14 +176,6 @@ namespace {
 })";
 
     constexpr std::string_view WEDGE_OBJ = "v 0 0 0\nv 1 0 0\nv 0 1 0\nv 0 0 1\nf 1 3 2\nf 1 2 4\nf 1 4 3\nf 2 3 4\n";
-
-    void write_text(const std::filesystem::path &path, std::string_view text) {
-        std::error_code ignored = {};
-        std::filesystem::create_directories(path.parent_path(), ignored);
-        std::ofstream stream(path, std::ios::binary | std::ios::trunc);
-        REQUIRE(stream.is_open());
-        stream << text;
-    }
 #endif
 
     [[nodiscard]] application_desc project_desc(project loaded, u64 maxFrames) {
@@ -184,6 +185,83 @@ namespace {
         loaded.apply_to(config);
         application_desc desc = engine_test::make_desc(config);
         desc.project = std::move(loaded);
+        return desc;
+    }
+
+    /// <summary>
+    /// The assets of write_nested_project(): the startup scene uses the shelf, and the shelf the lamp.
+    /// </summary>
+    constexpr std::string_view NESTED_SCENE = "8f0a2c1e-0000-4000-8000-000000000001";
+    constexpr std::string_view SHELF_PREFAB = "8f0a2c1e-0000-4000-8000-000000000002";
+    constexpr std::string_view LAMP_PREFAB = "8f0a2c1e-0000-4000-8000-000000000003";
+
+    [[nodiscard]] assets::asset_id id_from(std::string_view text) {
+        const std::optional<assets::asset_id> parsed = assets::asset_id::parse(text);
+        REQUIRE(parsed.has_value());
+        return *parsed;
+    }
+
+    /// <summary>
+    /// A project as it is after a clone: committed metas and no cache. Its startup scene has an instance of a
+    /// prefab that has an instance of another one; "data/readme.bytes" and "data/z.bytes" are used by nothing.
+    /// </summary>
+    [[nodiscard]] project write_nested_project(const std::filesystem::path &directory) {
+        project loaded = engine_test::write_project(directory, "nested", "scenes/start.scene.json");
+        const std::filesystem::path root = loaded.assets_directory();
+        const auto entity_with = [](std::string_view guid, std::string_view used) {
+            const std::string instance =
+              used.empty() ? "" : std::format(R"(,"conjure.scene.prefab_instance":{{"prefab":"{}"}})", used);
+            return std::format(
+              R"({{"entities":[{{"components":{{"conjure.scene.guid":{{"value":"{}"}},)"
+              R"("conjure.scene.name":{{"value":"thing"}}{}}}}}]}})",
+              guid,
+              instance
+            );
+        };
+        const auto write_meta = [&root](std::string_view path, std::string_view id, std::string_view importer) {
+            assets::asset_meta meta = {};
+            meta.id = id_from(id);
+            meta.importerId = std::string(importer);
+            meta.importerVersion = 1;
+            write_text(root / assets::meta_path_of(path), assets::serialize_asset_meta(meta));
+        };
+        write_text(
+          root / "scenes" / "start.scene.json",
+          std::format(
+            R"({{"format":"conjure.scene","version":1,"name":"start","settings":{{}},"roots":["{0}"],"archive":{1}}})",
+            "8f0a2c1e-0000-4000-8000-0000000000a1",
+            entity_with("8f0a2c1e-0000-4000-8000-0000000000a1", SHELF_PREFAB)
+          )
+        );
+        write_meta("scenes/start.scene.json", NESTED_SCENE, scene::SCENE_IMPORTER_ID);
+        write_text(
+          root / "prefabs" / "shelf.prefab.json",
+          std::format(
+            R"({{"format":"conjure.prefab","version":1,"name":"shelf","archive":{}}})",
+            entity_with("8f0a2c1e-0000-4000-8000-0000000000a2", LAMP_PREFAB)
+          )
+        );
+        write_meta("prefabs/shelf.prefab.json", SHELF_PREFAB, scene::PREFAB_IMPORTER_ID);
+        write_text(
+          root / "prefabs" / "lamp.prefab.json",
+          std::format(
+            R"({{"format":"conjure.prefab","version":1,"name":"lamp","archive":{}}})",
+            entity_with("8f0a2c1e-0000-4000-8000-0000000000a3", "")
+          )
+        );
+        write_meta("prefabs/lamp.prefab.json", LAMP_PREFAB, scene::PREFAB_IMPORTER_ID);
+        write_text(root / "data" / "readme.bytes", "read me");
+        write_text(root / "data" / "z.bytes", "the last one, by its size");
+        return loaded;
+    }
+
+    /// <summary>
+    /// project_desc for a host that imports what the startup scene does not need after its window is open.
+    /// </summary>
+    [[nodiscard]] application_desc deferring_desc(project loaded) {
+        application_desc desc = project_desc(std::move(loaded), 0);
+        desc.config.assets.deferStartupImports = true;
+        desc.config.logLevel = core::log_level::INFO;   // the start says there how much it imported
         return desc;
     }
 
@@ -481,6 +559,77 @@ TEST_SUITE("engine/application_headless") {
         CHECK(app.context().filesystem->exists("assets://scenes/start.scene.json"));
         CHECK(app.run() == 0);
         CHECK(app.time().frameIndex == 5);
+    }
+
+    TEST_CASE("regression - code sweep F732 a start can import the startup scene first and leave the rest for later") {
+        log_capture logs = {};
+        temp_directory directory("engine_deferred_imports");
+        application app(deferring_desc(write_nested_project(directory.path())));
+        CONJURE_REQUIRE_OK(app.initialise());
+        assets::asset_database &database = CONJURE_REQUIRE_NOT_NULL(app.context().assetDatabase);
+        assets::asset_manager &manager = CONJURE_REQUIRE_NOT_NULL(app.context().assets);
+
+        // The scene is open, and what it uses is imported down to the prefab inside its prefab.
+        CHECK(app.context().scenes->loaded_scenes().size() == 1);
+        for (const std::string_view used : {NESTED_SCENE, SHELF_PREFAB, LAMP_PREFAB}) {
+            CAPTURE(used);
+            REQUIRE(database.find(id_from(used)).has_value());
+            CHECK_FALSE(database.is_stale(id_from(used)));
+        }
+        const std::optional<assets::asset_id> readme = database.find_by_path("assets://data/readme.bytes");
+        const std::optional<assets::asset_id> last = database.find_by_path("assets://data/z.bytes");
+        REQUIRE(readme.has_value());
+        REQUIRE(last.has_value());
+        CHECK(database.is_import_deferred(*readme));
+        CHECK(database.is_import_deferred(*last));
+
+        // The engine imports neither by itself: the host does, between its frames.
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(database.is_import_deferred(*readme));
+        CHECK(database.is_import_deferred(*last));
+
+        // Whatever loads an asset before its turn gets it.
+        const core::result<assets::asset_handle> loaded = manager.load_blocking(*last);
+        CONJURE_REQUIRE_OK(loaded);
+        CHECK(loaded.value().state() == assets::asset_state::LOADED);
+        CHECK_FALSE(database.is_import_deferred(*last));
+        CHECK(database.is_import_deferred(*readme));
+
+        // The rest includes the engine's own content, which every project has.
+        while (database.deferred_imports().remaining > 0) {
+            CONJURE_REQUIRE_OK(database.import_deferred({}, *app.context().jobs));
+        }
+        CHECK(database.stale_ids().empty());
+    }
+
+    TEST_CASE("application_headless - closing with imports still deferred leaves them to the next start") {
+        log_capture logs = {};
+        temp_directory directory("engine_deferred_close");
+        const project loaded = write_nested_project(directory.path());
+        {
+            application first(deferring_desc(loaded));
+            CONJURE_REQUIRE_OK(first.initialise());
+            CHECK(logs.contains(core::log_level::INFO, ", 3 imported at startup"));   // the scene and two prefabs
+            first.shutdown();
+        }
+        application second(deferring_desc(loaded));
+        CONJURE_REQUIRE_OK(second.initialise());
+        CHECK(logs.contains(core::log_level::INFO, ", 0 imported at startup"));   // they were saved
+        const assets::asset_database &database = CONJURE_REQUIRE_NOT_NULL(second.context().assetDatabase);
+        const std::optional<assets::asset_id> readme = database.find_by_path("assets://data/readme.bytes");
+        REQUIRE(readme.has_value());
+        CHECK(database.is_import_deferred(*readme));
+        second.shutdown();
+    }
+
+    TEST_CASE("application_headless - a start that does not defer imports everything before it is done") {
+        log_capture logs = {};
+        temp_directory directory("engine_undeferred_imports");
+        application app(project_desc(write_nested_project(directory.path()), 0));
+        CONJURE_REQUIRE_OK(app.initialise());
+        const assets::asset_database &database = CONJURE_REQUIRE_NOT_NULL(app.context().assetDatabase);
+        CHECK(database.stale_ids().empty());
+        CHECK(database.deferred_imports().total == 0);
     }
 
 #if !CONJURE_DISTRIBUTION   // a Distribution build has no hot reload (engine_config.h)

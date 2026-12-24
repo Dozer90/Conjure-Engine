@@ -70,6 +70,15 @@ TEST_SUITE("engine/engine_config") {
         CHECK(config != engine_config::headless_defaults());
     }
 
+    TEST_CASE("engine_config - a start imports every changed asset unless its host asks to import them later") {
+        CHECK_FALSE(engine_config::defaults().assets.deferStartupImports);
+        CHECK_FALSE(engine_config::headless_defaults().assets.deferStartupImports);
+        engine_config config = engine_config::headless_defaults();
+        config.assets.deferStartupImports = true;
+        CONJURE_CHECK_OK(config.validate());
+        CHECK(config != engine_config::headless_defaults());
+    }
+
     TEST_CASE("regression - code sweep F626 the physics and audio sections share no name with the module settings") {
         static_assert(std::is_same_v<decltype(engine_config::physics), physics_config>);
         static_assert(std::is_same_v<decltype(engine_config::audio), audio_config>);

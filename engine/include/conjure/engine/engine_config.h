@@ -185,9 +185,17 @@ namespace conjure::engine {
     /// and the assets::hot_reload_controller whose stat passes run on job threads every 500 ms; it is
     /// ignored in Distribution (no database there) and off in headless_defaults() so a headless frame
     /// stays allocation-free. A project's "assets" section sets it for interactive runs.
+    ///
+    /// deferStartupImports makes the start import only what the startup scene needs and list the other new and
+    /// changed sources (assets::asset_database::defer_stale_imports). It is for a host that shows a window and
+    /// imports the rest between frames with assets::asset_database::import_deferred, as an editor does. A game, a tool
+    /// or a test that leaves it off starts with everything imported. No script may run while sources are listed:
+    /// AssetRef.Load() refuses an asset that was never imported before the asset manager hears of it.
+    /// Ignored by cooked projects; no project setting.
     /// </summary>
     struct assets_settings {
         bool hotReload = true;                  // ignored in Distribution and by cooked projects
+        bool deferStartupImports = false;       // whoever sets it imports the rest
 
         [[nodiscard]] bool operator==(const assets_settings &) const = default;
     };

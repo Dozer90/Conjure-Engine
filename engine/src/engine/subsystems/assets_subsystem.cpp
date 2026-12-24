@@ -15,7 +15,10 @@
 #include "conjure/text/register.h"
 
 #include <format>
+#include <optional>
+#include <span>
 #include <utility>
+#include <vector>
 
 using namespace conjure;
 using namespace conjure::engine;
@@ -177,7 +180,6 @@ core::result<void> assets_subsystem::startup(engine_context &context) {
 }
 
 core::result<void> assets_subsystem::post_startup(engine_context &context) {
-    CONJURE_UNUSED(context);
     if (mServices->assetDatabase == nullptr) {
         return core::result<void>::success();
     }
@@ -199,6 +201,9 @@ core::result<void> assets_subsystem::post_startup(engine_context &context) {
     if (!scanned.has_value()) {
         return database_error("scanning the project sources", scanned.get_error());
     }
+    if (context.config->assets.deferStartupImports) {
+        return defer_imports(*context.config);
+    }
     core::result<assets::import_report> imported = mServices->assetDatabase->import_stale(mServices->jobs);
     if (!imported.has_value()) {
         return database_error("importing stale sources", imported.get_error());
@@ -215,6 +220,42 @@ core::result<void> assets_subsystem::post_startup(engine_context &context) {
       "assets: {} record(s), {} imported at startup",
       mServices->assetDatabase->record_count(),
       mImportedThisStartup
+    );
+    return core::result<void>::success();
+}
+
+core::result<void> assets_subsystem::defer_imports(const engine_config &config) {
+    assets::asset_database &database = *mServices->assetDatabase;
+    core::jobs::job_system &jobs = mServices->jobs;
+    database.defer_stale_imports();
+    if (database.deferred_imports().remaining > 0) {
+        // The manager drops the hook when it shuts down, before the database goes.
+        mServices->assetManager->set_load_hook([&database, &jobs](std::span<const assets::asset_id> ids) {
+            const core::result<assets::import_report> imported = database.import_deferred_for(ids, jobs);
+            if (!imported.has_value()) {
+                CONJURE_LOG_WARN(LOG_ENGINE, "assets: importing before a load: {}", imported.get_error().to_string());
+            }
+        });
+    }
+
+    // The startup scene and everything it uses, side by side, which its load would import a few at a time.
+    std::optional<assets::asset_id> startupScene = std::nullopt;
+    if (!config.startupSceneOverride.empty()) {
+        startupScene = database.find_by_path(detail::startup_scene_asset_path(config.startupSceneOverride));
+    }
+    if (startupScene.has_value()) {
+        const core::result<assets::import_report> imported = database.import_deferred_closure(*startupScene, jobs);
+        if (!imported.has_value()) {
+            return database_error("importing the startup scene", imported.get_error());
+        }
+        mImportedThisStartup = static_cast<u32>(imported.value().changed.size());
+    }
+    CONJURE_LOG_INFO(
+      LOG_ENGINE,
+      "assets: {} record(s), {} imported at startup, {} deferred",
+      database.record_count(),
+      mImportedThisStartup,
+      database.deferred_imports().remaining
     );
     return core::result<void>::success();
 }
@@ -245,6 +286,9 @@ void assets_subsystem::shutdown(engine_context &context) {
     mServices->fileWatcher.reset();
     if (mServices->assetManager != nullptr) {
         mServices->assetManager->shutdown();
+    }
+    if (mServices->assetDatabase != nullptr) {
+        mServices->assetDatabase->stop_deferring_imports();   // what is left waits for the next start
     }
     mServices->assetManager.reset();
     mServices->assetDatabase.reset();
