@@ -332,6 +332,13 @@ class CONJURE_API command_dispatcher
 
 <p>True for a command that is meant for the scene its sender knew: it changes, writes, closes or plays it or moves its undo history. True for an <code>editor.batch</code> that has one.</p>
 
+#### `allows_unrecorded` {#function-allows-unrecorded}
+
+<div class="function-declaration" id="function-allows-unrecorded-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> allows_unrecorded(
+    <span class="k">const</span> <a href="../protocol/protocol-message/protocol-request.html">protocol_request</a> &amp;request) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>True when this request may run without an undo record: it carries <code>allowUnrecorded</code> and is neither a child of a batch, which promises a rollback, nor a step of undo, redo or a rollback, which keeps no record.</p>
+
 #### `audit` {#function-audit}
 
 <div class="function-declaration" id="function-audit-1"><pre><code><span class="k">void</span> audit(

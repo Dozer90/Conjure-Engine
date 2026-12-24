@@ -41,6 +41,7 @@ namespace conjure::editor {
         core::json::document args = core::json::document::object();
         u32 clientId = 0;                                   // 0 = the local UI
         u64 coalesceKey = 0;                                // non-zero: merge with the previous entry of equal key
+        bool allowUnrecorded = false;                       // may run without an undo record when it is too large
         std::shared_ptr<asset_edit> fileEdit = {};            // shared with the inverse, local to history
         std::vector<std::shared_ptr<undo_payload>> payloads = {};   // keep the undo files the args name
     };
@@ -147,6 +148,7 @@ namespace conjure::editor {
         async_reply reply = {};                                     // valid only for ASYNC handlers
         core::json::document errorDetails = core::json::document::object();
         bool takingBack = false;                                    // unrecorded: a step of undo, redo or a rollback
+        bool allowUnrecorded = false;                               // the request's; false in a batch and takingBack
         // False when the open scene was changed while the request waited: "discard" was not said about
         // those changes. require_clean_or_discard asks it.
         bool mayDiscard = true;

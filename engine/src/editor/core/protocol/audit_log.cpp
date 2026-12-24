@@ -290,6 +290,9 @@ namespace conjure::editor {
         if (entry.batchChild) {
             line.set("batch", true);
         }
+        if (entry.allowUnrecorded) {
+            line.set("allowUnrecorded", true);
+        }
         return line.to_string();
     }
 

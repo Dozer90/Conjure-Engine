@@ -183,6 +183,7 @@ namespace conjure::editor {
         wrapped.args = request.args;
         wrapped.clientId = request.clientId;
         wrapped.coalesceKey = request.coalesceKey;
+        wrapped.allowUnrecorded = request.allowUnrecorded;
         std::optional<protocol_response> response = dispatch(wrapped);
         if (!response.has_value()) {
             return core::json::document::object();
@@ -366,6 +367,7 @@ namespace conjure::editor {
         request.command = position->command;
         request.args = position->args;
         request.coalesceKey = position->coalesceKey;
+        request.allowUnrecorded = position->allowUnrecorded;
         request.clientId = position->clientId;
         const command_flags flags = position->flags;
         protocol_response response = conclude_mutation(flags, request, outcome);
@@ -877,6 +879,7 @@ namespace conjure::editor {
         command_invocation invocation{*mContext, args.is_valid() ? args : emptyArgs.root(), request.clientId, {}, {}};
         invocation.takingBack = mSuppressRecording > 0;
         invocation.files = files;
+        invocation.allowUnrecorded = allows_unrecorded(request);
         invocation.mayDiscard = request.changedScene != mContext->scene_generation();
         invocation.heldSince = request.heldSince;
 
@@ -911,6 +914,7 @@ namespace conjure::editor {
             }
             pending.ticket = ticket;
             pending.coalesceKey = request.coalesceKey;
+            pending.allowUnrecorded = request.allowUnrecorded;
             pending.flags = descriptor->flags;
             // Only the entity form marks an instance in the scene. The model form creates a file alone.
             if (request.command == "prefab.create" && request.args.root().contains("asset")) {
@@ -994,6 +998,10 @@ namespace conjure::editor {
             value.result = core::json::document::object();
         }
         return make_ok_response(id, std::move(value.result));
+    }
+
+    bool command_dispatcher::allows_unrecorded(const protocol_request &request) const noexcept {
+        return request.allowUnrecorded && mBatch == nullptr && mSuppressRecording == 0;
     }
 
     bool command_dispatcher::acts_on_scene(const command_descriptor &descriptor, const core::json::value &args) const {
@@ -1162,6 +1170,7 @@ namespace conjure::editor {
         entry.error = response.has_value() ? response->errorCode : protocol_error_code::NONE;
         entry.async = !response.has_value();
         entry.batchChild = batchChild;
+        entry.allowUnrecorded = request.allowUnrecorded;
         server->record_command(entry);
     }
 

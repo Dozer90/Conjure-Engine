@@ -79,7 +79,7 @@ kind: header
 <div class="function-declaration" id="function-parse-request-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../../../engine/core/result/result.html">core::result</a>&lt;<a href="protocol-message/protocol-request.html">protocol_request</a>&gt; parse_request(
     std::string_view line);</code></pre></div>
 
-<p>Parses one line. <code>PARSE_ERROR</code> when it is not JSON, <code>INVALID_REQUEST</code> when it is not an object with a string &quot;cmd&quot; and an object (or absent) &quot;args&quot;, or when &quot;id&quot; is neither integer, string nor <code>null</code>, or &quot;<code>coalesceKey</code>&quot; is not an unsigned integer; <code>MESSAGE_TOO_LARGE</code> above <code>MAX_MESSAGE_BYTES</code>. A missing id yields a <code>null</code> id.</p>
+<p>Parses one line. <code>PARSE_ERROR</code> when it is not JSON, <code>INVALID_REQUEST</code> when it is not an object with a string &quot;cmd&quot; and an object (or absent) &quot;args&quot;, or when &quot;id&quot; is neither integer, string nor <code>null</code>, or &quot;<code>coalesceKey</code>&quot; is not an unsigned integer, or &quot;<code>allowUnrecorded</code>&quot; is not a boolean; <code>MESSAGE_TOO_LARGE</code> above <code>MAX_MESSAGE_BYTES</code>. A missing id yields a <code>null</code> id.</p>
 
 #### `parse_response` {#function-parse-response}
 
@@ -103,7 +103,7 @@ kind: header
 <div class="function-declaration" id="function-serialise-3"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::string serialise(
     <span class="k">const</span> <a href="protocol-message/protocol-request.html">protocol_request</a> &amp;request);</code></pre></div>
 
-<p>{&quot;id&quot;:..,&quot;cmd&quot;:&quot;..&quot;,&quot;args&quot;:{..}} (plus &quot;<code>coalesceKey</code>&quot; when non-zero) without the trailing newline.</p>
+<p>{&quot;id&quot;:..,&quot;cmd&quot;:&quot;..&quot;,&quot;args&quot;:{..}} (plus &quot;<code>coalesceKey</code>&quot; when non-zero and &quot;<code>allowUnrecorded</code>&quot; when <code>true</code>) without the trailing newline.</p>
 
 <!-- doc-content:notes:start -->
 

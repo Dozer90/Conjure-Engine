@@ -726,6 +726,7 @@ namespace conjure::editor {
         entry.args = request.args.root();
         entry.clientId = request.clientId;
         entry.async = true;
+        entry.allowUnrecorded = request.allowUnrecorded;
         mServer->record_command(entry);
     }
 

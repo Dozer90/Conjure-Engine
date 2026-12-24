@@ -43,6 +43,7 @@ namespace conjure::editor {
         std::string command = "";
         core::json::document args = core::json::document::object();
         u64 coalesceKey = 0;
+        bool allowUnrecorded = false;                       // see command_request::allowUnrecorded
         std::optional<u64> changedScene = std::nullopt;     // see command_invocation::mayDiscard; never on the wire
         // When it began to wait, for the imports or an export: a scene edit is meant for that scene, and the
         // dispatcher refuses it in another moment. Never on the wire.
@@ -72,8 +73,8 @@ namespace conjure::editor {
     /// <summary>
     /// Parses one line. PARSE_ERROR when it is not JSON, INVALID_REQUEST when it is not an object with a
     /// string "cmd" and an object (or absent) "args", or when "id" is neither integer, string nor null, or
-    /// "coalesceKey" is not an unsigned integer; MESSAGE_TOO_LARGE above MAX_MESSAGE_BYTES. A missing id
-    /// yields a null id.
+    /// "coalesceKey" is not an unsigned integer, or "allowUnrecorded" is not a boolean; MESSAGE_TOO_LARGE above
+    /// MAX_MESSAGE_BYTES. A missing id yields a null id.
     /// </summary>
     [[nodiscard]] CONJURE_API core::result<protocol_request> parse_request(std::string_view line);
 
@@ -96,7 +97,8 @@ namespace conjure::editor {
     [[nodiscard]] CONJURE_API std::string serialise(const protocol_event &event);
 
     /// <summary>
-    /// {"id":..,"cmd":"..","args":{..}} (plus "coalesceKey" when non-zero) without the trailing newline.
+    /// {"id":..,"cmd":"..","args":{..}} (plus "coalesceKey" when non-zero and "allowUnrecorded" when true)
+    /// without the trailing newline.
     /// </summary>
     [[nodiscard]] CONJURE_API std::string serialise(const protocol_request &request);
 

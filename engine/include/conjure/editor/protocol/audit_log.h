@@ -76,6 +76,7 @@ namespace conjure::editor {
         bool ok = true;
         bool async = false;                                 // accepted and still running: no outcome yet
         bool batchChild = false;                            // a child of an editor.batch
+        bool allowUnrecorded = false;                       // the request let the command run without an undo record
     };
 
     class CONJURE_API audit_log {

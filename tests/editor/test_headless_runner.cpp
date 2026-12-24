@@ -185,6 +185,30 @@ TEST_SUITE("editor/headless_runner") {
         CHECK(json.root()["exitCode"].as_i64() == 1);
     }
 
+    TEST_CASE("headless_runner::run_requests - a line's allowUnrecorded reaches its command") {
+        editor_test::headless_editor editor = {};
+        const std::shared_ptr<std::vector<bool>> seen = std::make_shared<std::vector<bool>>();
+        command_descriptor note = {};
+        note.name = "test.note";
+        note.summary = "Notes whether the request allows a run without an undo record.";
+        note.argsSchema = R"({"type":"object"})";
+        note.resultSchema = R"({"type":"object"})";
+        note.owner = "test";
+        note.handler = [seen](command_invocation &invocation) -> core::result<command_outcome> {
+            seen->push_back(invocation.allowUnrecorded);
+            return command_outcome{};
+        };
+        CONJURE_REQUIRE_OK(editor.context().registry().add(std::move(note)));
+        const core::result<std::vector<protocol_request>> requests = headless_runner::parse_command_file(
+          "{\"cmd\":\"test.note\",\"allowUnrecorded\":true}\n{\"cmd\":\"test.note\"}\n"
+        );
+        CONJURE_REQUIRE_OK(requests);
+        std::ostringstream out = {};
+        headless_runner runner = {};
+        CHECK(runner.run_requests(editor.application(), requests.value(), out, false).exitCode == 0);
+        CHECK(*seen == std::vector<bool>{true, false});
+    }
+
     TEST_CASE("headless_runner::run_requests - keep going runs every request") {
         editor_test::headless_editor editor = {};
         const core::result<std::vector<protocol_request>> requests = headless_runner::parse_command_file(

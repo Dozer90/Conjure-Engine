@@ -157,6 +157,7 @@ TEST_SUITE("editor/protocol/audit_log") {
             CHECK(record.root()["error"].as_string() == "UNAUTHORISED");
             CHECK_FALSE(record.root().contains("async"));
             CHECK_FALSE(record.root().contains("batch"));
+            CHECK_FALSE(record.root().contains("allowUnrecorded"));
         }
         SUBCASE("an asynchronous command has no outcome yet") {
             entry.async = true;
@@ -172,6 +173,10 @@ TEST_SUITE("editor/protocol/audit_log") {
             CHECK(record.root()["batch"].as_bool(false));
             CHECK(record.root()["transport"].as_string() == "loopback");
             CHECK(record.root()["access"].as_string() == "full_control");
+        }
+        SUBCASE("a request that allowed its command to run without an undo record says so") {
+            entry.allowUnrecorded = true;
+            CHECK(formatted(entry).root()["allowUnrecorded"].as_bool(false));
         }
         SUBCASE("a request without arguments records an empty object") {
             entry.args = core::json::value();

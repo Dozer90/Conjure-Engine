@@ -31,6 +31,7 @@ struct command_invocation
 <table class="variable-table">
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
+<tr><td>public</td><td><code class="signature">allow<wbr>Unrecorded</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">args</code></td><td><code class="signature"><span class="k">const</span> <a href="../../../engine/core/json/value/json-value.html">core::<wbr>json::<wbr>value</a> &amp;</code></td><td>—</td><td></td></tr>
 <tr><td>public</td><td><code class="signature">clientId</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">context</code></td><td><code class="signature"><a href="../editor-context/editor-context.html">editor_context</a> &amp;</code></td><td>—</td><td></td></tr>

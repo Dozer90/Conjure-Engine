@@ -5469,6 +5469,7 @@
         "STALE_STATE",
         "READ_ONLY_MOUNT",
         "UI_CONTRACT_NAME_TAKEN",
+        "UNDO_TOO_LARGE",
         "INTERNAL"
     ],
     "schemaHash": "e9546d4e7ef81ec5"

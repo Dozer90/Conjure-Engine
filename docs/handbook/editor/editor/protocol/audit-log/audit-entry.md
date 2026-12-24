@@ -32,6 +32,7 @@ struct audit_entry
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
 <tr><td>public</td><td><code class="signature">access</code></td><td><code class="signature"><a href="../access-token.html#symbol-access-level">access_level</a></code></td><td><code class="signature">access_<wbr>level::<wbr>NONE</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">allow<wbr>Unrecorded</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">args</code></td><td><code class="signature"><a href="../../../../engine/core/json/value/json-value.html">core::json::value</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">async</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">batchChild</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>

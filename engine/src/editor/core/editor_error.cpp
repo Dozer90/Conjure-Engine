@@ -36,6 +36,7 @@ namespace conjure::editor {
             "STALE_STATE",
             "READ_ONLY_MOUNT",
             "UI_CONTRACT_NAME_TAKEN",
+            "UNDO_TOO_LARGE",
             "INTERNAL",
         };
 
@@ -64,6 +65,7 @@ namespace conjure::editor {
             protocol_error_code::STALE_STATE,
             protocol_error_code::READ_ONLY_MOUNT,
             protocol_error_code::UI_CONTRACT_NAME_TAKEN,
+            protocol_error_code::UNDO_TOO_LARGE,
             protocol_error_code::INTERNAL,
         };
     }

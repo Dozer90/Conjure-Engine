@@ -45,6 +45,10 @@ TEST_SUITE("editor/protocol/protocol_message") {
           parse_request(R"({"id":1,"cmd":"x","coalesceKey":-1})"),
           protocol_error_code::INVALID_REQUEST
         );
+        CONJURE_CHECK_ERROR(
+          parse_request(R"({"id":1,"cmd":"x","allowUnrecorded":1})"),
+          protocol_error_code::INVALID_REQUEST
+        );
         CONJURE_CHECK_ERROR(parse_request("[1,2,3]"), protocol_error_code::INVALID_REQUEST);
         CONJURE_CHECK_ERROR(parse_request("{not json"), protocol_error_code::PARSE_ERROR);
         CONJURE_CHECK_ERROR(parse_request(""), protocol_error_code::PARSE_ERROR);
@@ -92,6 +96,29 @@ TEST_SUITE("editor/protocol/protocol_message") {
         CHECK(serialise(request) == R"({"id":1,"cmd":"entity.create","args":{"name":"Cell"}})");
         request.coalesceKey = 42;
         CHECK(serialise(request) == R"({"id":1,"cmd":"entity.create","args":{"name":"Cell"},"coalesceKey":42})");
+    }
+
+    TEST_CASE("parse_request and serialise - allowUnrecorded is a member of the request, written only when true") {
+        const core::result<protocol_request> allowed = parse_request(
+          R"({"id":1,"cmd":"asset.delete","args":{},"allowUnrecorded":true})"
+        );
+        CONJURE_REQUIRE_OK(allowed);
+        CHECK(allowed.value().allowUnrecorded);
+        CHECK(serialise(allowed.value()) == R"({"id":1,"cmd":"asset.delete","args":{},"allowUnrecorded":true})");
+
+        const core::result<protocol_request> refused = parse_request(
+          R"({"id":1,"cmd":"asset.delete","args":{},"allowUnrecorded":false})"
+        );
+        CONJURE_REQUIRE_OK(refused);
+        CHECK_FALSE(refused.value().allowUnrecorded);
+        CHECK(serialise(refused.value()) == R"({"id":1,"cmd":"asset.delete","args":{}})");
+
+        // An argument of that name belongs to the command and says nothing about the request.
+        const core::result<protocol_request> argument = parse_request(
+          R"({"id":1,"cmd":"asset.delete","args":{"allowUnrecorded":true}})"
+        );
+        CONJURE_REQUIRE_OK(argument);
+        CHECK_FALSE(argument.value().allowUnrecorded);
     }
 
     TEST_CASE("parse_response and parse_event - round trip the serialised forms") {

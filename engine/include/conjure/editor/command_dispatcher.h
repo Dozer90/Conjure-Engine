@@ -61,6 +61,7 @@ namespace conjure::editor {
                 core::json::document args = core::json::document::object();    // kept for MUTATES (the replay)
                 u64 ticket = 0;
                 u64 coalesceKey = 0;
+                bool allowUnrecorded = false;
                 command_flags flags = command_flags::NONE;
                 u32 clientId = 0;
                 f64 deadlineSeconds = 0.0;                      // infinity: exempt_from_timeout
@@ -370,6 +371,12 @@ namespace conjure::editor {
               const protocol_request &request,
               file_history_step files = {}
             );
+
+            /// <summary>
+            /// True when this request may run without an undo record: it carries allowUnrecorded and is neither a child
+            /// of a batch, which promises a rollback, nor a step of undo, redo or a rollback, which keeps no record.
+            /// </summary>
+            [[nodiscard]] bool allows_unrecorded(const protocol_request &request) const noexcept;
 
             /// <summary>
             /// The audit log's line of an answered or parked request; the log's, for one that was recorded when it

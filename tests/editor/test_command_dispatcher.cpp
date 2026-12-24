@@ -70,6 +70,28 @@ namespace {
         CONJURE_REQUIRE_OK(registry.add(std::move(work)));
     }
 
+    /// <summary>
+    /// Registers "test.note": a mutating command that writes into 'seen' whether each run may go without an undo
+    /// record. Its inverse is the command itself.
+    /// </summary>
+    void add_note(command_registry &registry, const std::shared_ptr<std::vector<bool>> &seen) {
+        command_descriptor note = {};
+        note.name = "test.note";
+        note.summary = "Notes whether the request allows a run without an undo record.";
+        note.argsSchema = R"({"type":"object"})";
+        note.resultSchema = R"({"type":"object"})";
+        note.flags = command_flags::MUTATES;
+        note.owner = "test";
+        note.handler = [seen](command_invocation &invocation) -> core::result<command_outcome> {
+            seen->push_back(invocation.allowUnrecorded);
+            command_outcome outcome = {};
+            outcome.label = "Note";
+            outcome.inverse = command_inverse{"test.note", core::json::document::object()};
+            return outcome;
+        };
+        CONJURE_REQUIRE_OK(registry.add(std::move(note)));
+    }
+
     usize scene_changed_count(const editor_test::headless_editor &editor) {
         usize count = 0;
         for (const protocol_event &event : editor.events()) {
@@ -727,6 +749,36 @@ TEST_SUITE("editor/command_dispatcher") {
         CHECK(received[1].errorMessage.find("test") != std::string::npos);
         editor.context().unregister_response_sink(client);
         editor.context().events().unregister_client(client);
+    }
+
+    TEST_CASE("command_dispatcher - a handler sees allowUnrecorded, never in a batch or an undo or redo step") {
+        editor_test::headless_editor editor = {};
+        const std::shared_ptr<std::vector<bool>> seen = std::make_shared<std::vector<bool>>();
+        add_note(editor.context().registry(), seen);
+        protocol_request request = request_of("test.note", core::json::document::object(), editor.client_id());
+        CHECK(editor.context().dispatcher().dispatch(request)->ok);
+        request.allowUnrecorded = true;
+        CHECK(editor.context().dispatcher().dispatch(request)->ok);
+        command_request local = {};
+        local.name = "test.note";
+        local.allowUnrecorded = true;
+        CONJURE_REQUIRE_OK(editor.context().dispatcher().execute(local));
+        CHECK(*seen == std::vector<bool>{false, true, true});
+
+        // The flag of the batch or of the history command does not reach what they run.
+        seen->clear();
+        core::json::document commands = core::json::document::array();
+        commands.push_back(child("test.note", core::json::document::object()));
+        for (protocol_request outer : {
+               request_of("editor.batch", core::json::object({{"commands", commands}}), editor.client_id()),
+               request_of("history.undo", core::json::document::object(), editor.client_id()),
+               request_of("history.redo", core::json::document::object(), editor.client_id()),
+             }) {
+            CAPTURE(outer.command);
+            outer.allowUnrecorded = true;
+            CHECK(editor.context().dispatcher().dispatch(outer)->ok);
+        }
+        CHECK(*seen == std::vector<bool>{false, false, false});
     }
 
     TEST_CASE("command_dispatcher - execute runs a request in process for the local client") {

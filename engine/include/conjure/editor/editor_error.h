@@ -50,6 +50,9 @@ namespace conjure::editor {
                                 // (modules://); it changed nothing
         UI_CONTRACT_NAME_TAKEN, // a UI contract name another document, the generated code or the UI library takes;
                                 // the message names both files
+        UNDO_TOO_LARGE,         // the undo limits have no room for the command's undo record (details {label, reason,
+                                // neededBytes, limitBytes, limit, allowable}); it changed nothing. A request with
+                                // allowUnrecorded runs without one
         INTERNAL,               // an invariant failed; the message says which
         COUNT
     };
