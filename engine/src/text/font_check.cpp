@@ -3,10 +3,12 @@
 #include "conjure/text/byte_reader.h"
 #include "conjure/text/opentype_font.h"
 
+#include <algorithm>
 #include <format>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace conjure::text {
 
@@ -28,6 +30,13 @@ namespace conjure::text {
 
         // A glyph's header: numberOfContours, then xMin, yMin, xMax and yMax (OpenType glyf).
         constexpr u64 GLYPH_HEADER_SIZE = 10;
+
+        // The flags of a composite glyph's component that say how long its record is and whether another follows.
+        constexpr u32 COMPONENT_ARGUMENTS_ARE_WORDS = 0x0001;
+        constexpr u32 COMPONENT_HAS_SCALE = 0x0008;
+        constexpr u32 COMPONENT_HAS_MORE = 0x0020;
+        constexpr u32 COMPONENT_HAS_TWO_SCALES = 0x0040;
+        constexpr u32 COMPONENT_HAS_MATRIX = 0x0080;
 
         // The printable ASCII among the checked characters, of which a usable font must map at least one.
         constexpr char32_t FIRST_PRINTABLE_ASCII = 0x20;
@@ -195,6 +204,20 @@ namespace conjure::text {
         }
 
         /// <summary>
+        /// The 'loca' entry of that index: where the glyph starts in 'glyf', which is where the one before it ends.
+        /// </summary>
+        [[nodiscard]] u64 glyph_location(
+          std::span<const std::byte> data,
+          const table_range &loca,
+          u16 format,
+          u64 index
+        ) noexcept {
+            return format == 0
+              ? static_cast<u64>(read_u16(data, loca.offset + index * 2)) * 2
+              : static_cast<u64>(read_u32(data, loca.offset + index * 4));
+        }
+
+        /// <summary>
         /// Checks the glyph locations of a font with TrueType outlines: every offset inside the glyph table, in order,
         /// and every glyph that is not empty long enough for the glyph header (its contour count and its box), which
         /// stb_truetype reads for any glyph it measures without checking the glyph's length.
@@ -216,10 +239,7 @@ namespace conjure::text {
             }
             u64 previous = 0;
             for (u64 glyph = 0; glyph <= glyphCount; ++glyph) {
-                const u64 address = loca.offset + glyph * entrySize;
-                const u64 location = format == 0
-                  ? static_cast<u64>(read_u16(data, address)) * 2
-                  : static_cast<u64>(read_u32(data, address));
+                const u64 location = glyph_location(data, loca, format, glyph);
                 if (location < previous || location > glyf.length) {
                     return unusable("its 'loca' table points outside the glyph table");
                 }
@@ -235,6 +255,144 @@ namespace conjure::text {
             }
             return core::result<void>::success();
         }
+
+        /*-------------------------------------------------------------------*/
+        // Composite glyphs (OpenType glyf)
+
+        /// <summary>
+        /// What a composite glyph expands to, once its walk is done.
+        /// </summary>
+        struct composite_glyph {
+            u32 components = 0;     // glyphs loaded to draw it besides itself, each as often as it is loaded
+            u8 depth = 0;           // composite glyphs above one another, itself included; 0 for any other glyph
+            bool open = false;      // its components are being walked
+        };
+
+        /// <summary>
+        /// Walks the composite glyphs of a font whose glyph locations are checked. Rasterisers load a component as
+        /// often as it is named (FreeType limits only how deep they nest), so thirty glyphs of two components each,
+        /// every one naming the next, take 2^30 loads. Each glyph is walked once, whatever names it.
+        /// </summary>
+        class composite_walk {
+            private:
+                std::span<const std::byte> mData = {};
+                table_range mLoca = {};
+                table_range mGlyf = {};
+                u16 mFormat = 0;
+                u16 mGlyphCount = 0;
+                std::vector<composite_glyph> mGlyphs = {};      // empty until the first composite glyph
+
+            public:
+                composite_walk(
+                  std::span<const std::byte> data,
+                  const table_range &head,
+                  const table_range &loca,
+                  const table_range &glyf,
+                  u16 glyphCount
+                ) :
+                    mData(data),
+                    mLoca(loca),
+                    mGlyf(glyf),
+                    mFormat(read_u16(data, head.offset + 50)),
+                    mGlyphCount(glyphCount) {}
+
+            public:
+                [[nodiscard]] core::result<void> check() {
+                    for (u32 glyph = 0; glyph < mGlyphCount; ++glyph) {
+                        if (is_composite(static_cast<u16>(glyph))) {
+                            CONJURE_TRY(expand(static_cast<u16>(glyph), 1));
+                        }
+                    }
+                    return core::result<void>::success();
+                }
+
+            private:
+                [[nodiscard]] bool is_composite(u16 glyph) const noexcept {
+                    const u64 begin = glyph_location(mData, mLoca, mFormat, glyph);
+                    const u64 end = glyph_location(mData, mLoca, mFormat, static_cast<u64>(glyph) + 1);
+                    return end > begin && read_i16(mData, mGlyf.offset + begin) < 0;
+                }
+
+                /// <summary>
+                /// Fills in a composite glyph's entry. 'level' counts the composite glyphs from the one check() began
+                /// with to this one, so the recursion is as shallow as the nesting may be.
+                /// </summary>
+                [[nodiscard]] core::result<void> expand(u16 glyph, u32 level) {
+                    if (mGlyphs.empty()) {
+                        mGlyphs.resize(mGlyphCount);
+                    }
+                    if (mGlyphs[glyph].depth != 0) {
+                        return core::result<void>::success();
+                    }
+                    if (mGlyphs[glyph].open) {
+                        return unusable(std::format("its composite glyph {} contains itself", glyph));
+                    }
+                    if (level > MAX_COMPOSITE_DEPTH) {
+                        return too_deep(glyph);
+                    }
+                    mGlyphs[glyph].open = true;
+
+                    u64 position = mGlyf.offset + glyph_location(mData, mLoca, mFormat, glyph) + GLYPH_HEADER_SIZE;
+                    const u64 end = mGlyf.offset +
+                      glyph_location(mData, mLoca, mFormat, static_cast<u64>(glyph) + 1);
+                    u32 components = 0;
+                    u32 depth = 1;
+                    bool more = true;
+                    while (more) {
+                        const u32 flags = read_u16(mData, position);
+                        const u16 component = read_u16(mData, position + 2);
+                        position += component_size(flags);
+                        if (position > end) {
+                            return unusable(
+                              std::format("the components of its composite glyph {} are cut short", glyph)
+                            );
+                        }
+                        more = (flags & COMPONENT_HAS_MORE) != 0;
+                        ++components;
+                        // An id past the last glyph draws nothing, or has the rasteriser refuse the glyph.
+                        if (component < mGlyphCount && is_composite(component)) {
+                            CONJURE_TRY(expand(component, level + 1));
+                            components += mGlyphs[component].components;
+                            depth = std::max(depth, mGlyphs[component].depth + 1u);
+                        }
+                        // Both terms are at most the limit and one, so the sum does not wrap.
+                        if (components > MAX_COMPOSITE_COMPONENTS) {
+                            return unusable(std::format(
+                              "its composite glyph {} expands to more than {} components",
+                              glyph,
+                              MAX_COMPOSITE_COMPONENTS
+                            ));
+                        }
+                        if (depth > MAX_COMPOSITE_DEPTH) {
+                            return too_deep(glyph);
+                        }
+                    }
+                    mGlyphs[glyph] = {.components = components, .depth = static_cast<u8>(depth), .open = false};
+                    return core::result<void>::success();
+                }
+
+                [[nodiscard]] static core::error too_deep(u16 glyph) {
+                    return unusable(std::format(
+                      "its composite glyph {} is part of composite glyphs nested more than {} deep",
+                      glyph,
+                      MAX_COMPOSITE_DEPTH
+                    ));
+                }
+
+                /// <summary>
+                /// The bytes of a component's record: its flags, its glyph, two arguments and up to four scales.
+                /// </summary>
+                [[nodiscard]] static u64 component_size(u32 flags) noexcept {
+                    const u64 size = (flags & COMPONENT_ARGUMENTS_ARE_WORDS) != 0 ? 8u : 6u;
+                    if ((flags & COMPONENT_HAS_SCALE) != 0) {
+                        return size + 2;
+                    }
+                    if ((flags & COMPONENT_HAS_TWO_SCALES) != 0) {
+                        return size + 4;
+                    }
+                    return (flags & COMPONENT_HAS_MATRIX) != 0 ? size + 8 : size;
+                }
+        };
     }
 
     core::result<void> check_font_data(std::span<const std::byte> data, std::span<const character_range> characters) {
@@ -325,6 +483,7 @@ namespace conjure::text {
         }
 
         CONJURE_TRY(check_glyph_locations(data, head, loca, glyf, glyphCount));
+        CONJURE_TRY(composite_walk(data, head, loca, glyf, glyphCount).check());
         return check_character_map(data.subspan(cmap.offset, cmap.length), glyphCount, characters);
     }
 }

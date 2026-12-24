@@ -2,6 +2,7 @@
 
 #include "conjure/core/api.h"
 #include "conjure/core/result.h"
+#include "conjure/core/types.h"
 
 #include <cstddef>
 #include <span>
@@ -18,10 +19,24 @@
 // holds at least its 10-byte header, so the glyph box the rasteriser reads for any glyph id below the glyph count lies
 // inside the file. It computes the glyph of every character the caller names the way the rasteriser does
 // (opentype_font.h's format4_glyph and format12_glyph): every read stays inside the character map, every glyph id is
-// below the glyph count, and some printable ASCII character among them has a glyph. It does not read glyph outlines
-// (contours, points, composite components), so it cannot vouch for rasterising every glyph of a file that passes.
+// below the glyph count, and some printable ASCII character among them has a glyph.
+//
+// Rasterisers load each component of a composite glyph as often as it is named, so a font of a kilobyte whose glyphs
+// each name the next one twice would keep them busy for hours. The check follows the components of every composite
+// glyph and refuses one that contains itself, nests deeper than MAX_COMPOSITE_DEPTH, expands to more than
+// MAX_COMPOSITE_COMPONENTS or is cut short. It reads a component as OpenType and FreeType do; stb_truetype asserts on
+// one that is placed by matching points. It reads no other outline data (contours, points), so it cannot vouch for
+// rasterising every glyph of a file that passes. It allocates only for a font with composite glyphs, eight bytes a
+// glyph while it runs, and for the message of a refusal.
 
 namespace conjure::text {
+
+    /// <summary>
+    /// The most components a composite glyph may expand to, each counted as often as it is drawn, and how deep
+    /// composite glyphs may nest. The fonts people use stay below ten and four.
+    /// </summary>
+    inline constexpr u32 MAX_COMPOSITE_COMPONENTS = 65536;
+    inline constexpr u32 MAX_COMPOSITE_DEPTH = 16;
 
     /// <summary>
     /// An inclusive range of characters.
