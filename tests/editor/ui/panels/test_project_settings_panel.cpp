@@ -1470,6 +1470,10 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
             REQUIRE(field != nullptr);
             CHECK(field->kind == kit::widget_kind::TEXT_FIELD);
         }
+        const kit::record_item *engineFont =
+          field_in(project_settings_panel::field_pointer("ui", "engine_font_fallback"));
+        REQUIRE(engineFont != nullptr);
+        CHECK(engineFont->kind == kit::widget_kind::CHECKBOX);
         // The text pool's settings are one row, the nested object read whole, with no field.
         (void) row_index(project_settings_panel::field_pointer("ui", "text"));
         CHECK(field_in(project_settings_panel::field_pointer("ui", "text")) == nullptr);

@@ -410,7 +410,7 @@ namespace conjure::editor::help {
     }};
 
     // Project settings, by section ("" for the project's own members) and key ("" for every entry of a list).
-    inline constexpr std::array<help_entry, 76> SETTING_TEXTS = {{
+    inline constexpr std::array<help_entry, 77> SETTING_TEXTS = {{
         // project
         {"", "folder",
           "Where the project is on this PC."},
@@ -616,6 +616,9 @@ namespace conjure::editor::help {
         {"ui", "default_font",
           "The font of interface text that names none of its own. Empty, such text shows as boxes and stops an "
           "export. Applies the next time you press Play."},
+        {"ui", "engine_font_fallback",
+          "Characters that a text's own fonts lack are drawn with Inter, the engine's font, instead of as boxes. An "
+          "export that contains another font then contains Inter too. Applies the next time you press Play."},
         {"ui", "text",
           "Two limits for fonts that draw their letters while the game runs: the pages that hold drawn letters, and "
           "the new letters drawn in one frame. Raise the pages when the Console asks for it. Applies when the "

@@ -1,6 +1,7 @@
 #include "conjure/engine/export.h"
 
 #include "engine/export_commands.h"
+#include "engine/export_font_use.h"
 #include "engine/export_folder.h"
 #include "engine/export_script_assets.h"
 #include "engine/runtime_components.h"
@@ -40,8 +41,7 @@
 #include "conjure/modules/module_registry.h"
 #include "conjure/modules/module_types.h"
 #include "conjure/scripting/native_api_hash.h"
-#include "conjure/ui/register.h"
-#include "conjure/ui/ui_document.h"
+#include "conjure/text/font_document.h"
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
     #include "conjure/renderer/render_settings.h"
@@ -1587,26 +1587,33 @@ namespace {
     }
 
     /// <summary>
+    /// A runtime component the cook needs, and why the cook holds the asset that needs it
+    /// (export_font_use::reason_for); empty when the project's content names that asset itself.
+    /// </summary>
+    struct needed_component {
+        assets::cook_runtime_component component = {};
+        std::string reason = {};
+    };
+
+    /// <summary>
     /// Step 5's runtime components (docs/design/19_ui_system.md 12.1.15): copies from 'source' into 'output' the
     /// library of each component the cook needs ('needed', in id order) and appends its THIRD_PARTY_NOTICES.<id>.txt to
     /// 'notices' (append_notices_fragment). Returns the copied libraries as listings whose file is relative to
     /// 'output' (step 6 reads their identity), and adds a note per component naming the first cooked asset that needs
-    /// it, and the text node it is the default font of when 'defaultUser' says so. A component the engine does not
-    /// load, or whose library or notices file 'source' lacks, is EXPORT_FAILED naming copy_runtime, the component and
-    /// the file; the files copied before it stay.
+    /// it, with its reason. A component the engine does not load, or whose library or notices file 'source' lacks, is
+    /// EXPORT_FAILED naming copy_runtime, the component and the file; the files copied before it stay.
     /// </summary>
     [[nodiscard]] core::result<std::vector<core::runtime_component_listing>> copy_runtime_components(
       const std::filesystem::path &source,
       const std::filesystem::path &output,
-      std::span<const assets::cook_runtime_component> needed,
-      std::string_view defaultFont,
-      std::string_view defaultUser,
+      std::span<const needed_component> needed,
       std::string &notices,
       export_report &report
     ) {
         const std::string_view step = export_pipeline::STEP_NAMES[4];
         std::vector<core::runtime_component_listing> shipped = {};
-        for (const assets::cook_runtime_component &component : needed) {
+        for (const needed_component &entry : needed) {
+            const assets::cook_runtime_component &component = entry.component;
             const auto named = [&component](const detail::runtime_component_row &row) {
                 return core::runtime_component_name(row.component) == component.component;
             };
@@ -1657,23 +1664,12 @@ namespace {
               component.assetPath,
               component.component
             );
-            if (!defaultUser.empty() && component.assetPath == defaultFont) {
-                note += std::format(": it is the default font of {} (project.json ui.default_font)", defaultUser);
+            if (!entry.reason.empty()) {
+                note += std::format(": {}", entry.reason);
             }
             export_note(report, std::move(note));
         }
         return shipped;
-    }
-
-    /// <summary>
-    /// What a text node is called in an export's messages: "node 'Score' of 'assets://ui/hud.ui.json'", or its id
-    /// when it has no name.
-    /// </summary>
-    [[nodiscard]] std::string export_node_text(const ui::text_node &node, std::string_view documentPath) {
-        if (node.name.empty()) {
-            return std::format("node {} of '{}'", node.nodeId, documentPath);
-        }
-        return std::format("node '{}' of '{}'", node.name, documentPath);
     }
 
     /// <summary>
@@ -1735,119 +1731,6 @@ namespace {
             }
         }
     }
-
-    /// <summary>
-    /// The font-use analysis of step 2 (docs/design/19_ui_system.md 12.8), run as the cook's extendRoots over each
-    /// stable closure. A text node of a cooked UI document that names no family uses project.json ui.default_font,
-    /// so that family joins the cook only when such a node exists; with no default, such a node refuses the export
-    /// (UI_NO_FONT) naming its document, its node and the fix. A node that names its family reaches it as a
-    /// dependency of its document, so the engine font ships only when the default or a node names it.
-    /// </summary>
-    class export_font_use {
-        private:
-            const assets::asset_database *mDatabase = nullptr;
-            const assets::asset_cache *mCache = nullptr;
-            assets::asset_id mDefaultFont = {};             // null when ui.default_font is empty
-            std::optional<core::error> mRefusal = {};       // what failed the cook, as the export reports it
-            std::string mDefaultUser = {};                  // the last closure's first node using the default
-            bool mDefaultCooked = false;                    // the last (final) closure holds the default family
-
-        public:
-            export_font_use(
-              const assets::asset_database &database,
-              const assets::asset_cache &cache,
-              assets::asset_id defaultFont
-            ) noexcept :
-                mDatabase(&database),
-                mCache(&cache),
-                mDefaultFont(defaultFont) {}
-
-        public:
-            [[nodiscard]] core::result<std::vector<assets::asset_id>> extend(
-              std::span<const assets::asset_id> closure
-            ) {
-                constexpr assets::asset_type_id DOCUMENT_TYPE = assets::make_asset_type_id(ui::UI_DOCUMENT_TYPE_NAME);
-                std::string firstUser = {};
-                std::string noFont = {};
-                for (const assets::asset_id &id : closure) {
-                    const std::optional<assets::asset_record> record = mDatabase->find(id);
-                    if (!record.has_value() || record->type != DOCUMENT_TYPE) {
-                        continue;
-                    }
-                    // A member whose last import failed keeps its previous blob, and the cook fails it with that
-                    // import's error: reading the stale blob would report its old text in place of that error.
-                    if (record->status != assets::asset_record_status::OK) {
-                        continue;
-                    }
-                    const std::string path = mDatabase->asset_path_of(id).value_or(std::string());
-                    const core::result<assets::cooked_blob> blob = mCache->read(id);
-                    if (!blob.has_value()) {
-                        // A member without a cooked blob fails the cook itself.
-                        continue;
-                    }
-                    const core::result<std::vector<ui::text_node>> nodes = ui::read_text_nodes(blob.value().payload);
-                    if (!nodes.has_value()) {
-                        return refuse(
-                          std::format("reading the UI document '{}': {}", path, nodes.get_error().to_string())
-                        );
-                    }
-                    for (const ui::text_node &node : nodes.value()) {
-                        if (node.source != ui::text_family_source::NONE) {
-                            continue;
-                        }
-                        if (!mDefaultFont.is_null()) {
-                            if (firstUser.empty()) {
-                                firstUser = export_node_text(node, path);
-                            }
-                            continue;
-                        }
-                        noFont += std::format("{}{}", noFont.empty() ? "" : ", ", export_node_text(node, path));
-                    }
-                }
-                if (!noFont.empty()) {
-                    return refuse(std::format(
-                      "UI_NO_FONT: text with no font in {}; set a font on the node, or name a font document in "
-                      "project.json ui.default_font",
-                      noFont
-                    ));
-                }
-                mDefaultCooked =
-                  !mDefaultFont.is_null() && std::binary_search(closure.begin(), closure.end(), mDefaultFont);
-                mDefaultUser = firstUser;
-                if (!firstUser.empty()) {
-                    return std::vector<assets::asset_id>{mDefaultFont};
-                }
-                return std::vector<assets::asset_id>{};
-            }
-
-            /// <summary>
-            /// The error that refused the cook, ready to return from run(); none when the analysis refused nothing.
-            /// </summary>
-            [[nodiscard]] const std::optional<core::error> &refusal() const noexcept {
-                return mRefusal;
-            }
-
-            /// <summary>
-            /// Whether the cook holds the default family, so the exported project.json may name it.
-            /// </summary>
-            [[nodiscard]] bool default_cooked() const noexcept {
-                return mDefaultCooked;
-            }
-
-            /// <summary>
-            /// The first text node, in uuid order of its document, that uses the default family ("node 'Score' of
-            /// 'assets://ui/hud.ui.json'"); empty when none does.
-            /// </summary>
-            [[nodiscard]] const std::string &default_user() const noexcept {
-                return mDefaultUser;
-            }
-
-        private:
-            [[nodiscard]] core::error refuse(std::string_view detail) {
-                mRefusal = export_error(export_pipeline::STEP_NAMES[1], detail);
-                return *mRefusal;
-            }
-    };
 
     /// <summary>
     /// EXPORT_FAILED when step 5 is to copy shaders and the distribution directory holds no shader index: the
@@ -2221,11 +2104,11 @@ struct export_run::state {
     std::string waitingFor = {};                            // export_run::waiting_for()
     std::filesystem::path artifacts = {};                   // empty: step 3 compiles in its staging directory
     std::filesystem::path prebuilt = {};
-    // Step 2 sets them: step 5 ships the runtime components the cook needs, and step 6 names the default family
-    // only when the pack holds it (19 12.8).
+    // Step 2 sets them: step 5 ships the runtime components the cook needs, and step 6 names the default family and
+    // the engine font's fallback only when the pack holds the font for them (19 12.8).
     bool defaultFontCooked = false;
-    std::string defaultFontUser = {};
-    std::vector<assets::cook_runtime_component> neededComponents = {};
+    bool engineFallbackCooked = false;
+    std::vector<needed_component> neededComponents = {};
     // The modules that ship, as begin() found them (shipped_module_names): step 2 and step 4 fail when they are no
     // longer these.
     std::vector<std::string> shippingModules = {};
@@ -2789,7 +2672,8 @@ core::result<void> export_run::state::cook() {
     }
 
     // The game's UI (docs/design/19_ui_system.md 18.5, 12.8): the registry is always included, never a root, so
-    // a project with no startup scene still cooks every asset; the default family joins only when text uses it.
+    // a project with no startup scene still cooks every asset; the default family joins only when text uses it, and
+    // the engine font of ui.engine_font_fallback only beside another font.
     const ui_project_settings &uiSettings = loaded.description().ui;
     if (!uiSettings.registry.empty()) {
         const std::optional<assets::asset_id> registry = database.find_by_path(uiSettings.registry);
@@ -2801,7 +2685,7 @@ core::result<void> export_run::state::cook() {
         }
         cook.alwaysInclude.push_back(*registry);
     }
-    assets::asset_id defaultFont = {};
+    engine::detail::export_font_settings fontSettings = {};
     if (!uiSettings.defaultFont.empty()) {
         const std::optional<assets::asset_id> found = database.find_by_path(uiSettings.defaultFont);
         if (!found.has_value()) {
@@ -2810,11 +2694,24 @@ core::result<void> export_run::state::cook() {
               std::format("project.json ui.default_font '{}' is not a known asset", uiSettings.defaultFont)
             );
         }
-        defaultFont = *found;
+        fontSettings.defaultFont = *found;
+    }
+    if (uiSettings.engineFontFallback) {
+        const std::optional<assets::asset_id> found = database.find_by_path(text::ENGINE_FONT_DOCUMENT);
+        if (!found.has_value()) {
+            return export_error(
+              export_pipeline::STEP_NAMES[1],
+              std::format(
+                "project.json ui.engine_font_fallback is true, and the engine font '{}' is not a known asset",
+                text::ENGINE_FONT_DOCUMENT
+              )
+            );
+        }
+        fontSettings.engineFont = *found;
     }
 
     core::vfs::native_file_system destination(output, false);
-    export_font_use fontUse(database, *database.cache(), defaultFont);
+    engine::detail::export_font_use fontUse(database, *database.cache(), fontSettings);
     engine::detail::script_asset_use scriptUse(database, *database.cache());
     using asset_ids = std::vector<assets::asset_id>;
     cook.extendRoots = [&fontUse, &scriptUse](std::span<const assets::asset_id> closure) -> core::result<asset_ids> {
@@ -2827,11 +2724,12 @@ core::result<void> export_run::state::cook() {
     core::result<assets::cook_report> cooked = cooker.cook(cook);
     if (!cooked.has_value()) {
         if (fontUse.refusal().has_value()) {
-            return *fontUse.refusal();
+            return export_error(export_pipeline::STEP_NAMES[1], *fontUse.refusal());
         }
         return export_error(export_pipeline::STEP_NAMES[1], cooked.get_error());
     }
     defaultFontCooked = fontUse.default_cooked();
+    engineFallbackCooked = fontUse.engine_fallback_cooked();
     report.assetCount = cooked.value().assetCount;
     report.packBytes = cooked.value().packBytes;
     report.contentHash = cooked.value().contentHash;
@@ -2849,20 +2747,35 @@ core::result<void> export_run::state::cook() {
         }
     }
     report.copiedFiles.push_back(std::string(COOKED_DIRECTORY) + "/content.cpak");
-    neededComponents = cooked.value().runtimeComponents;
-    if (defaultFontCooked && !fontUse.default_user().empty()) {
-        defaultFontUser = fontUse.default_user();
-        const core::result<assets::cooked_blob_header> family = database.cache()->read_header(defaultFont);
+    for (const assets::cook_runtime_component &component : cooked.value().runtimeComponents) {
+        neededComponents.push_back({component, fontUse.reason_for(component.firstMember)});
+    }
+    const auto note_font = [this, &database](const assets::asset_id &id, std::string_view path, std::string_view why) {
+        const core::result<assets::cooked_blob_header> family = database.cache()->read_header(id);
         export_note(
           report,
           std::format(
-            "'{}' ({} bytes cooked) is in the pack because {} has no font and project.json ui.default_font names "
-            "it",
-            uiSettings.defaultFont,
+            "'{}' ({} bytes cooked) is in the pack because {}",
+            path,
             family.has_value() ? family.value().payloadSize : u64{0},
-            defaultFontUser
+            why
           )
         );
+    };
+    const bool defaultUsed = defaultFontCooked && !fontUse.default_user().empty();
+    if (defaultUsed) {
+        note_font(
+          fontSettings.defaultFont,
+          uiSettings.defaultFont,
+          std::format("{} has no font and project.json ui.default_font names it", fontUse.default_user())
+        );
+    }
+    if (engineFallbackCooked && !(defaultUsed && fontSettings.engineFont == fontSettings.defaultFont)) {
+        // None when a document names it: turning the setting off would not drop it then.
+        const std::string reason = fontUse.reason_for(fontSettings.engineFont);
+        if (!reason.empty()) {
+            note_font(fontSettings.engineFont, text::ENGINE_FONT_DOCUMENT, reason);
+        }
     }
     // The licences of the cooked content travel with it (19 12.1.10): OFL 1.1 asks for the copyright notice and
     // the licence with each copy of a font.
@@ -3019,12 +2932,12 @@ core::result<void> export_run::state::copy_runtime() {
     // 5. Runtime.
     std::error_code fsError = {};
     if (!settings.copyRuntime || settings.distributionDirectory.empty()) {
-        for (const assets::cook_runtime_component &component : neededComponents) {
+        for (const needed_component &needed : neededComponents) {
             report.warnings.push_back(std::format(
               "'{}' needs the runtime component '{}', which step 5 did not copy; the exported project.json does not "
               "list it, so the game runs without it",
-              component.assetPath,
-              component.component
+              needed.component.assetPath,
+              needed.component.component
             ));
         }
     }
@@ -3082,8 +2995,6 @@ core::result<void> export_run::state::copy_runtime() {
                 source,
                 output,
                 neededComponents,
-                loaded.description().ui.defaultFont,
-                defaultFontUser,
                 notices,
                 report
               )
@@ -3135,6 +3046,7 @@ core::result<void> export_run::state::write_project() {
         // The game loads what this key names at startup, and its pack is all it can load (19 12.8).
         shipped.description().ui.defaultFont.clear();
     }
+    shipped.description().ui.engineFontFallback = engineFallbackCooked;
     if (moduleManager != nullptr) {
         // Step 4 put every module into modules/, whatever folders the project keeps them in, and left the editor-only
         // ones out: a game that looked elsewhere, or required one of those, would not start (code sweep F340).

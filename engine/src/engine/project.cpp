@@ -85,13 +85,21 @@ namespace {
         return core::result<void>::success();
     }
 
-    [[nodiscard]] core::result<void> read_bool(const value &object, std::string_view key, bool &target) {
+    /// <summary>
+    /// Reads an optional boolean; errors name 'pointer', or 'key' when it is empty.
+    /// </summary>
+    [[nodiscard]] core::result<void> read_bool(
+      const value &object,
+      std::string_view key,
+      bool &target,
+      std::string_view pointer = {}
+    ) {
         const value member = object[key];
         if (!member.is_valid()) {
             return core::result<void>::success();
         }
         if (!member.is_bool()) {
-            return invalid(key, "expected a boolean");
+            return invalid(pointer.empty() ? key : pointer, "expected a boolean");
         }
         target = member.as_bool();
         return core::result<void>::success();
@@ -712,9 +720,9 @@ namespace {
     }
 
     /// <summary>
-    /// Reads "ui" (docs/design/19_ui_system.md 6.2, 12.1.7, 12.1.8, 12.8): the registry, the default font and the
-    /// "text" budgets. An unknown member of "ui" or "ui.text" parses with no WARN and is dropped by to_json, as in
-    /// every other section.
+    /// Reads "ui" (docs/design/19_ui_system.md 6.2, 12.1.7, 12.1.8, 12.8): the registry, the default font, the
+    /// engine font's setting and the "text" budgets. An unknown member of "ui" or "ui.text" parses with no WARN and is
+    /// dropped by to_json, as in every other section.
     /// </summary>
     [[nodiscard]] core::result<void> read_ui(const value &root, ui_project_settings &settings) {
         CONJURE_TRY_ASSIGN(const value section, read_object(root, "ui"));
@@ -728,6 +736,9 @@ namespace {
           section, "default_font", "ui/default_font", text::FONT_DOCUMENT_EXTENSION, "font document",
           settings.defaultFont
         ));
+        CONJURE_TRY(
+          read_bool(section, "engine_font_fallback", settings.engineFontFallback, "ui/engine_font_fallback")
+        );
         const value textSection = section["text"];
         if (!textSection.is_valid()) {
             return core::result<void>::success();
@@ -1057,6 +1068,7 @@ core::json::document project::to_json() const {
     core::json::document ui = core::json::document::object();
     ui.set("registry", desc.ui.registry);
     ui.set("default_font", desc.ui.defaultFont);
+    ui.set("engine_font_fallback", desc.ui.engineFontFallback);
     core::json::document uiText = core::json::document::object();
     uiText.set("dynamic_pool_pages", desc.ui.text.dynamicPoolPages);
     uiText.set("rasterise_per_frame", desc.ui.text.rasterisePerFrame);

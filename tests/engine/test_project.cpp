@@ -1154,6 +1154,31 @@ TEST_SUITE("engine/project") {
         CHECK(largest.value().description().ui.text.dynamicPoolPages == 16383);
     }
 
+    TEST_CASE("project - ui.engine_font_fallback is read and written back, and only a boolean is accepted") {
+        log_capture logs = {};
+        for (const bool on : {true, false}) {
+            CAPTURE(on);
+            const core::result<project> parsed = parse_ui(std::format(R"({{"engine_font_fallback": {}}})", on));
+            CONJURE_REQUIRE_OK(parsed);
+            CHECK(parsed.value().description().ui.engineFontFallback == on);
+            const core::json::document written = parsed.value().to_json();
+            REQUIRE(written.root()["ui"]["engine_font_fallback"].is_bool());
+            CHECK(written.root()["ui"]["engine_font_fallback"].as_bool(!on) == on);
+            const core::result<project> reread = reparse(parsed.value());
+            CONJURE_REQUIRE_OK(reread);
+            CHECK(reread.value().description().ui == parsed.value().description().ui);
+        }
+        CHECK(logs.count(core::log_level::WARN) == 0);
+        for (const std::string_view refused : {R"("true")", "1", "null", "[]"}) {
+            CAPTURE(refused);
+            const core::result<project> parsed = parse_ui(std::format(R"({{"engine_font_fallback": {}}})", refused));
+            CONJURE_CHECK_ERROR(parsed, engine_error::PROJECT_INVALID);
+            if (!parsed.has_value()) {
+                CHECK(parsed.get_error().message().find("ui/engine_font_fallback") != std::string::npos);
+            }
+        }
+    }
+
     TEST_CASE("project - without a ui section to_json writes it with no registry, no default font and the budgets") {
         const ui_text_settings defaults = {};
         CHECK(defaults.dynamicPoolPages == 16);
@@ -1164,9 +1189,10 @@ TEST_SUITE("engine/project") {
         const core::json::document written = bare.value().to_json();
         const core::json::value section = written.root()["ui"];
         REQUIRE(section.is_object());
-        CHECK(section.size() == 3);
+        CHECK(section.size() == 4);
         CHECK(section["registry"].as_string().empty());
         CHECK(section["default_font"].as_string().empty());
+        CHECK_FALSE(section["engine_font_fallback"].as_bool(true));
         CHECK(section["text"].size() == 2);
         CHECK(section["text"]["dynamic_pool_pages"].as_u64() == 16);
         CHECK(section["text"]["rasterise_per_frame"].as_u64() == 256);
@@ -1184,16 +1210,16 @@ TEST_SUITE("engine/project") {
         log_capture logs = {};
         const core::result<project> parsed = parse_ui(R"({
           "registry": "assets://ui/game.uiregistry.json",
-          "engine_font_fallback": true,
+          "engine_font_scale": 2,
           "text": { "dynamic_pool_pages": 8, "page_size": 1024 }
         })");
         CONJURE_REQUIRE_OK(parsed);
         CHECK(parsed.value().description().ui.text.dynamicPoolPages == 8);
         CHECK(logs.count(core::log_level::WARN) == 0);
         const core::json::document written = parsed.value().to_json();
-        CHECK_FALSE(written.root()["ui"].contains("engine_font_fallback"));
+        CHECK_FALSE(written.root()["ui"].contains("engine_font_scale"));
         CHECK_FALSE(written.root()["ui"]["text"].contains("page_size"));
-        CHECK_FALSE(written.root()["extensions"].contains("engine_font_fallback"));
+        CHECK_FALSE(written.root()["extensions"].contains("engine_font_scale"));
         CHECK_FALSE(written.root()["extensions"].contains("ui"));
     }
 

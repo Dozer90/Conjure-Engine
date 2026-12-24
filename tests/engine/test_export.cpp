@@ -4141,6 +4141,44 @@ namespace {
         return engine_test::write_project(directory.path() / "project", "ui_export", {}, settings);
     }
 
+    // The "render" member of a font baked at the size of export_ui_project's labels, and of one in distances.
+    constexpr std::string_view EXPORT_UI_RASTER =
+      R"("render": {"mode": "RASTER", "raster": {"sizes": [24], "scales": [1]}}, "glyphs": {"sets": ["BASIC_LATIN"]})";
+    constexpr std::string_view EXPORT_UI_SDF =
+      R"("render": {"mode": "SDF", "sdf": {"bakeEmPx": 32, "spreadPx": 6}}, "glyphs": {"sets": ["BASIC_LATIN"]})";
+    constexpr std::string_view EXPORT_UI_DYNAMIC = R"("render": {"mode": "DYNAMIC"})";
+    constexpr std::string_view EXPORT_UI_OFL = R"("licence": {"type": "OFL-1.1", "file": "OFL.txt"})";
+
+    /// <summary>
+    /// Writes the font document assets://fonts/<name>.font.json into the project export_ui_project() wrote, over the
+    /// font file of its title.font.json: 'members' are the document's members after its faces.
+    /// </summary>
+    void export_ui_font(const temp_directory &directory, std::string_view name, std::string_view members) {
+        CONJURE_REQUIRE_OK(directory.write_text(
+          std::format("project/assets/fonts/{}.font.json", name),
+          std::format(
+            R"({{"format": "conjure.font", "version": 1, "faces": {{"regular": "title.ttf"}}, {}}})",
+            members
+          )
+        ));
+    }
+
+    /// <summary>
+    /// The project export_ui_project() wrote, with ui.engine_font_fallback turned on in its project.json.
+    /// </summary>
+    [[nodiscard]] project export_ui_with_engine_fallback(const temp_directory &directory) {
+        const std::filesystem::path projectDir = directory.path() / "project";
+        std::string text = file_text(projectDir / "project.json");
+        constexpr std::string_view SECTION = R"("ui": {)";
+        const usize at = text.find(SECTION);
+        REQUIRE(at != std::string::npos);
+        text.insert(at + SECTION.size(), R"("engine_font_fallback": true, )");
+        CONJURE_REQUIRE_OK(directory.write_text("project/project.json", text));
+        core::result<project> loaded = project::load(projectDir);
+        CONJURE_REQUIRE_OK(loaded);
+        return std::move(loaded).value();
+    }
+
     // The notices files of the stand-in distribution folder export_ui_distribution() writes.
     constexpr std::string_view EXPORT_UI_BASE_NOTICES = "Engine notices\n";
     constexpr std::string_view EXPORT_UI_FREETYPE_NOTICES = "FreeType notices\n";
@@ -4556,6 +4594,223 @@ TEST_SUITE("engine/export") {
         export_ui_draw(cooked);
         cooked.shutdown();
         CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("export_pipeline - a game whose families are RASTER and SDF ships no conjure_freetype and no engine "
+              "asset") {
+        log_capture logs = {};
+        temp_directory directory("engine_export_ui_baked");
+        const std::filesystem::path outputDir = directory.path() / "out";
+        constexpr std::string_view SCORE = "assets://fonts/score.font.json";
+        // One label names the RASTER family, the other draws with the SDF one, the default.
+        const project loaded =
+          export_ui_project(directory, EXPORT_UI_TITLE, SCORE, "assets://ui/game.uiregistry.json", true);
+        export_ui_font(directory, "title", std::format("{}, {}", EXPORT_UI_OFL, EXPORT_UI_RASTER));
+        export_ui_font(directory, "score", std::format("{}, {}", EXPORT_UI_OFL, EXPORT_UI_SDF));
+        std::string interId = {};
+        const core::result<export_report> ran =
+          export_ui_run(loaded, outputDir, interId, export_ui_distribution(directory));
+        CONJURE_REQUIRE_OK(ran);
+
+        const std::string library = core::dynamic_library::decorate_name("conjure_freetype");
+        CHECK_FALSE(std::filesystem::exists(outputDir / library));
+        CHECK(file_text(outputDir / export_pipeline::NOTICES_FILE_NAME) == EXPORT_UI_BASE_NOTICES);
+        const std::string manifest = export_ui_manifest(outputDir);
+        CHECK(manifest.find(EXPORT_UI_TITLE) != std::string::npos);
+        CHECK(manifest.find(SCORE) != std::string::npos);
+        CHECK(manifest.find("engine://") == std::string::npos);
+        CHECK(manifest.find(interId) == std::string::npos);
+        for (const std::string &note : ran.value().notes) {
+            CAPTURE(note);
+            CHECK(note.find("freetype") == std::string::npos);
+        }
+        core::result<project> exported = project::load(outputDir);
+        CONJURE_REQUIRE_OK(exported);
+        CHECK_FALSE(export_ui_freetype_listing(exported.value()).has_value());
+        CHECK(exported.value().description().ui.defaultFont == SCORE);
+        CHECK_FALSE(exported.value().description().ui.engineFontFallback);
+
+        application cooked(project_desc(std::move(exported).value(), 0));
+        CONJURE_REQUIRE_OK(cooked.initialise());
+        export_ui_draw(cooked);
+        cooked.shutdown();
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("export_pipeline - a DYNAMIC family reached only as a fallback ships conjure_freetype, and the note "
+              "names the family text draws with") {
+        log_capture logs = {};
+        temp_directory directory("engine_export_ui_dynamic_fallback");
+        const std::filesystem::path outputDir = directory.path() / "out";
+        const project loaded = export_ui_project(directory, EXPORT_UI_TITLE, "");
+        std::string_view next = {};
+        SUBCASE("the family itself lists it") {
+            next = "names";
+        }
+        SUBCASE("a fallback of the family lists it") {
+            next = "between";
+            export_ui_font(directory, "between", std::format(
+              R"({}, {}, "fallback": ["assets://fonts/names.font.json"])",
+              EXPORT_UI_OFL,
+              EXPORT_UI_RASTER
+            ));
+        }
+        export_ui_font(directory, "names", std::format("{}, {}", EXPORT_UI_OFL, EXPORT_UI_DYNAMIC));
+        export_ui_font(directory, "title", std::format(
+          R"({}, {}, "fallback": ["assets://fonts/{}.font.json"])",
+          EXPORT_UI_OFL,
+          EXPORT_UI_RASTER,
+          next
+        ));
+        std::string interId = {};
+        const core::result<export_report> ran =
+          export_ui_run(loaded, outputDir, interId, export_ui_distribution(directory));
+        CONJURE_REQUIRE_OK(ran);
+
+        const std::string library = core::dynamic_library::decorate_name("conjure_freetype");
+        CHECK(std::filesystem::is_regular_file(outputDir / library));
+        CHECK(export_ui_manifest(outputDir).find(interId) == std::string::npos);
+        REQUIRE(ran.value().notes.size() == 1);
+        const std::string &note = ran.value().notes.front();
+        CAPTURE(note);
+        constexpr std::string_view NEEDS = "'assets://fonts/names.font.json' needs the runtime component 'freetype'";
+        CHECK(note.find(NEEDS) != std::string::npos);
+        CHECK(note.ends_with(std::format("it is a fallback of '{}'", EXPORT_UI_TITLE)));
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("export_pipeline - no note gives a fallback list or ui.engine_font_fallback as the reason for a font "
+              "that a label names") {
+        log_capture logs = {};
+        temp_directory directory("engine_export_ui_named_font");
+        const std::filesystem::path outputDir = directory.path() / "out";
+        core::result<export_report> ran = export_report();
+        std::string interId = {};
+        SUBCASE("a fallback that another label names") {
+            // Score draws with the main font, whose fallback is the title font; Lives names the title font itself.
+            static_cast<void>(export_ui_project(directory, "assets://fonts/main.font.json", ""));
+            const std::filesystem::path documentFile = directory.path() / "project" / "assets" / "ui" / "hud.ui.json";
+            std::string document = file_text(documentFile);
+            constexpr std::string_view CHILDREN = R"("children": [)";
+            const usize at = document.find(CHILDREN);
+            REQUIRE(at != std::string::npos);
+            document.insert(at + CHILDREN.size(), std::format(
+              R"({{"id": 3, "type": "label", "name": "Lives", "text": "Lives 3", "size": 24, "font": "{}"}}, )",
+              EXPORT_UI_TITLE
+            ));
+            CONJURE_REQUIRE_OK(directory.write_text("project/assets/ui/hud.ui.json", document));
+            export_ui_font(
+              directory,
+              "main",
+              std::format(R"({}, {}, "fallback": ["{}"])", EXPORT_UI_OFL, EXPORT_UI_RASTER, EXPORT_UI_TITLE)
+            );
+            const core::result<project> loaded = project::load(directory.path() / "project");
+            CONJURE_REQUIRE_OK(loaded);
+            ran = export_ui_run(loaded.value(), outputDir, interId, export_ui_distribution(directory));
+        }
+        SUBCASE("the engine font with the setting on") {
+            static_cast<void>(export_ui_project(
+              directory,
+              EXPORT_UI_INTER,
+              EXPORT_UI_TITLE,
+              "assets://ui/game.uiregistry.json",
+              true
+            ));
+            export_ui_font(directory, "title", std::format("{}, {}", EXPORT_UI_OFL, EXPORT_UI_RASTER));
+            const project loaded = export_ui_with_engine_fallback(directory);
+            ran = export_ui_run(loaded, outputDir, interId, export_ui_distribution(directory));
+        }
+        CONJURE_REQUIRE_OK(ran);
+        // The component is needed, and nothing says that a change of the list or the setting would drop it.
+        REQUIRE_FALSE(ran.value().notes.empty());
+        bool freetype = false;
+        for (const std::string &note : ran.value().notes) {
+            CAPTURE(note);
+            freetype = freetype || note.find("needs the runtime component 'freetype'") != std::string::npos;
+            CHECK(note.find("is a fallback of") == std::string::npos);
+            CHECK(note.find("engine_font_fallback") == std::string::npos);
+        }
+        CHECK(freetype);
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("export_pipeline - ui.engine_font_fallback ships the engine font and conjure_freetype beside a RASTER "
+              "family") {
+        log_capture logs = {};
+        temp_directory directory("engine_export_ui_engine_fallback");
+        const std::filesystem::path outputDir = directory.path() / "out";
+        static_cast<void>(export_ui_project(directory, EXPORT_UI_TITLE, ""));
+        export_ui_font(directory, "title", std::format("{}, {}", EXPORT_UI_OFL, EXPORT_UI_RASTER));
+        const project loaded = export_ui_with_engine_fallback(directory);
+        std::string interId = {};
+        const core::result<export_report> ran =
+          export_ui_run(loaded, outputDir, interId, export_ui_distribution(directory));
+        CONJURE_REQUIRE_OK(ran);
+
+        CHECK(export_ui_manifest(outputDir).find(interId) != std::string::npos);
+        const std::string library = core::dynamic_library::decorate_name("conjure_freetype");
+        CHECK(std::filesystem::is_regular_file(outputDir / library));
+        CHECK(
+          file_text(outputDir / export_pipeline::NOTICES_FILE_NAME)
+          == std::format("{}\n{}", EXPORT_UI_BASE_NOTICES, EXPORT_UI_FREETYPE_NOTICES)
+        );
+        CHECK(
+          file_text(outputDir / export_pipeline::CONTENT_NOTICES_FILE_NAME).find(EXPORT_UI_INTER) != std::string::npos
+        );
+        // One note says why the engine font is in the pack and one why FreeType ships; both name the setting.
+        REQUIRE(ran.value().notes.size() == 2);
+        CHECK(ran.value().notes[0].starts_with(std::format("'{}' (", EXPORT_UI_INTER)));
+        CHECK(ran.value().notes[1].starts_with(library));
+        for (const std::string &note : ran.value().notes) {
+            CAPTURE(note);
+            CHECK(note.ends_with("project.json ui.engine_font_fallback is true"));
+        }
+
+        // The game holds the engine font from its start, so the setting it ships finds the font in its pack.
+        core::result<project> exported = project::load(outputDir);
+        CONJURE_REQUIRE_OK(exported);
+        CHECK(exported.value().description().ui.engineFontFallback);
+        CHECK(exported.value().description().ui.defaultFont.empty());
+        application cooked(project_desc(std::move(exported).value(), 0));
+        CONJURE_REQUIRE_OK(cooked.initialise());
+        assets::asset_manager &assets = CONJURE_REQUIRE_NOT_NULL(cooked.context().assets);
+        const std::optional<assets::asset_id> inter = assets.find(EXPORT_UI_INTER);
+        REQUIRE(inter.has_value());
+        CHECK(assets.state_of(*inter) == assets::asset_state::LOADED);
+        export_ui_draw(cooked);
+        cooked.shutdown();
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("export_pipeline - ui.engine_font_fallback adds nothing to a game with no other font, whose project.json "
+              "leaves it off") {
+        log_capture logs = {};
+        temp_directory directory("engine_export_ui_engine_fallback_unused");
+        const std::filesystem::path outputDir = directory.path() / "out";
+        std::string interId = {};
+        SUBCASE("no font at all") {
+            constexpr std::string_view SETTINGS = R"("ui": {"engine_font_fallback": true})";
+            const project loaded = engine_test::write_project(directory.path() / "project", "no_font", {}, SETTINGS);
+            REQUIRE(loaded.description().ui.engineFontFallback);
+            CONJURE_REQUIRE_OK(directory.write_text("project/assets/data/notes.bytes", "gold:10"));
+            const core::result<export_report> ran =
+              export_ui_run(loaded, outputDir, interId, export_ui_distribution(directory));
+            CONJURE_REQUIRE_OK(ran);
+            CHECK(ran.value().notes.empty());
+            CHECK(export_ui_manifest(outputDir).find(interId) == std::string::npos);
+            CHECK_FALSE(std::filesystem::exists(outputDir / core::dynamic_library::decorate_name("conjure_freetype")));
+        }
+        SUBCASE("the engine font alone, as the default") {
+            static_cast<void>(export_ui_project(directory, "", EXPORT_UI_INTER));
+            const project loaded = export_ui_with_engine_fallback(directory);
+            const core::result<export_report> ran = export_ui_run(loaded, outputDir, interId);
+            CONJURE_REQUIRE_OK(ran);
+            REQUIRE(ran.value().notes.size() == 1);
+            CHECK(ran.value().notes.front().find("project.json ui.default_font names it") != std::string::npos);
+        }
+        const core::result<project> exported = project::load(outputDir);
+        CONJURE_REQUIRE_OK(exported);
+        CHECK_FALSE(exported.value().description().ui.engineFontFallback);
     }
 
     TEST_CASE("export_pipeline - a cooked game whose listed conjure_freetype is of another build does not start, "

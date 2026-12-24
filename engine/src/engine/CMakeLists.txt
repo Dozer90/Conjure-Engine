@@ -63,6 +63,8 @@ set(CONJURE_ENGINE_SOURCES
     export_commands.h
     export_folder.cpp
     export_folder.h
+    export_font_use.cpp
+    export_font_use.h
     export_pipeline.cpp
     export_script_assets.cpp
     export_script_assets.h

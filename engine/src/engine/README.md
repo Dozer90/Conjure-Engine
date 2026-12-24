@@ -15,7 +15,7 @@ go through `application::step_frame()`.
 | Services | `engine_services.h` (every module object as a `unique_ptr`, declared in startup order) | 06 5 |
 | Subsystem adapters | `subsystems/{platform,rhi,assets,ecs,scene,audio,physics,renderer,ui,scripting,modules}_subsystem.{h,cpp}`, `subsystems/renderer_components.h`, `subsystems/audio_components.h` (the `CONJURE_COMPONENT` names of the renderer and audio components, R7), `subsystems/model_prefab_converter.{h,cpp}` | 06 2.9, 3.4; 09 section 3; 19 4.1, 17.3 |
 | Module consumers | `module_consumers/{ecs,assets,scripting}_module_consumer.{h,cpp}`, `module_consumers/module_content_file_system.{h,cpp}` (`modules://<name>/`, R24), `builtin_modules.{h,cpp}` (manifest-only static modules, R18) | 07 D3/D6/4.1/9 |
-| Export | `export_pipeline.cpp`, `export_commands.{h,cpp}` (the dotnet command lines of step 3), `export_folder.{h,cpp}` (the folder an export is written to, its move into the chosen one, the undo and the repair), `export_script_assets.{h,cpp}` (the assets script fields name, as the cook's `extendRoots`) | 06 3.6, R21, R39 |
+| Export | `export_pipeline.cpp`, `export_commands.{h,cpp}` (the dotnet command lines of step 3), `export_folder.{h,cpp}` (the folder an export is written to, its move into the chosen one, the undo and the repair), `export_script_assets.{h,cpp}` (the assets script fields name, as the cook's `extendRoots`), `export_font_use.{h,cpp}` (the fonts `project.json` adds to the cook, and why each font is in it) | 06 3.6, R21, R39 |
 
 ## Startup and frame
 
@@ -188,7 +188,7 @@ tofu fallback while a family loads), the UI event queue as the script runtime's 
 the registry's STARTUP instances before the startup scene, after loading the `ui.default_font` family, which it holds
 resident while they exist (a family that does not load is one ERROR, and its text draws the tofu family), and with
 `ui_project_settings::engineFontFallback` the engine font too, which the runtime then puts at the end of every font's
-fallback chain (`ui_runtime::set_global_font_fallback`; `project.json` does not carry the setting yet); the editor
+fallback chain (`ui_runtime::set_global_font_fallback`, `project.json` `ui.engine_font_fallback`); the editor
 creates them at Play
 (`application::start_game_ui`, given the ui settings of the project it edits, which may have gained `ui.registry` or
 a new `ui.default_font` since startup) and destroys them at Stop (`stop_game_ui`). `engine.ui_publish` and `engine.ui_update`
@@ -347,25 +347,28 @@ since a module loads its files by paths the cook cannot see; the content of any 
 
 The game's UI (`docs/design/19_ui_system.md` 12.8, 18.5): step 2 always includes the registry `ui.registry` names
 (`cook_settings::alwaysInclude`, never a root, so a project with no startup scene still cooks every asset) and runs the
-font-use analysis in the same `extendRoots`. A label of a cooked UI document that names no font uses
-`ui.default_font`, so that family, the engine font included, is cooked for the default only when such a label exists
-(a label that names it cooks it as a dependency); with the key empty the export fails with `UI_NO_FONT`, naming each
-document and node and the fix, and writes no pack. A document whose last import failed is left out of the analysis:
-the cook fails it with its import error. A `ui.registry` or `ui.default_font` that names no asset fails step 2 naming
-the key. Step 6 writes `ui.default_font` only when the pack holds that family, since the game loads it from its pack at
-startup. `UI_NO_FONT` and the report's notes name a node by its name (`ui::text_node::name`), or by its id when it has
-none.
+font-use analysis (`export_font_use`) in the same `extendRoots`. A label of a cooked UI document that names no font
+uses `ui.default_font`, so that family, the engine font included, is cooked for the default only when such a label
+exists (a label that names it cooks it as a dependency); with the key empty the export fails with `UI_NO_FONT`, naming
+each document and node and the fix, and writes no pack. A document whose last import failed is left out of the
+analysis: the cook fails it with its import error. With `ui.engine_font_fallback` on, the engine font joins the cook
+whenever it holds another font, and never alone. A `ui.registry` or `ui.default_font` that names no asset fails step 2
+naming the key. Step 6 writes `ui.default_font` only when the pack holds that family, and `ui.engine_font_fallback` as
+true only when the engine font was cooked for it, since the game loads both from its pack at startup. `UI_NO_FONT` and
+the report's notes name a node by its name (`ui::text_node::name`), or by its id when it has none.
 
 Step 2 writes `CONTENT_NOTICES.txt` (`export_pipeline::CONTENT_NOTICES_FILE_NAME`, 19 12.1.10) when the cook's export
 inspectors gave notices (`cook_report::notices`: a cooked font's family, licence, copyright and licence text). It holds
-a numbered list of the headings, then each notice in full. Step 5 copies the library of each runtime component the
-cook needs (`cook_report::runtimeComponents`, e.g. `freetype` for a DYNAMIC family) and appends that component's
+a numbered list of the headings, then each notice in full. Step 5 copies the library of each runtime component the cook
+needs (`cook_report::runtimeComponents`, e.g. `freetype` for a DYNAMIC family) and appends that component's
 `THIRD_PARTY_NOTICES.<id>.txt` to the game's `THIRD_PARTY_NOTICES.txt` after a blank line. A missing library or
 fragment fails the export as `EXPORT_FAILED`, naming `copy_runtime`, the component and the file. Step 6 lists each
 copied component in `runtime_components` with its file identity. An export that copies no runtime ships and lists no
 component, and warns that the game lacks it. `export_report::notes` say why an optional piece ships: the default family
-and the first node that uses it, and each component and the asset that needs it. Each note is logged once at INFO with
-the `export: ` prefix.
+and the first node that uses it, the engine font of `ui.engine_font_fallback` unless a document names it, and each
+component with the asset that needs it and, for a font no document names, why that font is cooked
+(`export_font_use::reason_for`: the default's node, the font whose fallback chain reaches it, or the setting). Each
+note is logged once at INFO with the `export: ` prefix.
 
 Step 5 also ships the licence notices (06 D15, code sweep F200): `THIRD_PARTY_NOTICES.txt`
 (`export_pipeline::NOTICES_FILE_NAME`), which every build writes next to `conjure_runtime` with Conjure's own
