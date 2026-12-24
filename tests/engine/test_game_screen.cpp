@@ -30,8 +30,8 @@
 
 // game_screen.h (wave 3 GAP-CSHARP 2.2): the game screen of a window (framebuffer pixels, the content scale, the
 // UI scale of the monitor under the window centre and the window states), the monitor choice on hand-built
-// monitor lists, and the copy the scripting subsystem writes into the per-frame block, which follows a resize, a
-// content scale change and a minimise in the next frame.
+// monitor lists, the game's picture where a host shows it (set_game_picture), and the copy the scripting subsystem
+// writes into the per-frame block, which follows a resize, a content scale change and a minimise in the next frame.
 
 using namespace conjure;
 using namespace conjure::engine;
@@ -198,6 +198,62 @@ TEST_SUITE("engine/game_screen") {
         }
     }
 
+    TEST_CASE("game_screen - a host's picture gives the size, the corner and the scale, the window the rest") {
+        for (const f32 scale : {1.0f, 1.5f, 2.0f}) {
+            CAPTURE(scale);
+            const std::unique_ptr<platform::null_backend> window = make_window(math::vec2(scale));
+            REQUIRE(window != nullptr);
+            const game_screen whole = game_screen_of(window.get());
+            const math::vec2 corner(120.0f, 44.0f);
+            const math::vec2 units(480.0f, 360.0f);
+            const game_picture picture = {
+              .windowRect = math::rect{corner, corner + units},
+              .pixels = math::uvec2(units * scale),
+            };
+            const game_screen screen = game_screen_of(window.get(), picture);
+            CHECK(screen.pixels == picture.pixels);
+            CHECK(screen.contentScale == math::vec2(scale));
+            CHECK(screen.uiScale == whole.uiScale);
+            CHECK(screen.focused == whole.focused);
+            CHECK(screen.to_pixels(corner) == math::vec2(0.0f));
+            CHECK(screen.to_pixels(corner + units) == math::vec2(picture.pixels));
+
+            // No area, whichever part is missing: the window.
+            CHECK(game_screen_of(window.get(), game_picture{}) == whole);
+            CHECK(game_screen_of(window.get(), {.windowRect = picture.windowRect}) == whole);
+            CHECK(game_screen_of(window.get(), {.pixels = picture.pixels}) == whole);
+            CHECK(whole.to_pixels(math::vec2(10.0f, 20.0f)) == math::vec2(10.0f, 20.0f) * scale);
+
+            // Minimised, the player sees no picture, and the pointer keeps its place in it.
+            window->simulate_minimise(true);
+            static_cast<void>(window->pump_events());
+            const game_screen minimised = game_screen_of(window.get(), picture);
+            CHECK(minimised.pixels == math::uvec2(0));
+            CHECK(minimised.windowOrigin == screen.windowOrigin);
+            CHECK(minimised.contentScale == screen.contentScale);
+        }
+    }
+
+    TEST_CASE("game_screen - the application reports the host's last picture, and the window without one") {
+        application app(engine_test::make_desc(engine_test::inline_config()));
+        CONJURE_REQUIRE_OK(app.initialise());
+        const game_screen window = game_screen_of(app.context().window);
+        CHECK(app.current_game_screen() == window);
+        const game_picture picture = {
+          .windowRect = math::rect{math::vec2(20.0f, 30.0f), math::vec2(340.0f, 210.0f)},
+          .pixels = math::uvec2(320, 180),
+        };
+        app.set_game_picture(picture);
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(app.current_game_screen() == game_screen_of(app.context().window, picture));
+        CHECK(app.current_game_screen().pixels == math::uvec2(320, 180));
+        app.set_game_picture({});
+        CHECK(app.current_game_screen() == window);
+        app.set_game_picture(picture);
+        app.shutdown();
+        CHECK(app.current_game_screen() == game_screen{});
+    }
+
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     TEST_CASE("game_screen - write_frame_block copies the screen into the frame block") {
         const std::unique_ptr<platform::null_backend> window = make_window(math::vec2(1.5f));
@@ -208,7 +264,7 @@ TEST_SUITE("engine/game_screen") {
         const platform::input_state input = {};
 
         conjure_frame_block block = {};
-        scripting_subsystem::write_frame_block(block, time, input, window.get());
+        scripting_subsystem::write_frame_block(block, time, input, game_screen_of(window.get()));
         CHECK(block.screen_width == window->framebuffer_size().x);
         CHECK(block.screen_height == window->framebuffer_size().y);
         CHECK(block.content_scale_x == 1.5f);
@@ -217,13 +273,35 @@ TEST_SUITE("engine/game_screen") {
         CHECK(block.window_state == (scripting::FRAME_WINDOW_FOCUSED | scripting::FRAME_WINDOW_FULLSCREEN));
 
         // No window: the screen of none, every state bit cleared (a previous frame's values do not survive).
-        scripting_subsystem::write_frame_block(block, time, input, nullptr);
+        scripting_subsystem::write_frame_block(block, time, input, game_screen_of(nullptr));
         CHECK(block.screen_width == 0);
         CHECK(block.screen_height == 0);
         CHECK(block.content_scale_x == 1.0f);
         CHECK(block.content_scale_y == 1.0f);
         CHECK(block.ui_scale == 1.0f);
         CHECK(block.window_state == 0);
+    }
+
+    TEST_CASE("game_screen - write_frame_block places the cursor in the picture, so the scale gives its pixel") {
+        const std::unique_ptr<platform::null_backend> window = make_window(math::vec2(1.5f));
+        REQUIRE(window != nullptr);
+        const game_picture picture = {
+          .windowRect = math::rect{math::vec2(100.0f, 40.0f), math::vec2(500.0f, 340.0f)},
+          .pixels = math::uvec2(600, 450),
+        };
+        platform::input_state input = {};
+        input.mousePosition = math::vec2(300.0f, 190.0f);   // the picture's middle
+        input.mouseDelta = math::vec2(3.0f, -2.0f);
+        conjure_frame_block block = {};
+        scripting_subsystem::write_frame_block(block, engine_time{}, input, game_screen_of(window.get(), picture));
+        CHECK(block.screen_width == 600);
+        CHECK(block.screen_height == 450);
+        CHECK(block.input.mouse_x == 200.0f);
+        CHECK(block.input.mouse_y == 150.0f);
+        CHECK(block.input.mouse_x * block.content_scale_x == 300.0f);
+        CHECK(block.input.mouse_y * block.content_scale_y == 225.0f);
+        CHECK(block.input.mouse_dx == 3.0f);
+        CHECK(block.input.mouse_dy == -2.0f);
     }
 
     TEST_CASE("game_screen - the frame block follows the window in the next frame") {

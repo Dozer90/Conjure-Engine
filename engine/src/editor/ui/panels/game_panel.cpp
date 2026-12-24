@@ -63,6 +63,18 @@ namespace conjure::editor::ui {
         }
 
         /// <summary>
+        /// Makes the picture at 'area' (window coordinates), 'pixels' large, the game's screen
+        /// (engine::application::set_game_picture). An area without extent leaves the last one.
+        /// </summary>
+        void hand_over_game_picture(editor_context &context, const kit::rect &area, math::uvec2 pixels) {
+            engine::application *app = context.engine_context().app;
+            const engine::game_picture picture = {.windowRect = math::rect{area.min, area.max}, .pixels = pixels};
+            if (app != nullptr && picture.has_area()) {
+                app->set_game_picture(picture);
+            }
+        }
+
+        /// <summary>
         /// True when the last frame drew the game UI onto the game picture (19 13.18): the panel shows the picture
         /// for it when no camera draws the game.
         /// </summary>
@@ -194,9 +206,14 @@ namespace conjure::editor::ui {
         // included, or the one kept from an earlier frame, else the size the picture would give one.
         // Paused, the surface stays, so the game UI keeps drawing (19 4.5); only a person's input stays with the
         // editor. A panel with no area has no surface, and outside a game there is none.
+        const bool drawnInto = mStatus == game_view_status::CAMERA || !context.play().is_editing();
+        const math::uvec2 pixels =
+          drawnInto && mPicture->has_target() ? mPicture->target_size() : mPicture->pixel_size();
+        if (available.x > 0.0f && available.y > 0.0f) {
+            hand_over_game_picture(context, area, pixels);
+        }
         engine::game_ui_surface surface = engine::game_ui_surface::hidden();
         if (!context.play().is_editing() && available.x > 0.0f && available.y > 0.0f) {
-            const math::uvec2 pixels = mPicture->has_target() ? mPicture->target_size() : mPicture->pixel_size();
             surface = engine::make_game_ui_surface(math::rect{mRectMin, mRectMin + mRectSize}, math::vec2(pixels));
             if (surface.mode == engine::game_ui_surface_mode::PICTURE) {
                 surface.pictureTarget = mPicture->target_id();
@@ -210,5 +227,10 @@ namespace conjure::editor::ui {
         mMouseToGame = playing && (reply.hovered || reply.held);
         mKeyboardToGame = playing && kit::window_focused();
         kit::leave_input_to_engine(mMouseToGame, mKeyboardToGame);
+    }
+
+    void game_panel::skip_contents(editor_context &context, const kit::panel_shell &shell) {
+        const kit::rect area = shell.body();
+        hand_over_game_picture(context, area, scene_picture::pixels_of(area.max - area.min));
     }
 }

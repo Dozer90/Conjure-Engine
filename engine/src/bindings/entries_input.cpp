@@ -1,5 +1,7 @@
 #include "bindings/entry_support.h"
 
+#include "conjure/engine/application.h"
+#include "conjure/engine/game_screen.h"
 #include "conjure/platform/button_action.h"
 #include "conjure/platform/event.h"
 #include "conjure/platform/gamepad.h"
@@ -29,6 +31,15 @@ namespace {
 
     [[nodiscard]] platform::window *window() noexcept {
         return active_context().window;
+    }
+
+    /// <summary>
+    /// The corner of the game's screen in the window: scripts count the mouse from it (Input.MousePosition), the
+    /// platform's events from the window's.
+    /// </summary>
+    [[nodiscard]] math::vec2 screen_origin() noexcept {
+        const engine::application *app = active_context().app;
+        return app != nullptr ? app->current_game_screen().windowOrigin : math::vec2(0.0f);
     }
 
     [[nodiscard]] bool resolve_action(
@@ -153,7 +164,7 @@ int32_t conjure::bindings::entries::input_inject_mouse_move(float x, float y) {
         return unavailable(ID, "input");
     }
     platform::mouse_move_event event = {};
-    event.position = math::vec2(x, y);
+    event.position = math::vec2(x, y) + screen_origin();
     input()->inject(event);
     return 0;
 }

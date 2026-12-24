@@ -37,10 +37,20 @@ struct game_screen
 <tr><td>public</td><td><code class="signature">minimised</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">pixels</code></td><td><code class="signature"><a href="../../core/math/glm-types.html#symbol-uvec2">math::uvec2</a></code></td><td><code class="signature"><a href="../../core/math/glm-types.html#symbol-uvec2">math::uvec2</a>(<span class="mi">0</span>)</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">uiScale</code></td><td><code class="signature"><a href="../../core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">1.0</span>f</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">windowOrigin</code></td><td><code class="signature"><a href="../../core/math/glm-types.html#symbol-vec2">math::vec2</a></code></td><td><code class="signature"><a href="../../core/math/glm-types.html#symbol-vec2">math::vec2</a>(<span class="mi">0.0</span>f)</code></td><td></td></tr>
 </tbody>
 </table>
 
+## Functions
 
+### Public
+
+#### `to_pixels` {#function-to-pixels}
+
+<div class="function-declaration" id="function-to-pixels-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/math/glm-types.html#symbol-vec2">math::vec2</a> to_pixels(
+    <a href="../../core/math/glm-types.html#symbol-vec2">math::vec2</a> windowPoint) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>A point in logical window coordinates as the picture&#x27;s pixels.</p>
 
 ## Operator Overloads
 

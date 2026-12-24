@@ -8,6 +8,8 @@
 #include "conjure/bindings/native_api_entries.h"
 #include "conjure/core/math.h"
 #include "conjure/core/reflect/type_registry.h"
+#include "conjure/engine/application.h"
+#include "conjure/engine/game_screen.h"
 #include "conjure/engine/main_camera.h"
 #include "conjure/platform/null_backend.h"
 #include "conjure/renderer/camera.h"
@@ -20,6 +22,7 @@
 #include <cmath>
 #include <format>
 #include <limits>
+#include <memory>
 
 // camera_* (wave 3 GAP-CSHARP 2.2, 8 L3): camera_main follows engine::find_main_camera; the picking entries map
 // game screen pixels (the 1280 x 720 null window, origin top-left, y down) and depth along the forward axis to the
@@ -198,6 +201,28 @@ TEST_SUITE("bindings/camera_bindings") {
         CHECK(api.camera_screen_ray(camera.to_u64(), &corner, &origin, &direction) == 1);
         CONJURE_CHECK_APPROX(to_math(origin), math::vec3(halfWidth, halfHeight, 9.9f));
         CONJURE_CHECK_APPROX(to_math(direction), math::vec3(0.0f, 0.0f, -1.0f));
+    }
+
+    TEST_CASE("regression - issue 329 camera picking uses the picture the player sees, not the window") {
+        // A 400 x 400 picture somewhere in the 1280 x 720 window, as the editor's Game view shows one.
+        camera_fixture fixture = {};
+        const std::unique_ptr<engine::application> app = make_app(headless_config());
+        app->set_game_picture({
+          .windowRect = math::rect{math::vec2(300.0f, 100.0f), math::vec2(500.0f, 300.0f)},
+          .pixels = math::uvec2(400, 400),
+        });
+        fixture.base.context.app = app.get();
+        fixture.base.fill();
+        conjure_native_api &api = fixture.api();
+        const ecs::entity camera = fixture.add_camera("flat", orthographic(10.0f), math::vec3(0.0f, 0.0f, 10.0f));
+        CONJURE_CHECK_APPROX(screen_to_world(api, camera, 0.0f, 0.0f, 10.0f), math::vec3(-5.0f, 5.0f, 0.0f));
+        CONJURE_CHECK_APPROX(screen_to_world(api, camera, 400.0f, 400.0f, 10.0f), math::vec3(5.0f, -5.0f, 0.0f));
+        CONJURE_CHECK_APPROX(
+          world_to_screen(api, camera, math::vec3(2.5f, 0.0f, 0.0f)),
+          math::vec3(300.0f, 200.0f, 10.0f)
+        );
+        fixture.base.context.app = nullptr;
+        fixture.base.fill();
     }
 
     TEST_CASE("camera - screen_to_world and world_to_screen round trip within 1e-4") {

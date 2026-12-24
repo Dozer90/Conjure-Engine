@@ -1308,7 +1308,8 @@ namespace conjure::editor::kit {
             ImGui::PopStyleVar();
             // The bar's line is the window's first row: a flush body starts under it (3.16.3: a tab strip or header
             // 28 tall plus its 1 px line), so its first row is never hidden by the line painted over it.
-            if (mChromeOn && mVisible && mWindow != nullptr && under_bar_line(*mWindow)) {
+            // A tab behind another one too, so body() is the room it has once it shows.
+            if (mChromeOn && mWindow != nullptr && under_bar_line(*mWindow)) {
                 start_lower(*mWindow, mKit->tokens().px(metric::LINE_WIDTH));
             }
         }
@@ -1325,6 +1326,15 @@ namespace conjure::editor::kit {
             chrome.mTabMenuAt = math::vec2(mouse.x, mouse.y);
         }
         return mVisible;
+    }
+
+    rect panel_shell::body() const noexcept {
+        if (mWindow == nullptr || (!mVisible && docked_node(*mWindow) == nullptr)) {
+            return {};
+        }
+        const ImVec2 start = mWindow->DC.CursorStartPos;
+        const ImVec2 end = mWindow->ContentRegionRect.Max;
+        return rect{math::vec2(start.x, start.y), math::vec2(end.x, end.y)};
     }
 
     bool panel_shell::header_action(std::string_view key, std::string_view icon, std::string_view label) {

@@ -47,8 +47,8 @@
 //   engine.render_extract (EXTRACT, MAIN_THREAD | RUNS_WHILE_PAUSED): cameras (with their post_process
 //     overrides) -> views, the project defaults with the per-group winners of the render_settings components ->
 //     the scene's settings groups, mesh renderers -> instances (render_world_transform, R3), lights, sprites,
-//     the environment and the debug draw buffer (debug text expanded against the main camera's view: the window's
-//     framebuffer height, 720 pixels while that is 0, and its monitor's UI scale) into the write render_scene the
+//     the environment and the debug draw buffer (debug text expanded against the main camera's view: the height
+//     of the game's screen, 720 pixels while that is 0, and its monitor's UI scale) into the write render_scene the
 //     frame loop obtained from begin_extract().
 // The renderer is created with the anti-aliasing group of the project defaults (renderer_desc::antiAliasing), so the
 // pipelines of its MSAA sample count exist from the first frame. From then on the extraction hands it the group as it
@@ -66,6 +66,8 @@
 // renderer. Without a swapchain and without a target the cameras are counted and drawn nowhere.
 
 namespace conjure::engine {
+
+    class application;
 
     struct render_extract_stats {
         u32 views = 0;              // cameras selected (submitted to the swapchain or the off-screen target, if any)
@@ -103,6 +105,7 @@ namespace conjure::engine {
 
         private:
             engine_services *mServices = nullptr;
+            const application *mApplication = nullptr;      // whose game screen sizes debug text; set with the systems
             assets::asset_subscription mSubscription = {};
             render_extract_stats mStats = {};
             std::vector<camera_candidate> mCameras = {};    // extraction scratch, keeps its capacity across frames

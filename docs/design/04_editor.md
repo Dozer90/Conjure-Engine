@@ -1317,13 +1317,20 @@ As built (2026-11-17), the Scene, Game and Project settings panels:
 - **Input.** While `PLAYING`, the Game panel hands the mouse to the game while the cursor is over the picture or a
   press that began there is held, and the keyboard while the panel has focus (only then: keys typed into another
   panel's field must not reach the game), through `ImGui::SetNextFrameWantCaptureMouse/Keyboard(false)`, one frame
-  late. ImGui still receives the events, so the editor's shortcuts keep working. Known limit: mouse positions reach
-  the game in window coordinates (`platform::input` has no viewport offset); a viewport-relative input mapping is owed
-  to the platform and scripting layers. The game shares the editor's window, so a cursor mode it sets
+  late. ImGui still receives the events, so the editor's shortcuts keep working. The game shares the editor's window,
+  so a cursor mode it sets
   (`input_set_cursor_mode`: hidden, captured, disabled) holds for the editor too: `game_panel::update()` sets it back
   to `NORMAL`, the editor's, when play leaves `PLAYING` (stop, pause) and when the game stops getting the panel's
   input (another panel takes the focus, the panel is hidden), then skips the next mouse delta. Only at that change,
   not every frame, so a game that sets its mode in every update is not switched back and forth.
+- **The game's screen (#329).** Every frame the panel is open, also while editing and behind another tab, it hands the
+  application the picture's rectangle in window coordinates and its size in pixels (`application::set_game_picture`,
+  `06_engine_loop.md` 4.2). Scripts (`Screen`, `Input.MousePosition`), camera picking, the game UI and debug text all
+  measure in it, so a point under the cursor is the same pixel to each, and the first frame of a game already has the
+  size it is shown at. A resized panel is to a game a resized window, seen in the next frame. A closed panel's last
+  picture stays the screen; until the panel was open once, the screen is the editor's window. `Input.Inject.MouseMove`
+  takes the same coordinates as `Input.MousePosition`, the protocol's `input.inject` those of the window. Before #329
+  scripts got the whole editor window, and picking under the cursor missed.
 - **Game UI surface (as built, U0, LD4 as amended; 19_ui_system.md 6.5, 14.8).** While a game runs, PLAYING or
   PAUSED, every frame the panel draws it hands the application the game UI's GAME surface
   (`application::set_game_ui_surface`, `06_engine_loop.md` 4.2): PICTURE, the picture's rectangle in window

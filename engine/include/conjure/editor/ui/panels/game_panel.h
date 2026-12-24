@@ -22,8 +22,11 @@
 //
 // While playing, the game gets the input the panel receives: the mouse while the cursor is over the picture (or a
 // press that began there is held) and the keyboard while the panel has focus. ImGui is told to leave those events
-// to the engine from the next frame on (one frame later). Mouse positions reach the game in window coordinates:
-// platform input knows nothing of the panel's place in the window. A game shares the editor's window, so a cursor
+// to the engine from the next frame on (one frame later). The picture is the game's screen
+// (engine::application::set_game_picture): the panel hands over its place in the window and its size in pixels every
+// frame it is open, also while editing and behind another tab, so scripts, camera picking and the game UI measure in
+// the picture's pixels from the first frame of a game on, and a resized panel is to them a resized window, seen in the
+// next frame. A closed panel's last picture stays the game's screen. A game shares the editor's window, so a cursor
 // mode it sets (input_set_cursor_mode: hidden, captured, disabled) applies to the editor too: the panel puts the
 // cursor back to NORMAL when play stops or pauses and when the game stops getting the panel's input (another panel
 // takes the focus while the cursor is off the picture, or the panel is hidden), each time that happens.
@@ -88,6 +91,11 @@ namespace conjure::editor::ui {
             void decorate(editor_context &context, kit::panel_shell &shell) override;
 
             void draw_contents(editor_context &context, kit::panel_shell &shell) override;
+
+            /// <summary>
+            /// Behind another tab, the picture's place and size are those it has once its tab shows.
+            /// </summary>
+            void skip_contents(editor_context &context, const kit::panel_shell &shell) override;
 
             /// <summary>
             /// Runs every frame, open or not, before the panels draw. Gives the window's cursor back to the editor

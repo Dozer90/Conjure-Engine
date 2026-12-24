@@ -1,5 +1,6 @@
 #include "bindings/entry_support.h"
 
+#include "conjure/engine/application.h"
 #include "conjure/engine/game_screen.h"
 #include "conjure/engine/main_camera.h"
 
@@ -14,10 +15,10 @@
 #include <optional>
 
 // camera_* (wave 3 GAP-CSHARP 2.2): the main camera and screen-to-world picking for scripts. Screen coordinates
-// are pixels of the game screen (engine::game_screen_of, the window framebuffer), origin top-left, y down; depth
-// is metres along the camera's forward axis. Every entry uses the camera's current pose, composed now from the
-// local transforms (scene::world_transform_of), so a script that turns the camera and picks in the same Update
-// gets this frame's ray; an entity without a local_transform uses its render_world_transform. The view matrix
+// are pixels of the game screen (application::current_game_screen, the picture the player sees), origin top-left,
+// y down; depth is metres along the camera's forward axis. Every entry uses the camera's current pose, composed now
+// from the local transforms (scene::world_transform_of), so a script that turns the camera and picks in the same
+// Update gets this frame's ray; an entity without a local_transform uses its render_world_transform. The view matrix
 // comes from renderer::make_camera_view and the projection from renderer::clip_from_view, as the renderer draws
 // them. Built only with CONJURE_WITH_RENDERER; the stubs cover the group otherwise. No GPU is needed.
 
@@ -113,7 +114,9 @@ namespace {
         }
 
         const renderer::render_view view = renderer::make_camera_view(*camera, worldFromCamera);
-        const engine::game_screen screen = engine::game_screen_of(active_context().window);
+        const binding_context &context = active_context();
+        const engine::game_screen screen = context.app != nullptr ? context.app->current_game_screen()
+          : engine::game_screen_of(context.window);
         frame.data = camera->cameraData;
         frame.viewFromWorld = view.viewFromWorld;
         frame.worldFromView = glm::inverse(view.viewFromWorld);

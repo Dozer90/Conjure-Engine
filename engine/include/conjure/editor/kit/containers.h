@@ -833,6 +833,14 @@ namespace conjure::editor::kit {
             }
 
             /// <summary>
+            /// After begin(), the room the body has, before anything is laid out in it: under the bar's line, inside
+            /// the window's padding. Also of a window whose tab is behind another one of its node, which has the
+            /// node's size: the room it will have once it shows. Empty for a window that is neither visible nor
+            /// docked, whose size says nothing.
+            /// </summary>
+            [[nodiscard]] rect body() const noexcept;
+
+            /// <summary>
             /// True after a begin() with the dock chrome.
             /// </summary>
             [[nodiscard]] bool chrome() const noexcept {

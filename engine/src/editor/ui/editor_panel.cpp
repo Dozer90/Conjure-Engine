@@ -89,7 +89,14 @@ namespace conjure::editor::ui {
         decorate(context, shell);
         if (shell.begin()) {
             draw_contents(context, shell);
+        } else {
+            skip_contents(context, shell);
         }
+    }
+
+    void editor_panel::skip_contents(editor_context &context, const kit::panel_shell &shell) {
+        (void) context;
+        (void) shell;
     }
 
     std::string_view editor_panel::icon() const noexcept {

@@ -3,6 +3,7 @@
 #include "engine/engine_services.h"
 
 #include "conjure/engine/engine_subsystem.h"
+#include "conjure/engine/game_screen.h"
 
 #include "conjure/core/event.h"
 #include "conjure/core/platform_detect.h"
@@ -31,7 +32,7 @@
 // when it is the headless default that holds back a project with a game assembly, the line names --scripting
 // (D12).
 // Every frame (step 5) the subsystem writes the conjure_frame_block from engine_time, the input snapshot and the
-// game screen of the window (game_screen_of).
+// game's screen (application::current_game_screen).
 // Before a scene unloads it destroys the script instances of the unloading entities, every instance when
 // scene_manager::unload_leaves_nothing_alive says nothing survives, so OnDestroy sees live entities (R29); physics
 // contact events become collision events for scripting.collision_dispatch (STAY only while a loaded class overrides
@@ -91,15 +92,17 @@ namespace conjure::engine {
             ) noexcept;
 
             /// <summary>
-            /// Copies engine_time, an input snapshot and game_screen_of(window) into the managed frame block (the
-            /// body of begin_frame, which runs after the platform pump, so a resize shows in the same frame). A
-            /// null window writes the screen of no window: 0 x 0 pixels, scales 1 and no window_state bit.
+            /// Copies engine_time, an input snapshot and the game's screen into the managed frame block (the body of
+            /// begin_frame, which runs after the platform pump, so a resize shows in the same frame). The cursor is
+            /// written relative to the picture's corner, still in logical units, so the cursor times the content scale
+            /// is the pixel under it (Screen.LogicalToPixels). A default screen writes that of no window: 0 x 0
+            /// pixels, scales 1 and no window_state bit.
             /// </summary>
             static void write_frame_block(
               conjure_frame_block &block,
               const engine_time &time,
               const platform::input_state &input,
-              const platform::window *window
+              const game_screen &screen
             ) noexcept;
 
 #if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS

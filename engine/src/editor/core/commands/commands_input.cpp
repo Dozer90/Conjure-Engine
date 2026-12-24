@@ -254,7 +254,8 @@ namespace conjure::editor::support {
           make_command(
             "input.inject",
             "Injects synthetic input: a key, mouse button or gamepad button (press, release or tap held for "
-            "holdFrames; a tap releases every control it pressed), a gamepad axis value, a mouse position, scroll or "
+            "holdFrames; a tap releases every control it pressed), a gamepad axis value, a mouse position (logical "
+            "units from the top left corner of the editor's window, not of the Game panel's picture), scroll or "
             "UTF-8 text (one text event per code point). Nothing is injected when any argument is invalid.",
             R"({"type":"object","properties":{"key":{"type":"string"},"button":{"type":"string"},)"
             R"("gamepadButton":{"type":"string"},"gamepad":{"type":"integer","minimum":0},"axis":{"type":"string"},)"

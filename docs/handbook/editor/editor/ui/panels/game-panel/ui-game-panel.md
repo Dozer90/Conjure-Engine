@@ -113,6 +113,14 @@ class CONJURE_API game_panel final : public editor_panel
 
 <p>The ImGui texture id of the picture (<code>scene_picture::shown_texture</code>): what the panel draws over its black backdrop while it shows the game picture (the game camera&#x27;s, or the game UI&#x27;s alone when no camera shows the game); 0 while there is none to draw (no ImGui renderer, no target).</p>
 
+#### `skip_contents` {#function-skip-contents}
+
+<div class="function-declaration" id="function-skip-contents-1"><pre><code><span class="k">void</span> skip_contents(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <span class="k">const</span> <a href="../../../kit/containers/kit-panel-shell.html">kit::panel_shell</a> &amp;shell) <span class="k">override</span>;</code></pre></div>
+
+<p>Behind another tab, the picture&#x27;s place and size are those it has once its tab shows.</p>
+
 #### `status` {#function-status}
 
 <div class="function-declaration" id="function-status-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../game-panel.html#symbol-ui-game-view-status">game_view_status</a> status() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>

@@ -46,14 +46,18 @@ namespace conjure::editor::ui {
     void scene_picture::set_rectangle(const math::vec2 &origin, const math::vec2 &size) {
         mOrigin = origin;
         mSize = math::vec2(std::max(size.x, 1.0f), std::max(size.y, 1.0f));
+        mPixels = pixels_of(mSize);
+        mHasRectangle = true;
+    }
+
+    math::uvec2 scene_picture::pixels_of(const math::vec2 &size) {
         // The target is as large as the rectangle is on screen: ImGui lays out in logical units, the framebuffer
         // scale turns them into pixels.
         const math::vec2 scale = kit::framebuffer_scale();
-        mPixels = math::uvec2(
-          static_cast<u32>(std::max(std::lround(mSize.x * scale.x), 1L)),
-          static_cast<u32>(std::max(std::lround(mSize.y * scale.y), 1L))
+        return math::uvec2(
+          static_cast<u32>(std::max(std::lround(size.x * scale.x), 1L)),
+          static_cast<u32>(std::max(std::lround(size.y * scale.y), 1L))
         );
-        mHasRectangle = true;
     }
 
     bool scene_picture::render(renderer::renderer *instance, const renderer::render_view &view) {

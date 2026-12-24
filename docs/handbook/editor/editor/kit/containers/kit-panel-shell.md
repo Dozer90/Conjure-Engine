@@ -80,6 +80,12 @@ class CONJURE_API panel_shell final
 
 <p>Opens the scrolling child the rest of the body goes in, below what was submitted so far (the panel&#x27;s strips) and, when the panel shows a footer (<code><a href="#function-footer-1">footer</a>()</code> this frame or the last), above its height. Keyboard navigation crosses into it; a flush panel&#x27;s scrollbar lies over it (<code>set_flush</code>). True when its contents are visible; the shell ends it. Once per frame, after a visible <code><a href="#function-begin-1">begin</a>()</code>.</p>
 
+#### `body` {#function-body}
+
+<div class="function-declaration" id="function-body-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../layout/kit-rect.html">rect</a> body() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>After <code><a href="#function-begin-1">begin</a>()</code>, the room the body has, before anything is laid out in it: under the bar&#x27;s line, inside the window&#x27;s padding. Also of a window whose tab is behind another one of its node, which has the node&#x27;s size: the room it will have once it shows. Empty for a window that is neither visible nor docked, whose size says nothing.</p>
+
 #### `chrome` {#function-chrome}
 
 <div class="function-declaration" id="function-chrome-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> chrome() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>

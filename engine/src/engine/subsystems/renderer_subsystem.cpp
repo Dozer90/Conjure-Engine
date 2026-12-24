@@ -5,6 +5,7 @@
 #include "engine/subsystems/renderer_components.h"
 #include "engine/subsystems/rhi_subsystem.h"
 
+#include "conjure/engine/application.h"
 #include "conjure/engine/engine_config.h"
 #include "conjure/engine/engine_error.h"
 #include "conjure/engine/engine_time.h"
@@ -155,32 +156,24 @@ namespace {
 
     /// <summary>
     /// The camera debug text faces this frame: the main camera's view (the first one extraction selects, which
-    /// is the camera engine::find_main_camera names), sized against the game screen of 'window' (its
-    /// framebuffer height, FALLBACK_TEXT_VIEW_HEIGHT while that is 0) and its monitor's UI scale, or against
-    /// 'offscreenHeight' when it is not 0 (the headless runtime's off-screen target, the only picture its cameras
-    /// draw into). Without a camera it is the empty view, so the frame's text is dropped and counted. Without an
-    /// off-screen target the height is the window's, not that of the picture a view is shown in: a picture smaller
-    /// than the window (the editor's Game panel) shows the text smaller in proportion, and every view that draws
-    /// debug lines (the editor's Scene view too) shows it facing this camera.
+    /// is the camera engine::find_main_camera names), sized against the game's 'screen' (the picture's height,
+    /// FALLBACK_TEXT_VIEW_HEIGHT while that is 0) and its monitor's UI scale. Without a camera it is the empty view,
+    /// so the frame's text is dropped and counted. Every view that draws debug lines (the editor's Scene view too)
+    /// shows the text facing this camera, at the size it has in the game's picture.
     /// </summary>
     [[nodiscard]] renderer::debug_text_view text_view_of(
       const renderer::render_view *mainView,
-      const platform::window *window,
-      u32 offscreenHeight
+      const game_screen &screen
     ) noexcept {
         renderer::debug_text_view result = {};
         if (mainView == nullptr) {
             return result;
         }
-        const game_screen screen = game_screen_of(window);
         result.worldFromView = glm::inverse(mainView->viewFromWorld);
         result.cameraData = mainView->cameraData;
         result.viewportHeightPixels =
           screen.pixels.y > 0 ? static_cast<f32>(screen.pixels.y) : FALLBACK_TEXT_VIEW_HEIGHT;
         result.uiScale = screen.uiScale;
-        if (offscreenHeight > 0) {
-            result.viewportHeightPixels = static_cast<f32>(offscreenHeight);
-        }
         return result;
     }
 
@@ -430,7 +423,7 @@ core::result<void> renderer_subsystem::startup(engine_context &context) {
 }
 
 core::result<void> renderer_subsystem::register_systems(ecs::scheduler &scheduler, engine_context &context) {
-    CONJURE_UNUSED(context);
+    mApplication = context.app;
     ecs::system_desc bounds = ecs::make_system<const renderer::mesh_renderer_component, scene::local_bounds>(
       core::string_id::intern(SYSTEM_BOUNDS),
       ecs::system_phase::SYNC,
@@ -470,6 +463,7 @@ void renderer_subsystem::shutdown(engine_context &context) {
     }
     mSubscription = {};
     mServices->extractTarget = nullptr;
+    mApplication = nullptr;
     mCameras.clear();
     mCameras.shrink_to_fit();
     mSettingsCandidates.clear();
@@ -798,7 +792,10 @@ void renderer_subsystem::extract(ecs::system_context &context, renderer::render_
       });
 
     if (mServices->debugDraw != nullptr) {
-        const renderer::debug_text_view textView = text_view_of(mainView, mServices->window.get(), mOffscreenSize.y);
+        const platform::window *window = mServices->window.get();
+        const game_screen screen = mApplication != nullptr ? mApplication->current_game_screen()
+          : game_screen_of(window, game_picture::over(window, game_picture_size()));
+        const renderer::debug_text_view textView = text_view_of(mainView, screen);
         mServices->debugDraw->append_to(target.debugDraw, textView);
     }
 }

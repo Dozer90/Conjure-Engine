@@ -258,7 +258,9 @@ void scripting_subsystem::begin_frame(engine_context &context) {
     static const platform::input_state EMPTY_INPUT = {};
     const platform::input_state &input = mServices->input != nullptr ? mServices->input->snapshot() : EMPTY_INPUT;
     conjure_frame_block &block = mServices->scripting->frame_block();
-    write_frame_block(block, *context.time, input, mServices->window.get());
+    const game_screen screen = context.app != nullptr ? context.app->current_game_screen()
+      : game_screen_of(mServices->window.get());
+    write_frame_block(block, *context.time, input, screen);
     // Settled at frame step 3, before this step 5 (19_ui_system.md 4.2); NONE without a router.
     const ui_capture_flags capture = context.app != nullptr ? context.app->ui_capture() : ui_capture_flags::NONE;
     block.ui_capture = static_cast<uint8_t>(capture);
@@ -293,7 +295,7 @@ void scripting_subsystem::write_frame_block(
   conjure_frame_block &block,
   const engine_time &time,
   const platform::input_state &input,
-  const platform::window *window
+  const game_screen &screen
 ) noexcept {
     block.time_seconds = time.time;
     block.unscaled_time_seconds = time.unscaledTime;
@@ -312,8 +314,8 @@ void scripting_subsystem::write_frame_block(
     std::memcpy(target.keys_down, input.keysDown.words.data(), sizeof(target.keys_down));
     std::memcpy(target.keys_pressed, input.keysPressed.words.data(), sizeof(target.keys_pressed));
     std::memcpy(target.keys_released, input.keysReleased.words.data(), sizeof(target.keys_released));
-    target.mouse_x = input.mousePosition.x;
-    target.mouse_y = input.mousePosition.y;
+    target.mouse_x = input.mousePosition.x - screen.windowOrigin.x;
+    target.mouse_y = input.mousePosition.y - screen.windowOrigin.y;
     target.mouse_dx = input.mouseDelta.x;
     target.mouse_dy = input.mouseDelta.y;
     target.scroll_x = input.scrollDelta.x;
@@ -333,7 +335,6 @@ void scripting_subsystem::write_frame_block(
         destination.connected = source.connected ? 1 : 0;
     }
 
-    const game_screen screen = game_screen_of(window);
     block.screen_width = screen.pixels.x;
     block.screen_height = screen.pixels.y;
     block.content_scale_x = screen.contentScale.x;

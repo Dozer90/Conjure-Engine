@@ -1285,6 +1285,12 @@ and maps pointer events into, in one of three states:
 
 `shutdown()` clears the router and the flags and restores WINDOW.
 
+`current_game_screen()` is the screen of the game (`game_screen.h`): the picture's size in pixels, its top left corner
+in logical window coordinates and its pixels per logical unit, with the window's UI scale and states. Scripts (the
+frame block), camera picking, the game UI and debug text all take it from here, so a point means the same pixel to
+each. The picture is the one a host set with `set_game_picture` (the editor's Game panel), else a headless runtime's
+off-screen target, else the window's framebuffer; it is 0 x 0 while the window is minimised.
+
 `runtime/main.cpp` is: `application_desc::from_command_line(arguments, engine_config::defaults())` (on error
 return `BAD_ARGUMENTS`; on `showHelp` print `command_line_help()`), construct `application`, `add_subsystem(
 bindings::scripting_bindings_subsystem)`, `layers().push_layer(game_layer)`, `initialise()` (on error return

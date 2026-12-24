@@ -56,6 +56,7 @@ class CONJURE_API application
 <tr><td>private</td><td><code class="signature">m<wbr>Fixed<wbr>Steps<wbr>Pending</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Forced<wbr>Step<wbr>Carry</code></td><td><code class="signature"><a href="../../core/types.html#symbol-f64">f64</a></code></td><td><code class="signature"><span class="mi">0.0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFrameLoop</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../application.html">frame_<wbr>loop</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mGamePicture</code></td><td><code class="signature"><a href="../game-screen/game-picture.html">game_picture</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Game<wbr>Ui<wbr>Surface</code></td><td><code class="signature"><a href="../ui-event-router/game-ui-surface.html">game_ui_surface</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mInFrame</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mLayers</code></td><td><code class="signature"><a href="../layer-stack/layer-stack.html">layer_stack</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
@@ -118,6 +119,12 @@ class CONJURE_API application
 <div class="function-declaration" id="function-current-exit-code-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../exit-code.html#symbol-exit-code">exit_code</a> current_exit_code() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 <p>The exit code <code><a href="#function-run-1">run</a>()</code> will return (<code>OK</code> until a quit request or a failure).</p>
+
+#### `current_game_screen` {#function-current-game-screen}
+
+<div class="function-declaration" id="function-current-game-screen-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../game-screen/game-screen.html">game_screen</a> current_game_screen() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The screen of the game as it is now: the picture <code>set_game_picture</code> set, else a headless runtime&#x27;s off-screen target (<code>rendering.offscreenWidth</code> x offscreenHeight, its corner at the window&#x27;s), else the window&#x27;s framebuffer. Scripts, camera picking, the game UI and debug text all take the picture&#x27;s size and the map from window coordinates from here. Main thread only.</p>
 
 #### `current_game_ui_surface` {#function-current-game-ui-surface}
 
@@ -237,6 +244,13 @@ class CONJURE_API application
 <div class="function-declaration" id="function-run-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">int</span> run();</code></pre></div>
 
 <p>Frames until quit or maxFrames, then <code><a href="#function-shutdown-1">shutdown</a>()</code>. Returns the process exit code; a <code>step_frame</code> failure logs, sets <code>RUNTIME_FAILURE</code> and stops. <code>INIT_FAILURE</code> when the <code><a href="application.html">application</a></code> was never initialised (the caller forgot <code><a href="#function-initialise-1">initialise</a>()</code>).</p>
+
+#### `set_game_picture` {#function-set-game-picture}
+
+<div class="function-declaration" id="function-set-game-picture-1"><pre><code><span class="k">void</span> set_game_picture(
+    <span class="k">const</span> <a href="../game-screen/game-picture.html">game_picture</a> &amp;picture) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Sets where a host shows the game&#x27;s picture in the window and its size in pixels, which <code><a href="#function-current-game-screen-1">current_game_screen</a>()</code> reports from then on: the editor&#x27;s Game panel sets it every frame it is open, also while editing and behind another tab, so a game that starts reads the size it is shown at. Until the panel was open once, the screen is the editor&#x27;s window. A picture stays until the next call: a closed panel&#x27;s last one remains the game&#x27;s screen. A picture without area gives the screen back to the window, as a runtime, which never calls this, has it; <code><a href="#function-shutdown-1">shutdown</a>()</code> does so too. Main thread only.</p>
 
 #### `set_game_ui_surface` {#function-set-game-ui-surface}
 

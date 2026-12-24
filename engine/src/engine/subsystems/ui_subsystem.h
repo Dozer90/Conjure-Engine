@@ -3,6 +3,7 @@
 #include "engine/engine_services.h"
 
 #include "conjure/engine/engine_subsystem.h"
+#include "conjure/engine/game_screen.h"
 #include "conjure/engine/ui_event_router.h"
 
 #include "conjure/assets/asset_manager.h"
@@ -178,7 +179,8 @@ namespace conjure::engine {
             assets::asset_handle mRegistry = {};            // held while the game's instances exist
             std::vector<assets::asset_handle> mDocuments = {};
             math::rect mSurfaceRect = {};                   // the rectangle the GAME context lays out in this frame
-            math::vec2 mPointerScale = math::vec2(1.0f);    // window coordinates to surface pixels, WINDOW mode
+            game_screen mScreen = {};                       // the game's screen; maps pointers in WINDOW mode
+            bool mScreenTaken = false;                      // mScreen is this event pump's
             u64 mPictureTarget = 0;                         // the surface's render target; 0 = the game's own picture
             bool mSurfaceEmpty = false;                     // the application's surface shows no picture
             bool mPictureMapped = false;                    // PICTURE mode: pointers map through the surface

@@ -13,7 +13,7 @@ map's values `parent.<key>.child`; Required is relative to the parent. A note le
 about each element or value; `Notes:` before a table or list is about the arguments or the result as a whole.
 
 - protocolVersion: `1`
-- schemaHash: `66abbd26d433b5bd`
+- schemaHash: `69cfba1732f3a7d6`
 - commands: 129
 
 ## `asset.create_folder`
@@ -1082,8 +1082,9 @@ Result:
 Flags: (none)
 
 Injects synthetic input: a key, mouse button or gamepad button (press, release or tap held for holdFrames; a tap
-releases every control it pressed), a gamepad axis value, a mouse position, scroll or UTF-8 text (one text event per
-code point). Nothing is injected when any argument is invalid.
+releases every control it pressed), a gamepad axis value, a mouse position (logical units from the top left corner
+of the editor's window, not of the Game panel's picture), scroll or UTF-8 text (one text event per code point).
+Nothing is injected when any argument is invalid.
 
 Arguments:
 

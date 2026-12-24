@@ -572,6 +572,7 @@ void application::shutdown() {
     mUiRouter = nullptr;
     mUiCapture = ui_capture_flags::NONE;
     mGameUiSurface = {};
+    mGamePicture = {};
     mState = application_state::STOPPED;
 }
 
@@ -683,6 +684,23 @@ void application::set_ui_event_router(ui_event_router *router) noexcept {
 
 void application::set_game_ui_surface(const game_ui_surface &surface) noexcept {
     mGameUiSurface = surface;
+}
+
+void application::set_game_picture(const game_picture &picture) noexcept {
+    mGamePicture = picture;
+}
+
+game_screen application::current_game_screen() const noexcept {
+    const platform::window *window = mServices != nullptr ? mServices->window.get() : nullptr;
+    game_picture picture = mGamePicture;
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    if (!picture.has_area()) {
+        if (const renderer_subsystem *renderer = renderer_subsystem::find(mSubsystems); renderer != nullptr) {
+            picture = game_picture::over(window, renderer->game_picture_size());
+        }
+    }
+#endif
+    return game_screen_of(window, picture);
 }
 
 core::result<void> application::start_game_ui(const ui_project_settings &settings) {

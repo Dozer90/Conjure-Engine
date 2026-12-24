@@ -92,6 +92,12 @@ namespace conjure::editor::ui {
             void set_rectangle(const math::vec2 &origin, const math::vec2 &size);
 
             /// <summary>
+            /// The pixels a picture 'size' large in ImGui's logical units has: the size times ImGui's framebuffer
+            /// scale, at least one pixel a side. What set_rectangle() makes of its size.
+            /// </summary>
+            [[nodiscard]] static math::uvec2 pixels_of(const math::vec2 &size);
+
+            /// <summary>
             /// Sizes the target to the pixel size of the last set_rectangle() (pixel_size()), every frame and
             /// whatever the mouse buttons hold, waiting for the GPU only in a frame whose size changed; registers its
             /// colour texture with the renderer's ImGui renderer when there is one, and queues 'view' into it for this

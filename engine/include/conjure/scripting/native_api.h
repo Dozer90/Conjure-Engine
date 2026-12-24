@@ -133,7 +133,7 @@ struct conjure_input_block {
 
 /// <summary>
 /// Written once per frame by the engine before FRAME_BEGIN and read directly by Time, Input and Screen in C#.
-/// The screen fields are engine::game_screen_of(window) (conjure/engine/game_screen.h): the framebuffer in pixels
+/// The screen fields are application::current_game_screen() (conjure/engine/game_screen.h): the picture in pixels
 /// (0 x 0 while minimised or without a window), the framebuffer / logical ratio, the OS UI scale of the window's
 /// monitor, and window_state, a set of the FRAME_WINDOW_* bits of conjure::scripting. ui_capture is the set of
 /// FRAME_UI_CAPTURES_* bits the game UI holds this frame (engine::application::ui_capture); unscaled_delta_time is

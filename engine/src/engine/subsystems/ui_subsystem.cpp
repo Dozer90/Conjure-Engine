@@ -345,13 +345,16 @@ void ui_subsystem::shutdown(engine_context &context) {
     mGameStarted = false;
     mGameListExtracted = false;
     mHadSurface = false;
+    mScreenTaken = false;
 }
 
 bool ui_subsystem::route_event(const platform::event &event) {
     if (mRuntime == nullptr) {
         return false;
     }
+    // The pump has applied every event to the window before the first one is routed, so its screen serves them all.
     refresh_surface();
+    mScreenTaken = true;
     if (mSurfaceEmpty) {
         // The runtime drops its hover on a cursor leave and an armed press on a focus loss, surface or not.
         const bool level = platform::event_as<platform::focus_event>(event) != nullptr
@@ -369,6 +372,7 @@ ui_capture_flags ui_subsystem::settle_capture_flags() {
         return ui_capture_flags::NONE;
     }
     refresh_surface();
+    mScreenTaken = false;
     return !mSurfaceEmpty && mRuntime->captures_pointer() ? ui_capture_flags::POINTER : ui_capture_flags::NONE;
 }
 
@@ -556,25 +560,13 @@ void ui_subsystem::refresh_surface() noexcept {
     const game_ui_surface &surface =
       mContext != nullptr && mContext->app != nullptr ? mContext->app->current_game_ui_surface() : fallback;
 
-    // The game's whole picture: a headless runtime's off-screen target, else the window's framebuffer.
-    math::vec2 picture = math::vec2(0.0f);
-#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
-    if (mRenderer != nullptr) {
-        picture = ui_subsystem_to_vec2(mRenderer->game_picture_size());
+    // The game's whole picture, as scripts and camera picking see it. Taking it asks the window several questions,
+    // each a round trip to the server on X11, so an event pump takes it once.
+    if (!mScreenTaken) {
+        mScreen = mContext != nullptr && mContext->app != nullptr ? mContext->app->current_game_screen()
+          : game_screen_of(mServices->window.get());
     }
-#endif
-    math::vec2 windowSize = math::vec2(0.0f);
-    if (mServices->window != nullptr) {
-        windowSize = ui_subsystem_to_vec2(mServices->window->window_size());
-        if (!(picture.x > 0.0f) || !(picture.y > 0.0f)) {
-            picture = ui_subsystem_to_vec2(mServices->window->framebuffer_size());
-        }
-    }
-    mPointerScale = math::vec2(
-      windowSize.x > 0.0f ? picture.x / windowSize.x : 1.0f,
-      windowSize.y > 0.0f ? picture.y / windowSize.y : 1.0f
-    );
-    const math::rect wholePicture = ui_subsystem_surface_rect(picture);
+    const math::rect wholePicture = ui_subsystem_surface_rect(ui_subsystem_to_vec2(mScreen.pixels));
 
     mPictureMapped = surface.mode == game_ui_surface_mode::PICTURE;
     mPictureTarget = surface.pictureTarget;
@@ -599,7 +591,7 @@ platform::event ui_subsystem::to_surface_event(const platform::event &event) con
     if (mPictureMapped && mContext != nullptr && mContext->app != nullptr) {
         mapped.position = mContext->app->current_game_ui_surface().to_surface(move->position);
     } else {
-        mapped.position = move->position * mPointerScale;
+        mapped.position = mScreen.to_pixels(move->position);
     }
     return platform::event(mapped);
 }
@@ -620,6 +612,7 @@ void ui_subsystem::handle_asset_event(const assets::asset_event &event) {
 }
 
 void ui_subsystem::publish(ecs::system_context &systemContext) {
+    mScreenTaken = false;
     refresh_surface();
     mRuntime->publish(systemContext.frame().frameIndex);
 }

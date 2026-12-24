@@ -89,8 +89,8 @@ namespace conjure::editor::ui {
             /// <summary>
             /// Draws one frame of the panel through a kit::panel_shell: the icon and decorate() publish the tab's
             /// decoration, the shell begins the window (no close button: the Window menu and the tab's context menu
-            /// close panels), draw_contents() runs while the contents are visible, and the shell ends the window. Does
-            /// nothing while closed or outside an ImGui frame.
+            /// close panels), draw_contents() runs while the contents are visible and skip_contents() while they are
+            /// not, and the shell ends the window. Does nothing while closed or outside an ImGui frame.
             /// </summary>
             void draw(editor_context &context);
 
@@ -99,6 +99,13 @@ namespace conjure::editor::ui {
             /// actions, the scrolling content child and the footer. Every panel draws its body here.
             /// </summary>
             virtual void draw_contents(editor_context &context, kit::panel_shell &shell) = 0;
+
+            /// <summary>
+            /// Runs instead of draw_contents() in a frame that shows none of the body: the panel's tab is behind
+            /// another one, or its window is clipped away. Nothing may be drawn here; 'shell' tells the room the body
+            /// would have (panel_shell::body). The default does nothing.
+            /// </summary>
+            virtual void skip_contents(editor_context &context, const kit::panel_shell &shell);
 
             /// <summary>
             /// The 12 px icon of the kit's registry the panel's tab shows before its title ("action.add"); "" for none,

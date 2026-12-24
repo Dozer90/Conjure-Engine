@@ -40,7 +40,8 @@ public static unsafe partial class Input
     public static bool IsKeyHeld(Key key) => IsKeyDown(key) && !IsKeyPressed(key);
 
     /// <summary>
-    /// The cursor position in logical window units (origin top-left, y down).
+    /// The cursor position in logical window units, from the top left corner of the game screen (y down). While you
+    /// play in the editor that is the corner of the Game view's picture, not of the editor window.
     /// </summary>
     public static Vector2 MousePosition => Frame == null ? Vector2.Zero : new Vector2(Frame->Input.MouseX, Frame->Input.MouseY);
 

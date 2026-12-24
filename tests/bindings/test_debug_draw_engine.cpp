@@ -302,6 +302,19 @@ TEST_SUITE("bindings/debug_draw_engine") {
             engine.window().simulate_minimise(true);
             CHECK(extracted_label(engine) == expected_label(camera_text_view(CAMERA_EYE, lens, 720.0f, 1.0f)));
         }
+        SUBCASE("the height of the picture a host shows, instead of the window's") {
+            headless_engine engine(draw_options());
+            if (!renderer_running(engine)) {
+                return;
+            }
+            size_window(engine);
+            engine.application().set_game_picture({
+              .windowRect = math::rect{math::vec2(10.0f, 20.0f), math::vec2(210.0f, 170.0f)},
+              .pixels = math::uvec2(400, 300),
+            });
+            create_camera(engine);
+            CHECK(extracted_label(engine) == expected_label(camera_text_view(CAMERA_EYE, lens, 300.0f, 1.0f)));
+        }
         SUBCASE("the main camera's own lens") {
             headless_engine engine(draw_options());
             if (!renderer_running(engine)) {

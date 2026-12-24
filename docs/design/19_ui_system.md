@@ -9681,10 +9681,9 @@ picture's rectangle in window coordinates and the window-to-surface transform on
 picture drew that frame, or of the size it would have when it drew none. The default GAME context lays out against
 it, and the seam maps pointer events through it. The target follows the picture's rectangle every frame, a resize
 drag included, so the surface size changes in the frame the panel's does (13.8, item 4; amended 2026-12-17, D169).
-This fixes the window-coordinate limit for
-the UI only; game C# mouse input stays window-relative until the viewport-relative mapping owed to the platform and
-scripting layers lands (`main:docs/design/04_editor.md:872-876`; the `game_screen` comment says an override "must remap
-the input together with it", `origin/main:engine/include/conjure/engine/game_screen.h:14`). The first frame of a
+Game C# mouse input and camera picking measure in the same
+picture (amended 2026-12-24, #329: `application::current_game_screen()`, `04_editor.md` 3.14; they were window-relative
+before). The first frame of a
 handoff is late; steady state is same-frame (4.1). Outside PLAYING the panel hands no person's input over
 (`main:engine/src/editor/ui/panels/game_panel.cpp:161-166`), so under editor PAUSED only protocol and test input reaches
 step 1 (4.5), while the surface stays the picture and the game UI keeps drawing. The GAME surface is HIDDEN, empty
@@ -15726,8 +15725,8 @@ changes some of them by its table above, and the reviewed figures are inside the
 4. **The runtime blit.** A small GPU and memory cost in every exported game (13.3, Q2).
 5. **Stale generated C#** after a merge or a hand edit fails at the first UI access with `CONTRACT_MISMATCH`; CI and the
    export catch it earlier, but a developer can still meet it at run time.
-6. **Editor input.** UI play-testing depends on the Game-panel mapping; game C# mouse input stays window-relative until
-   the platform's remap; the first frame of a handoff is late.
+6. **Editor input.** UI play-testing depends on the Game-panel mapping, which game C# mouse input shares since
+   2026-12-24 (#329); the first frame of a handoff is late.
 7. **Reload hitches.** A large layout rebuilt within the two-frame retire window can hitch the editor.
 8. **Goldens.** `soft_raster`'s SDF mode cannot match the GPU bit for bit; GPU goldens run nightly with a tolerance.
 9. **ALC leaks.** The subscription table roots the collectible game ALC; a missed drop leaks it. It is logged as a

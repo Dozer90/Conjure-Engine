@@ -291,9 +291,16 @@ the game its input. The game gets the mouse while the pointer is over the pictur
 panel has the focus, so click inside it before you press keys. When play stops or pauses, or you move to another
 panel, the mouse pointer is the editor's again.
 
+While you play, the Game panel's picture is your game's screen. `Screen.Width`, `Screen.Height` and
+`Input.MousePosition` describe the picture, not the editor window, so a script that finds what is under the pointer
+works as it does in the finished game. Resizing the Game panel is to your game what resizing the window is to the
+finished one: the next frame has the new size, and a size a script read once and kept does not change. Until the Game
+panel has been open once since you started the editor, the screen is the whole editor window, so open the panel before
+you play.
+
 > [!NOTE]
-> In the editor, a mouse position your scripts read is measured from the editor window's corner, not from the Game
-> panel's. It matches the finished game only when the Game panel fills the window.
+> This is a change. In earlier versions, `Screen` and `Input.MousePosition` described the whole editor window while
+> you played. If a script of yours corrects for the Game panel's place in the window, remove that correction.
 
 ### Assets
 

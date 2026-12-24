@@ -17,6 +17,7 @@ kind: header
 
 | File | Description |
 |---|---|
+| [`game_picture`](game-screen/game-picture.md) | The game&#x27;s picture where a host shows it: the rectangle it covers in the window, in logical window coordinates (those pointer events carry), and its size in pixels. Without area, the default, no host shows one and the picture is the window&#x27;s framebuffer. |
 | [`game_screen`](game-screen/game-screen.md) | The screen a game draws to, as <code>game_screen_of</code> reports it. |
 
 ## Functions
@@ -29,6 +30,12 @@ kind: header
     <span class="k">const</span> <a href="../platform/window/window.html">platform::window</a> *window) <span class="k">noexcept</span>;</code></pre></div>
 
 <p>The screen of <code>window</code>: its framebuffer in pixels (0 x 0 while minimised), <code>content_scale()</code>, the UI scale of the monitor under the window centre (<code>position()</code> + <code>window_size()</code> / 2, see <code>monitor_ui_scale</code>) and the focus, minimised and fullscreen states. A <code>null</code> window gives a default <code><a href="game-screen/game-screen.html">game_screen</a></code> (0 x 0, scales 1, every state <code>false</code>). On a backend that cannot learn the window position (glfw on Wayland), <code>position()</code> is the last one requested, so the UI scale can be another monitor&#x27;s than the one showing the window. Main thread only, like every window call.</p>
+
+<div class="function-declaration" id="function-game-screen-of-2"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">inline</span> <a href="game-screen/game-screen.html">game_screen</a> game_screen_of(
+    <span class="k">const</span> <a href="../platform/window/window.html">platform::window</a> *window,
+    <span class="k">const</span> <a href="game-screen/game-picture.html">game_picture</a> &amp;picture) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The screen of <code>window</code> whose game picture is <code>picture</code>: its size, corner and scale come from the picture, the UI scale and the states from the window. While the window is minimised only the size is 0 x 0, so a point keeps its place in the picture. For a picture without area it is <code><a href="#function-game-screen-of-1">game_screen_of</a>(window)</code>.</p>
 
 #### `monitor_ui_scale` {#function-monitor-ui-scale}
 

@@ -9,23 +9,63 @@
 #include <cmath>
 #include <span>
 
-// The game's output surface (docs/design/06_engine_loop.md D4): the window framebuffer in pixels and the scales
-// that relate it to the window's logical coordinates and to the OS UI scale. One helper defines it, so a later
-// editor game-view panel overrides the screen in one place (and must remap the input together with it). The
-// scripting subsystem copies it into the per-frame block every frame, after the platform pump.
+// The game's output surface (docs/design/06_engine_loop.md D4): the picture the player sees, in pixels, where its
+// corner is in the window's logical coordinates and the scales that relate it to them and to the OS UI scale. It is
+// the window's framebuffer unless a host shows the picture elsewhere (game_picture: the editor's Game view, a headless
+// runtime's off-screen target). application::current_game_screen() is the one answer for the running game: scripts
+// (Screen, Input), camera picking, the game UI and debug text all read it, so a point means the same pixel to each.
+// Pixels start at (0, 0) in the picture's top left corner, y down. The scripting subsystem copies it into the
+// per-frame block every frame, after the platform pump.
 
 namespace conjure::engine {
+
+    /// <summary>
+    /// The game's picture where a host shows it: the rectangle it covers in the window, in logical window coordinates
+    /// (those pointer events carry), and its size in pixels. Without area, the default, no host shows one and the
+    /// picture is the window's framebuffer.
+    /// </summary>
+    struct game_picture {
+        math::rect windowRect = {};
+        math::uvec2 pixels = math::uvec2(0);
+
+        [[nodiscard]] bool has_area() const noexcept {
+            const math::vec2 size = windowRect.size();
+            return pixels.x > 0 && pixels.y > 0 && size.x > 0.0f && size.y > 0.0f;
+        }
+
+        /// <summary>
+        /// A picture of 'pixels' that covers all of 'window'. Without a window, and in one that has no size, a point
+        /// maps to the pixel of the same number.
+        /// </summary>
+        [[nodiscard]] static game_picture over(const platform::window *window, math::uvec2 pixels) {
+            const math::uvec2 units = window != nullptr ? window->window_size() : math::uvec2(0);
+            game_picture picture = {};
+            picture.windowRect.max = math::vec2(units.x > 0 && units.y > 0 ? units : pixels);
+            picture.pixels = pixels;
+            return picture;
+        }
+
+        [[nodiscard]] bool operator==(const game_picture &) const = default;
+    };
 
     /// <summary>
     /// The screen a game draws to, as game_screen_of reports it.
     /// </summary>
     struct game_screen {
-        math::uvec2 pixels = math::uvec2(0);        // framebuffer size; 0 x 0 while minimised or with no window
-        math::vec2 contentScale = math::vec2(1.0f); // framebuffer / logical per axis, window::content_scale()
+        math::uvec2 pixels = math::uvec2(0);        // the picture's size; 0 x 0 while minimised or with no window
+        math::vec2 windowOrigin = math::vec2(0.0f); // the picture's top left corner in logical window coordinates
+        math::vec2 contentScale = math::vec2(1.0f); // picture pixels per logical window unit, per axis
         f32 uiScale = 1.0f;                         // OS UI scale of the window's monitor (DPI / 96 on Windows)
         bool focused = false;
         bool minimised = false;
         bool fullscreen = false;
+
+        /// <summary>
+        /// A point in logical window coordinates as the picture's pixels.
+        /// </summary>
+        [[nodiscard]] math::vec2 to_pixels(math::vec2 windowPoint) const noexcept {
+            return (windowPoint - windowOrigin) * contentScale;
+        }
 
         [[nodiscard]] bool operator==(const game_screen &) const = default;
     };
@@ -98,6 +138,25 @@ namespace conjure::engine {
         const math::uvec2 logicalSize = window->window_size();
         const math::ivec2 centre = window->position() + math::ivec2(logicalSize / 2u);
         screen.uiScale = monitor_ui_scale(window->monitors(), centre);
+        return screen;
+    }
+
+    /// <summary>
+    /// The screen of 'window' whose game picture is 'picture': its size, corner and scale come from the picture, the
+    /// UI scale and the states from the window. While the window is minimised only the size is 0 x 0, so a point keeps
+    /// its place in the picture. For a picture without area it is game_screen_of(window).
+    /// </summary>
+    [[nodiscard]] inline game_screen game_screen_of(
+      const platform::window *window,
+      const game_picture &picture
+    ) noexcept {
+        game_screen screen = game_screen_of(window);
+        if (!picture.has_area()) {
+            return screen;
+        }
+        screen.pixels = screen.minimised ? math::uvec2(0) : picture.pixels;
+        screen.windowOrigin = picture.windowRect.min;
+        screen.contentScale = math::vec2(picture.pixels) / picture.windowRect.size();
         return screen;
     }
 }

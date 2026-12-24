@@ -1011,6 +1011,7 @@ nav:
                   - "game_layer": handbook/engine/engine/game-layer/game-layer.md
               - "game_screen.h":
                   - handbook/engine/engine/game-screen.md
+                  - "game_picture": handbook/engine/engine/game-screen/game-picture.md
                   - "game_screen": handbook/engine/engine/game-screen/game-screen.md
               - "imgui_layer.h":
                   - handbook/engine/engine/imgui-layer.md

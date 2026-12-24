@@ -2061,7 +2061,7 @@
         },
         {
             "name": "input.inject",
-            "summary": "Injects synthetic input: a key, mouse button or gamepad button (press, release or tap held for holdFrames; a tap releases every control it pressed), a gamepad axis value, a mouse position, scroll or UTF-8 text (one text event per code point). Nothing is injected when any argument is invalid.",
+            "summary": "Injects synthetic input: a key, mouse button or gamepad button (press, release or tap held for holdFrames; a tap releases every control it pressed), a gamepad axis value, a mouse position (logical units from the top left corner of the editor's window, not of the Game panel's picture), scroll or UTF-8 text (one text event per code point). Nothing is injected when any argument is invalid.",
             "flags": [],
             "owner": "editor",
             "args": {
@@ -5356,5 +5356,5 @@
         "UI_CONTRACT_NAME_TAKEN",
         "INTERNAL"
     ],
-    "schemaHash": "66abbd26d433b5bd"
+    "schemaHash": "69cfba1732f3a7d6"
 }

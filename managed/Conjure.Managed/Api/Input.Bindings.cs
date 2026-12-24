@@ -95,6 +95,10 @@ public static unsafe partial class Input
             NativeCheck.ThrowIfFailed(api->InputInjectMouseButton((byte)button, (byte)action), NativeFunction.InputInjectMouseButton);
         }
 
+        /// <summary>
+        /// Moves the mouse to a point in the coordinates of MousePosition, which reads the same point in the next
+        /// frame: logical units from the top left corner of the game screen.
+        /// </summary>
         public static void MouseMove(float x, float y)
         {
             NativeApi* api = NativeBridge.RequireApi();

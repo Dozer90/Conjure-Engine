@@ -3,6 +3,9 @@
 #include "bindings_test_support.h"
 
 #include "conjure/bindings/bindings_error.h"
+#include "conjure/core/math.h"
+#include "conjure/engine/application.h"
+#include "conjure/engine/game_screen.h"
 #include "conjure/platform/button_action.h"
 #include "conjure/platform/event.h"
 #include "conjure/platform/gamepad.h"
@@ -14,6 +17,7 @@
 #include "conjure/platform/window.h"
 
 #include <array>
+#include <memory>
 #include <string>
 
 // input_* (docs/design/15_bindings.md 10, R56, R57): injection is visible in the next snapshot, cursor mode and
@@ -52,6 +56,25 @@ TEST_SUITE("bindings/input_bindings") {
         CHECK(api.input_inject_key(0, PRESS) == to_status(bindings_error::INVALID_ARGUMENT));
         CHECK(api.input_inject_key(space, 7) == to_status(bindings_error::INVALID_ARGUMENT));
         CHECK(api.input_inject_key(60000, PRESS) == to_status(bindings_error::INVALID_ARGUMENT));
+    }
+
+    TEST_CASE("regression - issue 329 an injected mouse move reads back as injected while a host shows the picture") {
+        // Scripts count from the picture's corner, the platform's events from the window's.
+        bare_fixture fixture = {};
+        const std::unique_ptr<engine::application> app = make_app(headless_config());
+        app->set_game_picture({
+          .windowRect = math::rect{math::vec2(300.0f, 100.0f), math::vec2(500.0f, 300.0f)},
+          .pixels = math::uvec2(400, 400),
+        });
+        fixture.context.app = app.get();
+        fixture.fill();
+        CHECK(fixture.api().input_inject_mouse_move(30.0f, 20.0f) == 0);
+        fixture.input.end_frame();
+        const math::vec2 position = fixture.input.snapshot().mousePosition;
+        CHECK(position == math::vec2(330.0f, 120.0f));
+        CHECK(position - app->current_game_screen().windowOrigin == math::vec2(30.0f, 20.0f));
+        fixture.context.app = nullptr;
+        fixture.fill();
     }
 
     TEST_CASE("input - mouse and gamepad injection") {

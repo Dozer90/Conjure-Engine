@@ -38,6 +38,7 @@
 #include "conjure/editor/ui/gizmo_controller.h"
 #include "conjure/editor/ui/imgui_frame_scope.h"
 #include "conjure/editor/ui/panels/asset_browser_panel.h"
+#include "conjure/editor/ui/panels/game_panel.h"
 #include "conjure/editor/ui/panels/inspector_panel.h"
 #include "conjure/editor/ui/panels/theme_editor_panel.h"
 #include "conjure/editor/ui/panels/toolbar_panel.h"
@@ -46,8 +47,10 @@
 #include "conjure/editor/ui/status_bar.h"
 #include "conjure/editor/undo_stack.h"
 #include "conjure/editor/user_settings.h"
+#include "conjure/engine/application.h"
 #include "conjure/engine/engine_version.h"
 #include "conjure/engine/export.h"
+#include "conjure/engine/game_screen.h"
 #include "conjure/engine/project.h"
 #include "conjure/modules/module_context.h"
 #include "conjure/modules/module_entry.h"
@@ -1637,6 +1640,36 @@ TEST_SUITE("editor/ui/editor_workspace") {
         const std::string saved = editor_test::read_text_file(layout_path(editor));
         CHECK(saved.find("console=1") != std::string::npos);
         CHECK(saved.find("history=0") != std::string::npos);
+    }
+
+    TEST_CASE("editor_workspace - the game's screen has the Game panel's size while its tab is behind the Scene's") {
+        // The first opening shows the Scene tab, and Play does not bring the Game tab forward: a game that reads the
+        // screen's size as it starts gets the size its picture has once somebody looks at it.
+        editor_test::headless_editor editor = {};
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope(math::vec2(1600.0f, 900.0f));
+        editor_test::ui_kit uiKit;
+        for (int frame = 0; frame < 4; ++frame) {
+            draw_frame(editor, workspace, scope);
+        }
+        const ImGuiWindow *window = panel_window("game");
+        REQUIRE(window != nullptr);
+        REQUIRE(window->DockNode != nullptr);
+        REQUIRE(window->DockNode->VisibleWindow != window);
+        const engine::application *app = editor.context().engine_context().app;
+        REQUIRE(app != nullptr);
+        const engine::game_screen behind = app->current_game_screen();
+
+        REQUIRE(workspace.show_panel("game"));
+        draw_frame(editor, workspace, scope);
+        draw_frame(editor, workspace, scope);
+        REQUIRE(window->DockNode->VisibleWindow == window);
+        const game_panel *panel = dynamic_cast<const game_panel *>(workspace.find_panel("game"));
+        REQUIRE(panel != nullptr);
+        CHECK(app->current_game_screen() == behind);
+        CHECK(behind.pixels == math::uvec2(panel->rect_size()));
+        CHECK(behind.windowOrigin == panel->rect_min());
     }
 
     TEST_CASE("editor_workspace - Reset layout brings the first opening's tab to the front of every region") {

@@ -20,6 +20,7 @@
 #include "conjure/engine/application.h"
 #include "conjure/engine/engine_context.h"
 #include "conjure/engine/ui_event_router.h"
+#include "conjure/platform/null_backend.h"
 #include "conjure/platform/window.h"
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
@@ -34,6 +35,11 @@
     #include "conjure/renderer/render_target.h"
     #include "conjure/renderer/renderer.h"
     #include "conjure/rhi/texture_format.h"
+#endif
+
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    #include "conjure/scripting/native_api.h"
+    #include "conjure/scripting/script_runtime.h"
 #endif
 
 #include <imgui.h>
@@ -497,6 +503,95 @@ TEST_SUITE("editor/ui/panels/game_panel") {
         }
         (void) editor.ok("play.stop");
     }
+
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    TEST_CASE("regression - issue 329 game_panel while playing, scripts measure the screen and the mouse in the "
+              "picture") {
+        // They got the editor window's size and its corner, so picking under the cursor missed everywhere but in a
+        // panel that filled the window.
+        editor_test::headless_editor editor = {};
+        editor_context &context = editor.context();
+        game_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        const math::vec2 origin(120.0f, 40.0f);
+        const math::vec2 size(480.0f, 360.0f);
+        scripting::script_runtime *scripts = context.scripting();
+        REQUIRE(scripts != nullptr);
+        const conjure_frame_block &block = scripts->frame_block();
+        REQUIRE(context.engine_context().window != nullptr);
+        platform::null_backend *window = context.engine_context().window->as_null();
+        REQUIRE(window != nullptr);
+
+        for (const f32 scale : {1.0f, 1.5f, 2.0f}) {
+            CAPTURE(scale);
+            ImGui::GetIO().DisplayFramebufferScale = ImVec2(scale, scale);
+            // Drawn while editing: the first frame of the game already has the picture.
+            draw_placed(context, panel, scope, origin, size);
+            draw_placed(context, panel, scope, origin, size);
+            (void) editor.ok("play.start");
+            const math::vec2 pixels(
+              static_cast<f32>(std::lround(panel.rect_size().x * scale)),
+              static_cast<f32>(std::lround(panel.rect_size().y * scale))
+            );
+            // The cursor a quarter into the picture is at a quarter of the screen scripts see.
+            const math::vec2 cursor = panel.rect_min() + panel.rect_size() * 0.25f;
+            window->push_event(platform::mouse_move_event{.position = cursor});
+            editor.pump();
+            CHECK(math::vec2(block.screen_width, block.screen_height) == pixels);
+            const math::vec2 mouse(block.input.mouse_x, block.input.mouse_y);
+            CHECK(same_point(mouse, panel.rect_size() * 0.25f));
+            CHECK(same_point(mouse * math::vec2(block.content_scale_x, block.content_scale_y), pixels * 0.25f));
+            // The same pixel to the game UI.
+            draw_placed(context, panel, scope, origin, size);
+            CHECK(same_point(game_surface(context).to_surface(cursor), pixels * 0.25f));
+            (void) editor.ok("play.stop");
+        }
+        ImGui::GetIO().DisplayFramebufferScale = ImVec2(1.0f, 1.0f);
+    }
+
+    TEST_CASE("game_panel - a panel resized during play is a resized screen to scripts from the next frame on") {
+        // As a resized window is: what a game read once stays what it read, and the next frame has the new size.
+        editor_test::headless_editor editor = {};
+        editor_context &context = editor.context();
+        game_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        scripting::script_runtime *scripts = context.scripting();
+        REQUIRE(scripts != nullptr);
+        const conjure_frame_block &block = scripts->frame_block();
+        const auto screen = [&block]() {
+            return math::vec2(block.screen_width, block.screen_height);
+        };
+        // Until the panel was open once there is no picture, so the screen is the editor's window.
+        REQUIRE(context.engine_context().window != nullptr);
+        panel.set_open(false);
+        draw_placed(context, panel, scope, math::vec2(0.0f), math::vec2(480.0f, 360.0f));
+        editor.pump();
+        CHECK(screen() == math::vec2(context.engine_context().window->framebuffer_size()));
+        panel.set_open(true);
+        draw_placed(context, panel, scope, math::vec2(0.0f), math::vec2(480.0f, 360.0f));
+        (void) editor.ok("play.start");
+        editor.pump();
+        const math::vec2 readAtStart = screen();
+        CHECK(readAtStart == panel.rect_size());
+
+        draw_placed(context, panel, scope, math::vec2(0.0f), math::vec2(300.0f, 500.0f));
+        CHECK(screen() == readAtStart);
+        editor.pump();
+        CHECK(screen() == panel.rect_size());
+        CHECK(readAtStart - screen() == math::vec2(180.0f, -140.0f));
+
+        // Closed, the panel shows no picture; the game's screen stays the last one.
+        const math::vec2 last = screen();
+        panel.set_open(false);
+        draw_placed(context, panel, scope, math::vec2(0.0f), math::vec2(300.0f, 500.0f));
+        draw_placed(context, panel, scope, math::vec2(0.0f), math::vec2(300.0f, 500.0f));
+        editor.pump();
+        CHECK(screen() == last);
+        (void) editor.ok("play.stop");
+    }
+#endif
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
 

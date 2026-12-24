@@ -4,9 +4,12 @@ using Conjure.Interop;
 namespace Conjure;
 
 /// <summary>
-/// The game screen, the surface the game draws to, read straight from the shared frame block (no native call):
-/// the window framebuffer in pixels, written by the engine before every frame. Camera picking and Screen sprites
-/// use the same pixels (origin top-left, y down). In the editor's play mode the screen is the editor window.
+/// The game screen, the picture the player sees, read straight from the shared frame block (no native call): its
+/// size in pixels, written by the engine before every frame. Camera picking and Screen sprites use the same pixels
+/// (origin top-left, y down). In an exported game it is the window. While you play in the editor it is the Game
+/// view's picture, not the editor window, so Width and Height change when the Game panel is resized, as they do when
+/// a player resizes the window: a value read once at the start stays the old one. Until the Game panel has been
+/// open once since the editor started, it is the editor window.
 /// Before the native handshake every value is the one of a missing window: 0 x 0, scales 1, every state false.
 /// </summary>
 public static unsafe class Screen
@@ -41,7 +44,7 @@ public static unsafe class Screen
     }
 
     /// <summary>
-    /// Framebuffer pixels per logical window unit, per axis (platform window content_scale): 1 on Windows and X11
+    /// Screen pixels per logical window unit, per axis: 1 on Windows and X11
     /// whatever the DPI; the backing scale on a macOS Retina display or a scaled Wayland output; the last value
     /// while minimised. Input positions are logical; LogicalToPixels converts them.
     /// </summary>
@@ -72,7 +75,8 @@ public static unsafe class Screen
     public static bool IsFullscreen => Frame != null && (Frame->WindowState & FrameBlock.WindowFullscreen) != 0;
 
     /// <summary>
-    /// A position in logical window units (Input.MousePosition) in pixels: logical * ContentScale.
+    /// A position in logical units from the screen's top left corner (Input.MousePosition) in pixels:
+    /// logical * ContentScale.
     /// </summary>
     public static Vector2 LogicalToPixels(Vector2 logical) => logical * ContentScale;
 }

@@ -8,6 +8,7 @@
 #include "conjure/engine/exit_code.h"
 #include "conjure/engine/fixed_step_clock.h"
 #include "conjure/engine/frame_stats.h"
+#include "conjure/engine/game_screen.h"
 #include "conjure/engine/layer_stack.h"
 #include "conjure/engine/project.h"
 #include "conjure/engine/ui_event_router.h"
@@ -119,6 +120,7 @@ namespace conjure::engine {
             std::optional<core::error> mStartupSceneFailure = std::nullopt;         // step 20 of the last start
             ui_event_router *mUiRouter = nullptr;                       // not owned; frame step 3 offers it events
             game_ui_surface mGameUiSurface = {};
+            game_picture mGamePicture = {};                             // where a host shows the game; no area = none
             application_state mState = application_state::CREATED;
             simulation_mode mSimulationMode = simulation_mode::RUNNING;
             exit_code mExitCode = exit_code::OK;
@@ -339,6 +341,25 @@ namespace conjure::engine {
             [[nodiscard]] const game_ui_surface &current_game_ui_surface() const noexcept {
                 return mGameUiSurface;
             }
+
+            /// <summary>
+            /// Sets where a host shows the game's picture in the window and its size in pixels, which
+            /// current_game_screen() reports from then on: the editor's Game panel sets it every frame it is open,
+            /// also while editing and behind another tab, so a game that starts reads the size it is shown at. Until
+            /// the panel was open once, the screen is the editor's window. A picture stays until the next call: a
+            /// closed panel's last one remains the game's screen. A picture without
+            /// area gives the screen back to the window, as a runtime, which never calls this, has it; shutdown()
+            /// does so too. Main thread only.
+            /// </summary>
+            void set_game_picture(const game_picture &picture) noexcept;
+
+            /// <summary>
+            /// The screen of the game as it is now: the picture set_game_picture set, else a headless runtime's
+            /// off-screen target (rendering.offscreenWidth x offscreenHeight, its corner at the window's), else the
+            /// window's framebuffer. Scripts, camera picking, the game UI and debug text all take the picture's size
+            /// and the map from window coordinates from here. Main thread only.
+            /// </summary>
+            [[nodiscard]] game_screen current_game_screen() const noexcept;
 
             /// <summary>
             /// Creates the game UI instances the registry 'settings' names (project.json "ui.registry") starts with
