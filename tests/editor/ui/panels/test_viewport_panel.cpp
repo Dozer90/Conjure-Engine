@@ -692,13 +692,13 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
             }));
             editor.pump(2);
             camera.set_look_at(math::vec3(0.0f, 4.0f, 10.0f), math::vec3(0.0f, 4.0f, 0.0f));
+            const math::vec3 surface = camera.position() + toOrbitPlane * (6.75f / 10.0f);
             SUBCASE("at the point on the sprite") {
-                const math::vec3 surface = camera.position() + toOrbitPlane * (6.75f / 10.0f);
                 check_scene_drop(editor, panel, scope, prefab, point, surface);
             }
-            SUBCASE("move snapping rounds the surface point on all three axes") {
+            SUBCASE("move snapping rounds x and z and keeps the height of the hit") {
                 panel.gizmo().set_snap(true, 1.5f, 15.0f, 0.1f);
-                check_scene_drop(editor, panel, scope, prefab, point, math::vec3(1.5f, 3.0f, 3.0f));
+                check_scene_drop(editor, panel, scope, prefab, point, math::vec3(1.5f, surface.y, 3.0f));
             }
         }
         SUBCASE("an empty ray meets y zero") {
@@ -777,8 +777,14 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         const auto bounds = pick_bounds(editor.scene(), editor.scene().find_guid(*core::uuid::parse(entity)));
         REQUIRE(bounds.has_value());
         REQUIRE(ray.intersect(*bounds) == 0.0f);
-        const auto floor = ray.at((2.0f - ray.origin.y) / ray.direction.y);
-        check_scene_drop(editor, panel, scope, prefab, point, floor);
+        SUBCASE("the ray reaches the exact point on the floor") {
+            const auto floor = ray.at((2.0f - ray.origin.y) / ray.direction.y);
+            check_scene_drop(editor, panel, scope, prefab, point, floor);
+        }
+        SUBCASE("a 1.5 m grid keeps the instance on the 2 m floor") {
+            panel.gizmo().set_snap(true, 1.5f, 15.0f, 0.1f);
+            check_scene_drop(editor, panel, scope, prefab, point, math::vec3(0.0f, 2.0f, 0.0f));
+        }
     }
 #endif
 

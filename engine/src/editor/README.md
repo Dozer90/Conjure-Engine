@@ -144,9 +144,11 @@ ui/panels/             one file per panel; toolbar_panel is the fixed strip unde
    and its undo, like that of an `asset.restore` over an existing file, writes the old bytes and `.meta` back.
    Copying a glTF or GLB into the project creates a sibling prefab. Its sidecar identifies the model,
    paths and prefab, and records the canonical JSON hash. Reimport and in-place import renew only
-   the original, unchanged sibling. A watcher never generates files. Matching keeps unique sibling
-   names first and unique mesh identities second. Ambiguous nodes get fresh ids. A failed generation
-   warns and leaves the model available. The two files share one guarded history step.
+   the original, unchanged sibling. A watcher never generates files. A renamed root keeps its id unless
+   the root changes between a model node and a generated parent, which stops renewal. Children keep
+   their ids only by unique name under matched parents. A mesh id can be reused for a different part.
+   Unmatched parts get fresh ids. A failed generation warns and leaves the model available.
+   The two files share one guarded history step.
    For a model already in the project, pass its path or uuid as `asset` to `prefab.create`. This
    writes a new prefab, optionally at a custom path, with no scene or entity required.
    Drag a model or prefab from List or Tiles to the Scene picture or a Hierarchy row. A model
@@ -154,6 +156,7 @@ ui/panels/             one file per panel; toolbar_panel is the fixed strip unde
    placement and moving the root use one undo entry. The model menu also offers Create prefab.
    During startup imports a drop keeps its release point or parent id while the model and prefab
    become ready. Opening another scene or entering or leaving Play cancels the pending placement.
+   Move snapping in 3D rounds x and z and keeps the surface height. In 2D it rounds x and y and keeps depth.
    A full restore merges live sub-asset ids for the same primary just like a metadata restore.
    File history compares the destination, byte count and content hashes before undo and redo.
    Whole-file asset changes also check the uuid, importer and settings. Recooked sub-asset ids can change.

@@ -10,7 +10,6 @@
 #include "conjure/core/vfs/path_utils.h"
 #include "conjure/ecs/entity_archive.h"
 #include "conjure/engine/model_prefab.h"
-#include "conjure/renderer/components.h"
 #include "conjure/renderer/gltf_importer.h"
 #include "conjure/renderer/model_asset.h"
 #include "conjure/scene/components.h"
@@ -39,7 +38,6 @@ namespace conjure::editor::support {
         struct model_prefab_node {
             core::uuid id = {};
             core::string_id name = {};
-            core::uuid mesh = {};
             std::vector<u32> children = {};
         };
 
@@ -51,7 +49,6 @@ namespace conjure::editor::support {
             }
             const auto &archive = *document.archive;
             const auto ids = scene::scene_component_ids::resolve(archive.registry());
-            const auto meshId = archive.registry().find(core::string_id(renderer::MESH_RENDERER_COMPONENT_TYPE_NAME));
             std::vector<model_prefab_node> nodes(archive.entity_count());
             for (u32 index = 0; index < archive.entity_count(); ++index) {
                 const auto read = [&](ecs::component_id id, auto &value) {
@@ -72,10 +69,6 @@ namespace conjure::editor::support {
                 }
                 nodes[index].id = guid.value;
                 nodes[index].name = name.value.view().empty() ? core::string_id::null() : name.value;
-                renderer::mesh_renderer_component mesh = {};
-                if (read(meshId, mesh)) {
-                    nodes[index].mesh = mesh.mesh.id();
-                }
                 scene::parent parent = {};
                 const bool hasParent = read(ids.parent, parent);
                 if (index == 0 && !hasParent) {
@@ -90,21 +83,21 @@ namespace conjure::editor::support {
             return nodes;
         }
 
-        // Keep duplicate keys ambiguous even after a sibling has matched by its other key.
-        template <typename Key>
-        [[nodiscard]] std::map<Key, std::optional<u32>> unique_model_children(
+        // A mesh id follows a slot in the glTF, even if the exporter fills it with a different part.
+        // Only a name unique under the same parent in both revisions identifies a child.
+        [[nodiscard]] std::map<core::string_id, std::optional<u32>> unique_model_children(
           const std::vector<model_prefab_node> &nodes,
-          u32 parent,
-          Key model_prefab_node::*field
+          u32 parent
         ) {
-            std::map<Key, std::optional<u32>> indexed = {};
+            std::map<core::string_id, std::optional<u32>> indexed = {};
             for (const u32 child : nodes[parent].children) {
-                const Key key = nodes[child].*field;
-                if (!key.is_null()) {
-                    const auto [found, inserted] = indexed.try_emplace(key, child);
-                    if (!inserted) {
-                        found->second.reset();
-                    }
+                const auto name = nodes[child].name;
+                if (name.is_null()) {
+                    continue;
+                }
+                const auto [found, inserted] = indexed.try_emplace(name, child);
+                if (!inserted) {
+                    found->second.reset();
                 }
             }
             return indexed;
@@ -116,17 +109,10 @@ namespace conjure::editor::support {
         /// </summary>
         [[nodiscard]] core::result<usize> retain_model_nodes(
           const scene::prefab_document &previous,
-          scene::prefab_document &next,
-          bool bothUnnamed
+          scene::prefab_document &next
         ) {
-            CONJURE_TRY_ASSIGN(auto before, model_prefab_tree(previous));
+            CONJURE_TRY_ASSIGN(const auto before, model_prefab_tree(previous));
             CONJURE_TRY_ASSIGN(const auto after, model_prefab_tree(next));
-            const bool sameName = !before[0].name.is_null() && before[0].name == after[0].name;
-            const bool sameMesh = !before[0].mesh.is_null() && before[0].mesh == after[0].mesh;
-            if (!sameName && !sameMesh && !bothUnnamed) {
-                return invalid_args("The model root changed and cannot be matched safely");
-            }
-
             std::set<core::uuid> reserved = {};
             for (const auto &node : before) {
                 if (!reserved.insert(node.id).second) {
@@ -134,6 +120,7 @@ namespace conjure::editor::support {
                 }
             }
             std::vector<core::uuid> retained(after.size());
+            // The caller has checked that both roots are real or both are generated. A rename keeps the root.
             retained[0] = before[0].id;
             std::vector<std::pair<u32, u32>> parents = {{0, 0}};
             for (usize index = 0; index < parents.size(); ++index) {
@@ -141,25 +128,17 @@ namespace conjure::editor::support {
                 if (before[oldParent].children.empty() || after[newParent].children.empty()) {
                     continue;
                 }
-                const auto match = [&](auto field) {
-                    const auto oldKeys = unique_model_children(before, oldParent, field);
-                    const auto newKeys = unique_model_children(after, newParent, field);
-                    for (const auto &[key, child] : newKeys) {
-                        const auto found = oldKeys.find(key);
-                        if (!child.has_value() || !retained[*child].is_null() ||
-                          found == oldKeys.end() || !found->second.has_value()) {
-                            continue;
-                        }
-                        const u32 prior = *found->second;
-                        if (!before[prior].id.is_null()) {
-                            retained[*child] = before[prior].id;
-                            before[prior].id = {};   // already used, even if another child has this mesh
-                            parents.emplace_back(prior, *child);
-                        }
+                const auto oldNames = unique_model_children(before, oldParent);
+                const auto newNames = unique_model_children(after, newParent);
+                for (const auto &[name, child] : newNames) {
+                    const auto found = oldNames.find(name);
+                    if (!child.has_value() || found == oldNames.end() || !found->second.has_value()) {
+                        continue;
                     }
-                };
-                match(&model_prefab_node::name);
-                match(&model_prefab_node::mesh);
+                    const u32 prior = *found->second;
+                    retained[*child] = before[prior].id;
+                    parents.emplace_back(prior, *child);
+                }
             }
 
             // A generated archive is immutable and carries only plain components. Check that contract
@@ -277,8 +256,7 @@ namespace conjure::editor::support {
           assets::asset_database &database,
           const assets::asset_record &record,
           std::string_view path,
-          bool &syntheticRoot,
-          bool &unnamedRoot
+          bool &syntheticRoot
         ) {
             const auto *cache = database.cache();
             // The watcher may not yet have seen an export over the model. Never present the previous
@@ -341,9 +319,6 @@ namespace conjure::editor::support {
             const auto nodes = model.value().nodes();
             syntheticRoot = nodes.empty() ||
               std::ranges::count(nodes, renderer::INVALID_INDEX, &renderer::model_node::parent) > 1;
-            unnamedRoot = !syntheticRoot && std::ranges::any_of(nodes, [](const renderer::model_node &node) {
-                return node.parent == renderer::INVALID_INDEX && node.name.empty();
-            });
             return engine::convert_model_to_prefab(
               context.components(), model.value(), core::vfs::path_utils::stem(path),
               {.importCameras = options.value().importCameras}
@@ -451,8 +426,7 @@ namespace conjure::editor::support {
             meta.settings = importer->default_settings();
         }
         bool syntheticRoot = false;
-        bool unnamedRoot = false;
-        auto converted = convert_current_model(context, database, model, modelPath, syntheticRoot, unnamedRoot);
+        auto converted = convert_current_model(context, database, model, modelPath, syntheticRoot);
         if (!converted.has_value()) {
             return wrap(converted.get_error());
         }
@@ -464,8 +438,7 @@ namespace conjure::editor::support {
             if (!before.has_value()) {
                 return wrap(before.get_error());
             }
-            const bool bothUnnamed = unnamedRoot && meta.unknown.root()[GENERATOR]["unnamedRoot"].as_bool();
-            CONJURE_TRY_ASSIGN(write.unmatched, retain_model_nodes(before.value(), converted.value(), bothUnnamed));
+            CONJURE_TRY_ASSIGN(write.unmatched, retain_model_nodes(before.value(), converted.value()));
         }
         core::json::writer out = {};
         const auto serialized = scene::scene_serializer::write_prefab(converted.value(), out);
@@ -480,7 +453,7 @@ namespace conjure::editor::support {
         }
         meta.unknown.set(GENERATOR, core::json::object({
           {"version", 1}, {"model", model.id.to_string()}, {"prefab", meta.id.to_string()},
-          {"content", signature(canonical)}, {"unnamedRoot", unnamedRoot},
+          {"content", signature(canonical)},
           {"payload", std::format("{:016x}", model.payloadHash)}, {"syntheticRoot", syntheticRoot},
         }));
         write.meta = assets::serialize_asset_meta(meta);

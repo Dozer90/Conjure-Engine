@@ -635,7 +635,10 @@ namespace conjure::editor::ui {
                 math::vec3 position = drop_position(context, (*mouse - picture.min) / mRectSize, twoD);
                 const f32 step = mGizmo.snap_translate();
                 if (mGizmo.snap_enabled() && step > 0.0f && std::isfinite(step)) {
-                    position = glm::round(position / step) * step;
+                    // Snap in the grid plane to preserve the surface height in 3D and the prefab depth in 2D.
+                    f32 &secondAxis = twoD ? position.y : position.z;
+                    position.x = std::round(position.x / step) * step;
+                    secondAxis = std::round(secondAxis / step) * step;
                 }
                 place_asset(context, *asset, {.position = position, .keepDepth = twoD});
             }

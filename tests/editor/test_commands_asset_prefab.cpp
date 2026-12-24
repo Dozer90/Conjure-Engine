@@ -9645,7 +9645,7 @@ TEST_SUITE("editor/commands_asset_prefab") {
         CHECK(editor_test::read_text_file(file) == contents);
     }
 
-    TEST_CASE("regression - model prefab keeps placed overrides through insertion and a mesh rename") {
+    TEST_CASE("regression - model prefab preserves matching branches and replaces a renamed subtree") {
         editor_test::headless_editor editor = {};
         const auto file = import_match_model(editor, R"([
           {"name":"Rig","children":[1,4]},
@@ -9676,8 +9676,13 @@ TEST_SUITE("editor/commands_asset_prefab") {
         (void) editor.ok("component.set", core::json::object({
           {"entity", members[1]}, {"path", "transform.position.x"}, {"value", 17.0f}
         }));
+        (void) editor.ok("component.set", core::json::object({
+          {"entity", members[4]}, {"path", "transform.position.x"}, {"value", 23.0f}
+        }));
 
-        // Both sides use the same mesh. It identifies the renamed part only within the matched Left branch.
+        // Both sides use the same mesh. The Right branch still matches after reordering. A Bolt under
+        // the new Panel cannot inherit an override from the Bolt under the old Blade.
+        const testing::log_capture logs = {};
         write_match_model(file, R"([
           {"name":"Rig","children":[1,2,5]}, {"name":"Cap"},
           {"name":"Right","children":[3]}, {"name":"Blade","mesh":0,"children":[4]}, {"name":"Bolt"},
@@ -9692,8 +9697,11 @@ TEST_SUITE("editor/commands_asset_prefab") {
         CHECK(std::find(before.begin(), before.end(), after[1]) == before.end());
         for (usize index = 0; index < 3; ++index) {
             CHECK(after[2 + index] == before[4 + index]);
-            CHECK(after[5 + index] == before[1 + index]);
         }
+        CHECK(after[5] == before[1]);
+        CHECK(std::find(before.begin(), before.end(), after[6]) == before.end());
+        CHECK(std::find(before.begin(), before.end(), after[7]) == before.end());
+        CHECK(logs.contains(core::log_level::WARN, "could not match 2 node"));
         // LOADED alone could also mean a failed reload retained the old payload.
         const auto another = editor.ok("prefab.instantiate", core::json::object({{"prefab", "models/rig"}}));
         const auto fresh = member_guids(editor, std::string(another.root()["guids"][0].as_string()));
@@ -9704,15 +9712,104 @@ TEST_SUITE("editor/commands_asset_prefab") {
         CHECK(member_guids(editor, root) == members);
         const auto info = editor.ok("entity.get", core::json::object({{"entity", members[1]}}));
         const auto components = info.root()["components"];
-        CHECK(components["conjure.scene.prefab_link"]["assetGuid"].as_string() == after[6]);
+        CHECK(components["conjure.scene.prefab_link"]["assetGuid"].as_string() == before[2]);
         CHECK(components["conjure.scene.local_transform"]["position"][0].as_f32() == doctest::Approx(17.0f));
+        const auto right = editor.ok("entity.get", core::json::object({{"entity", members[4]}}));
+        const auto kept = right.root()["components"];
+        CHECK(kept["conjure.scene.prefab_link"]["assetGuid"].as_string() == after[3]);
+        CHECK(kept["conjure.scene.local_transform"]["position"][0].as_f32() == doctest::Approx(23.0f));
     }
 
-    TEST_CASE("asset.reimport - an unnamed model prefab root keeps its id when the pair changes name") {
+    TEST_CASE("regression - model prefab never gives C the override of A when mesh zero is reused") {
         editor_test::headless_editor editor = {};
-        const auto model = import_match_model(editor, R"([{"children":[1]},{"name":"Post"}])");
-        const auto before = model_prefab_ids(editor, {"rig", "Post"});
-        const auto folder = model.parent_path();
+        const auto file = import_match_model(editor, R"([{"name":"Rig","children":[1]},{"name":"A","mesh":0}])");
+        const auto before = model_prefab_ids(editor, {"Rig", "A"});
+        const auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        constexpr std::string_view SLOT = "assets://models/rig.gltf#mesh/0";
+        const auto mesh = database.find_by_path(SLOT);
+        REQUIRE(mesh.has_value());
+        const auto first = database.find(*mesh);
+        REQUIRE(first.has_value());
+        const auto place = [&]() {
+            const auto placed = editor.ok("prefab.instantiate", core::json::object({{"prefab", "models/rig"}}));
+            return std::string(placed.root()["guids"][0].as_string());
+        };
+        const auto root = place();
+        const auto members = member_guids(editor, root);
+        REQUIRE(members.size() == 1);
+        REQUIRE(prefab_link_of(editor, members[0]) == before[1]);
+        (void) editor.ok("component.set", core::json::object({
+          {"entity", members[0]}, {"path", "transform.position.x"}, {"value", 17.0f}
+        }));
+
+        // C has its own geometry and position, but the importer reuses A's mesh slot and mesh uuid.
+        write_match_model(file, R"([
+          {"name":"Rig","children":[1]}, {"name":"C","mesh":0,"translation":[3,0,0]}
+        ])");
+        auto model = core::json::document::parse(editor_test::read_text_file(file));
+        CONJURE_REQUIRE_OK(model);
+        const auto primitive = core::json::document::from_value(model.value().root()["meshes"][0]["primitives"][0]);
+        const auto replacement = core::json::object({{"primitives", core::json::array({primitive, primitive})}});
+        model.value().set("meshes", core::json::array({replacement}));
+        write_file(file, model.value().to_string());
+        const testing::log_capture logs = {};
+        (void) editor.ok("asset.reimport", core::json::object({{"asset", "models/rig.gltf"}}));
+        REQUIRE(database.find_by_path(SLOT) == mesh);
+        const auto second = database.find(*mesh);
+        REQUIRE(second.has_value());
+        CHECK(second->payloadHash != first->payloadHash);
+        const auto after = model_prefab_ids(editor, {"Rig", "C"});
+        CHECK(after[0] == before[0]);
+        CHECK(after[1] != before[1]);
+        CHECK(logs.count(core::log_level::WARN) == 1);
+        CHECK(logs.contains(core::log_level::WARN, "could not match 1 node"));
+
+        CONJURE_REQUIRE_NOT_NULL(editor.context().assets()).flush();
+        const auto fresh = member_guids(editor, place());
+        REQUIRE(fresh.size() == 1);
+        CHECK(prefab_link_of(editor, fresh.front()) == after[1]);
+        const auto position = [&](const std::string &guid) {
+            const auto info = editor.ok("entity.get", core::json::object({{"entity", guid}}));
+            return info.root()["components"]["conjure.scene.local_transform"]["position"][0].as_f32();
+        };
+        CHECK(position(fresh.front()) == doctest::Approx(3.0f));
+        CHECK(position(members.front()) == doctest::Approx(17.0f));
+        CHECK(prefab_link_of(editor, members.front()) == before[1]);
+
+        // Check the already placed instance against the new asset. C is absent there, never modified by A.
+        const auto rootId = core::uuid::parse(root);
+        REQUIRE(rootId.has_value());
+        const auto changes = scene::prefab::diff(editor.scene(), editor.scene().find_guid(*rootId));
+        CONJURE_REQUIRE_OK(changes);
+        bool absent = false;
+        for (const auto &entry : changes.value().entries) {
+            if (entry.assetGuid.to_string() == after[1]) {
+                CHECK(entry.kind == scene::entity_diff_kind::REMOVED);
+                absent = true;
+            }
+        }
+        CHECK(absent);
+    }
+
+    TEST_CASE("asset.reimport - an unnamed or generated model prefab root keeps its id when the pair changes name") {
+        editor_test::headless_editor editor = {};
+        const auto folder = editor.project_directory() / "assets/models";
+        const auto mast = folder / "mast.gltf";
+        std::vector<std::string> before = {};
+        SUBCASE("a single unnamed node") {
+            (void) import_match_model(editor, R"([{"children":[1]},{"name":"Post"}])");
+            before = model_prefab_ids(editor, {"rig", "Post"});
+        }
+        SUBCASE("the generated parent of multiple roots") {
+            write_file(editor.project_directory() / "incoming.gltf", R"({
+              "asset":{"version":"2.0"}, "nodes":[{"name":"Post"},{"name":"Beam"}],
+              "scenes":[{"nodes":[0,1]}],"scene":0
+            })");
+            (void) editor.ok("asset.import", core::json::object({
+              {"source", "incoming.gltf"}, {"destination", "models/rig.gltf"}
+            }));
+            before = model_prefab_ids(editor, {"rig", "Post", "Beam"});
+        }
         for (const std::string_view suffix : {".gltf", ".gltf.meta", ".prefab.json", ".prefab.json.meta"}) {
             const auto from = folder / std::format("rig{}", suffix);
             const auto to = folder / std::format("mast{}", suffix);
@@ -9721,15 +9818,23 @@ TEST_SUITE("editor/commands_asset_prefab") {
             REQUIRE_FALSE(error);
         }
         CONJURE_REQUIRE_OK(CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database()).scan());
-        write_match_model(folder / "mast.gltf", R"([{"children":[1,2]},{"name":"Post"},{"name":"Beam"}])");
+        if (before.size() == 2) {
+            write_match_model(mast, R"([{"children":[1,2]},{"name":"Post"},{"name":"Beam"}])");
+        } else {
+            write_file(mast, R"({
+              "asset":{"version":"2.0"}, "nodes":[{"name":"Post"},{"name":"Beam","translation":[0,4,0]}],
+              "scenes":[{"nodes":[0,1]}],"scene":0
+            })");
+        }
         (void) editor.ok("asset.reimport", core::json::object({{"asset", "models/mast.gltf"}}));
         const auto text = editor_test::read_text_file(prefab_file(editor, "models/mast"));
         const auto ids = prefab_entry_guids(text);
         REQUIRE(ids.size() == 3);
         CHECK(text.find("mast") != std::string::npos);
         CHECK(text.find("Beam") != std::string::npos);
-        CHECK(ids[0] == before[0]);
-        CHECK(ids[1] == before[1]);
+        for (usize index = 0; index < before.size(); ++index) {
+            CHECK(ids[index] == before[index]);
+        }
     }
 
     TEST_CASE("regression - model prefab refuses ambiguous siblings and structural guesses") {
@@ -9756,7 +9861,7 @@ TEST_SUITE("editor/commands_asset_prefab") {
         CHECK(logs.contains(core::log_level::WARN, "3 node"));
     }
 
-    TEST_CASE("regression - model prefab reserves a name match before trying a renamed mesh") {
+    TEST_CASE("regression - model prefab follows a unique name when the mesh moves to another part") {
         editor_test::headless_editor editor = {};
         const auto file = import_match_model(editor, R"([
           {"name":"Rig","children":[1]}, {"name":"Handle","mesh":0}
@@ -9772,13 +9877,14 @@ TEST_SUITE("editor/commands_asset_prefab") {
         CHECK(after[1] != before[1]);
     }
 
-    TEST_CASE("regression - model prefab leaves the original file and stamp when its root cannot be matched") {
+    TEST_CASE("regression - model prefab keeps a renamed root and its matching children") {
         editor_test::headless_editor editor = {};
         const auto file = import_match_model(editor, R"([
           {"name":"Rig","children":[1]}, {"name":"Blade","mesh":0}
         ])");
         const auto prefab = prefab_file(editor, "models/rig");
         const auto meta = prefab_meta_file(editor, "models/rig");
+        const auto ids = model_prefab_ids(editor, {"Rig", "Blade"});
         const auto before = editor_test::read_text_file(prefab);
         const auto stamp = editor_test::read_text_file(meta);
         write_match_model(file, R"([
@@ -9786,11 +9892,15 @@ TEST_SUITE("editor/commands_asset_prefab") {
         ])");
         const testing::log_capture logs = {};
         (void) editor.ok("asset.reimport", core::json::object({{"asset", "models/rig.gltf"}}));
+        CHECK(editor_test::read_text_file(prefab) != before);
+        CHECK(editor_test::read_text_file(meta) != stamp);
+        CHECK(model_prefab_ids(editor, {"Different", "Blade"}) == ids);
+        CHECK(logs.count(core::log_level::WARN) == 0);
+        (void) editor.ok("history.undo");
         CHECK(editor_test::read_text_file(prefab) == before);
         CHECK(editor_test::read_text_file(meta) == stamp);
-        CHECK(logs.count(core::log_level::WARN) == 1);
-        CHECK(logs.contains(core::log_level::WARN, "rig.prefab.json"));
-        CHECK(logs.contains(core::log_level::WARN, "root"));
+        (void) editor.ok("history.redo");
+        CHECK(model_prefab_ids(editor, {"Different", "Blade"}) == ids);
     }
 #endif
 
