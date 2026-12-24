@@ -147,6 +147,8 @@ ui/panels/             one file per panel; toolbar_panel is the fixed strip unde
    the original, unchanged sibling. A watcher never generates files. Matching keeps unique sibling
    names first and unique mesh identities second. Ambiguous nodes get fresh ids. A failed generation
    warns and leaves the model available. The two files share one guarded history step.
+   For a model already in the project, pass its path or uuid as `asset` to `prefab.create`. This
+   writes a new prefab, optionally at a custom path, with no scene or entity required.
    A full restore merges live sub-asset ids for the same primary just like a metadata restore.
    File history compares the destination, byte count and content hashes before undo and redo.
    Whole-file asset changes also check the uuid, importer and settings. Recooked sub-asset ids can change.

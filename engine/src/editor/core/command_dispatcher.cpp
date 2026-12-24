@@ -78,7 +78,15 @@ namespace conjure::editor {
             "history.undo", "history.redo", "history.clear", "scene.close", "play.start",
         };
 
-        [[nodiscard]] bool is_scene_command(const command_descriptor &descriptor) noexcept {
+        [[nodiscard]] bool is_scene_command(
+          const command_descriptor &descriptor,
+          const core::json::value &args
+        ) noexcept {
+            // Only prefab.create from an entity acts on the scene. A held request must not capture a
+            // same-named entity from a scene opened during imports.
+            if (descriptor.name == "prefab.create") {
+                return args.contains("entity");
+            }
             const bool isEdit = has_flag(descriptor.flags, command_flags::MUTATES) &&
               has_flag(descriptor.flags, command_flags::REQUIRES_SCENE);
             return isEdit ||
@@ -832,6 +840,10 @@ namespace conjure::editor {
             pending.ticket = ticket;
             pending.coalesceKey = request.coalesceKey;
             pending.flags = descriptor->flags;
+            // Only the entity form marks an instance in the scene. The model form creates a file alone.
+            if (request.command == "prefab.create" && request.args.root().contains("asset")) {
+                pending.flags |= command_flags::ON_DISK;
+            }
             pending.clientId = request.clientId;
             pending.deadlineSeconds = now_seconds() + mAsyncTimeoutSeconds;
             pending.goesFirst = request.goesFirst && changes_scene_or_play(request);
@@ -914,13 +926,13 @@ namespace conjure::editor {
 
     bool command_dispatcher::acts_on_scene(const command_descriptor &descriptor, const core::json::value &args) const {
         if (descriptor.name != "editor.batch") {
-            return is_scene_command(descriptor);
+            return is_scene_command(descriptor, args);
         }
         // Element by element: an index walks the array from its start, and a batch can hold a million commands. One
         // batch inside another is refused before anything runs, so this looks no deeper.
         for (const core::json::value child : args["commands"]) {
             const command_descriptor *command = mRegistry->find(child["cmd"].as_string(""));
-            if (command != nullptr && is_scene_command(*command)) {
+            if (command != nullptr && is_scene_command(*command, child["args"])) {
                 return true;
             }
         }

@@ -1,5 +1,6 @@
 #include "editor/core/commands/command_support.h"
 
+#include "conjure/editor/background_imports.h"
 #include "conjure/editor/command_dispatcher.h"
 #include "conjure/editor/log_category.h"
 #include "conjure/editor/play_controller.h"
@@ -3079,6 +3080,41 @@ namespace conjure::editor::support {
         };
         return edit->generated ? unchanged(*edit, false) :
           unchanged(*edit, modelGone) && unchanged(edit->together.front(), prefabGone);
+    }
+
+    core::result<command_outcome> create_model_prefab(command_invocation &invocation, std::string path) {
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        auto &context = invocation.context;
+        CONJURE_TRY_ASSIGN(auto *database, require_database(context));
+        CONJURE_TRY_ASSIGN(const auto text, require_string(invocation.args, "asset"));
+        CONJURE_TRY_ASSIGN(const auto id, resolve_asset(*database, text));
+        // Clients already wait in the request queue, but a direct command can reach a listed, uncooked model.
+        if (context.imports().needs_imports(id)) {
+            return core::make_error(protocol_error_code::BUSY, "Import the model first, then create its prefab.");
+        }
+        const auto record = database->find(id);
+        const auto source = database->asset_path_of(id);
+        if (!record.has_value() || record->is_sub_asset() || !source.has_value() ||
+          record->importerId != renderer::GLTF_IMPORTER_ID) {
+            return invalid_args("args.asset must name an imported glTF model");
+        }
+        if (path.empty()) {
+            path = model_prefab_path(*source);
+        }
+        CONJURE_TRY_ASSIGN(const auto plan, prepare_model_prefab(
+          context, *database, *record, *source, std::move(path), model_prefab_action::CREATE
+        ));
+        if (!plan.has_value()) {
+            return invalid_args("the requested prefab already exists");
+        }
+        CONJURE_TRY_ASSIGN(auto saved, write_model_prefab(invocation, *plan));
+        saved.label = std::format("Create prefab '{}'", plan->path);
+        return saved;
+#else
+        (void) invocation;
+        (void) path;
+        return not_available("model prefabs require the renderer");
+#endif
     }
 
     void guard_asset_write(

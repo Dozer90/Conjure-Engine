@@ -969,6 +969,35 @@ namespace conjure::editor::support {
 
         core::result<command_outcome> prefab_create(command_invocation &invocation) {
             editor_context &context = invocation.context;
+            if (invocation.args.contains("asset")) {
+                if (invocation.args.contains("entity") || invocation.args.contains("uuid")) {
+                    return invalid_args("args.asset cannot be combined with entity or uuid");
+                }
+                std::string path = "";
+                if (invocation.args.contains("path")) {
+                    CONJURE_TRY_ASSIGN(const auto requested, require_string(invocation.args, "path"));
+                    if (core::str::trim(requested).empty()) {
+                        return invalid_args("args.path must not be empty");
+                    }
+                    if (requested.find('#') != std::string_view::npos) {
+                        return invalid_args("args.path must name a prefab file without a sub-asset suffix");
+                    }
+                    path = normalise_prefab_path(requested);
+                    CONJURE_TRY(check_prefab_path(requested, path));
+                }
+                CONJURE_TRY_ASSIGN(auto created, create_model_prefab(invocation, std::move(path)));
+                invocation.reply.succeed_mutation(std::move(created));
+                return command_outcome{};
+            }
+            if (!invocation.args.contains("entity")) {
+                return invalid_args("prefab.create needs args.asset or args.entity and args.path");
+            }
+            if (!invocation.args.contains("path")) {
+                return invalid_args("args.path is required with args.entity");
+            }
+            if (!context.has_scene()) {
+                return core::make_error(protocol_error_code::SCENE_NOT_OPEN, "an entity needs an open scene");
+            }
             scene::scene &scene = context.scene();
             CONJURE_TRY_ASSIGN(assets::asset_database *database, commands_prefab_require_database(context));
             CONJURE_TRY_ASSIGN(const ecs::entity root, resolve_entity(invocation, invocation.args["entity"]));
@@ -1266,20 +1295,22 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "prefab.create",
-            "Saves an entity's subtree as a .prefab.json asset and marks the subtree as its first instance. Editing "
-            "state only: play.stop would discard the marked instance and keep the file. Asynchronous: it answers "
+            "Editing state only. Pass asset (a glTF model path or uuid) to create a prefab without changing the "
+            "scene. Its path defaults to <model>.prefab.json beside the model. An existing name is refused. "
+            "Pass entity and path to save an open scene's subtree and mark it as the prefab's first instance. "
+            "The entity form answers "
             "once the new prefab has loaded (inside editor.batch at once), with STALE_STATE and the file removed "
             "when the scene, the play state, the entity or its subtree changed meanwhile. A path in the engine's or "
             "a module's read-only content is READ_ONLY_MOUNT.",
             std::format(
-              R"({{"type":"object","properties":{{"entity":{},"path":{{"type":"string"}},"uuid":{{"type":"string"}}}},)"
-              R"("required":["entity","path"]}})",
+              R"({{"type":"object","properties":{{"entity":{},"asset":{{"type":"string"}},"path":{{"type":"string"}},)"
+              R"("uuid":{{"type":"string"}}}}}})",
               entityRef
             ),
             R"({"type":"object","properties":{"uuid":{"type":"string"},"path":{"type":"string"},)"
             R"("guid":{"type":"string"},"revision":{"type":"integer"}}})",
-            command_flags::MUTATES | command_flags::REQUIRES_PROJECT | command_flags::REQUIRES_SCENE |
-              command_flags::EDITING_ONLY | command_flags::ASYNC | command_flags::SYNC_IN_BATCH,
+            command_flags::MUTATES | command_flags::REQUIRES_PROJECT | command_flags::EDITING_ONLY |
+              command_flags::ASYNC | command_flags::SYNC_IN_BATCH,
             &prefab_create
           )
         );

@@ -13,7 +13,7 @@ map's values `parent.<key>.child`; Required is relative to the parent. A note le
 about each element or value; `Notes:` before a table or list is about the arguments or the result as a whole.
 
 - protocolVersion: `1`
-- schemaHash: `4cd4e15bbdda6d65`
+- schemaHash: `83d4bee58baaad11`
 - commands: 129
 
 ## `asset.create_folder`
@@ -1534,19 +1534,21 @@ Result:
 
 ## `prefab.create`
 
-Flags: `mutates`, `requires_project`, `requires_scene`, `editing_only`, `async`, `sync_in_batch`
+Flags: `mutates`, `requires_project`, `editing_only`, `async`, `sync_in_batch`
 
-Saves an entity's subtree as a .prefab.json asset and marks the subtree as its first instance. Editing state only:
-play.stop would discard the marked instance and keep the file. Asynchronous: it answers once the new prefab has
-loaded (inside editor.batch at once), with STALE_STATE and the file removed when the scene, the play state, the
-entity or its subtree changed meanwhile. A path in the engine's or a module's read-only content is READ_ONLY_MOUNT.
+Editing state only. Pass asset (a glTF model path or uuid) to create a prefab without changing the scene. Its path
+defaults to \<model>.prefab.json beside the model. An existing name is refused. Pass entity and path to save an open
+scene's subtree and mark it as the prefab's first instance. The entity form answers once the new prefab has loaded
+(inside editor.batch at once), with STALE_STATE and the file removed when the scene, the play state, the entity or
+its subtree changed meanwhile. A path in the engine's or a module's read-only content is READ_ONLY_MOUNT.
 
 Arguments:
 
 | Argument | Type | Required | Notes |
 |---|---|---|---|
-| `entity` | `string` | yes | guid or hierarchy path |
-| `path` | `string` | yes | |
+| `entity` | `string` | no | guid or hierarchy path |
+| `asset` | `string` | no | |
+| `path` | `string` | no | |
 | `uuid` | `string` | no | |
 
 Result:

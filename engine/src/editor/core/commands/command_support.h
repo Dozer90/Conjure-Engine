@@ -460,6 +460,14 @@ namespace conjure::editor::support {
     );
 
     /// <summary>
+    /// Create a new prefab asset from a cooked model without touching the open scene.
+    /// </summary>
+    [[nodiscard]] core::result<command_outcome> create_model_prefab(
+      command_invocation &invocation,
+      std::string path
+    );
+
+    /// <summary>
     /// Record both versions of a file. A command that writes several files checks all of them together.
     /// </summary>
     void guard_asset_write(

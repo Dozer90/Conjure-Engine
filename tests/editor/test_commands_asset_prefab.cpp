@@ -1987,6 +1987,326 @@ TEST_SUITE("editor/commands_asset_prefab") {
         CHECK(std::ranges::find(names, "rock.cmat.meta") != names.end());
     }
 
+    TEST_CASE("prefab.create - model prefab checks its source and destination before the next watcher scan") {
+        core::vfs::memory_file_system vendor = {};
+        editor_test::headless_editor editor = {};
+        auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        const auto root = editor.project_directory() / "assets";
+        const auto source = root / "oak.gltf";
+        write_file(source, TRIANGLE_GLTF);
+        (void) editor.ok("asset.import", core::json::object({{"source", "oak.gltf"}}));
+        const auto args = core::json::object({{"asset", "oak.gltf"}});
+        const auto count = editor.context().undo().size();
+        SUBCASE("a deletion leaves only the model's sidecar") {
+            std::error_code error = {};
+            REQUIRE(std::filesystem::remove(source, error));
+            CHECK(editor.fail("prefab.create", args) == protocol_error_code::PATH_NOT_FOUND);
+        }
+        SUBCASE("an outside export is newer than the cached model") {
+            write_file(source, std::string(TRIANGLE_GLTF) + "\n");
+            const auto reply = editor.send("prefab.create", args);
+            REQUIRE_FALSE(reply.ok);
+            CHECK(reply.errorMessage.find("Reimport") != std::string::npos);
+        }
+        SUBCASE("the destination is read-only") {
+            CONJURE_REQUIRE_OK(database.add_mount("vendor", "", vendor, true));
+            CHECK(editor.fail("prefab.create", core::json::object({
+              {"asset", "oak.gltf"}, {"path", "vendor://oak"},
+            })) == protocol_error_code::READ_ONLY_MOUNT);
+            CHECK_FALSE(vendor.exists("oak.prefab.json"));
+        }
+        SUBCASE("the requested path names a sub-asset") {
+            CHECK(editor.fail("prefab.create", core::json::object({
+              {"asset", "oak.gltf"}, {"path", "oak.prefab.json#other"},
+            })) == protocol_error_code::INVALID_ARGS);
+        }
+        SUBCASE("even the file-only form remains editing only") {
+            (void) editor.ok("play.start");
+            CHECK(editor.fail("prefab.create", args) == protocol_error_code::WRONG_PLAY_STATE);
+            (void) editor.ok("play.stop");
+        }
+        CHECK_FALSE(std::filesystem::exists(root / "oak.prefab.json"));
+        CHECK_FALSE(std::filesystem::exists(root / "oak.prefab.json.meta"));
+        CHECK(editor.context().undo().size() == count);
+    }
+
+    TEST_CASE("prefab.create - model prefab rejects a deferred model until its first import completes") {
+        editor_test::headless_editor editor(editor_test::one_worker_options());
+        auto &context = editor.context();
+        auto &database = CONJURE_REQUIRE_NOT_NULL(context.asset_database());
+        write_file(editor.project_directory() / "assets" / "oak.gltf", TRIANGLE_GLTF);
+        editor_test::put_off_pictures(editor, 0);
+        const auto model = database.find_by_path("assets://oak.gltf");
+        REQUIRE(model.has_value());
+        REQUIRE(database.is_import_deferred(*model));
+        const auto args = core::json::object({{"asset", model->to_string()}});
+        const auto steps = context.undo().size();
+        // A direct dispatch bypasses the queue that holds protocol clients' requests during imports.
+        CHECK(editor.fail("prefab.create", args) == protocol_error_code::BUSY);
+        CHECK(database.is_import_deferred(*model));
+        CHECK_FALSE(context.filesystem().exists("assets://oak.prefab.json"));
+        CHECK_FALSE(context.filesystem().exists("assets://oak.prefab.json.meta"));
+        CHECK(context.undo().size() == steps);
+        editor.pump(1);
+        CHECK_FALSE(database.is_import_deferred(*model));
+        (void) editor.ok("prefab.create", args);
+        CHECK(context.filesystem().exists("assets://oak.prefab.json"));
+        CHECK(context.undo().size() == steps + 1);
+    }
+
+    TEST_CASE("prefab.create - model prefab survives a scene change while a held entity request is stale") {
+        editor_test::headless_editor editor = {};
+        auto &context = editor.context();
+        write_file(editor.project_directory() / "assets" / "oak.gltf", TRIANGLE_GLTF);
+        (void) editor.ok("asset.import", core::json::object({{"source", "oak.gltf"}}));
+        (void) editor.create_entity("Tree");
+        const auto meant = context.moment();
+        (void) editor.ok("scene.new", core::json::object({{"name", "Other"}, {"discard", true}}));
+        // The same path would resolve in both scenes, but only the first Tree was meant to become an instance.
+        (void) editor.create_entity("Tree");
+        const auto steps = context.undo().size();
+        bool batch = false;
+        SUBCASE("direct request") {
+        }
+        SUBCASE("request inside a batch") {
+            batch = true;
+        }
+        const auto held = [&](i64 id, const core::json::document &args) {
+            protocol_request request = {};
+            request.id = make_id(id);
+            request.clientId = editor.client_id();
+            request.heldSince = meant;
+            request.command = "prefab.create";
+            request.args = args;
+            if (batch) {
+                const auto child = core::json::object({{"cmd", request.command}, {"args", args}});
+                request.command = "editor.batch";
+                request.args = core::json::object({{"commands", core::json::array({child})}});
+            }
+            return request;
+        };
+        const auto entity = held(1, core::json::object({{"entity", "Tree"}, {"path", "tree"}}));
+        CHECK(context.dispatcher().changes_scene_or_play(entity));
+        const auto refused = context.dispatcher().dispatch(entity);
+        REQUIRE(refused.has_value());
+        CHECK(refused->errorCode == protocol_error_code::STALE_STATE);
+        CHECK_FALSE(context.filesystem().exists("assets://tree.prefab.json"));
+        CHECK_FALSE(context.filesystem().exists("assets://tree.prefab.json.meta"));
+        CHECK(context.undo().size() == steps);
+        const auto model = held(2, core::json::object({{"asset", "oak.gltf"}}));
+        CHECK_FALSE(context.dispatcher().changes_scene_or_play(model));
+        const auto created = context.dispatcher().dispatch(model);
+        REQUIRE(created.has_value());
+        CHECK_MESSAGE(created->ok, created->errorMessage);
+        CHECK(context.filesystem().exists("assets://oak.prefab.json"));
+        CHECK(context.undo().size() == steps + 1);
+    }
+
+    TEST_CASE("prefab.create - model prefab reuses a missing record across undo and redo") {
+        editor_test::headless_editor editor = {};
+        import_tree(editor);
+        auto &files = editor.context().filesystem();
+        auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        const auto prefab = database.find_by_path(TREE_PREFAB);
+        REQUIRE(prefab.has_value());
+        CONJURE_REQUIRE_OK(files.remove(TREE_PREFAB));
+        CONJURE_REQUIRE_OK(files.remove(assets::meta_path_of(TREE_PREFAB)));
+        CONJURE_REQUIRE_OK(database.scan());
+        REQUIRE(database.status_of(*prefab) == assets::asset_record_status::MISSING_SOURCE);
+        const auto created = editor.ok("prefab.create", core::json::object({{"asset", TREE_MODEL}}));
+        CHECK(created.root()["uuid"].as_string() == prefab->to_string());
+        CHECK(database.status_of(*prefab) == assets::asset_record_status::OK);
+        (void) editor.ok("history.undo");
+        CHECK_FALSE(files.exists(TREE_PREFAB));
+        CHECK_FALSE(files.exists(assets::meta_path_of(TREE_PREFAB)));
+        CHECK(database.status_of(*prefab) == assets::asset_record_status::MISSING_SOURCE);
+        (void) editor.ok("history.redo");
+        CHECK(database.find_by_path(TREE_PREFAB) == prefab);
+        CHECK(database.status_of(*prefab) == assets::asset_record_status::OK);
+        CHECK(files.exists(TREE_PREFAB));
+        CHECK(files.exists(assets::meta_path_of(TREE_PREFAB)));
+    }
+
+    TEST_CASE("prefab.create - model prefab refuses stale mesh ids before the next watcher scan") {
+        editor_test::headless_editor editor = {};
+        const auto root = editor.project_directory() / "assets";
+        write_file(root / "oak.gltf", TRIANGLE_GLTF);
+        (void) editor.ok("asset.import", core::json::object({{"source", "oak.gltf"}}));
+        const auto meta = root / "oak.gltf.meta";
+        auto outside = assets::parse_asset_meta(editor_test::read_text_file(meta));
+        CONJURE_REQUIRE_OK(outside);
+        const auto live = core::uuid::generate();
+        for (auto &entry : outside.value().subAssets) {
+            if (entry.subPath == "mesh/0") {
+                entry.id = live;
+            }
+        }
+        REQUIRE(CONJURE_REQUIRE_NOT_NULL(outside.value().find_sub_asset("mesh/0")).id == live);
+        write_file(meta, assets::serialize_asset_meta(outside.value()));
+
+        const auto args = core::json::object({{"asset", "oak.gltf"}});
+        const auto result = editor.send("prefab.create", args);
+        REQUIRE_FALSE(result.ok);
+        CHECK(result.errorMessage.find("Reimport") != std::string::npos);
+        CHECK_FALSE(std::filesystem::exists(root / "oak.prefab.json"));
+        CHECK_FALSE(std::filesystem::exists(root / "oak.prefab.json.meta"));
+        (void) editor.ok("asset.reimport", args);
+        (void) editor.ok("prefab.create", args);
+        CHECK(editor_test::read_text_file(root / "oak.prefab.json").find(live.to_string()) != std::string::npos);
+    }
+
+    TEST_CASE("prefab.create - model prefab rejects a stale family until its missing mesh is recooked") {
+        editor_test::headless_editor editor = {};
+        auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        auto &cache = CONJURE_REQUIRE_NOT_NULL(database.cache());
+        const auto root = editor.project_directory() / "assets";
+        write_file(root / "oak.gltf", TRIANGLE_GLTF);
+        (void) editor.ok("asset.import", core::json::object({{"source", "oak.gltf"}}));
+        const auto model = database.find_by_path("assets://oak.gltf");
+        const auto mesh = database.find_by_path("assets://oak.gltf#mesh/0");
+        REQUIRE(model.has_value());
+        REQUIRE(mesh.has_value());
+        CONJURE_REQUIRE_OK(cache.vfs().remove(cache.blob_path(*mesh)));
+        CONJURE_REQUIRE_OK(database.scan());
+        REQUIRE(database.is_stale(*model));
+        const auto args = core::json::object({{"asset", "oak.gltf"}});
+        const auto reply = editor.send("prefab.create", args);
+        REQUIRE_FALSE(reply.ok);
+        CHECK(reply.errorMessage.find("Reimport") != std::string::npos);
+        CHECK_FALSE(std::filesystem::exists(root / "oak.prefab.json"));
+        CHECK_FALSE(std::filesystem::exists(root / "oak.prefab.json.meta"));
+        (void) editor.ok("asset.reimport", args);
+        CHECK_FALSE(database.is_stale(*model));
+        (void) editor.ok("prefab.create", args);
+        CHECK(std::filesystem::exists(root / "oak.prefab.json"));
+    }
+
+    TEST_CASE("prefab.create - model prefab redo rolls back a failed cook and stays retryable") {
+        editor_test::headless_editor editor = {};
+        auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        auto &cache = CONJURE_REQUIRE_NOT_NULL(database.cache());
+        const auto root = editor.project_directory() / "assets";
+        write_file(root / "oak.gltf", TRIANGLE_GLTF);
+        (void) editor.ok("asset.import", core::json::object({{"source", "oak.gltf"}}));
+        (void) editor.ok("prefab.create", core::json::object({{"asset", "oak.gltf"}}));
+        const auto id = database.find_by_path("assets://oak.prefab.json");
+        REQUIRE(id.has_value());
+        (void) editor.ok("history.undo");
+        const auto blocked = cache.blob_path(*id);
+        CONJURE_REQUIRE_OK(cache.vfs().create_directories(blocked));
+        editor.log().allow_errors();
+        const auto refused = editor.send("history.redo");
+        REQUIRE_FALSE(refused.ok);
+        CHECK(refused.errorDetails.root()["willSkip"].as_bool());
+        CHECK_FALSE(database.contains(*id));
+        CHECK_FALSE(std::filesystem::exists(root / "oak.prefab.json"));
+        CHECK_FALSE(std::filesystem::exists(root / "oak.prefab.json.meta"));
+        if (cache.vfs().exists(blocked)) {
+            CONJURE_REQUIRE_OK(cache.vfs().remove(blocked));
+        }
+        CHECK(editor.ok("history.redo").root()["applied"].as_u64() == 1);
+        CHECK(database.find_by_path("assets://oak.prefab.json") == id);
+        CHECK(editor_test::read_text_file(root / "oak.gltf") == TRIANGLE_GLTF);
+    }
+
+    TEST_CASE("prefab.create - model prefab for a registered glTF needs no scene and makes one undoable file") {
+        editor_test::headless_editor_options options = {};
+        options.withScene = false;
+        editor_test::headless_editor editor(options);
+        auto &context = editor.context();
+        auto &database = CONJURE_REQUIRE_NOT_NULL(context.asset_database());
+        const auto root = editor.project_directory() / "assets";
+        write_file(root / "tree.gltf", TRIANGLE_GLTF);
+        (void) editor.ok("asset.import", core::json::object({{"source", "tree.gltf"}}));
+        const auto model = database.find_by_path("assets://tree.gltf");
+        REQUIRE(model.has_value());
+        REQUIRE_FALSE(context.has_scene());
+        REQUIRE_FALSE(std::filesystem::exists(root / "tree.prefab.json"));
+        auto args = core::json::object({{"asset", "tree.gltf"}});
+        std::string name = "tree.prefab.json";
+        SUBCASE("default sibling") {
+        }
+        SUBCASE("custom path and model uuid") {
+            args.set("asset", model->to_string());
+            args.set("path", "prefabs/Forest");
+            name = "prefabs/Forest.prefab.json";
+        }
+        const auto count = context.undo().size();
+        const auto created = editor.ok("prefab.create", args);
+        const auto id = core::uuid::parse(created.root()["uuid"].as_string());
+        REQUIRE(id.has_value());
+        CHECK(created.root()["path"].as_string() == "assets://" + name);
+        CHECK(database.find_by_path("assets://" + name) == id);
+        CHECK_FALSE(created.root().contains("guid"));
+        CHECK_FALSE(context.scene_dirty());
+        CHECK(context.undo().size() == count + 1);
+        const auto original = editor_test::read_text_file(root / name);
+        const auto sidecar = editor_test::read_text_file(root / (name + ".meta"));
+        CHECK(sidecar.find(model->to_string()) != std::string::npos);
+        CHECK(editor.fail("prefab.create", args) == protocol_error_code::INVALID_ARGS);
+        CHECK(editor_test::read_text_file(root / name) == original);
+        (void) editor.ok("history.undo");
+        CHECK_FALSE(database.contains(*id));
+        CHECK_FALSE(std::filesystem::exists(root / name));
+        CHECK_FALSE(std::filesystem::exists(root / (name + ".meta")));
+        CHECK(database.contains(*model));
+        (void) editor.ok("history.redo");
+        CHECK(database.find_by_path("assets://" + name) == id);
+        CHECK(editor_test::read_text_file(root / name) == original);
+        CHECK(editor_test::read_text_file(root / (name + ".meta")) == sidecar);
+        CHECK(editor_test::read_text_file(root / "tree.gltf") == TRIANGLE_GLTF);
+        CHECK_FALSE(context.scene_dirty());
+    }
+
+    TEST_CASE("prefab.create - model prefab refuses a non-model or an occupied path and preserves later edits") {
+        editor_test::headless_editor editor = {};
+        const auto root = editor.project_directory() / "assets";
+        const auto file = root / "tree.prefab.json";
+        (void) editor.ok("asset.create_material", core::json::object({{"path", "rock"}}));
+        write_file(root / "tree.gltf", TRIANGLE_GLTF);
+        (void) editor.ok("asset.import", core::json::object({{"source", "tree.gltf"}}));
+        (void) editor.ok("scene.save");
+        const auto count = editor.context().undo().size();
+        CHECK(editor.fail("prefab.create", core::json::object({{"asset", "rock.cmat"}})) ==
+          protocol_error_code::INVALID_ARGS);
+        CHECK(editor.fail("prefab.create", core::json::object({
+          {"asset", "tree.gltf"}, {"entity", "Tree"}, {"path", "tree"},
+        })) == protocol_error_code::INVALID_ARGS);
+        CHECK(editor.fail("prefab.create", core::json::object({{"asset", "tree.gltf"}, {"path", "../tree"}})) ==
+          protocol_error_code::INVALID_ARGS);
+        CHECK(editor.context().undo().size() == count);
+        const auto missing = editor.send("prefab.create", core::json::document::object());
+        CHECK(missing.errorCode == protocol_error_code::INVALID_ARGS);
+        CHECK(missing.errorMessage.find("asset") != std::string::npos);
+        CHECK(missing.errorMessage.find("entity") != std::string::npos);
+        const auto noPath = editor.send("prefab.create", core::json::object({{"entity", "Tree"}}));
+        CHECK(noPath.errorCode == protocol_error_code::INVALID_ARGS);
+        CHECK(noPath.errorMessage.find("path") != std::string::npos);
+        const auto args = core::json::object({{"asset", "tree.gltf"}});
+        SUBCASE("no unregistered source or orphan sidecar is overwritten") {
+            const auto meta = root / "tree.prefab.json.meta";
+            write_file(meta, "keep");
+            CHECK(editor.fail("prefab.create", args) == protocol_error_code::INVALID_ARGS);
+            CHECK(editor_test::read_text_file(meta) == "keep");
+            CHECK_FALSE(std::filesystem::exists(file));
+            write_file(file, "also keep");
+            CHECK(editor.fail("prefab.create", args) == protocol_error_code::INVALID_ARGS);
+            CHECK(editor_test::read_text_file(file) == "also keep");
+            CHECK(editor.context().undo().size() == count);
+        }
+        SUBCASE("an edited result keeps the scene clean through undo and redo") {
+            (void) editor.ok("prefab.create", args);
+            CHECK_FALSE(editor.context().scene_dirty());
+            write_file(file, "edited");
+            const testing::log_capture logs = {};
+            (void) editor.ok("history.undo");
+            (void) editor.ok("history.redo");
+            CHECK(logs.contains(core::log_level::WARN, "tree.prefab.json"));
+            CHECK(editor_test::read_text_file(file) == "edited");
+            CHECK_FALSE(editor.context().scene_dirty());
+        }
+    }
+
     TEST_CASE("regression - #379 one coalescing key cannot split the undo and redo of two files") {
         editor_test::headless_editor editor = {};
         const auto root = editor.project_directory() / "assets";
