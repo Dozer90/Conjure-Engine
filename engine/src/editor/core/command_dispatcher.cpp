@@ -488,6 +488,12 @@ namespace conjure::editor {
             return *failure;
         }
 
+        commit_steps(std::move(batch));
+        return responses;
+    }
+
+    void command_dispatcher::commit_steps(batch_state batch) {
+        const u32 clientId = batch.entry.clientId;
         // A batch dispatched as an undo or redo step records nothing: the history entry it belongs to is the one
         // being applied.
         if (!batch.entry.undo.empty() && mSuppressRecording == 0) {
@@ -507,10 +513,25 @@ namespace conjure::editor {
                 mUndo->push(std::move(batch.entry));
             }
         }
-        return responses;
     }
 
     core::result<core::json::document> command_dispatcher::run_step(const command_request &request, undo_entry &entry) {
+        batch_state step = {};
+        auto result = run_step(request, step);
+        if (!result.has_value()) {
+            return result;
+        }
+        for (usize index = 0; index < step.entry.undo.size(); ++index) {
+            entry.undo.push_back(std::move(step.entry.undo[index]));
+            entry.redo.push_back(std::move(step.entry.redo[index]));
+        }
+        return result;
+    }
+
+    core::result<core::json::document> command_dispatcher::run_step(
+      const command_request &request,
+      batch_state &batch
+    ) {
         if (mBatch != nullptr) {
             return core::make_error(protocol_error_code::INVALID_ARGS, "run_step cannot run inside a batch");
         }
@@ -526,8 +547,8 @@ namespace conjure::editor {
         wrapped.command = request.name;
         wrapped.args = request.args;
         wrapped.clientId = request.clientId;
-        batch_state step = {};
-        mBatch = &step;
+        batch.entry.clientId = request.clientId;
+        mBatch = &batch;
         std::optional<protocol_response> response = dispatch_internal(wrapped);
         mBatch = nullptr;
         if (!response.has_value()) {
@@ -536,10 +557,6 @@ namespace conjure::editor {
         }
         if (!response->ok) {
             return core::make_error(response->errorCode, response->errorMessage);
-        }
-        for (usize index = 0; index < step.entry.undo.size(); ++index) {
-            entry.undo.push_back(std::move(step.entry.undo[index]));
-            entry.redo.push_back(std::move(step.entry.redo[index]));
         }
         return std::move(response->result);
     }

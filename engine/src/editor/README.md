@@ -149,6 +149,11 @@ ui/panels/             one file per panel; toolbar_panel is the fixed strip unde
    warns and leaves the model available. The two files share one guarded history step.
    For a model already in the project, pass its path or uuid as `asset` to `prefab.create`. This
    writes a new prefab, optionally at a custom path, with no scene or entity required.
+   Drag a model or prefab from List or Tiles to the Scene picture or a Hierarchy row. A model
+   uses the prefab stamped with its identity, preferring its sibling. Without one, creation,
+   placement and moving the root use one undo entry. The model menu also offers Create prefab.
+   During startup imports a drop keeps its release point or parent id while the model and prefab
+   become ready. Opening another scene or entering or leaving Play cancels the pending placement.
    A full restore merges live sub-asset ids for the same primary just like a metadata restore.
    File history compares the destination, byte count and content hashes before undo and redo.
    Whole-file asset changes also check the uuid, importer and settings. Recooked sub-asset ids can change.

@@ -70,6 +70,11 @@ namespace conjure::editor::kit {
     [[nodiscard]] CONJURE_API bool mouse_clicked(mouse_button button) noexcept;
 
     /// <summary>
+    /// True in the frame the button went up, even while a drag payload is still present. False without a context.
+    /// </summary>
+    [[nodiscard]] CONJURE_API bool mouse_released(mouse_button button) noexcept;
+
+    /// <summary>
     /// True while the button is held and the pointer has moved past ImGui's drag threshold since it went down; false
     /// without a context.
     /// </summary>

@@ -57,7 +57,8 @@
 //   to music or Change to sound (an audio clip, the kind it is not; one undo step), Open scene (a scene, as a double
 //   click opens it), Instantiate (a prefab; disabled without an open scene), Copy UUID, then Delete. It closes when
 //   rows that come or go would put another asset in its place.
-// - Rows are not dragged out: nothing in the editor takes an asset dropped on it yet (04b 3.16.12).
+// - List and Tiles carry a primary asset's uuid to the Scene view or the Hierarchy. A model's menu
+//   also offers Create prefab, the file-only form of prefab.create.
 // - Deleting the file behind the open scene asks first: a dialog, "Delete open scene", whose Close and delete closes
 //   the scene and deletes its file (code sweep F656; disabled while playing, as the command refuses it then; a press
 //   of it alone confirms, never Enter, as it destroys); every other asset is deleted at once and comes back with
@@ -120,6 +121,7 @@ namespace conjure::editor::ui {
             static constexpr std::string_view REIMPORT_ITEM = "reimport";
             static constexpr std::string_view CLIP_KIND_ITEM = "clip_kind";
             static constexpr std::string_view OPEN_SCENE_ITEM = "open_scene";
+            static constexpr std::string_view CREATE_PREFAB_ITEM = "create_prefab";
             static constexpr std::string_view INSTANTIATE_ITEM = "instantiate";
             static constexpr std::string_view COPY_UUID_ITEM = "copy_uuid";
             static constexpr std::string_view DELETE_ITEM = "delete";
@@ -179,6 +181,7 @@ namespace conjure::editor::ui {
                 u64 payloadHash = 0;                    // of its last import, which tells a new picture is due
                 assets::asset_id clip = {};             // the audio clip it is, whose kind the tile shows; null: none
                 u64 settingsHash = 0;                   // of its import settings, where a chosen kind is
+                bool model = false;                     // an imported glTF, not another use of the extension
                 bool folder = false;
                 bool empty = false;                     // a folder with no asset in it or below it
                 bool problem = false;                   // its status is one to act on (a missing source)

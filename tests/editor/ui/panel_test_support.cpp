@@ -2,6 +2,12 @@
 
 #include "ui/panel_test_support.h"
 
+#include "ui/draw_test_support.h"
+
+#include "conjure/core/json/document.h"
+#include "conjure/core/vfs/file_system.h"
+#include "conjure/editor/kit/kit.h"
+
 #include <imgui_internal.h>
 
 namespace editor_ui_test {
@@ -21,6 +27,80 @@ namespace editor_ui_test {
         ImGui::SetNextWindowSize(PANEL_SIZE, ImGuiCond_Always);
         panel.draw(editor.context());
         scope.end_frame();
+    }
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    /// <summary>
+    /// Register an existing model so the first drag must create the missing prefab.
+    /// </summary>
+    std::string register_elm(editor_test::headless_editor &editor) {
+        constexpr std::string_view MODEL = R"({
+          "asset":{"version":"2.0"},
+          "nodes":[{"name":"Elm","translation":[2,3,4],"children":[1]},{"name":"Branch"}],
+          "scenes":[{"nodes":[0]}],"scene":0
+        })";
+        auto &files = editor.context().filesystem();
+        CONJURE_REQUIRE_OK(files.write_text_file("assets://elm.gltf", MODEL));
+        const auto model = editor.ok("asset.import", conjure::core::json::object({{"source", "elm.gltf"}}));
+        REQUIRE(model.root()["status"].as_string() == "OK");
+        REQUIRE_FALSE(files.exists("assets://elm.prefab.json"));
+        return std::string(model.root()["uuid"].as_string());
+    }
+#endif
+
+    void drop_asset(
+      editor_test::headless_editor &editor,
+      conjure::editor::ui::editor_panel &panel,
+      conjure::editor::ui::imgui_frame_scope &scope,
+      std::string_view uuid,
+      const conjure::math::vec2 &point,
+      const conjure::math::vec2 &size
+    ) {
+        namespace kit = conjure::editor::kit;
+        const auto draw = [&](const conjure::math::vec2 &at, bool held) {
+            scope.set_mouse(at, held);
+            panel.update(editor.context());
+            scope.begin_frame();
+            {
+                const editor_test::kit_frame frame(editor.context());
+                ImGui::SetNextWindowPos(ImVec2(820.0f, 0.0f), ImGuiCond_Always);
+                ImGui::SetNextWindowSize(ImVec2(260.0f, 280.0f), ImGuiCond_Always);
+                if (ImGui::Begin("Assets source")) {
+                    kit::grid_view grid("source", {.tiles = 1, .dragSource = true});
+                    while (grid.step()) {
+                        for (conjure::usize index = grid.first(); index < grid.last(); ++index) {
+                            grid.tile(index, {.caption = "Asset", .payload = uuid});
+                        }
+                    }
+                }
+                ImGui::End();
+                ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
+                ImGui::SetNextWindowSize(ImVec2(size.x, size.y), ImGuiCond_Always);
+                panel.draw(editor.context());
+            }
+            scope.end_frame();
+        };
+        draw(point, false);
+        draw(point, false);
+        const auto &record = kit::require_kit().record();
+        const kit::record_item *source = nullptr;
+        for (const auto &item : record.items()) {
+            if (item.kind == kit::widget_kind::GRID_TILE && record.text_of(item) == "Asset") {
+                source = &item;
+                break;
+            }
+        }
+        const auto from = CONJURE_REQUIRE_NOT_NULL(source).bounds.centre();
+        draw(from, false);
+        draw(from, true);
+        draw(from + conjure::math::vec2(0.0f, 30.0f), true);
+        draw(point, true);
+        draw(point, true);
+        REQUIRE(kit::dragged_tile() == uuid);
+        draw(point, false);
+        draw(point, false);
+        draw(point, false);
+        CHECK_FALSE(kit::dragged_tile().has_value());
     }
 
     ImGuiID item_id(std::string_view window, std::initializer_list<id_part> parts, const char *label) {

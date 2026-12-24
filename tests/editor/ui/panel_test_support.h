@@ -48,6 +48,26 @@ namespace editor_ui_test {
       conjure::editor::ui::imgui_frame_scope &scope
     );
 
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    /// <summary>
+    /// Register an existing model so the first drag must create the missing prefab.
+    /// </summary>
+    [[nodiscard]] std::string register_elm(editor_test::headless_editor &editor);
+#endif
+
+    /// <summary>
+    /// Carry the UUID from a kit tile into a panel in the same frame. Keep drawing after release to catch
+    /// a target handling the delivery twice while ImGui still has the payload.
+    /// </summary>
+    void drop_asset(
+      editor_test::headless_editor &editor,
+      conjure::editor::ui::editor_panel &panel,
+      conjure::editor::ui::imgui_frame_scope &scope,
+      std::string_view uuid,
+      const conjure::math::vec2 &point,
+      const conjure::math::vec2 &size = conjure::math::vec2(800.0f, 600.0f)
+    );
+
     /// <summary>
     /// The id of the widget 'label' inside the window 'window' after the ID scopes 'parts'.
     /// </summary>

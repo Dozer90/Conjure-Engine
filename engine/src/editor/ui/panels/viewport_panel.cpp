@@ -5,6 +5,7 @@
 #include "editor/kit/shaded_line.h"
 #include "editor/kit/widget_look.h"
 #include "editor/ui/display_text.h"
+#include "editor/ui/panels/asset_placement.h"
 #include "editor/ui/scene_overlays.h"
 #include "editor/ui/scene_picture.h"
 #include "editor/ui/ui_common.h"
@@ -26,6 +27,7 @@
 
 #include "conjure/core/json/document.h"
 #include "conjure/core/uuid.h"
+#include "conjure/ecs/world.h"
 #include "conjure/engine/application.h"
 #include "conjure/engine/frame_stats.h"
 #include "conjure/platform/key.h"
@@ -33,6 +35,8 @@
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
     #include "conjure/renderer/camera.h"
+    #include "conjure/renderer/components.h"
+    #include "conjure/renderer/mesh_asset.h"
     #include "conjure/renderer/render_scene.h"
     #include "conjure/renderer/renderer.h"
 #endif
@@ -118,6 +122,60 @@ namespace conjure::editor::ui {
         /// </summary>
         [[nodiscard]] kit::rect ball_area(const view_axis &axis, const view_axes_layout &layout) noexcept {
             return kit::rect::at(axis.tip - math::vec2(layout.ball * 0.5f), math::vec2(layout.ball));
+        }
+
+        /// <summary>
+        /// Pick before inserting the new object. A ray starts on the near plane, and the far plane limits
+        /// forward depth, not the length of an off-centre ray. Empty sky lands at the orbit target's depth.
+        /// </summary>
+        [[nodiscard]] math::vec3 drop_position(editor_context &context, const math::vec2 &uv, bool twoD) {
+            const auto &camera = context.camera();
+            const math::ray ray = camera.screen_ray(uv, context.viewport_aspect());
+            const math::vec3 forward = camera.forward();
+            const auto orbit = ray_plane_point(ray, camera.target(), forward).value_or(camera.target());
+            if (twoD || !context.has_scene()) {
+                return orbit;
+            }
+            pick_context options = {};
+            options.scene = &context.scene();
+            options.jobs = context.engine_context().jobs;
+            const f32 along = glm::dot(ray.direction, forward);
+            if (!(along > 0.0f)) {
+                return orbit;
+            }
+            options.maxDistance = (camera.far_plane() - camera.near_plane()) / along;
+            auto candidates = gather_pick_candidates(*options.scene);
+            // Selection also hits the framing boxes of lights, cameras and meshes with no CPU triangles.
+            // Only a real surface ahead of the near plane is a place to put an object. A ray inside a
+            // building starts at distance zero in its box but can still hit the floor triangles.
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+            const ecs::world &world = options.scene->world();
+            const auto ids = pick_component_ids(*options.scene);
+            std::erase_if(candidates, [&](const pick_candidate &candidate) {
+                if (ids.mesh.is_valid() && world.has_raw(candidate.entity, ids.mesh)) {
+                    const auto *raw = world.get_raw(candidate.entity, ids.mesh);
+                    const auto *component = static_cast<const renderer::mesh_renderer_component *>(raw);
+                    const auto *mesh = component != nullptr ? component->mesh.get() : nullptr;
+                    if (mesh == nullptr) {
+                        return true;
+                    }
+                    const auto geometry = mesh->cpu_geometry();
+                    return geometry.positions.empty() || geometry.indices.empty();
+                }
+                return !ids.sprite.is_valid() || !world.has_raw(candidate.entity, ids.sprite);
+            });
+#else
+            candidates.clear();
+#endif
+            const auto surface = pick(ray, candidates, pick_mode::MESH, options);
+            if (surface.hit && surface.distance > 0.0f) {
+                return surface.point;
+            }
+            const auto ground = ray_plane_point(ray, math::vec3(0.0f), math::vec3(0.0f, 1.0f, 0.0f));
+            if (ground.has_value() && glm::dot(*ground - camera.position(), forward) <= camera.far_plane()) {
+                return *ground;
+            }
+            return orbit;
         }
 
         [[nodiscard]] core::json::document vec3_json(const math::vec3 &value) {
@@ -567,6 +625,21 @@ namespace conjure::editor::ui {
         }
 
         draw_overlays(context, picture, hovered);
+
+        if (const auto asset = dragged_asset(); asset.has_value() && mouse.has_value() && picture.contains(*mouse)) {
+            const kit::painter outline = kit::painter::window();
+            const f32 width = tokens.px(kit::metric::OVERLINE);
+            outline.stroke(picture.inset(width, width), kit::colour_token::DROP_LINE, 0.0f, width);
+            if (kit::mouse_released(kit::mouse_button::LEFT)) {
+                const bool twoD = context.current_view_mode() == editor_context::view_mode::TWO_D;
+                math::vec3 position = drop_position(context, (*mouse - picture.min) / mRectSize, twoD);
+                const f32 step = mGizmo.snap_translate();
+                if (mGizmo.snap_enabled() && step > 0.0f && std::isfinite(step)) {
+                    position = glm::round(position / step) * step;
+                }
+                place_asset(context, *asset, {.position = position, .keepDepth = twoD});
+            }
+        }
 
         // The play outline, drawn last (editor UX round 2, item 10): after the marks, the gizmo's handles and every
         // overlay, in the picture's own clip (not the marks' inset one), so its 2 px are never broken by what lies

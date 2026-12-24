@@ -93,6 +93,10 @@ namespace conjure::editor::kit {
         return ImGui::GetCurrentContext() != nullptr && ImGui::IsMouseClicked(imgui_button_of(button));
     }
 
+    bool mouse_released(mouse_button button) noexcept {
+        return ImGui::GetCurrentContext() != nullptr && ImGui::IsMouseReleased(imgui_button_of(button));
+    }
+
     bool mouse_dragging(mouse_button button) noexcept {
         return ImGui::GetCurrentContext() != nullptr && ImGui::IsMouseDragging(imgui_button_of(button));
     }

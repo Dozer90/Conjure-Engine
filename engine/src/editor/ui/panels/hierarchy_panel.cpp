@@ -2,6 +2,7 @@
 
 #include "editor/core/commands/command_support.h"
 #include "editor/ui/display_text.h"
+#include "editor/ui/panels/asset_placement.h"
 #include "editor/ui/ui_common.h"
 
 #include "conjure/editor/entity_ref.h"
@@ -33,6 +34,27 @@ namespace conjure::editor::ui {
         // finds them once for all its rows (icon_components_of).
         constexpr core::string_id CAMERA_COMPONENT("conjure.renderer.camera");
         constexpr core::string_id HIERARCHY_PANEL_SCRIPT_COMPONENT("conjure.scripting.script_component");
+
+        /// <summary>
+        /// The empty state still takes a root drop. Without an open scene the shared handler explains why
+        /// it cannot place the asset.
+        /// </summary>
+        void empty_tree_drop(editor_context &context) {
+            const auto asset = dragged_asset();
+            const auto mouse = kit::mouse_position();
+            if (!asset.has_value() || !mouse.has_value()) {
+                return;
+            }
+            const auto area = kit::rect::at(kit::layout_cursor(), kit::available_size());
+            if (!area.contains(*mouse)) {
+                return;
+            }
+            const f32 width = kit::require_kit().tokens().px(kit::metric::OVERLINE);
+            kit::painter::window().stroke(area, kit::colour_token::DROP_LINE, 0.0f, width);
+            if (kit::mouse_released(kit::mouse_button::LEFT)) {
+                place_asset(context, *asset, {});
+            }
+        }
 
         constexpr std::string_view HIERARCHY_PANEL_STRIP_KEY = "filter_strip";
         constexpr std::string_view UNTITLED = "Untitled";
@@ -185,6 +207,7 @@ namespace conjure::editor::ui {
             }
         }
         if (!context.has_scene()) {
+            empty_tree_drop(context);
             (void) kit::empty_state(NO_SCENE_KEY, {.icon = "entity.scene", .text = "No scene open"});
             return;
         }
@@ -196,6 +219,7 @@ namespace conjure::editor::ui {
             return;
         }
         if (!mCache.filter().empty() && mCache.rows().empty()) {
+            empty_tree_drop(context);
             // The filter hides every entity: one action brings them back.
             const kit::empty_state_props props = {
               .icon = "search",
@@ -369,6 +393,24 @@ namespace conjure::editor::ui {
           .firstKeyRow = 1,
         };
         kit::tree_view tree(TREE_KEY, props);
+        // The child window's content origin includes its scroll. The heading and the space below the rows
+        // both place at scene root. Use the tree's normal markers, without starting a reparent of its own.
+        const auto asset = dragged_asset();
+        const auto pointer = kit::mouse_position();
+        asset_placement placement = {};
+        if (asset.has_value() && pointer.has_value()) {
+            const f32 height = std::max(1.0f, kit::require_kit().tokens().px(kit::metric::ROW));
+            const f32 rowAt = (pointer->y - kit::layout_cursor().y) / height;
+            if (rowAt >= 0.0f && rowAt < static_cast<f32>(count)) {
+                const usize index = static_cast<usize>(rowAt);
+                tree.preview_drop(index, kit::drop_place::INSIDE);
+                if (index > 0) {
+                    placement.parent = scene.guid_of(rows[index - 1].entity).value_or(core::uuid{});
+                }
+            } else {
+                tree.preview_drop(kit::NO_VIEW_ROW, kit::drop_place::END);
+            }
+        }
         // A selection made elsewhere is revealed every frame until the tree has drawn its row in REVEAL_FRAMES frames:
         // a tree that does not show yet (the panel's first frames, while the dock layout settles) has nowhere to
         // scroll, and one that has just appeared does not know its height yet.
@@ -468,6 +510,9 @@ namespace conjure::editor::ui {
         }
         events = tree.events();
         keys = tree.has_keyboard();
+        if (asset.has_value() && pointer.has_value() && kit::mouse_released(kit::mouse_button::LEFT)) {
+            place_asset(context, *asset, placement);
+        }
     }
 
     void hierarchy_panel::draw_menu(editor_context &context) {

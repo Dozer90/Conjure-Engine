@@ -740,7 +740,17 @@ namespace conjure::editor::support {
               roots
             );
             if (!instantiated.has_value()) {
-                return wrap(instantiated.get_error());
+                const auto &error = instantiated.get_error();
+                if (target.hasParent && error.is(scene::scene_error::HIERARCHY_TOO_DEEP)) {
+                    return invalid_args(std::format(
+                      "Could not place '{}' under '{}'. Its hierarchy would exceed {} levels. {}",
+                      asset.name,
+                      scene.name_of(target.options.parent).view(),
+                      scene::MAX_HIERARCHY_DEPTH,
+                      error.to_string()
+                    ));
+                }
+                return wrap(error);
             }
             // Anything that fails after the instantiation takes the new roots out again (D4: all or nothing).
             const auto failed = [&roots, &scene](core::error error) -> core::result<command_outcome> {

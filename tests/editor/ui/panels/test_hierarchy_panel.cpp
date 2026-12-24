@@ -1,17 +1,24 @@
 #include "conjure/testing/doctest.h"
 
 #include "conjure/testing/allocation_scope.h"
+#include "conjure/testing/log_capture.h"
 #include "conjure/testing/temp_directory.h"
 
 #include "editor_test_support.h"
 
 #include "kit/support/kit_test_support.h"
 #include "ui/draw_test_support.h"
+#include "ui/panel_test_support.h"
 
+#include "conjure/assets/asset_database.h"
+#include "conjure/assets/asset_manager.h"
+#include "conjure/assets/asset_types.h"
 #include "conjure/core/json/document.h"
+#include "conjure/core/log.h"
 #include "conjure/core/math.h"
 #include "conjure/core/string_id.h"
 #include "conjure/core/uuid.h"
+#include "conjure/core/vfs/file_system.h"
 #include "conjure/editor/kit/kit_context.h"
 #include "conjure/editor/kit/record.h"
 #include "conjure/editor/kit/views.h"
@@ -21,6 +28,8 @@
 #include "conjure/editor/theme_library.h"
 #include "conjure/editor/ui/imgui_frame_scope.h"
 #include "conjure/editor/ui/panels/hierarchy_panel.h"
+#include "conjure/editor/undo_stack.h"
+#include "conjure/scene/components.h"
 #include "conjure/scene/hierarchy.h"
 
 #include <imgui.h>
@@ -28,6 +37,7 @@
 
 #include <array>
 #include <cmath>
+#include <format>
 #include <optional>
 #include <span>
 #include <string>
@@ -491,6 +501,357 @@ TEST_SUITE("editor/ui/panels/hierarchy_panel") {
         draw(editor, panel, scope);
         CHECK(panel.cache().rows().empty());
     }
+
+    TEST_CASE("hierarchy_panel - asset placement preserves a prefab's local transform on a row or at the root") {
+        editor_test::headless_editor editor = {};
+        const auto parent = editor.create_entity("Parent");
+        const auto original = editor.create_entity("Lamp");
+        (void) editor.ok("entity.set_transform", core::json::object({
+          {"entity", parent}, {"position", core::json::array({20, 30, 40})},
+        }));
+        (void) editor.ok("entity.set_transform", core::json::object({
+          {"entity", original}, {"position", core::json::array({2, -3, 4})},
+          {"rotation", core::json::array({0, 1, 0, 0})}, {"scale", core::json::array({2, 3, 4})},
+        }));
+        const auto prefab = editor.ok("prefab.create", core::json::object({{"entity", original}, {"path", "lamp"}}));
+        const auto id = prefab.root()["uuid"].as_string();
+        const auto local = editor.scene().local_transform_of(entity_of(editor, original));
+        REQUIRE(local.has_value());
+        select(editor, parent);
+        hierarchy_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1100.0f, 650.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        math::vec2 target = row_point("Parent");
+        ecs::entity expectedParent = ecs::NULL_ENTITY;
+        SUBCASE("the row of a translated parent") {
+            expectedParent = entity_of(editor, parent);
+        }
+        SUBCASE("the scene heading") {
+            target = row_point(editor.scene().name().empty() ? "Untitled" : editor.scene().name());
+        }
+        SUBCASE("empty space below the rows") {
+            const auto &tree = CONJURE_REQUIRE_NOT_NULL(tree_window());
+            target.y = tree.Pos.y + tree.Size.y - 20.0f;
+            REQUIRE(target.y > row_of("Lamp").bounds.max.y);
+        }
+        const usize entries = editor.context().undo().size();
+        editor_ui_test::drop_asset(editor, panel, scope, id, target, math::vec2(400.0f, 600.0f));
+        REQUIRE(editor.context().undo().size() == entries + 1);
+        REQUIRE(editor.context().selection().size() == 1);
+        const auto guid = editor.context().selection().primary();
+        CHECK(guid.to_string() != original);
+        CHECK(guid.to_string() != parent);
+        // The tree paints selection by entity. A guid in the Inspector alone leaves the new row unlit.
+        const auto selected = panel.cache().find_row(editor.scene().find_guid(guid));
+        REQUIRE(selected.has_value());
+        CHECK(has_flag(panel.cache().rows()[*selected].flags, hierarchy_row_flags::SELECTED));
+        const auto check_placement = [&]() {
+            CHECK(editor.scene().world().entity_count() == 3);
+            const auto placed = editor.scene().find_guid(guid);
+            REQUIRE_FALSE(placed.is_null());
+            CHECK(editor.scene().tree().parent_of(placed) == expectedParent);
+            CHECK(editor.scene().local_transform_of(placed) == local);
+            const auto *instance = editor.scene().world().get<scene::prefab_instance>(placed);
+            CHECK(CONJURE_REQUIRE_NOT_NULL(instance).prefab.id().to_string() == id);
+        };
+        check_placement();
+        (void) editor.ok("history.undo");
+        CHECK(editor.scene().find_guid(guid).is_null());
+        CHECK(editor.scene().world().entity_count() == 2);
+        CHECK(editor.context().filesystem().exists("assets://lamp.prefab.json"));
+        (void) editor.ok("history.redo");
+        check_placement();
+    }
+
+    TEST_CASE("hierarchy_panel - asset placement follows a filtered row and uses the root when nothing matches") {
+        editor_test::headless_editor editor = {};
+        const auto original = editor.create_entity("Lamp");
+        const auto prefab = editor.ok("prefab.create", core::json::object({{"entity", original}, {"path", "lamp"}}));
+        const auto parent = editor.create_entity("Hall");
+        hierarchy_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1100.0f, 650.0f));
+        editor_test::ui_kit uiKit;
+        math::vec2 point = {};
+        ecs::entity expected = ecs::NULL_ENTITY;
+        SUBCASE("the second entity is the first visible row") {
+            panel.cache().set_filter("hall");
+            frames(editor, panel, scope, 2);
+            REQUIRE(row_named("Lamp") == nullptr);
+            point = row_point("Hall");
+            expected = entity_of(editor, parent);
+        }
+        SUBCASE("the empty state when the filter hides every row") {
+            panel.cache().set_filter("kitchen");
+            frames(editor, panel, scope, 2);
+            const auto &empty = CONJURE_REQUIRE_NOT_NULL(record().find(hierarchy_panel::NO_MATCH_KEY));
+            point = empty.bounds.centre();
+        }
+        const usize entries = editor.context().undo().size();
+        const auto id = prefab.root()["uuid"].as_string();
+        editor_ui_test::drop_asset(editor, panel, scope, id, point, math::vec2(400.0f, 600.0f));
+        REQUIRE(editor.context().undo().size() == entries + 1);
+        REQUIRE(editor.context().selection().size() == 1);
+        const auto guid = editor.context().selection().primary();
+        const auto placed = editor.scene().find_guid(guid);
+        REQUIRE_FALSE(placed.is_null());
+        CHECK(guid.to_string() != original);
+        CHECK(editor.scene().tree().parent_of(placed) == expected);
+        const auto *instance = editor.scene().world().get<scene::prefab_instance>(placed);
+        CHECK(CONJURE_REQUIRE_NOT_NULL(instance).prefab.id().to_string() == id);
+        (void) editor.ok("history.undo");
+        CHECK(editor.scene().find_guid(guid).is_null());
+    }
+
+    TEST_CASE("hierarchy_panel - asset placement explains why a scene must be open") {
+        editor_test::headless_editor editor = {};
+        const auto original = editor.create_entity("Lamp");
+        const auto prefab = editor.ok("prefab.create", core::json::object({{"entity", original}, {"path", "lamp"}}));
+        (void) editor.ok("scene.close", core::json::object({{"discard", true}}));
+        hierarchy_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1100.0f, 650.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        const auto point = CONJURE_REQUIRE_NOT_NULL(record().find(hierarchy_panel::NO_SCENE_KEY)).bounds.centre();
+        const auto id = prefab.root()["uuid"].as_string();
+        const usize entries = editor.context().undo().size();
+        const testing::log_capture logs;
+        editor_ui_test::drop_asset(editor, panel, scope, id, point, math::vec2(400.0f, 600.0f));
+        CHECK(logs.contains(core::log_level::WARN, "open a scene before placing an asset"));
+        CHECK_FALSE(editor.context().has_scene());
+        CHECK(editor.context().undo().size() == entries);
+    }
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("hierarchy_panel - asset placement reuses the model prefab id after both files were deleted outside") {
+        editor_test::headless_editor editor = {};
+        const auto parent = editor.create_entity("Park");
+        const auto model = editor_ui_test::register_elm(editor);
+        const auto created = editor.ok("prefab.create", core::json::object({{"asset", model}}));
+        const auto prefab = core::uuid::parse(created.root()["uuid"].as_string());
+        REQUIRE(prefab.has_value());
+        auto &context = editor.context();
+        auto &files = context.filesystem();
+        auto &database = CONJURE_REQUIRE_NOT_NULL(context.asset_database());
+        constexpr std::string_view PATH = "assets://elm.prefab.json";
+        constexpr std::string_view META = "assets://elm.prefab.json.meta";
+        CONJURE_REQUIRE_OK(files.remove(PATH));
+        CONJURE_REQUIRE_OK(files.remove(META));
+        CONJURE_REQUIRE_OK(database.scan());
+        REQUIRE(database.status_of(*prefab) == assets::asset_record_status::MISSING_SOURCE);
+        hierarchy_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1100.0f, 650.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        const usize entries = context.undo().size();
+        editor_ui_test::drop_asset(editor, panel, scope, model, row_point("Park"), math::vec2(400.0f, 600.0f));
+        REQUIRE(context.undo().size() == entries + 1);
+        CHECK(database.find_by_path(PATH) == prefab);
+        CHECK(database.status_of(*prefab) == assets::asset_record_status::OK);
+        CHECK(files.exists(PATH));
+        CHECK(files.exists(META));
+        const auto guid = context.selection().primary();
+        const auto placed = editor.scene().find_guid(guid);
+        REQUIRE_FALSE(placed.is_null());
+        CHECK(editor.scene().tree().parent_of(placed) == entity_of(editor, parent));
+        const auto *instance = editor.scene().world().get<scene::prefab_instance>(placed);
+        CHECK(CONJURE_REQUIRE_NOT_NULL(instance).prefab.id() == *prefab);
+        (void) editor.ok("history.undo");
+        CHECK(editor.scene().find_guid(guid).is_null());
+        CHECK_FALSE(files.exists(PATH));
+        CHECK_FALSE(files.exists(META));
+        CHECK(database.status_of(*prefab) == assets::asset_record_status::MISSING_SOURCE);
+        (void) editor.ok("history.redo");
+        CHECK(database.find_by_path(PATH) == prefab);
+        CHECK(database.status_of(*prefab) == assets::asset_record_status::OK);
+        CHECK_FALSE(editor.scene().find_guid(guid).is_null());
+    }
+
+    TEST_CASE("hierarchy_panel - asset placement creates a model prefab and its selected instance in one step") {
+        editor_test::headless_editor editor = {};
+        const auto parent = editor.create_entity("Park");
+        const auto model = editor_ui_test::register_elm(editor);
+        auto &context = editor.context();
+        auto &files = context.filesystem();
+        const auto &database = CONJURE_REQUIRE_NOT_NULL(context.asset_database());
+        constexpr std::string_view PATH = "assets://elm.prefab.json";
+        constexpr std::string_view META = "assets://elm.prefab.json.meta";
+        hierarchy_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1100.0f, 650.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        const usize entries = context.undo().size();
+        editor_ui_test::drop_asset(editor, panel, scope, model, row_point("Park"), math::vec2(400.0f, 600.0f));
+        REQUIRE(context.undo().size() == entries + 1);
+        REQUIRE(context.selection().size() == 1);
+        const auto guid = context.selection().primary();
+        const auto prefab = database.find_by_path(PATH);
+        REQUIRE(prefab.has_value());
+        const auto check_instance = [&]() {
+            CHECK(editor.scene().world().entity_count() == 3);
+            const auto placed = editor.scene().find_guid(guid);
+            REQUIRE_FALSE(placed.is_null());
+            CHECK(editor.scene().tree().parent_of(placed) == entity_of(editor, parent));
+            const auto local = editor.scene().local_transform_of(placed);
+            REQUIRE(local.has_value());
+            CHECK(local->position == math::vec3(2.0f, 3.0f, 4.0f));
+            const auto children = editor.scene().tree().children_of(placed);
+            REQUIRE(children.size() == 1);
+            CHECK(editor.scene().name_of(children.front()).view() == "Branch");
+            const auto *instance = editor.scene().world().get<scene::prefab_instance>(placed);
+            CHECK(CONJURE_REQUIRE_NOT_NULL(instance).prefab.id() == *prefab);
+        };
+        check_instance();
+        const auto generated = files.read_text_file(PATH);
+        CONJURE_REQUIRE_OK(generated);
+        std::string expected = generated.value();
+        SUBCASE("unchanged") {
+            (void) editor.ok("history.undo");
+            CHECK_FALSE(files.exists(PATH));
+            CHECK_FALSE(files.exists(META));
+            CHECK_FALSE(database.contains(*prefab));
+        }
+        SUBCASE("an edit outside the editor protects the file in both directions") {
+            auto document = core::json::document::parse(expected);
+            CONJURE_REQUIRE_OK(document);
+            document.value().set("name", "Edited");
+            expected = document.value().to_string();
+            CONJURE_REQUIRE_OK(files.write_text_file(PATH, expected));
+            (void) editor.ok("history.undo");
+            const auto kept = files.read_text_file(PATH);
+            CONJURE_REQUIRE_OK(kept);
+            CHECK(kept.value() == expected);
+            CHECK(files.exists(META));
+            CHECK(database.find_by_path(PATH) == prefab);
+        }
+        CHECK(editor.scene().world().entity_count() == 1);
+        CHECK(editor.scene().find_guid(guid).is_null());
+        CHECK(files.exists("assets://elm.gltf"));
+        (void) editor.ok("history.redo");
+        CHECK(database.find_by_path(PATH) == prefab);
+        const auto restored = files.read_text_file(PATH);
+        CONJURE_REQUIRE_OK(restored);
+        CHECK(restored.value() == expected);
+        check_instance();
+    }
+
+    TEST_CASE("hierarchy_panel - asset placement rolls back a new prefab when the parent is too deep") {
+        editor_test::headless_editor editor = {};
+        (void) editor.create_entity("Ground");
+        (void) editor.ok("scene.save");
+        // A legal root subtree of maximum height cannot go one level deeper. The import succeeds and
+        // prefab.create writes its files before prefab.instantiate discovers the depth violation.
+        std::string source = R"({"asset":{"version":"2.0"},"nodes":[)";
+        for (u32 index = 1; index < scene::MAX_HIERARCHY_DEPTH; ++index) {
+            source += R"({"children":[)" + std::to_string(index) + "]},";
+        }
+        source += R"({"name":"Tip"}],"scenes":[{"nodes":[0]}],"scene":0})";
+        auto &context = editor.context();
+        auto &files = context.filesystem();
+        CONJURE_REQUIRE_OK(files.write_text_file("assets://deep.gltf", source));
+        const auto model = editor.ok("asset.import", core::json::object({{"source", "deep.gltf"}}));
+        REQUIRE(model.root()["status"].as_string() == "OK");
+        hierarchy_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1100.0f, 650.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        const usize entries = context.undo().size();
+        const testing::log_capture logs;
+        editor_ui_test::drop_asset(
+          editor, panel, scope, model.root()["uuid"].as_string(), row_point("Ground"), math::vec2(400.0f, 600.0f)
+        );
+        CHECK(logs.contains(core::log_level::WARN, std::format(
+          "Could not place 'deep' under 'Ground'. Its hierarchy would exceed {} levels.", scene::MAX_HIERARCHY_DEPTH
+        )));
+        CHECK(logs.contains(core::log_level::WARN, std::format(
+          "scene.HIERARCHY_TOO_DEEP: archive entry {} would sit at depth {}",
+          scene::MAX_HIERARCHY_DEPTH - 1,
+          scene::MAX_HIERARCHY_DEPTH
+        )));
+        CHECK_FALSE(files.exists("assets://deep.prefab.json"));
+        CHECK_FALSE(files.exists("assets://deep.prefab.json.meta"));
+        CHECK_FALSE(CONJURE_REQUIRE_NOT_NULL(context.asset_database()).find_by_path("assets://deep.prefab.json"));
+        CHECK(files.exists("assets://deep.gltf"));
+        CHECK(context.undo().size() == entries);
+        CHECK(editor.scene().world().entity_count() == 1);
+        CHECK_FALSE(context.scene_dirty());
+    }
+
+    TEST_CASE("hierarchy_panel - asset placement during Play keeps the prefab and its texture loaded") {
+        editor_test::headless_editor editor = {};
+        (void) editor.create_entity("Room");
+        const auto original = editor.create_entity("Lamp");
+        auto &context = editor.context();
+        auto &manager = CONJURE_REQUIRE_NOT_NULL(context.assets());
+        CONJURE_REQUIRE_OK(context.filesystem().write_file("assets://lamp.png", editor_test::tiny_png_bytes()));
+        const auto imported = editor.ok("asset.import", core::json::object({{"source", "lamp.png"}}));
+        const auto texture = core::uuid::parse(imported.root()["uuid"].as_string());
+        REQUIRE(texture.has_value());
+        (void) editor.ok("component.add", core::json::object({
+          {"entity", original}, {"type", "sprite"}, {"value", core::json::object({{"texture", texture->to_string()}})},
+        }));
+        REQUIRE(editor_test::pump_until(editor, [&] {
+            return manager.state_of(*texture) == assets::asset_state::LOADED;
+        }));
+        const auto created = editor.ok("prefab.create", core::json::object({{"entity", original}, {"path", "lamp"}}));
+        const auto prefab = core::uuid::parse(created.root()["uuid"].as_string());
+        REQUIRE(prefab.has_value());
+        // Neither asset can be kept alive by the original instance or by the scene saved for Stop.
+        (void) editor.ok("entity.destroy", core::json::object({{"entity", original}}));
+        (void) editor.ok("asset.unload_unused");
+        (void) editor.ok("play.start");
+        REQUIRE(manager.state_of(*prefab) == assets::asset_state::UNLOADED);
+        REQUIRE(manager.state_of(*texture) == assets::asset_state::UNLOADED);
+
+        hierarchy_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1100.0f, 650.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        editor_ui_test::drop_asset(
+          editor, panel, scope, prefab->to_string(), row_point("Room"), math::vec2(400.0f, 600.0f)
+        );
+        REQUIRE(editor.scene().world().entity_count() == 2);
+        REQUIRE(editor_test::pump_until(editor, [&] {
+            return manager.state_of(*prefab) == assets::asset_state::LOADED &&
+              manager.state_of(*texture) == assets::asset_state::LOADED;
+        }));
+        (void) manager.collect();
+        CHECK(manager.state_of(*prefab) == assets::asset_state::LOADED);
+        CHECK(manager.state_of(*texture) == assets::asset_state::LOADED);
+        (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("hierarchy_panel - asset placement during Play accepts a prefab and refuses to create one") {
+        editor_test::headless_editor editor = {};
+        const auto parent = editor.create_entity("Room");
+        const auto original = editor.create_entity("Lamp");
+        const auto prefab = editor.ok("prefab.create", core::json::object({{"entity", original}, {"path", "lamp"}}));
+        const auto model = editor_ui_test::register_elm(editor);
+        const usize entries = editor.context().undo().size();
+        (void) editor.ok("play.start");
+        hierarchy_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1100.0f, 650.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        const math::vec2 size(400.0f, 600.0f);
+        editor_ui_test::drop_asset(editor, panel, scope, model, row_point("Room"), size);
+        CHECK_FALSE(editor.context().filesystem().exists("assets://elm.prefab.json"));
+        CHECK_FALSE(editor.context().filesystem().exists("assets://elm.prefab.json.meta"));
+        CHECK(editor.scene().world().entity_count() == 2);
+        const auto id = prefab.root()["uuid"].as_string();
+        editor_ui_test::drop_asset(editor, panel, scope, id, row_point("Room"), size);
+        REQUIRE(editor.scene().world().entity_count() == 3);
+        REQUIRE(editor.context().selection().size() == 1);
+        const auto guid = editor.context().selection().primary();
+        const auto placed = editor.scene().find_guid(guid);
+        REQUIRE_FALSE(placed.is_null());
+        CHECK(editor.scene().tree().parent_of(placed) == entity_of(editor, parent));
+        (void) editor.ok("play.stop");
+        CHECK(editor.scene().find_guid(guid).is_null());
+        CHECK(editor.scene().world().entity_count() == 2);
+        CHECK(editor.context().undo().size() == entries);
+    }
+#endif
 
     TEST_CASE("regression - dropping an entity below the last row reparents it to the root") {
         editor_test::headless_editor editor = {};

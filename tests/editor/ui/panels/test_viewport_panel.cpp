@@ -8,8 +8,13 @@
 
 #include "editor_test_support.h"
 
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    #include "gltf_test_builder.h"
+#endif
+
 #include "kit/support/kit_test_support.h"
 #include "ui/draw_test_support.h"
+#include "ui/panel_test_support.h"
 #include "ui/picture_test_support.h"
 
 #include "editor/core/overlay_shapes.h"
@@ -45,6 +50,9 @@
 #endif
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    #include "conjure/assets/asset_database.h"
+    #include "conjure/assets/asset_manager.h"
+    #include "conjure/core/vfs/file_system.h"
     #include "conjure/renderer/render_scene.h"
     #include "conjure/renderer/render_target.h"
     #include "conjure/renderer/renderer.h"
@@ -336,6 +344,64 @@ namespace {
         return {*parsed};
     }
 
+    /// <summary>
+    /// A root to place with a non-default transform and no geometry for the ray to hit.
+    /// </summary>
+    [[nodiscard]] std::string placement_prefab(editor_test::headless_editor &editor) {
+        const std::string root = editor.create_entity("Beacon");
+        (void) editor.ok(
+          "entity.set_transform",
+          core::json::object({
+            {"entity", root},
+            {"position", core::json::array({17.0f, -11.0f, 3.25f})},
+            {"rotation", core::json::array({0.0f, 180.0f, 0.0f})},
+            {"scale", core::json::array({2.0f, 3.0f, 4.0f})},
+          })
+        );
+        const auto created = editor.ok("prefab.create", core::json::object({{"entity", root}, {"path", "beacon"}}));
+        editor.context().selection().set(guids_of(root));
+        return std::string(created.root()["uuid"].as_string());
+    }
+
+    void check_scene_drop(
+      editor_test::headless_editor &editor,
+      viewport_panel &panel,
+      imgui_frame_scope &scope,
+      std::string_view prefab,
+      const math::vec2 &point,
+      const math::vec3 &expected
+    ) {
+        auto &scene = editor.scene();
+        auto &context = editor.context();
+        const usize roots = scene.roots().size();
+        const usize steps = context.undo().size();
+        editor_ui_test::drop_asset(editor, panel, scope, prefab, point);
+        CHECK(panel.pick_count() == 0);
+        REQUIRE(scene.roots().size() == roots + 1);
+        CHECK(context.undo().size() == steps + 1);
+        CHECK(context.selection().size() == 1);
+        CHECK(context.selection().contains(scene.roots().back().entity));
+        const core::uuid selected = context.selection().primary();
+        const auto check_instance = [&] {
+            const ecs::entity placed = scene.find_guid(selected);
+            REQUIRE_FALSE(placed.is_null());
+            CHECK(placed == scene.roots().back().entity);
+            CHECK(scene.world().has_raw(placed, scene.ids().prefabInstance));
+            const auto local = scene.local_transform_of(placed);
+            REQUIRE(local.has_value());
+            CHECK(testing::approx_equal(local->position, expected, 1.0e-4f));
+            CONJURE_CHECK_APPROX(local->rotation, math::quat(0.0f, 0.0f, 1.0f, 0.0f));
+            CONJURE_CHECK_APPROX(local->scale, math::vec3(2.0f, 3.0f, 4.0f));
+        };
+        check_instance();
+        (void) editor.ok("history.undo");
+        CHECK(scene.roots().size() == roots);
+        CHECK(scene.find_guid(selected).is_null());
+        (void) editor.ok("history.redo");
+        REQUIRE(scene.roots().size() == roots + 1);
+        check_instance();
+    }
+
     void use_theme(editor_test::headless_editor &editor, std::string_view name) {
         editor.context().user_settings().activeTheme = std::string(name);
         editor.context().sync_themes();
@@ -602,6 +668,170 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         panel.pick_at(editor.context(), math::vec2(0.01f, 0.01f), false);
         CHECK(editor.context().selection().empty());
         CHECK(panel.pick_count() == 4);
+    }
+
+    TEST_CASE("viewport_panel - asset placement in 3D picks a surface, the ground or the orbit plane") {
+        editor_test::headless_editor editor = {};
+        const std::string prefab = placement_prefab(editor);
+        place_level_camera(editor);
+        editor_camera &camera = editor.context().camera();
+        camera.set_look_at(math::vec3(0.0f, 4.0f, 10.0f), math::vec3(0.0f, 4.0f, 0.0f));
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1100.0f, 650.0f));
+        editor_test::ui_kit uiKit;
+        draw_pinned(editor, panel, scope);
+        // The level camera looks down -Z. At its target depth the pointer is this many units right and down.
+        const math::vec2 centre = picture_of(panel).centre();
+        const math::vec2 point = glm::floor(centre + math::vec2(80.0f, 75.0f));
+        const math::vec2 offset = (point - centre) * camera.world_units_per_pixel(panel.rect_size().y);
+        const math::vec3 toOrbitPlane(offset.x, -offset.y, -10.0f);
+        SUBCASE("the sprite in front of the grid wins") {
+            const std::string sprite = add_centred_sprite(editor);
+            (void) editor.ok("entity.set_transform", core::json::object({
+              {"entity", sprite}, {"position", core::json::array({0.0f, 4.0f, 3.25f})},
+            }));
+            editor.pump(2);
+            camera.set_look_at(math::vec3(0.0f, 4.0f, 10.0f), math::vec3(0.0f, 4.0f, 0.0f));
+            SUBCASE("at the point on the sprite") {
+                const math::vec3 surface = camera.position() + toOrbitPlane * (6.75f / 10.0f);
+                check_scene_drop(editor, panel, scope, prefab, point, surface);
+            }
+            SUBCASE("move snapping rounds the surface point on all three axes") {
+                panel.gizmo().set_snap(true, 1.5f, 15.0f, 0.1f);
+                check_scene_drop(editor, panel, scope, prefab, point, math::vec3(1.5f, 3.0f, 3.0f));
+            }
+        }
+        SUBCASE("an empty ray meets y zero") {
+            const math::vec3 ground = camera.position() + toOrbitPlane * (4.0f / offset.y);
+            check_scene_drop(editor, panel, scope, prefab, point, ground);
+        }
+        SUBCASE("the ground lies beyond the far plane") {
+            camera.set_planes(0.1f, 12.0f);
+            CHECK(10.0f * 4.0f / offset.y > 12.0f);
+            check_scene_drop(editor, panel, scope, prefab, point, camera.position() + toOrbitPlane);
+        }
+    }
+
+    TEST_CASE("viewport_panel - asset placement reaches the ground through a light's pick box") {
+        editor_test::headless_editor editor = {};
+        const std::string prefab = placement_prefab(editor);
+        const std::string light = editor.create_entity("Lamp");
+        (void) editor.ok("component.add", core::json::object({{"entity", light}, {"type", "light"}}));
+        editor.pump(2);
+        (void) editor.ok("view.set_mode", core::json::object({{"mode", "3d"}}));
+        editor_camera &camera = editor.context().camera();
+        camera.set_look_at(math::vec3(0.0f, 10.0f, 10.0f), math::vec3(0.0f, 3.0f, 3.0f));
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1100.0f, 650.0f));
+        editor_test::ui_kit uiKit;
+        draw_pinned(editor, panel, scope);
+        const math::vec2 point = glm::floor(picture_of(panel).centre());
+        const math::vec2 uv = (point - panel.rect_min()) / panel.rect_size();
+        // The same pointer still picks the light above the grid when selecting.
+        const auto picked = editor.ok("view.pick", core::json::object({{"x", uv.x}, {"y", uv.y}}));
+        CHECK(picked.root()["guid"].as_string() == light);
+        CHECK(picked.root()["point"][1].as_f32() > 0.0f);
+        const math::ray ray = camera.screen_ray(uv, editor.context().viewport_aspect());
+        check_scene_drop(editor, panel, scope, prefab, point, ray.at(-ray.origin.y / ray.direction.y));
+    }
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("viewport_panel - asset placement inside a room hits its floor above the grid") {
+        editor_test::headless_editor editor = {};
+        const auto prefab = placement_prefab(editor);
+        // A single mesh with a floor and a ceiling. The camera is between them, so its ray enters the
+        // bounds at zero but reaches the floor several metres later.
+        testing::gltf_builder::gltf_test_builder builder = {};
+        testing::gltf_builder::mesh_input room = {};
+        for (const f32 height : {2.0f, 10.0f}) {
+            room.positions.emplace_back(-12.0f, height, -12.0f);
+            room.positions.emplace_back(-12.0f, height, 12.0f);
+            room.positions.emplace_back(12.0f, height, 12.0f);
+            room.positions.emplace_back(12.0f, height, -12.0f);
+        }
+        room.indices = {0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6};
+        testing::gltf_builder::node_input node = {};
+        node.mesh = builder.add_mesh(std::move(room));
+        builder.add_node(node);
+        auto &context = editor.context();
+        CONJURE_REQUIRE_OK(context.filesystem().write_text_file("assets://room.gltf", builder.build_embedded()));
+        (void) editor.ok("asset.import", core::json::object({{"source", "room.gltf"}}));
+        const auto &database = CONJURE_REQUIRE_NOT_NULL(context.asset_database());
+        const auto mesh = database.find_by_path("assets://room.gltf#mesh/0");
+        REQUIRE(mesh.has_value());
+        const auto entity = editor.create_entity("Room");
+        (void) editor.ok("component.add", core::json::object({
+          {"entity", entity}, {"type", "mesh_renderer"}, {"value", core::json::object({{"mesh", mesh->to_string()}})},
+        }));
+        CONJURE_REQUIRE_NOT_NULL(context.assets()).flush();
+        editor.pump(2);
+        (void) editor.ok("view.set_mode", core::json::object({{"mode", "3d"}}));
+        auto &camera = context.camera();
+        camera.set_look_at(math::vec3(0.0f, 6.0f, 4.0f), math::vec3(0.0f, 0.0f, -2.0f));
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1100.0f, 650.0f));
+        editor_test::ui_kit uiKit;
+        draw_pinned(editor, panel, scope);
+        const auto point = glm::floor(picture_of(panel).centre() + math::vec2(40.0f, 0.0f));
+        const auto ray = camera.screen_ray((point - panel.rect_min()) / panel.rect_size(), context.viewport_aspect());
+        const auto bounds = pick_bounds(editor.scene(), editor.scene().find_guid(*core::uuid::parse(entity)));
+        REQUIRE(bounds.has_value());
+        REQUIRE(ray.intersect(*bounds) == 0.0f);
+        const auto floor = ray.at((2.0f - ray.origin.y) / ray.direction.y);
+        check_scene_drop(editor, panel, scope, prefab, point, floor);
+    }
+#endif
+
+    TEST_CASE("viewport_panel - asset placement in orthographic 3D follows the parallel ray to the grid") {
+        editor_test::headless_editor editor = {};
+        const std::string prefab = placement_prefab(editor);
+        (void) editor.ok("view.set_mode", core::json::object({{"mode", "3d"}}));
+        editor_camera &camera = editor.context().camera();
+        camera.set_look_at(math::vec3(0.0f, 10.0f, 10.0f), math::vec3(0.0f, 3.0f, 3.0f));
+        camera.set_orthographic(true);
+        camera.set_orthographic_height(15.0f);
+        camera.set_planes(0.1f, 100.0f);
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1100.0f, 650.0f));
+        editor_test::ui_kit uiKit;
+        draw_pinned(editor, panel, scope);
+        const math::vec2 centre = picture_of(panel).centre();
+        const math::vec2 point = glm::floor(centre + math::vec2(-120.0f, 60.0f));
+        // At a 45 degree tilt a unit down the picture advances sqrt(2) units along the ground.
+        const math::vec2 offset = (point - centre) * camera.world_units_per_pixel(panel.rect_size().y);
+        const math::vec3 ground(offset.x, 0.0f, offset.y * std::sqrt(2.0f));
+        check_scene_drop(editor, panel, scope, prefab, point, ground);
+    }
+
+    TEST_CASE("viewport_panel - asset placement in 2D keeps depth even with move snapping and ignores Game") {
+        editor_test::headless_editor editor = {};
+        const std::string prefab = placement_prefab(editor);
+        add_game_camera(editor);
+        (void) editor.ok("view.set_mode", core::json::object({{"mode", "2d"}}));
+        imgui_frame_scope scope(math::vec2(1100.0f, 650.0f));
+        editor_test::ui_kit uiKit;
+        game_panel game = {};
+        const usize steps = editor.context().undo().size();
+        const usize roots = editor.scene().roots().size();
+        editor_ui_test::drop_asset(editor, game, scope, prefab, math::vec2(200.0f, 200.0f));
+        CHECK(game.status() == game_view_status::CAMERA);
+        CHECK(editor.scene().roots().size() == roots);
+        CHECK(editor.context().undo().size() == steps);
+
+        viewport_panel panel = {};
+        draw_pinned(editor, panel, scope);
+        const math::vec2 centre = picture_of(panel).centre();
+        const math::vec2 point = glm::floor(centre + math::vec2(80.0f, 90.0f));
+        const editor_camera &camera = editor.context().camera();
+        const math::vec2 offset = (point - centre) * camera.world_units_per_pixel(panel.rect_size().y);
+        SUBCASE("the pointer gives x and y") {
+            const math::vec3 expected(camera.target().x + offset.x, camera.target().y - offset.y, 3.25f);
+            check_scene_drop(editor, panel, scope, prefab, point, expected);
+        }
+        SUBCASE("the move step applies to x and y alone") {
+            panel.gizmo().set_snap(true, 2.0f, 15.0f, 0.1f);
+            check_scene_drop(editor, panel, scope, prefab, point, math::vec3(2.0f, -2.0f, 3.25f));
+        }
     }
 
     TEST_CASE("viewport_panel - a click picks, with Ctrl or Shift it adds to the selection and takes away again") {

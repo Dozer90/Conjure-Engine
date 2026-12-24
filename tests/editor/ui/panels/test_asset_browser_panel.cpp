@@ -1,6 +1,7 @@
 #include "conjure/testing/doctest.h"
 
 #include "conjure/testing/allocation_scope.h"
+#include "conjure/testing/approx.h"
 #include "conjure/testing/folder_link.h"
 #include "conjure/testing/log_capture.h"
 #include "conjure/testing/temp_directory.h"
@@ -21,22 +22,32 @@
 #include "conjure/core/jobs/job_system.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/log.h"
+#include "conjure/core/math.h"
 #include "conjure/core/platform_detect.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/core/uuid.h"
+#include "conjure/core/vfs/file_system.h"
+#include "conjure/editor/background_imports.h"
+#include "conjure/editor/editor_camera.h"
 #include "conjure/editor/editor_error.h"
 #include "conjure/editor/kit/icons.h"
 #include "conjure/editor/kit/kit_context.h"
 #include "conjure/editor/kit/record.h"
 #include "conjure/editor/kit/views.h"
 #include "conjure/editor/kit/widget.h"
+#include "conjure/editor/play_controller.h"
+#include "conjure/editor/selection_set.h"
 #include "conjure/editor/theme.h"
 #include "conjure/editor/theme_library.h"
 #include "conjure/editor/ui/imgui_frame_scope.h"
 #include "conjure/editor/ui/panels/asset_browser_panel.h"
+#include "conjure/editor/ui/panels/hierarchy_panel.h"
+#include "conjure/editor/ui/panels/viewport_panel.h"
 #include "conjure/editor/undo_stack.h"
 #include "conjure/editor/user_settings.h"
 #include "conjure/engine/project.h"
+#include "conjure/scene/components.h"
+#include "conjure/scene/hierarchy.h"
 #include "conjure/scene/register.h"
 #include "conjure/scene/scene_serializer.h"
 #include "conjure/ui/register.h"
@@ -3016,7 +3027,7 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         CHECK(load_user_settings(config).settings.assetsView == assets_view::TILES);
     }
 
-    TEST_CASE("regression - phase4a panels-9 a row is not dragged out while no drop target takes an asset") {
+    TEST_CASE("asset_browser_panel - asset placement carries a row's uuid until release without opening its scene") {
         editor_test::headless_editor editor = {};
         (void) editor.ok("scene.save");
         asset_browser_panel panel = {};
@@ -3030,16 +3041,425 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         draw_frame(scope, panel, editor);
         scope.set_mouse(from + math::vec2(0.0f, 40.0f), true);
         frames(scope, panel, editor, 2);
-        // A press and a move past the drag threshold start no drag: nothing carries the asset, no path follows the
-        // pointer, and the row is still pressed (held), as a row of a table without a drag source is.
-        CHECK(ImGui::GetDragDropPayload() == nullptr);
-        CHECK_FALSE(kit::dragged_tile().has_value());
+        // Both targets now take asset drags. Hovering with a scene file never opens it.
+        CHECK(ImGui::GetDragDropPayload() != nullptr);
+        CHECK(kit::dragged_tile() == uuid_of(editor, TEST_SCENE));
         CHECK_FALSE(label_holds(TEST_SCENE));
         scope.set_mouse(from + math::vec2(0.0f, 40.0f), false);
         frames(scope, panel, editor, 2);
         CHECK(ImGui::GetDragDropPayload() == nullptr);
+        CHECK_FALSE(kit::dragged_tile().has_value());
         CHECK(editor.context().scene_path() == TEST_SCENE);
     }
+
+    TEST_CASE("asset_browser_panel - asset placement explains a scene or texture drop and changes nothing") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        (void) editor_test::write_tiny_png(editor.project_directory() / "assets" / "ivy.png");
+        (void) editor.ok("asset.import", core::json::object({{"source", "ivy.png"}}));
+        hierarchy_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1100.0f, 650.0f));
+        editor_test::ui_kit uiKit;
+        const usize steps = editor.context().undo().size();
+        const usize roots = editor.scene().roots().size();
+        for (std::string_view path : {std::string_view("ivy.png"), std::string_view(TEST_SCENE)}) {
+            const testing::log_capture logs;
+            editor_ui_test::drop_asset(editor, panel, scope, uuid_of(editor, path), math::vec2(170.0f, 380.0f));
+            CHECK(logs.contains(core::log_level::WARN, "cannot be placed in a scene"));
+            CHECK(editor.context().scene_path() == TEST_SCENE);
+            CHECK(editor.scene().roots().size() == roots);
+            CHECK(editor.context().undo().size() == steps);
+        }
+    }
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("asset_browser_panel - asset placement waits for the model and its independently edited prefab") {
+        editor_test::headless_editor editor(editor_test::one_worker_options());
+        (void) editor.ok("view.set_mode", core::json::object({{"mode", "2d"}}));
+        const auto model = editor_ui_test::register_elm(editor);
+        const auto created = editor.ok("prefab.create", core::json::object({{"asset", model}}));
+        const auto prefab = core::uuid::parse(created.root()["uuid"].as_string());
+        const auto source = core::uuid::parse(model);
+        REQUIRE(prefab.has_value());
+        REQUIRE(source.has_value());
+        auto &context = editor.context();
+        auto &files = context.filesystem();
+        auto &imports = context.imports();
+        // Neither file depends on the other. The model has no mesh and its prefab names no sub-assets.
+        bool dragModel = true;
+        SUBCASE("a model and its prefab both need an import") {
+        }
+        SUBCASE("the prefab itself is dragged") {
+            dragModel = false;
+        }
+        constexpr std::string_view PATH = "assets://elm.prefab.json";
+        const auto original = files.read_text_file(PATH);
+        CONJURE_REQUIRE_OK(original);
+        auto edited = original.value();
+        const auto branch = edited.find("Branch");
+        REQUIRE(branch != std::string::npos);
+        edited.replace(branch, 6, "Hand painted branch");
+        CONJURE_REQUIRE_OK(files.write_text_file(PATH, edited));
+        if (dragModel) {
+            const auto file = editor.project_directory() / "assets" / "elm.gltf";
+            std::ofstream(file, std::ios::binary | std::ios::app) << "\n\n";
+        }
+        editor_test::put_off_pictures(editor, 0);
+        REQUIRE(imports.needs_imports(*source) == dragModel);
+        REQUIRE(imports.needs_imports(*prefab));
+        const usize steps = context.undo().size();
+        math::vec3 expected = {};
+        {
+            viewport_panel panel = {};
+            imgui_frame_scope scope(math::vec2(1100.0f, 650.0f));
+            editor_test::ui_kit uiKit;
+            const math::vec2 point(490.0f, 380.0f);
+            const auto dragged = dragModel ? model : prefab->to_string();
+            editor_ui_test::drop_asset(editor, panel, scope, dragged, point);
+            const auto &camera = context.camera();
+            const auto centre = panel.rect_min() + panel.rect_size() * 0.5f;
+            const auto offset = (point - centre) * camera.world_units_per_pixel(panel.rect_size().y);
+            expected = math::vec3(camera.target().x + offset.x, camera.target().y - offset.y, 4.0f);
+        }
+        REQUIRE(imports.has_waiting_action());
+        CHECK(context.undo().size() == steps);
+        CHECK(editor.scene().roots().empty());
+        // The drop outlives the panel and keeps its release point even if the person moves the camera.
+        context.camera().set_look_at(math::vec3(25.0f, 30.0f, 10.0f), math::vec3(25.0f, 30.0f, 0.0f));
+        if (dragModel) {
+            editor.pump(1);
+            REQUIRE(imports.has_waiting_action());
+            CHECK(editor.scene().roots().empty());
+            CHECK(context.undo().size() == steps);
+        }
+        REQUIRE(editor_test::pump_until(editor, [&] { return !imports.has_waiting_action(); }));
+        CHECK_FALSE(imports.needs_imports(*source));
+        CHECK_FALSE(imports.needs_imports(*prefab));
+        REQUIRE(editor.scene().roots().size() == 1);
+        CHECK(context.undo().size() == steps + 1);
+        const auto placed = editor.scene().roots().front().entity;
+        CHECK(context.selection().contains(placed));
+        const auto *instance = editor.scene().world().get<scene::prefab_instance>(placed);
+        CHECK(CONJURE_REQUIRE_NOT_NULL(instance).prefab.id() == *prefab);
+        const auto local = editor.scene().local_transform_of(placed);
+        REQUIRE(local.has_value());
+        CHECK(testing::approx_equal(local->position, expected, 1.0e-4f));
+        const auto children = editor.scene().tree().children_of(placed);
+        REQUIRE(children.size() == 1);
+        CHECK(editor.scene().name_of(children.front()).view() == "Hand painted branch");
+        (void) editor.ok("history.undo");
+        CHECK(editor.scene().roots().empty());
+        const auto kept = files.read_text_file(PATH);
+        CONJURE_REQUIRE_OK(kept);
+        CHECK(kept.value() == edited);
+    }
+
+    TEST_CASE("asset_browser_panel - asset placement leaves a deferred model out of a new scene or Play") {
+        editor_test::headless_editor editor(editor_test::one_worker_options());
+        const auto model = editor_ui_test::register_elm(editor);
+        editor_test::loopback_session session(editor);
+        std::ofstream(editor.project_directory() / "assets" / "elm.gltf", std::ios::binary | std::ios::app) << "\n\n";
+        editor_test::put_off_pictures(editor, 0);
+        auto &context = editor.context();
+        auto &imports = context.imports();
+        REQUIRE(imports.progress().remaining == 1);
+        hierarchy_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1100.0f, 650.0f));
+        editor_test::ui_kit uiKit;
+        editor_ui_test::drop_asset(editor, panel, scope, model, math::vec2(150.0f, 420.0f));
+        REQUIRE(imports.has_waiting_action());
+        REQUIRE_FALSE(context.filesystem().exists("assets://elm.prefab.json"));
+        // The waiting client's change is applied before the deferred action can run.
+        SUBCASE("a client opens another scene") {
+            const auto other = core::json::object({{"name", "other"}, {"path", "scenes/other.scene.json"}});
+            REQUIRE(session.request("scene.new", other).ok);
+        }
+        SUBCASE("a client starts Play") {
+            REQUIRE(session.request("play.start").ok);
+        }
+        REQUIRE(editor_test::pump_until(editor, [&] { return !imports.has_waiting_action(); }));
+        CHECK_FALSE(imports.take_refusal().empty());
+        CHECK(imports.take_refusal().empty());
+        CHECK(editor.scene().roots().empty());
+        CHECK(context.undo().size() == 0);
+        CHECK_FALSE(context.filesystem().exists("assets://elm.prefab.json"));
+        CHECK_FALSE(context.filesystem().exists("assets://elm.prefab.json.meta"));
+        if (!context.play().is_editing()) {
+            (void) editor.ok("play.stop");
+        }
+    }
+
+    TEST_CASE("asset_browser_panel - asset placement and Create prefab wait for the first cook of a model") {
+        editor_test::headless_editor editor(editor_test::one_worker_options());
+        auto &context = editor.context();
+        auto &files = context.filesystem();
+        constexpr std::string_view MODEL = R"({"asset":{"version":"2.0"},"nodes":[{"name":"Sapling"}]})";
+        CONJURE_REQUIRE_OK(files.write_text_file("assets://elm.gltf", MODEL));
+        editor_test::put_off_pictures(editor, 0);
+        REQUIRE(context.imports().progress().remaining == 1);
+        const usize steps = context.undo().size();
+        usize roots = 0;
+        SUBCASE("Create prefab from the menu") {
+            asset_browser_panel panel = {};
+            imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+            editor_test::ui_kit uiKit;
+            frames(scope, panel, editor, 3);
+            const auto row = row_of(editor, panel, scope, "elm.gltf");
+            click_asset_menu(editor, panel, scope, row, "create_prefab");
+        }
+        SUBCASE("drop a model without a prefab") {
+            const auto model = CONJURE_REQUIRE_NOT_NULL(context.asset_database()).find_by_path("assets://elm.gltf");
+            REQUIRE(model.has_value());
+            hierarchy_panel panel = {};
+            imgui_frame_scope scope(math::vec2(1100.0f, 650.0f));
+            editor_test::ui_kit uiKit;
+            editor_ui_test::drop_asset(editor, panel, scope, model->to_string(), math::vec2(150.0f, 420.0f));
+            roots = 1;
+        }
+        REQUIRE(context.imports().has_waiting_action());
+        CHECK_FALSE(files.exists("assets://elm.prefab.json"));
+        CHECK(editor.scene().roots().empty());
+        CHECK(context.undo().size() == steps);
+        REQUIRE(editor_test::pump_until(editor, [&] { return !context.imports().has_waiting_action(); }));
+        const auto prefab = files.read_text_file("assets://elm.prefab.json");
+        CONJURE_REQUIRE_OK(prefab);
+        CHECK(prefab.value().find("Sapling") != std::string::npos);
+        CHECK(editor.scene().roots().size() == roots);
+        CHECK(context.undo().size() == steps + 1);
+        (void) editor.ok("history.undo");
+        CHECK(editor.scene().roots().empty());
+        CHECK_FALSE(files.exists("assets://elm.prefab.json"));
+        CHECK(files.exists("assets://elm.gltf"));
+    }
+
+    TEST_CASE("asset_browser_panel - asset placement offers Create prefab on a model in List and Tiles") {
+        editor_test::headless_editor editor = {};
+        const std::string model = editor_ui_test::register_elm(editor);
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        math::vec2 point = {};
+        SUBCASE("the list row") {
+            frames(scope, panel, editor, 3);
+            point = row_point(row_of(editor, panel, scope, "elm.gltf"));
+        }
+        SUBCASE("the tile carries the same uuid") {
+            editor.context().user_settings().assetsView = assets_view::TILES;
+            frames(scope, panel, editor, 3);
+            bool found = false;
+            for (const auto &tile : items_of(kit::widget_kind::GRID_TILE)) {
+                if (record().text_of(tile) == "elm") {
+                    point = tile.bounds.centre();
+                    found = true;
+                    break;
+                }
+            }
+            REQUIRE(found);
+            scope.set_mouse(point, false);
+            draw_frame(scope, panel, editor);
+            scope.set_mouse(point, true);
+            draw_frame(scope, panel, editor);
+            scope.set_mouse(point + math::vec2(40.0f, 0.0f), true);
+            frames(scope, panel, editor, 2);
+            CHECK(kit::dragged_tile() == model);
+            scope.set_mouse(point, false);
+            frames(scope, panel, editor, 3);
+            CHECK_FALSE(kit::dragged_tile().has_value());
+        }
+        const usize before = editor.context().undo().size();
+        right_click_at(editor, panel, scope, point);
+        REQUIRE(menu_labels() == std::vector<std::string>{"Reimport", "Create prefab", "Copy UUID", "Delete"});
+        ImGui::ActivateItemByID(CONJURE_REQUIRE_NOT_NULL(record().find("create_prefab")).id);
+        frames(scope, panel, editor, 2);
+        CHECK(editor.scene().roots().empty());
+        CHECK(editor.context().undo().size() == before + 1);
+        CHECK(editor.context().filesystem().exists("assets://elm.prefab.json"));
+        (void) editor.ok("history.undo");
+        CHECK_FALSE(editor.context().filesystem().exists("assets://elm.prefab.json"));
+        CHECK(editor.context().filesystem().exists("assets://elm.gltf"));
+    }
+
+    TEST_CASE("asset_browser_panel - asset placement from List or Tiles into Scene creates and places once") {
+        editor_test::headless_editor editor = {};
+        const auto model = editor_ui_test::register_elm(editor);
+        auto &context = editor.context();
+        const usize steps = context.undo().size();
+        bool tiles = false;
+        bool popup = false;
+        bool outside = false;
+        bool loseFocus = false;
+        SUBCASE("a List row") {
+            context.user_settings().assetsView = assets_view::LIST;
+        }
+        SUBCASE("a tile") {
+            context.user_settings().assetsView = assets_view::TILES;
+            tiles = true;
+        }
+        SUBCASE("a popup takes the release") {
+            popup = true;
+        }
+        SUBCASE("outside all targets") {
+            outside = true;
+        }
+        SUBCASE("focus is lost before release") {
+            loseFocus = true;
+        }
+        asset_browser_panel assetsPanel = {};
+        viewport_panel scenePanel = {};
+        imgui_frame_scope scope(math::vec2(1800.0f, 720.0f));
+        editor_test::ui_kit uiKit;
+        const auto frame = [&](const math::vec2 &at, bool held, bool openPopup = false) {
+            scope.set_mouse(at, held);
+            assetsPanel.update(context);
+            scenePanel.update(context);
+            scope.begin_frame();
+            {
+                const editor_test::kit_frame kitFrame(context);
+                ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
+                ImGui::SetNextWindowSize(ImVec2(900.0f, 500.0f), ImGuiCond_Always);
+                assetsPanel.draw(context);
+                if (openPopup) {
+                    ImGui::OpenPopup("In front");
+                }
+                if (ImGui::BeginPopup("In front")) {
+                    ImGui::TextUnformatted("Open menu");
+                    ImGui::EndPopup();
+                }
+                ImGui::SetNextWindowPos(ImVec2(920.0f, 0.0f), ImGuiCond_Always);
+                ImGui::SetNextWindowSize(ImVec2(800.0f, 600.0f), ImGuiCond_Always);
+                scenePanel.draw(context);
+            }
+            scope.end_frame();
+        };
+        const math::vec2 away(400.0f, 640.0f);
+        frame(away, false);
+        frame(away, false);
+        REQUIRE(editor_test::step_until([&] { frame(away, false); }, [&] { return lists_disk_folders(editor); }));
+        math::vec2 point = {};
+        if (tiles) {
+            for (const auto &tile : items_of(kit::widget_kind::GRID_TILE)) {
+                if (record().text_of(tile) == "elm") {
+                    point = tile.bounds.centre();
+                    break;
+                }
+            }
+            REQUIRE(point.x > 0.0f);
+        } else {
+            const auto row = listed_row("elm.gltf");
+            REQUIRE(row.has_value());
+            point = row_point(*row);
+        }
+        const auto target = scenePanel.rect_min() + scenePanel.rect_size() * 0.5f;
+        frame(point, false);
+        frame(point, true);
+        frame(point + math::vec2(30.0f, 0.0f), true);
+        frame(target, true);
+        frame(target, true, popup);
+        REQUIRE(kit::dragged_tile() == model);
+        REQUIRE(editor.scene().roots().empty());
+        REQUIRE_FALSE(context.filesystem().exists("assets://elm.prefab.json"));
+        if (loseFocus) {
+            ImGui::GetIO().AddFocusEvent(false);
+        }
+        frame(outside ? away : target, false);
+        frame(target, false);
+        frame(target, false);
+        if (outside || popup || loseFocus) {
+            CHECK_FALSE(context.filesystem().exists("assets://elm.prefab.json"));
+            CHECK(editor.scene().roots().empty());
+            CHECK(context.undo().size() == steps);
+            return;
+        }
+        REQUIRE(editor.scene().roots().size() == 1);
+        CHECK(context.selection().contains(editor.scene().roots().front().entity));
+        REQUIRE(context.filesystem().exists("assets://elm.prefab.json"));
+        CHECK(context.undo().size() == steps + 1);
+        (void) editor.ok("history.undo");
+        CHECK(editor.scene().roots().empty());
+        CHECK_FALSE(context.filesystem().exists("assets://elm.prefab.json"));
+        (void) editor.ok("history.redo");
+        CHECK(editor.scene().roots().size() == 1);
+        CHECK(context.filesystem().exists("assets://elm.prefab.json"));
+    }
+
+    TEST_CASE("asset_browser_panel - asset placement uses a stamped prefab even after its content changes") {
+        editor_test::headless_editor editor = {};
+        const auto model = editor_ui_test::register_elm(editor);
+        const auto custom = editor.ok("prefab.create", core::json::object({{"asset", model}, {"path", "custom"}}));
+        std::string chosen(custom.root()["uuid"].as_string());
+        std::string path = "assets://custom.prefab.json";
+        SUBCASE("one custom prefab") {
+            CHECK_FALSE(editor.context().filesystem().exists("assets://elm.prefab.json"));
+        }
+        SUBCASE("the sibling takes priority") {
+            const auto sibling = editor.ok("prefab.create", core::json::object({{"asset", model}}));
+            chosen = std::string(sibling.root()["uuid"].as_string());
+            path = "assets://elm.prefab.json";
+        }
+        auto &files = editor.context().filesystem();
+        const auto source = files.read_text_file(path);
+        CONJURE_REQUIRE_OK(source);
+        std::string edited = source.value();
+        const auto index = edited.find("Branch");
+        REQUIRE(index != std::string::npos);
+        edited.replace(index, 6, "Twig");
+        CONJURE_REQUIRE_OK(files.write_text_file(path, edited));
+        (void) editor.ok("asset.reimport", core::json::object({{"asset", chosen}}));
+        const usize before = editor.context().undo().size();
+        hierarchy_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1100.0f, 650.0f));
+        editor_test::ui_kit uiKit;
+        editor_ui_test::drop_asset(editor, panel, scope, model, math::vec2(150.0f, 420.0f));
+        REQUIRE(editor.context().undo().size() == before + 1);
+        const auto root = editor.scene().find_guid(editor.context().selection().primary());
+        REQUIRE_FALSE(root.is_null());
+        const auto *instance = editor.scene().world().get<scene::prefab_instance>(root);
+        CHECK(CONJURE_REQUIRE_NOT_NULL(instance).prefab.id().to_string() == chosen);
+        const auto children = editor.scene().tree().children_of(root);
+        REQUIRE(children.size() == 1);
+        CHECK(editor.scene().name_of(children.front()).view() == "Twig");
+        (void) editor.ok("history.undo");
+        CHECK(editor.scene().roots().empty());
+        const auto kept = files.read_text_file(path);
+        CONJURE_REQUIRE_OK(kept);
+        CHECK(kept.value() == edited);
+        CHECK(files.exists("assets://elm.prefab.json") == (path == "assets://elm.prefab.json"));
+    }
+
+    TEST_CASE("asset_browser_panel - asset placement refuses a foreign sibling or ambiguous model prefabs") {
+        editor_test::headless_editor editor = {};
+        const auto model = editor_ui_test::register_elm(editor);
+        auto &files = editor.context().filesystem();
+        constexpr std::string_view SIBLING = "assets://elm.prefab.json";
+        std::string_view reason = {};
+        SUBCASE("a file outside the database already has that name") {
+            CONJURE_REQUIRE_OK(files.write_text_file(SIBLING, "leave alone"));
+            reason = "elm.prefab.json";
+        }
+        SUBCASE("two matching custom paths") {
+            (void) editor.ok("prefab.create", core::json::object({{"asset", model}, {"path", "winter"}}));
+            (void) editor.ok("prefab.create", core::json::object({{"asset", model}, {"path", "summer"}}));
+            reason = "several prefabs";
+        }
+        const testing::log_capture logs;
+        const usize steps = editor.context().undo().size();
+        hierarchy_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1100.0f, 650.0f));
+        editor_test::ui_kit uiKit;
+        editor_ui_test::drop_asset(editor, panel, scope, model, math::vec2(150.0f, 420.0f));
+        CHECK(logs.contains(core::log_level::WARN, reason));
+        CHECK(editor.context().undo().size() == steps);
+        CHECK(editor.scene().roots().empty());
+        if (files.exists(SIBLING)) {
+            const auto kept = files.read_text_file(SIBLING);
+            CONJURE_REQUIRE_OK(kept);
+            CHECK(kept.value() == "leave alone");
+        } else {
+            CHECK(reason == "several prefabs");
+        }
+        CHECK_FALSE(files.exists("assets://elm.prefab.json.meta"));
+    }
+#endif
 
     TEST_CASE("regression - phase4a panels-4 Type and Status widen by their grips, a double click gives it back") {
         editor_test::headless_editor editor = {};

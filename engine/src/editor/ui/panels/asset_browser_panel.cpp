@@ -6,6 +6,7 @@
 #include "editor/ui/display_text.h"
 #include "editor/ui/panels/asset_drop.h"
 #include "editor/ui/panels/asset_folders.h"
+#include "editor/ui/panels/asset_placement.h"
 #include "editor/ui/panels/asset_tile.h"
 #include "editor/ui/ui_common.h"
 #include "editor/ui/ui_forms.h"
@@ -23,6 +24,10 @@
 #include "conjure/core/log.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/engine/project.h"
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    #include "conjure/renderer/gltf_importer.h"
+#endif
 
 #include <algorithm>
 #include <array>
@@ -102,17 +107,22 @@ namespace conjure::editor::ui {
                 place();
                 return;
             }
-            const auto place_late = [&context, place, meant = context.moment()]() {
-                if (context.moment() == meant) {
-                    place();
-                    return;
-                }
-                context.imports().refuse_action(
-                  "The prefab was not placed: another scene was opened, or Play began or ended, while its files were "
-                  "imported. Place it again to put it in what is open now."
-                );
+            wait_to_place(context, *id, place);
+        }
+
+        void create_model_prefab(editor_context &context, const std::string &uuid) {
+            const auto create = [&context, uuid]() {
+                support::fire_command(context, "prefab.create", core::json::object({{"asset", uuid}}));
             };
-            (void) imports.wait_for("Importing assets before placing the prefab", *id, place_late);
+            const auto id = core::uuid::parse(uuid);
+            auto &imports = context.imports();
+            if (!id.has_value() || !imports.needs_imports(*id)) {
+                create();
+                return;
+            }
+            if (!imports.wait_for("Importing the model before creating its prefab", *id, create)) {
+                imports.refuse_action("Another action is waiting for imports. Create the prefab when it finishes.");
+            }
         }
 
         /// <summary>
@@ -655,6 +665,7 @@ namespace conjure::editor::ui {
                 row.uuid.clear();
                 row.hint = row.path;
                 row.folder = true;
+                row.model = false;
                 row.tileIcon = folder.empty ? EMPTY_FOLDER_TILE_ICON : FOLDER_TILE_ICON;
                 row.tileBand = kit::colour_token::CLEAR;
                 row.picture = {};
@@ -685,6 +696,9 @@ namespace conjure::editor::ui {
             row.path = std::format("{}{}", ASSET_PATH_SCHEME, path);
             row.name.assign(name);
             row.folder = false;
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+            row.model = record.importerId == renderer::GLTF_IMPORTER_ID;
+#endif
             row.problem = record.status != assets::asset_record_status::OK &&
               record.status != assets::asset_record_status::NO_IMPORTER;
             // The type and the status as people read them ("Material", not "conjure.renderer.material"; "Missing
@@ -910,13 +924,13 @@ namespace conjure::editor::ui {
     }
 
     void asset_browser_panel::draw_table(editor_context &context) {
-        // A double click on a row, or Enter on the row the keyboard is on, opens it. Rows are not dragged out: no
-        // drop target takes an asset yet.
+        // A double click or Enter opens a row. Both views carry its uuid, independent of sorting and filtering.
         const std::optional<usize> shown = row_to_reveal();
         const kit::table_view_props props = {
           .columns = COLUMNS,
           .rows = mRows.size(),
           .selectable = true,
+          .dragSource = true,
           .persistScope = "table:assets",
           .toTop = std::exchange(mFolderOpened, false) && !shown.has_value(),
         };
@@ -930,7 +944,11 @@ namespace conjure::editor::ui {
         while (table.step()) {
             for (usize index = table.first(); index < table.last(); ++index) {
                 const asset_row &entry = mRows[index];
-                const kit::table_row_props rowProps = {.selected = entry.path == mSelectedPath};
+                const kit::table_row_props rowProps = {
+                  .selected = entry.path == mSelectedPath,
+                  .payload = entry.uuid,
+                  .dragLabel = entry.name,
+                };
                 const kit::table_row row(table, index, rowProps);
                 if (row.activated()) {
                     opened = index;
@@ -978,6 +996,7 @@ namespace conjure::editor::ui {
         {
             const kit::grid_view_props props = {
               .tiles = mRows.size(),
+              .dragSource = true,
               .keyed = true,
               .bands = true,
               .notes = notes,
@@ -1000,6 +1019,7 @@ namespace conjure::editor::ui {
                       .note = notes ? asset_tile_folder(entry.name) : std::string_view(),
                       .icon = kind_of(context, entry) == clip_kind_shown::MUSIC ? MUSIC_TILE_ICON : entry.tileIcon,
                       .hint = isNoted ? noted : entry.hint,
+                      .payload = entry.uuid,
                       .thumbnail = entry.picture.is_null() ? 0 :
                         mPictures->show(context, entry.picture, entry.payloadHash),
                       .key = core::hash::fnv1a64(entry.path),
@@ -1139,6 +1159,15 @@ namespace conjure::editor::ui {
         }
         if (core::str::ends_with(row.path, SCENE_SUFFIX) && kit::menu_item(OPEN_SCENE_ITEM, {.label = "Open scene"})) {
             (void) open_asset(context, row.path, row.uuid);
+        }
+        if (row.model) {
+            const kit::menu_item_props create = {
+              .label = "Create prefab",
+              .enabled = !row.problem && context.play().is_editing(),
+            };
+            if (kit::menu_item(CREATE_PREFAB_ITEM, create)) {
+                create_model_prefab(context, row.uuid);
+            }
         }
         if (core::str::ends_with(row.path, PREFAB_SUFFIX)) {
             // A disabled item never presses, not even through an activation by id.

@@ -358,6 +358,47 @@ namespace conjure::editor::support {
         return std::format("{}{}.prefab.json", parent, core::vfs::path_utils::stem(leaf));
     }
 
+    core::result<std::optional<assets::asset_id>> find_model_prefab(
+      editor_context &context,
+      const assets::asset_database &database,
+      const assets::asset_id &model
+    ) {
+        const auto source = database.asset_path_of(model);
+        if (!source.has_value()) {
+            return invalid_args("the model no longer has a path");
+        }
+        const auto matches = [&](const assets::asset_id &id) {
+            const auto path = database.asset_path_of(id);
+            if (!path.has_value() || database.is_shadowed(id)) {
+                return false;
+            }
+            const auto blocked = model_path_blocked(context, *path);
+            if (!blocked.has_value() || blocked.value() || !context.filesystem().exists(*path)) {
+                return false;
+            }
+            const auto meta = database.read_meta(id);
+            return meta.has_value() && generated_for(meta.value(), model, id);
+        };
+        // The usual case needs one sidecar. Only a drop without that sibling consults the other
+        // registered prefabs. A lights-only model has no mesh dependency to look up in reverse.
+        const auto sibling = database.find_by_path(model_prefab_path(*source));
+        if (sibling.has_value() && matches(*sibling)) {
+            return sibling;
+        }
+        std::optional<assets::asset_id> found = std::nullopt;
+        for (const auto &record : database.records()) {
+            if (record.is_sub_asset() || record.importerId != scene::PREFAB_IMPORTER_ID ||
+              record.id == sibling || !matches(record.id)) {
+                continue;
+            }
+            if (found.has_value()) {
+                return invalid_args("several prefabs were created from this model. Drag the intended prefab instead");
+            }
+            found = record.id;
+        }
+        return found;
+    }
+
     core::result<std::optional<model_prefab_write>> prepare_model_prefab(
       editor_context &context,
       assets::asset_database &database,

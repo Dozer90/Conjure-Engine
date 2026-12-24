@@ -437,6 +437,16 @@ namespace conjure::editor::support {
     [[nodiscard]] std::string model_prefab_path(std::string_view modelPath);
 
     /// <summary>
+    /// Find a placed model's sibling or its one custom prefab by the two stamped identities.
+    /// Edits and moves do not break this association. No match means the drop can try prefab.create.
+    /// </summary>
+    [[nodiscard]] core::result<std::optional<assets::asset_id>> find_model_prefab(
+      editor_context &context,
+      const assets::asset_database &database,
+      const assets::asset_id &model
+    );
+
+    /// <summary>
     /// Return no write when a renewal has no generated sibling or nothing changed. An error leaves
     /// the model intact and gives the caller a reason to display alongside the destination path.
     /// </summary>

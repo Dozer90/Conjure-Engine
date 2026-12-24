@@ -624,6 +624,8 @@ set(CONJURE_EDITOR_UI_SOURCES
     ui/panels/asset_browser_panel.cpp
     ui/panels/asset_drop.cpp
     ui/panels/asset_folders.cpp
+    ui/panels/asset_placement.cpp
+    ui/panels/asset_placement.h
     ui/panels/asset_drop.h
     ui/panels/asset_tile.h
     ui/panels/console_panel.cpp

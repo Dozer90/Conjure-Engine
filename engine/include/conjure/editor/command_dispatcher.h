@@ -225,6 +225,20 @@ namespace conjure::editor {
             );
 
             /// <summary>
+            /// Run one child of a batch whose next request uses this one's result (placing a dropped asset).
+            /// Preserves the play markers as well as the inverses. On failure, use rollback_steps on batch.entry.
+            /// </summary>
+            [[nodiscard]] core::result<core::json::document> run_step(
+              const command_request &request,
+              batch_state &batch
+            );
+
+            /// <summary>
+            /// Finish a successful batch as one history entry, in the open transaction or in Play as applicable.
+            /// </summary>
+            void commit_steps(batch_state batch);
+
+            /// <summary>
             /// Takes back the steps of 'entry' from index 'first' on, newest first: their inverses run without being
             /// recorded (a failure is logged), and the pairs leave the entry. The rollback of a run_step() sequence.
             /// </summary>

@@ -103,6 +103,12 @@ A mouse button.
 
 <p>Where the pointer is, in screen pixels; nullopt while it is nowhere (outside every window of the application, or before the platform reported a position) and without an ImGui context.</p>
 
+#### `kit::mouse_released` {#function-kit-mouse-released}
+
+<div class="function-declaration" id="function-kit-mouse-released-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <span class="k">bool</span> mouse_released(<a href="input.html#symbol-kit-mouse-button">mouse_button</a> button) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>True in the frame the button went up, even while a drag payload is still present. False without a context.</p>
+
 #### `kit::mouse_wheel` {#function-kit-mouse-wheel}
 
 <div class="function-declaration" id="function-kit-mouse-wheel-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../../../engine/core/types.html#symbol-f32">f32</a> mouse_wheel() <span class="k">noexcept</span>;</code></pre></div>

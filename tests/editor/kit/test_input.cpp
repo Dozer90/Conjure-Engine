@@ -155,6 +155,20 @@ TEST_SUITE("editor/kit/input") {
         }
     }
 
+    TEST_CASE("input - asset placement sees each release on exactly one frame") {
+        kit_test::kit_test_frame frame;
+        const auto released = [] { return mouse_released(mouse_button::LEFT); };
+        frame.set_mouse(math::vec2(20.0f, 30.0f), false);
+        CHECK_FALSE(probe_frame(frame, released));
+        frame.set_mouse(math::vec2(20.0f, 30.0f), true);
+        CHECK_FALSE(probe_frame(frame, released));
+        frame.set_mouse(math::vec2(50.0f, 60.0f), true);
+        CHECK_FALSE(probe_frame(frame, released));
+        frame.set_mouse(math::vec2(50.0f, 60.0f), false);
+        CHECK(probe_frame(frame, released));
+        CHECK_FALSE(probe_frame(frame, released));
+    }
+
     TEST_CASE("input - the modifiers held, a key pressed with or without repeat, and an exact chord") {
         kit_test::kit_test_frame frame;
         (void) probe_frame(frame, [] { return 0; });

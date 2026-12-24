@@ -100,6 +100,13 @@ class CONJURE_API command_dispatcher
 
 <p>True for a request that can change the open scene, replace it or change the play state: an <code>editor.exec_file</code> too, whose file may hold any command. An unknown command changes nothing.</p>
 
+#### `commit_steps` {#function-commit-steps}
+
+<div class="function-declaration" id="function-commit-steps-1"><pre><code><span class="k">void</span> commit_steps(
+    <a href="command-dispatcher-batch-state.html">batch_state</a> batch);</code></pre></div>
+
+<p>Finish a successful batch as one history entry, in the open transaction or in Play as applicable.</p>
+
 #### `complete` {#function-complete}
 
 <div class="function-declaration" id="function-complete-1"><pre><code><span class="k">void</span> complete(
@@ -282,6 +289,12 @@ class CONJURE_API command_dispatcher
     <a href="../undo-stack/undo-entry.html">undo_entry</a> &amp;entry);</code></pre></div>
 
 <p>Runs one request as a step of an undo entry the caller assembles (play-mode persist at <code>play.stop</code>): it runs like an <code>editor.batch</code> child (validation, preconditions, revision and <code>scene.changed</code>), and its undo pair is appended to <code>entry</code> instead of reaching the undo stack or a transaction. Returns the result, or the request&#x27;s error with nothing appended. <code>INVALID_ARGS</code> inside a running batch and for a command that may not run inside one (<code>NOT_IN_BATCH</code>, <code>ASYNC</code>).</p>
+
+<div class="function-declaration" id="function-run-step-2"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/result/result.html">core::result</a>&lt;<a href="../../../engine/core/json/document/json-document.html">core::json::document</a>&gt; run_step(
+    <span class="k">const</span> <a href="../editor-command/command-request.html">command_request</a> &amp;request,
+    <a href="command-dispatcher-batch-state.html">batch_state</a> &amp;batch);</code></pre></div>
+
+<p>Run one child of a batch whose next request uses this one&#x27;s result (placing a dropped asset). Preserves the play markers as well as the inverses. On failure, use <code>rollback_steps</code> on <code>batch.entry</code>.</p>
 
 #### `set_async_timeout_seconds` {#function-set-async-timeout-seconds}
 
