@@ -36,6 +36,41 @@ namespace conjure::ui::detail {
             return sizePx >= LABEL_MIN_SIZE_PX && sizePx <= LABEL_MAX_SIZE_PX;
         }
 
+        // How the glyphs of one family's face draw at the run's size: from the family's baked pages (12.1.7) or the
+        // DYNAMIC pool.
+        struct label_source {
+            const text::font_family *family = nullptr;
+            text::font_face_style face = text::font_face_style::REGULAR;
+            text::glyph_atlas atlas = {};       // empty for a DYNAMIC family
+            text::glyph_atlas_size baked = {};
+            bool subpixel = false;
+            bool missReported = false;
+            glyph_slot slot = {};               // the pages, the material and the effect of its glyphs
+        };
+
+        // 'document' is the font whose pages a baked family's glyphs are in.
+        label_source label_source_of(
+          const text::font_family &family,
+          text::font_face_style face,
+          assets::asset_id document,
+          f32 sizePx
+        ) {
+            label_source source = {.family = &family, .face = face, .atlas = text::glyph_atlas(family)};
+            source.baked = source.atlas.size_at(sizePx);
+            if (source.atlas.empty()) {
+                source.subpixel = static_cast<u32>(std::lround(sizePx * 4.0f)) < family.subpixel_below_px() * 4;
+                return source;
+            }
+            source.subpixel = source.baked.phases > 1;
+            source.slot.pages = {.font = document, .from = glyph_page_ref::source::FONT_PAGE};
+            source.slot.pageSize = source.atlas.page_size();
+            if (family.mode() == text::font_render_mode::SDF) {
+                source.slot.material = draw_material::SDF_TEXT;
+                source.slot.effect.edgeGain = source.baked.edgeGain / source.slot.effect.softness;
+            }
+            return source;
+        }
+
         // The tofu box (12.1.16): the outline of the glyph's em box at the run's metrics, four SOLID quads covering
         // each corner once. It never needs a pool page.
         void label_draw_tofu(const text_run &run, const glyph_slot &slot, draw_writer &out) {
@@ -63,7 +98,7 @@ namespace conjure::ui::detail {
             };
             const math::vec2 extent =
               math::vec2(static_cast<f32>(placement.width), static_cast<f32>(placement.height)) * scale;
-            const f32 pageSize = static_cast<f32>(run.pageSize);
+            const f32 pageSize = static_cast<f32>(slot.pageSize);
             const math::rect uv = {
               .min = {static_cast<f32>(placement.x) / pageSize, static_cast<f32>(placement.y) / pageSize},
               .max = {
@@ -71,10 +106,10 @@ namespace conjure::ui::detail {
                 static_cast<f32>(placement.y + placement.height) / pageSize
               },
             };
-            glyph_page_ref page = run.pages;
+            glyph_page_ref page = slot.pages;
             page.page = placement.page;
-            const text_effect *effect = run.material == draw_material::SDF_TEXT ? &run.effect : nullptr;
-            out.quad({origin, origin + extent}, uv, run.colour, run.material, {}, page, effect);
+            const text_effect *effect = slot.material == draw_material::SDF_TEXT ? &slot.effect : nullptr;
+            out.quad({origin, origin + extent}, uv, run.colour, slot.material, {}, page, effect);
         }
 
         // A baked glyph's answer: its image in the family's pages, nothing for a glyph without ink, and the tofu box
@@ -83,9 +118,10 @@ namespace conjure::ui::detail {
           const text::glyph_atlas &atlas,
           const text::glyph_atlas_size &size,
           u16 glyph,
-          u8 phase
+          u8 phase,
+          text::font_face_style face
         ) {
-            const std::optional<text::glyph_placement> placement = atlas.find(size, glyph, phase);
+            const std::optional<text::glyph_placement> placement = atlas.find(size, glyph, phase, face);
             if (!placement.has_value()) {
                 return {.status = text::glyph_lookup_status::TOFU};
             }
@@ -167,20 +203,8 @@ namespace conjure::ui::detail {
             return run;
         }
 
-        // A baked family draws from its own pages (12.1.7), any other from the DYNAMIC pool.
         const u16 sizeQuarterPx = static_cast<u16>(std::lround(sizePx * 4.0f));
-        bool subpixel = static_cast<u32>(sizeQuarterPx) < family.subpixel_below_px() * 4;
-        const text::glyph_atlas atlas(family);
-        const text::glyph_atlas_size baked = atlas.size_at(sizePx);
-        if (!atlas.empty()) {
-            subpixel = baked.phases > 1;
-            run.pages = {.font = label.font, .from = glyph_page_ref::source::FONT_PAGE};
-            run.pageSize = atlas.page_size();
-            if (family.mode() == text::font_render_mode::SDF) {
-                run.material = draw_material::SDF_TEXT;
-                run.effect.edgeGain = baked.edgeGain / run.effect.softness;
-            }
-        }
+        label_source source = {};
         const std::span<const text::positioned_glyph> laidGlyphs = laid.value().glyphs;
         for (usize index = 0; index < laidGlyphs.size(); ++index) {
             const text::positioned_glyph &glyph = laidGlyphs[index];
@@ -197,11 +221,17 @@ namespace conjure::ui::detail {
                 continue;
             }
 
-            glyph_slot slot = {.advance = advance};
+            const text::font_family &from = services.layouts->family_at(family, glyph.family);
+            if (source.family != &from || source.face != glyph.face) {
+                source = label_source_of(from, glyph.face, glyph.family == 0 ? label.font : from.document(), sizePx);
+            }
+            glyph_slot slot = source.slot;
+            slot.advance = advance;
+            slot.missing = glyph.glyph == 0;
             u8 phase = 0;
-            if (!baked.snapsPen) {
+            if (!source.baked.snapsPen) {
                 slot.x = penX;
-            } else if (subpixel) {
+            } else if (source.subpixel) {
                 slot.x = std::floor(penX);
                 const i32 quarters = static_cast<i32>(std::lround((penX - slot.x) * 4.0f));
                 slot.x += quarters == 4 ? 1.0f : 0.0f;
@@ -210,25 +240,28 @@ namespace conjure::ui::detail {
                 slot.x = std::round(penX);
             }
 
-            if (glyph.glyph == 0 || family.is_tofu()) {
+            // Glyph 0 of a family that loaded is its font's own missing-character glyph (12.1.16).
+            if (from.is_tofu()) {
                 slot.lookup = {.status = text::glyph_lookup_status::TOFU};
-            } else if (!atlas.empty()) {
-                slot.lookup = label_baked_glyph(atlas, baked, glyph.glyph, phase);
+            } else if (!source.atlas.empty()) {
+                slot.lookup = label_baked_glyph(source.atlas, source.baked, glyph.glyph, phase, glyph.face);
             } else if (services.pool != nullptr) {
                 const text::glyph_key key = {
-                  .family = family.identity(),
+                  .family = from.identity(),
                   .sizeQuarterPx = sizeQuarterPx,
                   .glyph = glyph.glyph,
+                  .face = static_cast<u8>(glyph.face),
                   .phase = phase,
                 };
-                slot.lookup = services.pool->lookup(family, key);
+                slot.lookup = services.pool->lookup(from, key);
             }
             glyphs.push_back(slot);
+            if (source.baked.miss && !source.missReported && services.pool != nullptr) {
+                source.missReported = true;
+                services.pool->report_scale_miss(from, source.baked.bucketQuarterPx, sizePx, glyph.face);
+            }
         }
         run.glyphCount = static_cast<u32>(glyphs.size()) - run.firstGlyph;
-        if (baked.miss && run.glyphCount != 0 && services.pool != nullptr) {
-            services.pool->report_scale_miss(family, baked.bucketQuarterPx, sizePx);
-        }
         return run;
     }
 
@@ -242,8 +275,12 @@ namespace conjure::ui::detail {
                 case text::glyph_lookup_status::TOFU:
                     label_draw_tofu(run, slot, out);
                     break;
-                case text::glyph_lookup_status::REQUESTED:
                 case text::glyph_lookup_status::EMPTY:
+                    if (slot.missing) {
+                        label_draw_tofu(run, slot, out);
+                    }
+                    break;
+                case text::glyph_lookup_status::REQUESTED:
                     break;
             }
         }

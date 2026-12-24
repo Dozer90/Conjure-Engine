@@ -97,6 +97,13 @@ namespace conjure::text {
                 inspection.refusal = std::format("the cooked font cannot be read: {}", head.get_error().message());
                 return inspection;
             }
+            if (!head.value().missingFallback.empty()) {
+                inspection.refusal = std::format(
+                  "its fallback '{}' is not in the project: add that font document, or take it out of 'fallback'",
+                  head.value().missingFallback
+                );
+                return inspection;
+            }
             std::string notice = register_family_notice(head.value(), assetPath);
             if (!notice.empty()) {
                 inspection.notices.push_back(std::move(notice));
@@ -121,7 +128,8 @@ namespace conjure::text {
         assets::asset_type_desc font = assets::make_asset_type_desc<font_family>(
           std::make_unique<detail::font_family_loader>(),
           detail::FONT_TYPE_VERSION,
-          assets::asset_type_flags::COOK_WHEN_REFERENCED | assets::asset_type_flags::PINNED_FALLBACK
+          assets::asset_type_flags::COOK_WHEN_REFERENCED | assets::asset_type_flags::PINNED_FALLBACK |
+            assets::asset_type_flags::RELOAD_WITH_DEPENDENCIES
         );
         font.exportInspector = &register_inspect_font;
         CONJURE_TRY(types.register_type(std::move(font)));

@@ -42,6 +42,7 @@
 #include "conjure/scene/scene_serializer.h"
 #include "conjure/scripting/native_api_hash.h"
 #include "conjure/text/register.h"
+#include "conjure/ui/draw_data.h"
 #include "conjure/ui/handles.h"
 #include "conjure/ui/ui_runtime.h"
 #include "engine/export_commands.h"
@@ -54,7 +55,6 @@
     #include "conjure/testing/raster_draw_list.h"
     #include "conjure/testing/soft_raster.h"
     #include "conjure/text/glyph_pool.h"
-    #include "conjure/ui/draw_data.h"
     #include "engine/subsystems/renderer_subsystem.h"
 #endif
 #if CONJURE_ENGINE_TEST_HAS_DOTNET && defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
@@ -4092,7 +4092,8 @@ namespace {
     /// <summary>
     /// Writes the project into "project" of 'directory': the screen whose label names 'labelFont' ("" for none), with
     /// a second label with no font when 'secondLabel' is set, its registry, a project DYNAMIC family (title.font.json,
-    /// a copy of the engine font's regular face) and the ui section naming 'registry' and 'defaultFont'.
+    /// a copy of the engine font's regular face with the engine font's licence) and the ui section naming 'registry'
+    /// and 'defaultFont'.
     /// </summary>
     [[nodiscard]] project export_ui_project(
       const temp_directory &directory,
@@ -4122,14 +4123,15 @@ namespace {
         CONJURE_REQUIRE_OK(directory.write_text(
           "project/assets/fonts/title.font.json",
           R"({"format": "conjure.font", "version": 1, "faces": {"regular": "title.ttf"},
+          "licence": {"type": "OFL-1.1", "file": "OFL.txt"},
           "render": {"mode": "DYNAMIC"}})"
         ));
+        const std::filesystem::path inter = core::executable_directory() / "engine" / "fonts" / "inter";
+        const std::filesystem::path fonts = directory.path() / "project" / "assets" / "fonts";
         std::error_code copyError = {};
-        std::filesystem::copy_file(
-          core::executable_directory() / "engine" / "fonts" / "inter" / "Inter-Regular.ttf",
-          directory.path() / "project" / "assets" / "fonts" / "title.ttf",
-          copyError
-        );
+        std::filesystem::copy_file(inter / "Inter-Regular.ttf", fonts / "title.ttf", copyError);
+        REQUIRE_FALSE(copyError);
+        std::filesystem::copy_file(inter / "LICENSE.txt", fonts / "OFL.txt", copyError);
         REQUIRE_FALSE(copyError);
         const std::string settings =
           std::format(R"("ui": {{"registry": "{}", "default_font": "{}"}})", registry, defaultFont);
@@ -4250,12 +4252,7 @@ TEST_SUITE("engine/export") {
         const std::filesystem::path outputDir = directory.path() / "out";
         const project loaded = export_ui_project(directory, "", EXPORT_UI_INTER);
         std::string interId = {};
-        const core::result<export_report> ran = export_ui_run(loaded, outputDir, interId);
-        CONJURE_REQUIRE_OK(ran);
-        const std::vector<std::string> &warnings = ran.value().warnings;
-        CHECK(std::ranges::any_of(warnings, [](const std::string &warning) {
-            return warning.find("runtime component 'freetype', which step 5 did not copy") != std::string::npos;
-        }));
+        CONJURE_REQUIRE_OK(export_ui_run(loaded, outputDir, interId, export_ui_distribution(directory)));
 
         const std::string manifest = export_ui_manifest(outputDir);
         CHECK(manifest.find(interId) != std::string::npos);
@@ -4264,10 +4261,6 @@ TEST_SUITE("engine/export") {
         core::result<project> exported = project::load(outputDir);
         CONJURE_REQUIRE_OK(exported);
         CHECK(exported.value().description().ui.defaultFont == EXPORT_UI_INTER);
-        // No runtime was copied, so the DYNAMIC family's component is neither shipped nor listed, and the report says
-        // the game lacks it.
-        CHECK_FALSE(export_ui_freetype_listing(exported.value()).has_value());
-        CHECK_FALSE(std::filesystem::exists(outputDir / core::dynamic_library::decorate_name("conjure_freetype")));
 
         // The family is resident once the game has started, before its first frame, and stays so.
         application cooked(project_desc(std::move(exported).value(), 0));
@@ -4288,7 +4281,7 @@ TEST_SUITE("engine/export") {
         const std::filesystem::path outputDir = directory.path() / "out";
         const project loaded = export_ui_project(directory, EXPORT_UI_TITLE, EXPORT_UI_INTER);
         std::string interId = {};
-        CONJURE_REQUIRE_OK(export_ui_run(loaded, outputDir, interId));
+        CONJURE_REQUIRE_OK(export_ui_run(loaded, outputDir, interId, export_ui_distribution(directory)));
 
         const std::string manifest = export_ui_manifest(outputDir);
         CHECK(manifest.find(interId) == std::string::npos);
@@ -4311,6 +4304,46 @@ TEST_SUITE("engine/export") {
         CHECK(assets.state_of(*title) == assets::asset_state::LOADED);
         cooked.shutdown();
         CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("export_pipeline - a game exported without the runtime its DYNAMIC family needs starts and draws boxes") {
+        log_capture logs = {};
+        // The game reports the family it cannot load.
+        logs.allow_errors();
+        temp_directory directory("engine_export_ui_no_runtime");
+        const std::filesystem::path outputDir = directory.path() / "out";
+        const project loaded = export_ui_project(directory, "", EXPORT_UI_INTER);
+        std::string interId = {};
+        const core::result<export_report> ran = export_ui_run(loaded, outputDir, interId);
+        CONJURE_REQUIRE_OK(ran);
+        CHECK(logs.count(core::log_level::ERR) == 0);
+
+        // No runtime was copied, so the DYNAMIC family's component is neither shipped nor listed, and the report says
+        // the game lacks it.
+        const std::vector<std::string> &warnings = ran.value().warnings;
+        CHECK(std::ranges::any_of(warnings, [](const std::string &warning) {
+            return warning.find("runtime component 'freetype', which step 5 did not copy") != std::string::npos;
+        }));
+        core::result<project> exported = project::load(outputDir);
+        CONJURE_REQUIRE_OK(exported);
+        CHECK_FALSE(export_ui_freetype_listing(exported.value()).has_value());
+        CHECK_FALSE(std::filesystem::exists(outputDir / core::dynamic_library::decorate_name("conjure_freetype")));
+
+        application cooked(project_desc(std::move(exported).value(), 0));
+        CONJURE_REQUIRE_OK(cooked.initialise());
+        assets::asset_manager &assets = CONJURE_REQUIRE_NOT_NULL(cooked.context().assets);
+        const std::optional<assets::asset_id> inter = assets.find(EXPORT_UI_INTER);
+        REQUIRE(inter.has_value());
+        CHECK(assets.state_of(*inter) == assets::asset_state::FAILED);
+        CHECK(logs.contains(core::log_level::ERR, "FONT_RASTERISER_MISSING"));
+        export_ui_draw(cooked);
+        ui::ui_runtime &runtime = CONJURE_REQUIRE_NOT_NULL(cooked.context().ui);
+        const ui::draw_data &drawn = CONJURE_REQUIRE_NOT_NULL(runtime.draw_data_of(ui::GAME_CONTEXT));
+        REQUIRE_FALSE(drawn.commands.empty());
+        for (const ui::draw_command &command : drawn.commands) {
+            CHECK(command.material == ui::draw_material::SOLID);
+        }
+        cooked.shutdown();
     }
 
     TEST_CASE("export_pipeline - a label with no font and no ui.default_font refuses the export with UI_NO_FONT") {

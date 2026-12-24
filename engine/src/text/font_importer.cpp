@@ -5,6 +5,7 @@
 
 #include "conjure/text/byte_reader.h"
 #include "conjure/text/font_check.h"
+#include "conjure/text/log_category.h"
 #include "conjure/text/opentype_font.h"
 #include "conjure/text/register.h"
 
@@ -12,6 +13,7 @@
 #include "conjure/assets/assets_error.h"
 #include "conjure/core/error.h"
 #include "conjure/core/jobs/job_system.h"
+#include "conjure/core/log.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/core/vfs/path_utils.h"
 
@@ -30,11 +32,12 @@
 #include <vector>
 
 // The font document's importer and the family's loader (font_importers.h; docs/design/19_ui_system.md 12.1.2, 12.1.5,
-// 12.1.10, 12.1.13, 12.1.14). The import reads the document, then its faces, its licence and NOTICE texts and its
-// generated glyph list as side files of the document, so a change of any of them re-imports the family. It checks each
-// face as a rasteriser would read it, and cooks what layout reads at run time: per face its characters, every glyph's
-// advance and kerning; the regular face's line metrics; the licence record; and the faces' font programs, or, for a
-// baked family (RASTER, SDF), the glyph images made from them (glyph_bake.h) and no program.
+// 12.1.10, 12.1.13, 12.1.14, 12.1.16). The import reads the document, makes the fallback documents it lists the
+// family's dependencies, then reads its faces, its licence and NOTICE texts and its generated glyph list as side files
+// of the document, so a change of any of them re-imports the family (and one of a fallback only reloads it). It checks
+// each face as a rasteriser would read it, and cooks what layout reads at run time: per face its characters, every
+// glyph's advance and kerning; the regular face's line metrics; the licence record; and the faces' font programs, or,
+// for a baked family (RASTER, SDF), the glyph images made from them (glyph_bake.h) and no program.
 //
 // A DYNAMIC family draws every character its faces have (12.1.3), so each face's whole character map is cooked: text a
 // player types is in no list. A baked family draws what was baked, so it keeps the characters the document lists: those
@@ -157,6 +160,45 @@ namespace conjure::text::detail {
                 digest += std::format("{:08x}", word);
             }
             return digest;
+        }
+
+        /*-------------------------------------------------------------------*/
+        // The document's fallbacks (12.1.16)
+
+        // The 'fallback' list's documents by id, each once. A path with no document is skipped with a warning, so the
+        // font still draws; the payload keeps the first, which the export refuses.
+        [[nodiscard]] core::result<void> font_importer_resolve_fallbacks(
+          assets::import_context &context,
+          const font_document &document,
+          font_family_data &data
+        ) {
+            if (!document.fallback.has_value()) {
+                return {};
+            }
+            for (const std::string &path : *document.fallback) {
+                const std::optional<assets::asset_id> found = context.find_asset_by_path(path);
+                if (!found.has_value()) {
+                    context.add_warning(
+                      std::format("fallback '{}' is not in the project, so no character is drawn with it", path)
+                    );
+                    if (data.head.missingFallback.empty()) {
+                        data.head.missingFallback = path;
+                    }
+                    continue;
+                }
+                if (*found == context.primary_id()) {
+                    return core::make_error(
+                      font_error::FONT_VALUE_INVALID,
+                      "{}: fallback '{}' is the document itself",
+                      context.source_path(),
+                      path
+                    );
+                }
+                if (std::ranges::find(data.fallbacks, *found) == data.fallbacks.end()) {
+                    data.fallbacks.push_back(*found);
+                }
+            }
+            return {};
         }
 
         /*-------------------------------------------------------------------*/
@@ -670,6 +712,7 @@ namespace conjure::text::detail {
         if (document.name.has_value()) {
             data.head.familyName = *document.name;
         }
+        CONJURE_TRY(font_importer_resolve_fallbacks(context, document, data));
 
         for (usize index = 0; index < data.faces.size(); ++index) {
             const font_face_style style = static_cast<font_face_style>(index);
@@ -783,6 +826,8 @@ namespace conjure::text::detail {
         assets::imported_asset primary = {};
         primary.displayName = font_importer_document_stem(sourcePath);
         primary.type = assets::make_asset_type_id(FONT_TYPE_NAME);
+        primary.dependencies = data.fallbacks;
+        std::ranges::sort(primary.dependencies);
         primary.payload = encode_font_family(data);
 
         assets::import_output output = {};
@@ -794,26 +839,56 @@ namespace conjure::text::detail {
     /*=======================================================================*/
     // font_family_loader
 
-    core::result<font_family> font_family_loader::load_cpu_typed(
+    core::result<std::shared_ptr<font_family_data>> font_family_loader::load_cpu_typed(
       const assets::load_context &context,
       std::span<const std::byte> payloadBytes
     ) const {
-        static_cast<void>(context);
         core::result<font_family_data> decoded = decode_font_family(payloadBytes);
         if (!decoded.has_value()) {
             return std::move(decoded).get_error();
         }
         std::shared_ptr<font_family_data> data = std::make_shared<font_family_data>(std::move(decoded).value());
+        if (data->head.mode == font_render_mode::DYNAMIC && installed_glyph_rasteriser() == nullptr) {
+            // The asset system reports a failed load as a warning. This one is an error: nothing the project's fonts
+            // say can mend it.
+            core::error missing = core::make_error(
+              font_error::FONT_RASTERISER_MISSING,
+              "font {} is DYNAMIC and the font rasteriser (the conjure_freetype library) is not loaded, so its text "
+              "draws as boxes",
+              data->head.familyName
+            );
+            CONJURE_LOG_ERROR(LOG_TEXT, "{}", missing.to_string());
+            return missing;
+        }
         data->identity = next_font_family_identity();
-        return font_family(std::move(data));
+        data->document = context.id;
+        return data;
     }
 
     core::result<font_family> font_family_loader::finalise_typed(
       const assets::finalise_context &context,
-      font_family &&intermediate
+      std::shared_ptr<font_family_data> &&intermediate
     ) const {
-        static_cast<void>(context);
-        return std::move(intermediate);
+        // Depth first, keeping each document's first appearance: a fallback, then its own chain, then the next.
+        std::vector<font_family> &chain = intermediate->chain;
+        const auto append = [&chain](const font_family &family) {
+            const auto same = [&family](const font_family &held) { return held.identity() == family.identity(); };
+            if (!family.is_tofu() && std::ranges::none_of(chain, same) && chain.size() < MAX_FONT_CHAIN) {
+                chain.push_back(family);
+            }
+        };
+        for (const assets::asset_id &document : intermediate->fallbacks) {
+            const auto handle = std::ranges::find(context.dependencies, document, &assets::asset_handle::id);
+            const font_family *family =
+              handle == context.dependencies.end() ? nullptr : handle->get<font_family>();
+            if (family == nullptr) {
+                continue;       // it failed, and the asset system said why
+            }
+            for (usize index = 0; index < family->chain_size(); ++index) {
+                append(family->chain_family(index));
+            }
+        }
+        return font_family(std::move(intermediate));
     }
 
     std::optional<font_family> font_family_loader::create_fallback_typed() const {

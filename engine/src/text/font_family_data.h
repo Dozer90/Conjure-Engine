@@ -2,7 +2,9 @@
 
 #include "conjure/text/font_document.h"
 #include "conjure/text/glyph_pool.h"
+#include "conjure/text/text_layout.h"
 
+#include "conjure/assets/asset_types.h"
 #include "conjure/core/result.h"
 #include "conjure/core/types.h"
 
@@ -22,9 +24,10 @@
 //   "CJFF", u32 FONT_PAYLOAD_VERSION
 //   u8 mode, u8 hinting, u8 licence type, u8 NOTICE file unread (0 or 1), u32 subpixelBelowPx
 //   i16 ascender, i16 descender, i16 lineGap, u16 0                     (the regular face's hhea, font units)
-//   string familyName, string copyright, string notice, string licenceText, string noticeText
+//   string familyName, string copyright, string notice, string licenceText, string noticeText, string missingFallback
 //                                                                       (u32 byte count + UTF-8 bytes each)
 //   -- the head ends here --
+//   u32 n, n x (u64 high, u64 low)                                      the 'fallback' documents' ids, in list order
 //   u32 face count, then each face:
 //     u8 style, u8 0, u16 unitsPerEm                                    ascending styles, the regular face first
 //     u32 n, n x (u32 code point, u16 glyph)                            ascending code points, glyph not 0
@@ -44,7 +47,13 @@
 
 namespace conjure::text::detail {
 
-    inline constexpr u32 FONT_PAYLOAD_VERSION = 2;
+    inline constexpr u32 FONT_PAYLOAD_VERSION = 3;
+
+    /// <summary>
+    /// The most families a chain holds after its own: a laid-out glyph names its family in 16 bits, the global fallback
+    /// included.
+    /// </summary>
+    inline constexpr usize MAX_FONT_CHAIN = 0xFFFE;
 
     /// <summary>
     /// The payload's head: everything but the faces.
@@ -65,6 +74,7 @@ namespace conjure::text::detail {
         // The document names a NOTICE file and the import could not read it; 'noticeText' is then empty, as it is for
         // a document that names none.
         bool noticeFileUnread = false;
+        std::string missingFallback = {};   // the first 'fallback' path the import found no document at; "" for none
 
         [[nodiscard]] bool operator==(const font_family_head &) const = default;
     };
@@ -160,13 +170,18 @@ namespace conjure::text::detail {
     ) noexcept;
 
     /// <summary>
-    /// A decoded payload. 'identity' is stamped by the loader (next_font_family_identity); it is not part of the bytes.
+    /// A decoded payload. The loader stamps 'identity' (next_font_family_identity) and 'document' and fills 'chain';
+    /// none of the three is part of the bytes.
     /// </summary>
     struct font_family_data {
         u64 identity = 0;
+        assets::asset_id document = {};
         font_family_head head = {};
         std::array<font_face_data, static_cast<usize>(font_face_style::COUNT)> faces = {};     // by style
         font_atlas_data atlas = {};                 // of a RASTER or SDF family; no page for a DYNAMIC one
+        std::vector<assets::asset_id> fallbacks = {};       // the documents of the 'fallback' list, in its order
+        // The rest of the effective chain (12.1.16), which the loader computes from 'fallbacks'.
+        std::vector<font_family> chain = {};
 
         /// <summary>
         /// The face text of a style draws with: its own, else the regular face.

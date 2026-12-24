@@ -3,7 +3,10 @@
   "version": 1,
   "name": "Inter",
   "faces": {
-    "regular": "Inter-Regular.ttf"
+    "regular": "Inter-Regular.ttf",
+    "bold": "Inter-Bold.ttf",
+    "italic": "Inter-Italic.ttf",
+    "boldItalic": "Inter-BoldItalic.ttf"
   },
   "licence": {
     "type": "OFL-1.1",

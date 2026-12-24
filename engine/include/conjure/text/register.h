@@ -29,7 +29,9 @@
 // Import failures join font_error (FONT_FACE_MISSING, FONT_FACE_INVALID, FONT_LICENCE_INVALID,
 // FONT_RASTERISER_MISSING, FONT_BAKE_FAILED), and so does a refused component (FONT_RASTERISER_MISMATCH). The
 // installed rasteriser is the one the DYNAMIC glyph pool uses (glyph_pool.h) and the import of a RASTER or SDF family
-// bakes with; without one, DYNAMIC glyphs draw nothing and a baked family does not import.
+// bakes with; without one, a DYNAMIC family does not load (FONT_RASTERISER_MISSING, one ERROR, and its text draws as
+// boxes) and a baked family does not import. A font whose 'fallback' names a document that is not in the project draws
+// without it, and its export is refused.
 
 namespace conjure::assets {
     class asset_type_registry;

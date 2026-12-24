@@ -78,7 +78,8 @@ TEST_SUITE("text/register") {
 
         CHECK(font->id == assets::asset_type_traits<font_family>::id());
         const assets::asset_type_flags fontFlags =
-          assets::asset_type_flags::COOK_WHEN_REFERENCED | assets::asset_type_flags::PINNED_FALLBACK;
+          assets::asset_type_flags::COOK_WHEN_REFERENCED | assets::asset_type_flags::PINNED_FALLBACK |
+          assets::asset_type_flags::RELOAD_WITH_DEPENDENCIES;
         CHECK(font->flags == fontFlags);
         CHECK(font->loader != nullptr);
         CHECK(static_cast<bool>(font->exportInspector));
@@ -121,6 +122,13 @@ TEST_SUITE("text/register") {
             CHECK(inspection.refusal.empty());
             CHECK(inspection.runtimeComponents.empty());
         }
+    }
+
+    TEST_CASE("font export inspector - a font whose fallback is not in the project is refused, naming it") {
+        text_import_fixture fixture = {};
+        const std::string_view members = R"("fallback": ["assets://fonts/gone.font.json"])";
+        const assets::asset_export_inspection inspection = inspect(fixture, font_payload(fixture, members));
+        CHECK(inspection.refusal.find("assets://fonts/gone.font.json") != std::string::npos);
     }
 
     TEST_CASE("font export inspector - DYNAMIC names freetype and an open licence lists copyright and text") {

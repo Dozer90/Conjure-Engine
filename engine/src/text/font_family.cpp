@@ -3,6 +3,7 @@
 #include "conjure/text/opentype_font.h"
 #include "conjure/text/text_layout.h"
 
+#include "conjure/core/assert.h"
 #include "conjure/core/error.h"
 #include "conjure/core/string_utils.h"
 
@@ -64,6 +65,11 @@ namespace conjure::text {
                     for (u32 shift = 0; shift < 32; shift += 8) {
                         u8_value(static_cast<u8>((value >> shift) & 0xFFu));
                     }
+                }
+
+                void u64_value(u64 value) {
+                    u32_value(static_cast<u32>(value & 0xFFFFFFFFu));
+                    u32_value(static_cast<u32>(value >> 32));
                 }
 
                 void bytes(std::span<const std::byte> data) {
@@ -139,6 +145,11 @@ namespace conjure::text {
                     return value;
                 }
 
+                [[nodiscard]] u64 u64_value() noexcept {
+                    const u64 low = u32_value();
+                    return low | (static_cast<u64>(u32_value()) << 32);
+                }
+
                 // A count of records of 'recordBytes' each that must fit in what is left, so a damaged count cannot
                 // make the caller reserve more than the payload holds.
                 [[nodiscard]] u32 count(usize recordBytes) noexcept {
@@ -186,6 +197,7 @@ namespace conjure::text {
             head.notice = reader.text();
             head.licenceText = reader.text();
             head.noticeText = reader.text();
+            head.missingFallback = reader.text();
             if (reader.failed()) {
                 return font_payload_error("the head is truncated");
             }
@@ -195,9 +207,9 @@ namespace conjure::text {
             }
             const bool utf8 = core::str::is_valid_utf8(head.familyName) && core::str::is_valid_utf8(head.copyright) &&
               core::str::is_valid_utf8(head.notice) && core::str::is_valid_utf8(head.licenceText) &&
-              core::str::is_valid_utf8(head.noticeText);
+              core::str::is_valid_utf8(head.noticeText) && core::str::is_valid_utf8(head.missingFallback);
             if (!utf8) {
-                return font_payload_error("a name or licence text is not UTF-8");
+                return font_payload_error("a name, licence text or path is not UTF-8");
             }
             head.mode = static_cast<font_render_mode>(mode);
             head.hinting = static_cast<font_hinting>(hinting);
@@ -479,6 +491,13 @@ namespace conjure::text {
             writer.text(data.head.notice);
             writer.text(data.head.licenceText);
             writer.text(data.head.noticeText);
+            writer.text(data.head.missingFallback);
+
+            writer.u32_value(static_cast<u32>(data.fallbacks.size()));
+            for (const assets::asset_id &document : data.fallbacks) {
+                writer.u64_value(document.high());
+                writer.u64_value(document.low());
+            }
 
             const auto present = [](const font_face_data &face) { return face.present(); };
             writer.u32_value(static_cast<u32>(std::count_if(data.faces.begin(), data.faces.end(), present)));
@@ -506,6 +525,17 @@ namespace conjure::text {
             }
             font_family_data data = {};
             data.head = std::move(head).value();
+
+            const u32 fallbackCount = reader.count(16);
+            data.fallbacks.reserve(fallbackCount);
+            for (u32 index = 0; index < fallbackCount; ++index) {
+                const u64 high = reader.u64_value();
+                const u64 low = reader.u64_value();
+                data.fallbacks.emplace_back(high, low);
+            }
+            if (reader.failed()) {
+                return font_payload_error("the fallback list is truncated");
+            }
 
             const u32 faceCount = reader.u32_value();
             if (reader.failed() || faceCount == 0 || faceCount > data.faces.size()) {
@@ -585,9 +615,17 @@ namespace conjure::text {
         return mData == nullptr ? DEFAULT_SUBPIXEL_BELOW_PX : mData->head.subpixelBelowPx;
     }
 
+    assets::asset_id font_family::document() const noexcept {
+        return mData == nullptr ? assets::asset_id() : mData->document;
+    }
+
     bool font_family::has_face(font_face_style style) const noexcept {
         const usize index = static_cast<usize>(style);
         return mData != nullptr && index < mData->faces.size() && mData->faces[index].present();
+    }
+
+    font_face_style font_family::face_of(font_face_style style) const noexcept {
+        return has_face(style) ? style : font_face_style::REGULAR;
     }
 
     line_metrics font_family::metrics_at(f32 sizePx) const noexcept {
@@ -656,6 +694,27 @@ namespace conjure::text {
             return {};
         }
         return mData->face(style).program;
+    }
+
+    usize font_family::chain_size() const noexcept {
+        return mData == nullptr ? 1 : 1 + mData->chain.size();
+    }
+
+    const font_family &font_family::chain_family(usize index) const noexcept {
+        CONJURE_ASSERT(index < chain_size(), "a font family's chain has fewer families");
+        return index == 0 || index >= chain_size() ? *this : mData->chain[index - 1];
+    }
+
+    font_chain_glyph font_family::find_in_chain(char32_t character, font_face_style style) const noexcept {
+        const usize count = chain_size();
+        for (usize index = 0; index < count; ++index) {
+            const font_family &family = chain_family(index);
+            const u16 glyph = family.glyph_for(character, style);
+            if (glyph != 0) {
+                return {.family = static_cast<u16>(index), .glyph = glyph, .face = family.face_of(style)};
+            }
+        }
+        return {.face = face_of(style)};
     }
 
     font_licence_record font_family::licence() const noexcept {

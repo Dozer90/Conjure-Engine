@@ -50,6 +50,21 @@ namespace {
         rig.fonts.family = fixture.family_of(conjure::testing::make_ligature_font(), members);
     }
 
+    constexpr assets::asset_id LABEL_TEST_FALLBACK_ID(0x5A, 0x01);
+
+    // A family of the test font with U+0416 as well, loaded from LABEL_TEST_FALLBACK_ID, with these document members.
+    [[nodiscard]] text::font_family label_test_fallback(std::string_view members) {
+        conjure::testing::ligature_font_options options = {};
+        options.extraGlyphs = 1;
+        options.extraGlyphsInked = true;
+        options.extraCharacters = {{u'\u0416', conjure::testing::glyph_id(conjure::testing::ligature_glyph::COUNT)}};
+        text::testing::text_import_fixture fixture = {};
+        const text::font_family family = fixture.family_of(conjure::testing::make_ligature_font(options), members);
+        return text::testing::edited_family(family, [](text::detail::font_family_data &data) {
+            data.document = LABEL_TEST_FALLBACK_ID;
+        });
+    }
+
     // The image of a character of the rig's family at a size.
     [[nodiscard]] text::glyph_placement label_test_image(
       const paint_rig &rig,
@@ -316,14 +331,84 @@ TEST_SUITE("ui/label_text") {
         CHECK(logs.count(core::log_level::WARN) == 1);
     }
 
-    TEST_CASE("label - a character a baked family lacks and a glyph it could not bake draw the tofu box") {
+    TEST_CASE("label - a baked family draws its own missing glyph for a character it lacks, and the tofu box for a "
+              "glyph it could not bake") {
         paint_rig rig = {};
         label_test_family(rig, LABEL_TEST_SDF);
-        // 'Z' is not in the font, and the rasteriser refused '!' at the import: two boxes of four sides each.
+        // 'Z' is not in the font, so glyph 0; the rasteriser refused '!' at the import: a box of four sides.
         static_cast<void>(rig.show(screen_json(label_test_node(2, "a Z!", 20.0f))));
         rig.frame();
-        CHECK(rig.quads_of(draw_material::SDF_TEXT) == 1);
+        CHECK(rig.quads_of(draw_material::SDF_TEXT) == 2);
+        CHECK(rig.quads_of(draw_material::SOLID) == 4);
+    }
+
+    TEST_CASE("label - a character whose image the family's pages do not hold draws the tofu box") {
+        paint_rig rig = {};
+        label_test_family(rig, LABEL_TEST_SDF);
+        rig.fonts.family = text::testing::edited_family(rig.fonts.family, [](text::detail::font_family_data &data) {
+            std::erase_if(data.atlas.images, [](const text::detail::font_atlas_image &image) {
+                return image.key.glyph != 0;
+            });
+        });
+        static_cast<void>(rig.show(screen_json(label_test_node(2, "a", 20.0f))));
+        rig.frame();
+        CHECK(rig.quads_of(draw_material::SDF_TEXT) == 0);
+        CHECK(rig.quads_of(draw_material::SOLID) == 4);
+    }
+
+    TEST_CASE("label - a missing glyph without ink draws the tofu box, and any other glyph without ink nothing") {
+        paint_rig rig = {};
+        label_test_family(rig, LABEL_TEST_SDF);
+        rig.fonts.family = text::testing::edited_family(rig.fonts.family, [](text::detail::font_family_data &data) {
+            for (text::detail::font_atlas_image &image : data.atlas.images) {
+                image.placement = image.key.glyph == 0 ? text::glyph_placement{} : image.placement;
+            }
+        });
+        // ' ' has no ink either.
+        static_cast<void>(rig.show(screen_json(label_test_node(2, "Z Z", 20.0f))));
+        rig.frame();
+        CHECK(rig.quads_of(draw_material::SDF_TEXT) == 0);
         CHECK(rig.quads_of(draw_material::SOLID) == 8);
+    }
+
+    TEST_CASE("label - a run of an SDF font and a DYNAMIC fallback paints in text order, a command for each stretch") {
+        paint_rig rig = {};
+        label_test_family(rig, LABEL_TEST_SDF);
+        const text::font_family fallback = label_test_fallback({});
+        rig.fonts.family = text::testing::with_chain(rig.fonts.family, {fallback});
+        static_cast<void>(rig.show(screen_json(label_test_node(2, "aa\\u0416\\u0416a", 20.0f))));
+        rig.frame();
+
+        REQUIRE(rig.out.commands.size() == 3);
+        const draw_command &before = rig.out.commands[0];
+        const draw_command &middle = rig.out.commands[1];
+        const draw_command &after = rig.out.commands[2];
+        CHECK(before.material == draw_material::SDF_TEXT);
+        CHECK(before.indexCount == 12);
+        CHECK(middle.material == draw_material::COVERAGE_TEXT);
+        CHECK(middle.glyphs.from == glyph_page_ref::source::DYNAMIC_POOL);
+        CHECK(middle.indexCount == 12);
+        CHECK(after.material == draw_material::SDF_TEXT);
+        CHECK(after.indexCount == 6);
+        CHECK(after.effect == before.effect);
+        CHECK(rig.pool.stats().glyphsRasterised >= 1);
+        CHECK(rig.quads_of(draw_material::SOLID) == 0);
+    }
+
+    TEST_CASE("label - a glyph of a baked fallback names that font's pages, and a steady frame allocates nothing") {
+        paint_rig rig = {};
+        const text::font_family fallback =
+          label_test_fallback(R"("render": {"mode": "SDF"}, "glyphs": {"sets": ["BASIC_LATIN", "CYRILLIC"]})");
+        rig.fonts.family = text::testing::with_chain(rig.fonts.family, {fallback});
+        static_cast<void>(rig.show(screen_json(label_test_node(2, "a\\u0416", 20.0f))));
+        rig.frame();
+        REQUIRE(rig.out.commands.size() == 2);
+        CHECK(rig.out.commands[0].glyphs.from == glyph_page_ref::source::DYNAMIC_POOL);
+        CHECK(rig.out.commands[1].material == draw_material::SDF_TEXT);
+        CHECK(rig.out.commands[1].glyphs.from == glyph_page_ref::source::FONT_PAGE);
+        CHECK(rig.out.commands[1].glyphs.font == LABEL_TEST_FALLBACK_ID);
+        rig.frame();
+        CONJURE_CHECK_NO_ALLOCATIONS(rig.frame());
     }
 
     TEST_CASE("label - baked text needs no glyph pool, and a steady frame of it allocates nothing") {

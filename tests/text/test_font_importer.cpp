@@ -1,5 +1,7 @@
 #include "conjure/testing/doctest.h"
+#include "conjure/testing/log_capture.h"
 #include "conjure/testing/truetype_builder.h"
+#include "fake_glyph_rasteriser.h"
 #include "text_test_support.h"
 
 #include "conjure/text/byte_reader.h"
@@ -11,13 +13,23 @@
 
 #include "conjure/assets/asset_cache.h"
 #include "conjure/assets/asset_database.h"
+#include "conjure/assets/asset_manager.h"
+#include "conjure/assets/asset_ref.h"
+#include "conjure/assets/asset_source.h"
 #include "conjure/assets/asset_types.h"
+#include "conjure/assets/assets_error.h"
+#include "conjure/assets/file_watcher.h"
+#include "conjure/assets/hot_reload.h"
 #include "conjure/core/jobs/job_system.h"
 #include "conjure/core/json/document.h"
+#include "conjure/core/log.h"
+#include "conjure/core/vfs/memory_file_system.h"
 
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <initializer_list>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -27,7 +39,8 @@
 // The font importers (docs/design/19_ui_system.md 12.1.5, 12.1.10, 12.1.14, 21.1): a font document cooks the metrics
 // the reader computes (the whole character map, advances, line metrics) of each of its faces, and kerning for the
 // characters of its glyph sets, its ranges and its glyph list, with the faces' programs and the licence record; a font
-// file keeps its facts; a licence text is checked to be UTF-8; and each refusal names the file.
+// file keeps its facts; a licence text is checked to be UTF-8; and each refusal names the file. A project of fonts that
+// list each other as fallbacks (12.1.16): the order of a chain, a fallback that fails, a cycle, and an edited list.
 
 using namespace conjure;
 using namespace conjure::text;
@@ -171,6 +184,125 @@ namespace {
         positioned.outlineGlyphs = true;
         positioned.gpos = conjure::testing::build_gpos(gpos);
         return {kerned_font(), make_ligature_font(positioned)};
+    }
+
+    /// <summary>
+    /// A project whose fonts the asset system imports, loads and reloads, as the editor does. The faces have a
+    /// character each besides the test font's own.
+    /// </summary>
+    class font_project {
+        public:
+            scoped_fake_rasteriser rasteriser = {};
+            core::vfs::memory_file_system fileSystem = {};
+            core::jobs::job_system jobs = {};
+            assets::importer_registry importers = {};
+            std::unique_ptr<assets::asset_manager> manager = {};
+            std::unique_ptr<assets::asset_database> database = {};
+            std::unique_ptr<assets::polling_file_watcher> watcher = {};
+            std::unique_ptr<assets::hot_reload_controller> controller = {};
+
+        public:
+            font_project() {
+                core::jobs::job_system_desc jobsDesc = {};
+                jobsDesc.workerCount = 0;
+                CONJURE_REQUIRE_OK(jobs.start(jobsDesc));
+                assets::asset_manager_desc desc = {};
+                desc.jobs = &jobs;
+                manager = std::make_unique<assets::asset_manager>(std::move(desc));
+                CONJURE_REQUIRE_OK(register_asset_types(manager->types(), importers));
+                database = std::make_unique<assets::asset_database>(fileSystem, importers, manager->types(), &jobs);
+                CONJURE_REQUIRE_OK(database->add_mount("assets", "assets"));
+                CONJURE_REQUIRE_OK(database->open(".conjure/cache", "test"));
+                manager->swap_source(std::make_unique<assets::cache_asset_source>(*database->cache(), *database));
+                watcher = std::make_unique<assets::polling_file_watcher>(fileSystem, jobs, 0.0);
+                controller = std::make_unique<assets::hot_reload_controller>(*database, *manager, *watcher, jobs);
+                watcher->add_root("assets");
+            }
+
+            ~font_project() {
+                controller.reset();
+                watcher.reset();
+                manager->shutdown();
+                manager.reset();
+                database.reset();
+                jobs.stop();
+            }
+
+            font_project(const font_project &) = delete;
+            font_project &operator=(const font_project &) = delete;
+
+        public:
+            /// <summary>
+            /// Writes "assets/<name>.font.json", whose face has 'character', with these document members.
+            /// </summary>
+            void write_font(std::string_view name, char16_t character, std::string_view members = {}) {
+                ligature_font_options options = {};
+                options.extraGlyphs = 1;
+                options.extraCharacters = {{character, glyph_id(ligature_glyph::COUNT)}};
+                const std::string face = std::string(name) + ".ttf";
+                CONJURE_REQUIRE_OK(fileSystem.write_file("assets/" + face, make_ligature_font(options)));
+                write_document(name, members);
+            }
+
+            void write_document(std::string_view name, std::string_view members) {
+                const std::string text = font_document_text(std::string(name) + ".ttf", members);
+                CONJURE_REQUIRE_OK(fileSystem.write_file("assets/" + std::string(name) + ".font.json", bytes_of(text)));
+            }
+
+            /// <summary>
+            /// Scans, imports what is stale, and takes that as what the watcher has seen.
+            /// </summary>
+            [[nodiscard]] assets::import_report import_all() {
+                CONJURE_REQUIRE_OK(database->scan());
+                const core::result<assets::import_report> report = database->import_stale(jobs);
+                CONJURE_REQUIRE_OK(report);
+                CONJURE_REQUIRE_OK(watcher->snapshot());
+                return report.value();
+            }
+
+            /// <summary>
+            /// Imports and reloads what changed since: two passes of the watcher, which waits for a file to settle.
+            /// </summary>
+            void reload_changes() {
+                CONJURE_REQUIRE_OK(watcher->scan_now());
+                CONJURE_REQUIRE_OK(watcher->scan_now());
+                controller->update();
+                manager->flush();
+            }
+
+            [[nodiscard]] assets::asset_id id_of(std::string_view name) const {
+                const std::optional<assets::asset_id> id =
+                  database->find_by_path("assets://" + std::string(name) + ".font.json");
+                REQUIRE(id.has_value());
+                return *id;
+            }
+
+            [[nodiscard]] assets::asset_handle load(std::string_view name) {
+                assets::asset_handle handle = manager->load(id_of(name));
+                manager->flush();
+                return handle;
+            }
+    };
+
+    // "fallback" with these documents of the project, in order.
+    [[nodiscard]] std::string fallback_member(std::initializer_list<std::string_view> names) {
+        std::string text = {};
+        for (const std::string_view name : names) {
+            text += text.empty() ? "\"fallback\": [" : ", ";
+            text += "\"assets://" + std::string(name) + ".font.json\"";
+        }
+        return text + "]";
+    }
+
+    // The names of the families of a loaded font's chain, comma-separated.
+    [[nodiscard]] std::string chain_names(const assets::asset_handle &handle) {
+        const font_family &family = CONJURE_REQUIRE_NOT_NULL(handle.get<font_family>());
+        std::string names = {};
+        for (usize index = 0; index < family.chain_size(); ++index) {
+            names += index == 0 ? "" : ",";
+            names += CONJURE_REQUIRE_NOT_NULL(family.chain_family(index).data().get()).head.familyName;
+        }
+        return names;
     }
 }
 
@@ -724,6 +856,155 @@ TEST_SUITE("text/font_importer") {
             CHECK(cooked_kerning() == 0);
         }
         jobs.stop();
+    }
+
+    TEST_CASE("font fallbacks - a chain is depth first with each family once, and the family's own characters first") {
+        font_project project = {};
+        project.write_font("a", u'\u0410', fallback_member({"b", "c"}));
+        project.write_font("b", u'\u0411', fallback_member({"d"}));
+        project.write_font("c", u'\u0412', fallback_member({"d", "e"}));
+        project.write_font("d", u'\u0413');
+        project.write_font("e", u'\u0414');
+        CHECK(project.import_all().failures.empty());
+
+        const assets::asset_handle a = project.load("a");
+        CHECK(chain_names(a) == "a,b,d,c,e");
+        const font_family &family = CONJURE_REQUIRE_NOT_NULL(a.get<font_family>());
+        CHECK(family.document() == project.id_of("a"));
+        CHECK(family.chain_family(2).document() == project.id_of("d"));
+        CHECK(family.find_in_chain(U'a').family == 0);
+        CHECK(family.find_in_chain(U'\u0410').family == 0);
+        CHECK(family.find_in_chain(U'\u0411').family == 1);
+        CHECK(family.find_in_chain(U'\u0413').family == 2);
+        CHECK(family.find_in_chain(U'\u0412').family == 3);
+        CHECK(family.find_in_chain(U'\u0414').family == 4);
+        CHECK(family.find_in_chain(U'\u0415').glyph == 0);
+        CHECK(chain_names(project.load("c")) == "c,d,e");
+    }
+
+    TEST_CASE("font fallbacks - an edited list, of the font or of a fallback, changes the chain without importing the "
+              "fonts that list it") {
+        font_project project = {};
+        project.write_font("a", u'\u0410', fallback_member({"b"}));
+        project.write_font("b", u'\u0411');
+        project.write_font("c", u'\u0412');
+        CHECK(project.import_all().failures.empty());
+        const assets::asset_handle a = project.load("a");
+        const assets::asset_handle b = project.load("b");
+        REQUIRE(chain_names(a) == "a,b");
+        const u64 before = CONJURE_REQUIRE_NOT_NULL(a.get<font_family>()).identity();
+        CHECK(CONJURE_REQUIRE_NOT_NULL(a.get<font_family>()).find_in_chain(U'\u0412').glyph == 0);
+
+        project.write_document("b", fallback_member({"c"}));
+        project.reload_changes();
+        CHECK(project.controller->last_report().sourcesReimported == 1);
+        CHECK(chain_names(b) == "b,c");
+        CHECK(chain_names(a) == "a,b,c");
+        // A new identity, so no run or measured label laid out before is reused.
+        const font_family &reloaded = CONJURE_REQUIRE_NOT_NULL(a.get<font_family>());
+        CHECK(reloaded.identity() != before);
+        CHECK(reloaded.find_in_chain(U'\u0412').family == 2);
+        CHECK(reloaded.chain_family(1).identity() == CONJURE_REQUIRE_NOT_NULL(b.get<font_family>()).identity());
+
+        project.write_document("a", fallback_member({"c", "b"}));
+        project.reload_changes();
+        CHECK(chain_names(a) == "a,c,b");
+    }
+
+    TEST_CASE("font fallbacks - a RASTER font draws a character outside its bake with its DYNAMIC fallback") {
+        font_project project = {};
+        const std::string raster = R"("render": {"mode": "RASTER", "raster": {"sizes": [20], "scales": [1]}}, )";
+        // Both faces have the character, and the RASTER font's glyph sets do not name it.
+        project.write_font("pixel", u'\u0416', raster + fallback_member({"names"}));
+        project.write_font("names", u'\u0416');
+        CHECK(project.import_all().failures.empty());
+        const assets::asset_handle pixel = project.load("pixel");
+        const font_family &family = CONJURE_REQUIRE_NOT_NULL(pixel.get<font_family>());
+        REQUIRE(family.mode() == font_render_mode::RASTER);
+        CHECK(family.find_in_chain(U'a').family == 0);
+        const font_chain_glyph found = family.find_in_chain(U'\u0416');
+        CHECK(found.family == 1);
+        CHECK(found.glyph != 0);
+        CHECK(family.chain_family(1).mode() == font_render_mode::DYNAMIC);
+    }
+
+    TEST_CASE("font fallbacks - a font that does not load is left out of the chains, and those still load") {
+        font_project project = {};
+        project.write_font("a", u'\u0410', fallback_member({"broken", "c"}));
+        project.write_font("broken", u'\u0411');
+        project.write_font("c", u'\u0412');
+        CONJURE_REQUIRE_OK(project.fileSystem.write_file("assets/broken.ttf", bytes_of("not a font")));
+        conjure::testing::log_capture logs = {};
+        logs.allow_errors();
+        CHECK_FALSE(project.import_all().failures.empty());
+        const assets::asset_handle a = project.load("a");
+        REQUIRE(a.state() == assets::asset_state::LOADED);
+        CHECK(chain_names(a) == "a,c");
+        CHECK(logs.count(core::log_level::ERR) > 0);
+    }
+
+    TEST_CASE("font fallbacks - fonts that list each other are refused at the import and at the load") {
+        font_project project = {};
+        project.write_font("a", u'\u0410', fallback_member({"b"}));
+        project.write_font("b", u'\u0411', fallback_member({"a"}));
+        conjure::testing::log_capture logs = {};
+        logs.allow_errors();
+        static_cast<void>(project.import_all());
+        for (const std::string_view name : {"a", "b"}) {
+            CAPTURE(name);
+            const std::optional<assets::asset_record> record = project.database->find(project.id_of(name));
+            REQUIRE(record.has_value());
+            CHECK(record->status == assets::asset_record_status::CYCLIC_DEPENDENCY);
+            CHECK(logs.contains(core::log_level::WARN, project.id_of(name).to_string()));
+            const assets::asset_handle handle = project.load(name);
+            CHECK(handle.state() == assets::asset_state::FAILED);
+            CHECK(
+              CONJURE_REQUIRE_NOT_NULL(project.manager->last_error(project.id_of(name)))
+                .is(assets::assets_error::CYCLIC_DEPENDENCY)
+            );
+        }
+    }
+
+    TEST_CASE("font fallbacks - a list names documents of the project, and a path with none warns") {
+        font_project project = {};
+        project.write_font("a", u'\u0410', fallback_member({"gone", "b"}));
+        project.write_font("b", u'\u0411');
+        const assets::import_report report = project.import_all();
+        CHECK(report.failures.empty());
+        REQUIRE(report.warnings.size() == 1);
+        CHECK(contains(report.warnings.front(), "assets://gone.font.json"));
+        CHECK(chain_names(project.load("a")) == "a,b");
+    }
+
+    TEST_CASE("font_family loader - without a rasteriser a DYNAMIC family fails and a baked one loads") {
+        for (const bool baked : {false, true}) {
+            CAPTURE(baked);
+            font_project project = {};
+            project.write_font(
+              "a",
+              u'\u0410',
+              baked ? R"("render": {"mode": "RASTER", "raster": {"sizes": [20], "scales": [1]}})" : ""
+            );
+            CHECK(project.import_all().failures.empty());
+            detail::install_glyph_rasteriser(nullptr);
+            conjure::testing::log_capture logs = {};
+            logs.allow_errors();
+            const assets::asset_handle a = project.load("a");
+            if (baked) {
+                CHECK(a.state() == assets::asset_state::LOADED);
+                CHECK(logs.count(core::log_level::ERR) == 0);
+                continue;
+            }
+            CHECK(a.state() == assets::asset_state::FAILED);
+            // The asset system's own code, with the loader's answer in the text.
+            const core::error &failure = CONJURE_REQUIRE_NOT_NULL(project.manager->last_error(project.id_of("a")));
+            CHECK(failure.is(assets::assets_error::LOAD_FAILED));
+            CHECK(contains(failure.message(), "FONT_RASTERISER_MISSING"));
+            // One ERROR, and the tofu family in its place.
+            CHECK(logs.count(core::log_level::ERR) == 1);
+            const assets::asset_ref<font_family> ref = project.manager->bind<font_family>(project.id_of("a"));
+            CHECK(CONJURE_REQUIRE_NOT_NULL(project.manager->get_or_fallback(ref)).is_tofu());
+        }
     }
 
     TEST_CASE("font_importer - a file that no longer matches its origin's SHA-256 warns") {

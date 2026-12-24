@@ -58,9 +58,9 @@ namespace conjure::text {
     inline constexpr u32 NO_GLYPH_REQUEST = 0xFFFFFFFFu;
 
     /// <summary>
-    /// One rasterised glyph: the family payload's identity, face, size in quarter pixels, glyph, subpixel phase and
-    /// outline width in quarter pixels (0 until outlines are drawn). At or above the family's subpixel_below_px() the
-    /// pool rasterises one phase, whatever the key asks.
+    /// One rasterised glyph: the family payload's identity, face (the font_face_style font_family::face_of gives), size
+    /// in quarter pixels, glyph, subpixel phase and outline width in quarter pixels (0 until outlines are drawn). At or
+    /// above the family's subpixel_below_px() the pool rasterises one phase, whatever the key asks.
     /// </summary>
     struct glyph_key {
         u64 family = 0;

@@ -15,6 +15,7 @@
 #include <atomic>
 #include <cstddef>
 #include <stop_token>
+#include <string>
 #include <vector>
 
 // The game UI runtime (docs/design/19_ui_system.md 4, 8.5, 8.6, 8.8, 10.10, 16.4) driven through its frame steps on
@@ -287,6 +288,25 @@ TEST_SUITE("ui/ui_runtime") {
         CHECK(rig.runtime.counters().paintsRun == settled.paintsRun + 2);
     }
 
+    TEST_CASE("ui_runtime - a letter no font has is reported once, not in each frame that lays it out") {
+        conjure::testing::log_capture logs = {};
+        runtime_rig rig = {};
+        const instance_handle hud = rig.create_shown();
+        CONJURE_CHECK_OK(rig.set_int(hud, RUNTIME_TEST_HEALTH, 60));
+        rig.frame();
+        CHECK(logs.contains(core::log_level::WARN, "U+0036") == static_cast<bool>(CONJURE_DEV_TOOLS_ENABLED));
+
+        // The health label, "HP 60" so far, has other text of the same letters in each frame.
+        const u32 warnings = logs.count(core::log_level::WARN);
+        const u64 layouts = rig.runtime.counters().layoutsRun;
+        for (const i32 health : {600, 606, 660, 666, 66}) {
+            CONJURE_CHECK_OK(rig.set_int(hud, RUNTIME_TEST_HEALTH, health));
+            rig.frame();
+        }
+        CHECK(rig.runtime.counters().layoutsRun == layouts + 5);
+        CHECK(logs.count(core::log_level::WARN) == warnings);
+    }
+
     TEST_CASE("ui_runtime - a frame that drew stand-in glyphs paints again until every glyph is resident") {
         text::glyph_pool_desc pool = {};
         pool.rasterisePerFrame = 1;
@@ -470,7 +490,14 @@ TEST_SUITE("ui/ui_runtime") {
         }
         CONJURE_CHECK_OK(rig.set_int(hud, RUNTIME_TEST_HEALTH, 60));
         rig.runtime.publish(++rig.frameIndex);
-        CHECK(logs.count(core::log_level::WARN) == 1);
+        // The test font lacks letters of the HUD's labels, which warns too, once for each letter.
+        const auto dropWarnings = [&logs]() {
+            const std::vector<std::string> warnings = logs.messages(core::log_level::WARN);
+            return std::ranges::count_if(warnings, [](const std::string &warning) {
+                return warning.find("occurrences were dropped") != std::string::npos;
+            });
+        };
+        CHECK(dropWarnings() == 1);
         CHECK(logs.contains(core::log_level::WARN, "3 UI event occurrences were dropped"));
         REQUIRE(rig.runtime.take_events(rig.records, rig.payload) == MAX_QUEUED_OCCURRENCES);
         CHECK(rig.records.front().event == RUNTIME_TEST_PAUSE_CLICKED);
@@ -478,7 +505,7 @@ TEST_SUITE("ui/ui_runtime") {
         const auto isHealth = [](const event_delivery &record) { return record.event == RUNTIME_TEST_HEALTH; };
         CHECK(std::count_if(rig.records.begin(), rig.records.end(), isHealth) == 1);
         rig.runtime.publish(++rig.frameIndex);
-        CHECK(logs.count(core::log_level::WARN) == 1);
+        CHECK(dropWarnings() == 1);
     }
 
     TEST_CASE("ui_runtime - destroy_all_instances ends everything and releases nothing") {

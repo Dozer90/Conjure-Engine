@@ -66,13 +66,19 @@ namespace conjure::ui::detail {
     };
 
     /// <summary>
-    /// One glyph of a label: where its pen sits (surface pixels; snapped, except for a scaled baked image) and what
-    /// the pool or the family's baked pages answered.
+    /// One glyph of a label: where its pen sits (surface pixels; snapped, except for a scaled baked image), what the
+    /// pool or its family's baked pages answered, and how its image draws. Each glyph has its own pages and material,
+    /// because a run may take its glyphs from several families of a fallback chain (12.1.16).
     /// </summary>
     struct glyph_slot {
         text::glyph_lookup lookup = {};
         f32 x = 0.0f;
         f32 advance = 0.0f;
+        glyph_page_ref pages = {.from = glyph_page_ref::source::DYNAMIC_POOL};      // the lookup sets the page
+        u32 pageSize = text::GLYPH_POOL_PAGE_SIZE;
+        text_effect effect = {};                // SDF_TEXT only
+        draw_material material = draw_material::COVERAGE_TEXT;
+        bool missing = false;                   // the missing-character glyph, which draws a box when it has no ink
     };
 
     /// <summary>
@@ -86,10 +92,6 @@ namespace conjure::ui::detail {
         f32 descender = 0.0f;
         f32 tofuStroke = 1.0f;                  // the tofu box's line width in pixels
         u32 colour = 0;
-        glyph_page_ref pages = {.from = glyph_page_ref::source::DYNAMIC_POOL};      // each glyph sets its page
-        u32 pageSize = text::GLYPH_POOL_PAGE_SIZE;
-        draw_material material = draw_material::COVERAGE_TEXT;
-        text_effect effect = {};                // SDF_TEXT only
     };
 
     /// <summary>
@@ -143,8 +145,8 @@ namespace conjure::ui::detail {
     );
 
     /// <summary>
-    /// Draws a run whose lookups are final: COVERAGE_TEXT quads from the pool's pages or a RASTER family's own,
-    /// SDF_TEXT quads from an SDF family's, the tofu box as SOLID quads.
+    /// Draws a run whose lookups are final, in text order: COVERAGE_TEXT quads from the pool's pages or a RASTER
+    /// family's own, SDF_TEXT quads from an SDF family's, the tofu box as SOLID quads.
     /// </summary>
     void draw_label(const text_run &run, std::span<const glyph_slot> glyphs, draw_writer &out);
 

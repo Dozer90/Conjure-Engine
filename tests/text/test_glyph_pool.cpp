@@ -42,6 +42,7 @@
 using namespace conjure;
 using namespace conjure::text;
 using namespace conjure::text::testing;
+using conjure::testing::ligature_font_options;
 using conjure::testing::make_ligature_font;
 
 namespace {
@@ -258,6 +259,40 @@ TEST_SUITE("text/glyph_pool") {
         pool.rasterise(nullptr);
         CHECK(pool.dirty_pages().empty());
         CHECK(pool.stats().glyphsRasterised == 1);
+    }
+
+    TEST_CASE("glyph_pool - a glyph of another face is rasterised from that face's program") {
+        const scoped_fake_rasteriser fake = {};
+        text_import_fixture fixture = {};
+        ligature_font_options options = {};
+        options.extraGlyphs = 1;
+        fixture.write("assets/fonts/face.ttf", make_ligature_font());
+        fixture.write("assets/fonts/bold.ttf", make_ligature_font(options));
+        fixture.write(
+          "assets/fonts/test.font.json",
+          R"({"format": "conjure.font", "version": 1, "faces": {"regular": "face.ttf", "bold": "bold.ttf"}})"
+        );
+        const core::result<assets::import_output> imported = fixture.import(FONT_IMPORTER_ID, "fonts/test.font.json");
+        CONJURE_REQUIRE_OK(imported);
+        const core::result<font_family> loaded = fixture.load(imported.value().assets.at(0).payload);
+        CONJURE_REQUIRE_OK(loaded);
+        const font_family &family = loaded.value();
+
+        glyph_pool pool = {};
+        glyph_key bold = key_of(family, 7, 30.0f);
+        bold.face = static_cast<u8>(font_face_style::BOLD);
+        const std::vector<glyph_key> keys = {key_of(family, 7, 30.0f), bold};
+        const std::vector<glyph_lookup> drawn = run_frame(pool, family, keys);
+        REQUIRE(drawn[0].status == glyph_lookup_status::CACHED);
+        REQUIRE(drawn[1].status == glyph_lookup_status::CACHED);
+        CHECK(drawn[0].placement != drawn[1].placement);
+        const detail::glyph_raster_request request = raster_of(family, bold);
+        const std::vector<u8> regularPixels = fake_glyph_pixels(family.font_program(), request);
+        const std::vector<u8> boldPixels = fake_glyph_pixels(family.font_program(font_face_style::BOLD), request);
+        REQUIRE(regularPixels != boldPixels);
+        CHECK(pixels_at(pool, drawn[0].placement) == regularPixels);
+        CHECK(pixels_at(pool, drawn[1].placement) == boldPixels);
+        CHECK(fake.counters().facesCreated == 2);
     }
 
     TEST_CASE("glyph_pool - a glyph with no ink is EMPTY, a refused glyph and the tofu family draw the tofu box") {

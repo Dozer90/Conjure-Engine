@@ -16,14 +16,18 @@
 #include <string_view>
 #include <vector>
 
-// The font family a font document cooks to, and this build's text layout: one line, one style, kerned, no fallback
-// chain and no wrapping (docs/design/19_ui_system.md 12.1.4, 12.1.5, 12.2, 12.4). layout() turns a run into positioned
-// glyphs and measure() gives its box without the glyphs; both read a fixed-capacity cache, so a steady frame allocates
-// nothing (22.2). The cooked payload is shared: a glyph pool face keeps a strong reference to it, so a hot reload that
-// retires the payload never frees the bytes under a frame that still draws them; a laid-out run holds glyph ids only.
+// The font family a font document cooks to, and this build's text layout: one line, one style, kerned, each character
+// from the first family of the chain that has it, no wrapping (docs/design/19_ui_system.md 12.1.4, 12.1.5, 12.1.16,
+// 12.2, 12.4). layout() turns a run into positioned glyphs and measure() gives its box without the glyphs; both read a
+// fixed-capacity cache, so a steady frame allocates nothing (22.2). The cooked payload is shared: a glyph pool face
+// keeps a strong reference to it, so a hot reload that retires the payload never frees the bytes under a frame that
+// still draws them; a laid-out run holds glyph ids and places in the chain only.
 //
 //   CONJURE_TRY_ASSIGN(const text::laid_out_text &laid, text::layout(cache, {.text = "Start", .style = style}));
-//   for (const text::positioned_glyph &glyph : laid.glyphs) { ... glyph pool lookup at glyph.penX ... }
+//   for (const text::positioned_glyph &glyph : laid.glyphs) {
+//       const text::font_family &family = cache.family_at(style.family, glyph.family);
+//       ... look glyph.glyph of glyph.face up in the family's glyph_atlas or the glyph pool, draw it at glyph.penX ...
+//   }
 
 namespace conjure::text {
 
@@ -56,11 +60,22 @@ namespace conjure::text {
     };
 
     /// <summary>
+    /// The glyph a chain of families draws a character with (font_family::find_in_chain).
+    /// </summary>
+    struct font_chain_glyph {
+        u16 family = 0;     // its place in the chain: font_family::chain_family()'s index, 0 the family asked
+        u16 glyph = 0;      // 0, the missing glyph of the family asked, when no family has the character
+        font_face_style face = font_face_style::REGULAR;    // the face that has the glyph
+
+        [[nodiscard]] bool operator==(const font_chain_glyph &) const noexcept = default;
+    };
+
+    /// <summary>
     /// A font document's cooked payload (asset type "conjure.text.font"): each face's font program, character
-    /// map, advances and kerning, the regular face's line metrics, and the document's render settings. Read-only and
-    /// shared; copies share one payload. The empty family is the tofu fallback: every character draws the missing-glyph
-    /// box. A style the family has no face for answers as its regular face, which text of that style draws with; a
-    /// glyph id belongs to the style it was asked with. This build's layout sets every run in the regular face.
+    /// map, advances and kerning, the regular face's line metrics, the document's render settings, and the families
+    /// its 'fallback' list leads to. Read-only and shared; copies share one payload. The empty family is the tofu
+    /// fallback: every character draws the missing-glyph box. A style the family has no face for answers as its regular
+    /// face, which text of that style draws with; a glyph id belongs to the style it was asked with.
     /// </summary>
     class CONJURE_API font_family {
         private:
@@ -90,6 +105,12 @@ namespace conjure::text {
             [[nodiscard]] u64 identity() const noexcept;
 
             /// <summary>
+            /// The font document this family was loaded from: whose pages a baked glyph of a fallback is in. The nil
+            /// id for the tofu family.
+            /// </summary>
+            [[nodiscard]] assets::asset_id document() const noexcept;
+
+            /// <summary>
             /// The document's render settings: its mode, its hinting and the pixel size below which a coverage glyph
             /// is rasterised at four subpixel phases.
             /// </summary>
@@ -101,6 +122,12 @@ namespace conjure::text {
             /// True when the family has a face of its own for a style; false for the tofu family.
             /// </summary>
             [[nodiscard]] bool has_face(font_face_style style) const noexcept;
+
+            /// <summary>
+            /// The face text of a style draws with: that style's when the family has it, else the regular one. There
+            /// is no synthetic bold or italic.
+            /// </summary>
+            [[nodiscard]] font_face_style face_of(font_face_style style) const noexcept;
 
             /// <summary>
             /// The regular face's line metrics at a pixel size (the em in pixels); every style of the family uses them.
@@ -134,6 +161,23 @@ namespace conjure::text {
             ) const noexcept;
 
             /// <summary>
+            /// The effective chain (12.1.16): this family, then the families its 'fallback' list leads to, depth first
+            /// and each once; a fallback that failed to load is left out. chain_size() is at least 1 and
+            /// chain_family(0) is this family; 'index' is below chain_size() (asserted).
+            /// </summary>
+            [[nodiscard]] usize chain_size() const noexcept;
+            [[nodiscard]] const font_family &chain_family(usize index) const noexcept;
+
+            /// <summary>
+            /// The first family of the chain whose face for a style has the character. A baked family has only the
+            /// characters its import baked.
+            /// </summary>
+            [[nodiscard]] font_chain_glyph find_in_chain(
+              char32_t character,
+              font_face_style style = font_face_style::REGULAR
+            ) const noexcept;
+
+            /// <summary>
             /// The document's licence record (12.1.10); UNDECLARED and empty for tofu.
             /// </summary>
             [[nodiscard]] font_licence_record licence() const noexcept;
@@ -150,11 +194,13 @@ namespace conjure::text {
     using font_ref = assets::asset_ref<font_family>;
 
     /// <summary>
-    /// How a run is set: its family and size (12.2). Later waves add weight, style, tracking and features.
+    /// How a run is set: its family, its size and its style (12.2). Later waves add tracking and features. A family of
+    /// the chain without a face of the style draws its characters with its regular one.
     /// </summary>
     struct text_style {
         font_family family = {};
         f32 sizePx = 16.0f;
+        font_face_style face = font_face_style::REGULAR;
     };
 
     /// <summary>
@@ -170,18 +216,21 @@ namespace conjure::text {
     };
 
     /// <summary>
-    /// A laid-out glyph: its id, its pen position on the line (pixels from the run's origin, kerning applied) and the
-    /// byte offset of the character it came from.
+    /// A laid-out glyph: its id, its pen position on the line (pixels from the run's origin, kerning applied), the
+    /// byte offset of the character it came from, the family it is a glyph of (layout_cache::family_at's index, 0 the
+    /// run's own) and that family's face. Glyph 0 is the missing glyph of the run's own family.
     /// </summary>
     struct positioned_glyph {
         u16 glyph = 0;
         f32 penX = 0.0f;
         u32 cluster = 0;
+        u16 family = 0;
+        font_face_style face = font_face_style::REGULAR;
     };
 
     /// <summary>
     /// A run's box: its size (width to the last advance, height one line), its baseline from the top, and whether
-    /// maxWidthPx cut it.
+    /// maxWidthPx cut it. The height and the baseline are the run's own family's, whichever families draw it.
     /// </summary>
     struct text_metrics {
         math::vec2 size = math::vec2(0.0f);
@@ -204,9 +253,10 @@ namespace conjure::text {
     inline constexpr u32 DEFAULT_LAYOUT_CACHE_ENTRIES = 1024;
 
     /// <summary>
-    /// The runs laid out recently, keyed by text, family identity, size and width limit: a fixed number of entries
-    /// reused least recently used first, so eviction allocates nothing once each entry has held its longest run. Main
-    /// thread only. A moved-from cache may only be assigned to or destroyed.
+    /// The runs laid out recently, keyed by text, family identity, style, size and width limit: a fixed number of
+    /// entries reused least recently used first, so eviction allocates nothing once each entry has held its longest
+    /// run. A fallback that reloads reloads the families that list it, so their identities change and their runs are
+    /// laid out again. Main thread only. A moved-from cache may only be assigned to or destroyed.
     /// </summary>
     class CONJURE_API layout_cache {
         private:
@@ -221,9 +271,18 @@ namespace conjure::text {
                 u64 family = 0;
                 u32 sizeBits = 0;
                 u32 maxWidthBits = 0;
+                font_face_style face = font_face_style::REGULAR;
                 u32 bucketNext = NO_ENTRY;
                 u32 newer = NO_ENTRY;
                 u32 older = NO_ENTRY;
+            };
+
+            // A character no family of a chain had, which the log names.
+            struct missing_character {
+                u64 family = 0;
+                char32_t character = 0;
+
+                [[nodiscard]] bool operator==(const missing_character &) const noexcept = default;
             };
 
             std::vector<entry> mEntries = {};
@@ -231,6 +290,9 @@ namespace conjure::text {
             u32 mUsed = 0;                      // entries holding a run
             u32 mNewest = 0;                    // the recency list's ends (entry indices)
             u32 mOldest = 0;
+            font_family mGlobalFallback = {};   // the tofu family for none
+            u64 mMissingCharacters = 0;
+            std::vector<missing_character> mReported = {};
 
         public:
             explicit layout_cache(u32 entryCapacity = DEFAULT_LAYOUT_CACHE_ENTRIES);
@@ -250,6 +312,27 @@ namespace conjure::text {
             void clear() noexcept;
 
             /// <summary>
+            /// The family that ends every chain (the engine font while the project setting `ui.engine_font_fallback` is
+            /// on, 12.1.16): it draws the characters a run's own chain lacks. The tofu family means none, the default.
+            /// Another family forgets every run, so the caller measures its text again. Text of the tofu family itself
+            /// stays tofu.
+            /// </summary>
+            void set_global_fallback(const font_family &family) noexcept;
+
+            /// <summary>
+            /// The family a glyph of a run is drawn with: positioned_glyph::family's place in the chain of the run's
+            /// 'family', or past its end the global fallback. Valid while 'family' and the global fallback are.
+            /// </summary>
+            [[nodiscard]] const font_family &family_at(const font_family &family, u16 index) const noexcept;
+
+            /// <summary>
+            /// How many characters no family had, over every run laid out so far; a run that is found in the cache
+            /// counts no more. Outside a Distribution build each such character is a warning, once for a family, in the
+            /// log (TEXT_CHARACTER_MISSING).
+            /// </summary>
+            [[nodiscard]] u64 missing_characters() const noexcept;
+
+            /// <summary>
             /// Lays out a run. Fails with INVALID_ARGUMENT on text that is not UTF-8, a size outside 1 to 4096 pixels,
             /// or a maxWidthPx that is negative or not finite; a tofu family lays out tofu boxes of the em's width.
             /// </summary>
@@ -261,6 +344,12 @@ namespace conjure::text {
             [[nodiscard]] core::result<text_metrics> measure(const layout_request &request);
 
         private:
+            [[nodiscard]] font_chain_glyph find_glyph(
+              const font_family &family,
+              char32_t character,
+              font_face_style style
+            ) const noexcept;
+            void report_missing(const font_family &family, char32_t character, std::string_view text);
             void unlink_recent(u32 index) noexcept;
             void link_newest(u32 index) noexcept;
     };

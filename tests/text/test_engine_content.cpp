@@ -79,7 +79,7 @@ TEST_SUITE("text/engine_content") {
         CHECK(sources == 6);
     }
 
-    TEST_CASE("engine content - the engine font document is canonical and names Inter's regular face and licence") {
+    TEST_CASE("engine content - the engine font document is canonical and names Inter's four faces and its licence") {
         core::vfs::native_file_system content(CONJURE_TEST_ENGINE_CONTENT_DIRECTORY, true);
         const core::result<std::string> text = content.read_text_file("fonts/inter/inter.font.json");
         REQUIRE(text.has_value());
@@ -90,6 +90,9 @@ TEST_SUITE("text/engine_content") {
         const font_document &document = parsed.value();
         CHECK(document.name == "Inter");
         CHECK(document.faces.regular == "Inter-Regular.ttf");
+        CHECK(document.faces.bold == "Inter-Bold.ttf");
+        CHECK(document.faces.italic == "Inter-Italic.ttf");
+        CHECK(document.faces.boldItalic == "Inter-BoldItalic.ttf");
         CHECK(document.effective_mode() == font_render_mode::DYNAMIC);
         REQUIRE(document.licence.has_value());
         CHECK(document.licence->type == font_licence_type::OFL_1_1);
@@ -132,7 +135,11 @@ TEST_SUITE("text/engine_content") {
         const std::optional<assets::asset_id> font = database.find_by_path("engine://fonts/inter/inter.font.json");
         REQUIRE(font.has_value());
         CHECK(database.type_of(*font) == assets::make_asset_type_id(FONT_TYPE_NAME));
-        CHECK(database.owners_of_side_file("engine://fonts/inter/Inter-Regular.ttf") == std::vector{*font});
+        for (const std::string_view face : {"Regular", "Bold", "Italic", "BoldItalic"}) {
+            CAPTURE(face);
+            const std::string path = "engine://fonts/inter/Inter-" + std::string(face) + ".ttf";
+            CHECK(database.owners_of_side_file(path) == std::vector{*font});
+        }
         // The engine font has no glyph list: no project's characters belong in it.
         CHECK(database.owners_of_side_file("engine://fonts/inter/inter.glyphs.json").empty());
         CHECK(database.owners_of_side_file("engine://fonts/inter/LICENSE.txt") == std::vector{*font});
@@ -150,6 +157,15 @@ TEST_SUITE("text/engine_content") {
         // Characters outside the document's sets, which a price or a player's name may hold.
         CHECK(family.value().glyph_for(U'\u20AC') != 0);
         CHECK(family.value().glyph_for(U'\u0141') != 0);
+        usize programBytes = 0;
+        for (const font_face_style style : {font_face_style::REGULAR, font_face_style::BOLD, font_face_style::ITALIC,
+               font_face_style::BOLD_ITALIC}) {
+            CHECK(family.value().has_face(style));
+            CHECK(family.value().units_per_em(style) == 2048);
+            CHECK(family.value().glyph_for(U'A', style) != 0);
+            programBytes += family.value().font_program(style).size();
+        }
+        CHECK(programBytes == 1674752);
 
         // A second scan finds every engine source unchanged: the hashes read the engine content, not the project.
         const core::result<assets::scan_report> rescanned = database.scan();

@@ -250,17 +250,17 @@ TEST_SUITE("ui/paint") {
         CHECK(rig.quads_of(draw_material::SOLID) == 3 * 4);
     }
 
-    TEST_CASE("paint - a missing character and a refused glyph draw the tofu box as solid quads and a space draws "
-              "nothing") {
+    TEST_CASE("paint - a missing character draws the font's own missing glyph, a refused glyph the tofu box as solid "
+              "quads and a space nothing") {
         paint_rig rig = {};
         conjure::testing::log_capture logs = {};
         static_cast<void>(rig.show(screen_json(paint_test_label(2, "a Z!", 20.0f))));
         rig.frame();
 
-        // 'a' from the pool; ' ' is empty; 'Z' is not in the font and '!' is refused by the rasteriser: two boxes of
-        // four sides each.
-        CHECK(rig.quads_of(draw_material::COVERAGE_TEXT) == 1);
-        CHECK(rig.quads_of(draw_material::SOLID) == 8);
+        // 'a' from the pool; ' ' is empty; 'Z' is not in the font, so glyph 0 from the pool; '!' is refused by the
+        // rasteriser: a box of four sides.
+        CHECK(rig.quads_of(draw_material::COVERAGE_TEXT) == 2);
+        CHECK(rig.quads_of(draw_material::SOLID) == 4);
         for (const draw_command &command : rig.commands_of(draw_material::SOLID)) {
             for (u32 index = command.firstIndex; index < command.firstIndex + command.indexCount; index += 6) {
                 CHECK(rig.out.vertices[rig.out.indices[index]].colour == pack_display_colour({1.0f, 1.0f, 1.0f, 1.0f}));

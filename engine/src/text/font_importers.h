@@ -9,6 +9,7 @@
 #include "conjure/core/types.h"
 
 #include <cstddef>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -20,14 +21,16 @@
 
 namespace conjure::text::detail {
 
-    inline constexpr u32 FONT_IMPORTER_VERSION = 2;
+    struct font_family_data;
+
+    inline constexpr u32 FONT_IMPORTER_VERSION = 3;
     inline constexpr u32 FONT_FILE_IMPORTER_VERSION = 2;
     inline constexpr u32 FONT_LICENCE_IMPORTER_VERSION = 1;
 
     /// <summary>
     /// The version of the font type's cooked payload (asset_type_desc::version).
     /// </summary>
-    inline constexpr u32 FONT_TYPE_VERSION = 2;
+    inline constexpr u32 FONT_TYPE_VERSION = 3;
 
     /// <summary>
     /// A font's family name from its 'name' table: the typographic family (name ID 16), else the family (1); a
@@ -38,7 +41,8 @@ namespace conjure::text::detail {
 
     /// <summary>
     /// `.font.json`: the document, its faces, its licence and NOTICE texts and its generated glyph list, cooked into a
-    /// family payload (font_family_data.h).
+    /// family payload (font_family_data.h) that depends on the fallback documents. A fallback path with no document is
+    /// a warning, and the export refuses the font.
     /// </summary>
     class font_importer final : public assets::asset_importer {
         public:
@@ -75,18 +79,21 @@ namespace conjure::text::detail {
     };
 
     /// <summary>
-    /// The family loader: decodes the payload and stamps a new identity; the fallback is the tofu family.
+    /// The family loader: decodes the payload, stamps a new identity and, once the fallbacks have loaded or failed,
+    /// flattens them into the family's chain, skipping the ones that failed. A DYNAMIC family fails with
+    /// FONT_RASTERISER_MISSING while no rasteriser is installed. The type's fallback is the tofu family.
     /// </summary>
-    class font_family_loader final : public assets::typed_asset_loader<font_family, font_family> {
+    class font_family_loader final
+        : public assets::typed_asset_loader<font_family, std::shared_ptr<font_family_data>> {
         protected:
-            [[nodiscard]] core::result<font_family> load_cpu_typed(
+            [[nodiscard]] core::result<std::shared_ptr<font_family_data>> load_cpu_typed(
               const assets::load_context &context,
               std::span<const std::byte> payloadBytes
             ) const override;
 
             [[nodiscard]] core::result<font_family> finalise_typed(
               const assets::finalise_context &context,
-              font_family &&intermediate
+              std::shared_ptr<font_family_data> &&intermediate
             ) const override;
 
             [[nodiscard]] std::optional<font_family> create_fallback_typed() const override;

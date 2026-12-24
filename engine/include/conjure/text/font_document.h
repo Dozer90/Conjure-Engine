@@ -48,7 +48,7 @@ namespace conjure::text {
         FONT_FACE_INVALID,          // a face file is not a font a rasteriser can read (the font check refuses it)
         FONT_LICENCE_INVALID,       // the licence or NOTICE file the document names is not UTF-8 text
         FONT_RASTERISER_MISMATCH,   // a rasteriser component of another build: its identity differs from the engine's
-        FONT_RASTERISER_MISSING,    // a RASTER or SDF family is imported and no rasteriser component is loaded
+        FONT_RASTERISER_MISSING,    // no rasteriser component to import a RASTER or SDF family or load a DYNAMIC one
         FONT_BAKE_FAILED,           // a RASTER or SDF family's glyphs do not fit the atlas pages the document allows
         COUNT
     };

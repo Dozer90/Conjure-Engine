@@ -56,21 +56,22 @@ namespace {
 
     /// <summary>
     /// Writes the tiny project with a DYNAMIC font family (assets://fonts/title.font.json over the engine font's
-    /// regular face) and exports it into 'outputDir' with the family cooked and the build's runtime copied.
+    /// regular face, with the engine font's licence) and exports it into 'outputDir' with the family cooked and the
+    /// build's runtime copied.
     /// </summary>
     void export_dynamic_font_project(const std::filesystem::path &projectDir, const std::filesystem::path &outputDir) {
         write_tiny_project(projectDir);
         write_file(
           projectDir / "assets" / "fonts" / "title.font.json",
           R"({"format": "conjure.font", "version": 1, "faces": {"regular": "title.ttf"}, )"
-          R"("render": {"mode": "DYNAMIC"}})"
+          R"("licence": {"type": "OFL-1.1", "file": "OFL.txt"}, "render": {"mode": "DYNAMIC"}})"
         );
+        const std::filesystem::path inter = runtime_bin_dir() / "engine" / "fonts" / "inter";
+        const std::filesystem::path fonts = projectDir / "assets" / "fonts";
         std::error_code copyError = {};
-        std::filesystem::copy_file(
-          runtime_bin_dir() / "engine" / "fonts" / "inter" / "Inter-Regular.ttf",
-          projectDir / "assets" / "fonts" / "title.ttf",
-          copyError
-        );
+        std::filesystem::copy_file(inter / "Inter-Regular.ttf", fonts / "title.ttf", copyError);
+        REQUIRE_FALSE(copyError);
+        std::filesystem::copy_file(inter / "LICENSE.txt", fonts / "OFL.txt", copyError);
         REQUIRE_FALSE(copyError);
 
         core::result<project> loaded = project::load(projectDir);

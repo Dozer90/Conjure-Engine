@@ -1,6 +1,7 @@
 #pragma once
 
 #include "conjure/testing/doctest.h"
+#include "fake_glyph_rasteriser.h"
 
 #include "conjure/text/register.h"
 #include "conjure/text/text_layout.h"
@@ -12,8 +13,12 @@
 #include "conjure/core/result.h"
 #include "conjure/core/uuid.h"
 #include "conjure/core/vfs/memory_file_system.h"
+#include "text/font_family_data.h"
+#include "text/glyph_rasteriser.h"
 
 #include <cstddef>
+#include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -50,6 +55,25 @@ namespace conjure::text::testing {
         }
         text += "}";
         return text;
+    }
+
+    /// <summary>
+    /// A family whose payload is a copy of this one's, changed by 'edit' and with an identity of its own.
+    /// </summary>
+    template <typename Edit>
+    [[nodiscard]] font_family edited_family(const font_family &family, Edit edit) {
+        std::shared_ptr<detail::font_family_data> data =
+          std::make_shared<detail::font_family_data>(CONJURE_REQUIRE_NOT_NULL(family.data().get()));
+        data->identity = detail::next_font_family_identity();
+        edit(*data);
+        return font_family(std::move(data));
+    }
+
+    /// <summary>
+    /// The family with these families as the rest of its chain.
+    /// </summary>
+    [[nodiscard]] inline font_family with_chain(const font_family &family, const std::vector<font_family> &chain) {
+        return edited_family(family, [&chain](detail::font_family_data &data) { data.chain = chain; });
     }
 
     /// <summary>
@@ -110,9 +134,15 @@ namespace conjure::text::testing {
             }
 
             /// <summary>
-            /// The family the registered loader makes of a payload (load_cpu, then finalise).
+            /// The family the registered loader makes of a payload (load_cpu, then finalise). A DYNAMIC family loads
+            /// only while a rasteriser is installed, as the engine installs one before it loads assets; where the case
+            /// has none, the fake is installed for the load.
             /// </summary>
             [[nodiscard]] core::result<font_family> load(std::span<const std::byte> payload) const {
+                std::optional<scoped_fake_rasteriser> fake = {};
+                if (detail::installed_glyph_rasteriser() == nullptr) {
+                    fake.emplace();
+                }
                 const assets::asset_loader *loader = types.find_loader(assets::make_asset_type_id(FONT_TYPE_NAME));
                 REQUIRE(loader != nullptr);
                 assets::load_context context = {};

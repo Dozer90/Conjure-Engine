@@ -123,6 +123,7 @@ namespace conjure::text {
 
         struct cached_face {
             u64 identity = 0;
+            u8 style = 0;
             std::unique_ptr<detail::glyph_face> face = {};      // null: the face could not be made
             std::string refusal = {};
         };
@@ -315,18 +316,19 @@ namespace conjure::text {
         /*-------------------------------------------------------------------*/
         // Rasterising (on the jobs)
 
-        // The slot caches the face on first use of this payload. A refused face stays null.
+        // The slot caches a face of a payload on its first use. A refused face stays null.
         [[nodiscard]] cached_face &face_of(worker &thread, const request &asked) {
             for (cached_face &cached : thread.faces) {
-                if (cached.identity == asked.key.family) {
+                if (cached.identity == asked.key.family && cached.style == asked.key.face) {
                     return cached;
                 }
             }
 
             cached_face made = {};
             made.identity = asked.key.family;
+            made.style = asked.key.face;
             core::result<std::unique_ptr<detail::glyph_face>> created =
-              thread.context->create_face(asked.data->face(font_face_style::REGULAR).program);
+              thread.context->create_face(asked.data->face(static_cast<font_face_style>(asked.key.face)).program);
             if (created.has_value()) {
                 made.face = std::move(created).value();
             } else {
@@ -667,9 +669,9 @@ namespace conjure::text {
         CONJURE_ASSERT(key.sizeQuarterPx > 0, "a glyph is looked up at size 0");
         CONJURE_ASSERT(key.phase < GLYPH_SUBPIXEL_PHASES, "a glyph's subpixel phase is out of range");
         CONJURE_ASSERT(key.outlineQuarterPx == 0, "this build draws no glyph outlines");
-        CONJURE_ASSERT(key.face == 0, "this build draws the regular face only");
+        CONJURE_ASSERT(key.face < static_cast<u8>(font_face_style::COUNT), "a glyph's face is out of range");
 
-        if (family.is_tofu() || family.font_program().empty()) {
+        if (family.is_tofu() || family.font_program(static_cast<font_face_style>(key.face)).empty()) {
             return {.status = glyph_lookup_status::TOFU};
         }
 
