@@ -967,7 +967,7 @@ the renderer.
 
 ## GPU golden images
 
-`tests/golden/` builds `conjure_golden_tests`. It renders ten engine scenes, one Dear ImGui frame and one editor
+`tests/golden/` builds `conjure_golden_tests`. It renders eleven engine scenes, one Dear ImGui frame and one editor
 screenshot on a software adapter and compares each picture with a committed reference image. It also draws two
 hand-built game UI draw lists through the renderer and compares that picture with the one `soft_raster` draws from
 the same lists in the same case, so that case has no committed reference.
@@ -1007,6 +1007,7 @@ the first frame, so a picture never depends on how fast a job worker finishes a 
 |---|---|
 | `golden_project` | the staged project on the null device, without a software adapter: all 38 committed `.meta` files get their payloads, and each asset and mesh sub-asset imports under the uuid its `.meta` file fixes, with no import failure logged |
 | `pbr_spheres`, `ibl_only`, `shadows_directional_cascades`, `shadows_spot_point_soft`, `ssao_only`, `hdr_bloom_tonemap_aces`, `tonemap_reinhard`, `tonemap_agx`, `sprites_2d_ortho`, `debug_draw` | the scene rendered by `golden_image::render_offscreen` into a 640 x 360 off-screen target after three frames at 1/60 s; `ssao_only` shows the ambient-occlusion debug view, and `debug_draw` adds a system that draws a line, a box, a sphere and a line of text every frame |
+| `framed_hud` | the scene of `hdr_bloom_tonemap_aces` in a project whose `window.aspect_ratio` is `"1:1"`, with a HUD of plain shapes: both fill the middle 360 x 360 of the target, black bars beside them |
 | `imgui_frame` | one fixed Dear ImGui window (text, a button, a ticked checkbox, a slider, a progress bar and a plot) drawn by the renderer's `imgui_renderer` into a 640 x 360 sRGB texture; it also checks the draw statistics and that no warning was logged |
 | `ai_screenshot` | an in-process headless editor with `--offscreen` and the engine arguments `--software-adapter --gpu-validation off` opens `pbr_spheres` and answers `view.screenshot` at 640 x 360; it also checks that the editor runs on the software device, not the null fallback, that every asset of the scene reached the GPU before the shot, and the renderer's counts of the frame the shot drew |
 | `ui_draw_list` | two hand-built game UI draw lists drawn by the renderer's `ui_pass` after the blit of one view into a 384 x 224 `RGBA8_UNORM` target: solid and translucent fills, a clipped command beside an unclipped one, a slanted triangle, a 32 x 32 sRGB image drawn 1:1, and SDF text at five scales from a glyph page the case bakes from the hand-built test font's outlines, uploaded and then rewritten in place. There is no stored reference: `soft_raster` draws the same lists over the same background in the case, and the two pictures are compared at the default limits; on each text quad, where the CPU's coverage is 0 or 1, no channel may differ by more than 1 of 255. It also checks that both lists drew with no command refused, that `ui_pass` is the frame's last pass, that the clipped command is cut at its clip while the one after it draws in full, and that no warning was logged |

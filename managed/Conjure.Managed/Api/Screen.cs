@@ -6,7 +6,8 @@ namespace Conjure;
 /// <summary>
 /// The game screen, the picture the player sees, read straight from the shared frame block (no native call): its
 /// size in pixels, written by the engine before every frame. Camera picking and Screen sprites use the same pixels
-/// (origin top-left, y down). In an exported game it is the window. While you play in the editor it is the Game
+/// (origin top-left, y down). In an exported game it is the window, or the picture between the black bars when the
+/// project has an aspect ratio (Project settings > Window). While you play in the editor it is the Game
 /// view's picture, not the editor window, so Width and Height change when the Game panel is resized, as they do when
 /// a player resizes the window: a value read once at the start stays the old one. Until the Game panel has been
 /// open once since the editor started, it is the editor window.

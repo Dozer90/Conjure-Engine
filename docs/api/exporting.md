@@ -113,7 +113,8 @@ When you run the game, it writes its log to `conjure_runtime.log` in the same fo
 
 Open the folder and run `conjure_runtime.exe` (`conjure_runtime` on Linux). It finds the `project.json` beside it and
 starts your **Startup scene** in a window that your project's **Window** settings describe
-([Project settings](project-settings.md#window)).
+([Project settings](project-settings.md#window)). If you chose an aspect ratio there, the picture keeps that shape and
+black bars fill the rest of the window ([Aspect ratio](project-settings.md#aspect-ratio)).
 
 A game with C# scripts needs .NET on the player's computer unless you exported it **Self-contained**
 ([Getting Conjure](getting-conjure.md#your-scripts-in-the-exported-game)).

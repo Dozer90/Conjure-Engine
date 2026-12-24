@@ -346,7 +346,7 @@ feature level 11_0). Settings structs (all fields initialised):
 
 | Struct | Fields (type, default) |
 |---|---|
-| `window_settings` | `std::string title = "Conjure"`, `uint32_t width = 1600`, `uint32_t height = 900`, `bool fullscreen = false`, `bool resizable = true`, `bool vsync = true` |
+| `window_settings` | `std::string title = "Conjure"`, `uint32_t width = 1600`, `uint32_t height = 900`, `bool fullscreen = false`, `bool resizable = true`, `bool vsync = true`, `aspect_ratio aspectRatio = {}` (fills; the shape of the game's picture, 4.2, #329) |
 | `time_settings` | `float fixedDeltaSeconds = 1/60`, `float maxFrameDeltaSeconds = 0.1f`, `uint32_t maxFixedStepsPerFrame = 8`, `float timeScale = 1`, `float forcedFrameDeltaSeconds = 0` (> 0 replaces the wall clock), `bool interpolatePhysics = true` |
 | `pacing_settings` | `uint32_t targetHz = 0` (0 = unpaced; used only when no vsync present happened), `bool sleepWhenUnfocused = true`, `bool paceForcedDelta = false` (a run with a forced frame delta is paced too, 3.3; no flag and no `project.json` key sets it) |
 | `rendering_settings` | `bool enabled = true`, `rhi_backend_choice backend = AUTO`, `gpu_validation_level gpuValidation = OFF` (`DEBUG_LAYER` in Debug by `defaults()`; `--gpu-validation off|debug|gpu`), `std::filesystem::path shaderDirectory = {}` (where `index.json` lies; empty = `<executable>/shaders`), `bool preferSoftwareAdapter = false` (WARP on D3D12, a CPU ICD on Vulkan through `rhi::device_desc::preferSoftwareAdapter`; the backend choice and the `AUTO` order stay, the null device ignores it; `--software-adapter`, no `project.json` key), `uint32_t offscreenWidth = 0`, `uint32_t offscreenHeight = 0` (the off-screen target of a headless runtime, not the editor, on a real backend, read back by `application::read_back_offscreen`; 0 x 0 = no target; set in code only), `offscreen_debug_view offscreenDebugView = NONE` (what that target's camera views show; `AMBIENT_OCCLUSION` is the SSAO term as grey, without shadows; needs a size; set in code only) (W5-GOLDEN-NIGHTLY-B) |
@@ -641,7 +641,8 @@ std::filesystem::path &directory)`, `core::result<void> save() const`, `descript
   "schema_version": 1, "name": "FeatureTest", "version": "0.1.0", "engine_version": "0.1.0",
   "assets_root": "assets", "cooked_root": "cooked", "startup_scene": "scenes/main.scene.json", "cooked": false,
   "modules": { "search_paths": ["modules"], "engine_plugins": true, "required": ["feature_test_module"] },
-  "window": { "title": "Feature Test", "width": 1600, "height": 900, "fullscreen": false, "vsync": true },
+  "window": { "title": "Feature Test", "width": 1600, "height": 900, "fullscreen": false, "vsync": true,
+              "aspect_ratio": "fill" },
   "time": { "fixed_hz": 60, "max_frame_delta_seconds": 0.1, "max_fixed_steps_per_frame": 8 },
   "physics": { "gravity": [0.0, -9.81, 0.0], "max_bodies": 65536 },
   "rendering": { "backend": "auto" },
@@ -1289,7 +1290,30 @@ and maps pointer events into, in one of three states:
 in logical window coordinates and its pixels per logical unit, with the window's UI scale and states. Scripts (the
 frame block), camera picking, the game UI and debug text all take it from here, so a point means the same pixel to
 each. The picture is the one a host set with `set_game_picture` (the editor's Game panel), else a headless runtime's
-off-screen target, else the window's framebuffer; it is 0 x 0 while the window is minimised.
+off-screen target, else the window's framebuffer; while the window is minimised it is 0 x 0 and
+keeps its corner and scale, so the pointer does not seem to jump.
+
+**Aspect ratio (#329).** `window.aspect_ratio` in `project.json` is `"fill"` (the default) or two whole numbers from 1
+to 10000, `"16:9"`; anything else refuses the project with the key's name. `framed_picture(surface, ratio)`
+(`aspect_ratio.h`) is the one place that computes the picture: the largest centred rectangle of that shape in whole
+pixels, its shorter fit rounded to the nearest one, a spare pixel in the bar on the right or below, and the whole
+surface when no more than one pixel would be left over, so a 1366 x 768 window shows 16:9 without a line at its edge.
+A runtime frames its window or off-screen target in `current_game_screen()`: `framed` is set, `pixels`, `windowOrigin`
+and `targetOrigin` are the picture's. In an editor the Game panel frames the picture before it hands it over
+(`04_editor.md`); a headless editor, which has none, gives the edited project's ratio every frame
+(`set_game_aspect_ratio`), and the null window is framed to it as a runtime's is.
+
+- Drawing: every camera view is placed at the picture's rectangle (`render_view::viewport`; `02_renderer.md`), the
+  first with `view_flags::CLEAR_TARGET`, which makes the bars opaque black. The game UI lays out from (0, 0) and its
+  vertices and clips are moved to the picture's corner when they are extracted; a UI-only view clears the whole target.
+- Input: a press or a scroll with the pointer over a bar stops in frame step 3, after the layers and before the
+  UI's router and the input state, as one beside the window would. Moves and releases always pass, so nothing stays
+  held and a drag may leave the picture. While the game holds the cursor (`DISABLED`, `CAPTURED`) every press
+  passes, and a position reported in `DISABLED` mode is forgotten, so the first press after it passes too. The rule
+  is held against the screen taken once per pump: a runtime's, or the picture of a host that gives the game the
+  mouse over its bars (`game_picture::framed`, the Game panel while playing). A UI element takes the pointer only
+  where its surface shows it, so a click let go over a bar does not count.
+- With `"fill"` nothing changes: no view has a viewport or the flag, and no event is looked at.
 
 `runtime/main.cpp` is: `application_desc::from_command_line(arguments, engine_config::defaults())` (on error
 return `BAD_ARGUMENTS`; on `showHelp` print `command_line_help()`), construct `application`, `add_subsystem(

@@ -3,7 +3,7 @@
 # backend (D3D12's WARP on Windows, the CPU Vulkan driver elsewhere) and compared with reference/<scene>/<backend>.jxl.
 #
 #   golden_test_support.{h,cpp}   the staged project and its .meta list, the SOFTWARE_GPU_ADAPTER probe, check_scene
-#   test_golden_scenes.cpp        golden_project and the ten engine scenes
+#   test_golden_scenes.cpp        golden_project and the eleven engine scenes
 #   test_golden_editor.cpp        imgui_frame (with the editor and Dear ImGui) and ai_screenshot (with the editor core)
 #   test_golden_ui.cpp            the game UI's ui_pass against soft_raster in the same case (no committed reference)
 #

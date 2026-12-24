@@ -231,4 +231,15 @@ TEST_SUITE("golden/scenes") {
         expected.debugDraw = true;
         check_scene("debug_draw", expected);
     }
+
+    TEST_CASE("golden - framed_hud matches its " CONJURE_GOLDEN_BACKEND " reference") {
+        // #329: the project's aspect ratio is square, so the scene (its bloom reaches the picture's edges) and the HUD
+        // lie in the middle 360 x 360 of the target, and the rest is black.
+        CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
+        scene_expectation expected = {};
+        expected.scene = "hdr_bloom_tonemap_aces";
+        expected.meshes = 5;
+        expected.framedHud = true;
+        check_scene("framed_hud", expected);
+    }
 }

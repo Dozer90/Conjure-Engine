@@ -888,7 +888,8 @@ payload beside its `.meta` file, then checks that each `.meta` has its payload a
 
 `test_golden_scenes.cpp` holds one case per engine scene: `pbr_spheres`, `ibl_only`, `shadows_directional_cascades`,
 `shadows_spot_point_soft`, `ssao_only` (AO debug view), `hdr_bloom_tonemap_aces`, `tonemap_reinhard`,
-`tonemap_agx`, `sprites_2d_ortho` and `debug_draw`. Each case starts with
+`tonemap_agx`, `sprites_2d_ortho`, `debug_draw` and `framed_hud` (#329: the scene of `hdr_bloom_tonemap_aces` with
+`window.aspect_ratio` `"1:1"` and a HUD of plain shapes, whose files the case writes itself). Each case starts with
 `CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER)` and renders through `golden_image::render_offscreen` at
 640x360 (3.5). It loads its scene by the uuid the committed `.meta` fixes, so the scene manager loads every asset
 the scene names before frame 1 and the picture never depends on how fast a job finishes a load. Before the image

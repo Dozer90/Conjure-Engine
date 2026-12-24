@@ -30,6 +30,7 @@
 #include "conjure/renderer/renderer.h"
 #include "conjure/rhi/backend.h"
 #include "conjure/rhi/device.h"
+#include "conjure/ui/ui_runtime.h"
 #include "engine/subsystems/renderer_components.h"
 #include "engine/subsystems/renderer_subsystem.h"
 
@@ -92,6 +93,31 @@ namespace {
 
     constexpr core::string_id STATISTICS_SYSTEM("golden.statistics_probe");
     constexpr core::string_id DEBUG_DRAW_SYSTEM("golden.debug_draw");
+    constexpr core::string_id SHOW_HUD_SYSTEM("golden.show_hud");
+
+    // framed_hud's project settings: a square picture in the 640 x 360 target, and the HUD below.
+    constexpr std::string_view FRAMED_HUD_PROJECT = R"({"schema_version": 1, "name": "golden", "version": "0.1.0",
+      "assets_root": "assets", "scripting": {"enabled": false}, "window": {"aspect_ratio": "1:1"},
+      "ui": {"registry": "assets://ui/framed_hud.uiregistry.json"}})";
+
+    constexpr std::string_view FRAMED_HUD_REGISTRY = R"({"format": "conjure.ui_registry", "version": 1,
+      "instances": [{"name": "Hud", "asset": "assets://ui/framed_hud.ui.json", "create": "STARTUP"}]})";
+
+    // Plain shapes, so no font is involved: a translucent strip much wider than the picture along its lower edge,
+    // which the picture must cut off, and an opaque square in each upper corner.
+    constexpr std::string_view FRAMED_HUD = R"({"format": "conjure.ui", "version": 1, "kind": "SCREEN",
+      "nextNodeId": 5, "nextMemberId": 1, "contract": {"name": "FramedHud", "properties": [], "events": []},
+      "root": {"id": 1, "type": "panel", "name": "Root", "colour": [0, 0, 0, 0], "children": [
+        {"id": 2, "type": "panel", "name": "Strip", "colour": [0.1, 0.5, 0.9, 0.5],
+          "layout": {"pivot": [0.5, 1], "x": {"anchor": 0.5, "position": 0, "size": {"mode": "FIXED", "value": 6000}},
+            "y": {"anchor": 1, "position": 0, "size": {"mode": "FIXED", "value": 160}}}},
+        {"id": 3, "type": "panel", "name": "Left", "colour": [0.9, 0.2, 0.2, 1],
+          "layout": {"pivot": [0, 0], "x": {"anchor": 0, "position": 0, "size": {"mode": "FIXED", "value": 160}},
+            "y": {"anchor": 0, "position": 0, "size": {"mode": "FIXED", "value": 160}}}},
+        {"id": 4, "type": "panel", "name": "Right", "colour": [0.2, 0.9, 0.3, 1],
+          "layout": {"pivot": [1, 0], "x": {"anchor": 1, "position": 0, "size": {"mode": "FIXED", "value": 160}},
+            "y": {"anchor": 0, "position": 0, "size": {"mode": "FIXED", "value": 160}}}}]},
+      "bindings": [], "routes": []})";
 
     /// <summary>
     /// What the statistics probe saw in the last frame of a render. The probe overwrites it every frame it runs
@@ -107,6 +133,7 @@ namespace {
         u32 unresolvedAssets = 0;                   // named meshes, materials, sprite textures and environments
                                                     // not uploaded (unresolved_assets)
         u32 debugDrawFrames = 0;                    // frames the debug-draw system found the drawer and drew
+        bool hudShown = false;                      // the HUD of framed_hud was found and shown
     };
 
     // Written by the systems the registerSystems hooks add, read by check_scene once the render has returned. The
@@ -503,6 +530,30 @@ namespace {
             sStatistics.drawRegistrationFailed = true;
         }
     }
+
+    /// <summary>
+    /// The registerSystems hook of framed_hud: the statistics probe and a MAIN_THREAD UPDATE system that shows the HUD
+    /// in the first frame.
+    /// </summary>
+    void register_hud_systems(ecs::scheduler &scheduler, engine::engine_context &context) {
+        register_statistics_probe(scheduler, context);
+        engine::engine_context *engineContext = &context;
+        ecs::system_desc show = {};
+        show.name = SHOW_HUD_SYSTEM;
+        show.phase = ecs::system_phase::UPDATE;
+        show.flags = ecs::system_flags::MAIN_THREAD;
+        show.run = [engineContext](ecs::system_context &) {
+            ui::ui_runtime *runtime = engineContext->ui;
+            if (sStatistics.hudShown || runtime == nullptr) {
+                return;
+            }
+            const ui::instance_handle hud = runtime->find_registered(ui::GAME_CONTEXT, "Hud");
+            sStatistics.hudShown = hud.is_valid() && runtime->show_screen(hud).has_value();
+        };
+        if (!scheduler.add_system(std::move(show)).has_value()) {
+            sStatistics.drawRegistrationFailed = true;
+        }
+    }
 }
 
 
@@ -619,13 +670,25 @@ void conjure::golden_test::check_scene(std::string_view sceneName, const scene_e
 
     temp_directory scratch("golden");
     const std::filesystem::path project = stage_project(scratch.path());
-    const std::string sceneId = scene_uuid(project, sceneName);
+    const std::string sceneId = scene_uuid(project, expected.scene.empty() ? sceneName : expected.scene);
+    if (expected.framedHud) {
+        const std::filesystem::path hud = project / "assets" / "ui";
+        std::error_code failure = {};
+        std::filesystem::create_directories(hud, failure);
+        REQUIRE_MESSAGE(!failure, "creating " << hud.string() << " failed: " << failure.message());
+        write_text(project / "project.json", FRAMED_HUD_PROJECT);
+        write_text(hud / "framed_hud.uiregistry.json", FRAMED_HUD_REGISTRY);
+        write_text(hud / "framed_hud.ui.json", FRAMED_HUD);
+    }
 
     golden_options options = {};
     options.backendName = std::string(golden_image::platform_backend_name());
     options.projectDirectory = project;
     options.aoDebugView = expected.aoDebugView;
     options.registerSystems = expected.debugDraw ? &register_debug_draw_systems : &register_statistics_probe;
+    if (expected.framedHud) {
+        options.registerSystems = &register_hud_systems;
+    }
     if (expected.looseTolerance) {
         options.channelTolerance = LOOSE_CHANNEL_TOLERANCE;
         options.maxMismatchFraction = LOOSE_MISMATCH_FRACTION;
@@ -649,6 +712,7 @@ void conjure::golden_test::check_scene(std::string_view sceneName, const scene_e
     CHECK(seen.extract.environmentSeen == expected.environment);
     CHECK(seen.unresolvedAssets == 0);
     CHECK(seen.debugDrawFrames == (expected.debugDraw ? options.settleFrames : 0u));
+    CHECK(seen.hudShown == expected.framedHud);
 
     const golden_result verdict = golden_image::compare(sceneName, actual.value(), options);
     CHECK_MESSAGE(verdict.passed, verdict.message);

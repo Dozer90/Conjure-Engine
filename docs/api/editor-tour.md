@@ -284,12 +284,14 @@ While the game plays or is paused, a scene with no camera still shows your game'
 only when nothing draws at all. [UI without a camera](ui-without-a-camera.md) explains it.
 
 To check how your game looks at different sizes, drag an edge of the Game panel. The picture resizes as you
-drag. While playing or paused, you can see how your game's UI fits before you release the mouse button.
+drag. While playing or paused, you can see how your game's UI fits before you release the mouse button. When your
+project has an [aspect ratio](project-settings.md#aspect-ratio), the picture keeps that shape and black bars fill the
+rest of the panel, as in the exported game's window.
 
-Play does not bring the Game tab forward: click it after you press Play. While the game plays, the Game panel hands
-the game its input. The game gets the mouse while the pointer is over the picture, and the keyboard while the Game
-panel has the focus, so click inside it before you press keys. When play stops or pauses, or you move to another
-panel, the mouse pointer is the editor's again.
+Play does not bring the Game tab forward: click it after you press Play. While the game plays, the Game panel
+hands the game its input. The game gets the mouse while the pointer is over the picture or the bars beside it,
+and the keyboard while the Game panel has the focus, so click inside it before you press keys. When play stops
+or pauses, or you move to another panel, the mouse pointer is the editor's again.
 
 A game that hides and holds the pointer, as one you look around in with the mouse does, has the mouse wherever you
 move it once you have clicked inside the panel. To get the pointer back, press **Shift+F5** to stop.

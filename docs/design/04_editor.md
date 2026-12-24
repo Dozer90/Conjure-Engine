@@ -1336,6 +1336,17 @@ As built (2026-11-17), the Scene, Game and Project settings panels:
   picture stays the screen; until the panel was open once, the screen is the editor's window. `Input.Inject.MouseMove`
   takes the same coordinates as `Input.MousePosition`, the protocol's `input.inject` those of the window. Before #329
   scripts got the whole editor window, and picking under the cursor missed.
+- **Aspect ratio (#329).** The panel reads the edited project's `window.aspect_ratio` every frame and frames its
+  picture with `engine::framed_picture`, on the panel's framebuffer pixels: the target, the picture's rectangle, the
+  game's screen and the GAME surface are the picture's. The bars are a second `kit::picture` under it, black, an input
+  surface of their own. While playing, the mouse is the game's over them too: the panel says so with the picture it
+  hands over (`game_picture::framed`), and the frame loop's one rule for both hosts passes moves and releases and
+  drops presses and scrolls, unless the game holds the cursor (`06_engine_loop.md`). A press there still focuses the
+  panel. The play border stays at the panel's edge. The Scene panel's frame of an orthographic game camera takes the
+  ratio in place of the window's shape, and `view.screenshot`'s `game` view is placed in the requested size with
+  `CLEAR_TARGET`, bars included. With `"fill"` all of this is as it was. A headless editor has no Game panel, so it
+  gives the application the ratio every frame (`set_game_aspect_ratio`), and its game's screen is the framed part of
+  the null window. A `game` screenshot of the game UI alone (no enabled camera) has the picture's size, no bars.
 - **Game UI surface (as built, U0, LD4 as amended; 19_ui_system.md 6.5, 14.8).** While a game runs, PLAYING or
   PAUSED, every frame the panel draws it hands the application the game UI's GAME surface
   (`application::set_game_ui_surface`, `06_engine_loop.md` 4.2): PICTURE, the picture's rectangle in window

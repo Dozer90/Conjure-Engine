@@ -65,6 +65,8 @@ namespace conjure::golden_test {
         bool debugDraw = false;         // the scene's system draws lines, a box, a sphere and text every frame
         bool aoDebugView = false;       // render the ambient-occlusion debug view (ssao_only)
         bool looseTolerance = false;    // channel tolerance 8 and 2 % mismatching pixels (shadows_*, ssao_only)
+        std::string_view scene = {};    // the scene drawn, when it is not the reference's name
+        bool framedHud = false;         // window.aspect_ratio "1:1" and a HUD of plain shapes (framed_hud)
     };
 
     /// <summary>
@@ -117,10 +119,10 @@ namespace conjure::golden_test {
     [[nodiscard]] std::string scene_uuid(const std::filesystem::path &projectDirectory, std::string_view sceneName);
 
     /// <summary>
-    /// Renders scenes/<sceneName>.scene.json of a freshly staged project through golden_image::render_offscreen on
-    /// the software adapter of golden_image::platform_backend_name() (640 x 360, the golden_options defaults
-    /// otherwise), checks the renderer's counts of the last frame against 'expected' (every material, texture and
-    /// environment the scene names uploaded as well) and compares the picture with
+    /// Renders scenes/<sceneName>.scene.json (or the one 'expected' names) of a freshly staged project through
+    /// golden_image::render_offscreen on the software adapter of golden_image::platform_backend_name() (640 x 360,
+    /// the golden_options defaults otherwise), checks the renderer's counts of the last frame against 'expected'
+    /// (every material, texture and environment the scene names uploaded as well) and compares the picture with
     /// reference/<sceneName>/<backend>.jxl. Call it after CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER).
     /// </summary>
     void check_scene(std::string_view sceneName, const scene_expectation &expected);

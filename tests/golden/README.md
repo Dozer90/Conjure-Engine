@@ -1,7 +1,7 @@
 # golden
 
 The GPU golden-image tests of `docs/design/08_testing.md` 6.2 (the comparison is 3.5): `conjure_golden_tests` renders
-ten engine scenes, one Dear ImGui frame and one editor screenshot on a software adapter and compares each picture with
+eleven engine scenes, one Dear ImGui frame and one editor screenshot on a software adapter and compares each picture with
 a committed reference image. It also draws two hand-built game UI lists through the renderer's `ui_pass` and compares
 the picture with the one `soft_raster` draws from the same lists in the same case, with no committed reference
 (`docs/design/19_ui_system.md` 13.5). The handbook chapter is `docs/handbook/development/testing-and-benchmarks.md`,
@@ -20,11 +20,11 @@ allocations.
 |---|---|
 | `CMakeLists.txt` | the executable, registered through `conjure_add_test_module(golden ...)` with the option ON and built through `conjure_add_test_executable` with it OFF; the definitions `CONJURE_TEST_SHADER_DIR`, `CONJURE_GOLDEN_PROJECT_DIR`, `CONJURE_GOLDEN_IMGUI_FRAME` and `CONJURE_GOLDEN_AI_SCREENSHOT`; and two sources compiled in from `tests/renderer` by path: `gltf_test_builder.cpp` (the mesh payloads) and, with `imgui_frame`, `renderer_imgui_frame_support.cpp` (the ImGui frame helpers of the renderer's `imgui_renderer` tests) |
 | `golden_test_support.{h,cpp}` | `stage_project`, `committed_metas`, `scene_uuid`, `check_scene`, `scene_expectation`, `require_golden_run`, `golden_backend`, `shader_directory`, `unresolved_assets`, `CONJURE_GOLDEN_BACKEND`, and the executable's `SOFTWARE_GPU_ADAPTER` probe |
-| `test_golden_scenes.cpp` | `golden_project` and the ten engine scenes |
+| `test_golden_scenes.cpp` | `golden_project` and the eleven engine scenes |
 | `test_golden_editor.cpp` | `imgui_frame` and `ai_screenshot` |
 | `test_golden_ui.cpp` | `ui_draw_list`: the game UI's `ui_pass` against `soft_raster`, with the test font's SDF page baked in the case |
 | `project/` | the golden project: `project.json` (assets root `assets`, scripting off), the ten scenes in `assets/scenes/` and the committed `.meta` file of every asset; no payload is committed |
-| `reference/<name>/<backend>.jxl` | the references of the 12 image cases that have one (`ui_draw_list` has none): `d3d12.jxl` rendered on WARP and `vulkan.jxl` on Mesa's lavapipe |
+| `reference/<name>/<backend>.jxl` | the references of the 13 image cases that have one (`ui_draw_list` has none): `d3d12.jxl` rendered on WARP and `vulkan.jxl` on Mesa's lavapipe |
 
 ## Backends
 
@@ -101,6 +101,7 @@ environment the scene names was uploaded (`unresolved_assets` is 0).
 | `tonemap_agx` | 5 meshes | default |
 | `sprites_2d_ortho` | 9 sprites | default |
 | `debug_draw` | 1 mesh, 1 light, and an `UPDATE` system that draws a line, a box, a sphere and a line of text in every frame | default |
+| `framed_hud` | the 5 meshes of `hdr_bloom_tonemap_aces` in a project with `window.aspect_ratio` `"1:1"` and a HUD of plain shapes: both in the middle 360 x 360, black bars beside them | default |
 
 The default limits are those of `golden_options`: a pixel mismatches when a channel differs by more than 3 of 255, up
 to 0.5 % of the pixels may mismatch, and the mean absolute error may be at most 1.0. The loose limits allow a channel
@@ -197,4 +198,4 @@ Before a reference is committed:
 1. view it, since update mode accepts any picture and the limits let a small, wholly wrong region pass;
 2. run the golden cases three times in a row: no comparison may find a mismatching pixel.
 
-The 24 committed references were checked this way.
+The 26 committed references were checked this way.

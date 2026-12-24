@@ -76,7 +76,7 @@ project.set_settings {"settings": {"ui": {"text": {"dynamic_pool_pages": 32}}}}
 ## Window
 
 The window of your game when it runs on its own, after [Exporting](exporting.md). The editor's own window does not
-change.
+change. **Aspect ratio** also shapes the picture in the editor's Game panel.
 
 | Row | What it is | At first |
 |---|---|---|
@@ -85,6 +85,28 @@ change.
 | **Fullscreen** | fills the screen | off |
 | **Resizable** | the player can resize the window | on |
 | **Vsync** | waits for the screen between frames | on |
+| **Aspect ratio** | the shape of the game's picture in the window | **Fill the window** |
+
+### Aspect ratio
+
+With **Fill the window** the picture is as large as the window, whatever shape a player gives it. A wide window then
+shows more at the sides than a narrow one.
+
+Choose a ratio, such as **16:9**, when every player should see the same part of your game. The picture is then the
+largest one of that shape that fits, in the middle of the window, with black bars beside it or above and below it.
+**9:16** and **3:4** are upright, taller than they are wide. The Game panel shows the same picture with the same
+bars, and changes as soon as you choose another ratio, also while the game runs.
+
+Your scripts and your game's UI know only the picture:
+
+- `Screen.Width` and `Screen.Height` are the size of the picture without the bars.
+- `Input.MousePosition` is measured from the picture's top left corner. Over a bar it lies outside the screen: below 0,
+  or past the screen's width or height.
+- A click or a turn of the wheel over a bar does nothing in the game. While your game hides and holds the pointer, as
+  a game you look around in with the mouse does, every click counts.
+
+For a ratio that is not in the list, set `aspect_ratio` in the `window` section of `project.json` to two whole numbers
+from 1 to 10000 with a colon between them, such as `"5:4"`. The row then shows that ratio.
 
 ## Time
 
