@@ -323,12 +323,12 @@ TEST_SUITE("ui/label_text") {
         label_test_check_uv(rig, commands[0].firstIndex, image);
         CHECK(rig.quad_rect(commands[0].firstIndex).width() == doctest::Approx(image.width * 0.75f));
         CHECK(rig.pool.stats().rasterScaleMisses == 1);
-        CHECK(logs.contains(core::log_level::WARN, "RASTER_SCALE_MISS"));
+        CHECK(logs.contains(core::log_level::WARN, "RASTER_SCALE_MISS") == (text::testing::reports(1) == 1));
 
         rig.frame();
         rig.frame();
         CHECK(rig.pool.stats().rasterScaleMisses == 3);
-        CHECK(logs.count(core::log_level::WARN) == 1);
+        CHECK(logs.count(core::log_level::WARN) == text::testing::reports(1));
     }
 
     TEST_CASE("label - a baked family draws its own missing glyph for a character it lacks, and the tofu box for a "

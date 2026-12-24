@@ -60,7 +60,12 @@ namespace conjure::text {
 
         const i32 asked = static_cast<i32>(std::lround(std::min(sizePx * 4.0f, 65535.0f)));
         const auto above = std::ranges::lower_bound(buckets, asked, {}, [](u16 bucket) { return i32{bucket}; });
-        const auto chosen = above == buckets.end() ? buckets.end() - 1 : above;
+        auto chosen = above == buckets.end() ? buckets.end() - 1 : above;
+        // A size and its scale round apart from their product: 128 px at a scale of 4/3 is a quarter pixel above the
+        // bucket baked for them. The bucket just below then draws the text, unless the one above is as near.
+        if (chosen != buckets.begin() && *chosen > asked + 1 && *(chosen - 1) == asked - 1) {
+            --chosen;
+        }
         size.bucket = static_cast<u16>(chosen - buckets.begin());
         size.bucketQuarterPx = *chosen;
         const i32 distance = std::abs(i32{size.bucketQuarterPx} - asked);

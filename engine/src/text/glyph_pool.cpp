@@ -826,6 +826,11 @@ namespace conjure::text {
               sizePx,
               static_cast<f32>(bucketQuarterPx) * 0.25f
             );
+        } else {
+            static_cast<void>(family);
+            static_cast<void>(bucketQuarterPx);
+            static_cast<void>(sizePx);
+            static_cast<void>(style);
         }
     }
 

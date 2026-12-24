@@ -10,6 +10,7 @@
 #include "conjure/assets/asset_loader.h"
 #include "conjure/assets/asset_payload.h"
 #include "conjure/assets/asset_type_registry.h"
+#include "conjure/core/platform_detect.h"
 #include "conjure/core/result.h"
 #include "conjure/core/uuid.h"
 #include "conjure/core/vfs/memory_file_system.h"
@@ -37,6 +38,13 @@ namespace conjure::text::testing {
             bytes.push_back(static_cast<std::byte>(character));
         }
         return bytes;
+    }
+
+    /// <summary>
+    /// How many warnings a build logs where a development build logs 'count' that a Distribution build leaves out.
+    /// </summary>
+    [[nodiscard]] constexpr u32 reports(u32 count) noexcept {
+        return CONJURE_DEV_TOOLS_ENABLED ? count : 0;
     }
 
     /// <summary>

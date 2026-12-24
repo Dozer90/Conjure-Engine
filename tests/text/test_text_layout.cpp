@@ -42,11 +42,6 @@ namespace {
         return fixture.family_of(make_ligature_font(options), R"("glyphs": {"sets": ["BASIC_LATIN"]})");
     }
 
-    // How many of these warnings a build logs: a Distribution build none.
-    [[nodiscard]] constexpr u32 reports(u32 count) noexcept {
-        return CONJURE_DEV_TOOLS_ENABLED ? count : 0;
-    }
-
     constexpr char32_t ZHE = U'\u0416';     // in the fallback faces below, not in kerned_family's
     constexpr char32_t SHA = U'\u0428';
 

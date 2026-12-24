@@ -103,8 +103,14 @@ TEST_SUITE("text/glyph_atlas") {
         CHECK(atlas.find(twenty, ATLAS_LETTER).has_value());
         CHECK_FALSE(atlas.find(twenty, ATLAS_LETTER, 1).has_value());
 
-        // Just past a bucket, between two and past the last one.
-        const glyph_atlas_size past = atlas.size_at(10.25f);
+        // Past a bucket by a quarter pixel, by more, between two and past the last one.
+        const glyph_atlas_size justPast = atlas.size_at(10.25f);
+        CHECK(justPast.bucket == 0);
+        CHECK(justPast.scale == doctest::Approx(1.025f));
+        CHECK(justPast.phases == 1);
+        CHECK_FALSE(justPast.snapsPen);
+        CHECK_FALSE(justPast.miss);
+        const glyph_atlas_size past = atlas.size_at(10.5f);
         CHECK(past.bucket == 1);
         CHECK(past.miss);
         const glyph_atlas_size between = atlas.size_at(30.0f);
@@ -128,6 +134,23 @@ TEST_SUITE("text/glyph_atlas") {
         CHECK_FALSE(below.miss);
         CHECK_FALSE(atlas.size_at(40.25f).miss);
         CHECK(atlas.size_at(40.5f).miss);
+    }
+
+    TEST_CASE("glyph_atlas - a size at a window's scale finds the bucket baked for it, though the two round apart") {
+        const scoped_fake_rasteriser fake = {};
+        text_import_fixture fixture = {};
+        const glyph_atlas atlas(fixture.family_of(
+          make_ligature_font(),
+          R"("render": {"mode": "RASTER", "raster": {"sizes": [128], "scales": [1.333, 2]}}, )"
+          R"("glyphs": {"sets": [], "ranges": [[97, 97]]})"
+        ));
+        // 2560 x 1440 over a design of 1920 x 1080. The bake rounds 170.624 px to 682 quarters, the text 170.667 to
+        // 683.
+        const glyph_atlas_size title = atlas.size_at(128.0f * (1440.0f / 1080.0f));
+        CHECK(title.bucket == 0);
+        CHECK(title.bucketQuarterPx == 682);
+        CHECK_FALSE(title.miss);
+        CHECK(atlas.size_at(256.0f).bucket == 1);
     }
 
     TEST_CASE("glyph_atlas - a pixel font keeps to whole pixels at every scale") {
@@ -200,15 +223,17 @@ TEST_SUITE("text/glyph_atlas") {
             pool.report_scale_miss(family, 80, 15.0f, font_face_style::BOLD);
         }
         CHECK(pool.stats().rasterScaleMisses == 6);
-        CHECK(logs.count(core::log_level::WARN) == 1);
-        CHECK(logs.contains(core::log_level::WARN, "RASTER_SCALE_MISS"));
-        CHECK(logs.contains(core::log_level::WARN, "15 px"));
-        CHECK(logs.contains(core::log_level::WARN, "20 px"));
+        // A Distribution build counts, and reports nothing.
+        CHECK(logs.count(core::log_level::WARN) == reports(1));
+        for (const std::string_view part : {"RASTER_SCALE_MISS", "15 px", "20 px"}) {
+            CAPTURE(part);
+            CHECK(logs.contains(core::log_level::WARN, part) == (reports(1) == 1));
+        }
 
         pool.report_scale_miss(family, 160, 30.0f);
-        CHECK(logs.count(core::log_level::WARN) == 2);
+        CHECK(logs.count(core::log_level::WARN) == reports(2));
         // A reload may have changed the sizes, so its payload reports anew.
         pool.report_scale_miss(reloaded, 80, 15.0f);
-        CHECK(logs.count(core::log_level::WARN) == 3);
+        CHECK(logs.count(core::log_level::WARN) == reports(3));
     }
 }

@@ -23,7 +23,8 @@
 //
 // A RASTER family has buckets, the sizes it was baked at. Text draws from the smallest bucket at or above its size,
 // scaled down, and past the largest from that one, scaled up; at a bucket's own size it draws the image unscaled, as a
-// DYNAMIC family does. An SDF family has one bake for every size and the edge gain that keeps its edges sharp.
+// DYNAMIC family does. A size a quarter pixel above a bucket draws from that one, since a size and its scale round
+// apart from their product. An SDF family has one bake for every size and the edge gain that keeps its edges sharp.
 
 namespace conjure::text {
 
