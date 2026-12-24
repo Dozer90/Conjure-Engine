@@ -22,6 +22,7 @@
 #include "conjure/editor/command_dispatcher.h"
 #include "conjure/editor/command_registry.h"
 #include "conjure/editor/editor_command.h"
+#include "conjure/editor/editor_context.h"
 #include "conjure/editor/event_broadcaster.h"
 #include "conjure/editor/kit/kit_context.h"
 #include "conjure/editor/kit/paint.h"
@@ -885,6 +886,66 @@ namespace {
             }
         }
         return false;
+    }
+
+    /*-----------------------------------------------------------------------*/
+    // The question about a change too large to undo (F756)
+
+    constexpr const char *UNRECORDED_DIALOG = "unrecorded_change";
+    constexpr std::string_view LARGE_ASSET = "assets://large.cmat";
+
+    /// <summary>
+    /// Writes a material of 100 KiB into the project's assets and lowers the undo history's size to 64 KiB, so no
+    /// change that has to keep the file can be undone. Two steps are in the history.
+    /// </summary>
+    void add_large_asset(editor_test::headless_editor &editor) {
+        std::string text = R"({"name": "large", "metallicFactor": 0.5})";
+        text.resize(100 * KIB, ' ');
+        const std::filesystem::path source = editor.project_directory() / "incoming" / "large.cmat";
+        std::filesystem::create_directories(source.parent_path());
+        {
+            std::ofstream file(source, std::ios::binary | std::ios::trunc);
+            REQUIRE(file.is_open());
+            file << text;
+        }
+        (void) editor.ok(
+          "asset.import", core::json::object({{"source", source.generic_string()}, {"destination", "large.cmat"}})
+        );
+        (void) editor.create_entity("Kept");
+        editor.context().undo().set_size_limit(64 * KIB);
+        REQUIRE(editor.context().undo().size() == 2);
+        editor.context().set_unrecorded_prompt_enabled(true);
+    }
+
+    /// <summary>
+    /// Changes the large asset as the Inspector does, for the editor's own UI: it has to keep the file it changes.
+    /// </summary>
+    core::result<void> change_large_asset(editor_test::headless_editor &editor) {
+        return support::run_status(editor.context(), "asset.set", core::json::object({
+          {"asset", LARGE_ASSET}, {"path", "metallicFactor"}, {"value", 0.75},
+        }));
+    }
+
+    /// <summary>
+    /// Draws the question until it is shown: its first frame is measured, the second shows it.
+    /// </summary>
+    void show_unrecorded_question(
+      editor_test::headless_editor &editor,
+      editor_workspace &workspace,
+      imgui_frame_scope &scope
+    ) {
+        REQUIRE(editor.context().unrecorded_prompt().has_value());
+        for (int frame = 0; frame < 3; ++frame) {
+            REQUIRE(popup_open(editor, workspace, scope, UNRECORDED_DIALOG));
+        }
+    }
+
+    [[nodiscard]] f64 metallic_of_large_asset(const editor_test::headless_editor &editor) {
+        const core::result<core::json::document> file = core::json::document::parse(
+          editor_test::read_text_file(editor.project_directory() / "assets" / "large.cmat")
+        );
+        CONJURE_REQUIRE_OK(file);
+        return file.value().root()["metallicFactor"].as_f64();
     }
 
     /*-----------------------------------------------------------------------*/
@@ -7411,6 +7472,186 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK(std::filesystem::is_directory(file));
     }
 
+    TEST_CASE("editor_workspace - a change too large to undo asks, and only its button continues") {
+        editor_test::headless_editor editor = {};
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope(math::vec2(1600.0f, 867.0f));
+        editor_test::ui_kit uiKit;
+        add_large_asset(editor);
+        draw_frame(editor, workspace, scope);
+        const usize warningsBefore = editor.log().count(core::log_level::WARN);
+        CHECK_FALSE(change_large_asset(editor).has_value());
+        show_unrecorded_question(editor, workspace, scope);
+        const std::string label = editor.context().unrecorded_prompt()->label;
+        const std::string reason = editor.context().unrecorded_prompt()->reason;
+        CHECK(find_text(kit::widget_kind::LABEL, label) != nullptr);
+        CHECK(label_contains(reason));
+        CHECK(label_contains("Nothing has been changed yet."));
+        CHECK(label_contains("raise Size in Edit > Preferences > Undo history"));
+        CHECK_FALSE(label_contains("Turn the question back on"));
+
+        // Enter does not go on.
+        press_enter(editor, workspace, scope);
+        CHECK(metallic_of_large_asset(editor) == 0.5);
+        CHECK(editor.context().undo().size() == 2);
+        REQUIRE(editor.context().unrecorded_prompt().has_value());
+
+        SUBCASE("Continue without undo") {
+            click_dialog_button(editor, workspace, scope, UNRECORDED_DIALOG, "confirm");
+            CHECK(metallic_of_large_asset(editor) == 0.75);
+            CHECK(editor.context().undo().size() == 0);
+            CHECK(editor.context().user_settings().warnUnrecorded);
+            CHECK(editor.log().contains(core::log_level::WARN, "not recorded for undo."));
+        }
+        SUBCASE("Continue with Don't show this again ticked") {
+            click_dialog_item(editor, workspace, scope, dialog_item(UNRECORDED_DIALOG, "unasked"));
+            CHECK(label_contains("Turn the question back on"));
+            // Not before the button is pressed.
+            CHECK(editor.context().user_settings().warnUnrecorded);
+            click_dialog_button(editor, workspace, scope, UNRECORDED_DIALOG, "confirm");
+            CHECK(metallic_of_large_asset(editor) == 0.75);
+            CHECK_FALSE(editor.context().user_settings().warnUnrecorded);
+            CHECK_FALSE(load_user_settings(editor.user_config_directory()).settings.warnUnrecorded);
+        }
+        SUBCASE("Cancel with the box ticked leaves no trace") {
+            editor.context().set_scene_dirty(false);
+            click_dialog_item(editor, workspace, scope, dialog_item(UNRECORDED_DIALOG, "unasked"));
+            click_dialog_button(editor, workspace, scope, UNRECORDED_DIALOG, "cancel");
+            CHECK(metallic_of_large_asset(editor) == 0.5);
+            CHECK_FALSE(std::filesystem::exists(editor.project_directory() / ".conjure" / "undo"));
+            CHECK(editor.context().undo().size() == 2);
+            CHECK_FALSE(editor.context().scene_dirty());
+            CHECK(editor.context().user_settings().warnUnrecorded);
+            CHECK(load_user_settings(editor.user_config_directory()).state == user_settings_state::MISSING);
+            CHECK(editor.log().count(core::log_level::WARN) == warningsBefore);
+            // The box starts empty the next time.
+            CHECK_FALSE(change_large_asset(editor).has_value());
+            show_unrecorded_question(editor, workspace, scope);
+            CHECK_FALSE(label_contains("Turn the question back on"));
+            editor.context().dismiss_unrecorded_prompt();
+        }
+        SUBCASE("Escape cancels") {
+            press_escape(editor, workspace, scope);
+            CHECK(metallic_of_large_asset(editor) == 0.5);
+            CHECK(editor.context().undo().size() == 2);
+        }
+        CHECK_FALSE(editor.context().unrecorded_prompt().has_value());
+        CHECK_FALSE(popup_open(editor, workspace, scope, UNRECORDED_DIALOG));
+    }
+
+    TEST_CASE("editor_workspace - the Preferences menu turns the question before a change without undo off and on") {
+        editor_test::headless_editor editor = {};
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope(math::vec2(1600.0f, 867.0f));
+        editor_test::ui_kit uiKit;
+        add_large_asset(editor);
+        draw_frame(editor, workspace, scope);
+        constexpr const char *WARN_ITEM = "Warn before changes that can't be undone";
+        click_submenu(editor, workspace, scope, "Edit", "Preferences", WARN_ITEM);
+        CHECK_FALSE(editor.context().user_settings().warnUnrecorded);
+        CHECK_FALSE(load_user_settings(editor.user_config_directory()).settings.warnUnrecorded);
+        // Off, a delete asks all the same; a change runs at once.
+        CHECK_FALSE(support::run_status(
+          editor.context(), "asset.delete", core::json::object({{"asset", LARGE_ASSET}})
+        ).has_value());
+        show_unrecorded_question(editor, workspace, scope);
+        click_dialog_button(editor, workspace, scope, UNRECORDED_DIALOG, "cancel");
+        CHECK(std::filesystem::exists(editor.project_directory() / "assets" / "large.cmat"));
+        CONJURE_CHECK_OK(change_large_asset(editor));
+        CHECK(metallic_of_large_asset(editor) == 0.75);
+        CHECK_FALSE(editor.context().unrecorded_prompt().has_value());
+
+        click_submenu(editor, workspace, scope, "Edit", "Preferences", WARN_ITEM);
+        CHECK(editor.context().user_settings().warnUnrecorded);
+        CHECK(load_user_settings(editor.user_config_directory()).settings.warnUnrecorded);
+    }
+
+    TEST_CASE("editor_workspace - Edit > Preferences > Undo history applies both limits, held within their range") {
+        editor_test::headless_editor editor = {};
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope(math::vec2(1600.0f, 867.0f));
+        editor_test::ui_kit uiKit;
+        constexpr const char *HISTORY_DIALOG = "undo_history";
+        for (int index = 0; index < 20; ++index) {
+            (void) editor.create_entity("Step");
+        }
+        draw_frame(editor, workspace, scope);
+        // A click on a number that does not drag it edits its text, all of it selected.
+        const auto type_number = [&](const char *field, const char *text) {
+            click_dialog_item(editor, workspace, scope, dialog_item(HISTORY_DIALOG, std::string("##") + field));
+            ImGui::GetIO().AddInputCharactersUTF8(text);
+            draw_frame(editor, workspace, scope);
+        };
+        click_submenu(editor, workspace, scope, "Edit", "Preferences", "Undo history...");
+        REQUIRE(popup_open(editor, workspace, scope, HISTORY_DIALOG));
+
+        // Below the least number of steps and above the most space: the nearest ones the field takes.
+        type_number("steps", "3");
+        type_number("size", "9999999");
+        CHECK(editor.context().undo().size() == 20);
+        SUBCASE("Apply") {
+            click_dialog_button(editor, workspace, scope, HISTORY_DIALOG, "confirm");
+            CHECK(workspace.dialog_problem().empty());
+            CHECK(editor.context().user_settings().undoSteps == MIN_UNDO_STEPS);
+            CHECK(editor.context().user_settings().undoSizeMib == MAX_UNDO_SIZE_MIB);
+            const editor_user_settings saved = load_user_settings(editor.user_config_directory()).settings;
+            CHECK(saved.undoSteps == MIN_UNDO_STEPS);
+            CHECK(saved.undoSizeMib == MAX_UNDO_SIZE_MIB);
+            CHECK(editor.context().undo().size() == MIN_UNDO_STEPS);
+            CHECK(editor.context().undo().size_limit() == u64{MAX_UNDO_SIZE_MIB} * MIB);
+        }
+        SUBCASE("Cancel") {
+            click_dialog_button(editor, workspace, scope, HISTORY_DIALOG, "cancel");
+            CHECK(editor.context().user_settings().undoSteps == editor_user_settings{}.undoSteps);
+            CHECK(editor.context().undo().size() == 20);
+        }
+        CHECK_FALSE(popup_open(editor, workspace, scope, HISTORY_DIALOG));
+    }
+
+    TEST_CASE("editor_workspace - the question about undo ends a dialog, holds the shortcuts and waits for trust") {
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path other = editor.project_directory() / "downloaded";
+        editor_test::write_project(other, "downloaded");
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope(math::vec2(1600.0f, 867.0f));
+        editor_test::ui_kit uiKit;
+        add_large_asset(editor);
+        draw_frame(editor, workspace, scope);
+        click_menu(editor, workspace, scope, "Assets", "Import...");
+        REQUIRE(popup_open(editor, workspace, scope, "import_asset"));
+        CHECK_FALSE(change_large_asset(editor).has_value());
+        show_unrecorded_question(editor, workspace, scope);
+        CHECK_FALSE(popup_open(editor, workspace, scope, "import_asset"));
+
+        ImGui::GetIO().AddKeyEvent(shortcut_modifier(), true);
+        press_key(editor, workspace, scope, ImGuiKey_Z);
+        ImGui::GetIO().AddKeyEvent(shortcut_modifier(), false);
+        press_key(editor, workspace, scope, ImGuiKey_F5);
+        CHECK(editor.context().undo().size() == 2);
+        CHECK_FALSE(editor.context().undo().can_redo());
+        CHECK(editor.context().play().is_editing());
+        REQUIRE(editor.context().unrecorded_prompt().has_value());
+
+        // The trust question goes first; answered, the other one is there again.
+        editor.context().set_trust_prompt_enabled(true);
+        CHECK(editor.fail("project.open", core::json::object({{"path", other.generic_string()}, {"discard", true}})) ==
+              protocol_error_code::PROJECT_NOT_TRUSTED);
+        draw_frame(editor, workspace, scope);
+        draw_frame(editor, workspace, scope);
+        CHECK(popup_open(editor, workspace, scope, "trust_project"));
+        CHECK_FALSE(popup_open(editor, workspace, scope, UNRECORDED_DIALOG));
+        CHECK(workspace.answer_trust_prompt(editor.context(), false));
+        draw_frame(editor, workspace, scope);
+        show_unrecorded_question(editor, workspace, scope);
+        CHECK(metallic_of_large_asset(editor) == 0.5);
+        click_dialog_button(editor, workspace, scope, UNRECORDED_DIALOG, "confirm");
+        CHECK(metallic_of_large_asset(editor) == 0.75);
+    }
+
     TEST_CASE("editor_workspace - the menu bar shows the theme's title chrome over the flat menu colour") {
         editor_test::headless_editor editor = {};
         editor_workspace workspace = {};
@@ -7624,6 +7865,88 @@ TEST_SUITE("editor/ui/editor_workspace") {
         for (const auto &[variant, image] : renders) {
             CAPTURE(variant);
             const kit_test::golden_check check = kit_test::check_golden("dialogs/unsaved_changes", variant, image);
+            CHECK_MESSAGE(check.passed, check.message);
+        }
+    }
+#endif
+
+    // The two dialogs of the undo limits (F756), drawn by the workspace in Midnight at 100 and 150 % with the bundled
+    // fonts, cropped to their windows and compared with tests/editor/data/kit_golden/dialogs/<dialog>/<variant>.jxl
+    // under the kit's limits (kit_golden.h): the question before a change too large to undo, with its box ticked (the
+    // most text it shows), and Edit > Preferences > Undo history.
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("editor_workspace - the dialogs of the undo limits in Midnight at 100 and 150 % match [kit_visual]") {
+        const std::filesystem::path fonts = editor_test::bundled_font_folder();
+        editor_test::headless_editor editor = {};
+        imgui_frame_scope scope{};
+        kit::kit_context kit;
+        const kit::current_kit_scope current(kit);
+        kit.set_canary_enabled(true);
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        editor.context().set_unrecorded_prompt_enabled(true);
+        const char *dialogKey = "";
+        SUBCASE("the question") {
+            dialogKey = UNRECORDED_DIALOG;
+        }
+        SUBCASE("Undo history") {
+            dialogKey = "undo_history";
+        }
+        const std::string golden = std::format("dialogs/{}", dialogKey);
+        const bool isQuestion = std::string_view(dialogKey) == UNRECORDED_DIALOG;
+
+        std::vector<std::pair<std::string, core::image>> renders = {};
+        for (const f32 scale : kit_test::GOLDEN_SCALES) {
+            CAPTURE(scale);
+            scope.set_display_size(math::vec2(std::floor(1280.0f * scale), std::floor(800.0f * scale)));
+            kit_test::show_builtin_theme(editor, kit, "Midnight", scale, fonts);
+            const math::vec2 away(-100000.0f, -100000.0f);
+            scope.set_mouse(away, false);
+            for (int frame = 0; frame < 3; ++frame) {
+                draw_frame(editor, workspace, scope);
+            }
+            if (isQuestion) {
+                unrecorded_request asked = {};
+                asked.request.command = "asset.delete";
+                asked.label = "Delete 'assets://models/castle.glb'";
+                asked.reason = "It needs 5.2 GiB of undo history and the limit is 4.0 GiB.";
+                asked.canRaiseLimit = true;
+                REQUIRE(editor.context().raise_unrecorded_prompt(std::move(asked)));
+                show_unrecorded_question(editor, workspace, scope);
+                click_dialog_item(editor, workspace, scope, dialog_item(dialogKey, "unasked"));
+            } else {
+                click_submenu(editor, workspace, scope, "Edit", "Preferences", "Undo history...");
+            }
+            REQUIRE(popup_open(editor, workspace, scope, dialogKey));
+            scope.set_mouse(away, false);
+            for (int frame = 0; frame < 8; ++frame) {
+                draw_frame(editor, workspace, scope);
+            }
+            const kit_test::frame_capture capture = kit_test::capture_frame(
+              kit.tokens().colour(kit::colour_token::PANEL)
+            );
+            CHECK(capture.stats.unknownTextures == 0);
+            CHECK(capture.stats.outOfRangeTriangles == 0);
+            CHECK(capture.stats.callbacksSkipped == 0);
+            const ImRect window = dialog_window(dialogKey)->Rect();
+            const core::image dialog = kit_test::crop(
+              capture.image,
+              kit::rect{math::vec2(window.Min.x, window.Min.y), math::vec2(window.Max.x, window.Max.y)}
+            );
+            REQUIRE_FALSE(dialog.is_empty());
+            const std::string variant = kit_test::golden_variant("midnight", scale);
+            const std::filesystem::path folder = kit_test::golden_output_root() / golden / variant;
+            std::error_code failure = {};
+            std::filesystem::create_directories(folder, failure);
+            REQUIRE_MESSAGE(!failure, failure.message());
+            CONJURE_CHECK_OK(dialog.save_png(folder / "review.png"));
+            renders.emplace_back(variant, dialog);
+            click_dialog_button(editor, workspace, scope, dialogKey, "cancel");
+            REQUIRE_FALSE(popup_open(editor, workspace, scope, dialogKey));
+        }
+        for (const auto &[variant, image] : renders) {
+            CAPTURE(variant);
+            const kit_test::golden_check check = kit_test::check_golden(golden, variant, image);
             CHECK_MESSAGE(check.passed, check.message);
         }
     }

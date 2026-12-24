@@ -592,7 +592,7 @@ namespace conjure::editor::support {
             R"("required":["entity","type"]}})", entityRef),
             R"({"type":"object","properties":{"guid":{"type":"string"},"type":{"type":"string"},)"
             R"("revision":{"type":"integer"}}})",
-            command_flags::MUTATES | command_flags::REQUIRES_SCENE,
+            command_flags::MUTATES | command_flags::REQUIRES_SCENE | command_flags::DELETES,
             &component_remove
           )
         );

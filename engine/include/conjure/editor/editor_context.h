@@ -11,6 +11,7 @@
 #include "conjure/editor/event_broadcaster.h"
 #include "conjure/editor/play_controller.h"
 #include "conjure/editor/project_trust.h"
+#include "conjure/editor/protocol/protocol_message.h"
 #include "conjure/editor/protocol/protocol_server.h"
 #include "conjure/editor/scene_assets.h"
 #include "conjure/editor/screenshot_service.h"
@@ -55,6 +56,18 @@ namespace conjure::editor {
     /// The files undo keeps on disk (editor/core/undo_payload_store.h).
     /// </summary>
     class undo_payload_store;
+
+    /// <summary>
+    /// A request of the editor's own UI that was refused because its change is too large to undo
+    /// (editor_context::raise_unrecorded_prompt).
+    /// </summary>
+    struct unrecorded_request {
+        protocol_request request = {};      // whole, so that Continue sends what was asked for
+        std::string label = "";             // the change: "Delete 'assets://video/intro.mov'"
+        std::string reason = "";            // one sentence: which limit it passes, and by how much
+        u64 sceneEdits = 0;                 // scene_edits() of when the question was raised
+        bool canRaiseLimit = false;         // a higher size limit, within its range, would fit it
+    };
 }
 
 namespace conjure::core::reflect {
@@ -265,6 +278,7 @@ namespace conjure::editor {
             std::optional<engine::project> mProject = std::nullopt;
             core::json::document mOpenedRenderDefaults = {};        // see opened_render_defaults()
             std::optional<std::filesystem::path> mTrustPrompt = std::nullopt;   // the project the window asks about
+            std::optional<unrecorded_request> mUnrecordedPrompt = std::nullopt; // the change the window asks about
             std::filesystem::path mUserConfigDirectory = {};        // empty when none could be resolved
             editor_user_settings mUserSettings = {};
             bool mKeepsColumnWidths = false;                        // see keeps_column_widths()
@@ -323,6 +337,7 @@ namespace conjure::editor {
             editor_display_mode mDisplayMode = editor_display_mode::HEADLESS;
             bool mConsumerInstalled = false;
             bool mTrustPromptEnabled = false;           // a window is there to ask in (set by the application)
+            bool mUnrecordedPromptEnabled = false;      // the same, for the question before a change without undo
             bool mSystemDialogs = false;                // a person may be shown the system's file picker
             bool mUnattended = false;                   // --exec or --export: nobody watches
 
@@ -705,6 +720,52 @@ namespace conjure::editor {
             /// question stays.
             /// </summary>
             void close_trust_prompt_for(const std::filesystem::path &projectRoot);
+
+            /*---------------------------------------------------------------*/
+            // Changes too large to undo
+
+            /// <summary>
+            /// Whether the editor window asks its user before a change of its UI that is too large to undo. The
+            /// application turns it on for a session run by a person; everywhere else such a change is only refused.
+            /// Kept when the engine restarts.
+            /// </summary>
+            void set_unrecorded_prompt_enabled(bool enabled) noexcept {
+                mUnrecordedPromptEnabled = enabled;
+            }
+
+            [[nodiscard]] bool unrecorded_prompt_enabled() const noexcept {
+                return mUnrecordedPromptEnabled;
+            }
+
+            /// <summary>
+            /// Keeps the refused request for the window's question ("Continue without undo?") and returns true. False,
+            /// and nothing is kept, while the question is not enabled or already up: a text swapped above its buttons
+            /// would get the wrong change confirmed. The question goes when it is answered or when another project
+            /// opens. It neither holds up protocol clients nor changes with what they do. The dispatcher calls this.
+            /// </summary>
+            bool raise_unrecorded_prompt(unrecorded_request asked);
+
+            /// <summary>
+            /// What the window asks about; nullopt when it asks nothing.
+            /// </summary>
+            [[nodiscard]] const std::optional<unrecorded_request> &unrecorded_prompt() const noexcept {
+                return mUnrecordedPrompt;
+            }
+
+            /// <summary>
+            /// Closes the question for "Continue without undo" and hands out the request to dispatch, which now
+            /// carries allowUnrecorded. It counts as sent when the question was raised: a scene edit is refused once
+            /// another scene is open or play started or stopped, and unsaved changes made meanwhile are not
+            /// discarded. nullopt when nothing is asked.
+            /// </summary>
+            [[nodiscard]] std::optional<protocol_request> take_unrecorded_prompt();
+
+            /// <summary>
+            /// Closes the question for "Cancel": nothing was changed, and nothing will be.
+            /// </summary>
+            void dismiss_unrecorded_prompt() noexcept {
+                mUnrecordedPrompt.reset();
+            }
 
             /*---------------------------------------------------------------*/
             // Project and scene state

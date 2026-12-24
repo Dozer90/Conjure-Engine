@@ -1004,7 +1004,7 @@ namespace conjure::editor::support {
             "Destroys an entity and its subtree (undo restores it exactly).",
             std::format(R"({{"type":"object","properties":{{"entity":{}}},"required":["entity"]}})", entityRef),
             R"({"type":"object","properties":{"destroyed":{"type":"integer"},"revision":{"type":"integer"}}})",
-            command_flags::MUTATES | command_flags::REQUIRES_SCENE,
+            command_flags::MUTATES | command_flags::REQUIRES_SCENE | command_flags::DELETES,
             &entity_destroy
           )
         );
@@ -1019,7 +1019,7 @@ namespace conjure::editor::support {
               entityRef
             ),
             R"({"type":"object","properties":{"destroyed":{"type":"integer"},"revision":{"type":"integer"}}})",
-            command_flags::MUTATES | command_flags::REQUIRES_SCENE,
+            command_flags::MUTATES | command_flags::REQUIRES_SCENE | command_flags::DELETES,
             &entity_destroy_many
           )
         );

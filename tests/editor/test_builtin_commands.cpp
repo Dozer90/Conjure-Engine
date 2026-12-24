@@ -193,6 +193,21 @@ TEST_SUITE("editor/builtin_commands") {
         }
     }
 
+    TEST_CASE("register_builtin_commands - the commands that delete are flagged, and no other one") {
+        command_registry registry = {};
+        register_builtin_commands(registry);
+        const std::array<std::string_view, 5> deleting = {
+            "asset.delete", "component.remove", "entity.destroy", "entity.destroy_many", "script.delete",
+        };
+        usize found = 0;
+        for (const command_descriptor *descriptor : registry.descriptors()) {
+            const bool expected = std::find(deleting.begin(), deleting.end(), descriptor->name) != deleting.end();
+            found += expected ? 1 : 0;
+            CHECK_MESSAGE(has_command_flag(*descriptor, command_flags::DELETES) == expected, descriptor->name);
+        }
+        CHECK(found == deleting.size());
+    }
+
     TEST_CASE("regression - code sweep F089 the on_disk commands are exactly the undoable file edits") {
         command_registry registry = {};
         register_builtin_commands(registry);

@@ -171,8 +171,8 @@ namespace conjure::editor::support {
         }
 
         /// <summary>
-        /// {activeTheme, uiScale, codeLigatures, undoSteps, undoSizeMib}: the user's preferences as this editor holds
-        /// them.
+        /// {activeTheme, uiScale, codeLigatures, undoSteps, undoSizeMib, warnUnrecorded}: the user's preferences as
+        /// this editor holds them.
         /// </summary>
         [[nodiscard]] core::json::document preferences_json(const editor_user_settings &settings) {
             return core::json::object({
@@ -182,6 +182,7 @@ namespace conjure::editor::support {
               {"boxSelection", to_string(settings.boxSelection)},
               {"undoSteps", settings.undoSteps},
               {"undoSizeMib", settings.undoSizeMib},
+              {"warnUnrecorded", settings.warnUnrecorded},
             });
         }
 
@@ -388,6 +389,7 @@ namespace conjure::editor::support {
             const std::optional<box_selection> box = parse_box_selection(args["boxSelection"].as_string());
             std::optional<u32> steps = std::nullopt;
             std::optional<u32> sizeMib = std::nullopt;
+            std::optional<bool> warn = std::nullopt;
             if (args.contains("codeLigatures")) {
                 ligatures = args["codeLigatures"].as_bool(true);
             }
@@ -397,20 +399,27 @@ namespace conjure::editor::support {
             if (args.contains("undoSizeMib")) {
                 sizeMib = static_cast<u32>(args["undoSizeMib"].as_i64(i64{DEFAULT_UNDO_SIZE_MIB}));
             }
-            const user_settings_change change = [ligatures, box, steps, sizeMib](editor_user_settings &settings) {
+            if (args.contains("warnUnrecorded")) {
+                warn = args["warnUnrecorded"].as_bool(true);
+            }
+            const user_settings_change change = [ligatures, box, steps, sizeMib, warn](editor_user_settings &settings) {
                 settings.codeLigatures = ligatures.value_or(settings.codeLigatures);
                 settings.boxSelection = box.value_or(settings.boxSelection);
                 settings.undoSteps = steps.value_or(settings.undoSteps);
                 settings.undoSizeMib = sizeMib.value_or(settings.undoSizeMib);
+                settings.warnUnrecorded = warn.value_or(settings.warnUnrecorded);
             };
             const bool limits = steps.has_value() || sizeMib.has_value();
-            const usize changed = usize{limits} + usize{ligatures.has_value()} + usize{box.has_value()};
+            const usize changed =
+              usize{limits} + usize{ligatures.has_value()} + usize{box.has_value()} + usize{warn.has_value()};
             std::string_view what = "preferences: the changed settings";
             if (changed == 1 && limits) {
                 what = "preferences: the undo limits";
+            } else if (changed == 1 && box.has_value()) {
+                what = "preferences: the box selection setting";
             } else if (changed == 1) {
                 what = ligatures.has_value() ? "preferences: the code ligatures setting" :
-                  "preferences: the box selection setting";
+                  "preferences: the warning before changes that can't be undone";
             }
             const bool persisted = persist_user_settings(context, change, what);
             if (limits) {
@@ -519,13 +528,16 @@ namespace conjure::editor::support {
           R"("boxSelection":{"type":"string","enum":["intersect","origin","encompass"],"description":"what a box )"
           R"(drawn in the Scene view selects: what it touches, what has its origin in it, what lies in it whole"},)"
           R"("undoSteps":{"type":"integer","description":"the most steps the undo history keeps"},)"
-          R"("undoSizeMib":{"type":"integer","description":"the most MiB it takes, in memory and on disk together"})";
+          R"("undoSizeMib":{"type":"integer","description":"the most MiB it takes, in memory and on disk together"},)"
+          R"("warnUnrecorded":{"type":"boolean","description":"the editor window asks before a change that is too )"
+          R"(large to undo; it asks before one that deletes either way"})";
         add_command(
           registry,
           make_command(
             "editor.preferences.get",
             "The user's editor preferences as this editor holds them: the chosen theme, the UI scale, the code "
-            "ligatures switch, what a box in the Scene view selects and the limits of the undo history.",
+            "ligatures switch, what a box in the Scene view selects, the limits of the undo history and the question "
+            "before a change that cannot be undone.",
             R"({"type":"object","additionalProperties":false})",
             std::format(R"({{"type":"object","properties":{{{}}}}})", PREFERENCES_PROPERTIES),
             command_flags::NONE,
@@ -539,14 +551,17 @@ namespace conjure::editor::support {
             "Changes the preferences given, at least one, and saves them in the user settings: codeLigatures switches "
             "the code font's ligatures (Edit > Preferences > Code ligatures), boxSelection chooses what a box in the "
             "Scene view selects (Edit > Preferences > Box selection), undoSteps and undoSizeMib limit the undo "
-            "history, and lowering one drops the oldest undo steps at once. In memory only without a user "
+            "history, and lowering one drops the oldest undo steps at once; warnUnrecorded switches the question the "
+            "editor window asks before a change of its own that is too large to undo (off, such a change runs at once "
+            "and clears the undo history, but one that deletes still asks). In memory only without a user "
             "configuration folder, or when the file cannot be written (one warning). Works headless too. Per-user UI "
             "state, not undoable.",
             std::format(
               R"({{"type":"object","properties":{{"codeLigatures":{{"type":"boolean"}},)"
               R"("boxSelection":{{"type":"string","enum":["intersect","origin","encompass"]}},)"
               R"("undoSteps":{{"type":"integer","minimum":{},"maximum":{}}},)"
-              R"("undoSizeMib":{{"type":"integer","minimum":{},"maximum":{}}}}},"additionalProperties":false}})",
+              R"("undoSizeMib":{{"type":"integer","minimum":{},"maximum":{}}},)"
+              R"("warnUnrecorded":{{"type":"boolean"}}}},"additionalProperties":false}})",
               MIN_UNDO_STEPS,
               MAX_UNDO_STEPS,
               MIN_UNDO_SIZE_MIB,

@@ -111,6 +111,9 @@ class CONJURE_API editor_workspace
 <tr><td>private</td><td><code class="signature">m<wbr>Tab<wbr>Menu<wbr>Panel</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mToolbar</code></td><td><code class="signature"><a href="../panels/toolbar-panel/ui-toolbar-panel.html">toolbar_panel</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Trust<wbr>Prompt<wbr>Error</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Undo<wbr>Size<wbr>Field</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-i64">i64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Undo<wbr>Steps<wbr>Field</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-i64">i64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Unrecorded<wbr>Unasked</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">SAVE_AS_HINT</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"A path under assets://,<wbr> saved as a .scene.json file."</span></code></td><td>The hint over the Save scene as dialog&#x27;s path field: <code>true</code> whether the path typed or pre-filled ends in .<code>scene.json</code> or not (the suffix is added where it is missing, <code>editor_context::normalise_scene_path</code>), and for a path with or without its assets:// scheme.</td></tr>
 <tr><td>public</td><td><code class="signature">TITLE_<wbr>DIVIDER_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"title.divider"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">TITLE_<wbr>PROJECT_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"title.project"</span></code></td><td>The frame record keys of the menu bar&#x27;s title area (the board&#x27;s title row): the project&#x27;s name (muted), the &quot;/&quot; between (faint), the scene&#x27;s file name (strong) and the unsaved-changes dot, a 7 px circle in the play tone after the name, drawn only while the open scene has unsaved changes (<code>editor_context::scene_dirty</code>), with no text beside it; hovered, it shows <code>TITLE_UNSAVED_TIP</code>.</td></tr>
@@ -484,6 +487,13 @@ class CONJURE_API editor_workspace
 
 <div class="function-declaration" id="function-apply-saved-open-states-1"><pre><code><span class="k">void</span> apply_saved_open_states();</code></pre></div>
 
+#### `asks_person` {#function-asks-person}
+
+<div class="function-declaration" id="function-asks-person-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <span class="k">bool</span> asks_person(
+    <span class="k">const</span> <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>True while the context holds a question for the person: whether to trust a project, or to go on without undo.</p>
+
 #### `build_default_layout` {#function-build-default-layout}
 
 <div class="function-declaration" id="function-build-default-layout-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> build_default_layout();</code></pre></div>
@@ -601,6 +611,13 @@ class CONJURE_API editor_workspace
 
 <div class="function-declaration" id="function-draw-trust-prompt-1"><pre><code><span class="k">void</span> draw_trust_prompt(
     <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
+#### `draw_unrecorded_prompt` {#function-draw-unrecorded-prompt}
+
+<div class="function-declaration" id="function-draw-unrecorded-prompt-1"><pre><code><span class="k">void</span> draw_unrecorded_prompt(
+    <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
+<p>The question about a change too large to undo (&quot;Continue without undo?&quot;).</p>
 
 #### `draw_window_menu` {#function-draw-window-menu}
 

@@ -311,6 +311,7 @@ namespace conjure::editor {
         mDispatcher->cancel_all(protocol_error_code::CANCELLED, "the engine restarted (project.open)");
         mFrameTasks.clear();
         cancel_requests_of_the_old_project();
+        mUnrecordedPrompt.reset();
         mScreenshots->cancel_pending();
         mLastScriptConfiguration = "Debug";
         mScriptBuildSucceeded = false;
@@ -414,6 +415,34 @@ namespace conjure::editor {
         if (asked.has_value() && answered.has_value() && asked.value() == answered.value()) {
             mTrustPrompt.reset();
         }
+    }
+
+    /*---------------------------------------------------------------*/
+    // Changes too large to undo
+
+    bool editor_context::raise_unrecorded_prompt(unrecorded_request asked) {
+        if (!mUnrecordedPromptEnabled || mUnrecordedPrompt.has_value()) {
+            return false;
+        }
+        asked.sceneEdits = mSceneEdits;
+        if (!asked.request.heldSince.has_value()) {
+            asked.request.heldSince = moment();
+        }
+        mUnrecordedPrompt = std::move(asked);
+        return true;
+    }
+
+    std::optional<protocol_request> editor_context::take_unrecorded_prompt() {
+        if (!mUnrecordedPrompt.has_value()) {
+            return std::nullopt;
+        }
+        protocol_request request = std::move(mUnrecordedPrompt->request);
+        if (mUnrecordedPrompt->sceneEdits != mSceneEdits) {
+            request.changedScene = mSceneGeneration;
+        }
+        mUnrecordedPrompt.reset();
+        request.allowUnrecorded = true;
+        return request;
     }
 
     /*---------------------------------------------------------------*/

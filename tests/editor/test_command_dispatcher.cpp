@@ -116,13 +116,17 @@ namespace {
     /// selection and whose undo record holds a text of 'bytes'. Its inverse "test.blob_back" takes the one away, fails
     /// when told to, and its own record holds a text of 'grow' bytes. With asBatch the inverse is an editor.batch.
     /// </summary>
-    void add_blob(command_registry &registry, const std::shared_ptr<i64> &value) {
+    void add_blob(
+      command_registry &registry,
+      const std::shared_ptr<i64> &value,
+      command_flags extra = command_flags::NONE
+    ) {
         command_descriptor blob = {};
         blob.name = "test.blob";
         blob.summary = "Adds one, with an undo record of the size asked for.";
         blob.argsSchema = R"({"type":"object","additionalProperties":true})";
         blob.resultSchema = R"({"type":"object"})";
-        blob.flags = command_flags::MUTATES;
+        blob.flags = command_flags::MUTATES | extra;
         blob.owner = "test";
         blob.handler = [value](command_invocation &invocation) -> core::result<command_outcome> {
             ++*value;
@@ -180,6 +184,20 @@ namespace {
         protocol_request request = request_of(command, std::move(args), editor.client_id());
         request.allowUnrecorded = true;
         std::optional<protocol_response> response = editor.context().dispatcher().dispatch(request);
+        REQUIRE(response.has_value());
+        return std::move(*response);
+    }
+
+    /// <summary>
+    /// Sends the request as the editor's own UI does (client 0).
+    /// </summary>
+    protocol_response send_local(
+      editor_test::headless_editor &editor,
+      std::string_view command,
+      core::json::document args
+    ) {
+        std::optional<protocol_response> response =
+          editor.context().dispatcher().dispatch(request_of(command, std::move(args), 0));
         REQUIRE(response.has_value());
         return std::move(*response);
     }
@@ -1100,6 +1118,186 @@ TEST_SUITE("editor/command_dispatcher") {
         const ecs::entity entity = editor.scene().find_guid(core::uuid::parse(guid).value());
         REQUIRE_FALSE(entity.is_null());
         CHECK(editor.scene().name_of(entity).to_string() == "Before");
+    }
+
+    TEST_CASE("command_dispatcher - a change of the UI too large to undo raises the window's question") {
+        editor_test::headless_editor editor = {};
+        const std::shared_ptr<i64> value = std::make_shared<i64>(0);
+        add_blob(editor.context().registry(), value);
+        (void) editor.create_entity("first");
+        undo_stack &stack = editor.context().undo();
+        stack.set_byte_budget(64 * KIB);
+        editor.context().set_unrecorded_prompt_enabled(true);
+        usize bytes = 100 * KIB;
+        bool canRaiseLimit = false;
+        SUBCASE("above the memory of one step, which no setting raises") {
+        }
+        SUBCASE("above the size limit") {
+            stack.set_size_limit(32 * KIB);
+            bytes = 40 * KIB;
+            canRaiseLimit = true;
+        }
+        editor.context().set_scene_dirty(false);
+        protocol_request request = request_of("test.blob", blob_of(bytes), 0);
+        request.coalesceKey = 7;
+        const std::optional<protocol_response> refused = editor.context().dispatcher().dispatch(request);
+        REQUIRE(refused.has_value());
+        CHECK_FALSE(refused->ok);
+        CHECK(refused->asked);
+        // Nothing has been changed while it asks.
+        CHECK(*value == 0);
+        CHECK(stack.size() == 1);
+        CHECK_FALSE(editor.context().scene_dirty());
+        const std::optional<unrecorded_request> &asked = editor.context().unrecorded_prompt();
+        REQUIRE(asked.has_value());
+        CHECK(asked->label == "Blob");
+        CHECK(asked->reason == refused->errorDetails.root()["reason"].as_string());
+        CHECK(asked->canRaiseLimit == canRaiseLimit);
+        CHECK(asked->request.command == "test.blob");
+        CHECK(asked->request.args == request.args);
+        CHECK(asked->request.coalesceKey == 7);
+        CHECK_FALSE(asked->request.allowUnrecorded);
+
+        // Dismissed, it leaves everything as it was.
+        editor.context().dismiss_unrecorded_prompt();
+        CHECK_FALSE(editor.context().unrecorded_prompt().has_value());
+        CHECK_FALSE(editor.context().take_unrecorded_prompt().has_value());
+        CHECK(*value == 0);
+        CHECK(stack.size() == 1);
+
+        // Continued, the same request runs without a record.
+        CHECK(send_local(editor, "test.blob", blob_of(bytes)).asked);
+        const std::optional<protocol_request> allowed = editor.context().take_unrecorded_prompt();
+        REQUIRE(allowed.has_value());
+        CHECK_FALSE(editor.context().unrecorded_prompt().has_value());
+        CHECK(allowed->allowUnrecorded);
+        const std::optional<protocol_response> ran = editor.context().dispatcher().dispatch(*allowed);
+        REQUIRE(ran.has_value());
+        REQUIRE(ran->ok);
+        CHECK(ran->result.root()["unrecorded"].as_bool());
+        CHECK(*value == 1);
+        CHECK(stack.size() == 0);
+    }
+
+    TEST_CASE("command_dispatcher - only a refused request of a window's own UI that may run raises the question") {
+        editor_test::headless_editor editor = {};
+        const std::shared_ptr<i64> value = std::make_shared<i64>(0);
+        add_blob(editor.context().registry(), value);
+        editor.context().undo().set_byte_budget(64 * KIB);
+        editor.context().set_unrecorded_prompt_enabled(true);
+        protocol_response answer = {};
+        SUBCASE("a protocol client's request") {
+            answer = editor.send("test.blob", blob_of(100 * KIB));
+        }
+        SUBCASE("a child of the UI's batch") {
+            const core::json::document commands = core::json::array({child("test.blob", blob_of(100 * KIB))});
+            answer = send_local(editor, "editor.batch", core::json::object({{"commands", commands}}));
+        }
+        SUBCASE("a session nobody answers in") {
+            editor.context().set_unrecorded_prompt_enabled(false);
+            answer = send_local(editor, "test.blob", blob_of(100 * KIB));
+        }
+        SUBCASE("another refusal") {
+            answer = send_local(editor, "test.no_such_command", core::json::document::object());
+        }
+        CHECK_FALSE(answer.ok);
+        CHECK_FALSE(answer.asked);
+        CHECK_FALSE(editor.context().unrecorded_prompt().has_value());
+        CHECK(*value == 0);
+    }
+
+    TEST_CASE("command_dispatcher - with the question turned off the UI's change runs at once, a delete still asks") {
+        editor_test::headless_editor editor = {};
+        const std::shared_ptr<i64> value = std::make_shared<i64>(0);
+        bool isAsked = false;
+        SUBCASE("a change") {
+            add_blob(editor.context().registry(), value);
+        }
+        SUBCASE("a delete") {
+            add_blob(editor.context().registry(), value, command_flags::DELETES);
+            isAsked = true;
+        }
+        (void) editor.create_entity("first");
+        editor.context().undo().set_byte_budget(64 * KIB);
+        editor.context().user_settings().warnUnrecorded = false;
+        // Somebody else's request, and one of a session that could not have asked, are still refused.
+        CHECK(send_local(editor, "test.blob", blob_of(100 * KIB)).errorCode == protocol_error_code::UNDO_TOO_LARGE);
+        editor.context().set_unrecorded_prompt_enabled(true);
+        CHECK(editor.fail("test.blob", blob_of(100 * KIB)) == protocol_error_code::UNDO_TOO_LARGE);
+        CHECK(*value == 0);
+        CHECK(editor.context().undo().size() == 1);
+
+        const testing::log_capture logs = {};
+        const protocol_response answer = send_local(editor, "test.blob", blob_of(100 * KIB));
+        CHECK(answer.ok == !isAsked);
+        CHECK(answer.asked == isAsked);
+        CHECK(editor.context().unrecorded_prompt().has_value() == isAsked);
+        CHECK(*value == (isAsked ? 0 : 1));
+        CHECK(editor.context().undo().size() == (isAsked ? 1 : 0));
+        CHECK(logs.contains(core::log_level::WARN, "Blob: not recorded for undo.") == !isAsked);
+    }
+
+    TEST_CASE("command_dispatcher - the question about a change stays until it is answered or its project goes") {
+        editor_test::headless_editor editor = {};
+        editor_context &context = editor.context();
+        const std::shared_ptr<i64> value = std::make_shared<i64>(0);
+        add_blob(context.registry(), value);
+        const std::string guid = editor.create_entity("first");
+        context.undo().set_byte_budget(1);
+        context.set_unrecorded_prompt_enabled(true);
+        REQUIRE(send_local(editor, "entity.destroy", core::json::object({{"entity", guid}})).asked);
+        const std::string label = context.unrecorded_prompt()->label;
+
+        // A second one is only refused, and a client that clears the history does not take the first away.
+        const protocol_response second = send_local(editor, "test.blob", blob_of(100));
+        CHECK(second.errorCode == protocol_error_code::UNDO_TOO_LARGE);
+        CHECK_FALSE(second.asked);
+        (void) editor.ok("history.clear");
+        REQUIRE(context.unrecorded_prompt().has_value());
+        CHECK(context.unrecorded_prompt()->label == label);
+
+        SUBCASE("a scene opened meanwhile: the request was not meant for it") {
+            (void) editor.ok("scene.new", core::json::object({{"name", "Other"}, {"discard", true}}));
+            const std::optional<protocol_request> allowed = context.take_unrecorded_prompt();
+            REQUIRE(allowed.has_value());
+            CHECK(context.dispatcher().dispatch(*allowed)->errorCode == protocol_error_code::STALE_STATE);
+        }
+        SUBCASE("another project") {
+            const std::filesystem::path other = editor.project_directory() / "second";
+            editor_test::write_project(other, "second");
+            editor.trust_project(other);
+            (void) editor.ok("project.open", core::json::object({{"path", other.generic_string()}, {"discard", true}}));
+            editor.pump(1);
+            REQUIRE(context.project()->description().name == "second");
+            CHECK_FALSE(context.unrecorded_prompt().has_value());
+            CHECK(context.unrecorded_prompt_enabled());
+        }
+    }
+
+    TEST_CASE("command_dispatcher - the question also takes a refusal that comes at an asynchronous completion") {
+        editor_test::headless_editor editor = {};
+        async_rename command = {};
+        command.install(editor.context());
+        const std::string guid = editor.create_entity("Before");
+        editor.context().set_unrecorded_prompt_enabled(true);
+        std::vector<protocol_response> local = {};
+        const core::event_subscription token = editor.context().dispatcher().on_local_response().subscribe(
+          [&local](const protocol_response &response) {
+              local.push_back(response);
+          }
+        );
+        const protocol_request request = request_of(async_rename::NAME, rename_args(guid, "After"), 0);
+        REQUIRE_FALSE(editor.context().dispatcher().dispatch(request).has_value());
+        editor.context().undo().set_byte_budget(1);
+        const testing::log_capture logs = {};
+        command.finish(editor.context(), 0);
+        editor.pump(1);
+        REQUIRE(local.size() == 1);
+        CHECK(local.front().errorCode == protocol_error_code::UNDO_TOO_LARGE);
+        CHECK(local.front().asked);
+        REQUIRE(editor.context().unrecorded_prompt().has_value());
+        CHECK(editor.context().unrecorded_prompt()->request.command == async_rename::NAME);
+        CHECK_FALSE(logs.contains(core::log_level::WARN, "failed"));
     }
 
     TEST_CASE("command_dispatcher - execute runs a request in process for the local client") {

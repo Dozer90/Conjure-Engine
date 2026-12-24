@@ -265,6 +265,15 @@ starts new. A group whose commands fit one by one but not together (a batch, a t
 session, a drop) becomes one step per command, `<label> (2 of 3)`, with a WARN and `warning {code: "UNDO_STEP_SPLIT",
 message}` that says how many of its first commands no longer fit (`editor_context::push_undo_step`).
 
+The window asks about such a change of its own ("Continue without undo?"). In a session run by a person the dispatcher
+hands a refused request of client 0 that `allowUnrecorded` would let run to the context
+(`editor_context::raise_unrecorded_prompt`), marks the answer `protocol_response::asked`, and nobody logs the refusal.
+`editor_workspace::draw_unrecorded_prompt` shows the question, after the trust question and after a drop's import.
+**Continue** sends the kept request with `allowUnrecorded` as if it had been sent when the question came: another scene
+or a change of play refuses a scene edit, and unsaved changes made meanwhile are not discarded. **Cancel** leaves no
+trace. A second refusal while the question is up is only logged. "Don't show this again" sets `warnUnrecorded` false
+once the person continues, and such changes then run at once; the commands flagged `deletes` ask either way.
+
 Files undo keeps on disk (F756). `undo_payload_store` holds them in `<project>/.conjure/undo/s<process>-<random>/`,
 one folder per editor session, made when the first file comes, marked by a lock file and removed with the store; the
 folder of an editor that crashed goes when the project is opened next, with a line in the log. A file is **moved** in
@@ -450,10 +459,11 @@ library never names the user's store by itself: `editor/src/main.cpp` does, so t
 Per-user preferences (04_editor.md D12, 3.15) live in `<user config>/editor_settings.json`, never in a project:
 `core/user_settings.cpp` (`conjure/editor/user_settings.h`) parses, serialises and saves `editor_user_settings`
 (`activeTheme`, `recentProjects`, `uiScale` 50 to 300 %, `codeLigatures`, `undoSteps` 16 to 10000 and `undoSizeMib` 64
-to 65536 (the limits of the undo history), `columnWidths` the dragged widths, `assetsView` the Assets panel's `list`
-or `tiles`). Loading never fails (defaults plus one WARN for a file it cannot use); every change is
-`update_user_settings`, an atomic read-modify-write that keeps unknown members, copies an unusable file to
-`editor_settings.json.bak` first and never writes over an unreadable one, because several editors share the file.
+to 65536 (the limits of the undo history), `warnUnrecorded` (ask before a change too large to undo), `columnWidths` the
+dragged widths, `assetsView` the Assets panel's `list` or `tiles`). Loading never fails (defaults plus one WARN for a
+file it cannot use); every change is `update_user_settings`, an atomic read-modify-write that keeps unknown members,
+copies an unusable file to `editor_settings.json.bak` first and never writes over an unreadable one, because several
+editors share the file.
 `editor_application::boot_engine` resolves the folder (`user_config_directory_for`: `--user-config`, else
 `platform::user_config_directory()`, else memory only after one WARN) and loads it once, when it creates the context,
 before the UI factory runs. `remember_open_project` records the project of a windowed session that is not `--exec` or
@@ -585,13 +595,12 @@ after that.
 then registers itself as the context's `editor_ui_host`; `on_detach` saves the layout unless the context moved on to
 another project. `editor_workspace::draw` builds the default layout with DockBuilder when the layout file has none,
 submits the dockspace, the menu bar, the toolbar and the status bar (both `kit::viewport_bar`s), the shortcuts, the
-panels (by index: a panel may open another), the dialogs and the trust question, paints the dock chrome, and writes
-`project://.conjure/editor_layout.ini` when ImGui asks (`io.IniFilename` stays null). Without a project the start screen
-replaces the dockspace. `ui/scene_picture` is what the Scene and Game panels share: a `scene_view` sized to the panel in
-framebuffer pixels every frame, including during a splitter drag. The renderer queues the view with
-`renderer::submit_view` and its `imgui_renderer` registers the colour texture. The format is set at construction
-(`picture_format`,
-passed on to `scene_view::ensure`, where another format makes a new target): the Game panel's is `RGBA8_UNORM`,
+panels (by index: a panel may open another), the dialogs and the two questions the context holds, paints the dock
+chrome, and writes `project://.conjure/editor_layout.ini` when ImGui asks (`io.IniFilename` stays null). Without a
+project the start screen replaces the dockspace. `ui/scene_picture` is what the Scene and Game panels share: a
+`scene_view` sized to the panel in framebuffer pixels every frame, including during a splitter drag. The renderer
+queues the view with `renderer::submit_view` and its `imgui_renderer` registers the colour texture. The format is set
+at construction (`picture_format`, passed on to `scene_view::ensure`, where another format makes a new target): the Game panel's is `RGBA8_UNORM`,
 display-referred like the runtime's swapchain, so a game's UI can draw after the blit; the Scene panel keeps the default
 `RGBA8_SRGB`, because it draws no game UI (docs/design/19_ui_system.md 13.3). Playing or paused, every frame the Game
 panel draws it hands the application the game UI's GAME surface (`engine::application::set_game_ui_surface`, 19 14.8,

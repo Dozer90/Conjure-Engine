@@ -120,7 +120,8 @@
             "flags": [
                 "mutates",
                 "requires_project",
-                "on_disk"
+                "on_disk",
+                "deletes"
             ],
             "owner": "editor",
             "args": {
@@ -562,7 +563,8 @@
             "summary": "Removes a component (undo restores its value).",
             "flags": [
                 "mutates",
-                "requires_scene"
+                "requires_scene",
+                "deletes"
             ],
             "owner": "editor",
             "args": {
@@ -947,7 +949,7 @@
         },
         {
             "name": "editor.preferences.get",
-            "summary": "The user's editor preferences as this editor holds them: the chosen theme, the UI scale, the code ligatures switch, what a box in the Scene view selects and the limits of the undo history.",
+            "summary": "The user's editor preferences as this editor holds them: the chosen theme, the UI scale, the code ligatures switch, what a box in the Scene view selects, the limits of the undo history and the question before a change that cannot be undone.",
             "flags": [],
             "owner": "editor",
             "args": {
@@ -985,13 +987,17 @@
                     "undoSizeMib": {
                         "type": "integer",
                         "description": "the most MiB it takes, in memory and on disk together"
+                    },
+                    "warnUnrecorded": {
+                        "type": "boolean",
+                        "description": "the editor window asks before a change that is too large to undo; it asks before one that deletes either way"
                     }
                 }
             }
         },
         {
             "name": "editor.preferences.set",
-            "summary": "Changes the preferences given, at least one, and saves them in the user settings: codeLigatures switches the code font's ligatures (Edit > Preferences > Code ligatures), boxSelection chooses what a box in the Scene view selects (Edit > Preferences > Box selection), undoSteps and undoSizeMib limit the undo history, and lowering one drops the oldest undo steps at once. In memory only without a user configuration folder, or when the file cannot be written (one warning). Works headless too. Per-user UI state, not undoable.",
+            "summary": "Changes the preferences given, at least one, and saves them in the user settings: codeLigatures switches the code font's ligatures (Edit > Preferences > Code ligatures), boxSelection chooses what a box in the Scene view selects (Edit > Preferences > Box selection), undoSteps and undoSizeMib limit the undo history, and lowering one drops the oldest undo steps at once; warnUnrecorded switches the question the editor window asks before a change of its own that is too large to undo (off, such a change runs at once and clears the undo history, but one that deletes still asks). In memory only without a user configuration folder, or when the file cannot be written (one warning). Works headless too. Per-user UI state, not undoable.",
             "flags": [],
             "owner": "editor",
             "args": {
@@ -1017,6 +1023,9 @@
                         "type": "integer",
                         "minimum": 64,
                         "maximum": 65536
+                    },
+                    "warnUnrecorded": {
+                        "type": "boolean"
                     }
                 },
                 "additionalProperties": false
@@ -1052,6 +1061,10 @@
                     "undoSizeMib": {
                         "type": "integer",
                         "description": "the most MiB it takes, in memory and on disk together"
+                    },
+                    "warnUnrecorded": {
+                        "type": "boolean",
+                        "description": "the editor window asks before a change that is too large to undo; it asks before one that deletes either way"
                     },
                     "persisted": {
                         "type": "boolean",
@@ -1547,7 +1560,8 @@
             "summary": "Destroys an entity and its subtree (undo restores it exactly).",
             "flags": [
                 "mutates",
-                "requires_scene"
+                "requires_scene",
+                "deletes"
             ],
             "owner": "editor",
             "args": {
@@ -1579,7 +1593,8 @@
             "summary": "Destroys several entities and their subtrees.",
             "flags": [
                 "mutates",
-                "requires_scene"
+                "requires_scene",
+                "deletes"
             ],
             "owner": "editor",
             "args": {
@@ -4284,7 +4299,8 @@
             "flags": [
                 "mutates",
                 "requires_project",
-                "on_disk"
+                "on_disk",
+                "deletes"
             ],
             "owner": "editor",
             "args": {
@@ -5498,5 +5514,5 @@
         "UNDO_TOO_LARGE",
         "INTERNAL"
     ],
-    "schemaHash": "2920453527f3deb0"
+    "schemaHash": "c1bd6de2058141b1"
 }

@@ -51,6 +51,7 @@ enum class dialog_kind : u8 {
     UNSAVED_CHANGES,
     STOP_EXPORT,
     ABOUT,
+    UNDO_HISTORY,
     MESSAGE
 };
 ```

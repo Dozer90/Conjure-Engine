@@ -179,6 +179,13 @@ namespace conjure::editor {
                 }
                 settings.undoSizeMib = static_cast<u32>(mib);
             }
+            if (root.contains("warnUnrecorded")) {
+                const core::json::value warn = root["warnUnrecorded"];
+                if (!warn.is_bool()) {
+                    return invalid_settings("warnUnrecorded: expected true or false");
+                }
+                settings.warnUnrecorded = warn.as_bool(true);
+            }
             // Dragged widths (#352): a bad member or entry is dropped on its own, never making the file unusable.
             for (const core::json::member entry : root["columnWidths"].members()) {
                 if (entry.item.is_number() && usable_column_width(entry.key, entry.item.as_f64())) {
@@ -245,6 +252,7 @@ namespace conjure::editor {
             document.set("codeLigatures", settings.codeLigatures);
             document.set("undoSteps", settings.undoSteps);
             document.set("undoSizeMib", settings.undoSizeMib);
+            document.set("warnUnrecorded", settings.warnUnrecorded);
             document.set("recentProjects", projects);
             // An empty member stays only where a file had one, so a key a reset forgot leaves the file.
             core::json::document widths = core::json::document::object();

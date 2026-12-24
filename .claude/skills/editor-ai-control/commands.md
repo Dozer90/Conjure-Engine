@@ -13,7 +13,7 @@ map's values `parent.<key>.child`; Required is relative to the parent. A note le
 about each element or value; `Notes:` before a table or list is about the arguments or the result as a whole.
 
 - protocolVersion: `1`
-- schemaHash: `2920453527f3deb0`
+- schemaHash: `c1bd6de2058141b1`
 - commands: 130
 
 ## `asset.create_folder`
@@ -63,7 +63,7 @@ Result:
 
 ## `asset.delete`
 
-Flags: `mutates`, `requires_project`, `on_disk`
+Flags: `mutates`, `requires_project`, `on_disk`, `deletes`
 
 Pass one asset, or a non-empty assets array of distinct primary assets for a single atomic delete. For a missing
 source, removes its record and remaining .meta, or its record alone when another asset has its path now. If scenes
@@ -325,7 +325,7 @@ Result:
 
 ## `component.remove`
 
-Flags: `mutates`, `requires_scene`
+Flags: `mutates`, `requires_scene`, `deletes`
 
 Removes a component (undo restores its value).
 
@@ -518,7 +518,8 @@ Result:
 Flags: (none)
 
 The user's editor preferences as this editor holds them: the chosen theme, the UI scale, the code ligatures switch,
-what a box in the Scene view selects and the limits of the undo history.
+what a box in the Scene view selects, the limits of the undo history and the question before a change that cannot be
+undone.
 
 Arguments:
 
@@ -533,6 +534,8 @@ Result:
   touches, what has its origin in it, what lies in it whole
 - `undoSteps`: `integer`; the most steps the undo history keeps
 - `undoSizeMib`: `integer`; the most MiB it takes, in memory and on disk together
+- `warnUnrecorded`: `boolean`; the editor window asks before a change that is too large to undo; it asks before one
+  that deletes either way
 
 ## `editor.preferences.set`
 
@@ -541,8 +544,10 @@ Flags: (none)
 Changes the preferences given, at least one, and saves them in the user settings: codeLigatures switches the code
 font's ligatures (Edit > Preferences > Code ligatures), boxSelection chooses what a box in the Scene view selects
 (Edit > Preferences > Box selection), undoSteps and undoSizeMib limit the undo history, and lowering one drops the
-oldest undo steps at once. In memory only without a user configuration folder, or when the file cannot be written
-(one warning). Works headless too. Per-user UI state, not undoable.
+oldest undo steps at once; warnUnrecorded switches the question the editor window asks before a change of its own
+that is too large to undo (off, such a change runs at once and clears the undo history, but one that deletes still
+asks). In memory only without a user configuration folder, or when the file cannot be written (one warning). Works
+headless too. Per-user UI state, not undoable.
 
 Arguments:
 
@@ -552,6 +557,7 @@ Arguments:
 | `boxSelection` | `"intersect" \| "origin" \| "encompass"` | no | |
 | `undoSteps` | `integer` | no | minimum 16; maximum 10000 |
 | `undoSizeMib` | `integer` | no | minimum 64; maximum 65536 |
+| `warnUnrecorded` | `boolean` | no | |
 
 Result:
 
@@ -562,6 +568,8 @@ Result:
   touches, what has its origin in it, what lies in it whole
 - `undoSteps`: `integer`; the most steps the undo history keeps
 - `undoSizeMib`: `integer`; the most MiB it takes, in memory and on disk together
+- `warnUnrecorded`: `boolean`; the editor window asks before a change that is too large to undo; it asks before one
+  that deletes either way
 - `persisted`: `boolean`; false: kept for this session only
 
 ## `editor.quit`
@@ -811,7 +819,7 @@ Result:
 
 ## `entity.destroy`
 
-Flags: `mutates`, `requires_scene`
+Flags: `mutates`, `requires_scene`, `deletes`
 
 Destroys an entity and its subtree (undo restores it exactly).
 
@@ -828,7 +836,7 @@ Result:
 
 ## `entity.destroy_many`
 
-Flags: `mutates`, `requires_scene`
+Flags: `mutates`, `requires_scene`, `deletes`
 
 Destroys several entities and their subtrees.
 
@@ -2238,7 +2246,7 @@ Result:
 
 ## `script.delete`
 
-Flags: `mutates`, `requires_project`, `on_disk`
+Flags: `mutates`, `requires_project`, `on_disk`, `deletes`
 
 Deletes a script source (undo writes it back); project=true also removes the project file when no source is left.
 

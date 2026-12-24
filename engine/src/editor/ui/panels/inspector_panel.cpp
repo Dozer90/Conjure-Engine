@@ -1385,7 +1385,7 @@ namespace conjure::editor::ui {
         if (mApply != nullptr) {
             const std::optional<protocol_response> answer = mApply->take();
             if (answer.has_value()) {
-                mApplyProblem = answer->ok ? std::string() : answer->errorMessage;
+                mApplyProblem = answer->ok || answer->asked ? std::string() : answer->errorMessage;
                 mApplyRevision = context.revision();
             }
             if (!mApply->waiting()) {

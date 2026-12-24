@@ -1284,7 +1284,8 @@ namespace conjure::editor::support {
             R"("required":["path"]})",
             R"({"type":"object","properties":{"path":{"type":"string"},"projectRemoved":{"type":"boolean"},)"
             R"("revision":{"type":"integer"}}})",
-            command_flags::MUTATES | command_flags::REQUIRES_PROJECT | command_flags::ON_DISK,
+            command_flags::MUTATES | command_flags::REQUIRES_PROJECT | command_flags::ON_DISK |
+              command_flags::DELETES,
             &script_delete
           )
         );

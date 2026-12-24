@@ -453,6 +453,38 @@ TEST_SUITE("editor/asset_undo_files") {
         CHECK(editor.context().undo().size() == 0);
     }
 
+    TEST_CASE("asset.delete - Continue without undo does not drop what the open scene got while the question was up") {
+        editor_test::headless_editor editor = {};
+        (void) editor.create_entity("Kept");
+        (void) editor.ok("scene.save");
+        const std::string scene = std::string(editor.context().scene_path());
+        editor.context().undo().set_size_limit(64);
+        editor.context().set_unrecorded_prompt_enabled(true);
+        protocol_request request = {};
+        request.command = "asset.delete";
+        request.args = core::json::object({{"asset", std::string_view(scene)}, {"closeOpenScene", true}});
+        std::optional<protocol_response> answer = editor.context().dispatcher().dispatch(request);
+        REQUIRE(answer.has_value());
+        REQUIRE(answer->asked);
+        bool goes = false;
+        SUBCASE("nothing came") {
+            goes = true;
+        }
+        SUBCASE("a client changed the scene") {
+            editor.context().undo().set_size_limit(4 * u64{MIB});
+            (void) editor.create_entity("Meanwhile");
+            editor.context().undo().set_size_limit(64);
+            REQUIRE(editor.context().scene_dirty());
+        }
+        const std::optional<protocol_request> allowed = editor.context().take_unrecorded_prompt();
+        REQUIRE(allowed.has_value());
+        answer = editor.context().dispatcher().dispatch(*allowed);
+        REQUIRE(answer.has_value());
+        CHECK(answer->ok == goes);
+        CHECK(editor.context().has_scene() == !goes);
+        CHECK(editor.context().filesystem().exists(scene) == !goes);
+    }
+
     TEST_CASE("regression - F756 a file too large to keep is replaced or changed only when that is allowed") {
         editor_test::headless_editor editor = {};
         const std::string before = padded_material(0.25f, 100 * KIB);

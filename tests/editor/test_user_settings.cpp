@@ -95,6 +95,7 @@ TEST_SUITE("editor/user_settings") {
         CHECK(settings.uiScale == 100);
         CHECK(settings.uiScale == DEFAULT_UI_SCALE);
         CHECK(settings.codeLigatures);
+        CHECK(settings.warnUnrecorded);
         CHECK(settings.undoSteps == 1024);
         CHECK(settings.undoSizeMib == 4096);
         CHECK(MAX_RECENT_PROJECTS == 10);
@@ -342,7 +343,8 @@ TEST_SUITE("editor/user_settings") {
             std::string_view text = {};
             std::string_view member = {};
         };
-        const std::array<bad_file, 22> files = {{
+        const std::array<bad_file, 23> files = {{
+          {R"({"warnUnrecorded": "no"})", "warnUnrecorded"},
           {R"([1, 2])", "object"},
           {R"("Midnight")", "object"},
           {R"({"schema_version": 2})", "schema_version"},
@@ -384,6 +386,7 @@ TEST_SUITE("editor/user_settings") {
         settings.codeLigatures = false;
         settings.undoSteps = 300;
         settings.undoSizeMib = 1024;
+        settings.warnUnrecorded = false;
         // A German folder name with an umlaut and a Cyrillic one, in UTF-8 bytes.
         const std::filesystem::path unicodeRoot = directory.path() / utf8_path("Spiel von J\xC3\xBCrgen");
         const std::filesystem::path cyrillicRoot = directory.path() / utf8_path("\xD0\xB8\xD0\xB3\xD1\x80\xD0\xB0");
@@ -398,6 +401,7 @@ TEST_SUITE("editor/user_settings") {
         CHECK(text.find("\"codeLigatures\": false") != std::string::npos);
         CHECK(text.find("\"undoSteps\": 300") != std::string::npos);
         CHECK(text.find("\"undoSizeMib\": 1024") != std::string::npos);
+        CHECK(text.find("\"warnUnrecorded\": false") != std::string::npos);
         const core::result<editor_user_settings> parsed = parse_user_settings(text);
         CONJURE_REQUIRE_OK(parsed);
         CHECK(parsed.value() == settings);

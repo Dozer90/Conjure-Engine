@@ -66,6 +66,11 @@
 // the context's trust_prompt() names a project, over the start screen or the panels; it closes when the person
 // answers it or when somebody else does (a protocol client trusts the project, or it is opened).
 //
+// A change of the UI that is too large to undo asks "Continue without undo?" while the context's unrecorded_prompt()
+// names it; nothing was changed when the dialog comes. It opens after the trust question and after a drop's import, and
+// closes a dialog that is up (the one that sent the request). Edit > Preferences > Undo history... sets the limits, and
+// Warn before changes that can't be undone turns the question back on once its Don't show this again was ticked.
+//
 // Assets > Create > Script... and Assets > Compile scripts (code sweep W5-EDITOR-MENUS-B) send script.create, and
 // script.compile followed by script.reload, from the UI client; the compile's answer arrives frames later through a
 // support::tracked_command (editor/ui/ui_common.h, private), which this header only names. A build that failed with
@@ -204,6 +209,7 @@ namespace conjure::editor::ui {
                 UNSAVED_CHANGES,
                 STOP_EXPORT,
                 ABOUT,
+                UNDO_HISTORY,
                 MESSAGE
             };
 
@@ -275,6 +281,8 @@ namespace conjure::editor::ui {
             std::string mPanelToFront = "";             // bring_forward(): its tab selected, the focus left alone
             std::string mTabMenuPanel = "";             // the panel whose tab's context menu is open or opening
             kit::rect mTabMenuAnchor = {};              // where that menu opens: the pointer at the right click
+            i64 mUndoStepsField = 0;                    // Undo history's Steps, as typed
+            i64 mUndoSizeField = 0;                     // and its Size, in MiB
             void *mSettingsContext = nullptr;           // the ImGui context (opaque here) the open-panel settings
                                                         // handler is registered on
             const editor_module_consumer *mModuleConsumer = nullptr;   // the consumer mModulePanelsSubscription is on
@@ -301,6 +309,7 @@ namespace conjure::editor::ui {
             bool mSaveAsPending = false;                // the Save scene as dialog is requested or open
             bool mSaveAsOpenRequested = false;          // open the dialog's popup on the next draw
             bool mScriptErrorsWaiting = false;          // Script errors is due once no other dialog is up
+            bool mUnrecordedUnasked = false;            // Don't show this again, ticked in the question that is up
 
             friend struct workspace_settings_bridge;
 
@@ -724,6 +733,17 @@ namespace conjure::editor::ui {
             void draw_panel(editor_context &context, panel_instance &entry);
             void draw_tab_menu(editor_context &context);
             void draw_trust_prompt(editor_context &context);
+
+            /// <summary>
+            /// The question about a change too large to undo ("Continue without undo?").
+            /// </summary>
+            void draw_unrecorded_prompt(editor_context &context);
+
+            /// <summary>
+            /// True while the context holds a question for the person: whether to trust a project, or to go on
+            /// without undo.
+            /// </summary>
+            [[nodiscard]] static bool asks_person(const editor_context &context) noexcept;
 
             /// <summary>
             /// The dialog of an action that waits for the imports the start put off, with its Cancel.

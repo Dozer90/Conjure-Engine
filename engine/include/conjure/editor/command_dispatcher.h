@@ -399,10 +399,19 @@ namespace conjure::editor {
             );
 
             /// <summary>
-            /// True when this request may run without an undo record: it carries allowUnrecorded and is neither a child
-            /// of a batch, which promises a rollback, nor a step of undo, redo or a rollback, which keeps no record.
+            /// True when this request may run without an undo record: it is neither a child of a batch, which promises
+            /// a rollback, nor a step of undo, redo or a rollback, which keeps no record, and it carries
+            /// allowUnrecorded, or comes from the UI of a window whose user turned the question off
+            /// (editor_user_settings::warnUnrecorded) and does not delete (command_flags::DELETES).
             /// </summary>
             [[nodiscard]] bool allows_unrecorded(const protocol_request &request) const noexcept;
+
+            /// <summary>
+            /// Hands a request of the UI (client 0) that was refused as too large to undo, and that allowUnrecorded
+            /// would let run, to the window's question (editor_context::raise_unrecorded_prompt). 'response' is asked
+            /// when the question took it.
+            /// </summary>
+            void offer_unrecorded(const protocol_request &request, protocol_response &response);
 
             /// <summary>
             /// The audit log's line of an answered or parked request; the log's, for one that was recorded when it

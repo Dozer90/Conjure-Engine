@@ -155,6 +155,7 @@ namespace conjure::editor {
         std::optional<protocol_response> response = dispatch_internal(request);
         if (response.has_value()) {
             response->clientId = request.clientId;
+            offer_unrecorded(request, *response);
         }
         record(request, response);
         // Every subscribed client hears this event, an inspect-only one among them, and the name of an unknown
@@ -355,7 +356,7 @@ namespace conjure::editor {
             CONJURE_ASSERT(false, "command_dispatcher::complete: ticket {} is not pending", ticket);
             return;
         }
-        if (!response.ok && position->clientId == 0 && ticket != mDispatchingTicket) {
+        if (!response.ok && !response.asked && position->clientId == 0 && ticket != mDispatchingTicket) {
             // The UI fires its commands and moves on: without this line a parked UI request that fails later, a
             // prefab.instantiate from the asset browser among them, would fail silently. A failure inside the
             // handler is returned synchronously, and ui::support::run_command logs that one the same way.
@@ -400,6 +401,10 @@ namespace conjure::editor {
         request.clientId = position->clientId;
         const command_flags flags = position->flags;
         protocol_response response = conclude_mutation(flags, request, outcome);
+        if (ticket != mDispatchingTicket) {
+            // One completed inside its handler returns through dispatch(), which offers it.
+            offer_unrecorded(request, response);
+        }
         complete(ticket, std::move(response));
     }
 
@@ -1037,7 +1042,35 @@ namespace conjure::editor {
     }
 
     bool command_dispatcher::allows_unrecorded(const protocol_request &request) const noexcept {
-        return request.allowUnrecorded && mBatch == nullptr && mSuppressRecording == 0;
+        if (mBatch != nullptr || mSuppressRecording > 0) {
+            return false;
+        }
+        if (request.allowUnrecorded) {
+            return true;
+        }
+        const bool wouldAsk = request.clientId == 0 && mContext->unrecorded_prompt_enabled();
+        if (!wouldAsk || mContext->user_settings().warnUnrecorded) {
+            return false;
+        }
+        const command_descriptor *descriptor = mRegistry->find(request.command);
+        return descriptor != nullptr && !has_flag(descriptor->flags, command_flags::DELETES);
+    }
+
+    void command_dispatcher::offer_unrecorded(const protocol_request &request, protocol_response &response) {
+        if (response.ok || response.errorCode != protocol_error_code::UNDO_TOO_LARGE || request.clientId != 0) {
+            return;
+        }
+        const core::json::value details = response.errorDetails.root();
+        if (!details["allowable"].as_bool(false)) {
+            return;
+        }
+        unrecorded_request asked = {};
+        asked.request = request;
+        asked.label = std::string(details["label"].as_string());
+        asked.reason = std::string(details["reason"].as_string());
+        asked.canRaiseLimit = details["limit"].as_string() == "size" &&
+          details["neededBytes"].as_u64() <= u64{MAX_UNDO_SIZE_MIB} * MIB;
+        response.asked = mContext->raise_unrecorded_prompt(std::move(asked));
     }
 
     bool command_dispatcher::acts_on_scene(const command_descriptor &descriptor, const core::json::value &args) const {

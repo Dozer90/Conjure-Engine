@@ -755,6 +755,27 @@ TEST_SUITE("editor/commands_theme") {
         CHECK(editor.context().undo().max_depth() == DEFAULT_UNDO_STEPS);
     }
 
+    TEST_CASE("editor.preferences.set - warnUnrecorded is saved and reported, and leaves the undo limits alone") {
+        editor_test::headless_editor editor = {};
+        CHECK(editor.ok("editor.preferences.get").root()["warnUnrecorded"].as_bool());
+        editor.context().undo().set_size_limit(64 * KIB);
+        for (const bool warns : {false, true}) {
+            CAPTURE(warns);
+            const core::json::document set = editor.ok(
+              "editor.preferences.set", core::json::object({{"warnUnrecorded", warns}})
+            );
+            CHECK(set.root()["warnUnrecorded"].as_bool(!warns) == warns);
+            CHECK(set.root()["persisted"].as_bool());
+            CHECK(editor.context().user_settings().warnUnrecorded == warns);
+            const std::optional<editor_user_settings> stored = settings_file(editor);
+            REQUIRE(stored.has_value());
+            CHECK(stored->warnUnrecorded == warns);
+        }
+        CHECK(editor.context().undo().size_limit() == 64 * KIB);
+        CHECK(editor.fail("editor.preferences.set", core::json::object({{"warnUnrecorded", 0}})) ==
+              protocol_error_code::INVALID_ARGS);
+    }
+
     TEST_CASE("editor.preferences.set - several preferences change together or not at all") {
         editor_test::headless_editor editor = {};
         CHECK(editor.fail("editor.preferences.set", core::json::object({

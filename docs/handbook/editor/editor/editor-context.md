@@ -21,6 +21,7 @@ kind: header
 | [`editor_context::held_request`](editor-context/editor-context-held-request.md) | A request that waits, and <code>scene_edits()</code> of when it began to (<code>protocol_request::heldSince</code> has the rest). |
 | [`editor_context::sink_entry`](editor-context/editor-context-sink-entry.md) |  |
 | [`export_status`](editor-context/export-status.md) | How far a <code>project.export</code> is, as its last progress event said. |
+| [`unrecorded_request`](editor-context/unrecorded-request.md) | A request of the editor&#x27;s own UI that was refused because its change is too large to undo (<code>editor_context::raise_unrecorded_prompt</code>). |
 
 ## Classes
 

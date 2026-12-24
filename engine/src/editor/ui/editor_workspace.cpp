@@ -101,6 +101,9 @@ namespace conjure::editor::ui {
         /// and stay readable. The project's path is never cut: a longer one widens the dialog.
         /// </summary>
         constexpr f32 TRUST_DIALOG_WIDTH = 442.0f;
+        constexpr std::string_view UNRECORDED_DIALOG_KEY = "unrecorded_change";
+        constexpr std::string_view UNRECORDED_DIALOG_TITLE = "Continue without undo?";
+        constexpr std::string_view UNRECORDED_UNASKED_KEY = "unasked";
     }
 
     editor_workspace::editor_workspace() = default;
@@ -318,6 +321,7 @@ namespace conjure::editor::ui {
         draw_save_as_modal(context);
         draw_dialogs(context);
         draw_trust_prompt(context);
+        draw_unrecorded_prompt(context);
         draw_import_wait(context);
         // Last, over everything ImGui drew in the tab bars this frame (3.16.8).
         paint_dock_chrome();
@@ -555,11 +559,97 @@ namespace conjure::editor::ui {
         }
     }
 
+    bool editor_workspace::asks_person(const editor_context &context) noexcept {
+        return context.trust_prompt().has_value() || context.unrecorded_prompt().has_value();
+    }
+
+    void editor_workspace::draw_unrecorded_prompt(editor_context &context) {
+        // A stock ImGui widget in the dialog would show the canary (3.16.7): it is drawn with the kit alone.
+        const kit::stock_canary_scope canary;
+        // Two dialogs at this level would close each other every frame, so the trust question goes first; and a drop's
+        // import keeps its progress and its Cancel until it is done.
+        const bool isDue = context.unrecorded_prompt().has_value() && !context.trust_prompt().has_value() &&
+          !assets_importing();
+        if (isDue && !kit::is_popup_open(UNRECORDED_DIALOG_KEY)) {
+            kit::open_popup(UNRECORDED_DIALOG_KEY);
+        }
+        if (!kit::is_popup_open(UNRECORDED_DIALOG_KEY)) {
+            return;
+        }
+        kit::modal_dialog dialog(
+          UNRECORDED_DIALOG_KEY,
+          {.title = UNRECORDED_DIALOG_TITLE, .minWidth = TRUST_DIALOG_WIDTH}
+        );
+        if (!dialog.open()) {
+            return;
+        }
+        if (!isDue) {
+            // Another project was opened: the change it asked about went with the old one.
+            dialog.close();
+            return;
+        }
+        if (dialog.appearing()) {
+            mUnrecordedUnasked = false;
+        }
+        const unrecorded_request &asked = *context.unrecorded_prompt();
+        // The change it is about, whole: a label is as wide as its text, so a long path widens the dialog.
+        kit::label({.text = asked.label, .role = kit::type_role::BODY, .colour = kit::colour_token::STRONG});
+        support::paragraph(
+          std::format("This change is too large to undo. {}", asked.reason),
+          kit::type_role::BODY,
+          kit::colour_token::BODY_TEXT
+        );
+        support::paragraph(
+          "Nothing has been changed yet. If you continue, the change cannot be undone and the undo history is cleared: "
+          "the steps before it can no longer be undone either.",
+          kit::type_role::BODY,
+          kit::colour_token::BODY_TEXT
+        );
+        if (asked.canRaiseLimit) {
+            support::hint_line(
+              "To keep it undoable, cancel and raise Size in Edit > Preferences > Undo history."
+            );
+        }
+        if (kit::checkbox(UNRECORDED_UNASKED_KEY, {.label = "Don't show this again", .checked = mUnrecordedUnasked})) {
+            mUnrecordedUnasked = !mUnrecordedUnasked;
+        }
+        if (mUnrecordedUnasked) {
+            support::hint_line(
+              "Changes this large will then run at once and cannot be undone. Deleting something this large still "
+              "asks. Turn the question back on with Edit > Preferences > Warn before changes that can't be undone."
+            );
+        }
+        // Only a press of the button goes on, never Enter (the row's destructive default). Escape cancels.
+        const kit::dialog_buttons row = {
+          .confirm = "Continue without undo",
+          .cancel = "Cancel",
+          .destructive = true,
+        };
+        const kit::dialog_choice choice = dialog.buttons(row);
+        if (choice == kit::dialog_choice::CANCEL) {
+            // A ticked box is not kept: it would mean "always continue" for somebody who never did.
+            context.dismiss_unrecorded_prompt();
+            dialog.close();
+            return;
+        }
+        if (choice != kit::dialog_choice::CONFIRM) {
+            return;
+        }
+        dialog.close();
+        const std::optional<protocol_request> request = context.take_unrecorded_prompt();
+        if (mUnrecordedUnasked) {
+            support::fire_command(context, "editor.preferences.set", core::json::object({{"warnUnrecorded", false}}));
+        }
+        if (request.has_value()) {
+            (void) support::run_request(context, *request);
+        }
+    }
+
     void editor_workspace::draw_import_wait(editor_context &context) {
         // A stock ImGui widget in the dialog would show the canary (3.16.7): it is drawn with the kit alone.
         const kit::stock_canary_scope canary;
         background_imports &imports = context.imports();
-        if (context.trust_prompt().has_value()) {
+        if (asks_person(context)) {
             // Nothing starts behind a question the person has not answered.
             imports.cancel_wait();
         }

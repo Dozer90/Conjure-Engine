@@ -40,6 +40,9 @@ namespace conjure::editor {
     /// batch rollback). The prefab commands that load their asset over frames are such commands (code sweep F736).
     /// SYNC_IN_BATCH needs ASYNC and excludes NOT_IN_BATCH (the registry refuses anything else), and the editor
     /// drops it from a module command, whose handler cannot answer later at all.
+    /// DELETES marks the commands whose purpose is to take something out of the scene or the project: one that is too
+    /// large to undo is asked about in the editor window each time, also while the user has turned that question off
+    /// (editor_user_settings::warnUnrecorded).
     /// </summary>
     enum class command_flags : u16 {
         NONE = 0,
@@ -54,7 +57,8 @@ namespace conjure::editor {
         NO_UNDO = 1 << 8,
         ON_DISK = 1 << 9,
         READ_ONLY = 1 << 10,
-        SYNC_IN_BATCH = 1 << 11
+        SYNC_IN_BATCH = 1 << 11,
+        DELETES = 1 << 12
     };
     CONJURE_ENUM_FLAGS(command_flags);
 

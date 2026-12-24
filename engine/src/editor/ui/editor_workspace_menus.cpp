@@ -62,6 +62,8 @@ namespace conjure::editor::ui {
         constexpr std::string_view INTO_FIELD = "into";
         constexpr std::string_view SCENE_KEY = "scene";
         constexpr std::string_view SCENE_LIST_KEY = "scenes";
+        constexpr std::string_view STEPS_FIELD = "steps";
+        constexpr std::string_view SIZE_FIELD = "size";
 
         /// <summary>
         /// A dialog's popup key, hashed in the workspace's id stack as an ImGui label is, and its title.
@@ -90,8 +92,8 @@ namespace conjure::editor::ui {
 
         // By dialog_kind: NONE, OPEN_PROJECT, NEW_PROJECT, OPEN_SCENE, IMPORT_ASSET, CREATE_FOLDER, CREATE_MATERIAL,
         // IMPORT_MUSIC, IMPORT_SOUND, NEW_SCRIPT, SCRIPT_ERRORS, ATTACH_SCRIPT, CREATE_PREFAB, UNSAVED_CHANGES,
-        // STOP_EXPORT, ABOUT, MESSAGE (draw_dialogs asserts the count).
-        constexpr std::array<dialog_text, 17> DIALOGS = {{
+        // STOP_EXPORT, ABOUT, UNDO_HISTORY, MESSAGE (draw_dialogs asserts the count).
+        constexpr std::array<dialog_text, 18> DIALOGS = {{
             {},
             {.key = "open_project", .title = "Open project"},
             {.key = "new_project", .title = "New project"},
@@ -108,6 +110,7 @@ namespace conjure::editor::ui {
             {.key = "unsaved_changes", .title = "Unsaved changes"},
             {.key = "stop_export", .title = "Export running"},
             {.key = "about", .title = "About Conjure"},
+            {.key = "undo_history", .title = "Undo history"},
             {.key = "message", .title = "Conjure"},
         }};
 
@@ -424,6 +427,16 @@ namespace conjure::editor::ui {
               .takeFocus = takeFocus,
             };
             (void) kit::path_field(key, value, props);
+        }
+
+        /// <summary>
+        /// A whole number across the dialog's width under its label, as support::labelled_field draws a text.
+        /// </summary>
+        void number_row(std::string_view key, std::string_view label, i64 &value, kit::number_field_props props) {
+            kit::label({.text = label, .role = kit::type_role::BODY, .colour = kit::colour_token::MUTED});
+            props.decimals = 0;
+            props.height = kit::field_height::REGULAR;
+            (void) kit::number_field(key, value, props);
         }
 
         /// <summary>
@@ -822,9 +835,9 @@ namespace conjure::editor::ui {
         const bool playPressed = kit::shortcut(key::F5, key_modifier_flags::NONE, GLOBAL);
         const bool stopPressed = kit::shortcut(key::F5, key_modifier_flags::SHIFT, GLOBAL);
         // A modal popup does not block global routes, so the shortcuts wait while one of the workspace's dialogs is
-        // up, the trust question (D27) included: nothing changes the scene, saves it or starts play behind a question
-        // the user has not answered.
-        if (mDialog != dialog_kind::NONE || mSaveAsPending || context.trust_prompt().has_value()) {
+        // up, or a question of the context's (the trust question, D27): nothing changes the scene, saves it or starts
+        // play behind a question the user has not answered.
+        if (mDialog != dialog_kind::NONE || mSaveAsPending || asks_person(context)) {
             return;
         }
         // Nor while the Assets panel imports a drop: an undo, a save or Play would act on half-imported files. Nor
@@ -1051,6 +1064,16 @@ namespace conjure::editor::ui {
                     (void) kit::tooltip(entry.tip);
                 }
             }
+            if (item("Undo history...")) {
+                open_dialog(context, dialog_kind::UNDO_HISTORY);
+            }
+            // Where the question's Don't show this again is taken back.
+            constexpr std::string_view WARN_ITEM = "Warn before changes that can't be undone";
+            const bool warns = context.user_settings().warnUnrecorded;
+            if (kit::menu_item(WARN_ITEM, {.label = WARN_ITEM, .checked = warns})) {
+                core::json::document args = core::json::object({{"warnUnrecorded", !warns}});
+                support::fire_command(context, "editor.preferences.set", std::move(args));
+            }
         }
     }
 
@@ -1207,6 +1230,10 @@ namespace conjure::editor::ui {
         mDialogSecondField.clear();
         if (kind == dialog_kind::NEW_SCRIPT) {
             mScriptTemplate = 0;
+        }
+        if (kind == dialog_kind::UNDO_HISTORY) {
+            mUndoStepsField = i64{context.user_settings().undoSteps};
+            mUndoSizeField = i64{context.user_settings().undoSizeMib};
         }
         if (kind == dialog_kind::ATTACH_SCRIPT || kind == dialog_kind::CREATE_PREFAB) {
             prepare_entity_dialog(context, kind);
@@ -1541,6 +1568,45 @@ namespace conjure::editor::ui {
                 kit::label({.text = gpu});
                 kit::label({.text = protocol});
                 close = dialog.buttons({.confirm = "Close"}) != kit::dialog_choice::NONE;
+                break;
+            }
+            case dialog_kind::UNDO_HISTORY: {
+                number_row(STEPS_FIELD, "Steps", mUndoStepsField, {
+                  .speed = 1.0,
+                  .minimum = f64{MIN_UNDO_STEPS},
+                  .maximum = f64{MAX_UNDO_STEPS},
+                });
+                support::hint_line(
+                  "The most changes you can undo. When the history is full, each new change drops the oldest step."
+                );
+                number_row(SIZE_FIELD, "Size", mUndoSizeField, {
+                  .speed = 16.0,
+                  .minimum = f64{MIN_UNDO_SIZE_MIB},
+                  .maximum = f64{MAX_UNDO_SIZE_MIB},
+                  .unit = "MiB",
+                });
+                support::hint_line(
+                  "The most space the undo history may use, in memory (at most 256 MiB of it) and on disk together. "
+                  "Files over 1 MiB that you replace or delete are kept in the project's .conjure/undo folder while "
+                  "the editor runs."
+                );
+                support::hint_line(
+                  "A change that needs more room drops as many of the oldest steps as it takes; one that cannot fit at "
+                  "all asks first. A lower limit drops the oldest steps at once."
+                );
+                support::problem_line(mDialogProblem);
+                const kit::dialog_choice choice = dialog.buttons({.confirm = "Apply", .cancel = "Cancel"});
+                if (choice != kit::dialog_choice::CONFIRM) {
+                    close = choice == kit::dialog_choice::CANCEL;
+                    break;
+                }
+                core::json::document args = core::json::object({
+                  {"undoSteps", mUndoStepsField},
+                  {"undoSizeMib", mUndoSizeField},
+                });
+                const core::result<void> applied =
+                  support::run_status(context, "editor.preferences.set", std::move(args));
+                close = support::succeeded(applied, mDialogProblem);
                 break;
             }
             case dialog_kind::MESSAGE: {

@@ -18,8 +18,9 @@
 
 // The panels' shared helpers that need no ImGui (engine/src/editor/ui): every edit a panel makes goes through the
 // dispatcher as a request from client 0 (the local UI), so it is validated, recorded for undo and announced exactly
-// like a protocol request. run_command logs a failure as a warning (the Console panel shows it); a tracked_command
-// hands its answer, refusal or not, to the caller that waits for it. Selection, camera and view toggles are UI state
+// like a protocol request. run_command logs a failure as a warning (the Console panel shows it) unless the editor asks
+// its user about it instead (protocol_response::asked); a tracked_command hands its answer, refusal or not, to the
+// caller that waits for it. Selection, camera and view toggles are UI state
 // written directly, not commands.
 //
 // Nothing here includes ImGui, so every surface held to the kit-only rule of tools/check_style.py
@@ -28,7 +29,16 @@
 namespace conjure::editor::ui::support {
 
     /// <summary>
-    /// Dispatches a command from the local UI client. A failure is logged (WARN) and returned.
+    /// Dispatches a request of the local UI client. A failure is logged (WARN) and returned; one the window now asks
+    /// about ("Continue without undo?") is only returned. An asynchronous command that parks answers an empty object.
+    /// </summary>
+    [[nodiscard]] core::result<core::json::document> run_request(
+      editor_context &context,
+      const protocol_request &request
+    );
+
+    /// <summary>
+    /// run_request for a command with these arguments.
     /// </summary>
     [[nodiscard]] core::result<core::json::document> run_command(
       editor_context &context,

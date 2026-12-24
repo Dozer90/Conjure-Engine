@@ -109,6 +109,8 @@ class CONJURE_API editor_context
 <tr><td>private</td><td><code class="signature">mUnattended</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mUndo</code></td><td><code class="signature"><a href="../undo-stack/undo-stack.html">undo_stack</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Undo<wbr>Payloads</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../editor-context.html">undo_<wbr>payload_<wbr>store</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Unrecorded<wbr>Prompt</code></td><td><code class="signature">std::<wbr>optional&lt;<wbr><a href="unrecorded-request.html">unrecorded_<wbr>request</a>&gt;</code></td><td><code class="signature">std::nullopt</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Unrecorded<wbr>Prompt<wbr>Enabled</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>User<wbr>Config<wbr>Directory</code></td><td><code class="signature">std::filesystem::path</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>User<wbr>Settings</code></td><td><code class="signature"><a href="../user-settings/editor-user-settings.html">editor_user_settings</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mViewMode</code></td><td><code class="signature"><a href="../editor-context.html#symbol-editor-context-view-mode">view_mode</a></code></td><td><code class="signature">view_<wbr>mode::<wbr>THREE_<wbr>D</code></td><td></td></tr>
@@ -224,6 +226,12 @@ class CONJURE_API editor_context
 <div class="function-declaration" id="function-dismiss-trust-prompt-1"><pre><code><span class="k">void</span> dismiss_trust_prompt() <span class="k">noexcept</span>;</code></pre></div>
 
 <p>Closes the question unanswered (&quot;Don&#x27;t open&quot;): nothing is recorded, the project stays as it was.</p>
+
+#### `dismiss_unrecorded_prompt` {#function-dismiss-unrecorded-prompt}
+
+<div class="function-declaration" id="function-dismiss-unrecorded-prompt-1"><pre><code><span class="k">void</span> dismiss_unrecorded_prompt() <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Closes the question for &quot;Cancel&quot;: nothing was changed, and nothing will be.</p>
 
 #### `dispatcher` {#function-dispatcher}
 
@@ -459,6 +467,13 @@ class CONJURE_API editor_context
 
 <p>Makes <code>projectRoot</code> the project the window asks about (&quot;Do you trust the authors of this project?&quot;), replacing an earlier one, and returns <code>true</code>. The question keeps the folder as <code>project_trust::project_key</code> resolves it (absolute, links followed), which is what an answer records and what <code>PROJECT_NOT_TRUSTED</code> reports, so the person is shown the folder that would be trusted whatever spelling asked for it; the path as given only when it has no key. Does nothing and returns <code>false</code> while prompts are not enabled or for an empty path. The prompt is editor state, not a command: it survives an engine restart and is reported by <code>editor.state</code> as trustPrompt.</p>
 
+#### `raise_unrecorded_prompt` {#function-raise-unrecorded-prompt}
+
+<div class="function-declaration" id="function-raise-unrecorded-prompt-1"><pre><code><span class="k">bool</span> raise_unrecorded_prompt(
+    <a href="unrecorded-request.html">unrecorded_request</a> asked);</code></pre></div>
+
+<p>Keeps the refused request for the window&#x27;s question (&quot;Continue without undo?&quot;) and returns <code>true</code>. False, and nothing is kept, while the question is not enabled or already up: a text swapped above its buttons would get the wrong change confirmed. The question goes when it is answered or when another project opens. It neither holds up protocol clients nor changes with what they do. The dispatcher calls this.</p>
+
 #### `rebind` {#function-rebind}
 
 <div class="function-declaration" id="function-rebind-1"><pre><code><span class="k">void</span> rebind(
@@ -691,6 +706,13 @@ class CONJURE_API editor_context
 
 <p>A run nobody watches (--exec, --export): a <code>project.export</code> whose folder a program uses then fails after a moment, instead of waiting until somebody closes that program. The application sets it.</p>
 
+#### `set_unrecorded_prompt_enabled` {#function-set-unrecorded-prompt-enabled}
+
+<div class="function-declaration" id="function-set-unrecorded-prompt-enabled-1"><pre><code><span class="k">void</span> set_unrecorded_prompt_enabled(
+    <span class="k">bool</span> enabled) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Whether the editor window asks its user before a change of its UI that is too large to undo. The application turns it on for a session run by a person; everywhere else such a change is only refused. Kept when the engine restarts.</p>
+
 #### `set_user_config_directory` {#function-set-user-config-directory}
 
 <div class="function-declaration" id="function-set-user-config-directory-1"><pre><code><span class="k">void</span> set_user_config_directory(
@@ -735,6 +757,12 @@ class CONJURE_API editor_context
 #### `system_dialogs_enabled` {#function-system-dialogs-enabled}
 
 <div class="function-declaration" id="function-system-dialogs-enabled-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> system_dialogs_enabled() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+#### `take_unrecorded_prompt` {#function-take-unrecorded-prompt}
+
+<div class="function-declaration" id="function-take-unrecorded-prompt-1"><pre><code>[[<span class="na">nodiscard</span>]] std::optional&lt;<a href="../protocol/protocol-message/protocol-request.html">protocol_request</a>&gt; take_unrecorded_prompt();</code></pre></div>
+
+<p>Closes the question for &quot;Continue without undo&quot; and hands out the request to dispatch, which now carries allowUnrecorded. It counts as sent when the question was raised: a scene edit is refused once another scene is open or play started or stopped, and unsaved changes made meanwhile are not discarded. nullopt when nothing is asked.</p>
 
 #### `themes` {#function-themes}
 
@@ -783,6 +811,16 @@ class CONJURE_API editor_context
 <div class="function-declaration" id="function-undo-payloads-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../editor-context.html">undo_payload_store</a> &amp;undo_payloads() <span class="k">noexcept</span>;</code></pre></div>
 
 <p>The files the undo history keeps on disk (editor/core/undo_payload_store.h). A new one is made for each project that is opened.</p>
+
+#### `unrecorded_prompt` {#function-unrecorded-prompt}
+
+<div class="function-declaration" id="function-unrecorded-prompt-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> std::optional&lt;<a href="unrecorded-request.html">unrecorded_request</a>&gt; &amp;unrecorded_prompt() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>What the window asks about; nullopt when it asks nothing.</p>
+
+#### `unrecorded_prompt_enabled` {#function-unrecorded-prompt-enabled}
+
+<div class="function-declaration" id="function-unrecorded-prompt-enabled-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> unrecorded_prompt_enabled() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 #### `unregister_response_sink` {#function-unregister-response-sink}
 

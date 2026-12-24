@@ -356,7 +356,7 @@ class CONJURE_API command_dispatcher
 <div class="function-declaration" id="function-allows-unrecorded-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> allows_unrecorded(
     <span class="k">const</span> <a href="../protocol/protocol-message/protocol-request.html">protocol_request</a> &amp;request) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>True when this request may run without an undo record: it carries <code>allowUnrecorded</code> and is neither a child of a batch, which promises a rollback, nor a step of undo, redo or a rollback, which keeps no record.</p>
+<p>True when this request may run without an undo record: it is neither a child of a batch, which promises a rollback, nor a step of undo, redo or a rollback, which keeps no record, and it carries <code>allowUnrecorded</code>, or comes from the UI of a window whose user turned the question off (<code>editor_user_settings::warnUnrecorded</code>) and does not delete (<code>command_flags::DELETES</code>).</p>
 
 #### `announce_mutation` {#function-announce-mutation}
 
@@ -422,6 +422,14 @@ class CONJURE_API command_dispatcher
 #### `now_seconds` {#function-now-seconds}
 
 <div class="function-declaration" id="function-now-seconds-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/types.html#symbol-f64">f64</a> now_seconds() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+#### `offer_unrecorded` {#function-offer-unrecorded}
+
+<div class="function-declaration" id="function-offer-unrecorded-1"><pre><code><span class="k">void</span> offer_unrecorded(
+    <span class="k">const</span> <a href="../protocol/protocol-message/protocol-request.html">protocol_request</a> &amp;request,
+    <a href="../protocol/protocol-message/protocol-response.html">protocol_response</a> &amp;response);</code></pre></div>
+
+<p>Hands a request of the UI (client 0) that was refused as too large to undo, and that <code>allowUnrecorded</code> would let run, to the window&#x27;s question (<code>editor_context::raise_unrecorded_prompt</code>). <code>response</code> is asked when the question took it.</p>
 
 #### `put_back` {#function-put-back}
 

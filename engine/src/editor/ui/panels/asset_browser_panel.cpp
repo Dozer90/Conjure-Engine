@@ -244,7 +244,7 @@ namespace conjure::editor::ui {
         support::tracked_command remove = {};
         const core::result<void> sent = remove.start(context, "asset.delete", std::move(args));
         const std::optional<protocol_response> answer = sent.has_value() ? remove.take() : std::nullopt;
-        if (!answer.has_value() || answer->ok) {
+        if (!answer.has_value() || answer->ok || answer->asked) {
             return;
         }
         const core::json::value details = answer->errorDetails.root();

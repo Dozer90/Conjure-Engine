@@ -310,6 +310,7 @@ namespace conjure::editor {
         }
         mContext->set_trust(&mTrust);
         mContext->set_trust_prompt_enabled(can_ask_about_trust(options));
+        mContext->set_unrecorded_prompt_enabled(run_by_a_person(options));
         mContext->set_system_dialogs_enabled(run_by_a_person(options));
         mContext->set_unattended(!options.execFile.empty() || !options.exportDirectory.empty());
         if (mContext->raise_trust_prompt(plan.unanswered)) {

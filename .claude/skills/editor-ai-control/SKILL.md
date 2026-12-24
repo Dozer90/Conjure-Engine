@@ -226,7 +226,8 @@ Flags in a descriptor: `mutates` (recorded for undo and marks the scene dirty), 
 `sync_in_batch` (an `async` command that answers at once inside `editor.batch`, so it may be batched),
 `requires_project`, `requires_scene`, `editing_only` (refused while playing), `playing_only` (refused while
 editing), `not_in_batch`, `on_disk` (an undoable change to the project's files: it survives `play.stop`, see Play
-mode below), `read_only` (the command changes nothing, so an inspect-only session may run it, section 1.1).
+mode below), `deletes` (it takes something out of the scene or the project; one too large to undo is always asked about
+in the window), `read_only` (the command changes nothing, so an inspect-only session may run it, section 1.1).
 
 ## 4. Conventions
 

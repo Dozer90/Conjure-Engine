@@ -1592,6 +1592,13 @@ namespace conjure::editor::support {
                   std::format("'{}' is the open scene: stop playing before deleting it", path)
                 );
             }
+            if (!invocation.mayDiscard && context.scene_dirty()) {
+                return invalid_args(std::format(
+                  "'{}' is the open scene, and it was changed while the request waited: save it, or ask the person "
+                  "and send the request again",
+                  path
+                ));
+            }
             return core::result<void>::success();
         }
 
@@ -4473,7 +4480,8 @@ namespace conjure::editor::support {
             R"("previous":{"type":"object","properties":{"metaBase64":{"type":"string"},)"
             R"("registered":{"type":"boolean"}}}}})",
             ANY_OBJECT_SCHEMA.data(),
-            command_flags::MUTATES | command_flags::REQUIRES_PROJECT | command_flags::ON_DISK,
+            command_flags::MUTATES | command_flags::REQUIRES_PROJECT | command_flags::ON_DISK |
+              command_flags::DELETES,
             &asset_delete
           )
         );

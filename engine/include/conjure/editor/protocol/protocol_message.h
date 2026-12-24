@@ -61,6 +61,8 @@ namespace conjure::editor {
         protocol_error_code errorCode = protocol_error_code::NONE;
         u32 clientId = 0;                                   // routing only, never serialised
         bool ok = false;
+        bool asked = false;                                 // refused, and the editor window asks its user about it
+                                                            // (editor_context::unrecorded_prompt); never serialised
     };
 
     struct protocol_event {

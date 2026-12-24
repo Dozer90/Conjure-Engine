@@ -13,12 +13,12 @@
 #include <vector>
 
 // Per-user editor preferences (docs/design/04_editor.md D12, 3.14, 3.15, 04b_editor_widget_kit.md 3.16.2): the active
-// theme, the recent projects, the UI scale, the code ligatures switch, the limits of the undo history, the dragged
-// column widths, the Assets panel's view and how a box in the Scene view selects, kept in
-// <user config>/editor_settings.json, never in a project. The file is UTF-8 JSON:
+// theme, the recent projects, the UI scale, the code ligatures switch, the limits of the undo history, the question
+// before a change that cannot be undone, the dragged column widths, the Assets panel's view and how a box in the Scene
+// view selects, kept in <user config>/editor_settings.json, never in a project. The file is UTF-8 JSON:
 //
 //   {"schema_version": 1, "activeTheme": "Midnight", "uiScale": 100, "codeLigatures": true,
-//    "undoSteps": 1024, "undoSizeMib": 4096,
+//    "undoSteps": 1024, "undoSizeMib": 4096, "warnUnrecorded": true,
 //    "recentProjects": [{"root": "C:/Users/Jo/Games/Grid Sweeper", "name": "Grid Sweeper"}],
 //    "columnWidths": {"inspector:Transform": 120, "table:assets/Type": 210}, "assetsView": "tiles",
 //    "boxSelection": "intersect"}
@@ -136,6 +136,8 @@ namespace conjure::editor {
         bool codeLigatures = true;                                  // the code font's ligatures (04b 3.16.2)
         u32 undoSteps = DEFAULT_UNDO_STEPS;                         // MIN_UNDO_STEPS to MAX_UNDO_STEPS
         u32 undoSizeMib = DEFAULT_UNDO_SIZE_MIB;                    // MIN_UNDO_SIZE_MIB to MAX_UNDO_SIZE_MIB
+        bool warnUnrecorded = true;                                 // ask before a change too large to undo; one that
+                                                                    // deletes is asked about either way
         std::map<std::string, f32, std::less<>> columnWidths = {};  // dragged widths in pixels at 100 % by the key of
                                                                     // a panel's section or column (kit::width_store)
         assets_view assetsView = assets_view::LIST;                 // the Assets panel's view, as last chosen
@@ -208,11 +210,11 @@ namespace conjure::editor {
     /// recent one dropped, cut to MAX_RECENT_PROJECTS) without touching the disk. PARSE_FAILURE when the text is not
     /// JSON; INVALID_ARGUMENT naming the member when the root is not an object, schema_version is not
     /// USER_SETTINGS_SCHEMA_VERSION, activeTheme is not a non-empty string, uiScale is not an integer from
-    /// MIN_UI_SCALE to MAX_UI_SCALE, codeLigatures is not a boolean, undoSteps or undoSizeMib is not an integer in its
-    /// range, recentProjects is not an array, or an entry is not an object with a string root naming an absolute folder
-    /// and a string name. A columnWidths member that is not an object, each entry of it set_column_width would not
-    /// keep, an assetsView that names no view and a boxSelection that names no style are dropped on their own without a
-    /// message.
+    /// MIN_UI_SCALE to MAX_UI_SCALE, codeLigatures or warnUnrecorded is not a boolean, undoSteps or undoSizeMib is not
+    /// an integer in its range, recentProjects is not an array, or an entry is not an object with a string root naming
+    /// an absolute folder and a string name. A columnWidths member that is not an object, each entry of it
+    /// set_column_width would not keep, an assetsView that names no view and a boxSelection that names no style are
+    /// dropped on their own, without a message.
     /// </summary>
     [[nodiscard]] CONJURE_API core::result<editor_user_settings> parse_user_settings(std::string_view text);
 

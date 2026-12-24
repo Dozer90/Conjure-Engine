@@ -25,22 +25,32 @@ namespace conjure::editor::ui::support {
         u64 sNextTrackedRequest = 1;
     }
 
+    core::result<core::json::document> run_request(editor_context &context, const protocol_request &request) {
+        std::optional<protocol_response> response = context.dispatcher().dispatch(request);
+        if (!response.has_value()) {
+            return core::json::document::object();
+        }
+        if (response->ok) {
+            return std::move(response->result);
+        }
+        if (!response->asked) {
+            CONJURE_LOG_WARN(LOG_EDITOR, "ui: {} failed: {}", request.command, response->errorMessage);
+        }
+        return core::make_error(response->errorCode, response->errorMessage);
+    }
+
     core::result<core::json::document> run_command(
       editor_context &context,
       std::string_view name,
       core::json::document args,
       u64 coalesceKey
     ) {
-        command_request request = {};
-        request.name = std::string(name);
+        protocol_request request = {};
+        request.command = std::string(name);
         request.args = std::move(args);
         request.clientId = 0;
         request.coalesceKey = coalesceKey;
-        core::result<core::json::document> result = context.dispatcher().execute(request);
-        if (!result.has_value()) {
-            CONJURE_LOG_WARN(LOG_EDITOR, "ui: {} failed: {}", name, result.get_error().message());
-        }
-        return result;
+        return run_request(context, request);
     }
 
     void fire_command(editor_context &context, std::string_view name, core::json::document args) {
