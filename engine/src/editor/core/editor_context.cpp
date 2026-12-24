@@ -560,7 +560,15 @@ namespace conjure::editor {
 
     void editor_context::set_user_settings(editor_user_settings settings) {
         mUserSettings = std::move(settings);
+        apply_undo_limits();
         sync_themes();
+    }
+
+    void editor_context::apply_undo_limits() noexcept {
+        // A context nobody gave settings has the stack's own limits.
+        static_assert(DEFAULT_UNDO_STEPS == undo_stack::DEFAULT_MAX_DEPTH);
+        static_assert(u64{DEFAULT_UNDO_SIZE_MIB} * MIB == undo_stack::DEFAULT_SIZE_LIMIT);
+        mUndo.set_limits(mUserSettings.undoSteps, u64{mUserSettings.undoSizeMib} * MIB);
     }
 
     void editor_context::sync_themes() {

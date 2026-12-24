@@ -128,6 +128,12 @@ class CONJURE_API editor_context
 
 <p>Adds a task <code><a href="#function-tick-1">tick</a>()</code> advances every frame until it reports completion.</p>
 
+#### `apply_undo_limits` {#function-apply-undo-limits}
+
+<div class="function-declaration" id="function-apply-undo-limits-1"><pre><code><span class="k">void</span> apply_undo_limits() <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Gives the undo history the limits of <code><a href="#function-user-settings-1">user_settings</a>()</code>. Steps that no longer fit go at once.</p>
+
 #### `asset_database` {#function-asset-database}
 
 <div class="function-declaration" id="function-asset-database-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/assets/asset-database/asset-database.html">assets::asset_database</a> *asset_database() <span class="k">noexcept</span>;</code></pre></div>
@@ -697,7 +703,7 @@ class CONJURE_API editor_context
 <div class="function-declaration" id="function-set-user-settings-1"><pre><code><span class="k">void</span> set_user_settings(
     <a href="../user-settings/editor-user-settings.html">editor_user_settings</a> settings);</code></pre></div>
 
-<p>Replaces the settings and applies their activeTheme (<code><a href="#function-sync-themes-1">sync_themes</a>()</code>). Nothing is written.</p>
+<p>Replaces the settings and applies their activeTheme (<code><a href="#function-sync-themes-1">sync_themes</a>()</code>) and undo limits. Nothing is written.</p>
 
 #### `set_view_mode` {#function-set-view-mode}
 

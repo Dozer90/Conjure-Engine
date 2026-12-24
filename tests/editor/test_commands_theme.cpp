@@ -17,6 +17,7 @@
 #include "conjure/editor/protocol/protocol_message.h"
 #include "conjure/editor/theme.h"
 #include "conjure/editor/theme_library.h"
+#include "conjure/editor/undo_stack.h"
 #include "conjure/editor/user_settings.h"
 
 #include <chrono>
@@ -32,8 +33,9 @@
 // The editor.theme.* commands and the theme half of editor_context (docs/design/04_editor.md D18, 3.15, 4.4): list,
 // get, set, save and delete through the dispatcher of a headless editor, theme.changed, the UI host's refresh, the
 // user settings file, the folder watch driven by tick() and the theme surviving a project.open restart; and the other
-// per-user preferences, editor.preferences.get and editor.preferences.set (04b 3.16.2, the code ligatures). A fake UI
-// host stands in for the UI layer; every user configuration folder is the editor's scratch one.
+// per-user preferences, editor.preferences.get and editor.preferences.set (04b 3.16.2, the code ligatures; F756, the
+// limits of the undo history). A fake UI host stands in for the UI layer; every user configuration folder is the
+// editor's scratch one.
 
 using namespace conjure;
 using namespace conjure::editor;
@@ -162,6 +164,14 @@ namespace {
             }
         }
         return count;
+    }
+
+    std::vector<std::string> undo_labels(editor_test::headless_editor &editor) {
+        std::vector<std::string> labels = {};
+        for (const undo_entry *entry : editor.context().undo().entries()) {
+            labels.push_back(entry->label);
+        }
+        return labels;
     }
 
     /// <summary>
@@ -609,11 +619,17 @@ TEST_SUITE("editor/commands_theme") {
         CHECK(fresh.root()["uiScale"].as_u64() == DEFAULT_UI_SCALE);
         CHECK(fresh.root()["codeLigatures"].as_bool(false));
         CHECK(fresh.root()["boxSelection"].as_string() == "encompass");
+        CHECK(fresh.root()["undoSteps"].as_u64() == DEFAULT_UNDO_STEPS);
+        CHECK(fresh.root()["undoSizeMib"].as_u64() == DEFAULT_UNDO_SIZE_MIB);
         editor.context().user_settings().uiScale = 150;
         editor.context().user_settings().codeLigatures = false;
+        editor.context().user_settings().undoSteps = 200;
+        editor.context().user_settings().undoSizeMib = 512;
         const core::json::document changed = editor.ok("editor.preferences.get");
         CHECK(changed.root()["uiScale"].as_u64() == 150);
         CHECK_FALSE(changed.root()["codeLigatures"].as_bool(true));
+        CHECK(changed.root()["undoSteps"].as_u64() == 200);
+        CHECK(changed.root()["undoSizeMib"].as_u64() == 512);
         // Reading writes nothing.
         CHECK_FALSE(settings_file(editor).has_value());
     }
@@ -696,16 +712,87 @@ TEST_SUITE("editor/commands_theme") {
         CHECK(editor.context().user_settings().boxSelection == box_selection::ORIGIN);
     }
 
-    TEST_CASE("editor.preferences.set - refuses anything but one boolean codeLigatures, and changes nothing then") {
+    TEST_CASE("editor.preferences.set - sets the undo limits, saves them and applies them to the running history") {
         editor_test::headless_editor editor = {};
-        const core::json::document none = core::json::document::object();
-        CHECK(editor.fail("editor.preferences.set", none) == protocol_error_code::INVALID_ARGS);
-        CHECK(editor.fail("editor.preferences.set", core::json::object({{"codeLigatures", 0}})) ==
-              protocol_error_code::INVALID_ARGS);
-        CHECK(editor.fail("editor.preferences.set", core::json::object({{"codeLigatures", false}, {"uiScale", 150}})) ==
-              protocol_error_code::INVALID_ARGS);
-        CHECK(editor.context().user_settings().codeLigatures);
-        CHECK(editor.context().user_settings().uiScale == DEFAULT_UI_SCALE);
+        for (usize index = 0; index < 20; ++index) {
+            (void) editor.create_entity("entity" + std::to_string(index));
+        }
+        std::vector<std::string> steps = undo_labels(editor);
+        REQUIRE(steps.size() == 20);
+        const core::json::document set = editor.ok("editor.preferences.set", core::json::object({
+          {"undoSteps", MIN_UNDO_STEPS}, {"undoSizeMib", 512},
+        }));
+        CHECK(set.root()["undoSteps"].as_u64() == MIN_UNDO_STEPS);
+        CHECK(set.root()["undoSizeMib"].as_u64() == 512);
+        CHECK(set.root()["persisted"].as_bool(false));
+        CHECK(set.root()["codeLigatures"].as_bool(false));
+        // The four oldest went at once.
+        steps.erase(steps.begin(), steps.begin() + 4);
+        CHECK(undo_labels(editor) == steps);
+        CHECK(editor.context().undo().max_depth() == MIN_UNDO_STEPS);
+        CHECK(editor.context().undo().size_limit() == 512 * u64{MIB});
+        const std::optional<editor_user_settings> stored = settings_file(editor);
+        REQUIRE(stored.has_value());
+        CHECK(stored->undoSteps == MIN_UNDO_STEPS);
+        CHECK(stored->undoSizeMib == 512);
+    }
+
+    TEST_CASE("editor.preferences.set - a lower size drops the oldest undo steps at once") {
+        editor_test::headless_editor editor = {};
+        const std::string text(40 * MIB, 'x');
+        for (const std::string_view label : {"first", "second"}) {
+            undo_entry entry = {};
+            entry.label = std::string(label);
+            entry.undo.push_back(command_inverse{
+              "entity.rename", core::json::object({{"name", std::string_view(text)}}),
+            });
+            entry.redo.push_back(command_request{"entity.rename", core::json::document::object()});
+            editor.context().undo().push(std::move(entry));
+        }
+        CHECK(undo_labels(editor) == std::vector<std::string>{"first", "second"});
+        (void) editor.ok("editor.preferences.set", core::json::object({{"undoSizeMib", MIN_UNDO_SIZE_MIB}}));
+        CHECK(undo_labels(editor) == std::vector<std::string>{"second"});
+        CHECK(editor.context().undo().max_depth() == DEFAULT_UNDO_STEPS);
+    }
+
+    TEST_CASE("editor.preferences.set - several preferences change together or not at all") {
+        editor_test::headless_editor editor = {};
+        CHECK(editor.fail("editor.preferences.set", core::json::object({
+          {"codeLigatures", false}, {"undoSteps", 100}, {"undoSizeMib", MIN_UNDO_SIZE_MIB - 1},
+        })) == protocol_error_code::INVALID_ARGS);
+        CHECK(editor.context().user_settings() == editor_user_settings{});
+        CHECK(editor.context().undo().max_depth() == DEFAULT_UNDO_STEPS);
+        CHECK_FALSE(settings_file(editor).has_value());
+        (void) editor.ok("editor.preferences.set", core::json::object({
+          {"codeLigatures", false}, {"undoSteps", 100}, {"undoSizeMib", MIN_UNDO_SIZE_MIB},
+        }));
+        const std::optional<editor_user_settings> stored = settings_file(editor);
+        REQUIRE(stored.has_value());
+        CHECK_FALSE(stored->codeLigatures);
+        CHECK(stored->undoSteps == 100);
+        CHECK(stored->undoSizeMib == MIN_UNDO_SIZE_MIB);
+    }
+
+    TEST_CASE("editor.preferences.set - refuses unknown members, wrong types, values out of range and an empty object, "
+              "and changes nothing then") {
+        editor_test::headless_editor editor = {};
+        for (const core::json::document &args : {
+               core::json::document::object(),
+               core::json::object({{"codeLigatures", 0}}),
+               core::json::object({{"codeLigatures", false}, {"uiScale", 150}}),
+               core::json::object({{"undoSteps", "100"}}),
+               core::json::object({{"undoSteps", 100.5}}),
+               core::json::object({{"undoSteps", MIN_UNDO_STEPS - 1}}),
+               core::json::object({{"undoSteps", MAX_UNDO_STEPS + 1}}),
+               core::json::object({{"undoSizeMib", true}}),
+               core::json::object({{"undoSizeMib", MIN_UNDO_SIZE_MIB - 1}}),
+               core::json::object({{"undoSizeMib", MAX_UNDO_SIZE_MIB + 1}}),
+             }) {
+            const std::string text = args.to_string();
+            CAPTURE(text);
+            CHECK(editor.fail("editor.preferences.set", args) == protocol_error_code::INVALID_ARGS);
+        }
+        CHECK(editor.context().user_settings() == editor_user_settings{});
         CHECK_FALSE(settings_file(editor).has_value());
     }
 
@@ -771,6 +858,17 @@ TEST_SUITE("editor/commands_theme") {
         write_theme(editor, "gone.conjure-theme.json", user_theme("Gone"));
         editor.pump(editor_context::THEME_WATCH_INTERVAL_TICKS);
         CHECK(editor.context().themes().active().name == "Gone");
+    }
+
+    TEST_CASE("editor_context - settings loaded at startup set the limits of the undo history") {
+        editor_user_settings stored = {};
+        stored.undoSteps = 100;
+        stored.undoSizeMib = 256;
+        editor_test::headless_editor_options options = {};
+        options.userSettingsJson = serialise_user_settings(stored);
+        editor_test::headless_editor editor(options);
+        CHECK(editor.context().undo().max_depth() == 100);
+        CHECK(editor.context().undo().size_limit() == 256 * u64{MIB});
     }
 
     TEST_CASE("editor_context - set_user_settings and set_user_config_directory apply the chosen theme") {

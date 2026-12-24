@@ -16,12 +16,11 @@
 #include <vector>
 
 // editor.theme.* (docs/design/04_editor.md D18, 3.15, 4.4): list, read, choose, save and delete themes; and
-// editor.preferences.* (04b_editor_widget_kit.md 3.16.2): read the user's other preferences and switch the code font's
-// ligatures, as Edit > Preferences > Code ligatures does. Themes and preferences are per-user UI state like the
-// selection and the layout: nothing here changes the scene or the project, so nothing is recorded for undo and the
-// revision stays. Choosing a theme needs the windowed UI (NOT_AVAILABLE headless, as editor.layout.reset); listing,
-// reading, saving and deleting work everywhere, and so do the preferences, which only store a setting the windowed
-// editor reads every frame.
+// editor.preferences.* (04b_editor_widget_kit.md 3.16.2): read the user's other preferences and change the code font's
+// ligatures, as Edit > Preferences > Code ligatures does, and the limits of the undo history. Themes and preferences
+// are per-user UI state like the selection and the layout: nothing here changes the scene or the project, so nothing
+// is recorded for undo and the revision stays. Choosing a theme needs the windowed UI (NOT_AVAILABLE headless, as
+// editor.layout.reset); listing, reading, saving and deleting work everywhere, and so do the preferences.
 
 namespace conjure::editor::support {
 
@@ -172,7 +171,8 @@ namespace conjure::editor::support {
         }
 
         /// <summary>
-        /// {activeTheme, uiScale, codeLigatures}: the user's preferences as this editor holds them.
+        /// {activeTheme, uiScale, codeLigatures, undoSteps, undoSizeMib}: the user's preferences as this editor holds
+        /// them.
         /// </summary>
         [[nodiscard]] core::json::document preferences_json(const editor_user_settings &settings) {
             return core::json::object({
@@ -180,6 +180,8 @@ namespace conjure::editor::support {
               {"uiScale", settings.uiScale},
               {"codeLigatures", settings.codeLigatures},
               {"boxSelection", to_string(settings.boxSelection)},
+              {"undoSteps", settings.undoSteps},
+              {"undoSizeMib", settings.undoSizeMib},
             });
         }
 
@@ -376,20 +378,44 @@ namespace conjure::editor::support {
 
         core::result<command_outcome> preferences_set(command_invocation &invocation) {
             editor_context &context = invocation.context;
-            // The schema holds each to its type and its names. Only the ones given change.
-            const core::json::value ligatures = invocation.args["codeLigatures"];
-            const std::optional<box_selection> box = parse_box_selection(invocation.args["boxSelection"].as_string());
-            if (!ligatures.is_bool() && !box.has_value()) {
-                return invalid_args("args: expected codeLigatures or boxSelection");
+            const core::json::value &args = invocation.args;
+            if (args.size() == 0) {
+                return invalid_args("args: give at least one preference");
             }
-            const user_settings_change change = [&ligatures, &box](editor_user_settings &settings) {
-                settings.codeLigatures = ligatures.as_bool(settings.codeLigatures);
+            // The schema holds each one to its type, range and names, and refuses any other member. Only those given
+            // change: another editor may have written the rest.
+            std::optional<bool> ligatures = std::nullopt;
+            const std::optional<box_selection> box = parse_box_selection(args["boxSelection"].as_string());
+            std::optional<u32> steps = std::nullopt;
+            std::optional<u32> sizeMib = std::nullopt;
+            if (args.contains("codeLigatures")) {
+                ligatures = args["codeLigatures"].as_bool(true);
+            }
+            if (args.contains("undoSteps")) {
+                steps = static_cast<u32>(args["undoSteps"].as_i64(i64{DEFAULT_UNDO_STEPS}));
+            }
+            if (args.contains("undoSizeMib")) {
+                sizeMib = static_cast<u32>(args["undoSizeMib"].as_i64(i64{DEFAULT_UNDO_SIZE_MIB}));
+            }
+            const user_settings_change change = [ligatures, box, steps, sizeMib](editor_user_settings &settings) {
+                settings.codeLigatures = ligatures.value_or(settings.codeLigatures);
                 settings.boxSelection = box.value_or(settings.boxSelection);
+                settings.undoSteps = steps.value_or(settings.undoSteps);
+                settings.undoSizeMib = sizeMib.value_or(settings.undoSizeMib);
             };
-            const std::string_view what = !box.has_value() ? "preferences: the code ligatures setting"
-              : ligatures.is_bool() ? "preferences: the code ligatures and box selection settings"
-                                    : "preferences: the box selection setting";
+            const bool limits = steps.has_value() || sizeMib.has_value();
+            const usize changed = usize{limits} + usize{ligatures.has_value()} + usize{box.has_value()};
+            std::string_view what = "preferences: the changed settings";
+            if (changed == 1 && limits) {
+                what = "preferences: the undo limits";
+            } else if (changed == 1) {
+                what = ligatures.has_value() ? "preferences: the code ligatures setting" :
+                  "preferences: the box selection setting";
+            }
             const bool persisted = persist_user_settings(context, change, what);
+            if (limits) {
+                context.apply_undo_limits();
+            }
             command_outcome outcome = {};
             outcome.result = preferences_json(context.user_settings());
             outcome.result.set("persisted", persisted);
@@ -491,13 +517,15 @@ namespace conjure::editor::support {
           R"("uiScale":{"type":"integer","description":"the UI scale in percent, 50 to 300"},)"
           R"("codeLigatures":{"type":"boolean","description":"the code font's ligatures are drawn"},)"
           R"("boxSelection":{"type":"string","enum":["intersect","origin","encompass"],"description":"what a box )"
-          R"(drawn in the Scene view selects: what it touches, what has its origin in it, what lies in it whole"})";
+          R"(drawn in the Scene view selects: what it touches, what has its origin in it, what lies in it whole"},)"
+          R"("undoSteps":{"type":"integer","description":"the most steps the undo history keeps"},)"
+          R"("undoSizeMib":{"type":"integer","description":"the most MiB it takes, in memory and on disk together"})";
         add_command(
           registry,
           make_command(
             "editor.preferences.get",
             "The user's editor preferences as this editor holds them: the chosen theme, the UI scale, the code "
-            "ligatures switch and what a box in the Scene view selects.",
+            "ligatures switch, what a box in the Scene view selects and the limits of the undo history.",
             R"({"type":"object","additionalProperties":false})",
             std::format(R"({{"type":"object","properties":{{{}}}}})", PREFERENCES_PROPERTIES),
             command_flags::NONE,
@@ -508,12 +536,22 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "editor.preferences.set",
-            "Switches the code font's ligatures (Edit > Preferences > Code ligatures), chooses what a box in the Scene "
-            "view selects (Edit > Preferences > Box selection), or both, and saves the choice in the user settings: in "
-            "memory only without a user configuration folder, or when the file cannot be written (one warning). Works "
-            "headless too. Per-user UI state, not undoable.",
-            R"({"type":"object","properties":{"codeLigatures":{"type":"boolean"},"boxSelection":{"type":"string",)"
-            R"("enum":["intersect","origin","encompass"]}},"additionalProperties":false})",
+            "Changes the preferences given, at least one, and saves them in the user settings: codeLigatures switches "
+            "the code font's ligatures (Edit > Preferences > Code ligatures), boxSelection chooses what a box in the "
+            "Scene view selects (Edit > Preferences > Box selection), undoSteps and undoSizeMib limit the undo "
+            "history, and lowering one drops the oldest undo steps at once. In memory only without a user "
+            "configuration folder, or when the file cannot be written (one warning). Works headless too. Per-user UI "
+            "state, not undoable.",
+            std::format(
+              R"({{"type":"object","properties":{{"codeLigatures":{{"type":"boolean"}},)"
+              R"("boxSelection":{{"type":"string","enum":["intersect","origin","encompass"]}},)"
+              R"("undoSteps":{{"type":"integer","minimum":{},"maximum":{}}},)"
+              R"("undoSizeMib":{{"type":"integer","minimum":{},"maximum":{}}}}},"additionalProperties":false}})",
+              MIN_UNDO_STEPS,
+              MAX_UNDO_STEPS,
+              MIN_UNDO_SIZE_MIB,
+              MAX_UNDO_SIZE_MIB
+            ),
             std::format(
               R"({{"type":"object","properties":{{{},"persisted":{{"type":"boolean","description":"false: kept for )"
               R"(this session only"}}}}}})",

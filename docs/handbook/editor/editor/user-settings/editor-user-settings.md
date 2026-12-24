@@ -38,6 +38,8 @@ struct editor_user_settings
 <tr><td>public</td><td><code class="signature">columnWidths</code></td><td><code class="signature">std::<wbr>map&lt;<wbr>std::<wbr>string,<wbr> f32,<wbr> std::<wbr>less&lt;<wbr>&gt;&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">recent<wbr>Projects</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="recent-project.html">recent_<wbr>project</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">uiScale</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature">DEFAULT_UI_SCALE</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">undoSizeMib</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature">DEFAULT_<wbr>UNDO_<wbr>SIZE_<wbr>MIB</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">undoSteps</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature">DEFAULT_<wbr>UNDO_<wbr>STEPS</code></td><td></td></tr>
 </tbody>
 </table>
 

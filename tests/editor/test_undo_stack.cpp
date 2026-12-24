@@ -410,6 +410,21 @@ TEST_SUITE("editor/undo_stack") {
         CHECK(next->label == "c");
     }
 
+    TEST_CASE("undo_stack - set_limits applies both limits at once") {
+        undo_stack stack = {};
+        for (const std::string_view label : {"a", "b", "c", "d"}) {
+            stack.push(entry_of(label, 200));
+        }
+        stack.set_limits(3, 10 * KIB);
+        CHECK(labels_of(stack) == std::vector<std::string>{"b", "c", "d"});
+        stack.set_limits(3, 400);
+        CHECK(labels_of(stack) == std::vector<std::string>{"c", "d"});
+        stack.set_limits(0, 400);
+        CHECK(stack.max_depth() == 1);
+        CHECK(stack.size_limit() == 400);
+        CHECK(labels_of(stack) == std::vector<std::string>{"d"});
+    }
+
     TEST_CASE("undo_stack - a group stays one step as long as it fits alone") {
         undo_stack stack = {};
         stack.push(entry_of("before", 200));

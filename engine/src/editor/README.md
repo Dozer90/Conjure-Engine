@@ -239,15 +239,16 @@ ui/panels/             one file per panel; toolbar_panel is the fixed strip unde
 
 Undo: `undo_stack` stores `{label, undo[], redo[], coalesceKey, clientId}`; `history.undo` dispatches the inverses
 with recording suppressed. Coalescing merges consecutive single-command entries of equal key and client (the
-inspector's drags), and inside an open transaction merges consecutive records of equal key and command (the
-gizmo's drag session is one step however many frames it lasted). Inverses that restore several subtrees
-(`entity.destroy_many`) are one `editor.batch` whose children run forwards in ascending sibling order, so
-surviving siblings keep their places. The stack keeps at most 1024 steps, about 256 MiB of arguments, and 4 GiB
-together with the files its steps keep on disk; the oldest steps go first. A change too large for that even alone is
-described below. Play mode freezes the stack (`D9`): `play.start` captures a
-`scene_snapshot`, `play.stop` restores it byte for byte and remaps the selection by guid. Both call
-`application::restore_configured_time_scale()` (19_ui_system.md 4.6): `play.start` before the scripts' OnCreate,
-so a scale OnCreate sets wins, and `play.stop` after OnDestroy, so a game's `Time.TimeScale` ends with its session.
+inspector's drags), and inside an open transaction merges consecutive records of equal key and command (the gizmo's
+drag session is one step however many frames it lasted). Inverses that restore several subtrees
+(`entity.destroy_many`) are one `editor.batch` whose children run forwards in ascending sibling order, so surviving
+siblings keep their places. The stack keeps at most 1024 steps, about 256 MiB of arguments, and 4 GiB together with
+the files its steps keep on disk (the steps and the 4 GiB are the user's to change: `editor.preferences.set`,
+`editor_context::apply_undo_limits`); the oldest steps go first. A change too large for that even alone is described
+below. Play mode freezes the stack (`D9`): `play.start` captures a `scene_snapshot`, `play.stop` restores it byte for
+byte and remaps the selection by guid. Both call `application::restore_configured_time_scale()` (19_ui_system.md 4.6):
+`play.start` before the scripts' OnCreate, so a scale OnCreate sets wins, and `play.stop` after OnDestroy, so a game's
+`Time.TimeScale` ends with its session.
 
 A change too large to undo (F756): when even an empty history could not hold its record (`undo_stack::fits`), the
 command answers `UNDO_TOO_LARGE`, and nothing is changed. `details` holds `label`, `reason`, `neededBytes`,
@@ -448,17 +449,18 @@ library never names the user's store by itself: `editor/src/main.cpp` does, so t
 
 Per-user preferences (04_editor.md D12, 3.15) live in `<user config>/editor_settings.json`, never in a project:
 `core/user_settings.cpp` (`conjure/editor/user_settings.h`) parses, serialises and saves `editor_user_settings`
-(`activeTheme`, `recentProjects`, `uiScale` 50 to 300 %, `codeLigatures`, `columnWidths` the dragged widths,
-`assetsView` the Assets panel's `list` or `tiles`). Loading never fails (defaults plus one WARN for a file it cannot
-use); every change is `update_user_settings`, an atomic read-modify-write that keeps unknown
-members, copies an unusable file to `editor_settings.json.bak` first and never writes over an unreadable one, because
-several editors share the file. `editor_application::boot_engine` resolves the folder (`user_config_directory_for`:
-`--user-config`, else `platform::user_config_directory()`, else memory only after one WARN) and loads it once, when it
-creates the context, before the UI factory runs. `remember_open_project` records the project of a windowed session
-that is not `--exec` or `--export` (`records_recent_projects`) at startup and after each successful `project.open`.
-Tests never touch the real file: `headless_editor` and `scratch_editor_options` pass a scratch `--user-config`. The
-per-user *state* folder of the trust store is a different one (`core/user_paths*`, "Which projects are opened").
-Handbook: `docs/handbook/editor/applications.md`, "User settings" and "Startup order" (the start-screen fall-back,
+(`activeTheme`, `recentProjects`, `uiScale` 50 to 300 %, `codeLigatures`, `undoSteps` 16 to 10000 and `undoSizeMib` 64
+to 65536 (the limits of the undo history), `columnWidths` the dragged widths, `assetsView` the Assets panel's `list`
+or `tiles`). Loading never fails (defaults plus one WARN for a file it cannot use); every change is
+`update_user_settings`, an atomic read-modify-write that keeps unknown members, copies an unusable file to
+`editor_settings.json.bak` first and never writes over an unreadable one, because several editors share the file.
+`editor_application::boot_engine` resolves the folder (`user_config_directory_for`: `--user-config`, else
+`platform::user_config_directory()`, else memory only after one WARN) and loads it once, when it creates the context,
+before the UI factory runs. `remember_open_project` records the project of a windowed session that is not `--exec` or
+`--export` (`records_recent_projects`) at startup and after each successful `project.open`. Tests never touch the real
+file: `headless_editor` and `scratch_editor_options` pass a scratch `--user-config`. The per-user *state* folder of
+the trust store is a different one (`core/user_paths*`, "Which projects are opened"). Handbook:
+`docs/handbook/editor/applications.md`, "User settings" and "Startup order" (the start-screen fall-back,
 `falls_back_to_start_screen`, and where `startup_problem()` and the trust prompt apply).
 
 ## Play-mode persist

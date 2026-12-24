@@ -13,7 +13,7 @@ map's values `parent.<key>.child`; Required is relative to the parent. A note le
 about each element or value; `Notes:` before a table or list is about the arguments or the result as a whole.
 
 - protocolVersion: `1`
-- schemaHash: `e9546d4e7ef81ec5`
+- schemaHash: `2920453527f3deb0`
 - commands: 130
 
 ## `asset.create_folder`
@@ -517,8 +517,8 @@ Result:
 
 Flags: (none)
 
-The user's editor preferences as this editor holds them: the chosen theme, the UI scale, the code ligatures switch
-and what a box in the Scene view selects.
+The user's editor preferences as this editor holds them: the chosen theme, the UI scale, the code ligatures switch,
+what a box in the Scene view selects and the limits of the undo history.
 
 Arguments:
 
@@ -531,15 +531,18 @@ Result:
 - `codeLigatures`: `boolean`; the code font's ligatures are drawn
 - `boxSelection`: `"intersect" | "origin" | "encompass"`; what a box drawn in the Scene view selects: what it
   touches, what has its origin in it, what lies in it whole
+- `undoSteps`: `integer`; the most steps the undo history keeps
+- `undoSizeMib`: `integer`; the most MiB it takes, in memory and on disk together
 
 ## `editor.preferences.set`
 
 Flags: (none)
 
-Switches the code font's ligatures (Edit > Preferences > Code ligatures), chooses what a box in the Scene view
-selects (Edit > Preferences > Box selection), or both, and saves the choice in the user settings: in memory only
-without a user configuration folder, or when the file cannot be written (one warning). Works headless too. Per-user
-UI state, not undoable.
+Changes the preferences given, at least one, and saves them in the user settings: codeLigatures switches the code
+font's ligatures (Edit > Preferences > Code ligatures), boxSelection chooses what a box in the Scene view selects
+(Edit > Preferences > Box selection), undoSteps and undoSizeMib limit the undo history, and lowering one drops the
+oldest undo steps at once. In memory only without a user configuration folder, or when the file cannot be written
+(one warning). Works headless too. Per-user UI state, not undoable.
 
 Arguments:
 
@@ -547,6 +550,8 @@ Arguments:
 |---|---|---|---|
 | `codeLigatures` | `boolean` | no | |
 | `boxSelection` | `"intersect" \| "origin" \| "encompass"` | no | |
+| `undoSteps` | `integer` | no | minimum 16; maximum 10000 |
+| `undoSizeMib` | `integer` | no | minimum 64; maximum 65536 |
 
 Result:
 
@@ -555,6 +560,8 @@ Result:
 - `codeLigatures`: `boolean`; the code font's ligatures are drawn
 - `boxSelection`: `"intersect" | "origin" | "encompass"`; what a box drawn in the Scene view selects: what it
   touches, what has its origin in it, what lies in it whole
+- `undoSteps`: `integer`; the most steps the undo history keeps
+- `undoSizeMib`: `integer`; the most MiB it takes, in memory and on disk together
 - `persisted`: `boolean`; false: kept for this session only
 
 ## `editor.quit`

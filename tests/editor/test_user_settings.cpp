@@ -95,6 +95,8 @@ TEST_SUITE("editor/user_settings") {
         CHECK(settings.uiScale == 100);
         CHECK(settings.uiScale == DEFAULT_UI_SCALE);
         CHECK(settings.codeLigatures);
+        CHECK(settings.undoSteps == 1024);
+        CHECK(settings.undoSizeMib == 4096);
         CHECK(MAX_RECENT_PROJECTS == 10);
         CHECK(USER_SETTINGS_FILE_NAME == "editor_settings.json");
         CHECK(USER_SETTINGS_BACKUP_FILE_NAME == "editor_settings.json.bak");
@@ -261,6 +263,28 @@ TEST_SUITE("editor/user_settings") {
         }
     }
 
+    TEST_CASE("parse_user_settings - reads the undo limits, their ends included") {
+        const core::result<editor_user_settings> parsed = parse_user_settings(
+          R"({"undoSteps": 200, "undoSizeMib": 512})"
+        );
+        CONJURE_REQUIRE_OK(parsed);
+        CHECK(parsed.value().undoSteps == 200);
+        CHECK(parsed.value().undoSizeMib == 512);
+        for (const u32 steps : {MIN_UNDO_STEPS, MAX_UNDO_STEPS}) {
+            CAPTURE(steps);
+            const auto edge = parse_user_settings(std::format(R"({{"undoSteps": {}}})", steps));
+            CONJURE_REQUIRE_OK(edge);
+            CHECK(edge.value().undoSteps == steps);
+            CHECK(edge.value().undoSizeMib == DEFAULT_UNDO_SIZE_MIB);
+        }
+        for (const u32 mib : {MIN_UNDO_SIZE_MIB, MAX_UNDO_SIZE_MIB}) {
+            CAPTURE(mib);
+            const auto edge = parse_user_settings(std::format(R"({{"undoSizeMib": {}}})", mib));
+            CONJURE_REQUIRE_OK(edge);
+            CHECK(edge.value().undoSizeMib == mib);
+        }
+    }
+
     TEST_CASE("parse_user_settings - duplicates and entries past the cap are put in canonical form") {
         const testing::temp_directory directory = {};
         std::vector<std::filesystem::path> roots = {};
@@ -318,7 +342,7 @@ TEST_SUITE("editor/user_settings") {
             std::string_view text = {};
             std::string_view member = {};
         };
-        const std::array<bad_file, 16> files = {{
+        const std::array<bad_file, 22> files = {{
           {R"([1, 2])", "object"},
           {R"("Midnight")", "object"},
           {R"({"schema_version": 2})", "schema_version"},
@@ -330,6 +354,12 @@ TEST_SUITE("editor/user_settings") {
           {R"({"uiScale": 301})", "uiScale"},
           {R"({"uiScale": "150"})", "uiScale"},
           {R"({"codeLigatures": 1})", "codeLigatures"},
+          {R"({"undoSteps": 15})", "undoSteps"},
+          {R"({"undoSteps": 10001})", "undoSteps"},
+          {R"({"undoSteps": 99.5})", "undoSteps"},
+          {R"({"undoSizeMib": 63})", "undoSizeMib"},
+          {R"({"undoSizeMib": 65537})", "undoSizeMib"},
+          {R"({"undoSizeMib": "512"})", "undoSizeMib"},
           {R"({"recentProjects": {}})", "recentProjects"},
           {R"({"recentProjects": [5]})", "recentProjects[0]"},
           {R"({"recentProjects": [{"root": "x"}]})", "recentProjects[0]"},
@@ -352,6 +382,8 @@ TEST_SUITE("editor/user_settings") {
         settings.activeTheme = "Deep Ocean";
         settings.uiScale = 125;
         settings.codeLigatures = false;
+        settings.undoSteps = 300;
+        settings.undoSizeMib = 1024;
         // A German folder name with an umlaut and a Cyrillic one, in UTF-8 bytes.
         const std::filesystem::path unicodeRoot = directory.path() / utf8_path("Spiel von J\xC3\xBCrgen");
         const std::filesystem::path cyrillicRoot = directory.path() / utf8_path("\xD0\xB8\xD0\xB3\xD1\x80\xD0\xB0");
@@ -364,6 +396,8 @@ TEST_SUITE("editor/user_settings") {
         CHECK(text.find("\"schema_version\": 1") != std::string::npos);
         CHECK(text.find("\"uiScale\": 125") != std::string::npos);
         CHECK(text.find("\"codeLigatures\": false") != std::string::npos);
+        CHECK(text.find("\"undoSteps\": 300") != std::string::npos);
+        CHECK(text.find("\"undoSizeMib\": 1024") != std::string::npos);
         const core::result<editor_user_settings> parsed = parse_user_settings(text);
         CONJURE_REQUIRE_OK(parsed);
         CHECK(parsed.value() == settings);
@@ -654,6 +688,18 @@ TEST_SUITE("editor/user_settings") {
             scaled.uiScale = percent;
             CONJURE_CHECK_ERROR(save_user_settings(directory.path(), scaled), core::error_code::INVALID_ARGUMENT);
         }
+        for (const u32 steps : {MIN_UNDO_STEPS - 1, MAX_UNDO_STEPS + 1}) {
+            CAPTURE(steps);
+            editor_user_settings limited = {};
+            limited.undoSteps = steps;
+            CONJURE_CHECK_ERROR(save_user_settings(directory.path(), limited), core::error_code::INVALID_ARGUMENT);
+        }
+        for (const u32 mib : {MIN_UNDO_SIZE_MIB - 1, MAX_UNDO_SIZE_MIB + 1}) {
+            CAPTURE(mib);
+            editor_user_settings limited = {};
+            limited.undoSizeMib = mib;
+            CONJURE_CHECK_ERROR(save_user_settings(directory.path(), limited), core::error_code::INVALID_ARGUMENT);
+        }
         CHECK(folder_entries(directory.path()).empty());
     }
 
@@ -662,6 +708,8 @@ TEST_SUITE("editor/user_settings") {
         // Another editor saved a theme after this one started; this one changes the recent list only.
         editor_user_settings other = {};
         other.activeTheme = "High contrast";
+        other.undoSteps = 64;
+        other.undoSizeMib = 256;
         CONJURE_REQUIRE_OK(save_user_settings(directory.path(), other));
         const core::result<editor_user_settings> updated = update_user_settings(
           directory.path(),
@@ -672,6 +720,8 @@ TEST_SUITE("editor/user_settings") {
         );
         CONJURE_REQUIRE_OK(updated);
         CHECK(updated.value().activeTheme == "High contrast");
+        CHECK(updated.value().undoSteps == 64);
+        CHECK(updated.value().undoSizeMib == 256);
         REQUIRE(updated.value().recentProjects.size() == 1);
         CHECK(load_user_settings(directory.path()).settings == updated.value());
     }

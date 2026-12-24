@@ -570,9 +570,14 @@ namespace conjure::editor {
             }
 
             /// <summary>
-            /// Replaces the settings and applies their activeTheme (sync_themes()). Nothing is written.
+            /// Replaces the settings and applies their activeTheme (sync_themes()) and undo limits. Nothing is written.
             /// </summary>
             void set_user_settings(editor_user_settings settings);
+
+            /// <summary>
+            /// Gives the undo history the limits of user_settings(). Steps that no longer fit go at once.
+            /// </summary>
+            void apply_undo_limits() noexcept;
 
             /// <summary>
             /// Whether the UI keeps dragged column widths (#352, user_width_store) and the Assets panel's view in the

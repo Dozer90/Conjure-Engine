@@ -114,6 +114,18 @@ namespace conjure::editor {
         /// <summary>
         /// The settings a parsed settings document holds; see parse_user_settings for the rules.
         /// </summary>
+        [[nodiscard]] core::error wrong_undo_steps() {
+            return invalid_settings(
+              std::format("undoSteps: expected a whole number from {} to {}", MIN_UNDO_STEPS, MAX_UNDO_STEPS)
+            );
+        }
+
+        [[nodiscard]] core::error wrong_undo_size() {
+            return invalid_settings(std::format(
+              "undoSizeMib: expected a whole number of MiB from {} to {}", MIN_UNDO_SIZE_MIB, MAX_UNDO_SIZE_MIB
+            ));
+        }
+
         [[nodiscard]] core::result<editor_user_settings> settings_from_document(const core::json::document &document) {
             const core::json::value root = document.root();
             if (!root.is_object()) {
@@ -150,6 +162,22 @@ namespace conjure::editor {
                     return invalid_settings("codeLigatures: expected true or false");
                 }
                 settings.codeLigatures = ligatures.as_bool(true);
+            }
+            if (root.contains("undoSteps")) {
+                const core::json::value steps = root["undoSteps"];
+                const i64 count = steps.as_i64(0);
+                if (!steps.is_integer() || count < i64{MIN_UNDO_STEPS} || count > i64{MAX_UNDO_STEPS}) {
+                    return wrong_undo_steps();
+                }
+                settings.undoSteps = static_cast<u32>(count);
+            }
+            if (root.contains("undoSizeMib")) {
+                const core::json::value size = root["undoSizeMib"];
+                const i64 mib = size.as_i64(0);
+                if (!size.is_integer() || mib < i64{MIN_UNDO_SIZE_MIB} || mib > i64{MAX_UNDO_SIZE_MIB}) {
+                    return wrong_undo_size();
+                }
+                settings.undoSizeMib = static_cast<u32>(mib);
             }
             // Dragged widths (#352): a bad member or entry is dropped on its own, never making the file unusable.
             for (const core::json::member entry : root["columnWidths"].members()) {
@@ -215,6 +243,8 @@ namespace conjure::editor {
             document.set("activeTheme", std::string_view(settings.activeTheme));
             document.set("uiScale", settings.uiScale);
             document.set("codeLigatures", settings.codeLigatures);
+            document.set("undoSteps", settings.undoSteps);
+            document.set("undoSizeMib", settings.undoSizeMib);
             document.set("recentProjects", projects);
             // An empty member stays only where a file had one, so a key a reset forgot leaves the file.
             core::json::document widths = core::json::document::object();
@@ -246,6 +276,12 @@ namespace conjure::editor {
                 return invalid_settings(
                   std::format("uiScale: expected a percentage from {} to {}", MIN_UI_SCALE, MAX_UI_SCALE)
                 );
+            }
+            if (settings.undoSteps < MIN_UNDO_STEPS || settings.undoSteps > MAX_UNDO_STEPS) {
+                return wrong_undo_steps();
+            }
+            if (settings.undoSizeMib < MIN_UNDO_SIZE_MIB || settings.undoSizeMib > MAX_UNDO_SIZE_MIB) {
+                return wrong_undo_size();
             }
             for (usize index = 0; index < settings.recentProjects.size(); ++index) {
                 if (!settings.recentProjects[index].root.is_absolute()) {

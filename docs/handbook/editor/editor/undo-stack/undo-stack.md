@@ -234,6 +234,14 @@ class CONJURE_API undo_stack
 <div class="function-declaration" id="function-set-frozen-1"><pre><code><span class="k">void</span> set_frozen(
     <span class="k">bool</span> frozen) <span class="k">noexcept</span>;</code></pre></div>
 
+#### `set_limits` {#function-set-limits}
+
+<div class="function-declaration" id="function-set-limits-1"><pre><code><span class="k">void</span> set_limits(
+    <a href="../../../engine/core/types.html#symbol-usize">usize</a> steps,
+    <a href="../../../engine/core/types.html#symbol-u64">u64</a> sizeBytes) <span class="k">noexcept</span>;</code></pre></div>
+
+<p><code><a href="#function-set-max-depth-1">set_max_depth</a>()</code> and <code><a href="#function-set-size-limit-1">set_size_limit</a>()</code> in one, as the user&#x27;s settings give them.</p>
+
 #### `set_max_depth` {#function-set-max-depth}
 
 <div class="function-declaration" id="function-set-max-depth-1"><pre><code><span class="k">void</span> set_max_depth(

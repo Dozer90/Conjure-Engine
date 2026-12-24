@@ -390,6 +390,12 @@ namespace conjure::editor {
         evict();
     }
 
+    void undo_stack::set_limits(usize steps, u64 sizeBytes) noexcept {
+        mMaxDepth = std::max<usize>(steps, 1);
+        mSizeLimit = sizeBytes;
+        evict();
+    }
+
     void undo_stack::set_size_limit(u64 bytes) noexcept {
         mSizeLimit = bytes;
         evict();

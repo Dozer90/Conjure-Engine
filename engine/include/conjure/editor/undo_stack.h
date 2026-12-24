@@ -259,6 +259,11 @@ namespace conjure::editor {
             /// </summary>
             [[nodiscard]] bool fits(const undo_size &size) const noexcept;
 
+            /// <summary>
+            /// set_max_depth() and set_size_limit() in one, as the user's settings give them.
+            /// </summary>
+            void set_limits(usize steps, u64 sizeBytes) noexcept;
+
             [[nodiscard]] usize max_depth() const noexcept {
                 return mMaxDepth;
             }
