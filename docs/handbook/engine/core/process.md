@@ -52,6 +52,12 @@ class state;
 
 <p>False when <code>directory</code> is too long to be the working directory of a program: on Windows, when its absolute form has more than <code>MAX_WINDOWS_WORKING_DIRECTORY</code> characters. Always <code>true</code> on Linux and macOS. Whether the folder exists is not checked. For work that needs a tool to run there and should say so before it starts.</p>
 
+#### `computer_name` {#function-computer-name}
+
+<div class="function-declaration" id="function-computer-name-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::string computer_name();</code></pre></div>
+
+<p>The computer&#x27;s own name in UTF-8, which tells it from others that share a folder with it (the DNS host name of GetComputerNameExW / gethostname). &quot;&quot; when the system does not tell. A Linux under Windows (WSL) has the name of its Windows.</p>
+
 #### `current_process_id` {#function-current-process-id}
 
 <div class="function-declaration" id="function-current-process-id-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="types.html#symbol-u32">u32</a> current_process_id() <span class="k">noexcept</span>;</code></pre></div>

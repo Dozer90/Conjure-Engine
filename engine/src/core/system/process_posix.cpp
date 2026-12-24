@@ -929,3 +929,12 @@ conjure::u32 process::process_id() const noexcept {
 conjure::u32 conjure::core::current_process_id() noexcept {
     return static_cast<conjure::u32>(::getpid());
 }
+
+std::string conjure::core::computer_name() {
+    // POSIX allows a host name of 255 bytes and does not promise a terminator for one that was cut.
+    std::array<char, 256> name = {};
+    if (::gethostname(name.data(), name.size() - 1) != 0) {
+        return "";
+    }
+    return std::string(name.data());
+}

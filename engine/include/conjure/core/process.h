@@ -10,7 +10,8 @@
 #include <utility>
 #include <vector>
 
-// Child processes, and the operating system's identifier of the calling process (current_process_id).
+// Child processes, the operating system's identifier of the calling process (current_process_id) and the name of
+// the computer it runs on (computer_name).
 //
 //   process_desc desc = {};
 //   desc.executable = "dotnet";
@@ -300,4 +301,11 @@ namespace conjure::core {
     /// The operating system's identifier of the calling process (GetCurrentProcessId / getpid).
     /// </summary>
     [[nodiscard]] CONJURE_API u32 current_process_id() noexcept;
+
+    /// <summary>
+    /// The computer's own name in UTF-8, which tells it from others that share a folder with it (the DNS host name of
+    /// GetComputerNameExW / gethostname). "" when the system does not tell. A Linux under Windows (WSL) has the name
+    /// of its Windows.
+    /// </summary>
+    [[nodiscard]] CONJURE_API std::string computer_name();
 }

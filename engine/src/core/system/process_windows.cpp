@@ -973,3 +973,12 @@ conjure::u32 process::process_id() const noexcept {
 conjure::u32 conjure::core::current_process_id() noexcept {
     return GetCurrentProcessId();
 }
+
+std::string conjure::core::computer_name() {
+    std::array<wchar_t, 256> name = {};
+    DWORD length = static_cast<DWORD>(name.size());
+    if (GetComputerNameExW(ComputerNamePhysicalDnsHostname, name.data(), &length) == 0) {
+        return "";
+    }
+    return detail::path_to_utf8(std::filesystem::path(std::wstring_view(name.data(), length)));
+}

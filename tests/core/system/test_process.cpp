@@ -1364,6 +1364,13 @@ TEST_SUITE("core/process") {
         CHECK(reported == operating_system_process_id());
     }
 
+    TEST_CASE("process - computer_name is the calling computer's name, the same each time") {
+        const std::string name = computer_name();
+        CHECK_FALSE(name.empty());
+        CHECK(name.find('\0') == std::string::npos);
+        CHECK(computer_name() == name);
+    }
+
     TEST_CASE("process - children start with default signal dispositions") {
         // SIGINT is ignored for the duration of the spawn; the child must not inherit that.
         const auto previous = std::signal(SIGINT, SIG_IGN);
