@@ -72,8 +72,8 @@ namespace conjure::editor::ui {
         /// as (the file's id, "framework-dependent", is no name a person reads).
         /// </summary>
         struct choice_list {
-            std::array<std::string_view, 4> options = {};
-            std::array<std::string_view, 4> labels = {};
+            std::array<std::string_view, 9> options = {};
+            std::array<std::string_view, 9> labels = {};
             usize count = 0;
 
             [[nodiscard]] std::span<const std::string_view> names() const noexcept {
@@ -111,6 +111,12 @@ namespace conjure::editor::ui {
                 };
                 choices.labels = {"Framework-dependent", "Self-contained"};
                 choices.count = 2;
+            } else if (section == "window" && key == "aspect_ratio") {
+                // The common ones; the file takes any other, which the row shows as it is.
+                choices.options = {"fill", "16:9", "16:10", "4:3", "3:2", "21:9", "1:1", "9:16", "3:4"};
+                choices.labels = choices.options;
+                choices.labels[0] = "Fill the window";
+                choices.count = choices.options.size();
             }
             return choices;
         }

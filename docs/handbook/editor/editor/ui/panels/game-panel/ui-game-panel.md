@@ -106,7 +106,7 @@ class CONJURE_API game_panel final : public editor_panel
 
 <div class="function-declaration" id="function-routes-mouse-to-game-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> routes_mouse_to_game() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>True when the last frame left the mouse to the game (playing, cursor over the picture or a press that began there still held; wherever the cursor is while the game holds it and the panel has focus).</p>
+<p>True when the last frame left the mouse to the game: playing, cursor over the picture or the bars beside it, or a press that began there still held; wherever the cursor is while the game holds it and the panel has focus.</p>
 
 #### `shown_texture` {#function-shown-texture}
 

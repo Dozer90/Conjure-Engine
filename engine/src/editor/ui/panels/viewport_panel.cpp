@@ -142,9 +142,13 @@ namespace conjure::editor::ui {
         }
 
         /// <summary>
-        /// The shape of the game's window, which the game camera's frame takes.
+        /// The shape of the game's picture, which the game camera's frame takes: the project's aspect ratio, or the
+        /// shape of its window where the picture fills it.
         /// </summary>
         [[nodiscard]] f32 game_aspect(editor_context &context) noexcept {
+            if (const engine::aspect_ratio ratio = game_aspect_ratio(context); !ratio.fills()) {
+                return ratio.value();
+            }
             const engine::project *project = context.project();
             if (project == nullptr) {
                 return DEFAULT_GAME_ASPECT;

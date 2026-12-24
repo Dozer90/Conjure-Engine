@@ -24,6 +24,8 @@ namespace conjure::editor::ui {
 
     namespace {
         constexpr std::string_view SURFACE_KEY = "game_surface";
+        constexpr std::string_view BARS_KEY = "game_bars";
+        constexpr std::string_view BORDER_KEY = "game_border";
         constexpr std::string_view STATUS_KEY = "game_status";
 
         // The editor never changes the cursor mode of its window; only a game does (input_set_cursor_mode).
@@ -66,14 +68,36 @@ namespace conjure::editor::ui {
 
         /// <summary>
         /// Makes the picture at 'area' (window coordinates), 'pixels' large, the game's screen
-        /// (engine::application::set_game_picture). An area without extent leaves the last one.
+        /// (engine::application::set_game_picture). 'bars' tells that the game also has the mouse over the bars beside
+        /// it, so its presses there are dropped. An area without extent leaves the last picture.
         /// </summary>
-        void hand_over_game_picture(editor_context &context, const kit::rect &area, math::uvec2 pixels) {
+        void hand_over_game_picture(editor_context &context, const kit::rect &area, math::uvec2 pixels, bool bars) {
             engine::application *app = context.engine_context().app;
-            const engine::game_picture picture = {.windowRect = math::rect{area.min, area.max}, .pixels = pixels};
+            const engine::game_picture picture = {
+              .windowRect = math::rect{area.min, area.max},
+              .pixels = pixels,
+              .framed = bars,
+            };
             if (app != nullptr && picture.has_area()) {
                 app->set_game_picture(picture);
             }
+        }
+
+        /// <summary>
+        /// Where the game's picture goes in the panel's 'area', both in window coordinates: the rectangle the project's
+        /// aspect ratio gives it in the area's framebuffer pixels (engine::framed_picture, as the exported game's
+        /// window has it); 'area' itself where the picture covers it.
+        /// </summary>
+        [[nodiscard]] kit::rect picture_area(const editor_context &context, const kit::rect &area) {
+            const math::vec2 size = area.max - area.min;
+            const math::uvec2 pixels = scene_picture::pixels_of(size);
+            const math::urect place = engine::framed_picture(pixels, game_aspect_ratio(context));
+            if (math::uvec2(place.width, place.height) == pixels) {
+                return area;
+            }
+            const math::vec2 units = size / math::vec2(pixels);
+            const math::vec2 corner = area.min + math::vec2(math::uvec2(place.x, place.y)) * units;
+            return kit::rect::at(corner, math::vec2(math::uvec2(place.width, place.height)) * units);
         }
 
         /// <summary>
@@ -160,13 +184,17 @@ namespace conjure::editor::ui {
         // A stock ImGui widget here would show the canary (04b 3.16.7): the Game view is drawn with the kit alone.
         const kit::stock_canary_scope canary;
         const math::vec2 available = kit::available_size();
-        mRectMin = kit::layout_cursor();
-        mRectSize = math::vec2(std::max(available.x, 1.0f), std::max(available.y, 1.0f));
+        const kit::rect body =
+          kit::rect::at(kit::layout_cursor(), math::vec2(std::max(available.x, 1.0f), std::max(available.y, 1.0f)));
+        // The picture in the panel: all of it, or the project's aspect ratio of it between black bars.
+        const kit::rect area = picture_area(context, body);
+        const bool framed = area.min != body.min || area.max != body.max;
+        mRectMin = area.min;
+        mRectSize = area.max - area.min;
         mPicture->set_rectangle(mRectMin, mRectSize);
-        const kit::rect area = kit::rect::at(mRectMin, mRectSize);
 
         // The camera view.screenshot calls "game", into this panel's own target; the renderer derives the
-        // projection's aspect from the target, which has the panel's shape.
+        // projection's aspect from the target, which has the picture's shape.
         mStatus = context.has_scene() ? game_view_status::NO_CAMERA : game_view_status::NO_SCENE;
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
         if (context.has_scene()) {
@@ -190,42 +218,39 @@ namespace conjure::editor::ui {
         // navigation, so keys the game reads never activate it.
         const bool showsPicture = mStatus == game_view_status::CAMERA || game_ui_drawn(context);
         const u64 texture = showsPicture ? mPicture->shown_texture() : 0;
+        // The bars show what an exported game's window does beside the picture, and are an input surface as it is: the
+        // game's mouse goes on over them, and a press there moves no floating window. The picture lies over them, and
+        // the play border stays at the panel's edge.
+        const bool playBorder = !context.play().is_editing();
+        kit::picture_reply barsReply = {};
+        if (framed) {
+            kit::picture_props bars = {};
+            bars.backdrop = texture != 0 ? kit::picture_backdrop::BLACK : kit::picture_backdrop::NONE;
+            bars.input = kit::picture_input::SURFACE;
+            barsReply = kit::picture(BARS_KEY, bars, body);
+        }
         kit::picture_props picture = {};
         picture.texture = texture;
         picture.backdrop = texture != 0 ? kit::picture_backdrop::BLACK : kit::picture_backdrop::NONE;
         picture.input = kit::picture_input::SURFACE;
-        picture.playBorder = !context.play().is_editing();
+        picture.playBorder = playBorder && !framed;
         const kit::picture_reply reply = kit::picture(SURFACE_KEY, picture, area);
+        if (framed && playBorder) {
+            kit::picture_props border = {};
+            border.backdrop = kit::picture_backdrop::NONE;
+            border.playBorder = true;
+            (void) kit::picture(BORDER_KEY, border, body);
+        }
         if (texture != 0) {
             ++mPicturesDrawn;
         }
         if (const std::string_view message = status_message(mStatus); !message.empty() && !showsPicture) {
-            (void) kit::empty_state(STATUS_KEY, {.icon = icon(), .text = message}, area);
+            (void) kit::empty_state(STATUS_KEY, {.icon = icon(), .text = message}, body);
         }
 
-        // Playing or paused, the picture is the GAME surface (19 14.8, 6.5): its rectangle in window coordinates,
-        // the ones pointer events carry, onto the pixels of the target it shows, which the game UI draws into (19
-        // 13.18). That is the target drawn this frame, which follows the panel's size every frame, a splitter drag
-        // included, or the one kept from an earlier frame, else the size the picture would give one.
-        // Paused, the surface stays, so the game UI keeps drawing (19 4.5); only a person's input stays with the
-        // editor. A panel with no area has no surface, and outside a game there is none.
-        const bool drawnInto = mStatus == game_view_status::CAMERA || !context.play().is_editing();
-        const math::uvec2 pixels =
-          drawnInto && mPicture->has_target() ? mPicture->target_size() : mPicture->pixel_size();
-        if (available.x > 0.0f && available.y > 0.0f) {
-            hand_over_game_picture(context, area, pixels);
-        }
-        engine::game_ui_surface surface = engine::game_ui_surface::hidden();
-        if (!context.play().is_editing() && available.x > 0.0f && available.y > 0.0f) {
-            surface = engine::make_game_ui_surface(math::rect{mRectMin, mRectMin + mRectSize}, math::vec2(pixels));
-            if (surface.mode == engine::game_ui_surface_mode::PICTURE) {
-                surface.pictureTarget = mPicture->target_id();
-            }
-        }
-        hand_over_game_surface(context, surface);
-
-        // While playing, the events the panel receives belong to the game: ImGui keeps seeing them (the editor's
-        // shortcuts still work) but stops consuming them, so they also reach the engine's input.
+        // While playing, the events the panel receives belong to the game, over the bars too, as in the exported
+        // game's window: moves and releases reach it there, and the frame loop drops presses and scrolls against the
+        // picture handed over below, unless the game holds the cursor (engine::game_picture::framed).
         const bool playing = context.play().state() == play_state::PLAYING;
         const engine::engine_context &engineContext = context.engine_context();
         const platform::cursor_mode mode =
@@ -241,13 +266,38 @@ namespace conjure::editor::ui {
         // A game that holds the cursor keeps the mouse wherever the pointer is said to be, until another panel takes
         // the focus from this one: update() then gives the cursor back.
         mFocusTaken = playing && holdsCursor && !focused && mKeyboardToGame;
-        mMouseToGame = playing && (reply.hovered || reply.held || (holdsCursor && focused));
+        const bool overPanel = reply.hovered || reply.held || barsReply.hovered || barsReply.held;
+        mMouseToGame = playing && (overPanel || (holdsCursor && focused));
         mKeyboardToGame = playing && focused;
+
+        // Playing or paused, the picture is the GAME surface (19 14.8, 6.5): its rectangle in window coordinates,
+        // the ones pointer events carry, onto the pixels of the target it shows, which the game UI draws into (19
+        // 13.18). That is the target drawn this frame, which follows the panel's size every frame, a splitter drag
+        // included, or the one kept from an earlier frame, else the size the picture would give one.
+        // Paused, the surface stays, so the game UI keeps drawing (19 4.5); only a person's input stays with the
+        // editor. A panel with no area has no surface, and outside a game there is none.
+        const bool drawnInto = mStatus == game_view_status::CAMERA || !context.play().is_editing();
+        const math::uvec2 pixels =
+          drawnInto && mPicture->has_target() ? mPicture->target_size() : mPicture->pixel_size();
+        if (available.x > 0.0f && available.y > 0.0f) {
+            hand_over_game_picture(context, area, pixels, framed && mMouseToGame);
+        }
+        engine::game_ui_surface surface = engine::game_ui_surface::hidden();
+        if (!context.play().is_editing() && available.x > 0.0f && available.y > 0.0f) {
+            surface = engine::make_game_ui_surface(math::rect{mRectMin, mRectMin + mRectSize}, math::vec2(pixels));
+            if (surface.mode == engine::game_ui_surface_mode::PICTURE) {
+                surface.pictureTarget = mPicture->target_id();
+            }
+        }
+        hand_over_game_surface(context, surface);
+
+        // ImGui keeps seeing the game's events (the editor's shortcuts still work, a press still focuses the panel) but
+        // stops consuming them, so they also reach the engine's input.
         kit::leave_input_to_engine(mMouseToGame, mKeyboardToGame);
     }
 
     void game_panel::skip_contents(editor_context &context, const kit::panel_shell &shell) {
-        const kit::rect area = shell.body();
-        hand_over_game_picture(context, area, scene_picture::pixels_of(area.max - area.min));
+        const kit::rect area = picture_area(context, shell.body());
+        hand_over_game_picture(context, area, scene_picture::pixels_of(area.max - area.min), false);
     }
 }

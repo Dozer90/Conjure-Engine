@@ -5,6 +5,7 @@
 #include "conjure/core/result.h"
 #include "conjure/core/types.h"
 #include "conjure/ecs/entity.h"
+#include "conjure/engine/aspect_ratio.h"
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
     #include "conjure/editor/editor_context.h"
@@ -40,6 +41,13 @@ namespace conjure::editor {
     class editor_context;
     class screenshot_backend;
     struct screenshot_request;
+
+    /// <summary>
+    /// The aspect ratio of the edited project's game (project.json "window.aspect_ratio"), as the project has it now;
+    /// one that fills without a project. The Game panel, the camera frame and "game" screenshots frame their picture to
+    /// it.
+    /// </summary>
+    [[nodiscard]] engine::aspect_ratio game_aspect_ratio(const editor_context &context) noexcept;
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
 
@@ -123,7 +131,8 @@ namespace conjure::editor {
 
     /// <summary>
     /// The view a screenshot request draws into 'target': resolve_camera_view of its camera with its debugView applied
-    /// (apply_debug_view; a debugView parse_shading_mode does not know counts as "lit"), for every camera. The
+    /// (apply_debug_view; a debugView parse_shading_mode does not know counts as "lit"), for every camera. A "game"
+    /// view lies in the request's size as the project's aspect ratio frames it, between black bars. The
     /// renderer screenshot backend builds every view it submits with it; errors as resolve_camera_view's.
     /// </summary>
     [[nodiscard]] core::result<renderer::render_view> screenshot_view(

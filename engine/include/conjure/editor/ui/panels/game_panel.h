@@ -16,12 +16,16 @@
 // then the highest priority, then world order; view.screenshot's camera "game") into a render target of its own at the
 // panel's size, with that camera's post-processing and the debug lines the game draws, as the runtime presents it, and
 // shows it as a kit::picture over black, the colour of game pixels nothing was drawn into, from edge to edge of the
-// panel, which never scrolls. No gizmo, no picking, no editor overlays. Playing or paused, the picture has the play
-// border. Without a scene or an enabled camera the panel shows an empty state that says why, on the panel's own
-// background.
+// panel, which never scrolls. With an aspect ratio in the project (project.json "window.aspect_ratio", read every
+// frame, so a change shows at once) the picture is the largest of that shape in the panel, centred between black bars,
+// exactly as the exported game's window shows it (engine::framed_picture). No gizmo, no picking, no editor overlays.
+// Playing or paused, the panel has the play border at its edge. Without a scene or an enabled camera the panel shows an
+// empty state that says why, on the panel's own background.
 //
-// While playing, the game gets the input the panel receives: the mouse while the cursor is over the picture (or a press
-// that began there is held) and the keyboard while the panel has focus. ImGui is told to leave those events to the
+// While playing, the game gets the input the panel receives: the mouse while the cursor is over the picture or the bars
+// beside it (or a press that began there is held) and the keyboard while the panel has focus. Over a bar that is what
+// the exported game's window gives it: moves and releases, but no press or scroll unless the game holds the cursor
+// (engine::game_picture::framed). A press in a bar still focuses the panel. ImGui is told to leave those events to the
 // engine from the next frame on (one frame later). While the game holds the cursor (DISABLED or CAPTURED) and the panel
 // has focus, the mouse is the game's wherever the cursor is said to be; a hidden, held cursor (DISABLED) then reaches
 // no other panel (engine::imgui_layer), a visible one (CAPTURED) still does. The picture is the game's screen
@@ -148,8 +152,9 @@ namespace conjure::editor::ui {
             }
 
             /// <summary>
-            /// True when the last frame left the mouse to the game (playing, cursor over the picture or a press
-            /// that began there still held; wherever the cursor is while the game holds it and the panel has focus).
+            /// True when the last frame left the mouse to the game: playing, cursor over the picture or the bars
+            /// beside it, or a press that began there still held; wherever the cursor is while the game holds it and
+            /// the panel has focus.
             /// </summary>
             [[nodiscard]] bool routes_mouse_to_game() const noexcept {
                 return mMouseToGame;

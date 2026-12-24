@@ -66,7 +66,8 @@ namespace conjure::editor {
         // "lit" or "ambient_occlusion", as the protocol spells it (parse_shading_mode in editor_context.h): the
         // picture's own shading, whatever mode view.set_debug_view set for the Scene panel.
         std::string debugView = "lit";
-        // The picture's size; a "game" picture of the game UI alone has its surface's size instead.
+        // The picture's size, a "game" picture's black bars included (project.json "window.aspect_ratio"); a "game"
+        // picture of the game UI alone has its surface's size instead.
         u32 width = 1280;
         u32 height = 720;
         u32 waitFrames = 0;

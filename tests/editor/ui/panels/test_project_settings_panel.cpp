@@ -1008,6 +1008,53 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
         CHECK(record().text_of(*mode) == "Self-contained");
     }
 
+    TEST_CASE("project_settings_panel - the aspect ratio is a list, and one the file names beside it shows as it is") {
+        editor_test::headless_editor editor = {};
+        project_settings_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 4000.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        const std::string pointer = project_settings_panel::field_pointer("window", "aspect_ratio");
+        const kit::record_item *field = field_in(pointer);
+        REQUIRE(field != nullptr);
+        CHECK(field->kind == kit::widget_kind::DROPDOWN);
+        CHECK(record().text_of(*field) == "Fill the window");
+
+        ImGui::ActivateItemByID(field->id);
+        frames(editor, panel, scope, 2);
+        std::vector<std::string> names = {};
+        ImGuiID portrait = 0;
+        for (const kit::record_item &item : record().items()) {
+            if (item.kind == kit::widget_kind::LIST_ROW) {
+                names.emplace_back(record().text_of(item));
+                portrait = names.back() == "9:16" ? item.id : portrait;
+            }
+        }
+        const std::vector<std::string> expected = {
+            "Fill the window", "16:9", "16:10", "4:3", "3:2", "21:9", "1:1", "9:16", "3:4",
+        };
+        CHECK(names == expected);
+        REQUIRE(portrait != 0);
+        ImGui::ActivateItemByID(portrait);
+        frames(editor, panel, scope, 2);
+        CHECK(description(editor).window.aspectRatio == engine::aspect_ratio{9, 16});
+        CHECK(panel.edits_sent() == 1);
+
+        const auto apply = [&](std::string_view text) {
+            return panel.apply_setting(
+              editor.context(), "window", "aspect_ratio", core::json::init_value(text).to_document()
+            );
+        };
+        CHECK(apply("5:4"));
+        frames(editor, panel, scope, 2);
+        field = field_in(pointer);
+        REQUIRE(field != nullptr);
+        CHECK(record().text_of(*field) == "5:4");
+        CHECK_FALSE(apply("wide"));
+        CHECK(description(editor).window.aspectRatio == engine::aspect_ratio{5, 4});
+        CHECK(panel.last_error().find("aspect_ratio") != std::string_view::npos);
+    }
+
     TEST_CASE("project_settings_panel - apply_setting edits through project.set_settings, saved and undoable") {
         editor_test::headless_editor editor = {};
         project_settings_panel panel = {};

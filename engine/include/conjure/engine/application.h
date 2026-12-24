@@ -1,6 +1,7 @@
 #pragma once
 
 #include "conjure/engine/application_desc.h"
+#include "conjure/engine/aspect_ratio.h"
 #include "conjure/engine/engine_config.h"
 #include "conjure/engine/engine_context.h"
 #include "conjure/engine/engine_subsystem.h"
@@ -121,6 +122,7 @@ namespace conjure::engine {
             ui_event_router *mUiRouter = nullptr;                       // not owned; frame step 3 offers it events
             game_ui_surface mGameUiSurface = {};
             game_picture mGamePicture = {};                             // where a host shows the game; no area = none
+            aspect_ratio mGameAspectRatio = {};                         // an editor's, for a game it shows nowhere
             game_screen mFramedScreen = {};                             // take_framed_screen's; default without bars
             application_state mState = application_state::CREATED;
             simulation_mode mSimulationMode = simulation_mode::RUNNING;
@@ -354,11 +356,20 @@ namespace conjure::engine {
             void set_game_picture(const game_picture &picture) noexcept;
 
             /// <summary>
+            /// Sets the ratio current_game_screen() frames an editor's window to while no host shows the game's
+            /// picture. A headless editor, which has no Game panel, sets its project's every frame, so scripts, picking
+            /// and the game UI measure in the picture an exported game has in a window of that size. A runtime frames
+            /// to window.aspectRatio and never calls this; shutdown() clears it. Main thread only.
+            /// </summary>
+            void set_game_aspect_ratio(const aspect_ratio &ratio) noexcept;
+
+            /// <summary>
             /// The screen of the game as it is now: the picture set_game_picture set, else a headless runtime's
             /// off-screen target (rendering.offscreenWidth x offscreenHeight, its corner at the window's), else the
-            /// window's framebuffer. A runtime frames the last two to window.aspectRatio (framed_screen); a host frames
-            /// its picture before it sets it. Scripts, camera picking, the game UI and debug text all take the size of
-            /// the picture and the map from window coordinates from here. Main thread only.
+            /// window's framebuffer. The last two are framed (framed_screen), in a runtime to window.aspectRatio and in
+            /// an editor to set_game_aspect_ratio's; a host frames its picture before it sets it. Scripts, camera
+            /// picking, the game UI and debug text all take the size of the picture and the map from window coordinates
+            /// from here. Main thread only.
             /// </summary>
             [[nodiscard]] game_screen current_game_screen() const noexcept;
 

@@ -573,6 +573,7 @@ void application::shutdown() {
     mUiCapture = ui_capture_flags::NONE;
     mGameUiSurface = {};
     mGamePicture = {};
+    mGameAspectRatio = {};
     mFramedScreen = {};
     mState = application_state::STOPPED;
 }
@@ -691,6 +692,10 @@ void application::set_game_picture(const game_picture &picture) noexcept {
     mGamePicture = picture;
 }
 
+void application::set_game_aspect_ratio(const aspect_ratio &ratio) noexcept {
+    mGameAspectRatio = ratio;
+}
+
 game_screen application::current_game_screen() const noexcept {
     const platform::window *window = mServices != nullptr ? mServices->window.get() : nullptr;
     if (mGamePicture.has_area()) {
@@ -703,8 +708,9 @@ game_screen application::current_game_screen() const noexcept {
     }
 #endif
     const game_screen whole = game_screen_of(window, picture);
-    // An editor's window is not the game's: the ratio is its host's to apply, before set_game_picture.
-    game_screen screen = mDesc.config.editor ? whole : framed_screen(whole, mDesc.config.window.aspectRatio);
+    // An editor's own configuration is not the edited project's, so it says which ratio its game has.
+    const aspect_ratio ratio = mDesc.config.editor ? mGameAspectRatio : mDesc.config.window.aspectRatio;
+    game_screen screen = framed_screen(whole, ratio);
     if (screen.minimised) {
         // Without a size there is nothing to frame, and the pointer keeps its place in the picture.
         screen.windowOrigin = mFramedScreen.windowOrigin;

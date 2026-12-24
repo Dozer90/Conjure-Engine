@@ -2237,6 +2237,16 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
             {"orthographicHeight", 20.0f},
           })
         );
+        f32 aspect = 1600.0f / 900.0f;
+        SUBCASE("a picture that fills the window") {}
+        SUBCASE("a portrait picture") {
+            const core::json::document ratio = core::json::object({{"aspect_ratio", "9:16"}});
+            (void) editor.ok(
+              "project.set_settings",
+              core::json::object({{"settings", core::json::object({{"window", ratio}})}})
+            );
+            aspect = 9.0f / 16.0f;
+        }
         viewport_panel panel = {};
         imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
         editor_test::ui_kit uiKit;
@@ -2244,9 +2254,9 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         draw_pinned(editor, panel, scope);
         REQUIRE(panel.camera_frame_drawn());
         const kit::rect picture = picture_of(panel);
-        // The game's window shape is the project's (1600 x 900 by default).
+        // The game's window shape is the project's (1600 x 900 by default), or its aspect ratio.
         const f32 height = picture.height() * 0.5f;
-        const f32 width = height * 1600.0f / 900.0f;
+        const f32 width = height * aspect;
         const math::vec2 frameSize(width, height);
         const kit::rect expected = kit::rect::at(picture.centre() - frameSize * 0.5f, frameSize);
         const kit::rect dashes = bounds_in(panel, token(kit::colour_token::FRAME), picture);

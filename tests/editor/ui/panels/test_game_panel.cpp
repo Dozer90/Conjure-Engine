@@ -18,8 +18,14 @@
 #include "conjure/editor/ui/panels/game_panel.h"
 #include "conjure/editor/ui/panels/viewport_panel.h"
 #include "conjure/engine/application.h"
+#include "conjure/engine/aspect_ratio.h"
 #include "conjure/engine/engine_context.h"
 #include "conjure/engine/ui_event_router.h"
+#include "conjure/platform/button_action.h"
+#include "conjure/platform/event.h"
+#include "conjure/platform/input.h"
+#include "conjure/platform/input_state.h"
+#include "conjure/platform/mouse_button.h"
 #include "conjure/platform/null_backend.h"
 #include "conjure/platform/window.h"
 
@@ -48,6 +54,7 @@
 #include <array>
 #include <cmath>
 #include <filesystem>
+#include <fstream>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -621,6 +628,61 @@ TEST_SUITE("editor/ui/panels/game_panel") {
         ImGui::GetIO().DisplayFramebufferScale = ImVec2(1.0f, 1.0f);
     }
 
+    TEST_CASE("game_panel - the project's aspect ratio frames the picture at once, and scripts and the mouse with it") {
+        editor_test::headless_editor editor = {};
+        editor_context &context = editor.context();
+        game_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        const math::vec2 origin(100.0f, 40.0f);
+        const math::vec2 size(481.0f, 360.0f);
+        const auto frame = [&]() {
+            draw_placed(context, panel, scope, origin, size);
+        };
+        scripting::script_runtime *scripts = context.scripting();
+        REQUIRE(scripts != nullptr);
+        const conjure_frame_block &block = scripts->frame_block();
+        REQUIRE(context.engine_context().window != nullptr);
+        platform::null_backend *window = context.engine_context().window->as_null();
+        REQUIRE(window != nullptr);
+
+        frame();
+        frame();
+        const math::vec2 bodyMin = panel.rect_min();
+        const math::vec2 bodySize = panel.rect_size();
+        REQUIRE(bodySize.x == 481.0f);
+        REQUIRE(bodySize.y < bodySize.x);
+        (void) editor.ok("play.start");
+        frame();
+        CHECK(panel.rect_size() == bodySize);
+
+        // Changed while the game runs: the next frame has it.
+        const core::json::document square = core::json::object({{"aspect_ratio", "1:1"}});
+        (void) editor.ok(
+          "project.set_settings",
+          core::json::object({{"settings", core::json::object({{"window", square}})}})
+        );
+        for (const f32 scale : {1.0f, 2.0f}) {
+            CAPTURE(scale);
+            ImGui::GetIO().DisplayFramebufferScale = ImVec2(scale, scale);
+            frame();
+            const math::vec2 pixels = bodySize * scale;
+            const math::urect place = engine::framed_picture(math::uvec2(pixels), engine::aspect_ratio{1, 1});
+            REQUIRE(place.x > 0);
+            CHECK(same_point(panel.rect_min(), bodyMin + math::vec2(static_cast<f32>(place.x), 0.0f) / scale));
+            CHECK(same_point(panel.rect_size(), math::vec2(bodySize.y)));
+            const math::vec2 cursor = panel.rect_min() + panel.rect_size() * 0.25f;
+            window->push_event(platform::mouse_move_event{.position = cursor});
+            editor.pump();
+            CHECK(math::uvec2(block.screen_width, block.screen_height) == math::uvec2(place.width, place.height));
+            CHECK(same_point(math::vec2(block.input.mouse_x, block.input.mouse_y), panel.rect_size() * 0.25f));
+            CHECK(game_surface(context).surfaceSize == math::vec2(static_cast<f32>(place.width)));
+            CHECK(same_point(game_surface(context).to_surface(panel.rect_min()), math::vec2(0.0f)));
+        }
+        ImGui::GetIO().DisplayFramebufferScale = ImVec2(1.0f, 1.0f);
+        (void) editor.ok("play.stop");
+    }
+
     TEST_CASE("game_panel - a panel resized during play is a resized screen to scripts from the next frame on") {
         // As a resized window is: what a game read once stays what it read, and the next frame has the new size.
         editor_test::headless_editor editor = {};
@@ -773,6 +835,112 @@ TEST_SUITE("editor/ui/panels/game_panel") {
         fixture.end_frame();
         CHECK(panel.status() == game_view_status::NO_SCENE);
         CHECK(panel.pictures_drawn() == 3);
+    }
+
+    TEST_CASE("game_panel - a framed picture lies between black bars, over which the game has the mouse but no press") {
+        testing::temp_directory directory("editor_game_panel_framed");
+        {
+            std::ofstream project(directory.path() / "project.json", std::ios::binary);
+            project << R"({"schema_version": 1, "name": "framed", "window": {"aspect_ratio": "9:16"}})";
+        }
+        editor_test::picture_editor fixture(directory.path());
+        fixture.use_window_renderer(true);
+        editor_context &context = fixture.context();
+        REQUIRE(context.project() != nullptr);
+        (void) fixture.add_camera("Main", core::json::document::object(), math::vec3(0.0f, 0.0f, 4.0f));
+        fixture.end_frame();
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        game_panel panel = {};
+        const auto frame = [&]() {
+            draw_pinned(context, panel, scope);
+            fixture.end_frame();
+        };
+        frame();
+        REQUIRE(panel.status() == game_view_status::CAMERA);
+        const math::rect body = body_rect(panel);
+        const math::vec2 pictureMax = panel.rect_min() + panel.rect_size();
+        CHECK(panel.rect_min().x > body.min.x + 100.0f);
+        CHECK(pictureMax.x < body.max.x - 100.0f);
+        CHECK(panel.rect_min().y == body.min.y);
+        CHECK(pictureMax.y == body.max.y);
+
+        // The target has the picture's size, the picture its place, and black goes from edge to edge of the panel.
+        CHECK(draws_picture(panel));
+        const renderer::render_scene *drawn = fixture.last_window_scene();
+        REQUIRE(drawn != nullptr);
+        REQUIRE(drawn->views.size() == 1);
+        CHECK(drawn->views[0].viewport.is_empty());
+        const renderer::render_target *target = fixture.window_renderer().get_render_target(drawn->views[0].target);
+        REQUIRE(target != nullptr);
+        CHECK(math::vec2(target->size()) == panel.rect_size());
+        const ImGuiWindow *window = ImGui::FindWindowByName(std::string(panel.window_name()).c_str());
+        const kit::rect whole = kit::rect{body.min, body.max};
+        const kit::rect black = editor_test::drawn_in(window, theme_colour{0, 0, 0, 255}, whole);
+        CHECK(black.min == whole.min);
+        CHECK(black.max == whole.max);
+
+        // The play border is the panel's, not the picture's.
+        (void) fixture.ok("play.start");
+        frame();
+        const kit::rect border = editor_test::drawn_in(window, context.themes().active().colours.play, whole);
+        CHECK(border.min.x < body.min.x + 4.0f);
+        CHECK(border.max.x > body.max.x - 4.0f);
+
+        // The mouse is the game's over the bars too, as in the exported game's window, and nowhere while editing.
+        const math::vec2 centre = body.center();
+        const math::vec2 bar(body.min.x + 20.0f, centre.y);
+        const auto mouse = [&](const math::vec2 &position, bool down) {
+            scope.set_mouse(position, down);
+            frame();
+            frame();
+            return panel.routes_mouse_to_game();
+        };
+        CHECK(mouse(centre, false));
+        CHECK(mouse(bar, false));
+        CHECK(mouse(centre, true));
+        CHECK(mouse(bar, true));
+        CHECK(mouse(bar, false));
+
+        // A press in a bar focuses the panel.
+        ImGui::SetWindowFocus(nullptr);
+        CHECK(mouse(bar, false));
+        CHECK_FALSE(panel.routes_keyboard_to_game());
+        CHECK(mouse(bar, true));
+        CHECK(panel.routes_keyboard_to_game());
+        CHECK(mouse(bar, false));
+
+        // The window's events over a bar: the game gets the move, and the press only while it holds the cursor.
+        REQUIRE(context.engine_context().input != nullptr);
+        REQUIRE(context.engine_context().window != nullptr);
+        platform::null_backend *events = context.engine_context().window->as_null();
+        REQUIRE(events != nullptr);
+        const platform::input &input = *context.engine_context().input;
+        const auto pressed_at = [&](const math::vec2 &position) {
+            platform::mouse_button_event button = {};
+            button.button = platform::mouse_button::LEFT;
+            button.action = platform::button_action::PRESS;
+            events->push_event(platform::mouse_move_event{.position = position});
+            events->push_event(button);
+            frame();
+            CHECK(input.snapshot().mousePosition == position);
+            const bool pressed = input.snapshot().is_mouse_button_pressed(platform::mouse_button::LEFT);
+            button.action = platform::button_action::RELEASE;
+            events->push_event(button);
+            frame();
+            return pressed;
+        };
+        CHECK_FALSE(pressed_at(bar));
+        CHECK(pressed_at(centre));
+        CONJURE_REQUIRE_OK(events->set_cursor_mode(platform::cursor_mode::DISABLED));
+        CHECK(pressed_at(bar));
+        CONJURE_REQUIRE_OK(events->set_cursor_mode(platform::cursor_mode::NORMAL));
+
+        // Paused, the mouse is the editor's, and nothing of the game's is in its way.
+        (void) fixture.ok("play.pause");
+        CHECK_FALSE(mouse(bar, false));
+        CHECK(pressed_at(bar));
+        (void) fixture.ok("play.stop");
     }
 
     TEST_CASE("game_panel - the picture lies on black, never on the theme's viewport backdrop") {

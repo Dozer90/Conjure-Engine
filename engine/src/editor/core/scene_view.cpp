@@ -1,9 +1,20 @@
 #include "editor/core/scene_view.h"
 
+#include "conjure/editor/editor_context.h"
+
+#include "conjure/engine/project.h"
+
+namespace conjure::editor {
+
+    engine::aspect_ratio game_aspect_ratio(const editor_context &context) noexcept {
+        const engine::project *project = context.project();
+        return project != nullptr ? project->description().window.aspectRatio : engine::aspect_ratio{};
+    }
+}
+
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
 
 #include "conjure/editor/editor_camera.h"
-#include "conjure/editor/editor_context.h"
 #include "conjure/editor/editor_error.h"
 #include "conjure/editor/entity_ref.h"
 #include "conjure/editor/play_controller.h"
@@ -473,6 +484,14 @@ namespace conjure::editor {
         const editor_context::shading_mode mode =
           parse_shading_mode(request.debugView).value_or(editor_context::shading_mode::LIT);
         apply_debug_view(view, mode);
+        if (request.camera == "game") {
+            const math::uvec2 size(request.width, request.height);
+            const math::urect place = engine::framed_picture(size, game_aspect_ratio(context));
+            if (math::uvec2(place.width, place.height) != size) {
+                view.viewport = place;
+                view.flags |= renderer::view_flags::CLEAR_TARGET;
+            }
+        }
         return view;
     }
 

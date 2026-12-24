@@ -19,7 +19,9 @@
 #include "conjure/editor/protocol/protocol_message.h"
 #include "conjure/editor/screenshot_service.h"
 #include "conjure/engine/application.h"
+#include "conjure/engine/aspect_ratio.h"
 #include "conjure/engine/engine_config.h"
+#include "conjure/engine/game_screen.h"
 #include "conjure/engine/ui_event_router.h"
 #include "conjure/platform/window.h"
 #include "editor/core/scene_view.h"
@@ -508,6 +510,70 @@ TEST_SUITE("editor/scene_view") {
             CONJURE_REQUIRE_OK(unknown);
             check_same_settings(unknown.value(), resolvedView.value());
         }
+    }
+
+    TEST_CASE("screenshot_view - a game picture is framed to the project's aspect ratio, no other camera's is") {
+        editor_test::headless_editor editor = {};
+        editor_context &context = editor.context();
+        const std::string main = add_camera(
+          editor,
+          "Main",
+          core::json::object({{"isMain", true}}),
+          math::vec3(0.0f, 0.0f, 4.0f)
+        );
+        editor.pump(2);
+        const auto view_of = [&](std::string_view camera, u32 width, u32 height) {
+            screenshot_request request = {};
+            request.camera = std::string(camera);
+            request.width = width;
+            request.height = height;
+            const core::result<renderer::render_view> view = screenshot_view(context, request, {});
+            CONJURE_REQUIRE_OK(view);
+            return view.value();
+        };
+        const auto clears = [](const renderer::render_view &view) {
+            return has_flag(view.flags, renderer::view_flags::CLEAR_TARGET);
+        };
+        CHECK(view_of("game", 1280, 720).viewport.is_empty());
+        CHECK_FALSE(clears(view_of("game", 1280, 720)));
+
+        const core::json::document ratio = core::json::object({{"aspect_ratio", "4:3"}});
+        (void) editor.ok(
+          "project.set_settings",
+          core::json::object({{"settings", core::json::object({{"window", ratio}})}})
+        );
+        CHECK(view_of("game", 1280, 720).viewport == math::urect{160, 0, 960, 720});
+        CHECK(clears(view_of("game", 1280, 720)));
+        CHECK(view_of("game", 800, 600).viewport.is_empty());
+        CHECK_FALSE(clears(view_of("game", 800, 600)));
+        for (const std::string_view other : {std::string_view("editor"), std::string_view(main)}) {
+            CAPTURE(other);
+            CHECK(view_of(other, 1280, 720).viewport.is_empty());
+            CHECK_FALSE(clears(view_of(other, 1280, 720)));
+        }
+    }
+
+    TEST_CASE("editor_context - without a Game panel the game's screen is the window framed to the project's ratio") {
+        editor_test::headless_editor editor = {};
+        engine::application &app = editor.context().engine();
+        editor.pump();
+        const engine::game_screen whole = app.current_game_screen();
+        CHECK_FALSE(whole.framed);
+        REQUIRE(whole.pixels.x > whole.pixels.y);
+        const auto set_ratio = [&editor](std::string_view text) {
+            const core::json::document window = core::json::object({{"aspect_ratio", text}});
+            (void) editor.ok(
+              "project.set_settings",
+              core::json::object({{"settings", core::json::object({{"window", window}})}})
+            );
+            editor.pump();
+        };
+        set_ratio("1:1");
+        CHECK(app.current_game_screen().framed);
+        CHECK(app.current_game_screen().pixels == math::uvec2(whole.pixels.y));
+        CHECK(app.current_game_screen() == engine::framed_screen(whole, engine::aspect_ratio{1, 1}));
+        set_ratio("fill");
+        CHECK(app.current_game_screen() == whole);
     }
 
     TEST_CASE("resolve_camera - the view with the entity it chose, none for the editor camera, errors as the view's") {

@@ -1,5 +1,7 @@
 #include "conjure/editor/editor_context.h"
 
+#include "editor/core/scene_view.h"
+
 #include "conjure/editor/builtin_commands.h"
 #include "conjure/editor/log_category.h"
 #include "conjure/editor/protocol/protocol_server.h"
@@ -623,6 +625,11 @@ namespace conjure::editor {
         // edits into the game, and a scene.open would hand them to the other scene.
         mImports.tick(mImports.has_waiting_action() && requests_go_first());
         mSceneAssets.look_again();
+
+        // A headless editor has no Game panel to frame the game's picture, so its window is the game's (#329).
+        if (is_headless()) {
+            mEngine->set_game_aspect_ratio(game_aspect_ratio(*this));
+        }
 
         // 4, 5. Play, screenshots and the multi-frame tasks.
         mPlay->tick();

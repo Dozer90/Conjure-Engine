@@ -57,6 +57,7 @@ class CONJURE_API application
 <tr><td>private</td><td><code class="signature">m<wbr>Forced<wbr>Step<wbr>Carry</code></td><td><code class="signature"><a href="../../core/types.html#symbol-f64">f64</a></code></td><td><code class="signature"><span class="mi">0.0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Framed<wbr>Screen</code></td><td><code class="signature"><a href="../game-screen/game-screen.html">game_screen</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFrameLoop</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../application.html">frame_<wbr>loop</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Game<wbr>Aspect<wbr>Ratio</code></td><td><code class="signature"><a href="../aspect-ratio/aspect-ratio.html">aspect_ratio</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mGamePicture</code></td><td><code class="signature"><a href="../game-screen/game-picture.html">game_picture</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Game<wbr>Ui<wbr>Surface</code></td><td><code class="signature"><a href="../ui-event-router/game-ui-surface.html">game_ui_surface</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mInFrame</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
@@ -125,7 +126,7 @@ class CONJURE_API application
 
 <div class="function-declaration" id="function-current-game-screen-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../game-screen/game-screen.html">game_screen</a> current_game_screen() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The screen of the game as it is now: the picture <code>set_game_picture</code> set, else a headless runtime&#x27;s off-screen target (<code>rendering.offscreenWidth</code> x offscreenHeight, its corner at the window&#x27;s), else the window&#x27;s framebuffer. A runtime frames the last two to <code>window.aspectRatio</code> (<code>framed_screen</code>); a host frames its picture before it sets it. Scripts, camera picking, the game UI and debug text all take the size of the picture and the map from window coordinates from here. Main thread only.</p>
+<p>The screen of the game as it is now: the picture <code>set_game_picture</code> set, else a headless runtime&#x27;s off-screen target (<code>rendering.offscreenWidth</code> x offscreenHeight, its corner at the window&#x27;s), else the window&#x27;s framebuffer. The last two are framed (<code>framed_screen</code>), in a runtime to <code>window.aspectRatio</code> and in an editor to <code>set_game_aspect_ratio</code>&#x27;s; a host frames its picture before it sets it. Scripts, camera picking, the game UI and debug text all take the size of the picture and the map from window coordinates from here. Main thread only.</p>
 
 #### `current_game_ui_surface` {#function-current-game-ui-surface}
 
@@ -245,6 +246,13 @@ class CONJURE_API application
 <div class="function-declaration" id="function-run-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">int</span> run();</code></pre></div>
 
 <p>Frames until quit or maxFrames, then <code><a href="#function-shutdown-1">shutdown</a>()</code>. Returns the process exit code; a <code>step_frame</code> failure logs, sets <code>RUNTIME_FAILURE</code> and stops. <code>INIT_FAILURE</code> when the <code><a href="application.html">application</a></code> was never initialised (the caller forgot <code><a href="#function-initialise-1">initialise</a>()</code>).</p>
+
+#### `set_game_aspect_ratio` {#function-set-game-aspect-ratio}
+
+<div class="function-declaration" id="function-set-game-aspect-ratio-1"><pre><code><span class="k">void</span> set_game_aspect_ratio(
+    <span class="k">const</span> <a href="../aspect-ratio/aspect-ratio.html">aspect_ratio</a> &amp;ratio) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Sets the ratio <code><a href="#function-current-game-screen-1">current_game_screen</a>()</code> frames an editor&#x27;s window to while no host shows the game&#x27;s picture. A headless editor, which has no Game panel, sets its project&#x27;s every frame, so scripts, picking and the game UI measure in the picture an exported game has in a window of that size. A runtime frames to <code>window.aspectRatio</code> and never calls this; <code><a href="#function-shutdown-1">shutdown</a>()</code> clears it. Main thread only.</p>
 
 #### `set_game_picture` {#function-set-game-picture}
 
