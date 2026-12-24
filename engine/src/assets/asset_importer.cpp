@@ -107,8 +107,9 @@ core::result<std::vector<std::byte>> import_context::read_side_file(std::string_
 
     core::result<std::vector<std::byte>> bytes = mFileSystem->read_file(filePath);
     if (!bytes.has_value()) {
+        const bool missing = bytes.get_error().generic_code() == core::error_code::NOT_FOUND;
         return core::make_error(
-          assets_error::IO_ERROR,
+          missing ? assets_error::NOT_FOUND : assets_error::IO_ERROR,
           std::format("cannot read side file '{}' of '{}': {}", relativePath, mAssetPath, bytes.get_error().message())
         );
     }

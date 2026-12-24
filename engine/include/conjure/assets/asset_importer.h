@@ -140,7 +140,8 @@ namespace conjure::assets {
             /// <summary>
             /// Reads a file next to the source (relative to the source's directory) and records it
             /// as a side file (even when the read fails, so a missing side file is watched): hashed
-            /// into the source hash and watched for changes.
+            /// into the source hash and watched for changes. NOT_FOUND when there is no such file, IO_ERROR when it is
+            /// there and cannot be read.
             /// </summary>
             [[nodiscard]] core::result<std::vector<std::byte>> read_side_file(std::string_view relativePath);
 

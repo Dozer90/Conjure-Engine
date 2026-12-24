@@ -255,12 +255,16 @@ TEST_SUITE("assets/asset_importer") {
 
         CONJURE_REQUIRE_OK(context.read_side_file("./robot.bin"));
         CHECK(context.side_files().size() == 1);
-        CONJURE_CHECK_ERROR(context.read_side_file("missing.bin"), assets_error::IO_ERROR);
+        // An importer that can do without a file must tell one that is not there from one it cannot read (a folder).
+        CONJURE_CHECK_ERROR(context.read_side_file("missing.bin"), assets_error::NOT_FOUND);
+        CONJURE_REQUIRE_OK(fileSystem.create_directories("assets/models/folder.bin"));
+        CONJURE_CHECK_ERROR(context.read_side_file("folder.bin"), assets_error::IO_ERROR);
 
         // A side file that cannot be read is recorded too, so its appearance can be watched for.
-        REQUIRE(context.side_files().size() == 2);
-        CHECK(context.side_files()[0] == "assets://models/missing.bin");
-        CHECK(context.side_files()[1] == "assets://models/robot.bin");
+        REQUIRE(context.side_files().size() == 3);
+        CHECK(context.side_files()[0] == "assets://models/folder.bin");
+        CHECK(context.side_files()[1] == "assets://models/missing.bin");
+        CHECK(context.side_files()[2] == "assets://models/robot.bin");
     }
 
     TEST_CASE("import_context - sub-asset ids are stable and paths resolve through the resolver") {
