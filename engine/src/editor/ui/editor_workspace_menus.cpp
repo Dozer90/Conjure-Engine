@@ -1030,6 +1030,27 @@ namespace conjure::editor::ui {
                 core::json::document args = core::json::object({{"codeLigatures", !ligatures}});
                 support::fire_command(context, "editor.preferences.set", std::move(args));
             }
+            // What a box drawn in the Scene view selects (#381).
+            if (const kit::menu box("Box selection", {.label = "Box selection"}); box.open()) {
+                struct style_item {
+                    box_selection style = box_selection::ENCOMPASS;
+                    std::string_view label = {};
+                    std::string_view tip = {};
+                };
+                constexpr std::array<style_item, 3> STYLES = {{
+                  {box_selection::INTERSECT, "Intersect", "Selects what the box touches, but not what fills all of it"},
+                  {box_selection::ORIGIN, "Origin", "Selects what has its origin in the box"},
+                  {box_selection::ENCOMPASS, "Encompass", "Selects what lies in the box whole"},
+                }};
+                const box_selection chosen = context.user_settings().boxSelection;
+                for (const style_item &entry : STYLES) {
+                    if (kit::menu_item(entry.label, {.label = entry.label, .checked = entry.style == chosen})) {
+                        core::json::document args = core::json::object({{"boxSelection", to_string(entry.style)}});
+                        support::fire_command(context, "editor.preferences.set", std::move(args));
+                    }
+                    (void) kit::tooltip(entry.tip);
+                }
+            }
         }
     }
 

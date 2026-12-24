@@ -106,6 +106,8 @@ set(CONJURE_EDITOR_CORE_PUBLIC_HEADERS
 
 set(CONJURE_EDITOR_CORE_SOURCES
     core/background_imports.cpp
+    core/box_select.cpp
+    core/box_select.h
     core/builtin_commands.cpp
     core/builtin_theme_data.h
     core/command_dispatcher.cpp

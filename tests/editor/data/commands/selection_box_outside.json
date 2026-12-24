@@ -1,0 +1,22 @@
+{
+  "setup": [],
+  "request": {
+    "cmd": "selection.box",
+    "args": {
+      "from": [
+        0,
+        0
+      ],
+      "to": [
+        1.5,
+        1
+      ]
+    }
+  },
+  "expect": {
+    "ok": false,
+    "error": {
+      "code": "INVALID_ARGS"
+    }
+  }
+}

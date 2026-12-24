@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/editor/user_settings.h` |
 | C++ guides | [Fonts and code ligatures](guides/fonts.md), [Headless mode and the command model](guides/headless-and-commands.md), [The editor](guides/index.md), [Themes](guides/themes.md) |
 
-<p>Per-user editor preferences: the active theme, the recent projects, the UI scale, the code ligatures switch, the dragged column widths and the Assets panel&#x27;s view, kept in &lt;user config&gt;/editor_settings.json, never in a project. The file is UTF-8 JSON:</p>
+<p>Per-user editor preferences: the active theme, the recent projects, the UI scale, the code ligatures switch, the dragged column widths, the Assets panel&#x27;s view and how a box in the Scene view selects, kept in &lt;user config&gt;/editor_settings.json, never in a project. The file is UTF-8 JSON:</p>
 
 ## Structs
 
@@ -33,6 +33,18 @@ enum class assets_view : u8 {
 ```
 
 How the Assets panel shows the open folder (#183).
+
+### `box_selection` {#symbol-box-selection}
+
+```cpp
+enum class box_selection : u8 {
+    INTERSECT = 0,  // what the box touches, but not what fills all of it
+    ORIGIN,         // what has its origin in the box
+    ENCOMPASS       // what lies in the box whole
+};
+```
+
+What a box drawn in the Scene view selects (Edit &gt; Preferences &gt; Box selection, #381).
 
 ### `user_settings_state` {#symbol-user-settings-state}
 
@@ -99,12 +111,19 @@ Changes the settings in place (<code>update_user_settings</code> hands them to i
 
 <p>The canonical form of a project root in the list: lexically normal, without a trailing separator.</p>
 
+#### `parse_box_selection` {#function-parse-box-selection}
+
+<div class="function-declaration" id="function-parse-box-selection-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::optional&lt;<a href="user-settings.html#symbol-box-selection">box_selection</a>&gt; parse_box_selection(
+    std::string_view text) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The style with that spelling; nullopt for anything else.</p>
+
 #### `parse_user_settings` {#function-parse-user-settings}
 
 <div class="function-declaration" id="function-parse-user-settings-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../../engine/core/result/result.html">core::result</a>&lt;<a href="user-settings/editor-user-settings.html">editor_user_settings</a>&gt; parse_user_settings(
     std::string_view text);</code></pre></div>
 
-<p>Reads settings from the text of a settings file. Members may be missing (their defaults apply) and unknown members are ignored; the recent list is put in canonical form (normalised roots, entries spelled like a more recent one dropped, cut to <code>MAX_RECENT_PROJECTS</code>) without touching the disk. <code>PARSE_FAILURE</code> when the text is not JSON; <code>INVALID_ARGUMENT</code> naming the member when the root is not an object, <code>schema_version</code> is not <code>USER_SETTINGS_SCHEMA_VERSION</code>, <code>activeTheme</code> is not a non-empty string, <code>uiScale</code> is not an integer from <code>MIN_UI_SCALE</code> to <code>MAX_UI_SCALE</code>, <code>codeLigatures</code> is not a boolean, <code>recentProjects</code> is not an array, or an entry is not an object with a string root naming an absolute folder and a string name. A <code>columnWidths</code> member that is not an object, each entry of it <code>set_column_width</code> would not keep, and an <code>assetsView</code> that names no view are dropped on their own without a message.</p>
+<p>Reads settings from the text of a settings file. Members may be missing (their defaults apply) and unknown members are ignored; the recent list is put in canonical form (normalised roots, entries spelled like a more recent one dropped, cut to <code>MAX_RECENT_PROJECTS</code>) without touching the disk. <code>PARSE_FAILURE</code> when the text is not JSON; <code>INVALID_ARGUMENT</code> naming the member when the root is not an object, <code>schema_version</code> is not <code>USER_SETTINGS_SCHEMA_VERSION</code>, <code>activeTheme</code> is not a non-empty string, <code>uiScale</code> is not an integer from <code>MIN_UI_SCALE</code> to <code>MAX_UI_SCALE</code>, <code>codeLigatures</code> is not a boolean, <code>recentProjects</code> is not an array, or an entry is not an object with a string root naming an absolute folder and a string name. A <code>columnWidths</code> member that is not an object, each entry of it <code>set_column_width</code> would not keep, an <code>assetsView</code> that names no view and a <code>boxSelection</code> that names no style are dropped on their own without a message.</p>
 
 #### `record_recent_project` {#function-record-recent-project}
 
@@ -153,6 +172,11 @@ Changes the settings in place (<code>update_user_settings</code> hands them to i
     <a href="user-settings.html#symbol-assets-view">assets_view</a> view) <span class="k">noexcept</span>;</code></pre></div>
 
 <p>&quot;list&quot;, &quot;tiles&quot; (the settings file&#x27;s spelling); &quot;&quot; outside the enumeration.</p>
+
+<div class="function-declaration" id="function-to-string-2"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::string_view to_string(
+    <a href="user-settings.html#symbol-box-selection">box_selection</a> style) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>&quot;intersect&quot;, &quot;origin&quot;, &quot;encompass&quot; (the settings file&#x27;s spelling); &quot;&quot; outside the enumeration.</p>
 
 #### `update_user_settings` {#function-update-user-settings}
 

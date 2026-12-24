@@ -346,7 +346,7 @@ The commands that change the project's files (flag `on_disk`):
 <!-- END GENERATED on-disk -->
 
 <!-- BEGIN GENERATED catalogue (python tools/generate_agent_skills.py) -->
-## 5. Catalogue (129 commands)
+## 5. Catalogue (130 commands)
 
 | Group | Commands |
 |---|---|
@@ -367,7 +367,7 @@ The commands that change the project's files (flag `on_disk`):
 | render | `resolved_settings` |
 | scene | `close`, `get_hierarchy`, `info`, `new`, `open`, `query`, `save`, `save_as`, `set_settings` |
 | script | `attach`, `compile`, `create`, `delete`, `gc`, `list`, `read`, `reload`, `write` |
-| selection | `clear`, `get`, `set` |
+| selection | `box`, `clear`, `get`, `set` |
 | session | `hello`, `ping`, `subscribe` |
 | ui | `create`, `edit`, `generate`, `get` |
 | view | `debug_draw`, `debug_view`, `focus`, `get_camera`, `mode`, `pick`, `screenshot`, `set_camera`, `set_debug_view`, `set_mode` |

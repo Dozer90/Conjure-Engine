@@ -13,12 +13,14 @@
 #include <vector>
 
 // Per-user editor preferences (docs/design/04_editor.md D12, 3.14, 3.15, 04b_editor_widget_kit.md 3.16.2): the active
-// theme, the recent projects, the UI scale, the code ligatures switch, the dragged column widths and the Assets panel's
-// view, kept in <user config>/editor_settings.json, never in a project. The file is UTF-8 JSON:
+// theme, the recent projects, the UI scale, the code ligatures switch, the dragged column widths, the Assets panel's
+// view and how a box in the Scene view selects, kept in <user config>/editor_settings.json, never in a project. The
+// file is UTF-8 JSON:
 //
 //   {"schema_version": 1, "activeTheme": "Midnight", "uiScale": 100, "codeLigatures": true,
 //    "recentProjects": [{"root": "C:/Users/Jo/Games/Grid Sweeper", "name": "Grid Sweeper"}],
-//    "columnWidths": {"inspector:Transform": 120, "table:assets/Type": 210}, "assetsView": "tiles"}
+//    "columnWidths": {"inspector:Transform": 120, "table:assets/Type": 210}, "assetsView": "tiles",
+//    "boxSelection": "intersect"}
 //
 // Several editors may run at once and share the file, so every change is a read-modify-write of the file at the
 // moment it is made (update_user_settings), never a write-back of what one editor loaded at startup. Writes are
@@ -94,6 +96,25 @@ namespace conjure::editor {
     [[nodiscard]] CONJURE_API std::string_view to_string(assets_view view) noexcept;
 
     /// <summary>
+    /// What a box drawn in the Scene view selects (Edit > Preferences > Box selection, #381).
+    /// </summary>
+    enum class box_selection : u8 {
+        INTERSECT = 0,  // what the box touches, but not what fills all of it
+        ORIGIN,         // what has its origin in the box
+        ENCOMPASS       // what lies in the box whole
+    };
+
+    /// <summary>
+    /// "intersect", "origin", "encompass" (the settings file's spelling); "" outside the enumeration.
+    /// </summary>
+    [[nodiscard]] CONJURE_API std::string_view to_string(box_selection style) noexcept;
+
+    /// <summary>
+    /// The style with that spelling; nullopt for anything else.
+    /// </summary>
+    [[nodiscard]] CONJURE_API std::optional<box_selection> parse_box_selection(std::string_view text) noexcept;
+
+    /// <summary>
     /// The per-user preferences of the editor.
     /// </summary>
     struct editor_user_settings {
@@ -104,6 +125,7 @@ namespace conjure::editor {
         std::map<std::string, f32, std::less<>> columnWidths = {};  // dragged widths in pixels at 100 % by the key of
                                                                     // a panel's section or column (kit::width_store)
         assets_view assetsView = assets_view::LIST;                 // the Assets panel's view, as last chosen
+        box_selection boxSelection = box_selection::ENCOMPASS;      // what a box in the Scene view selects
 
         [[nodiscard]] bool operator==(const editor_user_settings &) const = default;
     };
@@ -174,8 +196,8 @@ namespace conjure::editor {
     /// USER_SETTINGS_SCHEMA_VERSION, activeTheme is not a non-empty string, uiScale is not an integer from
     /// MIN_UI_SCALE to MAX_UI_SCALE, codeLigatures is not a boolean, recentProjects is not an array, or an entry is not
     /// an object with a string root naming an absolute folder and a string name. A columnWidths member that is not an
-    /// object, each entry of it set_column_width would not keep, and an assetsView that names no view are dropped on
-    /// their own without a message.
+    /// object, each entry of it set_column_width would not keep, an assetsView that names no view and a boxSelection
+    /// that names no style are dropped on their own without a message.
     /// </summary>
     [[nodiscard]] CONJURE_API core::result<editor_user_settings> parse_user_settings(std::string_view text);
 

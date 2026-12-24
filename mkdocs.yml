@@ -2001,6 +2001,7 @@ nav:
                   - "ui::persist_panel": handbook/editor/editor/ui/panels/persist-panel/ui-persist-panel.md
               - "picker.h":
                   - handbook/editor/editor/picker.md
+                  - "pick_box": handbook/editor/editor/picker/pick-box.md
                   - "pick_candidate": handbook/editor/editor/picker/pick-candidate.md
                   - "pick_components": handbook/editor/editor/picker/pick-components.md
                   - "pick_context": handbook/editor/editor/picker/pick-context.md

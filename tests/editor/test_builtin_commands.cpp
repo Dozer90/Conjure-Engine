@@ -81,7 +81,7 @@ namespace {
         "view.set_mode", "view.debug_draw", "view.set_debug_view", "view.debug_view",
         "render.resolved_settings",
         "physics.raycast", "physics.overlap_sphere",
-        "selection.get", "selection.set", "selection.clear",
+        "selection.get", "selection.set", "selection.box", "selection.clear",
         "reflection.components", "reflection.type", "reflection.asset_types",
         "module.list", "module.discover", "module.load", "module.unload", "module.reload", "module.build",
         "profiler.frame_stats",

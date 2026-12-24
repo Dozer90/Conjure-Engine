@@ -9,6 +9,7 @@
 #include "conjure/core/string_utils.h"
 
 #include <format>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -178,6 +179,7 @@ namespace conjure::editor::support {
               {"activeTheme", std::string_view(settings.activeTheme)},
               {"uiScale", settings.uiScale},
               {"codeLigatures", settings.codeLigatures},
+              {"boxSelection", to_string(settings.boxSelection)},
             });
         }
 
@@ -374,12 +376,20 @@ namespace conjure::editor::support {
 
         core::result<command_outcome> preferences_set(command_invocation &invocation) {
             editor_context &context = invocation.context;
-            // The schema requires codeLigatures and holds it to a boolean.
-            const bool ligatures = invocation.args["codeLigatures"].as_bool(true);
-            const user_settings_change change = [ligatures](editor_user_settings &settings) {
-                settings.codeLigatures = ligatures;
+            // The schema holds each to its type and its names. Only the ones given change.
+            const core::json::value ligatures = invocation.args["codeLigatures"];
+            const std::optional<box_selection> box = parse_box_selection(invocation.args["boxSelection"].as_string());
+            if (!ligatures.is_bool() && !box.has_value()) {
+                return invalid_args("args: expected codeLigatures or boxSelection");
+            }
+            const user_settings_change change = [&ligatures, &box](editor_user_settings &settings) {
+                settings.codeLigatures = ligatures.as_bool(settings.codeLigatures);
+                settings.boxSelection = box.value_or(settings.boxSelection);
             };
-            const bool persisted = persist_user_settings(context, change, "preferences: the code ligatures setting");
+            const std::string_view what = !box.has_value() ? "preferences: the code ligatures setting"
+              : ligatures.is_bool() ? "preferences: the code ligatures and box selection settings"
+                                    : "preferences: the box selection setting";
+            const bool persisted = persist_user_settings(context, change, what);
             command_outcome outcome = {};
             outcome.result = preferences_json(context.user_settings());
             outcome.result.set("persisted", persisted);
@@ -479,13 +489,15 @@ namespace conjure::editor::support {
         constexpr std::string_view PREFERENCES_PROPERTIES =
           R"("activeTheme":{"type":"string","description":"the theme the user chose with editor.theme.set"},)"
           R"("uiScale":{"type":"integer","description":"the UI scale in percent, 50 to 300"},)"
-          R"("codeLigatures":{"type":"boolean","description":"the code font's ligatures are drawn"})";
+          R"("codeLigatures":{"type":"boolean","description":"the code font's ligatures are drawn"},)"
+          R"("boxSelection":{"type":"string","enum":["intersect","origin","encompass"],"description":"what a box )"
+          R"(drawn in the Scene view selects: what it touches, what has its origin in it, what lies in it whole"})";
         add_command(
           registry,
           make_command(
             "editor.preferences.get",
-            "The user's editor preferences as this editor holds them: the chosen theme, the UI scale and the code "
-            "ligatures switch.",
+            "The user's editor preferences as this editor holds them: the chosen theme, the UI scale, the code "
+            "ligatures switch and what a box in the Scene view selects.",
             R"({"type":"object","additionalProperties":false})",
             std::format(R"({{"type":"object","properties":{{{}}}}})", PREFERENCES_PROPERTIES),
             command_flags::NONE,
@@ -496,11 +508,12 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "editor.preferences.set",
-            "Switches the code font's ligatures (Edit > Preferences > Code ligatures) and saves the choice in the user "
-            "settings: in memory only without a user configuration folder, or when the file cannot be written (one "
-            "warning). Works headless too. Per-user UI state, not undoable.",
-            R"({"type":"object","properties":{"codeLigatures":{"type":"boolean"}},"required":["codeLigatures"],)"
-            R"("additionalProperties":false})",
+            "Switches the code font's ligatures (Edit > Preferences > Code ligatures), chooses what a box in the Scene "
+            "view selects (Edit > Preferences > Box selection), or both, and saves the choice in the user settings: in "
+            "memory only without a user configuration folder, or when the file cannot be written (one warning). Works "
+            "headless too. Per-user UI state, not undoable.",
+            R"({"type":"object","properties":{"codeLigatures":{"type":"boolean"},"boxSelection":{"type":"string",)"
+            R"("enum":["intersect","origin","encompass"]}},"additionalProperties":false})",
             std::format(
               R"({{"type":"object","properties":{{{},"persisted":{{"type":"boolean","description":"false: kept for )"
               R"(this session only"}}}}}})",

@@ -23,7 +23,7 @@ and outside `kit/` only the files listed under `kit_only_exceptions` in `tools/s
 core/                  editor_context, background_imports, command_dispatcher, command_registry, undo_stack, play_controller,
                        persist_list, play_edit_log, picker, screenshot_service, headless_runner, editor_application,
                        editor_module_consumer, user_settings, editor_ui_host, theme, theme_library,
-                       theme_colour_math (private), scene_view and overlay_shapes (private), ...
+                       theme_colour_math (private), scene_view, overlay_shapes and box_select (private), ...
 core/themes/           the built-in themes (*.conjure-theme.json) and embed_builtin_themes.cmake, which writes them
                        into builtin_theme_data.cpp in the build tree at build time (core/builtin_theme_data.h)
 core/commands/         one file per command group (session, editor, theme, history, console, project, scene,

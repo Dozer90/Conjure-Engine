@@ -13,8 +13,8 @@ map's values `parent.<key>.child`; Required is relative to the parent. A note le
 about each element or value; `Notes:` before a table or list is about the arguments or the result as a whole.
 
 - protocolVersion: `1`
-- schemaHash: `83d4bee58baaad11`
-- commands: 129
+- schemaHash: `3eb22c8255fc6392`
+- commands: 130
 
 ## `asset.create_folder`
 
@@ -511,8 +511,8 @@ Result:
 
 Flags: (none)
 
-The user's editor preferences as this editor holds them: the chosen theme, the UI scale and the code ligatures
-switch.
+The user's editor preferences as this editor holds them: the chosen theme, the UI scale, the code ligatures switch
+and what a box in the Scene view selects.
 
 Arguments:
 
@@ -523,26 +523,32 @@ Result:
 - `activeTheme`: `string`; the theme the user chose with editor.theme.set
 - `uiScale`: `integer`; the UI scale in percent, 50 to 300
 - `codeLigatures`: `boolean`; the code font's ligatures are drawn
+- `boxSelection`: `"intersect" | "origin" | "encompass"`; what a box drawn in the Scene view selects: what it
+  touches, what has its origin in it, what lies in it whole
 
 ## `editor.preferences.set`
 
 Flags: (none)
 
-Switches the code font's ligatures (Edit > Preferences > Code ligatures) and saves the choice in the user settings:
-in memory only without a user configuration folder, or when the file cannot be written (one warning). Works headless
-too. Per-user UI state, not undoable.
+Switches the code font's ligatures (Edit > Preferences > Code ligatures), chooses what a box in the Scene view
+selects (Edit > Preferences > Box selection), or both, and saves the choice in the user settings: in memory only
+without a user configuration folder, or when the file cannot be written (one warning). Works headless too. Per-user
+UI state, not undoable.
 
 Arguments:
 
 | Argument | Type | Required | Notes |
 |---|---|---|---|
-| `codeLigatures` | `boolean` | yes | |
+| `codeLigatures` | `boolean` | no | |
+| `boxSelection` | `"intersect" \| "origin" \| "encompass"` | no | |
 
 Result:
 
 - `activeTheme`: `string`; the theme the user chose with editor.theme.set
 - `uiScale`: `integer`; the UI scale in percent, 50 to 300
 - `codeLigatures`: `boolean`; the code font's ligatures are drawn
+- `boxSelection`: `"intersect" | "origin" | "encompass"`; what a box drawn in the Scene view selects: what it
+  touches, what has its origin in it, what lies in it whole
 - `persisted`: `boolean`; false: kept for this session only
 
 ## `editor.quit`
@@ -2324,6 +2330,37 @@ Result:
 - `bytes`: `integer`
 - `created`: `boolean`
 - `revision`: `integer`
+
+## `selection.box`
+
+Flags: `requires_scene`
+
+Selects with a box in the Scene view, as a drag with the Select tool does: from and to are opposite corners in
+normalised viewport coordinates (0, 0 top left, 1, 1 bottom right; from is where the drag begins), seen by the
+editor camera at the panel's aspect unless aspect is given. style: intersect takes what the box touches but not what
+fills all of it, origin what has its origin in it, encompass what lies in it whole; the user's preference by
+default. mode replace, add (Shift) or toggle (Ctrl). Takes what a click can pick, things hidden behind others too,
+and in an orthographic view cameras and lights at any depth. picked lists what the box took.
+
+Arguments:
+
+| Argument | Type | Required | Notes |
+|---|---|---|---|
+| `from` | `array<number>` | yes | exactly 2 items |
+| `to` | `array<number>` | yes | exactly 2 items |
+| `style` | `"intersect" \| "origin" \| "encompass"` | no | |
+| `mode` | `"replace" \| "add" \| "toggle"` | no | |
+| `aspect` | `number` | no | |
+
+Result:
+
+- `guids`: `array<any>`
+- `entities`: `array<any>`
+- `count`: `integer`
+- `primary`: `string | null`
+- `picked`: `array<any>`
+- `style`: `string`
+- `candidates`: `integer`
 
 ## `selection.clear`
 

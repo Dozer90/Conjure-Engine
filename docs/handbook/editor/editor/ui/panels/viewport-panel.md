@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/editor/ui/panels/viewport_panel.h` |
 | C++ guides | [The editor](../../guides/index.md), [The workspace UI](../../guides/workspace-ui.md) |
 
-<p>The Scene panel (registry name &quot;viewport&quot;, so a saved layout keeps it), drawn with the widget kit alone (the &quot;View-options strip&quot; and &quot;Scene overlays&quot; rows): the 32 px options strip, then the scene through the editor camera, drawn into an off-screen target the size of the picture and shown with <code>kit::picture</code>, with the input surface over it: the gizmo for the selection, click picking through <code>view.pick</code>, right-drag orbit, middle-drag pan and wheel zoom of the editor camera. The picture, the pick ray and the gizmo all use the editor camera and the picture&#x27;s rectangle, so what is clicked is what is seen. The gizmo&#x27;s tools (operation, space, snapping) are driven from the workspace&#x27;s toolbar through <code>gizmo()</code>; Q, W, E and R pick the operation (Select, Move, Rotate, Scale) while the panel is focused or hovered, no text field has the keyboard and no gizmo drag is open. A click picks in every tool, Select included (it draws no handles). Over a gizmo handle the left button is the gizmo&#x27;s, while the wheel, F and a right or middle drag still move the camera; a camera drag goes on from its press over the picture until its release, wherever the cursor goes.</p>
+<p>The Scene panel (registry name &quot;viewport&quot;, so a saved layout keeps it), drawn with the widget kit alone (the &quot;View-options strip&quot; and &quot;Scene overlays&quot; rows): the 32 px options strip, then the scene through the editor camera, drawn into an off-screen target the size of the picture and shown with <code>kit::picture</code>, with the input surface over it: the gizmo for the selection, click picking through <code>view.pick</code>, right-drag orbit, middle-drag pan and wheel zoom of the editor camera. The picture, the pick ray and the gizmo all use the editor camera and the picture&#x27;s rectangle, so what is clicked is what is seen. The gizmo&#x27;s tools (operation, space, snapping) are driven from the workspace&#x27;s toolbar through <code>gizmo()</code>; Q, W, E and R pick the operation (Select, Move, Rotate, Scale) while the panel is focused or hovered, no text field has the keyboard and no gizmo drag is open. A click picks in every tool, Select included (it draws no handles). With Select a press picks nothing yet: let go where it was, it is a click; moved past ImGui&#x27;s drag threshold it draws a box from where it began, also over an object, and letting go selects what the box takes in the user&#x27;s style (<code>editor_user_settings::boxSelection</code>, editor/core/box_select.h; #381). Shift adds to the selection, Ctrl switches each entity taken, both as held on letting go. While the box is drawn, the outlines are those of the selection it would make. It stops at the picture&#x27;s edge and goes on when the pointer leaves the panel; Escape, another application taking the keyboard, another scene or the panel being hidden give it up with the selection as it was. Over a gizmo handle the left button is the gizmo&#x27;s, while the wheel, F and a right or middle drag still move the camera; a camera drag goes on from its press over the picture until its release, wherever the cursor goes.</p>
 
 
 
@@ -41,6 +41,12 @@ The button of a camera drag in progress: right orbits (pans in 2D), middle pans.
 
 ```cpp
 class convex_hull_cache;
+```
+
+### `ui::box_drag` {#symbol-ui-box-drag}
+
+```cpp
+struct box_drag;
 ```
 
 ### `ui::scene_picture` {#symbol-ui-scene-picture}

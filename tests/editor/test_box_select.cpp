@@ -1,0 +1,403 @@
+#include "conjure/testing/doctest.h"
+
+#include "conjure/testing/approx.h"
+
+#include "editor_test_support.h"
+
+#include "editor/core/box_select.h"
+
+#include "conjure/core/json/document.h"
+#include "conjure/core/math.h"
+#include "conjure/core/uuid.h"
+#include "conjure/editor/editor_camera.h"
+#include "conjure/editor/selection_set.h"
+#include "conjure/editor/undo_stack.h"
+
+#include <algorithm>
+#include <array>
+#include <string>
+#include <string_view>
+#include <vector>
+
+// box_select.h (#381): what a box drawn in the Scene view takes in each style, as the view shows it, what the selection
+// becomes, and the command selection.box over a scene. The drag itself: ui/panels/test_viewport_panel.cpp.
+
+using namespace conjure;
+using namespace conjure::editor;
+
+namespace {
+
+    // A square view of the x and y from -5 to 5, looking down the z axis from 10: (0, 0) of the view is (-5, 5).
+    [[nodiscard]] box_view flat_view() {
+        const math::mat4 view = glm::lookAt(
+          math::vec3(0.0f, 0.0f, 10.0f),
+          math::vec3(0.0f),
+          math::vec3(0.0f, 1.0f, 0.0f)
+        );
+        return box_view{.clipFromWorld = glm::orthoRH_ZO(-5.0f, 5.0f, -5.0f, 5.0f, 100.0f, 0.1f) * view};
+    }
+
+    // The same eye with a perspective of 90 degrees: at z = 0 it shows the x and y from -10 to 10.
+    [[nodiscard]] box_view deep_view() {
+        const math::mat4 view = glm::lookAt(
+          math::vec3(0.0f, 0.0f, 10.0f),
+          math::vec3(0.0f),
+          math::vec3(0.0f, 1.0f, 0.0f)
+        );
+        return box_view{.clipFromWorld = glm::perspectiveRH_ZO(glm::radians(90.0f), 1.0f, 100.0f, 0.1f) * view};
+    }
+
+    // A box in the flat view by two corners in the world's x and y.
+    [[nodiscard]] box_area area_of(const math::vec2 &from, const math::vec2 &to) {
+        const auto seen = [](const math::vec2 &point) {
+            return math::vec2((point.x + 5.0f) / 10.0f, (5.0f - point.y) / 10.0f);
+        };
+        return box_area{seen(from), seen(to)};
+    }
+
+    // An entity whose bounds reach 'half' to each side of its origin, turned by 'degrees' about z.
+    [[nodiscard]] box_candidate candidate(
+      u8 seed,
+      const math::vec3 &origin,
+      const math::vec3 &half,
+      f32 degrees = 0.0f
+    ) {
+        box_candidate made = {.guid = core::uuid(seed, seed), .origin = origin};
+        const math::mat4 turn = glm::rotate(math::mat4(1.0f), glm::radians(degrees), math::vec3(0.0f, 0.0f, 1.0f));
+        for (u32 corner = 0; corner < 8; ++corner) {
+            const math::vec3 offset(
+              (corner & 1u) != 0 ? half.x : -half.x,
+              (corner & 2u) != 0 ? half.y : -half.y,
+              (corner & 4u) != 0 ? half.z : -half.z
+            );
+            made.corners[corner] = origin + math::vec3(turn * math::vec4(offset, 0.0f));
+        }
+        return made;
+    }
+
+    // The styles that take the candidate, as letters: I, O, E.
+    [[nodiscard]] std::string styles_of(const box_candidate &target, const box_view &view, const box_area &area) {
+        std::string taken = {};
+        taken += box_takes(target, view, area, box_selection::INTERSECT) ? "I" : "";
+        taken += box_takes(target, view, area, box_selection::ORIGIN) ? "O" : "";
+        taken += box_takes(target, view, area, box_selection::ENCOMPASS) ? "E" : "";
+        return taken;
+    }
+
+    [[nodiscard]] core::json::document corners(f32 left, f32 top, f32 right, f32 bottom) {
+        return core::json::object({
+          {"from", core::json::array({left, top})},
+          {"to", core::json::array({right, bottom})},
+        });
+    }
+
+    // A sprite of 'size' at a place, by its guid.
+    [[nodiscard]] std::string add_sprite(
+      editor_test::headless_editor &editor,
+      std::string_view name,
+      const math::vec3 &position,
+      const math::vec2 &size
+    ) {
+        const std::string guid = editor.create_entity(name);
+        (void) editor.ok("entity.set_transform", core::json::object({
+          {"entity", guid},
+          {"position", core::json::array({position.x, position.y, position.z})},
+        }));
+        (void) editor.ok("component.add", core::json::object({
+          {"entity", guid},
+          {"type", "sprite"},
+          {"value", core::json::object({{"size", core::json::array({size.x, size.y})}})},
+        }));
+        return guid;
+    }
+
+    [[nodiscard]] std::vector<std::string> picked(const core::json::document &answer) {
+        std::vector<std::string> guids = {};
+        for (const core::json::value guid : answer.root()["picked"]) {
+            guids.emplace_back(guid.as_string());
+        }
+        std::sort(guids.begin(), guids.end());
+        return guids;
+    }
+
+    [[nodiscard]] std::vector<std::string> sorted(std::vector<std::string> guids) {
+        std::sort(guids.begin(), guids.end());
+        return guids;
+    }
+}
+
+TEST_SUITE("editor/box_select") {
+
+    TEST_CASE("box_takes - what a box touches, holds the origin of, and holds whole") {
+        const box_view view = flat_view();
+        const box_area area = area_of(math::vec2(-2.0f, 2.0f), math::vec2(2.0f, -2.0f));
+        const math::vec3 small(0.5f);
+        CHECK(styles_of(candidate(1, math::vec3(0.0f), small), view, area) == "IOE");
+        CHECK(styles_of(candidate(2, math::vec3(1.8f, 0.0f, 0.0f), small), view, area) == "IO");
+        CHECK(styles_of(candidate(3, math::vec3(2.3f, 0.0f, 0.0f), small), view, area) == "I");
+        CHECK(styles_of(candidate(4, math::vec3(3.0f, 0.0f, 0.0f), small), view, area).empty());
+        // A tall thing that stands across the box, and one as large as the box and larger than it.
+        CHECK(styles_of(candidate(5, math::vec3(1.0f, 0.0f, 0.0f), math::vec3(0.2f, 4.0f, 0.2f)), view, area) == "IO");
+        // Drawn from any corner, the box is the same.
+        const box_area turned = area_of(math::vec2(2.0f, -2.0f), math::vec2(-2.0f, 2.0f));
+        CHECK(styles_of(candidate(1, math::vec3(0.0f), small), view, turned) == "IOE");
+    }
+
+    TEST_CASE("box_takes - what fills all of the box is not touched, so a background stays out") {
+        const box_view view = flat_view();
+        const box_candidate background = candidate(1, math::vec3(0.0f), math::vec3(4.0f, 4.0f, 0.1f));
+        CHECK(styles_of(background, view, area_of(math::vec2(-2.0f, 2.0f), math::vec2(2.0f, -2.0f))) == "O");
+        CHECK(styles_of(background, view, area_of(math::vec2(1.0f, 2.0f), math::vec2(2.0f, 1.0f))).empty());
+        // Across its edge it is touched.
+        CHECK(styles_of(background, view, area_of(math::vec2(3.0f, 2.0f), math::vec2(4.5f, 1.0f))) == "I");
+    }
+
+    TEST_CASE("box_takes - the bounds turn with the entity, so the corner of an upright box around them is empty") {
+        const box_view view = flat_view();
+        // Turned by 45 degrees its points are 1.41 from the middle, and the upright box around it has a corner at
+        // (1.41, 1.41).
+        const box_candidate turned = candidate(1, math::vec3(0.0f), math::vec3(1.0f, 1.0f, 0.1f), 45.0f);
+        CHECK(styles_of(turned, view, area_of(math::vec2(1.0f, 1.4f), math::vec2(2.0f, 1.0f))).empty());
+        CHECK(styles_of(turned, view, area_of(math::vec2(1.0f, 0.2f), math::vec2(2.0f, -0.2f))) == "I");
+        CHECK(styles_of(turned, view, area_of(math::vec2(-1.3f, 1.3f), math::vec2(1.3f, -1.3f))) == "IO");
+        CHECK(styles_of(turned, view, area_of(math::vec2(-1.5f, 1.5f), math::vec2(1.5f, -1.5f))) == "IOE");
+    }
+
+    TEST_CASE("box_takes - bounds seen end on are a line, which a box beside it does not touch") {
+        const box_view view = flat_view();
+        const box_candidate line = candidate(1, math::vec3(0.0f), math::vec3(0.0f, 1.0f, 1.0f));
+        CHECK(styles_of(line, view, area_of(math::vec2(-1.0f, 0.5f), math::vec2(1.0f, -0.5f))) == "IO");
+        CHECK(styles_of(line, view, area_of(math::vec2(0.5f, 0.5f), math::vec2(1.0f, -0.5f))).empty());
+        const box_candidate slanted = candidate(2, math::vec3(0.0f), math::vec3(0.0f, 2.0f, 1.0f), 45.0f);
+        CHECK(styles_of(slanted, view, area_of(math::vec2(0.5f, 1.2f), math::vec2(1.0f, 0.6f))).empty());
+        CHECK(styles_of(slanted, view, area_of(math::vec2(-1.0f, 1.2f), math::vec2(-0.5f, 0.6f))) == "I");
+    }
+
+    TEST_CASE("box_takes - in perspective nothing behind the eye counts, and what reaches past it counts as seen") {
+        const box_view view = deep_view();
+        const box_area whole = {math::vec2(0.0f), math::vec2(1.0f)};
+        CHECK(styles_of(candidate(1, math::vec3(0.0f), math::vec3(1.0f)), view, whole) == "IOE");
+        CHECK(styles_of(candidate(2, math::vec3(0.0f, 0.0f, 20.0f), math::vec3(1.0f)), view, whole).empty());
+        // A long wall beside the eye, from far in front of it to behind it: a part of it is seen at the right.
+        const box_candidate wall = candidate(3, math::vec3(4.0f, 0.0f, 5.0f), math::vec3(0.1f, 1.0f, 15.0f));
+        const box_area right = {math::vec2(0.7f, 0.3f), math::vec2(0.95f, 0.7f)};
+        const box_area left = {math::vec2(0.05f, 0.3f), math::vec2(0.3f, 0.7f)};
+        CHECK(box_takes(wall, view, right, box_selection::INTERSECT));
+        CHECK_FALSE(box_takes(wall, view, left, box_selection::INTERSECT));
+        CHECK_FALSE(box_takes(wall, view, whole, box_selection::ENCOMPASS));
+        // Past the far plane nothing is drawn.
+        CHECK(styles_of(candidate(4, math::vec3(0.0f, 0.0f, -200.0f), math::vec3(1.0f)), view, whole).empty());
+    }
+
+    TEST_CASE("box_takes - a camera or a light is taken at any depth of an orthographic view, never behind an eye") {
+        const box_area area = area_of(math::vec2(-2.0f, 2.0f), math::vec2(2.0f, -2.0f));
+        // As far out as the view's own eye, where the near plane cuts it, and behind it.
+        for (const f32 depth : {10.0f, 20.0f}) {
+            CAPTURE(depth);
+            box_candidate mark = candidate(1, math::vec3(0.0f, 0.0f, depth), math::vec3(0.5f));
+            CHECK_FALSE(box_takes(mark, flat_view(), area, box_selection::ENCOMPASS));
+            mark.drawn = false;
+            CHECK(styles_of(mark, flat_view(), area) == "IOE");
+            const box_area whole = {math::vec2(0.0f), math::vec2(1.0f)};
+            CHECK_FALSE(box_takes(mark, deep_view(), whole, box_selection::ORIGIN));
+            CHECK_FALSE(box_takes(mark, deep_view(), whole, box_selection::ENCOMPASS));
+        }
+    }
+
+    TEST_CASE("box_select - the one nearest to where the box began comes last") {
+        const box_view view = flat_view();
+        const math::vec3 small(0.2f);
+        const std::array<box_candidate, 4> candidates = {
+            candidate(1, math::vec3(-1.0f, 1.0f, 0.0f), small),
+            candidate(2, math::vec3(1.0f, -1.0f, 0.0f), small),
+            candidate(3, math::vec3(0.0f), small),
+            candidate(4, math::vec3(4.5f, 0.0f, 0.0f), small),
+        };
+        const auto select = [&](const math::vec2 &from, const math::vec2 &to) {
+            return box_select(candidates, view, area_of(from, to), box_selection::ENCOMPASS);
+        };
+        const core::uuid first = candidates[0].guid;
+        const core::uuid second = candidates[1].guid;
+        const core::uuid middle = candidates[2].guid;
+        CHECK(select(math::vec2(-2.0f, 2.0f), math::vec2(2.0f, -2.0f)) == std::vector{second, middle, first});
+        CHECK(select(math::vec2(2.0f, -2.0f), math::vec2(-2.0f, 2.0f)) == std::vector{first, middle, second});
+        CHECK(select(math::vec2(3.0f, 3.0f), math::vec2(4.0f, 2.0f)).empty());
+    }
+
+    TEST_CASE("selection_after_box - replaces, adds and switches, and keeps the active entity where it stays") {
+        const std::array<core::uuid, 4> ids = {core::uuid(1, 1), core::uuid(2, 2), core::uuid(3, 3), core::uuid(4, 4)};
+        const auto after = [&ids](std::vector<core::uuid> before, std::vector<core::uuid> taken, box_mode mode) {
+            selection_set selection = {};
+            selection.set(before);
+            const std::vector<core::uuid> list = selection_after_box(selection, taken, mode);
+            // The preview outlines the list as it is: no guid stands in it twice.
+            std::vector<core::uuid> once = list;
+            std::sort(once.begin(), once.end());
+            CHECK(std::adjacent_find(once.begin(), once.end()) == once.end());
+            selection.set(list);
+            std::string text = {};
+            for (usize index = 0; index < ids.size(); ++index) {
+                text += selection.contains(ids[index]) ? std::to_string(index + 1) : "";
+                text += !selection.empty() && selection.primary() == ids[index] ? "*" : "";
+            }
+            return text;
+        };
+        const std::vector<core::uuid> before = {ids[1], ids[0]};        // 1 is active
+        CHECK(after(before, {ids[2], ids[3]}, box_mode::REPLACE) == "34*");
+        CHECK(after(before, {ids[0], ids[3]}, box_mode::REPLACE) == "1*4");
+        CHECK(after(before, {}, box_mode::REPLACE).empty());
+        CHECK(after(before, {ids[2], ids[3]}, box_mode::ADD) == "1*234");
+        CHECK(after(before, {}, box_mode::ADD) == "1*2");
+        CHECK(after({}, {ids[2], ids[1]}, box_mode::ADD) == "2*3");
+        CHECK(after(before, {ids[1], ids[2]}, box_mode::TOGGLE) == "1*3");
+        CHECK(after(before, {ids[2], ids[0]}, box_mode::TOGGLE) == "23*");
+        CHECK(after(before, {ids[0], ids[1]}, box_mode::TOGGLE).empty());
+        // The active one switched off and nothing in: the lowest of the rest, as after a click that takes it away.
+        CHECK(after({ids[1], ids[2], ids[0]}, {ids[0]}, box_mode::TOGGLE) == "2*3");
+        CHECK(after({ids[0], ids[2], ids[1]}, {ids[0]}, box_mode::TOGGLE) == "2*3");
+    }
+
+    TEST_CASE("box_mode - names round trip") {
+        for (const box_mode mode : {box_mode::REPLACE, box_mode::ADD, box_mode::TOGGLE}) {
+            CHECK(parse_box_mode(to_string(mode)) == mode);
+        }
+        CHECK_FALSE(parse_box_mode("remove").has_value());
+        CHECK(to_string(static_cast<box_mode>(9)).empty());
+    }
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("gather_box_candidates - what a click can pick, its bounds turned with it") {
+        editor_test::headless_editor editor = {};
+        const std::string turned = add_sprite(editor, "Turned", math::vec3(3.0f, 0.0f, 0.0f), math::vec2(2.0f, 2.0f));
+        (void) editor.ok("entity.set_transform", core::json::object({
+          {"entity", turned},
+          {"rotation", core::json::array({0.0f, 0.0f, 45.0f})},
+        }));
+        const std::string off = add_sprite(editor, "Off", math::vec3(0.0f), math::vec2(1.0f));
+        (void) editor.ok("entity.set_enabled", core::json::object({{"entity", off}, {"enabled", false}}));
+        (void) editor.create_entity("Group");       // nothing drawn or framed
+        editor.pump(2);
+        const std::vector<box_candidate> found = gather_box_candidates(editor.scene());
+        const auto entry = std::find_if(found.begin(), found.end(), [&turned](const box_candidate &candidate) {
+            return candidate.guid.to_string() == turned;
+        });
+        REQUIRE(entry != found.end());
+        CHECK(std::none_of(found.begin(), found.end(), [&off](const box_candidate &candidate) {
+            return candidate.guid.to_string() == off;
+        }));
+        CONJURE_CHECK_APPROX(entry->origin, math::vec3(3.0f, 0.0f, 0.0f));
+        // A corner of the square lies on its x axis: at 1.41 from the middle, not at the upright box's corner.
+        f32 right = 0.0f;
+        f32 height = 0.0f;
+        for (const math::vec3 &corner : entry->corners) {
+            if (corner.x > right) {
+                right = corner.x;
+                height = corner.y;
+            }
+        }
+        CHECK(right == doctest::Approx(3.0f + 1.41421f).epsilon(0.001));
+        CHECK(height == doctest::Approx(0.0f).epsilon(0.001));
+    }
+
+    TEST_CASE("selection.box - selects as the user's style says, or by the style given, in 2D and 3D") {
+        editor_test::headless_editor editor = {};
+        const std::string crate = add_sprite(editor, "Crate", math::vec3(0.0f), math::vec2(1.0f));
+        const std::string hidden = add_sprite(editor, "Hidden", math::vec3(0.0f, 0.0f, -2.0f), math::vec2(0.5f));
+        const std::string edge = add_sprite(editor, "Edge", math::vec3(2.0f, 0.0f, 0.0f), math::vec2(1.0f));
+        const std::string back = add_sprite(editor, "Back", math::vec3(0.0f, 0.0f, -4.0f), math::vec2(60.0f));
+        for (const std::string_view mode : {"2d", "3d"}) {
+            CAPTURE(mode);
+            (void) editor.ok("view.set_mode", core::json::object({{"mode", mode}}));
+            // The height the view shows at z = 0 is 10 in both, and the box is 4 wide: its right side cuts "Edge".
+            (void) editor.ok("view.set_camera", core::json::object({
+              {"position", core::json::array({0.0f, 0.0f, 10.0f})},
+              {"target", core::json::array({0.0f, 0.0f, 0.0f})},
+            }));
+            editor.pump(2);
+            const math::mat4 clip = editor.context().camera().projection_matrix(1.0f) *
+              editor.context().camera().view_matrix();
+            const auto seen = [&clip](f32 x, f32 y) {
+                const math::vec4 point = clip * math::vec4(x, y, 0.0f, 1.0f);
+                return math::vec2(point.x / point.w * 0.5f + 0.5f, 0.5f - point.y / point.w * 0.5f);
+            };
+            const math::vec2 from = seen(-2.0f, 2.0f);
+            const math::vec2 to = seen(2.0f, -2.0f);
+            core::json::document args = corners(from.x, from.y, to.x, to.y);
+            args.set("aspect", 1.0f);
+            const core::json::document whole = editor.ok("selection.box", args);
+            CHECK(whole.root()["style"].as_string() == "encompass");
+            CHECK(picked(whole) == sorted({crate, hidden}));        // hidden behind the crate, and taken
+            CHECK(whole.root()["count"].as_u64() == 2);
+            CHECK(editor.context().selection().size() == 2);
+
+            args.set("style", "intersect");
+            CHECK(picked(editor.ok("selection.box", args)) == sorted({crate, hidden, edge}));
+            args.set("style", "origin");
+            CHECK(picked(editor.ok("selection.box", args)) == sorted({crate, hidden, edge, back}));
+        }
+        // The user's choice counts where no style is given.
+        (void) editor.ok("editor.preferences.set", core::json::object({{"boxSelection", "origin"}}));
+        const core::json::document chosen = editor.ok("selection.box", corners(0.0f, 0.0f, 1.0f, 1.0f));
+        CHECK(chosen.root()["style"].as_string() == "origin");
+    }
+
+    TEST_CASE("selection.box - in 2D the game's camera is taken as a click picks it, as far out as the editor's") {
+        editor_test::headless_editor editor = {};
+        const std::string camera = editor.create_entity("Camera");
+        (void) editor.ok("entity.set_transform", core::json::object({
+          {"entity", camera},
+          {"position", core::json::array({0.0f, 0.0f, 10.0f})},
+        }));
+        (void) editor.ok("component.add", core::json::object({{"entity", camera}, {"type", "camera"}}));
+        (void) editor.ok("view.set_mode", core::json::object({{"mode", "2d"}}));
+        editor.pump(2);
+        const core::json::document clicked = editor.ok("view.pick", core::json::object({{"x", 0.5f}, {"y", 0.5f}}));
+        REQUIRE(clicked.root()["guid"].as_string() == camera);
+        for (const std::string_view style : {"encompass", "origin", "intersect"}) {
+            CAPTURE(style);
+            core::json::document args = corners(0.1f, 0.1f, 0.9f, 0.9f);
+            args.set("style", style);
+            CHECK(picked(editor.ok("selection.box", std::move(args))) == std::vector{camera});
+        }
+    }
+
+    TEST_CASE("selection.box - adds and switches, is no edit, and refuses corners outside the view") {
+        editor_test::headless_editor editor = {};
+        const std::string one = add_sprite(editor, "One", math::vec3(0.0f), math::vec2(1.0f));
+        const std::string other = editor.create_entity("Other");
+        (void) editor.ok("view.set_camera", core::json::object({
+          {"position", core::json::array({0.0f, 0.0f, 10.0f})},
+          {"target", core::json::array({0.0f, 0.0f, 0.0f})},
+        }));
+        editor.pump(2);
+        const auto select = [&editor](std::string_view mode) {
+            core::json::document args = corners(0.0f, 0.0f, 1.0f, 1.0f);
+            args.set("mode", mode);
+            return editor.ok("selection.box", std::move(args)).root()["count"].as_u64();
+        };
+        (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({other})}}));
+        const usize history = editor.context().undo().size();
+        CHECK(select("add") == 2);
+        CHECK(select("toggle") == 1);
+        CHECK(editor.context().selection().primary().to_string() == other);
+        CHECK(select("toggle") == 2);
+        CHECK(select("replace") == 1);
+        CHECK(editor.context().selection().primary().to_string() == one);
+        CHECK(editor.context().undo().size() == history);
+
+        CHECK(editor.fail("selection.box", corners(0.0f, 0.0f, 1.5f, 1.0f)) == protocol_error_code::INVALID_ARGS);
+        CHECK(editor.fail("selection.box", corners(-0.1f, 0.0f, 1.0f, 1.0f)) == protocol_error_code::INVALID_ARGS);
+        core::json::document huge = core::json::object({
+          {"from", core::json::array({1.0e39, 0.0})},
+          {"to", core::json::array({1.0, 1.0})},
+        });
+        CHECK(editor.fail("selection.box", std::move(huge)) == protocol_error_code::INVALID_ARGS);
+        core::json::document half = core::json::object({{"from", core::json::array({0.0f, 0.0f})}});
+        CHECK(editor.fail("selection.box", std::move(half)) == protocol_error_code::INVALID_ARGS);
+        core::json::document flat = corners(0.0f, 0.0f, 1.0f, 1.0f);
+        flat.set("aspect", 0.0f);
+        CHECK(editor.fail("selection.box", std::move(flat)) == protocol_error_code::INVALID_ARGS);
+        CHECK(editor.context().selection().size() == 1);
+    }
+#endif
+}

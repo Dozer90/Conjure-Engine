@@ -608,6 +608,7 @@ TEST_SUITE("editor/commands_theme") {
         CHECK(fresh.root()["activeTheme"].as_string() == "Midnight");
         CHECK(fresh.root()["uiScale"].as_u64() == DEFAULT_UI_SCALE);
         CHECK(fresh.root()["codeLigatures"].as_bool(false));
+        CHECK(fresh.root()["boxSelection"].as_string() == "encompass");
         editor.context().user_settings().uiScale = 150;
         editor.context().user_settings().codeLigatures = false;
         const core::json::document changed = editor.ok("editor.preferences.get");
@@ -670,6 +671,29 @@ TEST_SUITE("editor/commands_theme") {
         CHECK(warnings_about(editor, "preferences: the code ligatures setting could not be saved") == 1);
         CHECK(warnings_about(editor, "it lasts for this session") == 1);
         CHECK(std::filesystem::is_directory(settings));
+    }
+
+    TEST_CASE("editor.preferences.set - chooses what a box selects, and leaves what is not given (#381)") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("editor.preferences.set", ligatures(false));
+        const core::json::document box = core::json::object({{"boxSelection", "intersect"}});
+        const core::json::document set = editor.ok("editor.preferences.set", box);
+        CHECK(set.root()["boxSelection"].as_string() == "intersect");
+        CHECK_FALSE(set.root()["codeLigatures"].as_bool(true));
+        CHECK(set.root()["persisted"].as_bool(false));
+        std::optional<editor_user_settings> stored = settings_file(editor);
+        REQUIRE(stored.has_value());
+        CHECK(stored->boxSelection == box_selection::INTERSECT);
+        CHECK_FALSE(stored->codeLigatures);
+        (void) editor.ok(
+          "editor.preferences.set",
+          core::json::object({{"codeLigatures", true}, {"boxSelection", "origin"}})
+        );
+        CHECK(editor.context().user_settings().codeLigatures);
+        CHECK(editor.context().user_settings().boxSelection == box_selection::ORIGIN);
+        CHECK(editor.fail("editor.preferences.set", core::json::object({{"boxSelection", "touch"}})) ==
+              protocol_error_code::INVALID_ARGS);
+        CHECK(editor.context().user_settings().boxSelection == box_selection::ORIGIN);
     }
 
     TEST_CASE("editor.preferences.set - refuses anything but one boolean codeLigatures, and changes nothing then") {

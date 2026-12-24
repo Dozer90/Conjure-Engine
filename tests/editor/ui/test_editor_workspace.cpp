@@ -7332,6 +7332,31 @@ TEST_SUITE("editor/ui/editor_workspace") {
         }
     }
 
+    TEST_CASE("editor_workspace - Edit > Preferences > Box selection chooses one of three styles and saves it (#381)") {
+        editor_test::headless_editor editor = {};
+        editor_workspace workspace = {};
+        workspace.create_default_panels(editor.context());
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        for (const auto &[label, style] : {
+               std::pair("Intersect", box_selection::INTERSECT),
+               std::pair("Origin", box_selection::ORIGIN),
+               std::pair("Encompass", box_selection::ENCOMPASS),
+             }) {
+            CAPTURE(label);
+            click_submenu(editor, workspace, scope, "Edit", "Preferences", "Box selection");
+            ImGuiWindow *styles = ImGui::FindWindowByName("###Menu_02");
+            REQUIRE(styles != nullptr);
+            REQUIRE(styles->Active);
+            ImGui::ActivateItemByID(styles->GetID(label));
+            draw_frame(editor, workspace, scope);
+            draw_frame(editor, workspace, scope);
+            CHECK(editor.context().user_settings().boxSelection == style);
+            CHECK(load_user_settings(editor.user_config_directory()).settings.boxSelection == style);
+        }
+    }
+
     TEST_CASE("editor_workspace - Edit > Preferences > Code ligatures switches the setting and saves it") {
         editor_test::headless_editor editor = {};
         // The menu sends editor.preferences.set from the UI client, as Themes... sends editor.theme.set (D2): a

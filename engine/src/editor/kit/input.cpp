@@ -154,6 +154,14 @@ namespace conjure::editor::kit {
         return ImGui::IsKeyChordPressed(chord);
     }
 
+    f32 mouse_drag_threshold() noexcept {
+        return ImGui::GetCurrentContext() != nullptr ? ImGui::GetIO().MouseDragThreshold : 0.0f;
+    }
+
+    bool application_focus_lost() noexcept {
+        return ImGui::GetCurrentContext() != nullptr && ImGui::GetIO().AppFocusLost;
+    }
+
     bool text_input_active() noexcept {
         return ImGui::GetCurrentContext() != nullptr && ImGui::GetIO().WantTextInput;
     }

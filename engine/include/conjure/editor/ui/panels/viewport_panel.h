@@ -22,10 +22,16 @@
 // through view.pick, right-drag orbit, middle-drag pan and wheel zoom of the editor camera. The picture, the pick ray
 // and the gizmo all use the editor camera and the picture's rectangle, so what is clicked is what is seen. The gizmo's
 // tools (operation, space, snapping) are driven from the workspace's toolbar through gizmo(); Q, W, E and R pick the
-// operation (Select, Move, Rotate, Scale) while the panel is focused or hovered, no text field has the keyboard and no
-// gizmo drag is open. A click picks in every tool, Select included (it draws no handles). Over a gizmo handle the left
-// button is the gizmo's, while the wheel, F and a right or middle drag still move the camera; a camera drag goes on
-// from its press over the picture until its release, wherever the cursor goes.
+// operation (Select, Move, Rotate, Scale) while the panel is focused or hovered, no text field has the keyboard and
+// no gizmo drag is open. A click picks in every tool, Select included (it draws no handles). With Select a press
+// picks nothing yet: let go where it was, it is a click; moved past ImGui's drag threshold it draws a box from where
+// it began, also over an object, and letting go selects what the box takes in the user's style
+// (editor_user_settings::boxSelection, editor/core/box_select.h; #381). Shift adds to the selection, Ctrl switches
+// each entity taken, both as held on letting go. While the box is drawn, the outlines are those of the selection it
+// would make. It stops at the picture's edge and goes on when the pointer leaves the panel; Escape, another
+// application taking the keyboard, another scene or the panel being hidden give it up with the selection as it was.
+// Over a gizmo handle the left button is the gizmo's, while the wheel, F and a right or middle drag still move the
+// camera; a camera drag goes on from its press over the picture until its release, wherever the cursor goes.
 //
 // The options strip holds the controls whose features exist, each an icon with its name in its tooltip, but the first,
 // which says 2D or 3D, the view it is in: the 2D and Orthographic toggles (view.set_mode; the 3D camera's projection,
@@ -65,6 +71,7 @@ namespace conjure::editor {
 
 namespace conjure::editor::ui {
 
+    struct box_drag;
     class scene_picture;
 
     class CONJURE_API viewport_panel final : public editor_panel {
@@ -90,6 +97,7 @@ namespace conjure::editor::ui {
             static constexpr std::string_view VIEW_AXES_KEY = "view_axes";
             static constexpr std::string_view CAMERA_FRAME_KEY = "camera_frame";
             static constexpr std::string_view NO_SCENE_KEY = "no_scene";
+            static constexpr std::string_view SELECTION_BOX_KEY = "selection_box";
 
             /// <summary>
             /// How many frames the stats chip's CPU time averages over (half a second at 60 Hz), so it reads steadily.
@@ -119,6 +127,9 @@ namespace conjure::editor::ui {
             // The convex colliders' hulls the Physics overlay draws (engine/src/editor/core/overlay_shapes.h), built
             // once each.
             std::unique_ptr<convex_hull_cache> mHulls{};
+            // The Select tool's press over the picture, until it is let go or given up (viewport_panel.cpp).
+            std::unique_ptr<box_drag> mBox{};
+            u64 mBoxGathers = 0;
             u64 mPicturesDrawn = 0;
             math::vec2 mRectMin = math::vec2(0.0f);
             math::vec2 mRectSize = math::vec2(1.0f);
@@ -270,6 +281,20 @@ namespace conjure::editor::ui {
             }
 
             /// <summary>
+            /// True while a box is drawn: a press with the Select tool that has moved, not yet let go.
+            /// </summary>
+            [[nodiscard]] bool is_drawing_box() const noexcept;
+
+            /// <summary>
+            /// How often a box has walked the scene for the entities it can take: once when it begins to be drawn and
+            /// once when it is let go, and while it is drawn again after a change of the scene, which a running game
+            /// makes every frame.
+            /// </summary>
+            [[nodiscard]] u64 box_gathers() const noexcept {
+                return mBoxGathers;
+            }
+
+            /// <summary>
             /// Picks at a viewport position (0..1) and updates the selection; public so tests drive it.
             /// </summary>
             void pick_at(editor_context &context, const math::vec2 &viewportUv, bool additive);
@@ -281,6 +306,9 @@ namespace conjure::editor::ui {
             void draw_scene_marks(editor_context &context, const kit::rect &picture);
             void draw_editor_overlays(editor_context &context, const kit::rect &picture);
             [[nodiscard]] bool draw_gizmo(editor_context &context);
+            void update_box(editor_context &context, const kit::rect &picture);
+            void finish_box(editor_context &context);
+            void draw_box(const kit::rect &picture);
             void draw_camera_frame(editor_context &context, const kit::rect &picture);
             void draw_camera_label(const kit::rect &picture, std::span<const kit::rect> taken);
             void draw_overlays(editor_context &context, const kit::rect &picture, bool hovered);

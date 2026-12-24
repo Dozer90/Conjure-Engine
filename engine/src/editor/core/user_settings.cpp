@@ -163,6 +163,8 @@ namespace conjure::editor {
                     settings.assetsView = view;
                 }
             }
+            const std::optional<box_selection> box = parse_box_selection(root["boxSelection"].as_string());
+            settings.boxSelection = box.value_or(settings.boxSelection);
             if (!root.contains("recentProjects")) {
                 return settings;
             }
@@ -227,6 +229,9 @@ namespace conjure::editor {
             // Written once a person chose another view than the default, and from then on.
             if (settings.assetsView != assets_view::LIST || document.root().contains("assetsView")) {
                 document.set("assetsView", to_string(settings.assetsView));
+            }
+            if (settings.boxSelection != box_selection::ENCOMPASS || document.root().contains("boxSelection")) {
+                document.set("boxSelection", to_string(settings.boxSelection));
             }
         }
 
@@ -374,6 +379,27 @@ namespace conjure::editor {
                 return "tiles";
         }
         return {};
+    }
+
+    std::string_view to_string(box_selection style) noexcept {
+        switch (style) {
+            case box_selection::INTERSECT:
+                return "intersect";
+            case box_selection::ORIGIN:
+                return "origin";
+            case box_selection::ENCOMPASS:
+                return "encompass";
+        }
+        return {};
+    }
+
+    std::optional<box_selection> parse_box_selection(std::string_view text) noexcept {
+        for (const box_selection style : {box_selection::INTERSECT, box_selection::ORIGIN, box_selection::ENCOMPASS}) {
+            if (text == to_string(style)) {
+                return style;
+            }
+        }
+        return std::nullopt;
     }
 
     void set_column_width(editor_user_settings &settings, std::string_view key, std::optional<f32> width) {

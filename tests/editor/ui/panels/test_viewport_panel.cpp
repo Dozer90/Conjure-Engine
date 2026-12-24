@@ -557,6 +557,114 @@ namespace {
         }
     }
 #endif
+
+    /// <summary>
+    /// Three sprites a unit wide in a row, a at -2, b at 0 and c at 2, seen in 2D by a panel with the Select tool, and
+    /// the pointer over it at places of the world.
+    /// </summary>
+    struct box_scene {
+        editor_test::headless_editor editor = {};
+        viewport_panel panel = {};
+        imgui_frame_scope scope;
+        editor_test::ui_kit uiKit;
+        std::string a = {};
+        std::string b = {};
+        std::string c = {};
+
+        box_scene(const math::vec2 &display = math::vec2(800.0f, 600.0f)) : scope(display) {
+            a = add("A", -2.0f);
+            b = add("B", 0.0f);
+            c = add("C", 2.0f);
+            panel.gizmo().set_operation(gizmo_operation::SELECT);
+            view("2d");
+        }
+
+        [[nodiscard]] std::string add(std::string_view name, f32 x) {
+            const std::string guid = editor.create_entity(name);
+            (void) editor.ok("entity.set_transform", core::json::object({
+              {"entity", guid},
+              {"position", core::json::array({x, 0.0f, 0.0f})},
+            }));
+            (void) editor.ok("component.add", core::json::object({
+              {"entity", guid},
+              {"type", "sprite"},
+              {"value", core::json::object({{"size", core::json::array({1.0f, 1.0f})}})},
+            }));
+            return guid;
+        }
+
+        void view(std::string_view mode) {
+            (void) editor.ok("view.set_mode", core::json::object({{"mode", mode}}));
+            (void) editor.ok("view.set_camera", core::json::object({
+              {"position", core::json::array({0.0f, 0.0f, 10.0f})},
+              {"target", core::json::array({0.0f, 0.0f, 0.0f})},
+            }));
+            editor.pump(2);
+            draw();
+            draw();
+        }
+
+        // Where the world point (x, y, 0) lies on the screen.
+        [[nodiscard]] math::vec2 at(f32 x, f32 y) {
+            const math::vec2 size = panel.rect_size();
+            const editor_camera &camera = editor.context().camera();
+            const math::vec4 clip =
+              camera.projection_matrix(size.x / size.y) * camera.view_matrix() * math::vec4(x, y, 0.0f, 1.0f);
+            const math::vec2 seen(clip.x / clip.w * 0.5f + 0.5f, 0.5f - clip.y / clip.w * 0.5f);
+            return panel.rect_min() + seen * size;
+        }
+
+        void draw() {
+            draw_pinned(editor, panel, scope);
+        }
+
+        void press(f32 x, f32 y) {
+            pointer = at(x, y);
+            scope.set_mouse(pointer, false);
+            draw();
+            scope.set_mouse(pointer, true);
+            draw();
+        }
+
+        void move(f32 x, f32 y) {
+            pointer = at(x, y);
+            scope.set_mouse(pointer, true);
+            draw();
+        }
+
+        void release() {
+            scope.set_mouse(pointer, false);
+            draw();
+            draw();
+        }
+
+        void drag(f32 fromX, f32 fromY, f32 toX, f32 toY, ImGuiKey modifier = ImGuiKey_None) {
+            if (modifier != ImGuiKey_None) {
+                ImGui::GetIO().AddKeyEvent(modifier, true);
+            }
+            press(fromX, fromY);
+            move((fromX + toX) * 0.5f, (fromY + toY) * 0.5f);
+            move(toX, toY);
+            release();
+            if (modifier != ImGuiKey_None) {
+                ImGui::GetIO().AddKeyEvent(modifier, false);
+                draw();
+            }
+        }
+
+        // The selected ones, by their letters.
+        [[nodiscard]] std::string selected() {
+            const selection_set &selection = editor.context().selection();
+            std::string letters = {};
+            for (const auto &[guid, letter] : {std::pair(&a, "a"), std::pair(&b, "b"), std::pair(&c, "c")}) {
+                const std::optional<core::uuid> id = core::uuid::parse(*guid);
+                letters += id.has_value() && selection.contains(*id) ? letter : "";
+            }
+            return letters;
+        }
+
+        math::vec2 pointer = math::vec2(0.0f);
+    };
 }
 
 TEST_SUITE("editor/ui/panels/viewport_panel") {
@@ -1611,16 +1719,17 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         CHECK(vertices_in(panel, token(kit::colour_token::AXIS_Y), around) == 0);
         CHECK(vertices_in(panel, token(kit::colour_token::AXIS_Z), around) == 0);
         CHECK(panel.outline_count() == 1);
-        // Another entity selected, then a press and a drag at the centre: the sprite is picked, nothing moves.
+        // Another entity selected, then a click at the centre: the sprite is picked on letting go, nothing moves.
         (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({other})}}));
         draw_pinned(editor, panel, scope);
         const u32 picks = panel.pick_count();
         const usize undoBefore = editor.context().undo().size();
         scope.set_mouse(centre, true);
         draw_pinned(editor, panel, scope);
-        scope.set_mouse(centre + math::vec2(40.0f, 0.0f), true);
         draw_pinned(editor, panel, scope);
-        scope.set_mouse(centre + math::vec2(40.0f, 0.0f), false);
+        CHECK(panel.pick_count() == picks);
+        CHECK(editor.context().selection().primary().to_string() == other);
+        scope.set_mouse(centre + math::vec2(2.0f, 0.0f), false);
         draw_pinned(editor, panel, scope);
         CHECK(panel.pick_count() == picks + 1);
         CHECK_FALSE(panel.gizmo().is_dragging());
@@ -1628,6 +1737,283 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         CHECK(editor.context().selection().primary().to_string() == guid);
         CHECK(position_x(editor, guid) == doctest::Approx(0.0f));
         CHECK(editor.context().undo().size() == undoBefore);
+    }
+
+    /*-------------------------------------------------------------------*/
+    // The selection box (#381)
+
+    TEST_CASE("viewport_panel - a drag with Select draws a box and selects what it takes on letting go") {
+        box_scene test = {};
+        test.press(-3.0f, 1.0f);
+        test.move(-3.0f, 1.0f);
+        CHECK_FALSE(test.panel.is_drawing_box());
+        CHECK_FALSE(has_recorded(viewport_panel::SELECTION_BOX_KEY));
+        test.move(1.0f, -1.0f);
+        CHECK(test.panel.is_drawing_box());
+        CHECK(test.selected().empty());
+        // The box from the press to the pointer, and the outlines of what it would select.
+        const kit::rect box = recorded(viewport_panel::SELECTION_BOX_KEY).bounds;
+        // ImGui keeps the pointer on whole pixels, rounded down.
+        CHECK(glm::length(box.min - glm::floor(test.at(-3.0f, 1.0f))) < 0.01f);
+        CHECK(glm::length(box.max - glm::floor(test.at(1.0f, -1.0f))) < 0.01f);
+        test.move(1.0f, -1.0f);
+        CHECK(test.panel.outline_count() == 2);
+        test.release();
+        CHECK_FALSE(test.panel.is_drawing_box());
+        CHECK_FALSE(has_recorded(viewport_panel::SELECTION_BOX_KEY));
+        CHECK(test.selected() == "ab");
+        // The box began by a.
+        CHECK(test.editor.context().selection().primary().to_string() == test.a);
+        CHECK(test.panel.pick_count() == 0);
+        // A box over nothing clears the selection, drawn from any corner.
+        test.drag(3.5f, -3.0f, 3.0f, -2.0f);
+        CHECK(test.selected().empty());
+        test.drag(1.0f, -1.0f, -1.0f, 1.0f);
+        CHECK(test.selected() == "b");
+    }
+
+    TEST_CASE("viewport_panel - a box may begin over an object: nothing is picked or moved, and no undo step is made") {
+        box_scene test = {};
+        test.drag(-3.0f, 1.0f, -1.0f, -1.0f);
+        REQUIRE(test.selected() == "a");
+        const usize history = test.editor.context().undo().size();
+        test.press(0.0f, 0.0f);
+        test.move(1.0f, -0.5f);
+        test.move(3.0f, -1.0f);
+        CHECK(test.panel.is_drawing_box());
+        CHECK(test.selected() == "a");
+        CHECK(test.panel.pick_count() == 0);
+        test.release();
+        CHECK(test.selected().empty());         // of b and c the box holds the lower right quarters alone
+        test.editor.context().user_settings().boxSelection = box_selection::INTERSECT;
+        test.drag(0.0f, 0.0f, 3.0f, -1.0f);
+        CHECK(test.selected() == "bc");
+        CHECK(test.panel.pick_count() == 0);
+        CHECK(position_x(test.editor, test.b) == doctest::Approx(0.0f));
+        CHECK(test.editor.context().undo().size() == history);
+    }
+
+    TEST_CASE("viewport_panel - a drag that moves and lets go in one frame is a box, not a click") {
+        box_scene test = {};
+        test.press(-3.0f, 1.0f);
+        test.pointer = test.at(1.0f, -1.0f);
+        test.release();
+        CHECK(test.panel.pick_count() == 0);
+        CHECK(test.selected() == "ab");
+    }
+
+    TEST_CASE("viewport_panel - while paused a box walks the scene once, and after a step or a stop again") {
+        box_scene test = {};
+        (void) test.editor.ok("play.start");
+        (void) test.editor.ok("play.pause");
+        test.draw();
+        test.press(-3.0f, 1.0f);
+        test.move(1.0f, -1.0f);
+        const u64 begun = test.panel.box_gathers();
+        for (u32 frame = 0; frame < 5; ++frame) {
+            test.draw();
+        }
+        CHECK(test.panel.box_gathers() == begun);
+        (void) test.editor.ok("play.step");
+        test.draw();
+        test.draw();
+        const u64 stepped = test.panel.box_gathers();
+        CHECK(stepped > begun);
+        (void) test.editor.ok("play.stop");
+        test.draw();
+        CHECK(test.panel.box_gathers() == stepped + 1);
+        // The preview follows the style and the selection too, with the pointer at rest.
+        REQUIRE(test.panel.outline_count() == 2);
+        test.editor.context().user_settings().boxSelection = box_selection::ORIGIN;
+        test.draw();
+        CHECK(test.panel.outline_count() == 2);
+        ImGui::GetIO().AddKeyEvent(ImGuiMod_Shift, true);
+        test.draw();
+        (void) test.editor.ok("selection.set", core::json::object({{"entities", core::json::array({test.c})}}));
+        test.draw();
+        CHECK(test.panel.outline_count() == 3);
+        ImGui::GetIO().AddKeyEvent(ImGuiMod_Shift, false);
+        test.release();
+        CHECK(test.selected() == "ab");
+    }
+
+    TEST_CASE("viewport_panel - the box follows the user's style, in 2D and in 3D") {
+        box_scene test = {};
+        for (const std::string_view mode : {"2d", "3d"}) {
+            CAPTURE(mode);
+            test.view(mode);
+            // b whole; of c, a unit wide at 2, the left quarter.
+            for (const auto &[style, taken] : {
+                   std::pair(box_selection::ENCOMPASS, "b"),
+                   std::pair(box_selection::ORIGIN, "b"),
+                   std::pair(box_selection::INTERSECT, "bc"),
+                 }) {
+                CAPTURE(taken);
+                test.editor.context().user_settings().boxSelection = style;
+                test.drag(-1.0f, 1.0f, 1.75f, -1.0f);
+                CHECK(test.selected() == taken);
+            }
+        }
+    }
+
+    TEST_CASE("viewport_panel - Shift adds what the box takes, Ctrl switches it, as held on letting go") {
+        box_scene test = {};
+        test.drag(-3.0f, 1.0f, 1.0f, -1.0f);
+        REQUIRE(test.selected() == "ab");
+        test.drag(1.0f, 1.0f, 3.0f, -1.0f, ImGuiMod_Shift);
+        CHECK(test.selected() == "abc");
+        test.drag(-1.0f, 1.0f, 3.0f, -1.0f, ImGuiMod_Ctrl);
+        CHECK(test.selected() == "a");
+        test.drag(-1.0f, 1.0f, 3.0f, -1.0f, ImGuiMod_Ctrl);
+        CHECK(test.selected() == "abc");
+        // An empty box with a modifier leaves the selection.
+        test.drag(3.5f, -3.0f, 3.0f, -2.0f, ImGuiMod_Shift);
+        CHECK(test.selected() == "abc");
+        // While the box is drawn the outlines show what would be: without b and c.
+        test.press(-1.0f, 1.0f);
+        test.move(3.0f, -1.0f);
+        ImGui::GetIO().AddKeyEvent(ImGuiMod_Ctrl, true);
+        test.move(3.0f, -1.0f);
+        CHECK(test.panel.outline_count() == 1);
+        ImGui::GetIO().AddKeyEvent(ImGuiMod_Ctrl, false);
+        test.move(3.0f, -1.0f);
+        CHECK(test.panel.outline_count() == 2);
+        test.release();
+        CHECK(test.selected() == "bc");
+    }
+
+    TEST_CASE("viewport_panel - Escape, a lost keyboard, another scene and a hidden panel give the box up") {
+        box_scene test = {};
+        test.drag(1.0f, 1.0f, 3.0f, -1.0f);
+        REQUIRE(test.selected() == "c");
+        test.press(-3.0f, 1.0f);
+        test.move(1.0f, -1.0f);
+        REQUIRE(test.panel.is_drawing_box());
+        std::string kept = "c";
+        SUBCASE("Escape") {
+            ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, true);
+            test.move(1.0f, -1.0f);
+            ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, false);
+        }
+        SUBCASE("another application") {
+            ImGui::GetIO().AddFocusEvent(false);
+            test.draw();
+            // The button is let go over there: here it counts as up from then on.
+            CHECK_FALSE(test.panel.is_drawing_box());
+            test.release();
+            CHECK(test.selected() == kept);
+            CHECK(test.panel.pick_count() == 0);
+            return;
+        }
+        SUBCASE("another scene") {
+            (void) test.editor.ok("scene.new", core::json::object({{"name", "Other"}, {"discard", true}}));
+            kept.clear();
+            test.draw();
+        }
+        SUBCASE("hidden") {
+            hidden_frame(test.editor, test.panel, test.scope);
+            hidden_frame(test.editor, test.panel, test.scope);
+        }
+        CHECK_FALSE(test.panel.is_drawing_box());
+        test.move(1.5f, -1.0f);
+        CHECK_FALSE(test.panel.is_drawing_box());
+        test.release();
+        CHECK(test.selected() == kept);
+        CHECK(test.panel.pick_count() == 0);
+    }
+
+    TEST_CASE("viewport_panel - the box goes on outside the panel and stops at the picture's edge") {
+        box_scene test = {};
+        test.press(-3.0f, 1.0f);
+        test.move(0.0f, 0.0f);
+        test.scope.set_mouse(math::vec2(900.0f, 700.0f), true);
+        test.draw();
+        CHECK(test.panel.is_drawing_box());
+        const kit::rect box = recorded(viewport_panel::SELECTION_BOX_KEY).bounds;
+        const kit::rect picture = picture_of(test.panel);
+        CHECK(glm::length(box.max - picture.max) < 1.0f);
+        test.scope.set_mouse(math::vec2(900.0f, 700.0f), false);
+        test.draw();
+        CHECK(test.selected() == "abc");
+    }
+
+    TEST_CASE("viewport_panel - only Select draws a box: another tool picks on the press, as it did") {
+        box_scene test = {};
+        test.panel.gizmo().set_operation(gizmo_operation::TRANSLATE);
+        test.press(-2.0f, 0.0f);
+        CHECK(test.panel.pick_count() == 1);
+        CHECK(test.selected() == "a");
+        test.move(1.0f, -1.0f);
+        CHECK_FALSE(test.panel.is_drawing_box());
+        test.release();
+        // A tool key pressed while a box is drawn is a slip.
+        test.panel.gizmo().set_operation(gizmo_operation::SELECT);
+        test.press(-3.0f, 1.0f);
+        test.move(1.0f, -1.0f);
+        ImGui::GetIO().AddKeyEvent(ImGuiKey_W, true);
+        test.move(1.0f, -1.0f);
+        ImGui::GetIO().AddKeyEvent(ImGuiKey_W, false);
+        CHECK(test.panel.gizmo().operation() == gizmo_operation::SELECT);
+        test.release();
+        CHECK(test.selected() == "ab");
+    }
+
+    TEST_CASE("viewport_panel - a box walks the scene when it begins and when it is let go, not for every frame") {
+        box_scene test = {};
+        const u64 before = test.panel.box_gathers();
+        test.press(-3.0f, 1.0f);
+        test.draw();
+        CHECK(test.panel.box_gathers() == before);
+        for (u32 frame = 0; frame < 20; ++frame) {
+            test.move(-2.0f + static_cast<f32>(frame) * 0.2f, -1.0f);
+        }
+        CHECK(test.panel.box_gathers() == before + 1);
+        // A change of the scene is seen: b leaves the box.
+        CHECK(test.panel.outline_count() == 2);
+        (void) test.editor.ok("entity.set_transform", core::json::object({
+          {"entity", test.b},
+          {"position", core::json::array({0.0f, 4.0f, 0.0f})},
+        }));
+        test.draw();
+        test.draw();
+        CHECK(test.panel.box_gathers() == before + 2);
+        CHECK(test.panel.outline_count() == 1);
+        test.release();
+        CHECK(test.panel.box_gathers() == before + 3);
+        CHECK(test.selected() == "a");
+    }
+
+    TEST_CASE("viewport_panel - with Select an asset dragged in from Assets is placed, never a box") {
+        // Room for the tile the drag starts on, right of the panel.
+        box_scene test = box_scene(math::vec2(1100.0f, 650.0f));
+        const std::string prefab = placement_prefab(test.editor);
+        test.drag(1.0f, 1.0f, 3.0f, -1.0f);
+        REQUIRE(test.selected() == "c");
+        const u64 walked = test.panel.box_gathers();
+        scene::scene &scene = test.editor.scene();
+        const usize roots = scene.roots().size();
+        // Let go over b, which a click there would pick.
+        editor_ui_test::drop_asset(test.editor, test.panel, test.scope, prefab, test.at(0.0f, 0.0f));
+        CHECK(test.panel.box_gathers() == walked);
+        CHECK(test.panel.pick_count() == 0);
+        CHECK_FALSE(test.panel.is_drawing_box());
+        REQUIRE(scene.roots().size() == roots + 1);
+        CHECK(test.editor.context().selection().size() == 1);
+        CHECK(test.editor.context().selection().contains(scene.roots().back().entity));
+    }
+
+    TEST_CASE("viewport_panel - a box is judged in the Scene view's own picture, not in the game's frame") {
+        box_scene test = {};
+        const core::json::document ratio = core::json::object({{"aspect_ratio", "9:16"}});
+        (void) test.editor.ok(
+          "project.set_settings",
+          core::json::object({{"settings", core::json::object({{"window", ratio}})}})
+        );
+        test.draw();
+        test.drag(-3.0f, 1.0f, 1.0f, -1.0f);
+        CHECK(test.selected() == "ab");
+        test.drag(-1.0f, 1.0f, 3.0f, -1.0f);
+        CHECK(test.selected() == "bc");
     }
 
     TEST_CASE("viewport_panel - Q, W, E and R are typed, not tools, while a text field has the keyboard") {

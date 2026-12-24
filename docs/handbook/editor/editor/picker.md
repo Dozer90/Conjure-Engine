@@ -17,6 +17,7 @@ kind: header
 
 | File | Description |
 |---|---|
+| [`pick_box`](picker/pick-box.md) | What <code>pick_bounds</code> is the world box around: the entity&#x27;s own bounds in its own space, and the matrix that places them, so they turn with it. The fixed box of a camera or a light is not turned: it is in the world as it is. |
 | [`pick_candidate`](picker/pick-candidate.md) |  |
 | [`pick_components`](picker/pick-components.md) | The components that make an entity pickable (a mesh renderer, a sprite, a camera, a light), by id in a scene&#x27;s registry; an invalid id for one whose module is not loaded. |
 | [`pick_context`](picker/pick-context.md) | What the narrow phase needs: the scene (components and transforms) and, for mode <code>PHYSICS</code>, the physics world. Jobs parallelise the broad phase above 4096 candidates when given. |
@@ -51,6 +52,15 @@ class physics_world;
 ## Functions
 
 ### Public
+
+#### `find_pick_box` {#function-find-pick-box}
+
+<div class="function-declaration" id="function-find-pick-box-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::optional&lt;<a href="picker/pick-box.html">pick_box</a>&gt; find_pick_box(
+    <span class="k">const</span> scene::scene &amp;scene,
+    <span class="k">const</span> <a href="picker/pick-components.html">pick_components</a> &amp;components,
+    <a href="../../engine/ecs/entity/entity.html">ecs::entity</a> entity);</code></pre></div>
+
+<p>An entity&#x27;s <code><a href="picker/pick-box.html">pick_box</a></code>; nullopt where <code>pick_bounds</code> gives none.</p>
 
 #### `gather_pick_candidates` {#function-gather-pick-candidates}
 

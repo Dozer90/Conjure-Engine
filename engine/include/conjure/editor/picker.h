@@ -117,6 +117,26 @@ namespace conjure::editor {
     );
 
     /// <summary>
+    /// What pick_bounds is the world box around: the entity's own bounds in its own space, and the matrix that places
+    /// them, so they turn with it. The fixed box of a camera or a light is not turned: it is in the world as it is.
+    /// </summary>
+    struct pick_box {
+        math::aabb local = {};
+        math::mat4 worldFromLocal = math::mat4(1.0f);
+        math::vec3 origin = math::vec3(0.0f);       // the entity's position in the world
+        bool drawn = true;                          // false for a camera or a light alone, which has no picture
+    };
+
+    /// <summary>
+    /// An entity's pick_box; nullopt where pick_bounds gives none.
+    /// </summary>
+    [[nodiscard]] CONJURE_API std::optional<pick_box> find_pick_box(
+      const scene::scene &scene,
+      const pick_components &components,
+      ecs::entity entity
+    );
+
+    /// <summary>
     /// Picks among the candidates (see the header comment). With mode PHYSICS the candidates are ignored and
     /// context.physics is queried (a miss when it is null).
     /// </summary>

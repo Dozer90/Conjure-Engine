@@ -934,7 +934,7 @@
         },
         {
             "name": "editor.preferences.get",
-            "summary": "The user's editor preferences as this editor holds them: the chosen theme, the UI scale and the code ligatures switch.",
+            "summary": "The user's editor preferences as this editor holds them: the chosen theme, the UI scale, the code ligatures switch and what a box in the Scene view selects.",
             "flags": [],
             "owner": "editor",
             "args": {
@@ -955,13 +955,22 @@
                     "codeLigatures": {
                         "type": "boolean",
                         "description": "the code font's ligatures are drawn"
+                    },
+                    "boxSelection": {
+                        "type": "string",
+                        "enum": [
+                            "intersect",
+                            "origin",
+                            "encompass"
+                        ],
+                        "description": "what a box drawn in the Scene view selects: what it touches, what has its origin in it, what lies in it whole"
                     }
                 }
             }
         },
         {
             "name": "editor.preferences.set",
-            "summary": "Switches the code font's ligatures (Edit > Preferences > Code ligatures) and saves the choice in the user settings: in memory only without a user configuration folder, or when the file cannot be written (one warning). Works headless too. Per-user UI state, not undoable.",
+            "summary": "Switches the code font's ligatures (Edit > Preferences > Code ligatures), chooses what a box in the Scene view selects (Edit > Preferences > Box selection), or both, and saves the choice in the user settings: in memory only without a user configuration folder, or when the file cannot be written (one warning). Works headless too. Per-user UI state, not undoable.",
             "flags": [],
             "owner": "editor",
             "args": {
@@ -969,11 +978,16 @@
                 "properties": {
                     "codeLigatures": {
                         "type": "boolean"
+                    },
+                    "boxSelection": {
+                        "type": "string",
+                        "enum": [
+                            "intersect",
+                            "origin",
+                            "encompass"
+                        ]
                     }
                 },
-                "required": [
-                    "codeLigatures"
-                ],
                 "additionalProperties": false
             },
             "result": {
@@ -990,6 +1004,15 @@
                     "codeLigatures": {
                         "type": "boolean",
                         "description": "the code font's ligatures are drawn"
+                    },
+                    "boxSelection": {
+                        "type": "string",
+                        "enum": [
+                            "intersect",
+                            "origin",
+                            "encompass"
+                        ],
+                        "description": "what a box drawn in the Scene view selects: what it touches, what has its origin in it, what lies in it whole"
                     },
                     "persisted": {
                         "type": "boolean",
@@ -4406,6 +4429,87 @@
             }
         },
         {
+            "name": "selection.box",
+            "summary": "Selects with a box in the Scene view, as a drag with the Select tool does: from and to are opposite corners in normalised viewport coordinates (0, 0 top left, 1, 1 bottom right; from is where the drag begins), seen by the editor camera at the panel's aspect unless aspect is given. style: intersect takes what the box touches but not what fills all of it, origin what has its origin in it, encompass what lies in it whole; the user's preference by default. mode replace, add (Shift) or toggle (Ctrl). Takes what a click can pick, things hidden behind others too, and in an orthographic view cameras and lights at any depth. picked lists what the box took.",
+            "flags": [
+                "requires_scene"
+            ],
+            "owner": "editor",
+            "args": {
+                "type": "object",
+                "properties": {
+                    "from": {
+                        "type": "array",
+                        "items": {
+                            "type": "number"
+                        },
+                        "minItems": 2,
+                        "maxItems": 2
+                    },
+                    "to": {
+                        "type": "array",
+                        "items": {
+                            "type": "number"
+                        },
+                        "minItems": 2,
+                        "maxItems": 2
+                    },
+                    "style": {
+                        "type": "string",
+                        "enum": [
+                            "intersect",
+                            "origin",
+                            "encompass"
+                        ]
+                    },
+                    "mode": {
+                        "type": "string",
+                        "enum": [
+                            "replace",
+                            "add",
+                            "toggle"
+                        ]
+                    },
+                    "aspect": {
+                        "type": "number"
+                    }
+                },
+                "required": [
+                    "from",
+                    "to"
+                ]
+            },
+            "result": {
+                "type": "object",
+                "properties": {
+                    "guids": {
+                        "type": "array"
+                    },
+                    "entities": {
+                        "type": "array"
+                    },
+                    "count": {
+                        "type": "integer"
+                    },
+                    "primary": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "picked": {
+                        "type": "array"
+                    },
+                    "style": {
+                        "type": "string"
+                    },
+                    "candidates": {
+                        "type": "integer"
+                    }
+                }
+            }
+        },
+        {
             "name": "selection.clear",
             "summary": "Empties the selection.",
             "flags": [
@@ -5354,5 +5458,5 @@
         "UI_CONTRACT_NAME_TAKEN",
         "INTERNAL"
     ],
-    "schemaHash": "83d4bee58baaad11"
+    "schemaHash": "3eb22c8255fc6392"
 }

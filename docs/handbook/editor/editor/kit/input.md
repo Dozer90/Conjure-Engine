@@ -31,6 +31,12 @@ A mouse button.
 
 ### Public
 
+#### `kit::application_focus_lost` {#function-kit-application-focus-lost}
+
+<div class="function-declaration" id="function-kit-application-focus-lost-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <span class="k">bool</span> application_focus_lost() <span class="k">noexcept</span>;</code></pre></div>
+
+<p>True in the frame the application lost the keyboard to another one: every key and button counts as released then, which ends a drag that should be given up instead. False without a context.</p>
+
 #### `kit::focus_window` {#function-kit-focus-window}
 
 <div class="function-declaration" id="function-kit-focus-window-1"><pre><code><span class="na">CONJURE_API</span> <span class="k">void</span> focus_window() <span class="k">noexcept</span>;</code></pre></div>
@@ -90,6 +96,12 @@ A mouse button.
 <div class="function-declaration" id="function-kit-mouse-down-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <span class="k">bool</span> mouse_down(<a href="input.html#symbol-kit-mouse-button">mouse_button</a> button) <span class="k">noexcept</span>;</code></pre></div>
 
 <p>True while the button is held; <code>false</code> without a context.</p>
+
+#### `kit::mouse_drag_threshold` {#function-kit-mouse-drag-threshold}
+
+<div class="function-declaration" id="function-kit-mouse-drag-threshold-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../../../engine/core/types.html#symbol-f32">f32</a> mouse_drag_threshold() <span class="k">noexcept</span>;</code></pre></div>
+
+<p>How far the pointer has to move from a press, in screen pixels, before <code>mouse_dragging</code> calls it a drag; 0 without a context.</p>
 
 #### `kit::mouse_dragging` {#function-kit-mouse-dragging}
 

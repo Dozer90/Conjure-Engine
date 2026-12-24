@@ -1,5 +1,6 @@
 #include "conjure/editor/ui/panels/viewport_panel.h"
 
+#include "editor/core/box_select.h"
 #include "editor/core/overlay_shapes.h"
 #include "editor/core/scene_view.h"
 #include "editor/kit/shaded_line.h"
@@ -48,12 +49,48 @@
 #include <span>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace conjure::editor::ui {
+
+    /// <summary>
+    /// A press with the Select tool: where it began and is, in the view's coordinates, and once it has moved the box it
+    /// draws, with the entities it can take and the selection it would make as of the last frame.
+    /// </summary>
+    struct box_drag {
+        box_area area = {};
+        u64 sceneGeneration = 0;
+        bool drawn = false;
+        std::vector<box_candidate> candidates = {};
+        // What they were gathered at: the editor's revision, and play_controller's state changes and simulation frame.
+        std::array<u64, 3> gatheredAt = {};
+        // What 'selection' was found with.
+        box_view view = {};
+        box_area found = {};
+        box_mode mode = box_mode::REPLACE;
+        box_selection style = box_selection::ENCOMPASS;
+        std::vector<core::uuid> before = {};        // the selection there is
+        core::uuid active = {};                     // and its active entity
+        std::vector<core::uuid> selection = {};
+    };
 
     namespace {
         constexpr f32 ORBIT_RADIANS_PER_PIXEL = 0.005f;
         constexpr f32 ZOOM_PER_WHEEL_TICK = 0.9f;
+
+        // The selection box: its fill is the accent at this opacity under an outline in the accent.
+        constexpr f32 BOX_FILL_OPACITY = 0.15f;
+
+        /// <summary>
+        /// What a box does with the selection by the modifiers held: Ctrl switches, Shift adds.
+        /// </summary>
+        [[nodiscard]] box_mode held_box_mode() noexcept {
+            const platform::key_modifier_flags held = kit::modifiers_held();
+            if (has_flag(held, platform::key_modifier_flags::CONTROL)) {
+                return box_mode::TOGGLE;
+            }
+            return has_flag(held, platform::key_modifier_flags::SHIFT) ? box_mode::ADD : box_mode::REPLACE;
+        }
 
         // The game camera's frame is drawn at the shape of the game's window: the project's window settings, or 16:9
         // without a project (the shape the editor assumes for a view it has no panel for).
@@ -515,6 +552,9 @@ namespace conjure::editor::ui {
             // panel came back.
             mGizmo.end_drag(context);
         }
+        if (!mShown) {
+            mBox.reset();       // nobody sees the box either, nor where it is let go
+        }
         if (!is_open()) {
             return;
         }
@@ -581,7 +621,8 @@ namespace conjure::editor::ui {
         if (texture != 0) {
             ++mPicturesDrawn;
         }
-        // Under the gizmo: the game camera's frame and the selection's outlines.
+        // Under the gizmo: the game camera's frame and the selection's outlines, a box's while one is drawn.
+        update_box(context, picture);
         draw_scene_marks(context, picture);
 
         // The gizmo first: ImGuizmo starts a drag only on a frame in which no ImGui item is hovered, so the
@@ -618,11 +659,16 @@ namespace conjure::editor::ui {
         const bool gizmoBusy = gizmoUsed || mGizmo.is_over() || mGizmo.is_dragging();
         if (clicked && !gizmoBusy && context.has_scene() && mouse.has_value()) {
             const math::vec2 uv = (*mouse - picture.min) / mRectSize;
-            const platform::key_modifier_flags held = kit::modifiers_held();
-            const bool additive = has_flag(held, platform::key_modifier_flags::CONTROL) ||
-              has_flag(held, platform::key_modifier_flags::SHIFT);
-            pick_at(context, uv, additive);
+            if (mGizmo.operation() == gizmo_operation::SELECT) {
+                // A click or the start of a box: which, the pointer says before it is let go (update_box).
+                mBox = std::make_unique<box_drag>();
+                mBox->area = box_area{uv, uv};
+                mBox->sceneGeneration = context.scene_generation();
+            } else {
+                pick_at(context, uv, held_box_mode() != box_mode::REPLACE);
+            }
         }
+        draw_box(picture);
 
         draw_overlays(context, picture, hovered);
 
@@ -652,6 +698,106 @@ namespace conjure::editor::ui {
             const kit::clip_scope clip(outline, picture);
             outline.stroke(picture, kit::colour_token::PLAY, 0.0f, tokens.px(kit::metric::OVERLINE));
         }
+    }
+
+    bool viewport_panel::is_drawing_box() const noexcept {
+        return mBox != nullptr && mBox->drawn;
+    }
+
+    void viewport_panel::update_box(editor_context &context, const kit::rect &picture) {
+        if (mBox == nullptr) {
+            return;
+        }
+        if (kit::key_pressed(platform::key::ESCAPE) || kit::application_focus_lost() || !context.has_scene() ||
+            mBox->sceneGeneration != context.scene_generation()) {
+            mBox.reset();
+            return;
+        }
+        // The pointer may be anywhere, or nowhere outside the application: the box keeps to the picture.
+        const std::optional<math::vec2> mouse = kit::mouse_position();
+        bool begins = false;
+        if (mouse.has_value()) {
+            // By the distance itself: a quick drag moves and lets go in one frame, which ImGui never calls a drag.
+            const f32 moved = glm::length(*mouse - picture.min - mBox->area.from * mRectSize);
+            begins = !mBox->drawn && moved >= kit::mouse_drag_threshold();
+            mBox->drawn = mBox->drawn || begins;
+            mBox->area.to = glm::clamp((*mouse - picture.min) / mRectSize, math::vec2(0.0f), math::vec2(1.0f));
+        }
+        if (!kit::mouse_down(kit::mouse_button::LEFT)) {
+            finish_box(context);
+            return;
+        }
+        if (!mBox->drawn) {
+            return;
+        }
+        // The scene is walked once for the whole drag, and again only when it changed: by a command, by a start, a stop
+        // or a step of the game, and each frame while the game runs, which moves its entities as it likes.
+        const play_controller &play = context.play();
+        const std::array<u64, 3> now = {context.revision(), play.state_changes(), play.simulation_frame()};
+        const bool gathers = begins || play.state() == play_state::PLAYING || now != mBox->gatheredAt;
+        if (gathers) {
+            mBox->candidates = gather_box_candidates(context.scene());
+            mBox->gatheredAt = now;
+            ++mBoxGathers;
+        }
+        const box_view view = {
+          .clipFromWorld = editor_clip_from_world(context.camera(), mRectSize),
+          .aspect = mRectSize.x / mRectSize.y
+        };
+        const box_mode mode = held_box_mode();
+        const box_selection style = context.user_settings().boxSelection;
+        const selection_set &selection = context.selection();
+        if (!gathers && view == mBox->view && mBox->area == mBox->found && mode == mBox->mode && style == mBox->style &&
+            selection.primary() == mBox->active && std::ranges::equal(selection.guids(), mBox->before)) {
+            return;
+        }
+        mBox->view = view;
+        mBox->found = mBox->area;
+        mBox->mode = mode;
+        mBox->style = style;
+        mBox->before.assign(selection.guids().begin(), selection.guids().end());
+        mBox->active = selection.primary();
+        const std::vector<core::uuid> taken = box_select(mBox->candidates, view, mBox->area, style);
+        mBox->selection = selection_after_box(selection, taken, mode);
+    }
+
+    void viewport_panel::finish_box(editor_context &context) {
+        const std::unique_ptr<box_drag> box = std::move(mBox);
+        const box_mode mode = held_box_mode();
+        if (!box->drawn) {
+            pick_at(context, box->area.from, mode != box_mode::REPLACE);
+            return;
+        }
+        // Found anew, for the scene as it is now: what the box took is what is selected, never a frame old.
+        const box_view view = {
+          .clipFromWorld = editor_clip_from_world(context.camera(), mRectSize),
+          .aspect = mRectSize.x / mRectSize.y
+        };
+        const std::vector<box_candidate> candidates = gather_box_candidates(context.scene());
+        ++mBoxGathers;
+        const std::vector<core::uuid> taken =
+          box_select(candidates, view, box->area, context.user_settings().boxSelection);
+        context.selection().set(selection_after_box(context.selection(), taken, mode));
+        context.selection().rebuild(context.scene());
+    }
+
+    void viewport_panel::draw_box(const kit::rect &picture) {
+        if (!is_drawing_box()) {
+            return;
+        }
+        const math::vec2 low = picture.min + glm::min(mBox->area.from, mBox->area.to) * mRectSize;
+        const math::vec2 high = picture.min + glm::max(mBox->area.from, mBox->area.to) * mRectSize;
+        const kit::layout_guard layout;
+        kit::widget_scope scope(
+          SELECTION_BOX_KEY,
+          kit::rect{low, high},
+          passive_options(kit::widget_kind::OVERLAY)
+        );
+        const kit::painter paint = scope.paint();
+        const theme_colour &accent = paint.tokens().colour(kit::colour_token::ACCENT);
+        const kit::clip_scope clip(paint, picture);
+        paint.fill_colour(kit::rect{low, high}, with_opacity(accent, BOX_FILL_OPACITY));
+        paint.stroke(kit::rect{low, high}, kit::colour_token::ACCENT);
     }
 
     bool viewport_panel::draw_gizmo(editor_context &context) {
@@ -875,14 +1021,17 @@ namespace conjure::editor::ui {
         // light), so the outline marks what was clicked; an entity the picker skips (inactive, or with nothing drawn
         // or framed) has none, and the gizmo alone marks it. Only the selection is visited, never the whole scene, and
         // at most MAX_SELECTION_VISITS of it, the components a click picks by looked up once for all of them.
-        if (context.selection().empty()) {
+        // While a box is drawn, the selection it would make is outlined instead.
+        const std::span<const core::uuid> outlined =
+          is_drawing_box() ? std::span<const core::uuid>(mBox->selection) : context.selection().guids();
+        if (outlined.empty()) {
             return;
         }
         const math::mat4 clipFromWorld = editor_clip_from_world(context.camera(), mRectSize);
         const kit::token_set &tokens = paint.tokens();
         const scene::scene &scene = context.scene();
         const pick_components pickable = overlay_pick_components(scene);
-        for (const core::uuid &guid : context.selection().guids()) {
+        for (const core::uuid &guid : outlined) {
             if (mOutlines >= MAX_SELECTION_OUTLINES || mOutlineVisits >= MAX_SELECTION_VISITS) {
                 break;
             }
@@ -1284,9 +1433,9 @@ namespace conjure::editor::ui {
     void viewport_panel::handle_tool_shortcuts() {
         // Q, W, E and R pick the gizmo operation (Select, Move, Rotate, Scale; editor UX round 2, item 1 added Q) while
         // the panel is focused or under the cursor, unless a text field has the keyboard (typing a name in the
-        // inspector must not switch tools). Not during a gizmo drag: the drag keeps the tool it began with, and the key
-        // pressed with the button down is a slip. With a modifier the key is someone else's shortcut.
-        if (mGizmo.is_dragging()) {
+        // inspector must not switch tools). Not during a gizmo drag or a box: each keeps the tool it began with, and
+        // the key pressed with the button down is a slip. With a modifier the key is someone else's shortcut.
+        if (mGizmo.is_dragging() || mBox != nullptr) {
             return;
         }
         if ((!kit::window_focused() && !kit::window_hovered()) || kit::text_input_active()) {

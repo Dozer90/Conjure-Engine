@@ -1,0 +1,118 @@
+#pragma once
+
+#include "conjure/editor/editor_context.h"
+#include "conjure/editor/picker.h"
+#include "conjure/editor/user_settings.h"
+
+#include "conjure/core/math.h"
+#include "conjure/core/types.h"
+#include "conjure/core/uuid.h"
+
+#include <array>
+#include <optional>
+#include <span>
+#include <string_view>
+#include <vector>
+
+// Selecting with a box drawn in the Scene view (docs/design/04_editor.md 3.8, #381): which of the entities a click
+// can pick a rectangle of the view takes, in the user's style (box_selection), and what the selection becomes. The
+// Scene panel's drag and the command selection.box share it. Everything is judged as the view shows it: an entity's
+// bounds turn with it, what lies behind the eye or past the camera's planes counts for nothing, and what is hidden
+// behind something else counts like the rest. A camera or a light is a mark and no picture, so an orthographic view,
+// which shows every depth at one place, takes it wherever it stands: a 2D game's camera is as far out as the
+// editor's. A box that tests what is really drawn (a sprite's visible pixels, a mesh's triangles) would be a choice
+// beside the style INTERSECT, asked after box_takes for the entities it takes. Private to the editor's libraries.
+// Main thread.
+
+namespace conjure::scene {
+    class scene;
+}
+
+namespace conjure::editor {
+
+    /// <summary>
+    /// An entity a box can take: where its origin is, and the corners of the bounds a click picks it by, turned with it
+    /// (find_pick_box), both in the world; 'drawn' is pick_box's.
+    /// </summary>
+    struct box_candidate {
+        core::uuid guid = {};
+        math::vec3 origin = math::vec3(0.0f);
+        std::array<math::vec3, 8> corners = {};
+        bool drawn = true;
+    };
+
+    /// <summary>
+    /// Every entity a click can pick (gather_pick_candidates) that carries a guid. One walk of the scene.
+    /// </summary>
+    [[nodiscard]] std::vector<box_candidate> gather_box_candidates(const scene::scene &scene);
+
+    /// <summary>
+    /// What a box is drawn in: the camera's clip-from-world matrix (reverse-Z) and the view's width over its height.
+    /// </summary>
+    struct box_view {
+        math::mat4 clipFromWorld = math::mat4(1.0f);
+        f32 aspect = 1.0f;
+
+        [[nodiscard]] bool operator==(const box_view &) const = default;
+    };
+
+    /// <summary>
+    /// A box by two opposite corners, the one the drag began at first, in the view's own coordinates: (0, 0) at its top
+    /// left, (1, 1) at its bottom right.
+    /// </summary>
+    struct box_area {
+        math::vec2 from = math::vec2(0.0f);
+        math::vec2 to = math::vec2(0.0f);
+
+        [[nodiscard]] bool operator==(const box_area &) const = default;
+    };
+
+    /// <summary>
+    /// Whether the box takes the entity. INTERSECT: it meets an edge of the bounds, as seen, or holds them; bounds that
+    /// fill the whole box do not count, so a background is not taken with everything drawn over it. ORIGIN: the origin
+    /// is in it. ENCOMPASS: it holds all of the bounds.
+    /// </summary>
+    [[nodiscard]] bool box_takes(
+      const box_candidate &candidate,
+      const box_view &view,
+      const box_area &area,
+      box_selection style
+    ) noexcept;
+
+    /// <summary>
+    /// The guids of the candidates the box takes, in their order but for the one whose origin is seen nearest to where
+    /// the box began, which comes last.
+    /// </summary>
+    [[nodiscard]] std::vector<core::uuid> box_select(
+      std::span<const box_candidate> candidates,
+      const box_view &view,
+      const box_area &area,
+      box_selection style
+    );
+
+    /// <summary>
+    /// What a box does with the selection there is.
+    /// </summary>
+    enum class box_mode : u8 {
+        REPLACE = 0,
+        ADD,            // Shift
+        TOGGLE          // Ctrl: each entity taken goes in or out
+    };
+
+    /// <summary>
+    /// The wire name of a mode ("replace"), and the mode of a wire name.
+    /// </summary>
+    [[nodiscard]] std::string_view to_string(box_mode mode) noexcept;
+    [[nodiscard]] std::optional<box_mode> parse_box_mode(std::string_view text) noexcept;
+
+    /// <summary>
+    /// The selection after a box took 'taken' (box_select), each guid once. The last guid is the new active entity: the
+    /// one that was active where it stays selected, else the last one that came in, else the lowest, as after a click
+    /// that takes the active one away.
+    /// </summary>
+    [[nodiscard]] std::vector<core::uuid> selection_after_box(
+      const selection_set &selection,
+      std::span<const core::uuid> taken,
+      box_mode mode
+    );
+}

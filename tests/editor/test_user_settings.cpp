@@ -418,6 +418,38 @@ TEST_SUITE("editor/user_settings") {
         }
     }
 
+    TEST_CASE("user settings - boxSelection is encompass until another is chosen, and written from then on (#381)") {
+        testing::log_capture logs = {};
+        editor_user_settings settings = {};
+        CHECK(settings.boxSelection == box_selection::ENCOMPASS);
+        CHECK(serialise_user_settings(settings).find("boxSelection") == std::string::npos);
+        for (const box_selection style : {box_selection::INTERSECT, box_selection::ORIGIN}) {
+            settings.boxSelection = style;
+            CHECK(parse_box_selection(to_string(style)) == style);
+            const core::result<editor_user_settings> parsed = parse_user_settings(serialise_user_settings(settings));
+            CONJURE_REQUIRE_OK(parsed);
+            CHECK(parsed.value() == settings);
+        }
+        for (const std::string_view other : {"\"touch\"", "3", "null"}) {
+            CAPTURE(other);
+            const auto unknown = parse_user_settings(std::format("{{\"uiScale\": 125, \"boxSelection\": {}}}", other));
+            CONJURE_REQUIRE_OK(unknown);
+            CHECK(unknown.value().boxSelection == box_selection::ENCOMPASS);
+            CHECK(unknown.value().uiScale == 125);
+        }
+        CHECK(to_string(static_cast<box_selection>(9)).empty());
+        CHECK_FALSE(parse_box_selection("").has_value());
+        CHECK(logs.count(core::log_level::WARN) == 0);
+        // Back to the default: the file says so, rather than keep the old choice.
+        const testing::temp_directory directory = {};
+        for (const box_selection style : {box_selection::ORIGIN, box_selection::ENCOMPASS}) {
+            CONJURE_REQUIRE_OK(update_user_settings(directory.path(), [style](editor_user_settings &stored) {
+                stored.boxSelection = style;
+            }));
+            CHECK(load_user_settings(directory.path()).settings.boxSelection == style);
+        }
+    }
+
     TEST_CASE("update_user_settings - two editors keep each other's widths, the last writer wins on a key (#352)") {
         const testing::temp_directory directory = {};
         const auto write = [&directory](std::string_view key, std::optional<f32> width) {

@@ -61,6 +61,8 @@ class CONJURE_API viewport_panel final : public editor_panel
 <tr><td>public</td><td><code class="signature">LIT_ITEM</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"Lit"</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mBoundsDrawn</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Bounds<wbr>Partial</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mBox</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../viewport-panel.html">box_<wbr>drag</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mBoxGathers</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mCameraDrag</code></td><td><code class="signature"><a href="../viewport-panel.html#symbol-ui-viewport-panel-camera-drag">camera_drag</a></code></td><td><code class="signature">camera_<wbr>drag::<wbr>NONE</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mCameraFrame</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Camera<wbr>Frame<wbr>Area</code></td><td><code class="signature"><a href="../../../kit/layout/kit-rect.html">kit::rect</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
@@ -86,6 +88,7 @@ class CONJURE_API viewport_panel final : public editor_panel
 <tr><td>public</td><td><code class="signature">ORTHOGRAPHIC_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"orthographic"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">PHYSICS_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"physics"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">PICTURE_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"picture"</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">SELECTION_<wbr>BOX_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"selection_box"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">SHADED_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"shaded"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">SHADED_<wbr>MENU_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"shaded_menu"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">STATS_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"stats"</span></code></td><td></td></tr>
@@ -105,6 +108,12 @@ class CONJURE_API viewport_panel final : public editor_panel
 <div class="function-declaration" id="function-bounds-drawn-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../../../engine/core/types.html#symbol-u32">u32</a> bounds_drawn() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 <p>The entities whose bounds the last frame drew whole (Bounds): 0 with the flag off.</p>
+
+#### `box_gathers` {#function-box-gathers}
+
+<div class="function-declaration" id="function-box-gathers-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../../../engine/core/types.html#symbol-u64">u64</a> box_gathers() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>How often a box has walked the scene for the entities it can take: once when it begins to be drawn and once when it is let go, and while it is drawn again after a change of the scene, which a running game makes every frame.</p>
 
 #### `camera_frame_drawn` {#function-camera-frame-drawn}
 
@@ -149,6 +158,12 @@ class CONJURE_API viewport_panel final : public editor_panel
 <div class="function-declaration" id="function-grid-lines-drawn-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../../../engine/core/types.html#symbol-u32">u32</a> grid_lines_drawn() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 <p>The grid lines the last frame drew (Grid, with a scene): 0 with the flag off.</p>
+
+#### `is_drawing_box` {#function-is-drawing-box}
+
+<div class="function-declaration" id="function-is-drawing-box-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> is_drawing_box() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>True while a box is drawn: a press with the Select tool that has moved, not yet let go.</p>
 
 #### `is_shown` {#function-is-shown}
 
@@ -218,6 +233,11 @@ class CONJURE_API viewport_panel final : public editor_panel
 
 ### Private
 
+#### `draw_box` {#function-draw-box}
+
+<div class="function-declaration" id="function-draw-box-1"><pre><code><span class="k">void</span> draw_box(
+    <span class="k">const</span> <a href="../../../kit/layout/kit-rect.html">kit::rect</a> &amp;picture);</code></pre></div>
+
 #### `draw_camera_frame` {#function-draw-camera-frame}
 
 <div class="function-declaration" id="function-draw-camera-frame-1"><pre><code><span class="k">void</span> draw_camera_frame(
@@ -277,6 +297,11 @@ class CONJURE_API viewport_panel final : public editor_panel
     <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
     <span class="k">const</span> <a href="../../../kit/layout/kit-rect.html">kit::rect</a> &amp;picture);</code></pre></div>
 
+#### `finish_box` {#function-finish-box}
+
+<div class="function-declaration" id="function-finish-box-1"><pre><code><span class="k">void</span> finish_box(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
 #### `handle_camera_input` {#function-handle-camera-input}
 
 <div class="function-declaration" id="function-handle-camera-input-1"><pre><code><span class="k">void</span> handle_camera_input(
@@ -287,6 +312,12 @@ class CONJURE_API viewport_panel final : public editor_panel
 #### `handle_tool_shortcuts` {#function-handle-tool-shortcuts}
 
 <div class="function-declaration" id="function-handle-tool-shortcuts-1"><pre><code><span class="k">void</span> handle_tool_shortcuts();</code></pre></div>
+
+#### `update_box` {#function-update-box}
+
+<div class="function-declaration" id="function-update-box-1"><pre><code><span class="k">void</span> update_box(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <span class="k">const</span> <a href="../../../kit/layout/kit-rect.html">kit::rect</a> &amp;picture);</code></pre></div>
 
 <!-- doc-content:notes:start -->
 

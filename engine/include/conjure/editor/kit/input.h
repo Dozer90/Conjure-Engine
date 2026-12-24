@@ -81,6 +81,12 @@ namespace conjure::editor::kit {
     [[nodiscard]] CONJURE_API bool mouse_dragging(mouse_button button) noexcept;
 
     /// <summary>
+    /// How far the pointer has to move from a press, in screen pixels, before mouse_dragging calls it a drag; 0 without
+    /// a context.
+    /// </summary>
+    [[nodiscard]] CONJURE_API f32 mouse_drag_threshold() noexcept;
+
+    /// <summary>
     /// The modifiers held this frame (CONTROL, SHIFT, ALT, SUPER; CONTROL is Cmd on macOS, as ImGui swaps them there);
     /// NONE without a context.
     /// </summary>
@@ -103,6 +109,12 @@ namespace conjure::editor::kit {
       platform::key key,
       platform::key_modifier_flags modifiers = platform::key_modifier_flags::NONE
     ) noexcept;
+
+    /// <summary>
+    /// True in the frame the application lost the keyboard to another one: every key and button counts as released
+    /// then, which ends a drag that should be given up instead. False without a context.
+    /// </summary>
+    [[nodiscard]] CONJURE_API bool application_focus_lost() noexcept;
 
     /// <summary>
     /// True while a text field has the keyboard (ImGui's WantTextInput, as of the last frame's end): typed letters are

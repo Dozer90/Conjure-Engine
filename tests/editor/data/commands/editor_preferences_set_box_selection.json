@@ -1,0 +1,18 @@
+{
+  "_comment": "Saved in the editor's scratch user configuration folder; headless too, unlike editor.theme.set.",
+  "setup": [],
+  "request": {
+    "cmd": "editor.preferences.set",
+    "args": {
+      "boxSelection": "intersect"
+    }
+  },
+  "expect": {
+    "ok": true,
+    "result": {
+      "boxSelection": "intersect",
+      "codeLigatures": true,
+      "persisted": true
+    }
+  }
+}
