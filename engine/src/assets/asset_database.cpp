@@ -4501,6 +4501,8 @@ void asset_database::compute_stale(const std::vector<asset_id> *only) {
     struct blob_probe {
         asset_id id = {};
         cache_expectation expected = {};
+        u64 payloadHash = 0;
+        usize dependencyCount = 0;
     };
     struct stale_candidate {
         asset_id primary = {};
@@ -4549,6 +4551,8 @@ void asset_database::compute_stale(const std::vector<asset_id> *only) {
                 blob.expected.importerVersion = importer->version();
                 blob.expected.sourceHash = primary.record.sourceHash;
                 blob.expected.settingsHash = primary.record.settingsHash;
+                blob.payloadHash = item.record.payloadHash;
+                blob.dependencyCount = item.dependencies.size();
                 candidate.probes.push_back(blob);
             };
             probe(primary);
@@ -4588,7 +4592,11 @@ void asset_database::compute_stale(const std::vector<asset_id> *only) {
                 break;
             }
             core::result<cooked_blob_header> header = mCache->read_header(blob.id);
-            candidate.stale = !header.has_value() || !asset_cache::is_valid(header.value(), blob.expected);
+            // A process that ended between an import and the next save of the snapshot leaves a cached file that
+            // is good and a record that never heard of it: its list of dependencies is the previous import's.
+            candidate.stale = !header.has_value() || !asset_cache::is_valid(header.value(), blob.expected) ||
+              header.value().payloadHash != blob.payloadHash ||
+              header.value().dependencyCount != blob.dependencyCount;
         }
     }
 

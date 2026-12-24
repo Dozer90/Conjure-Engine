@@ -1303,6 +1303,47 @@ TEST_SUITE("assets/asset_database") {
         CHECK(reopened.find_by_path("assets://a.ta") == std::optional<asset_id>(a));
     }
 
+    TEST_CASE("asset_database - a crash after an import and before the next save keeps no old dependency list") {
+        pipeline_fixture fixture = {};
+        fixture.write_source("first.ta", "first");
+        fixture.write_source("second.ta", "second");
+        fixture.write_source("scene.ta", "dep-path first.ta\nscene");
+        fixture.scan_and_import();
+        const asset_id scene = fixture.id_of("scene.ta");
+        const asset_id second = fixture.id_of("second.ta");
+
+        usize expected = 2;
+        SUBCASE("it uses another asset, and as many as before") {
+            fixture.write_source("scene.ta", "dep-path second.ta\nscene, edited");
+            expected = 1;
+        }
+        SUBCASE("the cached file has other content now") {
+            fixture.write_source("scene.ta", "dep-path first.ta\ndep-path second.ta\nscene, edited");
+        }
+        SUBCASE("only what it depends on is new") {
+            fixture.write_source("scene.ta", "dep-path first.ta\ndep-path second.ta\nscene");
+        }
+        // The scan saves the new source's hash with the old dependencies. What the import saves is lost.
+        constexpr std::string_view SNAPSHOT = ".conjure/cache/db.bin";
+        CONJURE_REQUIRE_OK(fixture.database->scan());
+        const std::vector<std::byte> saved = fixture.fileSystem->read_file(SNAPSHOT).value();
+        CONJURE_REQUIRE_OK(fixture.database->import_stale(fixture.jobs));
+        REQUIRE(fixture.database->dependencies_of(scene).size() == expected);
+        CONJURE_REQUIRE_OK(fixture.fileSystem->write_file(SNAPSHOT, saved));
+
+        asset_database restarted(*fixture.fileSystem, fixture.importers, fixture.manager->types(), &fixture.jobs);
+        CONJURE_REQUIRE_OK(restarted.add_mount("assets", "assets"));
+        CONJURE_REQUIRE_OK(restarted.add_mount("engine", "engine"));
+        CONJURE_REQUIRE_OK(restarted.open(".conjure/cache", "test"));
+        CONJURE_REQUIRE_OK(restarted.scan());
+        CHECK(restarted.stale_ids() == std::vector<asset_id>{scene});
+        CONJURE_REQUIRE_OK(restarted.import_stale(fixture.jobs));
+        const std::vector<asset_id> used = restarted.dependencies_of(scene);
+        CHECK(used.size() == expected);
+        CHECK(std::find(used.begin(), used.end(), second) != used.end());
+        CHECK(restarted.stale_ids().empty());
+    }
+
     TEST_CASE("asset_database - what is remembered of a taken uuid is saved, bounded, and ends with the uuid") {
         pipeline_fixture fixture = {};
         fixture.write_source("a.ta", "A");

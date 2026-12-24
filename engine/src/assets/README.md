@@ -125,6 +125,9 @@ Cache validity is content based: `sourceHash` (source bytes plus side files, sor
 `settingsHash` (canonical JSON), importer version, type version and blob format version are all
 written into the blob header and compared at scan; mtime + size only decides whether to re-hash
 (a source with side files is always re-hashed, since their changes are invisible in its own stat).
+The payload hash and the number of dependencies are compared with the record too. A process that ends between an import
+and the next save of the snapshot leaves a good cached file beside a record of the import before, whose dependency list
+would leave an asset out of an export; that source is imported again.
 Every cache, meta, pack and snapshot write is `tmp + rename`. An import stages every cached file of a source
 first (`asset_cache::write_staged`) and replaces them only when all are on disk (`commit_staged`, sub-assets
 first, the primary last), so a write that fails leaves every previous file in place ("nothing was replaced") and
