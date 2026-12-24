@@ -777,6 +777,31 @@ TEST_SUITE("editor/ui/panels/hierarchy_panel") {
         CHECK_FALSE(context.scene_dirty());
     }
 
+    TEST_CASE("hierarchy_panel - asset placement too large to undo leaves no prefab, no .meta and no instance") {
+        editor_test::headless_editor editor = {};
+        (void) editor.create_entity("Park");
+        (void) editor.ok("scene.save");
+        const auto model = editor_ui_test::register_elm(editor);
+        auto &context = editor.context();
+        auto &files = context.filesystem();
+        hierarchy_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1100.0f, 650.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        context.undo().set_size_limit(64);
+        const usize entries = context.undo().size();
+        const testing::log_capture logs;
+        editor_ui_test::drop_asset(editor, panel, scope, model, row_point("Park"), math::vec2(400.0f, 600.0f));
+        CHECK(logs.contains(core::log_level::WARN, "could not create 'elm.prefab.json'"));
+        CHECK_FALSE(files.exists("assets://elm.prefab.json"));
+        CHECK_FALSE(files.exists("assets://elm.prefab.json.meta"));
+        CHECK_FALSE(CONJURE_REQUIRE_NOT_NULL(context.asset_database()).find_by_path("assets://elm.prefab.json"));
+        CHECK(files.exists("assets://elm.gltf"));
+        CHECK(context.undo().size() == entries);
+        CHECK(editor.scene().world().entity_count() == 1);
+        CHECK_FALSE(context.scene_dirty());
+    }
+
     TEST_CASE("hierarchy_panel - asset placement during Play keeps the prefab and its texture loaded") {
         editor_test::headless_editor editor = {};
         (void) editor.create_entity("Room");

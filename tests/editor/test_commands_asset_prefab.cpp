@@ -273,6 +273,38 @@ namespace {
         REQUIRE(editor.context().filesystem().exists(TREE_PREFAB));
     }
 
+    /// <summary>
+    /// 'text' with spaces after it, so that the file is one undo moves to its folder instead of keeping it in memory.
+    /// </summary>
+    [[nodiscard]] std::string padded_to_undo_file(std::string text) {
+        REQUIRE(text.size() <= undo_payload_store::INLINE_LIMIT);
+        text.resize(undo_payload_store::INLINE_LIMIT + 1, ' ');
+        return text;
+    }
+
+    /// <summary>
+    /// import_tree() with a model and a prefab that are both too large to be kept in memory.
+    /// </summary>
+    void import_large_tree(editor_test::headless_editor &editor) {
+        const auto prefab = editor.project_directory() / "assets/props/tree.prefab.json";
+        write_file(editor.project_directory() / "incoming.gltf", padded_to_undo_file(std::string(TRIANGLE_GLTF)));
+        (void) editor.ok("asset.import", tree_import_args());
+        // Spaces after the document leave the prefab the one the import generated.
+        write_file(prefab, padded_to_undo_file(editor_test::read_text_file(prefab)));
+    }
+
+    [[nodiscard]] usize tree_undo_files(const editor_test::headless_editor &editor) {
+        usize count = 0;
+        std::error_code ignored = {};
+        const auto root = editor.project_directory() / ".conjure" / "undo";
+        for (const auto &entry : std::filesystem::recursive_directory_iterator(root, ignored)) {
+            if (entry.path().extension() == ".tmp") {
+                ++count;
+            }
+        }
+        return count;
+    }
+
     void check_tree_absent(editor_test::headless_editor &editor) {
         auto &context = editor.context();
         const auto &database = CONJURE_REQUIRE_NOT_NULL(context.asset_database());
@@ -727,6 +759,128 @@ TEST_SUITE("editor/commands_asset_prefab") {
         CHECK(read_tree(folder) == first);
         (void) editor.ok("history.redo");
         CHECK(read_tree(folder) == second);
+    }
+
+    TEST_CASE("asset.import - a large model and the large model prefab beside it go to the undo folder and back") {
+        editor_test::headless_editor editor = {};
+        auto &context = editor.context();
+        const auto folder = editor.project_directory() / "assets" / "props";
+        import_large_tree(editor);
+        const auto first = read_tree(folder);
+        write_file(editor.project_directory() / "incoming.gltf", padded_to_undo_file(renamed_triangle()));
+        (void) editor.ok("asset.import", tree_import_args(true));
+        const auto second = read_tree(folder);
+        REQUIRE(second.model != first.model);
+        REQUIRE(second.prefab != first.prefab);
+        REQUIRE(context.undo().size() == 2);
+        CHECK(tree_undo_files(editor) == 2);
+        const undo_entry &step = *context.undo().entries().back();
+        REQUIRE(step.undo.size() == 1);
+        REQUIRE(step.redo.size() == 1);
+        CHECK(step.undo.front().args.to_string().size() < 64 * KIB);
+        CHECK(step.redo.front().args.to_string().size() < 64 * KIB);
+        for (usize round = 0; round < 2; ++round) {
+            CAPTURE(round);
+            (void) editor.ok("history.undo");
+            CHECK(read_tree(folder) == first);
+            CHECK(tree_undo_files(editor) == 2);
+            (void) editor.ok("history.redo");
+            CHECK(read_tree(folder) == second);
+            CHECK(tree_undo_files(editor) == 2);
+        }
+    }
+
+    TEST_CASE("asset.import - a failed undo of a large model prefab pair keeps both undo files for another try") {
+        editor_test::headless_editor editor = {};
+        const auto folder = editor.project_directory() / "assets" / "props";
+        import_large_tree(editor);
+        const auto first = read_tree(folder);
+        write_file(editor.project_directory() / "incoming.gltf", padded_to_undo_file(renamed_triangle()));
+        (void) editor.ok("asset.import", tree_import_args(true));
+        const auto second = read_tree(folder);
+        {
+            const editor_test::replace_blocker blocked(folder / "tree.gltf");
+            if (!blocked.active()) {
+                return;
+            }
+            CHECK(editor.fail("history.undo") == protocol_error_code::IO_ERROR);
+            CHECK(read_tree(folder) == second);
+            CHECK(tree_undo_files(editor) == 2);
+        }
+        CHECK(editor.ok("history.undo").root()["applied"].as_u64() == 1);
+        CHECK(read_tree(folder) == first);
+        (void) editor.ok("history.redo");
+        CHECK(read_tree(folder) == second);
+    }
+
+    TEST_CASE("asset.import - a model and its model prefab too large to undo together are refused as a whole") {
+        editor_test::headless_editor editor = {};
+        auto &context = editor.context();
+        const auto &database = CONJURE_REQUIRE_NOT_NULL(context.asset_database());
+        const auto folder = editor.project_directory() / "assets" / "props";
+        import_large_tree(editor);
+        const auto first = read_tree(folder);
+        const auto prefab = database.find_by_path(TREE_PREFAB);
+        write_file(editor.project_directory() / "incoming.gltf", padded_to_undo_file(renamed_triangle()));
+        // Room for either file, not for both.
+        context.undo().set_size_limit(undo_payload_store::INLINE_LIMIT + undo_payload_store::INLINE_LIMIT / 2);
+        const usize steps = context.undo().size();
+        REQUIRE(steps == 1);
+        CHECK(editor.fail("asset.import", tree_import_args(true)) == protocol_error_code::UNDO_TOO_LARGE);
+        CHECK(read_tree(folder) == first);
+        CHECK(database.find_by_path(TREE_PREFAB) == prefab);
+        CHECK(context.undo().size() == steps);
+        CHECK(tree_undo_files(editor) == 0);
+
+        // Allowed, both change for good, and neither old file is kept anywhere.
+        protocol_request allowed = {};
+        allowed.id = make_id(1);
+        allowed.command = "asset.import";
+        allowed.args = tree_import_args(true);
+        allowed.clientId = editor.client_id();
+        allowed.allowUnrecorded = true;
+        const auto answer = context.dispatcher().dispatch(allowed);
+        REQUIRE(answer.has_value());
+        REQUIRE(answer->ok);
+        CHECK(answer->result.root()["unrecorded"].as_bool());
+        const auto second = read_tree(folder);
+        CHECK(second.model != first.model);
+        CHECK(second.prefab.find("FreshFromExporter") != std::string::npos);
+        CHECK(database.find_by_path(TREE_PREFAB) == prefab);
+        CHECK(context.undo().size() == 0);
+        CHECK(tree_undo_files(editor) == 0);
+        CHECK_FALSE(std::filesystem::exists(editor.project_directory() / ".conjure" / "recovered"));
+    }
+
+    TEST_CASE("asset.import - a new large model and its model prefab need no room in the undo history") {
+        editor_test::headless_editor editor = {};
+        editor.context().undo().set_size_limit(64 * KIB);
+        import_large_tree(editor);
+        CHECK(editor.context().undo().size() == 1);
+        CHECK(tree_undo_files(editor) == 0);
+        (void) editor.ok("history.undo");
+        check_tree_absent(editor);
+    }
+
+    TEST_CASE("prefab.create - a model prefab too large to undo leaves neither its file nor its .meta") {
+        editor_test::headless_editor editor = {};
+        auto &context = editor.context();
+        const auto root = editor.project_directory() / "assets";
+        write_file(root / "tree.gltf", TRIANGLE_GLTF);
+        (void) editor.ok("asset.import", core::json::object({{"source", "tree.gltf"}}));
+        const auto args = core::json::object({{"asset", "tree.gltf"}});
+        context.undo().set_size_limit(64);
+        CHECK(editor.fail("prefab.create", args) == protocol_error_code::UNDO_TOO_LARGE);
+        CHECK_FALSE(std::filesystem::exists(root / "tree.prefab.json"));
+        CHECK_FALSE(std::filesystem::exists(root / "tree.prefab.json.meta"));
+        CHECK_FALSE(
+          CONJURE_REQUIRE_NOT_NULL(context.asset_database()).find_by_path("assets://tree.prefab.json").has_value()
+        );
+        CHECK(context.undo().size() == 0);
+        CHECK(tree_undo_files(editor) == 0);
+        context.undo().set_size_limit(64 * KIB);
+        (void) editor.ok("prefab.create", args);
+        CHECK(std::filesystem::exists(root / "tree.prefab.json"));
     }
 
     TEST_CASE("asset.import - a model prefab survives the watcher and a formatting-only resave") {
