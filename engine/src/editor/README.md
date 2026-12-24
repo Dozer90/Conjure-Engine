@@ -310,7 +310,7 @@ A step that fails halfway is taken back with its other direction, newest change 
 `dispatch_replays` get both); when all of that works, the step stays and can be tried again. A deletion whose undo is
 blocked by something in its place is still in effect: wherever the redo steps go, it moves below the cursor and stays
 a step to undo. So does every undo that left files alone, or skipped one it could not read, while it still has a file to
-bring back (`asset_edit::blockedRestore`).
+bring back (`asset_edit::blockedRestore`). A model and the prefab generated beside it are one such step.
 
 `support::matches_file` knows a file the editor has written or moved by its size, write time and file id
 (`core::vfs::identify_native_file`) and reads it only when they differ. The store gives the contents of a file a number

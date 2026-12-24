@@ -532,6 +532,23 @@ namespace conjure::editor::support {
         }
 
         /// <summary>
+        /// Whether the file a step put in the place of another one is gone, and nothing else has the place: the undo
+        /// then brings the other one back all the same.
+        /// </summary>
+        [[nodiscard]] core::result<bool> is_place_free(editor_context &context, const asset_edit &edit) {
+            const assets::asset_database *database = context.asset_database();
+            if (database == nullptr || edit.removal || !edit.previous.has_value() ||
+              (!edit.together.empty() && !model_pair(edit))) {
+                return false;
+            }
+            const auto atPath = database->find_by_path(edit.path);
+            if (atPath.has_value() && *atPath != edit.id) {
+                return false;
+            }
+            return vacant(context.filesystem(), edit.path);
+        }
+
+        /// <summary>
         /// A replayed batch still needs its children's inverses in case a later child fails. Outside a
         /// batch a command taking a step back needs only the local backups that protect a failed write.
         /// </summary>
@@ -4032,7 +4049,11 @@ namespace conjure::editor::support {
         const auto &member = prefab ? files.edit->together.front() : *files.edit;
         file_check check = {};
         CONJURE_TRY_ASSIGN(const bool same, matches_edit(context, member, files.undo, check));
-        if (!same) {
+        bool isRight = same;
+        if (!same && files.undo && check.moved.empty()) {
+            CONJURE_TRY_ASSIGN(isRight, is_place_free(context, member));
+        }
+        if (!isRight) {
             return io_error(std::format("Kept '{}'. It changed during the model history step.", member.path));
         }
         if (check.gone) {
@@ -4267,29 +4288,15 @@ namespace conjure::editor::support {
                   context.undo_payloads().find(string_or(member, "contentFile", ""));
                 return payload != nullptr && payload->use() != undo_payload_use::REDO && payload->holds_contents();
             };
-            const core::json::value deleted = args["deleted"];
-            for (usize index = 0; index < deleted.size(); ++index) {
-                if (isHeld(deleted[index]["args"])) {
-                    return true;
+            // The members of a deletion, or the commands that put a model and its prefab back.
+            for (const std::string_view list : {"deleted", "commands"}) {
+                for (const core::json::value member : args[list]) {
+                    if (isHeld(member["args"])) {
+                        return true;
+                    }
                 }
             }
             return isHeld(args);
-        }
-
-        /// <summary>
-        /// Whether the file a step put in the place of another one is gone, and nothing else has the place: the undo
-        /// then brings the other one back all the same.
-        /// </summary>
-        [[nodiscard]] core::result<bool> is_place_free(editor_context &context, const asset_edit &edit) {
-            const assets::asset_database *database = context.asset_database();
-            if (database == nullptr || edit.removal || !edit.previous.has_value() || !edit.together.empty()) {
-                return false;
-            }
-            const auto atPath = database->find_by_path(edit.path);
-            if (atPath.has_value() && *atPath != edit.id) {
-                return false;
-            }
-            return vacant(context.filesystem(), edit.path);
         }
 
         /// <summary>
@@ -4373,9 +4380,12 @@ namespace conjure::editor::support {
                 CONJURE_TRY_ASSIGN(const bool isFree, is_place_free(context, *edit));
                 conflict = isFree ? nullptr : conflict;
             }
-            if (matches) {
+            if (conflict == nullptr) {
                 for (const auto &member : edit->together) {
-                    CONJURE_TRY_ASSIGN(const bool same, matches_edit(context, member, undo, check));
+                    CONJURE_TRY_ASSIGN(bool same, matches_edit(context, member, undo, check));
+                    if (!same && holdsFile && model_pair(*edit) && check.moved.empty()) {
+                        CONJURE_TRY_ASSIGN(same, is_place_free(context, member));
+                    }
                     if (!same || (check.gone && !model_pair(*edit))) {
                         conflict = &member;
                         break;

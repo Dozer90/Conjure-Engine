@@ -813,6 +813,36 @@ TEST_SUITE("editor/commands_asset_prefab") {
         CHECK(read_tree(folder) == second);
     }
 
+    TEST_CASE("asset.import - a large model prefab pair an undo left alone comes back once its place is free") {
+        editor_test::headless_editor editor = {};
+        const auto folder = editor.project_directory() / "assets" / "props";
+        import_large_tree(editor);
+        const auto first = read_tree(folder);
+        write_file(editor.project_directory() / "incoming.gltf", padded_to_undo_file(renamed_triangle()));
+        (void) editor.ok("asset.import", tree_import_args(true));
+        std::string_view name = "";
+        SUBCASE("the model") {
+            name = "tree.gltf";
+        }
+        SUBCASE("the prefab") {
+            name = "tree.prefab.json";
+        }
+        CAPTURE(name);
+        write_file(folder / name, "somebody else's");
+        {
+            const testing::log_capture logs = {};
+            (void) editor.ok("history.undo");
+            CHECK(logs.contains(core::log_level::WARN, "Move it away"));
+        }
+        CHECK(editor_test::read_text_file(folder / name) == "somebody else's");
+        CHECK(tree_undo_files(editor) == 2);
+        (void) editor.ok("history.redo");
+        REQUIRE(std::filesystem::remove(folder / name));
+        (void) editor.ok("history.undo");
+        CHECK(read_tree(folder) == first);
+        CHECK_FALSE(std::filesystem::exists(editor.project_directory() / ".conjure" / "recovered"));
+    }
+
     TEST_CASE("asset.import - a model and its model prefab too large to undo together are refused as a whole") {
         editor_test::headless_editor editor = {};
         auto &context = editor.context();
