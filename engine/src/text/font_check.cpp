@@ -5,10 +5,10 @@
 
 #include <algorithm>
 #include <format>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <utility>
-#include <vector>
 
 namespace conjure::text {
 
@@ -280,7 +280,9 @@ namespace conjure::text {
                 table_range mGlyf = {};
                 u16 mFormat = 0;
                 u16 mGlyphCount = 0;
-                std::vector<composite_glyph> mGlyphs = {};      // empty until the first composite glyph
+                // One per glyph, null until the first composite glyph. Not a vector: MSVC's debug library allocates for
+                // an empty one, and a font without composite glyphs is checked without allocating.
+                std::unique_ptr<composite_glyph[]> mGlyphs = nullptr;
 
             public:
                 composite_walk(
@@ -318,8 +320,8 @@ namespace conjure::text {
                 /// with to this one, so the recursion is as shallow as the nesting may be.
                 /// </summary>
                 [[nodiscard]] core::result<void> expand(u16 glyph, u32 level) {
-                    if (mGlyphs.empty()) {
-                        mGlyphs.resize(mGlyphCount);
+                    if (mGlyphs == nullptr) {
+                        mGlyphs = std::make_unique<composite_glyph[]>(mGlyphCount);
                     }
                     if (mGlyphs[glyph].depth != 0) {
                         return core::result<void>::success();
