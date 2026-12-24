@@ -20,7 +20,7 @@ and outside `kit/` only the files listed under `kit_only_exceptions` in `tools/s
 ## Layout
 
 ```
-core/                  editor_context, command_dispatcher, command_registry, undo_stack, play_controller,
+core/                  editor_context, background_imports, command_dispatcher, command_registry, undo_stack, play_controller,
                        persist_list, play_edit_log, picker, screenshot_service, headless_runner, editor_application,
                        editor_module_consumer, user_settings, editor_ui_host, theme, theme_library,
                        theme_colour_math (private), scene_view and overlay_shapes (private), ...
@@ -448,6 +448,22 @@ before; rings with holes are bridged and ear-clipped by the private `kit/icon_fi
 `tests/editor/kit/` (goldens labelled `kit_visual`, the conformance suite `kit_conformance`). Handbook:
 `docs/handbook/editor/widget-kit.md` ("Typography", "Icons").
 
+## Imports the start puts off
+
+With `assets_settings::deferStartupImports` (code sweep F732) the engine imports the startup scene with what it uses, and
+lists the project's other new and changed files. `background_imports`
+(`editor_context::imports()`) imports those on the main thread, in `editor_context::tick()` after the requests and before
+`scene_assets::look_again()`: batches of one source per job thread for 8 ms a frame, one batch at least. A source of
+16 MB or more is named in the status bar two frames before its import holds the window up. A `progress` event with the
+operation `assets.import` tells each new percent. When the database refuses a whole batch the list ends, and the next
+start goes on with it.
+
+A never-imported source has no type, and nobody knows what it uses. So `scene_assets` only moves an asset that waits to
+the head of the list, and loads it when its import has changed the records; `look_again()` asks for nothing while they
+stay the same. The requests of protocol clients wait in `editor_context::mHeldRequests` until the list is done, each
+client's in their order. `session.hello`, `session.ping`, `editor.quit`, `project.open` and `project.cancel_export` run at
+once, unless the client has an earlier request waiting. The Assets panel marks such an asset "Waiting to import".
+
 ## The workspace and the Scene and Game pictures
 
 `editor_layer` attaches between two engine frames, so `on_attach` loads the project's layout with no ImGui frame open,
@@ -491,7 +507,8 @@ The shell after editor UX round 2 (2026-12-09):
   undo/redo buttons, no Persist pill. Play, Pause and Resume use the same hand cursor as Stop and Step.
   A disabled control shows the forbidden cursor.
 - Status bar (`status_bar`): the AI port segment leads, with its dot, only while a TCP or stdio transport is open;
-  the configuration/backend/GPU and fps segments trail. There is no state, scene or pins text.
+  while files wait for their import a count follows it ("Importing 1220 of 3400"); the configuration/backend/GPU and fps
+  segments trail. There is no state, scene or pins text.
 - Scene view (`viewport_panel`): the options strip is a text button (2D or 3D) and icon controls; Info (the
   stats card) is off by default (`debug_draw_flags::info`, memory only, `view.debug_draw {info}`); the
   camera frame label is the camera's name; no play banner.
@@ -548,7 +565,7 @@ the build. `export_progress` turns the pipeline's callback and `waiting_for()` i
 `export_dialog` also shows for an export it did not start; the last one stays in `editor_context::last_export_status()`
 for a dialog that begins to look in the middle.
 
-A client's `editor.quit` or `project.open` waits in `editor_context::mHeldForExport` meanwhile (`hold_for_export`), with
+A client's `editor.quit` or `project.open` waits in `editor_context::mHeldRequests` meanwhile (`hold_request`), with
 what the client sends after it; its token is checked and the audit log written as it is held, because the client may
 have left when it runs. `protocol_request::waited` then keeps the dispatcher from a second audit line and has it log a
 refusal. When `scene_edits()` moved meanwhile, `protocol_request::changedScene` names the scene, and

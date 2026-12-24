@@ -983,6 +983,36 @@ namespace editor_test {
         return path;
     }
 
+    void write_large_png(const std::filesystem::path &path) {
+        std::error_code error = {};
+        std::filesystem::resize_file(write_tiny_png(path), editor::background_imports::LARGE_SOURCE_BYTES, error);
+        REQUIRE_FALSE(error);
+    }
+
+    f64 busy_clock::now_seconds() const noexcept {
+        mNowSeconds += mStepSeconds;
+        return mNowSeconds;
+    }
+
+    void busy_clock::sleep_until(f64 seconds) {
+        mNowSeconds = seconds;
+    }
+
+    headless_editor_options one_worker_options() {
+        headless_editor_options options = {};
+        options.engineArguments = {"--jobs", "1"};
+        return options;
+    }
+
+    void put_off_pictures(headless_editor &editor, usize count) {
+        for (usize index = 0; index < count; ++index) {
+            (void) write_tiny_png(editor.project_directory() / "assets" / std::format("picture_{}.png", index));
+        }
+        assets::asset_database &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        CONJURE_REQUIRE_OK(database.scan());
+        database.defer_stale_imports();
+    }
+
     std::filesystem::path write_silent_wav(const std::filesystem::path &path, f64 seconds) {
         constexpr u32 SAMPLE_RATE = 8000;
         const u32 dataBytes = static_cast<u32>(seconds * SAMPLE_RATE) * 2;

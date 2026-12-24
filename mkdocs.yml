@@ -1751,6 +1751,11 @@ nav:
           - handbook/editor.md
           - Applications:
               - handbook/editor/applications.md
+              - "background_imports.h":
+                  - handbook/editor/editor/background-imports.md
+                  - "background_imports": handbook/editor/editor/background-imports/background-imports.md
+                  - "background_imports::waiting_action": handbook/editor/editor/background-imports/background-imports-waiting-action.md
+                  - "import_wait_status": handbook/editor/editor/background-imports/import-wait-status.md
               - "editor_application.h":
                   - handbook/editor/editor/editor-application.md
                   - "editor_application": handbook/editor/editor/editor-application/editor-application.md
@@ -1892,6 +1897,7 @@ nav:
                   - "protocol_event": handbook/editor/editor/protocol/protocol-message/protocol-event.md
                   - "protocol_request": handbook/editor/editor/protocol/protocol-message/protocol-request.md
                   - "protocol_response": handbook/editor/editor/protocol/protocol-message/protocol-response.md
+                  - "scene_moment": handbook/editor/editor/protocol/protocol-message/scene-moment.md
               - "protocol_server.h":
                   - handbook/editor/editor/protocol/protocol-server.md
                   - "client_state": handbook/editor/editor/protocol/protocol-server/client-state.md

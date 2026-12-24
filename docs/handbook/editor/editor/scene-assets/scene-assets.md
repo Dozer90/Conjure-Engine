@@ -47,7 +47,7 @@ class CONJURE_API scene_assets
 <table class="variable-table">
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
-<tr><td>private</td><td><code class="signature">mDatabase</code></td><td><code class="signature"><span class="k">const</span> <a href="../../../engine/assets/asset-database/asset-database.html">assets::<wbr>asset_<wbr>database</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mDatabase</code></td><td><code class="signature"><a href="../../../engine/assets/asset-database/asset-database.html">assets::asset_database</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mHeld</code></td><td><code class="signature">std::<wbr>unordered_<wbr>map&lt;<wbr>assets::<wbr>asset_<wbr>id,<wbr> <a href="scene-assets-held-asset.html">held_<wbr>asset</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mManager</code></td><td><code class="signature"><a href="../../../engine/assets/asset-manager/asset-manager.html">assets::asset_manager</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mRevision</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
@@ -68,7 +68,7 @@ class CONJURE_API scene_assets
 
 <div class="function-declaration" id="function-attach-1"><pre><code><span class="k">void</span> attach(
     <a href="../../../engine/assets/asset-manager/asset-manager.html">assets::asset_manager</a> *manager,
-    <span class="k">const</span> <a href="../../../engine/assets/asset-database/asset-database.html">assets::asset_database</a> *database);</code></pre></div>
+    <a href="../../../engine/assets/asset-database/asset-database.html">assets::asset_database</a> *database);</code></pre></div>
 
 <p>Lets go of everything and takes the assets of <code>manager</code> from now on, <code>database</code> telling which exist; <code>null</code> for none. Called with <code>null</code> while the previous ones still exist.</p>
 
@@ -90,7 +90,7 @@ class CONJURE_API scene_assets
 <div class="function-declaration" id="function-hold-1"><pre><code><span class="k">void</span> hold(
     std::span&lt;<span class="k">const</span> <a href="../../../engine/assets/asset-types.html#symbol-asset-id">assets::asset_id</a>&gt; ids);</code></pre></div>
 
-<p>Requests the load of each asset that is not held yet and holds it. One the database does not know, has not imported yet or finds without its source file, and one whose type no module defines now, is only remembered, so that <code><a href="#function-look-again-1">look_again</a>()</code> or <code><a href="#function-ask-again-1">ask_again</a>()</code> can ask for it once it is there.</p>
+<p>Requests the load of each asset that is not held yet and holds it. One the database does not know, has not imported yet or finds without its source file, and one whose type no module defines now, is only remembered, so that <code><a href="#function-look-again-1">look_again</a>()</code> or <code><a href="#function-ask-again-1">ask_again</a>()</code> can ask for it once it is there. One whose import the start put off goes to the head of that list (<code>asset_database::advance_deferred</code>), and is not loaded before its import, also when there is an older version of it: the edit waits for nothing.</p>
 
 #### `keep_only` {#function-keep-only}
 

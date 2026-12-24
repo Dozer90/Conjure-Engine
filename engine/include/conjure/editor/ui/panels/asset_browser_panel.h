@@ -156,6 +156,12 @@ namespace conjure::editor::ui {
             /// </summary>
             static constexpr f64 IMPORT_FRAME_BUDGET_SECONDS = 0.008;
 
+            /// <summary>
+            /// While imports the start put off run, every frame changes the records. The rows follow no more often than
+            /// this many seconds apart then, and at once when the last import is done.
+            /// </summary>
+            static constexpr f64 IMPORTING_ROWS_SECONDS = 0.25;
+
         private:
             /// <summary>
             /// One row of the table: a primary asset of the database, or a folder in the open one.
@@ -176,6 +182,7 @@ namespace conjure::editor::ui {
                 bool folder = false;
                 bool empty = false;                     // a folder with no asset in it or below it
                 bool problem = false;                   // its status is one to act on (a missing source)
+                bool waiting = false;                   // the start put its import off and it has not had its turn
             };
 
             /// <summary>
@@ -239,6 +246,7 @@ namespace conjure::editor::ui {
             u64 mBuiltRevision = 0;                     // asset_database::revision()
             u64 mBuiltTypes = 0;                        // the registered asset types' key
             u64 mBuiltScene = 0;                        // editor_context::scene_generation()
+            f64 mBuiltAt = 0.0;                         // when, by the clock of the imports
             std::string mBuiltFilter = "";              // mFilter at the build
             std::string mBuiltFolder = "";              // mFolder at the build
             bool mRowsBuilt = false;                    // false before a build, and after a draw with no database

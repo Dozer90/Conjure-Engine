@@ -13,7 +13,7 @@ namespace conjure::editor {
 
     scene_assets::~scene_assets() = default;
 
-    void scene_assets::attach(assets::asset_manager *manager, const assets::asset_database *database) {
+    void scene_assets::attach(assets::asset_manager *manager, assets::asset_database *database) {
         mHeld.clear();
         mManager = manager;
         mDatabase = database;
@@ -23,6 +23,9 @@ namespace conjure::editor {
     void scene_assets::hold(std::span<const assets::asset_id> ids) {
         if (mManager == nullptr) {
             return;
+        }
+        if (mDatabase != nullptr && mDatabase->deferred_imports().remaining > 0) {
+            mDatabase->advance_deferred(ids);
         }
         for (const assets::asset_id &id : ids) {
             if (!id.is_null()) {
@@ -103,10 +106,11 @@ namespace conjure::editor {
         }
         // A load of an asset that does not exist, that lost its file or whose module is not loaded would only fail,
         // with an ERROR for what is known already. The manager cannot tell: a slot keeps the type of an asset that was
-        // deleted.
+        // deleted. One whose import waits would be imported inside load(), with the edit standing still for it; the
+        // import changes the records, so look_again() comes back to it, whether the import worked or not.
         const std::optional<assets::asset_type_id> type = mDatabase->type_of(id);
         const bool lost = mDatabase->status_of(id) == assets::asset_record_status::MISSING_SOURCE;
-        if (!type.has_value() || mManager->types().find(*type) == nullptr ||
+        if (!type.has_value() || mManager->types().find(*type) == nullptr || mDatabase->is_import_deferred(id) ||
             (lost && mManager->state_of(id) != assets::asset_state::LOADED)) {
             return;
         }

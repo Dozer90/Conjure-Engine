@@ -27,14 +27,29 @@ namespace conjure::editor {
     inline constexpr u32 PROTOCOL_VERSION = 1;
     inline constexpr usize MAX_MESSAGE_BYTES = 16 * MIB;
 
+    /// <summary>
+    /// Which scene is open and how often the play state changed: two equal ones have the same scene, in Edit mode or in
+    /// the same play session.
+    /// </summary>
+    struct scene_moment {
+        u64 generation = 0;             // editor_context::scene_generation()
+        u64 playStateChanges = 0;       // play_controller::state_changes()
+
+        [[nodiscard]] bool operator==(const scene_moment &) const = default;
+    };
+
     struct protocol_request {
         core::json::document id = {};                       // integer, string or null; echoed verbatim
         std::string command = "";
         core::json::document args = core::json::document::object();
         u64 coalesceKey = 0;
         std::optional<u64> changedScene = std::nullopt;     // see command_invocation::mayDiscard; never on the wire
+        // When it began to wait, for the imports or an export: a scene edit is meant for that scene, and the
+        // dispatcher refuses it in another moment. Never on the wire.
+        std::optional<scene_moment> heldSince = std::nullopt;
         u32 clientId = 0;
-        bool waited = false;                                // for an export: the audit log has the request already
+        bool waited = false;                                // it outlives its client, and the audit log has it already
+        bool goesFirst = false;                             // an action of the person waits until it has ended
     };
 
     struct protocol_response {

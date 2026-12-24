@@ -9,6 +9,7 @@
 #include "conjure/core/assert.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <format>
 #include <limits>
@@ -68,6 +69,20 @@ namespace conjure::editor {
             }
             return std::string(name.substr(0, cut)) + "...";
         }
+
+        /// <summary>
+        /// Commands that act on the open scene without the flags of a scene edit.
+        /// </summary>
+        constexpr std::array<std::string_view, 5> SCENE_COMMANDS = {
+            "history.undo", "history.redo", "history.clear", "scene.close", "play.start",
+        };
+
+        [[nodiscard]] bool is_scene_command(const command_descriptor &descriptor) noexcept {
+            const bool isEdit = has_flag(descriptor.flags, command_flags::MUTATES) &&
+              has_flag(descriptor.flags, command_flags::REQUIRES_SCENE);
+            return isEdit ||
+              std::find(SCENE_COMMANDS.begin(), SCENE_COMMANDS.end(), descriptor.name) != SCENE_COMMANDS.end();
+        }
     }
 
     command_dispatcher::command_dispatcher(editor_context &context, command_registry &registry, undo_stack &undo) :
@@ -83,18 +98,7 @@ namespace conjure::editor {
         if (response.has_value()) {
             response->clientId = request.clientId;
         }
-        if (!request.waited) {
-            audit(request, response, false);
-        } else if (response.has_value() && !response->ok) {
-            // The audit log has it as accepted, and its client may have left.
-            CONJURE_LOG_WARN(
-              LOG_EDITOR,
-              "{} of client {} waited for an export and was then refused: {}",
-              request.command,
-              request.clientId,
-              response->errorMessage
-            );
-        }
+        record(request, response);
         // Every subscribed client hears this event, an inspect-only one among them, and the name of an unknown
         // command is whatever its sender typed: a token must not travel in it.
         const protocol_server *server = mContext->server();
@@ -109,6 +113,40 @@ namespace conjure::editor {
           })
         );
         return response;
+    }
+
+    void command_dispatcher::record(
+      const protocol_request &request,
+      const std::optional<protocol_response> &response
+    ) const {
+        if (!request.waited) {
+            audit(request, response, false);
+        } else if (response.has_value() && !response->ok) {
+            // The audit log has it as accepted, and its client may have left.
+            CONJURE_LOG_WARN(
+              LOG_EDITOR,
+              "{} of client {} waited for {} and was then refused: {}",
+              request.command,
+              request.clientId,
+              request.command == "editor.quit" || request.command == "project.open" ? "an export" : "the imports",
+              response->errorMessage
+            );
+        }
+    }
+
+    void command_dispatcher::refuse(
+      const protocol_request &request,
+      protocol_error_code code,
+      std::string_view message
+    ) {
+        protocol_response refused = make_error_response(
+          request.id.root(),
+          code,
+          std::format("'{}' was not carried out: {}", request.command, message)
+        );
+        refused.clientId = request.clientId;
+        record(request, refused);
+        mCompleted.push_back(std::move(refused));
     }
 
     core::result<core::json::document> command_dispatcher::execute(const command_request &request) {
@@ -232,6 +270,22 @@ namespace conjure::editor {
         }
         return std::any_of(mCompleted.begin(), mCompleted.end(), [clientId](const protocol_response &response) {
             return response.clientId == clientId;
+        });
+    }
+
+    bool command_dispatcher::changes_scene_or_play(const protocol_request &request) const {
+        const command_descriptor *descriptor = mRegistry->find(request.command);
+        if (descriptor == nullptr || has_flag(descriptor->flags, command_flags::READ_ONLY)) {
+            return false;
+        }
+        return descriptor->name == "scene.open" || descriptor->name == "scene.new" ||
+               descriptor->name == "editor.exec_file" || descriptor->name.starts_with("play.") ||
+               acts_on_scene(*descriptor, request.args.root());
+    }
+
+    bool command_dispatcher::has_pending_first() const noexcept {
+        return std::any_of(mPending.begin(), mPending.end(), [](const pending_request &pending) {
+            return pending.goesFirst;
         });
     }
 
@@ -683,6 +737,18 @@ namespace conjure::editor {
             }
         }
 
+        const bool isStale = request.heldSince.has_value() && *request.heldSince != mContext->moment();
+        if (isStale && acts_on_scene(*descriptor, args)) {
+            return make_error_response(
+              id,
+              protocol_error_code::STALE_STATE,
+              std::format(
+                "'{}' was not carried out: another scene was opened or Play changed while the request waited",
+                request.command
+              )
+            );
+        }
+
         core::json::document preconditionDetails = core::json::document::object();
         const std::optional<protocol_error_code> refused = check_preconditions(*descriptor, preconditionDetails);
         if (refused.has_value()) {
@@ -709,6 +775,7 @@ namespace conjure::editor {
         command_invocation invocation{*mContext, args.is_valid() ? args : emptyArgs.root(), request.clientId, {}, {}};
         invocation.takingBack = mSuppressRecording > 0;
         invocation.mayDiscard = request.changedScene != mContext->scene_generation();
+        invocation.heldSince = request.heldSince;
 
         if (has_flag(descriptor->flags, command_flags::ASYNC)) {
             const auto busy = [this, &id, &request]() {
@@ -744,6 +811,7 @@ namespace conjure::editor {
             pending.flags = descriptor->flags;
             pending.clientId = request.clientId;
             pending.deadlineSeconds = now_seconds() + mAsyncTimeoutSeconds;
+            pending.goesFirst = request.goesFirst && changes_scene_or_play(request);
             mPending.push_back(std::move(pending));
             invocation.reply = async_reply(*this, ticket);
             // A handler may complete its reply before returning (an export or a screenshot refused up front, a
@@ -819,6 +887,21 @@ namespace conjure::editor {
             value.result = core::json::document::object();
         }
         return make_ok_response(id, std::move(value.result));
+    }
+
+    bool command_dispatcher::acts_on_scene(const command_descriptor &descriptor, const core::json::value &args) const {
+        if (descriptor.name != "editor.batch") {
+            return is_scene_command(descriptor);
+        }
+        // Element by element: an index walks the array from its start, and a batch can hold a million commands. One
+        // batch inside another is refused before anything runs, so this looks no deeper.
+        for (const core::json::value child : args["commands"]) {
+            const command_descriptor *command = mRegistry->find(child["cmd"].as_string(""));
+            if (command != nullptr && is_scene_command(*command)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     std::optional<protocol_error_code> command_dispatcher::check_preconditions(

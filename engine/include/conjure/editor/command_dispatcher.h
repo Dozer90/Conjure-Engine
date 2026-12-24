@@ -64,6 +64,7 @@ namespace conjure::editor {
                 command_flags flags = command_flags::NONE;
                 u32 clientId = 0;
                 f64 deadlineSeconds = 0.0;                      // infinity: exempt_from_timeout
+                bool goesFirst = false;                         // see has_pending_first()
             };
 
             editor_context *mContext = nullptr;
@@ -126,6 +127,12 @@ namespace conjure::editor {
             void cancel_all(protocol_error_code code, std::string_view message);
 
             /// <summary>
+            /// Answers a request that was held and is not carried out any more; the next resolve_completed() delivers
+            /// it. The audit log has it as refused, or the log, for one that was recorded when it began to wait.
+            /// </summary>
+            void refuse(const protocol_request &request, protocol_error_code code, std::string_view message);
+
+            /// <summary>
             /// Moves the deadline of every pending request 'seconds' later: time the editor stood still where no
             /// request could complete (a system file dialog the person had open) does not count against their
             /// timeout. The editor's file picker calls it with how long its dialog was up. 0 or less changes nothing.
@@ -154,6 +161,18 @@ namespace conjure::editor {
             /// one completed and resolve_completed() has not taken it yet.
             /// </summary>
             [[nodiscard]] bool owes_response(u32 clientId) const noexcept;
+
+            /// <summary>
+            /// True for a request that can change the open scene, replace it or change the play state: an
+            /// editor.exec_file too, whose file may hold any command. An unknown command changes nothing.
+            /// </summary>
+            [[nodiscard]] bool changes_scene_or_play(const protocol_request &request) const;
+
+            /// <summary>
+            /// True while such a request that an action of the person waits for (protocol_request::goesFirst) is still
+            /// pending.
+            /// </summary>
+            [[nodiscard]] bool has_pending_first() const noexcept;
 
             /// <summary>
             /// Completes a parked request (called by async_reply). A failure of client 0 (the UI, which does not
@@ -315,6 +334,17 @@ namespace conjure::editor {
 
         private:
             [[nodiscard]] std::optional<protocol_response> dispatch_internal(const protocol_request &request);
+            /// <summary>
+            /// The audit log's line of an answered or parked request; the log's, for one that was recorded when it
+            /// began to wait and is refused now.
+            /// </summary>
+            void record(const protocol_request &request, const std::optional<protocol_response> &response) const;
+
+            /// <summary>
+            /// True for a command that is meant for the scene its sender knew: it changes, writes, closes or plays it
+            /// or moves its undo history. True for an editor.batch that has one.
+            /// </summary>
+            [[nodiscard]] bool acts_on_scene(const command_descriptor &descriptor, const core::json::value &args) const;
             [[nodiscard]] std::optional<protocol_error_code> check_preconditions(
               const command_descriptor &descriptor,
               core::json::document &details

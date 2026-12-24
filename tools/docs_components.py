@@ -43,7 +43,7 @@ EDITOR_COMPONENTS = (
 )
 BY_SLUG = {item.slug: item for item in EDITOR_COMPONENTS}
 APPLICATION_HEADERS = {
-    "editor_application.h", "editor_context.h", "editor_error.h", "editor_module_consumer.h",
+    "background_imports.h", "editor_application.h", "editor_context.h", "editor_error.h", "editor_module_consumer.h",
     "editor_options.h", "headless_runner.h", "log_category.h", "persist_list.h", "play_controller.h",
     "play_edit_log.h", "project_trust.h", "scene_assets.h", "user_settings.h",
 }

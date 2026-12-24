@@ -442,7 +442,8 @@ every load and before the loads of an asset's dependencies, and which hears at o
 before it was set, so native code that loads need not know about the list. A script has to: `AssetRef.Load()` refuses an
 asset that has no type yet before the manager hears of it, so no script may run while sources are listed.
 `import_deferred_closure()` imports an asset and all it uses side by side, round by round, for a scene that is about to
-open. Both find the source of a sub-asset that only the pulled `.meta` knows by the claim the scan noted.
+open; `deferred_used_by()` names one round of it, for a host that imports them itself between its frames. Both find the
+source of a sub-asset that only the pulled `.meta` knows by the claim the scan noted.
 
 All of it runs on the main thread and ends inside the call, so an import never runs beside hot reload, a delete or a
 cook. Every import takes its sources off the list, whoever asked for it and whatever comes of it: a file that is saved

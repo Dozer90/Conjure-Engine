@@ -637,7 +637,7 @@ namespace conjure::editor::support {
             return core::result<void>::success();
         }
         return invalid_args(
-          "the scene was changed while the request waited for an export, and discard does not count for those "
+          "the scene was changed while the request waited, and discard does not count for those "
           "changes: save the scene, or ask the person and send the request again"
         );
     }

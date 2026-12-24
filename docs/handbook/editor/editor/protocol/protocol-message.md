@@ -20,6 +20,7 @@ kind: header
 | [`protocol_event`](protocol-message/protocol-event.md) |  |
 | [`protocol_request`](protocol-message/protocol-request.md) |  |
 | [`protocol_response`](protocol-message/protocol-response.md) |  |
+| [`scene_moment`](protocol-message/scene-moment.md) | Which scene is open and how often the play state changed: two equal ones have the same scene, in Edit mode or in the same play session. |
 
 ## Constants
 

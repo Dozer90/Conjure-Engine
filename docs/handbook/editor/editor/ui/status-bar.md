@@ -29,6 +29,8 @@ kind: header
 enum class status_segment : u8 {
     AI_PORT = 0,        // "AI port 47820", then ", 1 client" or ", 3 clients" with agents; "AI stdio, 1 client" for
                         // a stdio agent without the TCP server; "" (no segment) with neither
+    IMPORTS,            // "Importing 1220 of 3400", then ": city.fbx (240 MB)" before a large file; "" (no segment)
+                        // when nothing is left to import
     BUILD,              // "Debug · D3D12 · <GPU adapter>", or "Debug · no GPU"
     FPS,                // "60 fps · 16.7 ms" over the last 60 frames, "-- fps" before the first frame was measured
     COUNT

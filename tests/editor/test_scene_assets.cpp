@@ -225,6 +225,78 @@ TEST_SUITE("editor/scene_assets") {
         CHECK(state_of(editor, second) == asset_state::LOADED);
     }
 
+    TEST_CASE("scene_assets - an asset whose import waits is imported next, and asked for once, after that") {
+        // A never-imported asset has no type yet, and one that changed has its old file. Neither may load by request:
+        // the load would run the import inside the edit. Nor may the request come back every frame.
+        const editor_test::busy_clock busy = {};
+        editor_test::headless_editor editor(editor_test::one_worker_options());
+        editor.context().imports().set_clock(&busy);
+        const assets::asset_id changed = import_texture(editor, "changed.png");
+        std::ofstream(editor.project_directory() / "assets" / "changed.png", std::ios::binary | std::ios::app) << "x";
+        editor_test::put_off_pictures(editor, 6);
+        assets::asset_database &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        assets::asset_manager &manager = CONJURE_REQUIRE_NOT_NULL(editor.context().assets());
+        scene_assets &held = editor.context().assets_of_scene();
+        assets::asset_id id = changed;
+        SUBCASE("it changed since its last import") {}
+        SUBCASE("it was never imported") {
+            const std::optional<assets::asset_id> added = database.find_by_path("assets://picture_5.png");
+            REQUIRE(added.has_value());
+            id = *added;
+        }
+        REQUIRE(state_of(editor, id) == asset_state::UNLOADED);
+        usize requests = 0;
+        manager.set_load_hook([&requests](std::span<const assets::asset_id> asked) {
+            requests += asked.size();
+        });
+        held.hold(std::array{id});
+        CHECK(database.next_deferred({.sources = 1}) == std::vector{id});
+        for (int frame = 0; frame < 5; ++frame) {
+            held.look_again();
+        }
+        // The import of another source changes the records, which sends every held asset round again.
+        const std::optional<assets::asset_id> other = database.find_by_path("assets://picture_0.png");
+        REQUIRE(other.has_value());
+        CONJURE_REQUIRE_OK(database.import_deferred_for(std::array{*other}, *editor.context().engine_context().jobs));
+        held.look_again();
+        CHECK(requests == 0);
+        CHECK(state_of(editor, id) == asset_state::UNLOADED);
+        CHECK(database.is_import_deferred(id));
+        // Its turn is the next frame's, and the load follows in the same one.
+        editor.pump(1);
+        CHECK_FALSE(database.is_import_deferred(id));
+        CHECK(editor.context().imports().running());
+        CHECK(requests == 1);
+        CHECK(loads(editor, id));
+        editor.pump(4);
+        CHECK_FALSE(editor.context().imports().running());
+        CHECK(requests == 1);
+        manager.set_load_hook({});
+        editor.context().imports().set_clock(nullptr);
+    }
+
+    TEST_CASE("scene_assets - an asset whose import fails is never asked for") {
+        editor_test::headless_editor editor(editor_test::one_worker_options());
+        editor.log().allow_errors();
+        std::ofstream(editor.project_directory() / "assets" / "broken.png") << "no picture";
+        editor_test::put_off_pictures(editor, 2);
+        const std::optional<assets::asset_id> broken =
+          editor.context().asset_database()->find_by_path("assets://broken.png");
+        REQUIRE(broken.has_value());
+        usize requests = 0;
+        editor.context().assets()->set_load_hook([&requests](std::span<const assets::asset_id> asked) {
+            requests += asked.size();
+        });
+        editor.context().assets_of_scene().hold(std::array{*broken});
+        CHECK(editor_test::pump_until(editor, [&editor]() {
+            return !editor.context().imports().running();
+        }));
+        editor.pump(5);
+        CHECK(requests == 0);
+        CHECK(state_of(editor, *broken) == asset_state::UNLOADED);
+        editor.context().assets()->set_load_hook({});
+    }
+
     TEST_CASE("scene_assets - an asset stays until unloading unused ones finds no reference, and undo loads it again") {
         editor_test::headless_editor editor = {};
         const assets::asset_id texture = import_texture(editor, "wall.png");

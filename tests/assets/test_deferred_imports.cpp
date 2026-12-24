@@ -449,6 +449,25 @@ TEST_SUITE("assets/deferred_imports") {
         CHECK(fixture.database->is_import_deferred(fixture.id_of("old.ta")));   // the scene no longer uses it
     }
 
+    TEST_CASE("asset_database - deferred_used_by names what is known to be needed, and more after each import") {
+        pipeline_fixture fixture = {};
+        fixture.write_source("leaf.ta", "leaf");
+        fixture.write_source("middle.ta", "dep-path leaf.ta\nmiddle");
+        fixture.write_source("scene.ta", "dep-path middle.ta\nscene");
+        fixture.write_source("other.ta", "other");
+        scan_and_defer(fixture);
+        asset_database &database = *fixture.database;
+        const asset_id scene = fixture.id_of("scene.ta");
+        for (const std::string_view next : {"scene.ta", "middle.ta", "leaf.ta"}) {
+            CAPTURE(next);
+            const std::vector<asset_id> needed = database.deferred_used_by(scene);
+            CHECK(needed == std::vector{fixture.id_of(next)});
+            CONJURE_REQUIRE_OK(database.import_deferred_for(needed, fixture.jobs));
+        }
+        CHECK(database.deferred_used_by(scene).empty());
+        CHECK(database.is_import_deferred(fixture.id_of("other.ta")));
+    }
+
     TEST_CASE("asset_database - a reference that was turned round is no cycle while one end is still deferred") {
         pipeline_fixture fixture = {};
         conjure::testing::log_capture logs = {};

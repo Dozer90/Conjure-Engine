@@ -23,6 +23,7 @@ set(CONJURE_EDITOR_TEST_SOURCES
     test_ai_builds_grid_sweeper.cpp
     test_ai_protocol_e2e.cpp
     test_batch_command.cpp
+    test_background_imports.cpp
     test_builtin_commands.cpp
     test_command_catalogue.cpp
     test_command_desc.cpp

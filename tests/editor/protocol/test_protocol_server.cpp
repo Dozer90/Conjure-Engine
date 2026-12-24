@@ -2238,6 +2238,56 @@ TEST_SUITE("editor/protocol/protocol_server") {
         }
     }
 
+    TEST_CASE("protocol_server - a client's requests wait for the imports the start put off, in their order") {
+        // Before its import a source has no type, and what it uses is not known: an answer would leave it out.
+        const editor_test::busy_clock busy = {};
+        editor_test::headless_editor editor(editor_test::one_worker_options());
+        (void) editor.ok("scene.save");
+        editor.context().imports().set_clock(&busy);
+        editor_test::loopback_session session(editor);
+        loopback_client &client = session.client();
+        editor_test::put_off_pictures(editor, 6);
+        const assets::asset_database &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        std::vector<pipelined_command> commands = {};
+
+        SUBCASE("they are answered once every asset has its type") {
+            commands.emplace_back("asset.list", core::json::document::object());
+            commands.emplace_back("session.ping", core::json::document::object());
+            commands.emplace_back("editor.quit", core::json::document::object());
+            client.send_raw(pipelined_packet(commands));
+            editor.pump(2);
+            CHECK(database.deferred_imports().remaining == 2);
+            CHECK_FALSE(editor.application().is_quit_requested());
+            const std::vector<protocol_response> responses = pump_responses(editor, client, commands.size());
+            check_answered_in_order(responses, commands);
+            CHECK(database.deferred_imports().remaining == 0);
+            usize typed = 0;
+            for (const core::json::value asset : responses.front().result.root()["assets"]) {
+                const bool isPicture = asset["path"].as_string("").starts_with("assets://picture_");
+                typed += static_cast<usize>(isPicture && !asset["type"].as_string("").empty());
+            }
+            CHECK(typed == 6);
+        }
+        SUBCASE("what says that the editor is there, or ends it, does not wait") {
+            commands.emplace_back("session.ping", core::json::document::object());
+            commands.emplace_back("editor.quit", core::json::document::object());
+            client.send_raw(pipelined_packet(commands));
+            check_answered_in_order(pump_responses(editor, client, commands.size()), commands);
+            CHECK(editor.application().is_quit_requested());
+            CHECK(database.deferred_imports().remaining > 0);
+        }
+        SUBCASE("those of a client that leaves are dropped") {
+            commands.emplace_back("scene.new", core::json::object({{"name", "never"}, {"discard", true}}));
+            client.send_raw(pipelined_packet(commands));
+            editor.pump(1);
+            client.disconnect();
+            editor.pump(4);
+            CHECK(database.deferred_imports().remaining == 0);
+            CHECK(editor.context().scene_path() == editor_test::TEST_SCENE);
+        }
+        editor.context().imports().set_clock(nullptr);
+    }
+
     TEST_CASE("project.export - discard in a request that waited for the export drops only what its client knew of") {
         // An agent sent the export and editor.quit {discard: true} at once; what the person at the window did while
         // the export ran was dropped without a question.

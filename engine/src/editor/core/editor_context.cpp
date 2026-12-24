@@ -75,6 +75,19 @@ namespace conjure::editor {
             return {};
 #endif
         }
+
+        [[nodiscard]] bool ends_the_project(std::string_view command) noexcept {
+            return command == "editor.quit" || command == "project.open";
+        }
+
+        /// <summary>
+        /// The commands a client gets an answer to while imports the start put off are left: they say that the editor
+        /// is there or end what it does, or are needed for that, and none of them looks at an asset.
+        /// </summary>
+        [[nodiscard]] bool runs_during_imports(std::string_view command) noexcept {
+            return command == "session.hello" || command == "session.ping" || command == "session.subscribe" ||
+                   command == "project.trust" || command == "project.trust_state" || ends_the_project(command);
+        }
     }
 
     /*===========================================================================*/
@@ -112,6 +125,7 @@ namespace conjure::editor {
     editor_context::editor_context(engine::application &engine, editor_host *host, editor_display_mode displayMode) :
         mEngine(&engine),
         mHost(host),
+        mImports(mEvents),
         mDisplayMode(displayMode) {
         mBootstrapProject = compiled_bootstrap_project();
         mConsole.install_sink();
@@ -228,6 +242,7 @@ namespace conjure::editor {
         // then release their sinks and event clients in their destructors.
         mDispatcher->cancel_all(protocol_error_code::CANCELLED, "the engine restarted (project.open)");
         mFrameTasks.clear();
+        cancel_requests_of_the_old_project();
         mScreenshots->cancel_pending();
         mLastScriptConfiguration = "Debug";
         mScriptBuildSucceeded = false;
@@ -236,6 +251,37 @@ namespace conjure::editor {
         // registers its own when it attaches, after this call.
         mUiHost = nullptr;
         bind_engine(engine);
+    }
+
+    void editor_context::cancel_requests_of_the_old_project() {
+        // What waited for the imports was sent to the project that is gone, unlike what came behind a project.open.
+        // An editor.quit or project.open that outlives its export still happens.
+        constexpr std::string_view REASON = "another project was opened while the request waited";
+        std::erase_if(mHeldRequests, [this, REASON](const held_request &held) {
+            if (held.reason != hold_reason::IMPORTS) {
+                return false;
+            }
+            mDispatcher->refuse(held.request, protocol_error_code::CANCELLED, REASON);
+            return true;
+        });
+        // Released, but the frame's requests ended with another client's project.open. An export that never ran takes
+        // the quit behind it along: that quit was meant for afterwards, and would close the new project.
+        std::vector<u32> clientsWithoutExport = {};
+        for (const protocol_request &request : mDeferredInbound) {
+            if (request.heldSince.has_value() && request.command == "project.export") {
+                clientsWithoutExport.push_back(request.clientId);
+            }
+        }
+        std::erase_if(mDeferredInbound, [this, REASON, &clientsWithoutExport](const protocol_request &request) {
+            const bool outlivesExport = request.waited && ends_the_project(request.command) &&
+              std::find(clientsWithoutExport.begin(), clientsWithoutExport.end(), request.clientId) ==
+                clientsWithoutExport.end();
+            if (!request.heldSince.has_value() || outlivesExport) {
+                return false;
+            }
+            mDispatcher->refuse(request, protocol_error_code::CANCELLED, REASON);
+            return true;
+        });
     }
 
     core::json::document editor_context::selection_payload() const {
@@ -311,6 +357,18 @@ namespace conjure::editor {
 
     const engine::project *editor_context::project() const noexcept {
         return mProject.has_value() ? &*mProject : nullptr;
+    }
+
+    scene_moment editor_context::moment() const noexcept {
+        return {.generation = mSceneGeneration, .playStateChanges = mPlay->state_changes()};
+    }
+
+    bool editor_context::is_own_change(const protocol_request &request, const scene_moment &before) const noexcept {
+        if (moment() == before) {
+            return false;
+        }
+        const bool wasMeantForIt = !request.heldSince.has_value() || *request.heldSince == before;
+        return wasMeantForIt || request.command == "scene.open" || request.command == "scene.new";
     }
 
     void editor_context::set_scene_state(bool open, std::string path) {
@@ -491,9 +549,7 @@ namespace conjure::editor {
         // size limit: the server asks here whether anything of it is still held, running or unanswered, and closes
         // it only after that (#356).
         mInbound.clear();
-        if (!mHeldForExport.empty() && export_cancel_flag() == nullptr) {
-            release_held_requests();
-        }
+        release_held_requests();
         if (mServer != nullptr) {
             const usize room = mDeferredInbound.size() < mRequestsPerFrame
                                  ? mRequestsPerFrame - mDeferredInbound.size()
@@ -507,12 +563,12 @@ namespace conjure::editor {
             for (const u32 clientId : closed) {
                 mDispatcher->cancel_client(clientId);
                 unregister_response_sink(clientId);
-                // A script may send project.export and editor.quit and leave: the quit (or the open) still happens.
+                // A script may send its edits, project.export and editor.quit and leave: all of it still happens.
                 const auto isDropped = [clientId](const protocol_request &request) {
                     return request.clientId == clientId && !request.waited;
                 };
                 std::erase_if(mDeferredInbound, isDropped);
-                std::erase_if(mHeldForExport, [&isDropped](const held_request &held) {
+                std::erase_if(mHeldRequests, [&isDropped](const held_request &held) {
                     return isDropped(held.request);
                 });
             }
@@ -534,7 +590,8 @@ namespace conjure::editor {
 
         // 3. Inbound requests (the server capped them). Once a project.open is pending, the engine restarts after
         // this frame and rebind() drops the scene, so the rest wait for the new project (code sweep F091), ahead of
-        // any still held from an earlier frame. An editor.quit or project.open waits for a running export.
+        // any still held from an earlier frame. An editor.quit or project.open waits for a running export, and nearly
+        // everything for the imports the start put off.
         for (usize index = 0; index < mInbound.size(); ++index) {
             if (mHost != nullptr && mHost->has_pending_project_open()) {
                 mDeferredInbound.insert(
@@ -544,16 +601,27 @@ namespace conjure::editor {
                 );
                 break;
             }
-            if (hold_for_export(mInbound[index])) {
+            if (hold_request(mInbound[index])) {
                 continue;
             }
+            const scene_moment before = moment();
+            mInbound[index].goesFirst = mImports.has_waiting_action();
             std::optional<protocol_response> response = mDispatcher->dispatch(mInbound[index]);
             if (response.has_value()) {
                 deliver_response(*response);
             }
+            const bool isOpening = mHost != nullptr && mHost->has_pending_project_open();
+            if (isOpening || is_own_change(mInbound[index], before)) {
+                // Its client's next requests are meant for what it opened or started.
+                follow_own_change(mInbound[index].clientId);
+            }
         }
         mInbound.clear();
 
+        // The imports first: what they bring is there for the scene that asked for it. An action of the person that
+        // waits for them comes after the requests that wait as well: run before them, a Play would take a client's
+        // edits into the game, and a scene.open would hand them to the other scene.
+        mImports.tick(mImports.has_waiting_action() && requests_go_first());
         mSceneAssets.look_again();
 
         // 4, 5. Play, screenshots and the multi-frame tasks.
@@ -580,6 +648,21 @@ namespace conjure::editor {
         }
     }
 
+    bool editor_context::requests_go_first() const {
+        if (mServer != nullptr && mServer->backlog_count() > 0) {
+            return true;   // not read yet: any command can be among them
+        }
+        const bool all = mImports.action_needs_all();
+        const auto goesFirst = [this, all](const protocol_request &request) {
+            return all || mDispatcher->changes_scene_or_play(request);
+        };
+        return mDispatcher->has_pending_first() ||
+               std::any_of(mDeferredInbound.begin(), mDeferredInbound.end(), goesFirst) ||
+               std::any_of(mHeldRequests.begin(), mHeldRequests.end(), [all](const held_request &held) {
+                   return held.reason == hold_reason::IMPORTS && (all || held.changesScene);
+               });
+    }
+
     bool editor_context::holds_work_of(u32 clientId) const noexcept {
         if (mDispatcher->owes_response(clientId)) {
             return true;
@@ -588,23 +671,63 @@ namespace conjure::editor {
             return request.clientId == clientId;
         };
         return std::any_of(mDeferredInbound.begin(), mDeferredInbound.end(), ofClient) ||
-               std::any_of(mHeldForExport.begin(), mHeldForExport.end(), [&ofClient](const held_request &held) {
+               std::any_of(mHeldRequests.begin(), mHeldRequests.end(), [&ofClient](const held_request &held) {
                    return ofClient(held.request);
                });
     }
 
-    bool editor_context::waits_for_export(std::string_view command) const noexcept {
-        return export_cancel_flag() != nullptr && (command == "editor.quit" || command == "project.open");
+    void editor_context::follow_own_change(u32 clientId) {
+        for (std::vector<protocol_request> *requests : {&mInbound, &mDeferredInbound}) {
+            for (protocol_request &request : *requests) {
+                if (request.clientId == clientId) {
+                    request.heldSince.reset();
+                }
+            }
+        }
     }
 
-    bool editor_context::hold_for_export(protocol_request &request) {
+    bool editor_context::waits_for_export(std::string_view command) const noexcept {
+        return export_cancel_flag() != nullptr && ends_the_project(command);
+    }
+
+    bool editor_context::cancel_held_export(u32 clientId) {
+        const usize dropped = std::erase_if(mHeldRequests, [this, clientId](const held_request &held) {
+            if (held.request.clientId != clientId || held.request.command != "project.export" ||
+                held.reason != hold_reason::IMPORTS) {
+                return false;
+            }
+            mDispatcher->refuse(held.request, protocol_error_code::CANCELLED, "project.cancel_export stopped it");
+            return true;
+        });
+        return dropped > 0;
+    }
+
+    void editor_context::keep_without_client(protocol_request &request) {
+        if (request.waited) {
+            return;
+        }
+        request.waited = true;
+        if (mServer == nullptr) {
+            return;
+        }
+        // Recorded now, as accepted, because the audit log knows only the clients that are there. The dispatcher
+        // records it no second time, and logs why when it is refused after all.
+        audit_entry entry = {};
+        entry.command = request.command;
+        entry.args = request.args.root();
+        entry.clientId = request.clientId;
+        entry.async = true;
+        mServer->record_command(entry);
+    }
+
+    bool editor_context::hold_request(protocol_request &request) {
         if (request.command == "project.cancel_export") {
             return false;
         }
         const u32 clientId = request.clientId;
-        const bool isBehind = std::any_of(
-          mHeldForExport.begin(),
-          mHeldForExport.end(),
+        const auto earlier = std::find_if(
+          mHeldRequests.begin(),
+          mHeldRequests.end(),
           [clientId](const held_request &held) {
               return held.request.clientId == clientId;
           }
@@ -612,42 +735,80 @@ namespace conjure::editor {
         const bool isEnding = waits_for_export(request.command);
         // Checked now: a client that has left by the time the request runs has no token any more.
         const bool isAllowed = mServer == nullptr || mServer->access_of_client(clientId) == access_level::FULL_CONTROL;
-        if (!isBehind && !(isEnding && isAllowed)) {
-            return false;
-        }
-        if (isEnding && isAllowed && !request.waited) {
-            request.waited = true;
-            if (mServer != nullptr) {
-                // Recorded now, as accepted, because the audit log knows only the clients that are there. The
-                // dispatcher records it no second time, and logs why when it is refused after all.
-                audit_entry entry = {};
-                entry.command = request.command;
-                entry.args = request.args.root();
-                entry.clientId = clientId;
-                entry.async = true;
-                mServer->record_command(entry);
+        hold_reason reason = hold_reason::EXPORT;
+        if (earlier != mHeldRequests.end()) {
+            reason = earlier->reason;
+        } else if (!(isEnding && isAllowed)) {
+            if (!mImports.running() || runs_during_imports(request.command)) {
+                return false;
             }
+            reason = hold_reason::IMPORTS;
             CONJURE_LOG_INFO(
               LOG_EDITOR,
-              "{} of client {} waits until the running export has ended",
-              request.command,
-              clientId
+              "the requests of client {} wait until the assets are imported ({} left)",
+              clientId,
+              mImports.progress().remaining
             );
         }
-        mHeldForExport.push_back({.request = std::move(request), .sceneEdits = mSceneEdits});
+        const bool isExport = request.command == "project.export";
+        const bool isBehindExport = ends_the_project(request.command) &&
+          std::any_of(mHeldRequests.begin(), mHeldRequests.end(), [clientId](const held_request &held) {
+              return held.request.clientId == clientId && held.request.command == "project.export";
+          });
+        const bool outlivesClient = isEnding || (reason == hold_reason::IMPORTS && (isExport || isBehindExport));
+        if (outlivesClient && isAllowed && !request.waited) {
+            if (isExport) {
+                // The game is exported with the edits sent before it, or it would lack them without a word.
+                for (held_request &held : mHeldRequests) {
+                    if (held.request.clientId == clientId) {
+                        keep_without_client(held.request);
+                    }
+                }
+            }
+            keep_without_client(request);
+            CONJURE_LOG_INFO(
+              LOG_EDITOR,
+              "{} of client {} waits until {}",
+              request.command,
+              clientId,
+              isExport ? "the assets are imported" : "the export has ended"
+            );
+        }
+        if (!request.heldSince.has_value()) {
+            request.heldSince = moment();
+        }
+        const bool changesScene = mDispatcher->changes_scene_or_play(request);
+        mHeldRequests.push_back({
+          .request = std::move(request),
+          .sceneEdits = mSceneEdits,
+          .changesScene = changesScene,
+          .reason = reason,
+        });
         return true;
     }
 
     void editor_context::release_held_requests() {
+        if (mHeldRequests.empty()) {
+            return;
+        }
+        const bool isExporting = export_cancel_flag() != nullptr;
+        const bool isImporting = mImports.running();
+        const auto waits = [isExporting, isImporting](const held_request &held) {
+            return held.reason == hold_reason::EXPORT ? isExporting : isImporting;
+        };
         std::vector<protocol_request> released = {};
-        released.reserve(mHeldForExport.size());
-        for (held_request &held : mHeldForExport) {
+        for (held_request &held : mHeldRequests) {
+            if (waits(held)) {
+                continue;
+            }
             if (held.sceneEdits != mSceneEdits) {
                 held.request.changedScene = mSceneGeneration;
             }
             released.push_back(std::move(held.request));
         }
-        mHeldForExport.clear();
+        std::erase_if(mHeldRequests, [&waits](const held_request &held) {
+            return !waits(held);
+        });
         mDeferredInbound.insert(
           mDeferredInbound.begin(),
           std::make_move_iterator(released.begin()),
@@ -688,6 +849,7 @@ namespace conjure::editor {
         }
         mSceneAssetsSubscription.release();
         mSceneAssets.attach(nullptr, nullptr);
+        mImports.attach(nullptr, nullptr);
     }
 
     void editor_context::add_frame_task(std::unique_ptr<frame_task> task) {
@@ -752,6 +914,7 @@ namespace conjure::editor {
 
     void editor_context::bind_engine(engine::application &engine) {
         const engine::engine_context &context = engine.context();
+        mImports.attach(context.assetDatabase, context.jobs);
         mSceneAssets.attach(context.assets, context.assetDatabase);
         if (context.scenes != nullptr) {
             mSceneAssetsSubscription = context.scenes->active().on_assets_bound().subscribe(

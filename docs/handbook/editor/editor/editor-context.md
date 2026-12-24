@@ -18,7 +18,7 @@ kind: header
 | File | Description |
 |---|---|
 | [`editor_context::debug_draw_flags`](editor-context/editor-context-debug-draw-flags.md) | What the Scene view draws besides the scene (<code>view.<a href="../../engine/renderer/debug-draw/debug-draw.html">debug_draw</a></code>, the options strip&#x27;s icon toggles): the colliders&#x27; shapes, each entity&#x27;s bounds, the grid (on by default), its gizmos (the transform gizmo and the game camera&#x27;s frame; the selection outline shows either way) and its info readouts (off by default). The editor&#x27;s own overlays: the Scene panel paints them, never the renderer&#x27;s debug draw, so no game view shows them. Kept in memory only, never on disk. |
-| [`editor_context::held_request`](editor-context/editor-context-held-request.md) | A request that waits for a running export, and <code>scene_edits()</code> of when it began to. |
+| [`editor_context::held_request`](editor-context/editor-context-held-request.md) | A request that waits, and <code>scene_edits()</code> of when it began to (<code>protocol_request::heldSince</code> has the rest). |
 | [`editor_context::sink_entry`](editor-context/editor-context-sink-entry.md) |  |
 | [`export_status`](editor-context/export-status.md) | How far a <code>project.export</code> is, as its last progress event said. |
 
@@ -32,6 +32,17 @@ kind: header
 | [`frame_task`](editor-context/frame-task.md) | Work the editor advances once per frame (<code>editor.wait_frames</code>, <code>editor.exec_file</code>, the prefab commands that wait for their asset): <code>tick()</code> returns <code>true</code> when the task finished and may be destroyed. A task destroyed before it finished (engine restart, shutdown) releases what it registered on the context and fails its reply with <code>CANCELLED</code> when that is still pending. The engine a task works on is shut down before the task is destroyed, so a task that holds something of the engine (an asset handle) lets go of it in <code>release_engine()</code>, which the context calls while the engine&#x27;s asset manager and database still exist. |
 
 ## Enumerations
+
+### `editor_context::hold_reason` {#symbol-editor-context-hold-reason}
+
+```cpp
+enum class hold_reason : u8 {
+    EXPORT = 0,                     // a running project.export
+    IMPORTS                         // the imports the start put off
+};
+```
+
+What a held request waits for.
 
 ### `editor_context::shading_mode` {#symbol-editor-context-shading-mode}
 
@@ -151,6 +162,7 @@ class script_runtime;
 <!-- doc-content:tests:end -->
 
 <!-- doc-legacy-anchors:start -->
+<a id="constants"></a>
 <a id="constructors"></a>
 <a id="constructors-and-destructors"></a>
 <a id="declaration-summaries"></a>
@@ -305,5 +317,6 @@ class script_runtime;
 <a id="tests"></a>
 <a id="threading-model"></a>
 <a id="type_registry"></a>
+<a id="variable-IMPORT_EXPORT_STEP"></a>
 <a id="variables-and-properties"></a>
 <!-- doc-legacy-anchors:end -->

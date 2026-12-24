@@ -14,7 +14,7 @@
 // theme's status fill, no separators): the leading segment from the left, the trailing ones from the right, 16 px
 // apart.
 //
-//   dot + AI port, clients   ...   build, backend and GPU   fps and ms (monospace)
+//   dot + AI port, clients   imports   ...   build, backend and GPU   fps and ms (monospace)
 //
 // The bar shows no state text: no "Ready" or "Connected", no scene name or unsaved
 // changes (the menu bar's title area marks unsaved changes with its dot), no pins (the Persist panel lists them). The
@@ -22,6 +22,9 @@
 // ("AI port 47820") or a stdio agent is connected without it ("AI stdio"), with the agents after it ("AI port 47820,
 // 1 client"; protocol_server::agent_count: TCP and stdio clients once authenticated, never the in-process AI session
 // panel). While no transport is open nothing leads (the owner: "If that was not active, it would not appear"; 3.16.12).
+//
+// While a windowed editor imports what its start put off (background_imports), a segment counts it: "Importing 1220 /
+// 3400", with the name and size of a file large enough to hold the window up. It is gone once the list is done.
 //
 // The texts are rebuilt into the same strings every frame, so after the first frames drawing it allocates nothing.
 // The bar draws with the kit alone (the kit-only rule of tools/check_style.py), inside a stock_canary_scope, and needs
@@ -35,6 +38,8 @@ namespace conjure::editor::ui {
     enum class status_segment : u8 {
         AI_PORT = 0,        // "AI port 47820", then ", 1 client" or ", 3 clients" with agents; "AI stdio, 1 client" for
                             // a stdio agent without the TCP server; "" (no segment) with neither
+        IMPORTS,            // "Importing 1220 of 3400", then ": city.fbx (240 MB)" before a large file; "" (no segment)
+                            // when nothing is left to import
         BUILD,              // "Debug · D3D12 · <GPU adapter>", or "Debug · no GPU"
         FPS,                // "60 fps · 16.7 ms" over the last 60 frames, "-- fps" before the first frame was measured
         COUNT

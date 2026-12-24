@@ -3,6 +3,7 @@
 #include "conjure/editor/command_desc.h"
 #include "conjure/editor/editor_error.h"
 #include "conjure/editor/protocol/access_token.h"
+#include "conjure/editor/protocol/protocol_message.h"
 
 #include "conjure/core/api.h"
 #include "conjure/core/json/document.h"
@@ -129,9 +130,10 @@ namespace conjure::editor {
         async_reply reply = {};                                     // valid only for ASYNC handlers
         core::json::document errorDetails = core::json::document::object();
         bool takingBack = false;                                    // unrecorded: a step of undo, redo or a rollback
-        // False when the open scene was changed while the request waited for an export: "discard" was not said about
+        // False when the open scene was changed while the request waited: "discard" was not said about
         // those changes. require_clean_or_discard asks it.
         bool mayDiscard = true;
+        std::optional<scene_moment> heldSince = std::nullopt;       // see protocol_request::heldSince
     };
 
     using command_handler = std::function<core::result<command_outcome>(command_invocation &invocation)>;

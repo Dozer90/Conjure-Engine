@@ -73,6 +73,9 @@ namespace conjure::editor::ui {
         // How many of the scenes and prefabs that use a missing asset its question names.
         constexpr usize MISSING_USERS_SHOWN = 8;
 
+        // The status of an asset whose import the start put off, until its turn.
+        constexpr std::string_view WAITING_TITLE = "Waiting to import";
+
         // The view switch, by assets_view.
         constexpr std::array<kit::segment_item, 2> VIEWS = {{{.label = "List"}, {.label = "Tiles"}}};
 
@@ -565,9 +568,13 @@ namespace conjure::editor::ui {
         const u64 revision = database.revision();
         const u64 types = registered_types_key(database.types());
         const u64 scene = context.scene_generation();
-        if (mRowsBuilt && mBuiltDatabase == &database && mBuiltRevision == revision && mBuiltTypes == types &&
-            mBuiltScene == scene && mBuiltFilter == mFilter && mBuiltFolder == mFolder) {
-            return;
+        if (mRowsBuilt && mBuiltDatabase == &database && mBuiltTypes == types && mBuiltScene == scene &&
+            mBuiltFilter == mFilter && mBuiltFolder == mFolder) {
+            const background_imports &imports = context.imports();
+            if (mBuiltRevision == revision ||
+                (imports.running() && imports.clock().now_seconds() - mBuiltAt < IMPORTING_ROWS_SECONDS)) {
+                return;
+            }
         }
         mRowsBuilt = true;
         mBuiltDatabase = &database;
@@ -575,6 +582,7 @@ namespace conjure::editor::ui {
         mBuiltTypes = types;
         mBuiltScene = scene;
         mBuiltFilter = mFilter;
+        mBuiltAt = context.imports().clock().now_seconds();
         // The project's primary assets: each path below assets:// and its record.
         const std::span<const assets::asset_mount> mounts = database.mounts();
         const std::vector<assets::asset_record> records = database.records();
@@ -628,6 +636,7 @@ namespace conjure::editor::ui {
                 row.settingsHash = 0;
                 row.empty = folder.empty;
                 row.problem = false;
+                row.waiting = false;
             }
         }
         const usize folderCount = count;
@@ -664,7 +673,8 @@ namespace conjure::editor::ui {
             row.payloadHash = record.payloadHash;
             row.clip = look.icon == SOUND_TILE_ICON ? record.id : assets::asset_id();
             row.settingsHash = record.settingsHash;
-            row.status.assign(title_of_status(assets::to_string(record.status)));
+            row.waiting = record.status == assets::asset_record_status::OK && database.is_import_deferred(record.id);
+            row.status.assign(row.waiting ? WAITING_TITLE : title_of_status(assets::to_string(record.status)));
             row.uuid = record.id.to_string();
             row.hint = std::format("{}\n{}", row.path, row.uuid);
         }
@@ -953,22 +963,23 @@ namespace conjure::editor::ui {
             while (grid.step()) {
                 for (usize index = grid.first(); index < grid.last(); ++index) {
                     const asset_row &entry = mRows[index];
-                    // What is wrong leads the tooltip: the list says it in its Status column.
-                    const std::string problem = entry.problem ? std::format("{}: {}", entry.status, entry.hint) :
+                    // What is wrong, or still to come, leads the tooltip: the list says it in its Status column.
+                    const bool isNoted = entry.problem || entry.waiting;
+                    const std::string noted = isNoted ? std::format("{}: {}", entry.status, entry.hint) :
                       std::string();
                     grid.tile(index, {
                       .caption = entry.folder ? std::string_view(entry.name) :
                         asset_tile_caption(entry.name, entry.tileIcon),
                       .note = notes ? asset_tile_folder(entry.name) : std::string_view(),
                       .icon = kind_of(context, entry) == clip_kind_shown::MUSIC ? MUSIC_TILE_ICON : entry.tileIcon,
-                      .hint = entry.problem ? problem : entry.hint,
+                      .hint = isNoted ? noted : entry.hint,
                       .thumbnail = entry.picture.is_null() ? 0 :
                         mPictures->show(context, entry.picture, entry.payloadHash),
                       .key = core::hash::fnv1a64(entry.path),
                       .band = entry.tileBand,
                       .mark = entry.problem ? PROBLEM_ICON : std::string_view(),
                       .selected = entry.path == mSelectedPath,
-                      .dimmed = entry.problem,
+                      .dimmed = isNoted,
                     });
                     ++mRowsDrawn;
                 }

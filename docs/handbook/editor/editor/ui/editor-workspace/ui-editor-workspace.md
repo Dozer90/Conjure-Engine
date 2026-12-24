@@ -764,6 +764,8 @@ class CONJURE_API editor_workspace
 <!-- doc-content:notes:end -->
 
 <!-- doc-legacy-anchors:start -->
+<a id="function-draw-import-wait"></a>
+<a id="function-draw-import-wait-1"></a>
 <a id="function-guard-scene"></a>
 <a id="function-guard-scene-1"></a>
 <a id="function-load-layout-once"></a>

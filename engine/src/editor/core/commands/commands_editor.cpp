@@ -71,6 +71,7 @@ namespace conjure::editor::support {
                 usize mNext = 0;
                 std::optional<u64> mWaitingSince = std::nullopt;    // scene_edits() when the file met an export
                 std::optional<u64> mChangedScene = std::nullopt;    // for the rest of the file: see protocol_request
+                std::optional<scene_moment> mHeldSince = std::nullopt;  // of the editor.exec_file, for its requests
                 u32 mClientId = 0;                          // the private client, registered on the first tick
                 u32 mIssuer = 0;
                 bool mKeepGoing = false;
@@ -81,11 +82,13 @@ namespace conjure::editor::support {
                 exec_file_task(
                   std::vector<protocol_request> requests,
                   async_reply reply,
+                  std::optional<scene_moment> heldSince,
                   u32 issuer,
                   bool keepGoing
                 ) :
                     mRequests(std::move(requests)),
                     mReply(reply),
+                    mHeldSince(heldSince),
                     mIssuer(issuer),
                     mKeepGoing(keepGoing) {}
 
@@ -153,12 +156,17 @@ namespace conjure::editor::support {
                         }
                         mWaitingSince.reset();
                         request.changedScene = mChangedScene;
+                        request.heldSince = mHeldSince;
                         request.clientId = mClientId;
                         if (context.project() != nullptr) {
                             headless_runner::expand_placeholders(request, context.project()->root_directory());
                         }
                         mCaptured.reset();
+                        const scene_moment before = context.moment();
                         const std::optional<protocol_response> response = context.dispatcher().dispatch(request);
+                        if (context.is_own_change(request, before)) {
+                            mHeldSince.reset();   // the rest of the file is meant for the scene it opened
+                        }
                         if (!response.has_value()) {
                             mWaiting = true;
                             if (context.dispatcher().has_request_without_timeout(mClientId)) {
@@ -302,7 +310,13 @@ namespace conjure::editor::support {
               headless_runner::parse_command_file(buffer.str())
             );
             invocation.context.add_frame_task(
-              std::make_unique<exec_file_task>(std::move(requests), invocation.reply, invocation.clientId, keepGoing)
+              std::make_unique<exec_file_task>(
+                std::move(requests),
+                invocation.reply,
+                invocation.heldSince,
+                invocation.clientId,
+                keepGoing
+              )
             );
             return command_outcome{};
         }

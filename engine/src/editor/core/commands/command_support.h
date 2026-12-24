@@ -279,7 +279,7 @@ namespace conjure::editor::support {
     [[nodiscard]] core::result<void> require_clean_or_discard(const command_invocation &invocation);
 
     /// <summary>
-    /// Refuses, INVALID_ARGS, to discard changes that were made while the request waited for an export
+    /// Refuses, INVALID_ARGS, to discard changes that were made while the request waited for an export or the imports
     /// (command_invocation::mayDiscard): whoever sent it did not know of them.
     /// </summary>
     [[nodiscard]] core::result<void> require_current_discard(const command_invocation &invocation);

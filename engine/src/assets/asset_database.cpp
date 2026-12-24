@@ -2111,35 +2111,39 @@ asset_id asset_database::source_of_locked(const asset_id &id) const {
     return claim != mSubAssetClaims.end() ? claim->second.source : id;
 }
 
+std::vector<asset_id> asset_database::deferred_used_by(const asset_id &root) const {
+    CONJURE_ASSERT(core::jobs::is_main_thread(), "asset_database::deferred_used_by is main-thread only");
+    if (mDeferred.empty()) {
+        return {};
+    }
+    // The dependency lists are walked by uuid, not through the graph, which leaves out what has no record.
+    std::vector<asset_id> used = {root};
+    core::flat_hash_set<asset_id> seen = {};
+    seen.insert(root);
+    {
+        const std::shared_lock lock(mMutex);
+        for (usize index = 0; index < used.size(); ++index) {
+            const entry *found = find_entry_locked(used[index]);
+            if (found == nullptr || mDeferred.contains(source_of_locked(used[index]))) {
+                continue;   // what a listed source used before says nothing about what it uses now
+            }
+            for (const asset_id &dependency : found->dependencies) {
+                if (seen.insert(dependency).second) {
+                    used.push_back(dependency);
+                }
+            }
+        }
+    }
+    return deferred_among(used);
+}
+
 core::result<import_report> asset_database::import_deferred_closure(
   const asset_id &root,
   core::jobs::job_system &jobs
 ) {
     CONJURE_ASSERT(core::jobs::is_main_thread(), "asset_database::import_deferred_closure is main-thread only");
     import_report total = {};
-    while (!mDeferred.empty()) {
-        // The dependency lists are walked by uuid, not through the graph, which leaves out what has no record.
-        std::vector<asset_id> used = {root};
-        core::flat_hash_set<asset_id> seen = {};
-        seen.insert(root);
-        {
-            const std::shared_lock lock(mMutex);
-            for (usize index = 0; index < used.size(); ++index) {
-                const entry *found = find_entry_locked(used[index]);
-                if (found == nullptr || mDeferred.contains(source_of_locked(used[index]))) {
-                    continue;   // what a listed source used before says nothing about what it uses now
-                }
-                for (const asset_id &dependency : found->dependencies) {
-                    if (seen.insert(dependency).second) {
-                        used.push_back(dependency);
-                    }
-                }
-            }
-        }
-        const std::vector<asset_id> needed = deferred_among(used);
-        if (needed.empty()) {
-            break;
-        }
+    for (std::vector<asset_id> needed = deferred_used_by(root); !needed.empty(); needed = deferred_used_by(root)) {
         CONJURE_TRY_ASSIGN(const import_report round, import_listed(needed, jobs));
         add_to_report(total, round);
         total.changed.insert(total.changed.end(), round.changed.begin(), round.changed.end());

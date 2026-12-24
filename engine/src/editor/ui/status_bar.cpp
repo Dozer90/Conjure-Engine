@@ -54,6 +54,18 @@ namespace conjure::editor::ui {
             std::format_to(std::back_inserter(port), ", {} clients", mAgents);
         }
 
+        std::string &importing = slot(mSegments, status_segment::IMPORTS);
+        importing.clear();
+        const background_imports &imports = context.imports();
+        if (imports.running()) {
+            const assets::deferred_import_progress progress = imports.progress();
+            const u32 done = progress.total - progress.remaining;
+            std::format_to(std::back_inserter(importing), "Importing {} of {}", done, progress.total);
+            if (!imports.large_source().empty()) {
+                std::format_to(std::back_inserter(importing), ": {}", imports.large_source());
+            }
+        }
+
         if (!mAdapterKnown) {
             mAdapter = support::gpu_adapter_name(context);
             mBackend = support::gpu_backend_name(context);
@@ -99,6 +111,9 @@ namespace conjure::editor::ui {
         // otherwise (editor UX round 2, item 17).
         if (online()) {
             strip.segment({.text = segment(status_segment::AI_PORT), .dot = true});
+        }
+        if (!segment(status_segment::IMPORTS).empty()) {
+            strip.segment({.text = segment(status_segment::IMPORTS)});
         }
         strip.segment({.text = segment(status_segment::BUILD), .trailing = true});
         strip.segment({.text = segment(status_segment::FPS), .role = kit::type_role::MONO_SMALL, .trailing = true});

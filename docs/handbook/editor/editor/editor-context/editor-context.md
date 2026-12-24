@@ -67,8 +67,9 @@ class CONJURE_API editor_context
 <tr><td>private</td><td><code class="signature">m<wbr>Export<wbr>Cancel</code></td><td><code class="signature">std::weak_ptr&lt;<span class="k">bool</span>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Export<wbr>Status</code></td><td><code class="signature"><a href="export-status.html">export_status</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFrameTasks</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr>std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="frame-task.html">frame_<wbr>task</a>&gt;&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
-<tr><td>private</td><td><code class="signature">m<wbr>Held<wbr>For<wbr>Export</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="editor-context-held-request.html">held_<wbr>request</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Held<wbr>Requests</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="editor-context-held-request.html">held_<wbr>request</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mHost</code></td><td><code class="signature"><a href="editor-host.html">editor_host</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mImports</code></td><td><code class="signature"><a href="../background-imports/background-imports.html">background_imports</a></code></td><td>—</td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mInbound</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="../protocol/protocol-message/protocol-request.html">protocol_<wbr>request</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Keeps<wbr>Column<wbr>Widths</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mLastLogSeq</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
@@ -161,6 +162,13 @@ class CONJURE_API editor_context
 #### `camera` {#function-camera}
 
 <div class="function-declaration" id="function-camera-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../editor-camera/editor-camera.html">editor_camera</a> &amp;camera() <span class="k">noexcept</span>;</code></pre></div>
+
+#### `cancel_held_export` {#function-cancel-held-export}
+
+<div class="function-declaration" id="function-cancel-held-export-1"><pre><code><span class="k">bool</span> cancel_held_export(
+    <a href="../../../engine/core/types.html#symbol-u32">u32</a> clientId);</code></pre></div>
+
+<p>Answers every <code>project.export</code> of this client that still waits for the imports with <code>CANCELLED</code> and drops it. False when there is none.</p>
 
 #### `close_trust_prompt_for` {#function-close-trust-prompt-for}
 
@@ -284,6 +292,14 @@ class CONJURE_API editor_context
 
 <div class="function-declaration" id="function-host-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="editor-host.html">editor_host</a> *host() <span class="k">noexcept</span>;</code></pre></div>
 
+#### `imports` {#function-imports}
+
+<div class="function-declaration" id="function-imports-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../background-imports/background-imports.html">background_imports</a> &amp;imports() <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The imports the start of a windowed editor put off, and whatever waits for them.</p>
+
+<div class="function-declaration" id="function-imports-2"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> <a href="../background-imports/background-imports.html">background_imports</a> &amp;imports() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
 #### `input` {#function-input}
 
 <div class="function-declaration" id="function-input-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/platform/input/input.html">platform::input</a> *input() <span class="k">noexcept</span>;</code></pre></div>
@@ -306,6 +322,14 @@ class CONJURE_API editor_context
     <span class="k">const</span> <a href="../../../engine/assets/asset-types.html#symbol-asset-id">assets::asset_id</a> &amp;id);</code></pre></div>
 
 <p>True when the asset is the file behind the open scene (<code><a href="#function-names-asset-1">names_asset</a>()</code> of <code><a href="#function-scene-path-1">scene_path</a>()</code>): the one test <code>asset.delete</code> applies before it asks for closeOpenScene and the asset browser before it asks the user. False without an open scene and for a scene that has no path yet.</p>
+
+#### `is_own_change` {#function-is-own-change}
+
+<div class="function-declaration" id="function-is-own-change-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> is_own_change(
+    <span class="k">const</span> <a href="../protocol/protocol-message/protocol-request.html">protocol_request</a> &amp;request,
+    <span class="k">const</span> <a href="../protocol/protocol-message/scene-moment.html">scene_moment</a> &amp;before) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>True when <code>request</code>, just carried out, replaced the scene or changed the play state since <code>before</code>, and what its sender wrote behind it is meant for the new state. So it is for the scene that it opened itself. It is not for a request that waited while another scene came or Play changed: a <code>play.stop</code> then ended somebody else&#x27;s game.</p>
 
 #### `is_unattended` {#function-is-unattended}
 
@@ -343,6 +367,12 @@ class CONJURE_API editor_context
 #### `modules` {#function-modules}
 
 <div class="function-declaration" id="function-modules-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/modules/module-manager/module-manager.html">modules::module_manager</a> *modules() <span class="k">noexcept</span>;</code></pre></div>
+
+#### `moment` {#function-moment}
+
+<div class="function-declaration" id="function-moment-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../protocol/protocol-message/scene-moment.html">scene_moment</a> moment() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The scene that is open and the play state now, to tell later whether either was replaced.</p>
 
 #### `names_asset` {#function-names-asset}
 
@@ -688,7 +718,7 @@ class CONJURE_API editor_context
 
 <div class="function-declaration" id="function-tick-1"><pre><code><span class="k">void</span> tick();</code></pre></div>
 
-<p>The per-frame body (docs 3.2): server poll, completed async replies, inbound requests (capped), play tick, screenshot tick, log events, server flush. Called by the editor layer&#x27;s <code>on_update</code> or by <code>editor_application::headless_tick</code>. Once a request leaves a <code>project.open</code> pending, the requests after it are not dispatched on the project about to close: they are held, in order, and dispatched first in the next tick (within the same cap), after the restart; those of a client that disconnected meanwhile are dropped.</p>
+<p>The per-frame body (docs 3.2): server poll, completed async replies, inbound requests (capped), play tick, screenshot tick, log events, server flush. Called by the editor layer&#x27;s <code>on_update</code> or by <code>editor_application::headless_tick</code>. Once a request leaves a <code>project.open</code> pending, the requests after it are not dispatched on the project about to close: they are held, in order, and dispatched first in the next tick (within the same cap), after the restart; those of a client that disconnected meanwhile are dropped. While imports the start put off are left (<code><a href="#function-imports-1">imports</a>()</code>), a client&#x27;s requests are held the same way: the types and dependencies of those sources are not known yet, and an answer without them would look complete. <code>session.hello</code>, <code>session.ping</code>, <code>session.subscribe</code>, <code>project.trust</code>, <code>project.<a href="../project-trust.html#symbol-trust-state">trust_state</a></code>, <code>editor.quit</code> and <code>project.open</code> run at once, unless the client has an earlier request waiting; <code>project.cancel_export</code> always does. A progress event tells how far the imports are. An action of the person that waits for imports follows the held requests, which were sent before it could happen. A held scene edit is refused with <code>STALE_STATE</code> when another scene was opened or the play state changed meanwhile, unless a request of the same client did that, and <code><a href="#function-rebind-1">rebind</a>()</code> answers what waits for the old project&#x27;s imports with <code>CANCELLED</code>.</p>
 
 #### `trust` {#function-trust}
 
@@ -761,29 +791,49 @@ class CONJURE_API editor_context
 <div class="function-declaration" id="function-bind-engine-1"><pre><code><span class="k">void</span> bind_engine(
     <a href="../../../engine/engine/application/application.html">engine::application</a> &amp;engine);</code></pre></div>
 
+#### `cancel_requests_of_the_old_project` {#function-cancel-requests-of-the-old-project}
+
+<div class="function-declaration" id="function-cancel-requests-of-the-old-project-1"><pre><code><span class="k">void</span> cancel_requests_of_the_old_project();</code></pre></div>
+
+<p><code><a href="#function-rebind-1">rebind</a>()</code> only: answers what waited for the imports of the project that is gone.</p>
+
+#### `follow_own_change` {#function-follow-own-change}
+
+<div class="function-declaration" id="function-follow-own-change-1"><pre><code><span class="k">void</span> follow_own_change(
+    <a href="../../../engine/core/types.html#symbol-u32">u32</a> clientId);</code></pre></div>
+
+<p>A request of this client replaced the scene or changed the play state: what it sent behind that one is meant for the new state (<code>protocol_request::heldSince</code>).</p>
+
 #### `forward_log_events` {#function-forward-log-events}
 
 <div class="function-declaration" id="function-forward-log-events-1"><pre><code><span class="k">void</span> forward_log_events();</code></pre></div>
 
-#### `hold_for_export` {#function-hold-for-export}
+#### `hold_request` {#function-hold-request}
 
-<div class="function-declaration" id="function-hold-for-export-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> hold_for_export(
+<div class="function-declaration" id="function-hold-request-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> hold_request(
     <a href="../protocol/protocol-message/protocol-request.html">protocol_request</a> &amp;request);</code></pre></div>
 
-<p>Takes the request into <code>mHeldForExport</code> and returns <code>true</code> when it waits for the running export, or its client already has one there: a client&#x27;s requests keep their order. <code>project.cancel_export</code> never waits, and neither does what the client&#x27;s token refuses.</p>
+<p>Takes the request into <code>mHeldRequests</code> and returns <code>true</code> when it waits for the running export or for the imports the start put off, or its client already has one there: a client&#x27;s requests keep their order. <code>project.cancel_export</code> never waits, and neither does an ending command that the client&#x27;s token refuses. A <code>project.export</code> that waits for the imports, what its client sent before it, and an <code>editor.quit</code> or <code>project.open</code> behind it, are recorded now and carried out although their client leaves, as they are once the export runs.</p>
 
 #### `holds_work_of` {#function-holds-work-of}
 
 <div class="function-declaration" id="function-holds-work-of-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> holds_work_of(
     <a href="../../../engine/core/types.html#symbol-u32">u32</a> clientId) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>True while something of the client is still with the editor: a request held back behind a <code>project.open</code> or for an export, one that is pending, or an answer not sent yet.</p>
+<p>True while something of the client is still with the editor: a request held back behind a <code>project.open</code>, for an export or for the imports, one that is pending, or an answer not sent yet.</p>
+
+#### `keep_without_client` {#function-keep-without-client}
+
+<div class="function-declaration" id="function-keep-without-client-1"><pre><code><span class="k">void</span> keep_without_client(
+    <a href="../protocol/protocol-message/protocol-request.html">protocol_request</a> &amp;request);</code></pre></div>
+
+<p><code><a href="#function-hold-request-1">hold_request</a>()</code> only: the request is carried out although its client leaves, and the audit log has it.</p>
 
 #### `release_held_requests` {#function-release-held-requests}
 
 <div class="function-declaration" id="function-release-held-requests-1"><pre><code><span class="k">void</span> release_held_requests();</code></pre></div>
 
-<p>The export has ended: hands what waited for it to the frame&#x27;s requests, ahead of the others.</p>
+<p>Hands what waited for something that has ended to the frame&#x27;s requests, ahead of the others. They are looked at again there: one may have to wait for something else now.</p>
 
 #### `report_modules_failed_before` {#function-report-modules-failed-before}
 
@@ -791,6 +841,17 @@ class CONJURE_API editor_context
 
 <p>Logs an ERROR for each module that failed to load before this context existed. The first engine of an editor loads its modules before the Console listens to the log, which replays nothing, so without it the Console says nothing of a plugin that is missing, one that is not built yet for example. A later engine (rebind) starts with the Console listening.</p>
 
+#### `requests_go_first` {#function-requests-go-first}
+
+<div class="function-declaration" id="function-requests-go-first-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> requests_go_first() <span class="k">const</span>;</code></pre></div>
+
+<p>True while requests of clients go before the action of the person that waits for its imports: all that wait, for an action that needs the whole list, and otherwise those that can change the scene or the play state. What such a request started has to end too (an <code>editor.exec_file</code>).</p>
+
 <!-- doc-content:notes:start -->
 
 <!-- doc-content:notes:end -->
+
+<!-- doc-legacy-anchors:start -->
+<a id="function-hold-for-export"></a>
+<a id="function-hold-for-export-1"></a>
+<!-- doc-legacy-anchors:end -->

@@ -61,6 +61,7 @@ set(CONJURE_EDITOR_INCLUDE "${PROJECT_SOURCE_DIR}/engine/include/conjure/editor"
 # conjure_editor_core
 #------------------------------------------------------------------------------
 set(CONJURE_EDITOR_CORE_PUBLIC_HEADERS
+    ${CONJURE_EDITOR_INCLUDE}/background_imports.h
     ${CONJURE_EDITOR_INCLUDE}/builtin_commands.h
     ${CONJURE_EDITOR_INCLUDE}/command_desc.h
     ${CONJURE_EDITOR_INCLUDE}/command_dispatcher.h
@@ -104,6 +105,7 @@ set(CONJURE_EDITOR_CORE_PUBLIC_HEADERS
 )
 
 set(CONJURE_EDITOR_CORE_SOURCES
+    core/background_imports.cpp
     core/builtin_commands.cpp
     core/builtin_theme_data.h
     core/command_dispatcher.cpp

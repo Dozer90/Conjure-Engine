@@ -175,6 +175,13 @@ class CONJURE_API asset_database
 
 <div class="function-declaration" id="function-deferred-imports-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="deferred-import-progress.html">deferred_import_progress</a> deferred_imports() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
+#### `deferred_used_by` {#function-deferred-used-by}
+
+<div class="function-declaration" id="function-deferred-used-by-1"><pre><code>[[<span class="na">nodiscard</span>]] std::vector&lt;<a href="../asset-types.html#symbol-asset-id">asset_id</a>&gt; deferred_used_by(
+    <span class="k">const</span> <a href="../asset-types.html#symbol-asset-id">asset_id</a> &amp;root) <span class="k">const</span>;</code></pre></div>
+
+<p>The deferred sources that an asset and everything it uses need, as far as that is known: what a deferred source uses shows once it is imported, so ask again after an import. Empty when nothing it uses waits.</p>
+
 #### `delete_asset` {#function-delete-asset}
 
 <div class="function-declaration" id="function-delete-asset-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; delete_asset(
@@ -277,7 +284,7 @@ class CONJURE_API asset_database
     <span class="k">const</span> <a href="../asset-types.html#symbol-asset-id">asset_id</a> &amp;root,
     <a href="../../core/jobs/job-system/jobs-job-system.html">core::jobs::job_system</a> &amp;jobs);</code></pre></div>
 
-<p><code><a href="#function-import-deferred-for-1">import_deferred_for</a>()</code> for an asset and everything it uses, directly or not. What a source depends on is known once it is imported, so this goes round by round until nothing it uses waits any more.</p>
+<p><code><a href="#function-import-deferred-for-1">import_deferred_for</a>()</code> for an asset and everything it uses, directly or not: imports what <code><a href="#function-deferred-used-by-1">deferred_used_by</a>()</code> names, round by round, until nothing it uses waits any more.</p>
 
 #### `import_deferred_for` {#function-import-deferred-for}
 

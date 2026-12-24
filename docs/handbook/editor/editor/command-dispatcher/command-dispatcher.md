@@ -93,6 +93,13 @@ class CONJURE_API command_dispatcher
 
 <p>Drops the pending requests of a disconnected client (<code>CANCELLED</code>, logged) and commits its open transaction.</p>
 
+#### `changes_scene_or_play` {#function-changes-scene-or-play}
+
+<div class="function-declaration" id="function-changes-scene-or-play-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> changes_scene_or_play(
+    <span class="k">const</span> <a href="../protocol/protocol-message/protocol-request.html">protocol_request</a> &amp;request) <span class="k">const</span>;</code></pre></div>
+
+<p>True for a request that can change the open scene, replace it or change the play state: an <code>editor.exec_file</code> too, whose file may hold any command. An unknown command changes nothing.</p>
+
 #### `complete` {#function-complete}
 
 <div class="function-declaration" id="function-complete-1"><pre><code><span class="k">void</span> complete(
@@ -170,6 +177,12 @@ class CONJURE_API command_dispatcher
 
 <p>Moves the deadline of every pending request <code>seconds</code> later: time the editor stood still where no request could complete (a system file dialog the person had open) does not count against their timeout. The editor&#x27;s file picker calls it with how long its dialog was up. 0 or less changes nothing.</p>
 
+#### `has_pending_first` {#function-has-pending-first}
+
+<div class="function-declaration" id="function-has-pending-first-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> has_pending_first() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>True while such a request that an action of the person waits for (<code>protocol_request::goesFirst</code>) is still pending.</p>
+
 #### `has_request_without_timeout` {#function-has-request-without-timeout}
 
 <div class="function-declaration" id="function-has-request-without-timeout-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> has_request_without_timeout(
@@ -213,6 +226,15 @@ class CONJURE_API command_dispatcher
     <a href="../../../engine/core/types.html#symbol-u32">u32</a> clientId) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 <div class="function-declaration" id="function-pending-count-2"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/types.html#symbol-usize">usize</a> pending_count() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+#### `refuse` {#function-refuse}
+
+<div class="function-declaration" id="function-refuse-1"><pre><code><span class="k">void</span> refuse(
+    <span class="k">const</span> <a href="../protocol/protocol-message/protocol-request.html">protocol_request</a> &amp;request,
+    <a href="../editor-error.html#symbol-protocol-error-code">protocol_error_code</a> code,
+    std::string_view message);</code></pre></div>
+
+<p>Answers a request that was held and is not carried out any more; the next <code><a href="#function-resolve-completed-1">resolve_completed</a>()</code> delivers it. The audit log has it as refused, or the log, for one that was recorded when it began to wait.</p>
 
 #### `replaying` {#function-replaying}
 
@@ -286,6 +308,14 @@ class CONJURE_API command_dispatcher
 <div class="function-declaration" id="function-access-of-client-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../protocol/access-token.html#symbol-access-level">access_level</a> access_of_client(
     <a href="../../../engine/core/types.html#symbol-u32">u32</a> clientId) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
+#### `acts_on_scene` {#function-acts-on-scene}
+
+<div class="function-declaration" id="function-acts-on-scene-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> acts_on_scene(
+    <span class="k">const</span> <a href="../editor-command/command-descriptor.html">command_descriptor</a> &amp;descriptor,
+    <span class="k">const</span> <a href="../../../engine/core/json/value/json-value.html">core::json::value</a> &amp;args) <span class="k">const</span>;</code></pre></div>
+
+<p>True for a command that is meant for the scene its sender knew: it changes, writes, closes or plays it or moves its undo history. True for an <code>editor.batch</code> that has one.</p>
+
 #### `audit` {#function-audit}
 
 <div class="function-declaration" id="function-audit-1"><pre><code><span class="k">void</span> audit(
@@ -326,6 +356,14 @@ class CONJURE_API command_dispatcher
 
 <div class="function-declaration" id="function-now-seconds-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/types.html#symbol-f64">f64</a> now_seconds() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
+#### `record` {#function-record}
+
+<div class="function-declaration" id="function-record-1"><pre><code><span class="k">void</span> record(
+    <span class="k">const</span> <a href="../protocol/protocol-message/protocol-request.html">protocol_request</a> &amp;request,
+    <span class="k">const</span> std::optional&lt;<a href="../protocol/protocol-message/protocol-response.html">protocol_response</a>&gt; &amp;response) <span class="k">const</span>;</code></pre></div>
+
+<p>The audit log&#x27;s line of an answered or parked request; the log&#x27;s, for one that was recorded when it began to wait and is refused now.</p>
+
 #### `record_outcome` {#function-record-outcome}
 
 <div class="function-declaration" id="function-record-outcome-1"><pre><code><span class="k">void</span> record_outcome(
@@ -336,3 +374,8 @@ class CONJURE_API command_dispatcher
 <!-- doc-content:notes:start -->
 
 <!-- doc-content:notes:end -->
+
+<!-- doc-legacy-anchors:start -->
+<a id="function-edits-scene"></a>
+<a id="function-edits-scene-1"></a>
+<!-- doc-legacy-anchors:end -->

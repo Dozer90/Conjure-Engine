@@ -36,7 +36,7 @@ namespace conjure::editor {
             };
 
             assets::asset_manager *mManager = nullptr;
-            const assets::asset_database *mDatabase = nullptr;
+            assets::asset_database *mDatabase = nullptr;
             std::unordered_map<assets::asset_id, held_asset> mHeld = {};
             u64 mRevision = 0;      // of the asset database, at the last look_again()
 
@@ -55,12 +55,14 @@ namespace conjure::editor {
             /// Lets go of everything and takes the assets of 'manager' from now on, 'database' telling which exist;
             /// null for none. Called with null while the previous ones still exist.
             /// </summary>
-            void attach(assets::asset_manager *manager, const assets::asset_database *database);
+            void attach(assets::asset_manager *manager, assets::asset_database *database);
 
             /// <summary>
             /// Requests the load of each asset that is not held yet and holds it. One the database does not know, has
             /// not imported yet or finds without its source file, and one whose type no module defines now, is only
-            /// remembered, so that look_again() or ask_again() can ask for it once it is there.
+            /// remembered, so that look_again() or ask_again() can ask for it once it is there. One whose import the
+            /// start put off goes to the head of that list (asset_database::advance_deferred), and is not loaded before
+            /// its import, also when there is an older version of it: the edit waits for nothing.
             /// </summary>
             void hold(std::span<const assets::asset_id> ids);
 

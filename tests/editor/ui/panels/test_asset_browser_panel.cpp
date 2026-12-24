@@ -685,6 +685,35 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         CHECK(record().text_of(headers[2]) == "Status");
     }
 
+    TEST_CASE("asset_browser_panel - an asset whose import the start put off says that it waits") {
+        const editor_test::busy_clock busy = {};
+        editor_test::headless_editor editor(editor_test::one_worker_options());
+        editor.context().imports().set_clock(&busy);
+        editor_test::put_off_pictures(editor, 3);
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        frames(scope, panel, editor, 2);
+        const auto waiting = [] {
+            usize count = 0;
+            for (const kit::record_item &row : items_of(kit::widget_kind::TABLE_ROW)) {
+                count += static_cast<usize>(record().text_of(row).ends_with("Waiting to import"));
+            }
+            return count;
+        };
+        CHECK(waiting() == 3);
+        editor.pump(1);
+        frames(scope, panel, editor, 1);
+        CHECK(waiting() == 1);
+        editor.pump(1);
+        frames(scope, panel, editor, 1);
+        CHECK(waiting() == 0);
+        const std::optional<usize> row = listed_row("picture_2.png");
+        REQUIRE(row.has_value());
+        CHECK(record().text_of(items_of(kit::widget_kind::TABLE_ROW)[*row]).ends_with("OK"));
+        editor.context().imports().set_clock(nullptr);
+    }
+
     TEST_CASE("asset_browser_panel - lists the assets mount only, never the rows of another mount") {
         editor_test::headless_editor editor = {};
         (void) editor_test::write_tiny_png(editor.project_directory() / "assets" / "one.png");

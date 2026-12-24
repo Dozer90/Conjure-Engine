@@ -188,6 +188,40 @@ TEST_SUITE("editor/ui/status_bar") {
         CHECK(status_bar::height() == 36.0f);
     }
 
+    TEST_CASE("status_bar - counts the imports the start put off, and names a large file before its turn") {
+        const editor_test::busy_clock busy = {};
+        editor_test::headless_editor editor(editor_test::one_worker_options());
+        editor.context().imports().set_clock(&busy);
+        imgui_frame_scope scope(math::vec2(1024.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        status_bar bar = {};
+        draw_bar(editor, bar, scope);
+        CHECK(bar.segment(status_segment::IMPORTS).empty());
+        CHECK(record().count(kit::widget_kind::LABEL) == 2);
+        editor_test::write_large_png(editor.project_directory() / "assets" / "maps" / "city.png");
+        editor_test::put_off_pictures(editor, 3);
+        draw_bar(editor, bar, scope);
+        CHECK(bar.segment(status_segment::IMPORTS) == "Importing 0 of 4");
+        const kit::record_item *label = nth_label(0);
+        REQUIRE(label != nullptr);
+        CHECK(record().text_of(*label) == "Importing 0 of 4");
+        editor.pump(2);
+        draw_bar(editor, bar, scope);
+        CHECK(bar.segment(status_segment::IMPORTS).starts_with("Importing 2 of 4"));
+        REQUIRE(editor_test::pump_until(editor, [&editor]() {
+            return !editor.context().imports().large_source().empty();
+        }));
+        draw_bar(editor, bar, scope);
+        CHECK(bar.segment(status_segment::IMPORTS).ends_with(" of 4: city.png (16 MB)"));
+        REQUIRE(editor_test::pump_until(editor, [&editor]() {
+            return !editor.context().imports().running();
+        }));
+        draw_bar(editor, bar, scope);
+        CHECK(bar.segment(status_segment::IMPORTS).empty());
+        CHECK(record().count(kit::widget_kind::LABEL) == 2);
+        editor.context().imports().set_clock(nullptr);
+    }
+
     TEST_CASE("status_bar - no scene, unsaved or pins text in any state") {
         // editor UX round 2, item 17: replaces "reports the scene and its unsaved changes and the pins while playing,
         // not the play state" and "names a scene without a file and says when there is none".

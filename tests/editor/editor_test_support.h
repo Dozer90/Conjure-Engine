@@ -736,6 +736,42 @@ namespace editor_test {
     [[nodiscard]] std::filesystem::path write_tiny_png(const std::filesystem::path &path);
 
     /// <summary>
+    /// Writes tiny_png_bytes() followed by zeros up to 16 MB, which an importer passes over: a source that takes long
+    /// by its size (background_imports::LARGE_SOURCE_BYTES).
+    /// </summary>
+    void write_large_png(const std::filesystem::path &path);
+
+    /// <summary>
+    /// A clock that is a step further at every look, a second unless it is told otherwise: whatever has a budget of
+    /// time finds it spent.
+    /// </summary>
+    class busy_clock final : public conjure::core::clock {
+        private:
+            mutable conjure::f64 mNowSeconds = 0.0;
+            conjure::f64 mStepSeconds = 1.0;
+
+        public:
+            busy_clock() = default;
+            explicit busy_clock(conjure::f64 stepSeconds) :
+                mStepSeconds(stepSeconds) {}
+
+        public:
+            [[nodiscard]] conjure::f64 now_seconds() const noexcept override;
+            void sleep_until(conjure::f64 seconds) override;
+    };
+
+    /// <summary>
+    /// An editor whose job system has one worker, so that a batch of background imports is two sources.
+    /// </summary>
+    [[nodiscard]] headless_editor_options one_worker_options();
+
+    /// <summary>
+    /// Writes 'count' new pictures, assets://picture_0.png and on, then puts the import of every new and changed
+    /// source off, as the start of a windowed editor does.
+    /// </summary>
+    void put_off_pictures(headless_editor &editor, conjure::usize count);
+
+    /// <summary>
     /// Writes a mono 16-bit WAV of 'seconds' of silence at 8 kHz and returns the path.
     /// </summary>
     [[nodiscard]] std::filesystem::path write_silent_wav(const std::filesystem::path &path, conjure::f64 seconds);

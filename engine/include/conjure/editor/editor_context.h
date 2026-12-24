@@ -1,5 +1,6 @@
 #pragma once
 
+#include "conjure/editor/background_imports.h"
 #include "conjure/editor/command_dispatcher.h"
 #include "conjure/editor/command_registry.h"
 #include "conjure/editor/console_buffer.h"
@@ -217,11 +218,21 @@ namespace conjure::editor {
 
         private:
             /// <summary>
-            /// A request that waits for a running export, and scene_edits() of when it began to.
+            /// What a held request waits for.
+            /// </summary>
+            enum class hold_reason : u8 {
+                EXPORT = 0,                     // a running project.export
+                IMPORTS                         // the imports the start put off
+            };
+
+            /// <summary>
+            /// A request that waits, and scene_edits() of when it began to (protocol_request::heldSince has the rest).
             /// </summary>
             struct held_request {
                 protocol_request request = {};
                 u64 sceneEdits = 0;
+                bool changesScene = false;      // command_dispatcher::changes_scene_or_play()
+                hold_reason reason = hold_reason::EXPORT;
             };
 
             struct sink_entry {
@@ -251,6 +262,7 @@ namespace conjure::editor {
             console_buffer mConsole{};
             selection_set mSelection = {};
             core::event_subscription mSelectionSubscription = {};
+            background_imports mImports;
             scene_assets mSceneAssets = {};
             core::event_subscription mSceneAssetsSubscription = {};     // to the scene's on_assets_bound()
             u32 mEditingWork = 0;                           // see editing_work
@@ -263,8 +275,9 @@ namespace conjure::editor {
             // Requests polled behind a project.open, held for the next tick so they run on the new project; rebind()
             // keeps them (code sweep F091).
             std::vector<protocol_request> mDeferredInbound = {};
-            // An editor.quit or project.open sent while an export runs, and what its client sent after it.
-            std::vector<held_request> mHeldForExport = {};
+            // An editor.quit or project.open sent while an export runs, nearly everything sent while imports the start
+            // put off are left, and what its client sent after it. All of one client's wait for the same thing.
+            std::vector<held_request> mHeldRequests = {};
             std::vector<protocol_response> mResponses = {};
             std::vector<sink_entry> mResponseSinks = {};
             std::vector<std::unique_ptr<frame_task>> mFrameTasks = {};
@@ -387,6 +400,17 @@ namespace conjure::editor {
 
             [[nodiscard]] console_buffer &console() noexcept {
                 return mConsole;
+            }
+
+            /// <summary>
+            /// The imports the start of a windowed editor put off, and whatever waits for them.
+            /// </summary>
+            [[nodiscard]] background_imports &imports() noexcept {
+                return mImports;
+            }
+
+            [[nodiscard]] const background_imports &imports() const noexcept {
+                return mImports;
             }
 
             /// <summary>
@@ -753,6 +777,22 @@ namespace conjure::editor {
             }
 
             /// <summary>
+            /// The scene that is open and the play state now, to tell later whether either was replaced.
+            /// </summary>
+            [[nodiscard]] scene_moment moment() const noexcept;
+
+            /// <summary>
+            /// True when 'request', just carried out, replaced the scene or changed the play state since 'before', and
+            /// what its sender wrote behind it is meant for the new state. So it is for the scene that it opened
+            /// itself. It is not for a request that waited while another scene came or Play changed: a play.stop then
+            /// ended somebody else's game.
+            /// </summary>
+            [[nodiscard]] bool is_own_change(
+              const protocol_request &request,
+              const scene_moment &before
+            ) const noexcept;
+
+            /// <summary>
             /// Resolves a scene argument to the canonical asset path the database registers: a "scheme://" path
             /// keeps its scheme, anything else is relative to assets://; the relative part gets forward slashes
             /// and loses empty, "." and resolvable ".." segments and any leading separator; ".scene.json" is
@@ -972,6 +1012,15 @@ namespace conjure::editor {
             /// after it are not dispatched on the project about to close: they are held, in order, and dispatched
             /// first in the next tick (within the same cap), after the restart; those of a client that disconnected
             /// meanwhile are dropped (code sweep F091).
+            /// While imports the start put off are left (imports()), a client's requests are held the same way: the
+            /// types and dependencies of those sources are not known yet, and an answer without them would look
+            /// complete. session.hello, session.ping, session.subscribe, project.trust, project.trust_state,
+            /// editor.quit and project.open run at once, unless the client has an earlier request waiting;
+            /// project.cancel_export always does. A progress event tells how far the imports are. An action of the
+            /// person that waits for imports follows the held requests, which were sent before it could happen. A held
+            /// scene edit is refused with STALE_STATE when another scene was opened or the play state changed
+            /// meanwhile, unless a request of the same client did that, and rebind() answers what waits for the old
+            /// project's imports with CANCELLED.
             /// </summary>
             void tick();
 
@@ -982,6 +1031,12 @@ namespace conjure::editor {
             /// </summary>
             void register_response_sink(u32 clientId, response_sink sink, u32 issuer = 0);
             void unregister_response_sink(u32 clientId);
+
+            /// <summary>
+            /// Answers every project.export of this client that still waits for the imports with CANCELLED and drops
+            /// it. False when there is none.
+            /// </summary>
+            bool cancel_held_export(u32 clientId);
 
             /// <summary>
             /// The client on whose behalf 'clientId' sends its requests, through any number of files; itself for a
@@ -1050,19 +1105,46 @@ namespace conjure::editor {
 
             /// <summary>
             /// True while something of the client is still with the editor: a request held back behind a
-            /// project.open or for an export, one that is pending, or an answer not sent yet.
+            /// project.open, for an export or for the imports, one that is pending, or an answer not sent yet.
             /// </summary>
             [[nodiscard]] bool holds_work_of(u32 clientId) const noexcept;
 
             /// <summary>
-            /// Takes the request into mHeldForExport and returns true when it waits for the running export, or its
-            /// client already has one there: a client's requests keep their order. project.cancel_export never waits,
-            /// and neither does what the client's token refuses.
+            /// Takes the request into mHeldRequests and returns true when it waits for the running export or for the
+            /// imports the start put off, or its client already has one there: a client's requests keep their order.
+            /// project.cancel_export never waits, and neither does an ending command that the client's token refuses.
+            /// A project.export that waits for the imports, what its client sent before it, and an editor.quit or
+            /// project.open behind it, are recorded now and carried out although their client leaves, as they are once
+            /// the export runs.
             /// </summary>
-            [[nodiscard]] bool hold_for_export(protocol_request &request);
+            [[nodiscard]] bool hold_request(protocol_request &request);
 
             /// <summary>
-            /// The export has ended: hands what waited for it to the frame's requests, ahead of the others.
+            /// hold_request() only: the request is carried out although its client leaves, and the audit log has it.
+            /// </summary>
+            void keep_without_client(protocol_request &request);
+
+            /// <summary>
+            /// True while requests of clients go before the action of the person that waits for its imports: all that
+            /// wait, for an action that needs the whole list, and otherwise those that can change the scene or the play
+            /// state. What such a request started has to end too (an editor.exec_file).
+            /// </summary>
+            [[nodiscard]] bool requests_go_first() const;
+
+            /// <summary>
+            /// rebind() only: answers what waited for the imports of the project that is gone.
+            /// </summary>
+            void cancel_requests_of_the_old_project();
+
+            /// <summary>
+            /// A request of this client replaced the scene or changed the play state: what it sent behind that one is
+            /// meant for the new state (protocol_request::heldSince).
+            /// </summary>
+            void follow_own_change(u32 clientId);
+
+            /// <summary>
+            /// Hands what waited for something that has ended to the frame's requests, ahead of the others. They are
+            /// looked at again there: one may have to wait for something else now.
             /// </summary>
             void release_held_requests();
     };

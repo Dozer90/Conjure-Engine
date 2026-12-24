@@ -468,8 +468,14 @@ namespace conjure::assets {
             );
 
             /// <summary>
-            /// import_deferred_for() for an asset and everything it uses, directly or not. What a source depends on is
-            /// known once it is imported, so this goes round by round until nothing it uses waits any more.
+            /// The deferred sources that an asset and everything it uses need, as far as that is known: what a deferred
+            /// source uses shows once it is imported, so ask again after an import. Empty when nothing it uses waits.
+            /// </summary>
+            [[nodiscard]] std::vector<asset_id> deferred_used_by(const asset_id &root) const;
+
+            /// <summary>
+            /// import_deferred_for() for an asset and everything it uses, directly or not: imports what
+            /// deferred_used_by() names, round by round, until nothing it uses waits any more.
             /// </summary>
             [[nodiscard]] core::result<import_report> import_deferred_closure(
               const asset_id &root,
