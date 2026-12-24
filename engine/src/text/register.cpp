@@ -185,7 +185,11 @@ namespace conjure::text {
         }
     }
 
-    core::result<void> register_asset_types(assets::asset_type_registry &types, assets::importer_registry &importers) {
+    core::result<void> register_asset_types(
+      assets::asset_type_registry &types,
+      assets::importer_registry &importers,
+      core::jobs::job_system *jobs
+    ) {
         assets::asset_type_desc font = assets::make_asset_type_desc<font_family>(
           std::make_unique<detail::font_family_loader>(),
           detail::FONT_TYPE_VERSION,
@@ -197,7 +201,7 @@ namespace conjure::text {
         CONJURE_TRY(types.register_type(register_source_type(FONT_FILE_TYPE_NAME)));
         CONJURE_TRY(types.register_type(register_source_type(FONT_LICENCE_TYPE_NAME)));
 
-        CONJURE_TRY(importers.register_importer(std::make_unique<detail::font_importer>()));
+        CONJURE_TRY(importers.register_importer(std::make_unique<detail::font_importer>(jobs)));
         CONJURE_TRY(importers.register_importer(std::make_unique<detail::font_file_importer>()));
         CONJURE_TRY(importers.register_importer(std::make_unique<detail::font_licence_importer>()));
         return core::status::success();

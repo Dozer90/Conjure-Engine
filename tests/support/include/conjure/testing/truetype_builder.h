@@ -16,13 +16,14 @@
 // GSUB: a few characters, each a box one cell (600 units of 1000) wide, a spacer, three ligature glyphs that keep the
 // cell advance but reach one cell to the left (a negative bearing), a glyph two cells wide and a combining mark.
 //
-// Seven additions are opt-in, so the default font keeps its bytes: outline glyphs
+// Eight additions are opt-in, so the default font keeps its bytes: outline glyphs
 // (ligature_font_options::outlineGlyphs: 'o', a ring of two contours with quadratic off-curve points whose inner
 // contour is a hole, and 'v', a triangle), a 'kern' table (ligature_font_options::kernPairs, version 0 with one
 // format 0 subtable), a GPOS table (ligature_font_options::gpos, built by build_gpos from pair adjustment
 // subtables, pair_format1 and pair_format2), more mapped characters (ligature_font_options::extraCharacters), a
 // 'name' table (ligature_font_options::nameRecords, format 0), any other table a test writes itself
-// (ligature_font_options::extraTables), and CFF outlines in place of the TrueType ones (an OpenType .otf,
+// (ligature_font_options::extraTables), glyphs of very many points or contours
+// (ligature_font_options::stressGlyphs), and CFF outlines in place of the TrueType ones (an OpenType .otf,
 // ligature_font_options::cffOutlines), CID-keyed if asked (ligature_font_options::cffCidKeyed).
 //
 // The standard calt (make_standard_calt) replays the spike's cases: "->" through a format 3 rule and an extension
@@ -299,6 +300,17 @@ namespace conjure::testing {
     };
 
     /// <summary>
+    /// The glyphs ligature_font_options::stressGlyphs adds after the overlap glyphs, in this order: outlines 15 em wide
+    /// and high that a hostile font would hold, to test what bounds a rasteriser's work. FreeType itself draws no glyph
+    /// of more than 16 em.
+    /// </summary>
+    enum class stress_glyph : u16 {
+        ZIGZAG = 0,             // '$': one contour of 14,000 points, every line from the bottom to the top or back
+        BOXES,                  // '%': 4,000 boxes, each over a part of its neighbours, clockwise
+        COUNT
+    };
+
+    /// <summary>
     /// A record of a test 'name' table: its platform, encoding, language and name ids and its text, stored as UTF-16
     /// big-endian, or as one byte per code unit on the Macintosh platform (1).
     /// </summary>
@@ -322,6 +334,8 @@ namespace conjure::testing {
         u16 extraGlyphs = 0;
         // The extra glyphs get the box outline of the mapped characters, so their alternates need atlas rectangles.
         bool extraGlyphsInked = false;
+        // Not 0, with extraGlyphsInked: how wide the extra glyphs' boxes are, in font units.
+        u16 extraGlyphWidth = 0;
         // Not 0: '~' maps to this glyph (an extra one), so a test can start a chain of substitutions anywhere.
         u16 tildeGlyph = 0;
         // Not 0: '=' maps through the character map's glyphIdArray, its segment's idDelta this value (which
@@ -334,6 +348,11 @@ namespace conjure::testing {
         bool outlineGlyphs = false;
         // The glyphs of overlap_glyph, mapped from '+', '@' and '#' (overlap_glyph_id gives their ids).
         bool overlapGlyphs = false;
+        // The glyphs of stress_glyph, mapped from '$' and '%' (stress_glyph_id gives their ids).
+        bool stressGlyphs = false;
+        // With stressGlyphs: this many composite glyphs of a few bytes each, all of them the zigzag at a twentieth of
+        // its size, so one em wide and high. They follow the stress glyphs and are mapped from U+4E00 on.
+        u16 stressComposites = 0;
         // Not empty: a 'kern' table of these pairs (sorted by the table as the format requires).
         std::vector<kern_pair> kernPairs = {};
         // Not empty: the font's GPOS table, these bytes (build_gpos).
@@ -346,7 +365,8 @@ namespace conjure::testing {
         // More tables, each a four-character tag the font does not have already and its bytes.
         std::vector<std::pair<std::string, std::vector<std::byte>>> extraTables = {};
         // The font is an OpenType .otf: a 'CFF ' table with the same boxes in place of 'glyf' and 'loca'. Not with
-        // outlineGlyphs or overlapGlyphs, and for 229 glyphs at most (the predefined charset it names has no more).
+        // outlineGlyphs, overlapGlyphs or stressGlyphs, and for 229 glyphs at most (the predefined charset it names has
+        // no more).
         bool cffOutlines = false;
         // With cffOutlines: the 'CFF ' table is CID-keyed, as those of large CJK families are. Its top dictionary has
         // the registry first and numbers of every form, two font dictionaries share the glyphs, and the second half of
@@ -356,7 +376,8 @@ namespace conjure::testing {
 
     /// <summary>
     /// The characters the font maps: ' ', '!', '-', '.', '=', '>', '<', 'a', '0' and 'x' (and U+0301 to the mark, '~'
-    /// when tildeGlyph is set, 'o' and 'v' with outlineGlyphs, and '+', '@' and '#' with overlapGlyphs).
+    /// when tildeGlyph is set, 'o' and 'v' with outlineGlyphs, '+', '@' and '#' with overlapGlyphs, and '$' and '%'
+    /// with stressGlyphs).
     /// </summary>
     inline constexpr std::string_view LIGATURE_FONT_CHARACTERS = " !-.=><a0x";
 
@@ -400,6 +421,16 @@ namespace conjure::testing {
     [[nodiscard]] constexpr u16 overlap_glyph_id(const ligature_font_options &options, overlap_glyph glyph) noexcept {
         const u16 outlines = options.outlineGlyphs ? static_cast<u16>(outline_glyph::COUNT) : u16{0};
         const u32 first = static_cast<u32>(outline_glyph_id(options, outline_glyph::RING)) + outlines;
+        return static_cast<u16>(first + static_cast<u16>(glyph));
+    }
+
+    /// <summary>
+    /// The glyph id of a stress glyph in a font make_ligature_font builds with these options (stressGlyphs on): after
+    /// the overlap glyphs, when the font has them.
+    /// </summary>
+    [[nodiscard]] constexpr u16 stress_glyph_id(const ligature_font_options &options, stress_glyph glyph) noexcept {
+        const u16 overlaps = options.overlapGlyphs ? static_cast<u16>(overlap_glyph::COUNT) : u16{0};
+        const u32 first = static_cast<u32>(overlap_glyph_id(options, overlap_glyph::CROSS)) + overlaps;
         return static_cast<u16>(first + static_cast<u16>(glyph));
     }
 

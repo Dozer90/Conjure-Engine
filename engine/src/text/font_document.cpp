@@ -502,7 +502,8 @@ namespace conjure::text {
                 }
 
                 /// <summary>
-                /// An array of positive numbers, of one at least unless it 'mayBeEmpty'.
+                /// An array of positive numbers, of one at least unless it 'mayBeEmpty', and of MAX_FONT_SIZE_COUNT at
+                /// most.
                 /// </summary>
                 [[nodiscard]] std::optional<std::vector<f64>> read_positive_numbers(
                   const font_document_member &member,
@@ -510,6 +511,15 @@ namespace conjure::text {
                   bool mayBeEmpty
                 ) {
                     std::vector<f64> numbers = {};
+                    if (yyjson_arr_size(member.value) > MAX_FONT_SIZE_COUNT) {
+                        fail(
+                          font_error::FONT_VALUE_INVALID,
+                          pointer,
+                          line_of(member.key, 1),
+                          std::format("'{}' holds more than {} numbers", member.name, MAX_FONT_SIZE_COUNT)
+                        );
+                        return std::nullopt;
+                    }
                     bool valid = yyjson_is_arr(member.value) && (mayBeEmpty || yyjson_arr_size(member.value) != 0);
                     if (valid) {
                         yyjson_arr_iter iterator = yyjson_arr_iter_with(member.value);

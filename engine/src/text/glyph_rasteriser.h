@@ -43,13 +43,15 @@ namespace conjure::text::detail {
 
     /// <summary>
     /// A rasterised glyph's image, coverage or distances: its size in pixels (0 for a glyph with no ink) and the
-    /// bearing of its top left corner from the pen position (x to the right, y up).
+    /// bearing of its top left corner from the pen position (x to the right, y up). 'work' estimates what loading and
+    /// rendering it takes, a distance of a field counting 1; a glyph with no ink has some too.
     /// </summary>
     struct glyph_image_info {
         u16 width = 0;
         u16 height = 0;
         i16 bearingX = 0;
         i16 bearingY = 0;
+        u64 work = 0;
     };
 
     /// <summary>

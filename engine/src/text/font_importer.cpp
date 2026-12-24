@@ -13,7 +13,6 @@
 #include "conjure/assets/assets_error.h"
 #include "conjure/core/containers/flat_hash_map.h"
 #include "conjure/core/error.h"
-#include "conjure/core/jobs/job_system.h"
 #include "conjure/core/log.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/core/vfs/path_utils.h"
@@ -524,18 +523,24 @@ namespace conjure::text::detail {
                     );
                 }
             }
-            std::vector<u16> buckets = {};
+            // Many products round to one size, so each is marked instead of collected.
+            std::vector<bool> asked(usize{FONT_ATLAS_MAX_BUCKET_QUARTER_PX} + 1, false);
+            const std::vector<f64> scales = document.effective_raster_scales();
             for (const f64 size : pixels) {
-                for (const f64 scale : document.effective_raster_scales()) {
+                for (const f64 scale : scales) {
                     const f64 quarters = std::round(size * scale * 4.0);
                     // Text is laid out from 1 px on. The comparison is false for a product that is not finite.
                     if (quarters >= 4.0 && quarters <= static_cast<f64>(FONT_ATLAS_MAX_BUCKET_QUARTER_PX)) {
-                        buckets.push_back(static_cast<u16>(quarters));
+                        asked[static_cast<usize>(quarters)] = true;
                     }
                 }
             }
-            std::sort(buckets.begin(), buckets.end());
-            buckets.erase(std::unique(buckets.begin(), buckets.end()), buckets.end());
+            std::vector<u16> buckets = {};
+            for (usize quarters = 0; quarters < asked.size(); ++quarters) {
+                if (asked[quarters]) {
+                    buckets.push_back(static_cast<u16>(quarters));
+                }
+            }
             return buckets;
         }
 
@@ -570,14 +575,15 @@ namespace conjure::text::detail {
           std::string_view path,
           const glyph_bake_faults &faults
         ) {
-            if (faults.refused != 0) {
+            if (!faults.refused.empty()) {
                 context.add_warning(
                   std::format(
-                    "{} glyph(s) of faces.{} '{}' cannot be baked and draw as a box, the first {}: {}",
-                    faults.refused,
+                    "{} glyph(s) of faces.{} '{}' cannot be baked, so a fallback or the missing glyph draws their "
+                    "characters, the first {}: {}",
+                    faults.refused.size(),
                     name,
                     path,
-                    font_importer_glyph_name(face, faults.firstRefused),
+                    font_importer_glyph_name(face, faults.refused.front()),
                     faults.refusal
                   )
                 );
@@ -596,8 +602,22 @@ namespace conjure::text::detail {
             }
         }
 
+        // Takes the characters of the glyphs without an image at some size out of the face, so the font does not claim
+        // to draw them and a fallback is asked.
+        void font_importer_drop_refused(font_face_data &face, std::span<const u16> refused) {
+            if (refused.empty()) {
+                return;
+            }
+            std::vector<bool> dropped(face.advances.size(), false);
+            for (const u16 glyph : refused) {
+                dropped[glyph] = true;
+            }
+            std::erase_if(face.characters, [&dropped](const auto &entry) { return dropped[entry.second]; });
+        }
+
         // Bakes the family's glyph images from its faces' font programs, and drops the programs.
         [[nodiscard]] core::result<void> font_importer_bake(
+          core::jobs::job_system *jobs,
           assets::import_context &context,
           const font_document &document,
           std::span<const f64> listedSizes,
@@ -641,8 +661,7 @@ namespace conjure::text::detail {
             }
 
             glyph_bake_failure failure = {};
-            std::optional<glyph_bake_result> baked =
-              bake_glyphs(*rasteriser, desc, core::jobs::job_system::current(), failure);
+            std::optional<glyph_bake_result> baked = bake_glyphs(*rasteriser, desc, jobs, failure);
             if (!baked.has_value()) {
                 const std::string *path = document.faces.path_of(failure.style);
                 return core::make_error(
@@ -666,6 +685,7 @@ namespace conjure::text::detail {
                       baked->faults[index]
                     );
                 }
+                font_importer_drop_refused(data.faces[index], baked->faults[index].refused);
                 data.faces[index].program = {};
             }
             data.atlas = std::move(baked->atlas);
@@ -676,6 +696,11 @@ namespace conjure::text::detail {
     /*=======================================================================*/
     /*=======================================================================*/
     // font_importer
+
+    font_importer::font_importer(core::jobs::job_system *jobs) noexcept :
+        mJobs(jobs) {}
+
+    font_importer::~font_importer() {}
 
     std::string_view font_importer::id() const noexcept {
         return FONT_IMPORTER_ID;
@@ -801,7 +826,7 @@ namespace conjure::text::detail {
             data.head.familyName = font_importer_document_stem(sourcePath);
         }
         if (data.head.mode != font_render_mode::DYNAMIC) {
-            CONJURE_TRY(font_importer_bake(context, document, listed.sizesPx, data));
+            CONJURE_TRY(font_importer_bake(mJobs, context, document, listed.sizesPx, data));
         }
 
         data.head.licenceType = document.effective_licence_type();

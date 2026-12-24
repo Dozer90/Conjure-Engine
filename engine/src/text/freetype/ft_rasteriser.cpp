@@ -5,6 +5,7 @@
 #include <freetype/ftmodapi.h>
 #include <freetype/ftoutln.h>
 
+#include <algorithm>
 #include <climits>
 #include <cmath>
 #include <cstring>
@@ -18,6 +19,8 @@
 
 static_assert(FT_Err_Invalid_Argument == CONJURE_FREETYPE_INVALID_ARGUMENT,
               "the boundary's invalid-argument code is FreeType's");
+static_assert(FT_Err_Raster_Overflow == CONJURE_FREETYPE_OUTLINE_TOO_COMPLEX,
+              "the boundary's too-complex code is FreeType's");
 
 struct conjure_freetype_context {
     const conjure_freetype_services *services = nullptr;
@@ -32,6 +35,8 @@ struct conjure_freetype_face {
     conjure_freetype_glyph_request loaded = {};
     bool hasLoaded = false;
     bool rendered = false;
+    // What rendering the loaded outline's coverage takes (conjure_freetype_glyph_image::work).
+    std::uint64_t coverageWork = 0;
     // The size last set on the face, in 26.6 pixels; 0 when none was.
     FT_F26Dot6 sizeSet = 0;
 };
@@ -45,6 +50,9 @@ namespace conjure::text::detail {
 
         // The largest em the component rasterises, in pixels: the glyph pool's size key stops below it.
         constexpr float FT_MAX_SIZE_PX = 16384.0f;
+
+        // The widest and highest glyph FreeType renders, in em.
+        constexpr unsigned int FT_MAX_GLYPH_EMS = 16;
 
         void *ft_memory_allocate(FT_Memory memory, long size) {
             const conjure_freetype_context *context = static_cast<const conjure_freetype_context *>(memory->user);
@@ -97,6 +105,86 @@ namespace conjure::text::detail {
               request.hinting == CONJURE_FREETYPE_HINTING_NONE;
         }
 
+        /*-------------------------------------------------------------------*/
+        // The work of a coverage image
+
+        // What a point counts besides the cells its edge crosses: it is loaded, scaled and hinted.
+        constexpr double FT_COVERAGE_POINT_WORK = 16.0;
+
+        struct edge_box {
+            double width = 0.0;
+            double height = 0.0;
+        };
+
+        // The box of an edge and its control points in pixels, from 26.6 coordinates.
+        [[nodiscard]] edge_box box_of_edge(
+          const FT_Vector &from,
+          const FT_Vector &a,
+          const FT_Vector &b,
+          const FT_Vector &to
+        ) noexcept {
+            const FT_Pos left = std::min({from.x, a.x, b.x, to.x});
+            const FT_Pos right = std::max({from.x, a.x, b.x, to.x});
+            const FT_Pos bottom = std::min({from.y, a.y, b.y, to.y});
+            const FT_Pos top = std::max({from.y, a.y, b.y, to.y});
+            edge_box box = {};
+            box.width = (static_cast<double>(right) - static_cast<double>(left)) / 64.0;
+            box.height = (static_cast<double>(top) - static_cast<double>(bottom)) / 64.0;
+            return box;
+        }
+
+        struct coverage_walk {
+            FT_Vector at = {};
+            double work = 0.0;
+        };
+
+        // An edge crosses about as many cells as its box is wide and high together.
+        int cover_edge(
+          void *user,
+          const FT_Vector &a,
+          const FT_Vector &b,
+          const FT_Vector &to,
+          double points
+        ) noexcept {
+            coverage_walk &walk = *static_cast<coverage_walk *>(user);
+            const edge_box box = box_of_edge(walk.at, a, b, to);
+            walk.at = to;
+            walk.work += box.width + box.height + points * FT_COVERAGE_POINT_WORK;
+            return 0;
+        }
+
+        int cover_move(const FT_Vector *to, void *user) {
+            coverage_walk &walk = *static_cast<coverage_walk *>(user);
+            walk.at = *to;
+            walk.work += FT_COVERAGE_POINT_WORK;
+            return 0;
+        }
+
+        int cover_line(const FT_Vector *to, void *user) {
+            return cover_edge(user, *to, *to, *to, 1.0);
+        }
+
+        int cover_conic(const FT_Vector *control, const FT_Vector *to, void *user) {
+            return cover_edge(user, *control, *control, *to, 2.0);
+        }
+
+        int cover_cubic(const FT_Vector *first, const FT_Vector *second, const FT_Vector *to, void *user) {
+            return cover_edge(user, *first, *second, *to, 3.0);
+        }
+
+        // An outline FreeType cannot walk counts up to where it is damaged; rendering it stops there too.
+        [[nodiscard]] std::uint64_t coverage_work(FT_GlyphSlot slot) {
+            coverage_walk walk = {};
+            FT_Outline_Funcs functions = {};
+            functions.move_to = cover_move;
+            functions.line_to = cover_line;
+            functions.conic_to = cover_conic;
+            functions.cubic_to = cover_cubic;
+            static_cast<void>(FT_Outline_Decompose(&slot->outline, &functions, &walk));
+            const double pixels = static_cast<double>(slot->bitmap.width) * static_cast<double>(slot->bitmap.rows);
+            return static_cast<std::uint64_t>(walk.work + pixels);
+        }
+
         // Loads the request's outline into the face's slot, scaled, hinted and shifted, with its bitmap metrics
         // preset; a slot that already holds it is kept.
         [[nodiscard]] std::int32_t load(conjure_freetype_face &face, const conjure_freetype_glyph_request &request) {
@@ -139,8 +227,16 @@ namespace conjure::text::detail {
             if (face.face->glyph->format != FT_GLYPH_FORMAT_OUTLINE) {
                 return FT_Err_Invalid_Glyph_Format;
             }
+            // The renderers refuse a glyph of more than this many em (ft_glyphslot_preset_bitmap). Refused here, it is
+            // never given room for an image it will not have.
+            const FT_Bitmap &preset = face.face->glyph->bitmap;
+            const FT_Size_Metrics &scaled = face.face->size->metrics;
+            if (preset.width > FT_MAX_GLYPH_EMS * scaled.x_ppem || preset.rows > FT_MAX_GLYPH_EMS * scaled.y_ppem) {
+                return FT_Err_Raster_Overflow;
+            }
             face.loaded = request;
             face.hasLoaded = true;
+            face.coverageWork = coverage_work(face.face->glyph);
             return 0;
         }
 
@@ -172,27 +268,110 @@ namespace conjure::text::detail {
             return 0;
         }
 
-        int walk_to(const FT_Vector *, void *) {
+        /*-------------------------------------------------------------------*/
+        // The bound of a distance field. FreeType's sdf module (ftsdf.c) cuts every curve into lines, keeps them all,
+        // and for each line computes a distance at every pixel of the line's box widened by the spread. When it joins
+        // contours it also keeps an image of the glyph's size for each of them. The font decides how much that is, and
+        // nothing in the module stops it, so the sum is made here first.
+
+        // The most distances of one field: about a second's work. A Chinese character of 100 lines at an em of 48 px
+        // takes some 100,000.
+        constexpr double FT_SDF_MAX_DISTANCES = 134217728.0;
+
+        // What a line counts besides its distances: the module allocates it, so this bounds the lines it keeps too.
+        constexpr double FT_SDF_LINE_DISTANCES = 512.0;
+
+        // The most bytes of the images of single contours.
+        constexpr double FT_SDF_MAX_JOINED_BYTES = 67108864.0;
+
+        // The lines the module cuts a cubic curve into, at most.
+        constexpr double FT_SDF_CUBIC_LINES = 32.0;
+
+        struct sdf_walk {
+            FT_Vector at = {};          // where the outline's pen is, 26.6 pixels
+            double margin = 0.0;        // how much wider and higher than a line the box of its pixels is
+            double distances = 0.0;
+        };
+
+        // Counts an edge from the pen to 'to' with the control points 'a' and 'b' ('to' itself where it has none).
+        // Cut into 'lines', its lines are 'reach' times the edge's box wide and high together, and their own boxes
+        // cover 'area' times it.
+        [[nodiscard]] int count_edge(
+          sdf_walk &walk,
+          const FT_Vector &a,
+          const FT_Vector &b,
+          const FT_Vector &to,
+          double area,
+          double reach,
+          double lines
+        ) noexcept {
+            const edge_box box = box_of_edge(walk.at, a, b, to);
+            walk.at = to;
+            walk.distances += area * box.width * box.height + reach * walk.margin * (box.width + box.height) +
+              lines * (walk.margin * walk.margin + FT_SDF_LINE_DISTANCES);
+            return walk.distances > FT_SDF_MAX_DISTANCES ? CONJURE_FREETYPE_OUTLINE_TOO_COMPLEX : 0;
+        }
+
+        int walk_move(const FT_Vector *to, void *user) {
+            static_cast<sdf_walk *>(user)->at = *to;
             return 0;
         }
 
-        int walk_conic(const FT_Vector *, const FT_Vector *, void *) {
-            return 0;
+        int walk_line(const FT_Vector *to, void *user) {
+            return count_edge(*static_cast<sdf_walk *>(user), *to, *to, *to, 1.0, 1.0, 1.0);
         }
 
-        int walk_cubic(const FT_Vector *, const FT_Vector *, const FT_Vector *, void *) {
-            return 0;
+        int walk_conic(const FT_Vector *control, const FT_Vector *to, void *user) {
+            sdf_walk &walk = *static_cast<sdf_walk *>(user);
+            // The module halves the curve until it is within an eighth of a pixel of its lines, each halving a quarter
+            // of the way there (split_sdf_shape), and makes two lines at least.
+            const auto bend = [](FT_Pos from, FT_Pos through, FT_Pos until) {
+                return std::fabs(
+                  static_cast<double>(from) + static_cast<double>(until) - 2.0 * static_cast<double>(through)
+                );
+            };
+            double left = std::max(bend(walk.at.x, control->x, to->x), bend(walk.at.y, control->y, to->y));
+            double lines = 1.0;
+            while (left > 8.0) {
+                left *= 0.25;
+                lines *= 2.0;
+            }
+            lines = std::max(lines, 2.0);
+            return count_edge(walk, *control, *control, *to, 4.0 / lines, 2.0, lines);
         }
 
-        // Whether FreeType can walk the outline. Its sdf module does not free what it made of an outline it then
-        // refuses, so a damaged one is refused before the module sees it.
-        [[nodiscard]] FT_Error walk_outline(FT_Outline &outline) {
+        int walk_cubic(const FT_Vector *first, const FT_Vector *second, const FT_Vector *to, void *user) {
+            sdf_walk &walk = *static_cast<sdf_walk *>(user);
+            return count_edge(walk, *first, *second, *to, 0.5, 3.0, FT_SDF_CUBIC_LINES);
+        }
+
+        // Whether FreeType can walk the slot's outline and its field stays within the bounds, with the field's
+        // distances. The module does not free what it made of an outline it then refuses, so a damaged one is refused
+        // before the module sees it.
+        [[nodiscard]] FT_Error walk_outline(
+          FT_GlyphSlot slot,
+          std::uint32_t spread,
+          bool joined,
+          double &outDistances
+        ) {
+            outDistances = 0.0;
+            const double border = 2.0 * static_cast<double>(spread);
+            const double pixels = (static_cast<double>(slot->bitmap.width) + border) *
+              (static_cast<double>(slot->bitmap.rows) + border);
+            if (joined && pixels * static_cast<double>(slot->outline.n_contours) > FT_SDF_MAX_JOINED_BYTES) {
+                return CONJURE_FREETYPE_OUTLINE_TOO_COMPLEX;
+            }
+            sdf_walk walk = {};
+            walk.margin = border + 3.0;     // the module rounds a box outwards by up to three pixels
+            walk.distances = pixels;
             FT_Outline_Funcs functions = {};
-            functions.move_to = walk_to;
-            functions.line_to = walk_to;
+            functions.move_to = walk_move;
+            functions.line_to = walk_line;
             functions.conic_to = walk_conic;
             functions.cubic_to = walk_cubic;
-            return FT_Outline_Decompose(&outline, &functions, nullptr);
+            const FT_Error walked = FT_Outline_Decompose(&slot->outline, &functions, &walk);
+            outDistances = walk.distances;
+            return walked;
         }
 
         // The outline a distance field is made of: unhinted and unshifted.
@@ -344,6 +523,7 @@ namespace conjure::text::detail {
         if (image->width == 0 || image->height == 0) {
             *image = {};
         }
+        image->work = face->coverageWork;
         return 0;
     }
 
@@ -394,6 +574,10 @@ namespace conjure::text::detail {
         image->height += 2 * request->spread_px;
         image->bearing_x -= static_cast<std::int32_t>(request->spread_px);
         image->bearing_y += static_cast<std::int32_t>(request->spread_px);
+        double distances = 0.0;
+        if (walk_outline(face->face->glyph, request->spread_px, request->overlaps != 0, distances) == 0) {
+            image->work += static_cast<std::uint64_t>(distances);
+        }
         return 0;
     }
 
@@ -426,7 +610,8 @@ namespace conjure::text::detail {
             return loaded;
         }
         const FT_GlyphSlot slot = face->face->glyph;
-        const FT_Error walked = walk_outline(slot->outline);
+        double distances = 0.0;
+        const FT_Error walked = walk_outline(slot, request->spread_px, request->overlaps != 0, distances);
         if (walked != 0) {
             return walked;
         }

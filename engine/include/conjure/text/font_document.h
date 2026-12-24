@@ -115,6 +115,12 @@ namespace conjure::text {
     inline constexpr u32 MAX_FONT_CODE_POINT = 0x10FFFF;
 
     /// <summary>
+    /// The most numbers `render.raster.sizes`, `render.raster.scales` and each pixel list of a glyph list may hold: a
+    /// family is baked at every size times every scale.
+    /// </summary>
+    inline constexpr usize MAX_FONT_SIZE_COUNT = 256;
+
+    /// <summary>
     /// The most failures one parse reports, so that a long list of bad items cannot fill the memory.
     /// </summary>
     inline constexpr usize MAX_FONT_DIAGNOSTICS = 100;
@@ -305,7 +311,7 @@ namespace conjure::text {
     /// </summary>
     struct font_raster_sizes {
         bool automatic = true;
-        std::vector<f64> pixels = {};       // empty when automatic
+        std::vector<f64> pixels = {};       // empty when automatic, MAX_FONT_SIZE_COUNT at most
 
         [[nodiscard]] bool operator==(const font_raster_sizes &) const = default;
     };
@@ -315,7 +321,7 @@ namespace conjure::text {
     /// </summary>
     struct font_raster_settings {
         std::optional<font_raster_sizes> sizes = {};
-        std::optional<std::vector<f64>> scales = {};    // positive, not empty
+        std::optional<std::vector<f64>> scales = {};    // positive, not empty, MAX_FONT_SIZE_COUNT at most
         std::optional<bool> antialias = {};
 
         [[nodiscard]] bool operator==(const font_raster_settings &) const = default;

@@ -119,12 +119,33 @@ namespace conjure::text {
         }
 
         [[nodiscard]] core::error glyph_refusal(u16 glyph, f32 sizePx, std::int32_t code) {
+            if (code == CONJURE_FREETYPE_OUTLINE_TOO_COMPLEX) {
+                return core::make_error(
+                  font_error::FONT_FACE_INVALID,
+                  "glyph {} at {} px is more than 16 em wide or high, and FreeType draws none that large",
+                  glyph,
+                  sizePx
+                );
+            }
             return core::make_error(
               font_error::FONT_FACE_INVALID,
               "FreeType cannot rasterise glyph {} at {} px (FreeType error 0x{:02x})",
               glyph,
               sizePx,
               code
+            );
+        }
+
+        // render_sdf() has measured the glyph, so it is not too large.
+        [[nodiscard]] core::error field_refusal(const detail::glyph_sdf_request &request, std::int32_t code) {
+            if (code != CONJURE_FREETYPE_OUTLINE_TOO_COMPLEX) {
+                return glyph_refusal(request.glyph, request.emPx, code);
+            }
+            return core::make_error(
+              font_error::FONT_FACE_INVALID,
+              "glyph {} has too many points or contours for a distance field at {} px; RASTER and DYNAMIC draw it",
+              request.glyph,
+              request.emPx
             );
         }
 
@@ -152,6 +173,7 @@ namespace conjure::text {
             info.height = static_cast<u16>(image.height);
             info.bearingX = static_cast<i16>(image.bearing_x);
             info.bearingY = static_cast<i16>(image.bearing_y);
+            info.work = image.work;
             return info;
         }
 
@@ -254,7 +276,7 @@ namespace conjure::text {
                     const std::int32_t code =
                       mApi.render_sdf(mFace, &converted, pixels.data(), image.width, pixels.size());
                     if (code != 0) {
-                        return glyph_refusal(request.glyph, request.emPx, code);
+                        return field_refusal(request, code);
                     }
                     return {};
                 }

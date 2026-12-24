@@ -647,12 +647,41 @@ TEST_SUITE("text/font_document") {
             const std::string expected = "body.glyphs.json:" + std::string(bad.place);
             CHECK(parsed.get_error().message().find(expected) != std::string_view::npos);
         }
+        // One size more than a family may be baked at.
+        std::string many = R"json({"format": "conjure.font_glyphs", "version": 1, "characters": [], "sizesPx": [1)json";
+        for (usize size = 2; size <= MAX_FONT_SIZE_COUNT; ++size) {
+            many += ", " + std::to_string(size);
+        }
+        CONJURE_CHECK_OK(parse_font_glyph_list(many + "]}", "a"));
+        CONJURE_CHECK_ERROR(parse_font_glyph_list(many + ", 1000]}", "a"), font_error::FONT_VALUE_INVALID);
         // A font document is not a glyph list, and a newer list is not read.
         CONJURE_CHECK_ERROR(parse_font_glyph_list(MINIMAL_DOCUMENT, "a"), font_error::FONT_FORMAT_INVALID);
         CONJURE_CHECK_ERROR(
           parse_font_glyph_list(R"json({"format": "conjure.font_glyphs", "version": 2, "characters": []})json", "a"),
           font_error::UNSUPPORTED_VERSION
         );
+    }
+
+    TEST_CASE("font_document - 'sizes' and 'scales' hold 256 numbers at most, repeats counted") {
+        for (const std::string_view member : {"sizes", "scales"}) {
+            for (const usize count : {MAX_FONT_SIZE_COUNT, MAX_FONT_SIZE_COUNT + 1}) {
+                CAPTURE(member);
+                CAPTURE(count);
+                std::string members = "  \"render\": {\"raster\": {\"" + std::string(member) + "\": [1";
+                for (usize number = 1; number < count; ++number) {
+                    members += ",1";
+                }
+                std::vector<font_diagnostic> diagnostics = {};
+                const core::result<font_document> parsed =
+                  parse_font_document(with_members(members + "]}},\n"), "assets://fonts/a.font.json", diagnostics);
+                CHECK(parsed.has_value() == (count == MAX_FONT_SIZE_COUNT));
+                if (!parsed.has_value()) {
+                    REQUIRE(diagnostics.size() == 1);
+                    CHECK(diagnostics.front().code == font_error::FONT_VALUE_INVALID);
+                    CHECK(diagnostics.front().pointer == "/render/raster/" + std::string(member));
+                }
+            }
+        }
     }
 
     TEST_CASE("font_document - values outside their type or range are refused") {

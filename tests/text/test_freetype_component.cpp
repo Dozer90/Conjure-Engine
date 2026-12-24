@@ -38,6 +38,8 @@ using conjure::testing::glyph_id;
 using conjure::testing::ligature_font_options;
 using conjure::testing::ligature_glyph;
 using conjure::testing::make_ligature_font;
+using conjure::testing::stress_glyph;
+using conjure::testing::stress_glyph_id;
 
 namespace {
 
@@ -46,6 +48,7 @@ namespace {
     struct counting_services {
         std::unordered_set<void *> live = {};
         u64 allocations = 0;
+        u64 bytesAllocated = 0;
         u64 frees = 0;
         u64 foreignFrees = 0;
         std::vector<std::string> messages = {};
@@ -58,6 +61,7 @@ namespace {
                 void *block = core::memory::tracked_allocate(size, alignment);
                 if (block != nullptr) {
                     ++self.allocations;
+                    self.bytesAllocated += size;
                     self.live.insert(block);
                 }
                 return block;
@@ -568,6 +572,62 @@ TEST_SUITE("text/freetype_component") {
             CHECK(api->render_glyph(face, &request, nullptr, image.width, pixels.size()) ==
                   CONJURE_FREETYPE_INVALID_ARGUMENT);
             CHECK(api->render_glyph(face, &request, pixels.data(), image.width, pixels.size()) == 0);
+            api->destroy_face(face);
+        }
+        SUBCASE("outlines too large for a distance field") {
+            ligature_font_options options = {};
+            options.stressGlyphs = true;
+            const std::vector<std::byte> font = make_ligature_font(options);
+            REQUIRE(api->create_face(context, font.data(), font.size(), &face) == 0);
+            conjure_freetype_sdf_request request = {};
+            request.size_px = 48.0f;
+            request.spread_px = 6;
+            conjure_freetype_glyph_image image = {};
+            std::vector<u8> pixels = {};
+            const auto render = [&](stress_glyph glyph, std::uint32_t overlaps) {
+                request.glyph = stress_glyph_id(options, glyph);
+                request.overlaps = overlaps;
+                REQUIRE(api->measure_sdf(face, &request, &image) == 0);
+                pixels.assign(static_cast<usize>(image.width) * image.height, 0);
+                return api->render_sdf(face, &request, pixels.data(), image.width, pixels.size());
+            };
+
+            // The zigzag's field takes some 160 million distances, and an image for each of 4,000 contours over two
+            // gigabytes. Neither is begun.
+            CHECK(render(stress_glyph::ZIGZAG, 0) == CONJURE_FREETYPE_OUTLINE_TOO_COMPLEX);
+            CHECK(image.width > 700);
+            CHECK(image.width < 768);
+            CHECK(render(stress_glyph::ZIGZAG, 1) == CONJURE_FREETYPE_OUTLINE_TOO_COMPLEX);
+            CHECK(render(stress_glyph::BOXES, 0) == 0);
+            const u64 before = services.bytesAllocated;
+            CHECK(render(stress_glyph::BOXES, 1) == CONJURE_FREETYPE_OUTLINE_TOO_COMPLEX);
+            CHECK(services.bytesAllocated - before < u64{16} * 1024 * 1024);
+
+            // What the images take is measured with them: a field that is refused adds nothing to its coverage, and
+            // one that is made counts more than its pixels.
+            conjure_freetype_glyph_request plain =
+              request_of(stress_glyph_id(options, stress_glyph::ZIGZAG), 48.0f);
+            plain.hinting = CONJURE_FREETYPE_HINTING_NONE;
+            conjure_freetype_glyph_image inked = {};
+            REQUIRE(api->measure_glyph(face, &plain, &inked) == 0);
+            CHECK(inked.work > u64{14000} * 700);
+            request.glyph = plain.glyph;
+            request.overlaps = 0;
+            REQUIRE(api->measure_sdf(face, &request, &image) == 0);
+            CHECK(image.work == inked.work);
+            plain.glyph = stress_glyph_id(options, stress_glyph::BOXES);
+            request.glyph = plain.glyph;
+            REQUIRE(api->measure_glyph(face, &plain, &inked) == 0);
+            REQUIRE(api->measure_sdf(face, &request, &image) == 0);
+            CHECK(image.work > inked.work + static_cast<u64>(image.width) * image.height);
+            CHECK(image.work < inked.work + 134217728);
+
+            // The coverage of the same outline still draws, and a small field of as many contours is made.
+            const conjure_freetype_glyph_request coverage =
+              request_of(stress_glyph_id(options, stress_glyph::ZIGZAG), 48.0f);
+            CHECK(rasterise(*api, face, coverage, pixels) == 0);
+            request.size_px = 2.0f;
+            CHECK(render(stress_glyph::BOXES, 1) == 0);
             api->destroy_face(face);
         }
 

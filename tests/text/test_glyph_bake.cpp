@@ -1,4 +1,5 @@
 #include "conjure/testing/doctest.h"
+#include "conjure/testing/log_capture.h"
 #include "conjure/testing/truetype_builder.h"
 #include "fake_glyph_rasteriser.h"
 #include "freetype_test_support.h"
@@ -9,13 +10,16 @@
 #include "text/glyph_rasteriser.h"
 
 #include "conjure/text/font_document.h"
+#include "conjure/text/glyph_pool.h"
 #include "conjure/text/opentype_font.h"
 
 #include "conjure/core/jobs/job_system.h"
+#include "conjure/core/log.h"
 
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <format>
 #include <memory>
 #include <optional>
 #include <span>
@@ -38,6 +42,8 @@ using conjure::testing::make_ligature_font;
 using conjure::testing::overlap_glyph;
 using conjure::testing::overlap_glyph_id;
 using conjure::testing::standard_kern_pairs;
+using conjure::testing::stress_glyph;
+using conjure::testing::stress_glyph_id;
 
 namespace {
 
@@ -136,6 +142,33 @@ namespace {
         REQUIRE_FALSE(imported.has_value());
         return imported.get_error();
     }
+
+    // A rasteriser that opens no font program, and counts the tries.
+    class refusing_rasteriser final : public detail::glyph_rasteriser {
+        public:
+            u32 opened = 0;
+
+        private:
+            class context final : public detail::glyph_rasteriser_context {
+                private:
+                    u32 &mOpened;
+
+                public:
+                    explicit context(u32 &opened) noexcept :
+                        mOpened(opened) {}
+
+                public:
+                    core::result<std::unique_ptr<detail::glyph_face>> create_face(std::span<const std::byte>) override {
+                        ++mOpened;
+                        return core::error(core::error_code::INVALID_ARGUMENT, "no font program is good enough");
+                    }
+            };
+
+        public:
+            core::result<std::unique_ptr<detail::glyph_rasteriser_context>> create_context() override {
+                return std::unique_ptr<detail::glyph_rasteriser_context>(std::make_unique<context>(opened));
+            }
+    };
 
     constexpr std::string_view RASTER_MEMBERS =
       R"("render": {"mode": "RASTER", "raster": {"sizes": [10, 24], "scales": [1]}, "subpixelBelowPx": 12})";
@@ -400,6 +433,15 @@ TEST_SUITE("text/glyph_bake") {
         const core::error none =
           import_error(fixture, R"("render": {"mode": "RASTER", "raster": {"sizes": [5000], "scales": [1]}})");
         CHECK(none.is(font_error::FONT_BAKE_FAILED));
+
+        // As many products as a document can ask for, all of one size.
+        std::string ones = "1";
+        for (usize number = 1; number < MAX_FONT_SIZE_COUNT; ++number) {
+            ones += ",1";
+        }
+        const std::string repeated =
+          R"("render": {"mode": "RASTER", "raster": {"sizes": [)" + ones + R"(], "scales": [)" + ones + "]}}";
+        CHECK(atlas_of(fixture.family_of(face, repeated)).bucketsQuarterPx == std::vector<u16>{4});
     }
 
     TEST_CASE("glyph_bake - every face of a family is baked, and a style without one is not") {
@@ -465,12 +507,184 @@ TEST_SUITE("text/glyph_bake") {
           make_ligature_font(),
           R"("render": {"mode": "RASTER", "raster": {"sizes": [12, 20], "scales": [1]}})"
         );
-        // '!' is the glyph the fake refuses, at each size; it counts once.
-        REQUIRE(family.glyph_for(U'!') == FAKE_REFUSED_GLYPH);
+        // '!' is the glyph the fake refuses, at each size; it counts once, and the family no longer has the character.
+        CHECK(family.glyph_for(U'!') == 0);
         CHECK(atlas_of(family).find({.glyph = FAKE_REFUSED_GLYPH}) == nullptr);
         REQUIRE(fixture.warnings.size() == 1);
         CHECK(has_text(fixture.warnings[0], "1 glyph(s) of faces.regular 'face.ttf'"));
         CHECK(has_text(fixture.warnings[0], "the first U+0021: the fake refuses this glyph"));
+    }
+
+    TEST_CASE("glyph_bake - a character whose glyph could not be baked is drawn by a fallback that has it") {
+        const scoped_fake_rasteriser fake = {};
+        text_import_fixture fixture = {};
+        const std::vector<std::byte> face = make_ligature_font();
+        const font_family live = fixture.family_of(face);
+        for (const std::string_view members : {RASTER_MEMBERS, SDF_MEMBERS}) {
+            CAPTURE(members);
+            const font_family baked = with_chain(fixture.family_of(face, members), {live});
+            CHECK(baked.glyph_for(U'!') == 0);
+            CHECK(baked.find_in_chain(U'!').family == 1);
+            CHECK(baked.find_in_chain(U'!').glyph == FAKE_REFUSED_GLYPH);
+            CHECK(baked.find_in_chain(U'a').family == 0);
+        }
+    }
+
+    TEST_CASE("glyph_bake - an outline too large to join contours keeps its first field, and one too large for any "
+              "draws as the missing glyph") {
+        const scoped_freetype_component component = {};
+        ligature_font_options options = {};
+        options.stressGlyphs = true;
+        const std::vector<std::byte> face = make_ligature_font(options);
+        const u16 boxes = stress_glyph_id(options, stress_glyph::BOXES);
+        text_import_fixture fixture = {};
+        const font_family family = fixture.family_of(
+          face,
+          R"("render": {"mode": "SDF"}, "glyphs": {"sets": [], "ranges": [[36, 37]]})"
+        );
+        CHECK(family.glyph_for(U'%') == boxes);
+        CHECK(atlas_of(family).find({.glyph = boxes}) != nullptr);
+        CHECK(family.glyph_for(U'$') == 0);
+        REQUIRE(fixture.warnings.size() == 2);
+        CHECK(has_text(fixture.warnings[0], "the first U+0024"));
+        CHECK(has_text(fixture.warnings[0], "too many points or contours for a distance field"));
+        CHECK(has_text(fixture.warnings[1], "the first U+0025"));
+    }
+
+    TEST_CASE("glyph_bake - a glyph of more than 16 em is refused by name in every mode, and the font's others draw") {
+        const scoped_freetype_component component = {};
+        ligature_font_options options = {};
+        options.extraGlyphs = 1;
+        options.extraGlyphsInked = true;
+        options.tildeGlyph = glyph_id(ligature_glyph::COUNT);
+        options.extraGlyphWidth = 15 * conjure::testing::LIGATURE_FONT_UNITS_PER_EM;
+        const std::vector<std::byte> wide = make_ligature_font(options);
+        options.extraGlyphWidth = 30 * conjure::testing::LIGATURE_FONT_UNITS_PER_EM;
+        const std::vector<std::byte> tooWide = make_ligature_font(options);
+        const std::string refusal = std::format("glyph {} at", options.tildeGlyph);
+        constexpr std::string_view REASON = "is more than 16 em wide or high";
+        text_import_fixture fixture = {};
+        const font_family live = fixture.family_of(wide);
+
+        // At 48 px the refused glyph would need more than a page of 1024 px, which fails the import of one that draws.
+        constexpr std::array<std::string_view, 2> MODES = {
+          R"("render": {"mode": "RASTER", "raster": {"sizes": [48], "scales": [1]}})",
+          R"("render": {"mode": "SDF"})"
+        };
+        for (const std::string_view members : MODES) {
+            CAPTURE(members);
+            CHECK(fixture.family_of(wide, members).glyph_for(U'~') == options.tildeGlyph);
+            CHECK(fixture.warnings.empty());
+
+            const font_family refused = with_chain(fixture.family_of(tooWide, members), {live});
+            REQUIRE(fixture.warnings.size() == 1);
+            CHECK(has_text(fixture.warnings[0], "the first U+007E: " + refusal));
+            CHECK(has_text(fixture.warnings[0], REASON));
+            CHECK(refused.find_in_chain(U'~').family == 1);
+            CHECK(refused.find_in_chain(U'a').family == 0);
+        }
+
+        // A DYNAMIC family finds out when the glyph is drawn: a box, as for any glyph the rasteriser refuses.
+        for (const bool draws : {true, false}) {
+            CAPTURE(draws);
+            const font_family family = draws ? live : fixture.family_of(tooWide);
+            conjure::testing::log_capture logs = {};
+            glyph_pool pool = {};
+            pool.begin_frame();
+            const auto request_of = [&pool, &family](u16 glyph) {
+                return pool.lookup(family, {.family = family.identity(), .sizeQuarterPx = 120, .glyph = glyph}).request;
+            };
+            const u32 oversize = request_of(options.tildeGlyph);
+            const u32 letter = request_of(glyph_id(ligature_glyph::LETTER_A));
+            pool.rasterise(nullptr);
+            CHECK(pool.result(oversize).status == (draws ? glyph_lookup_status::CACHED : glyph_lookup_status::TOFU));
+            CHECK(pool.result(letter).status == glyph_lookup_status::CACHED);
+            CHECK(logs.contains(core::log_level::WARN, refusal) == !draws);
+            CHECK(logs.contains(core::log_level::WARN, REASON) == !draws);
+        }
+    }
+
+    TEST_CASE("glyph_bake - a font program the rasteriser does not open is tried once, not for every image") {
+        const std::vector<std::byte> program = make_ligature_font();
+        refusing_rasteriser rasteriser = {};
+        detail::glyph_bake_desc desc = {};
+        desc.bucketsQuarterPx = {40, 90, 200};
+        detail::glyph_bake_face &face = desc.faces.emplace_back();
+        face.program = program;
+        for (u16 glyph = 0; glyph < 150; ++glyph) {
+            face.glyphs.push_back(glyph);
+        }
+        detail::glyph_bake_failure failure = {};
+        CHECK_FALSE(detail::bake_glyphs(rasteriser, desc, nullptr, failure).has_value());
+        CHECK(failure.code == font_error::FONT_FACE_INVALID);
+        CHECK(has_text(failure.message, "no font program is good enough"));
+        CHECK(rasteriser.opened == 1);
+    }
+
+    TEST_CASE("glyph_bake - images that take too much work together fail the bake before one is rendered") {
+        const std::vector<std::byte> program = make_ligature_font();
+        core::jobs::job_system jobs = {};
+        core::jobs::job_system_desc jobsDesc = {};
+        jobsDesc.workerCount = 3;
+        CONJURE_REQUIRE_OK(jobs.start(jobsDesc));
+        for (const font_render_mode mode : {font_render_mode::RASTER, font_render_mode::SDF}) {
+            CAPTURE(to_string(mode));
+            // A thousand images take what a bake may; one more is refused, however the images are shared out.
+            fake_glyph_rasteriser rasteriser({}, {}, detail::GLYPH_BAKE_MAX_WORK / 1000);
+            detail::glyph_bake_desc desc = {};
+            desc.mode = mode;
+            desc.spreadPx = mode == font_render_mode::SDF ? 4u : 0u;
+            desc.bucketsQuarterPx = {160};
+            detail::glyph_bake_face &face = desc.faces.emplace_back();
+            face.program = program;
+            for (u16 glyph = 100; glyph < 1100; ++glyph) {
+                face.glyphs.push_back(glyph);
+            }
+            detail::glyph_bake_failure failure = {};
+            CHECK(detail::bake_glyphs(rasteriser, desc, &jobs, failure).has_value());
+            const u32 rendered = rasteriser.counters().glyphsRendered;
+            CHECK(rendered >= 1000);
+
+            face.glyphs.push_back(1100);
+            std::string message = {};
+            for (core::jobs::job_system *system : {static_cast<core::jobs::job_system *>(nullptr), &jobs}) {
+                CHECK_FALSE(detail::bake_glyphs(rasteriser, desc, system, failure).has_value());
+                CHECK(failure.code == font_error::FONT_BAKE_FAILED);
+                CHECK(failure.style == font_face_style::REGULAR);
+                CHECK(has_text(failure.message, "1001 images at 40 px have too many points"));
+                CHECK(has_text(failure.message, "DYNAMIC"));
+                CHECK(rasteriser.counters().glyphsRendered == rendered);
+                CHECK((message.empty() || message == failure.message));
+                message = failure.message;
+            }
+        }
+        jobs.stop();
+    }
+
+    TEST_CASE("glyph_bake - a small font of many composites of one heavy glyph is refused, and a few of them bake") {
+        const scoped_freetype_component component = {};
+        ligature_font_options options = {};
+        options.stressGlyphs = true;
+        options.stressComposites = 1400;
+        text_import_fixture fixture = {};
+        fixture.write("assets/fonts/face.ttf", make_ligature_font(options));
+        // Every composite is the zigzag of 14,000 points in 75 x 75 px: some 26 million distances, a fifth of what
+        // one glyph may take. The pages have room for all of them.
+        const core::error refused = import_error(
+          fixture,
+          R"("render": {"mode": "SDF", "sdf": {"bakeEmPx": 100}}, "atlas": {"maxPages": 64}, )"
+          R"("glyphs": {"sets": [], "ranges": [[19968, 21367]]})"
+        );
+        CHECK(refused.is(font_error::FONT_BAKE_FAILED));
+        CHECK(has_text(refused.message(), "faces.regular 'face.ttf'"));
+        CHECK(has_text(refused.message(), "1401 images at 100 px have too many points"));
+
+        const font_family few = fixture.family_of(
+          make_ligature_font(options),
+          R"("render": {"mode": "SDF", "sdf": {"bakeEmPx": 100}}, "glyphs": {"sets": [], "ranges": [[19968, 19969]]})"
+        );
+        CHECK(few.glyph_for(U'\u4E00') != 0);
+        CHECK(atlas_of(few).find({.glyph = few.glyph_for(U'\u4E01')}) != nullptr);
     }
 
     TEST_CASE("glyph_bake - the pages are the same with and without jobs, and no two images touch") {
@@ -500,7 +714,7 @@ TEST_SUITE("text/glyph_bake") {
             REQUIRE(alone.has_value());
             const detail::font_atlas_data &atlas = alone->atlas;
             CHECK(atlas.page_count() > 1);
-            CHECK(alone->faults[0].refused == 1);
+            CHECK(alone->faults[0].refused == std::vector<u16>{FAKE_REFUSED_GLYPH});
 
             for (const u32 workerCount : {0u, 7u}) {
                 CAPTURE(workerCount);

@@ -26,7 +26,8 @@
 // from it, is then used by one thread at a time. Every function returns 0 on success and otherwise a FreeType error
 // code (FreeType's fterrdef.h). A null pointer, a size, shift, hinting or spread outside its range, or a buffer or
 // pitch too small for the image returns 0x06, FreeType's "invalid argument"; a glyph past the font's last returns 0x10
-// ("invalid glyph index"), and an empty program or a font without outlines 0x02 ("unknown file format").
+// ("invalid glyph index"), an empty program or a font without outlines 0x02 ("unknown file format"), and an outline
+// a distance field would take too much time or memory for 0x62 ("raster overflow").
 
 #define CONJURE_FREETYPE_INTERFACE_VERSION 2u
 #define CONJURE_FREETYPE_IDENTITY_SYMBOL "conjure_freetype_identity"
@@ -34,6 +35,11 @@
 
 // The FreeType error code a refused argument returns (FT_Err_Invalid_Argument).
 #define CONJURE_FREETYPE_INVALID_ARGUMENT 0x06
+
+// The FreeType error code (FT_Err_Raster_Overflow) for a glyph of more than 16 em, which FreeType does not render and
+// the measuring functions refuse already, and render_sdf's for an outline of more points or contours than it makes a
+// field of.
+#define CONJURE_FREETYPE_OUTLINE_TOO_COMPLEX 0x62
 
 // Placed on the two entry points' definitions: C linkage and exported whatever the library's default visibility.
 #define CONJURE_FREETYPE_API extern "C" CONJURE_SYMBOL_EXPORT
@@ -94,12 +100,14 @@ struct conjure_freetype_sdf_request {
 };
 
 // A glyph's R8 image, coverage or distances: its size (0 x 0 for a glyph without ink) and the position of its top left
-// pixel relative to the pen (x to the right, y up).
+// pixel relative to the pen (x to the right, y up). 'work' estimates what loading and rendering it takes, a distance
+// of a field counting 1, whether it has ink or not: a caller that renders many images bounds their sum with it.
 struct conjure_freetype_glyph_image {
     std::uint32_t width;
     std::uint32_t height;
     std::int32_t bearing_x;
     std::int32_t bearing_y;
+    std::uint64_t work;
 };
 
 struct conjure_freetype_instance;
@@ -139,14 +147,16 @@ struct conjure_freetype_api {
       std::size_t pitch,
       std::size_t size
     );
-    // The image a glyph's distance field needs: its unhinted coverage image with 'spread_px' more on every side.
+    // The image a glyph's distance field needs: its unhinted coverage image with 'spread_px' more on every side. Its
+    // work is that of the field and of the coverage, or of the coverage alone where render_sdf refuses the outline.
     std::int32_t (*measure_sdf)(
       conjure_freetype_face *face,
       const conjure_freetype_sdf_request *request,
       conjure_freetype_glyph_image *image
     );
     // Renders the glyph's distance field, the buffer as for render_glyph: 128 is on the outline, more is inside it and
-    // less outside, 128 steps to 'spread_px' pixels.
+    // less outside, 128 steps to 'spread_px' pixels. The time and memory it takes are bounded; an outline past the
+    // bound returns CONJURE_FREETYPE_OUTLINE_TOO_COMPLEX before any of it is spent.
     std::int32_t (*render_sdf)(
       conjure_freetype_face *face,
       const conjure_freetype_sdf_request *request,

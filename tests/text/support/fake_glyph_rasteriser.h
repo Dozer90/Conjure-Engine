@@ -46,6 +46,8 @@ namespace conjure::text::testing {
         // Set before the first request. Runs inside the context's busy guard. False refuses the glyph before
         // the pool touches scratch, so a timed-out rendezvous cannot send two threads into a shared buffer.
         fake_measure_gate measureGate = {};
+        // Set before the first request too: the work every image is measured to take (glyph_image_info::work).
+        u64 workPerImage = 0;
         // Observes the pool's destination before glyphsRendered publishes completion. The span is borrowed.
         fake_render_observer renderObserver = {};
     };
@@ -75,7 +77,11 @@ namespace conjure::text::testing {
 
         public:
             fake_glyph_rasteriser();
-            explicit fake_glyph_rasteriser(fake_measure_gate gate, fake_render_observer observer = {});
+            explicit fake_glyph_rasteriser(
+              fake_measure_gate gate,
+              fake_render_observer observer = {},
+              u64 workPerImage = 0
+            );
             ~fake_glyph_rasteriser() override;
 
         public:

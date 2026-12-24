@@ -331,15 +331,29 @@ TEST_SUITE("ui/label_text") {
         CHECK(logs.count(core::log_level::WARN) == text::testing::reports(1));
     }
 
-    TEST_CASE("label - a baked family draws its own missing glyph for a character it lacks, and the tofu box for a "
-              "glyph it could not bake") {
-        paint_rig rig = {};
-        label_test_family(rig, LABEL_TEST_SDF);
-        // 'Z' is not in the font, so glyph 0; the rasteriser refused '!' at the import: a box of four sides.
-        static_cast<void>(rig.show(screen_json(label_test_node(2, "a Z!", 20.0f))));
-        rig.frame();
-        CHECK(rig.quads_of(draw_material::SDF_TEXT) == 2);
-        CHECK(rig.quads_of(draw_material::SOLID) == 4);
+    TEST_CASE("label - a baked family draws its own missing glyph for a character it lacks or could not bake, and the "
+              "tofu box when it could not bake that glyph either") {
+        for (const bool missingBaked : {true, false}) {
+            CAPTURE(missingBaked);
+            paint_rig rig = {};
+            label_test_family(rig, LABEL_TEST_SDF);
+            if (!missingBaked) {
+                rig.fonts.family = text::testing::edited_family(
+                  rig.fonts.family,
+                  [](text::detail::font_family_data &data) {
+                      std::erase_if(data.atlas.images, [](const text::detail::font_atlas_image &image) {
+                          return image.key.glyph == 0;
+                      });
+                  }
+                );
+            }
+            // 'Z' is not in the font, and the rasteriser refused '!' at the import: glyph 0 for both, or a box of
+            // four sides for each.
+            static_cast<void>(rig.show(screen_json(label_test_node(2, "a Z!", 20.0f))));
+            rig.frame();
+            CHECK(rig.quads_of(draw_material::SDF_TEXT) == (missingBaked ? 3 : 1));
+            CHECK(rig.quads_of(draw_material::SOLID) == (missingBaked ? 0 : 8));
+        }
     }
 
     TEST_CASE("label - a character whose image the family's pages do not hold draws the tofu box") {

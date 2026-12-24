@@ -296,6 +296,52 @@ namespace {
         return contours;
     }
 
+    /// <summary>
+    /// The contours of a stress glyph.
+    /// </summary>
+    [[nodiscard]] std::vector<std::vector<outline_point>> stress_contours(testing::stress_glyph glyph) {
+        constexpr i32 EXTENT = 15 * testing::LIGATURE_FONT_UNITS_PER_EM;
+        std::vector<std::vector<outline_point>> contours = {};
+        if (glyph == testing::stress_glyph::ZIGZAG) {
+            constexpr i32 POINTS = 14000;
+            std::vector<outline_point> &line = contours.emplace_back();
+            for (i32 point = 0; point < POINTS; ++point) {
+                line.push_back(outline_point{point * EXTENT / POINTS, point % 2 == 0 ? 0 : EXTENT, true});
+            }
+            return contours;
+        }
+        constexpr i32 COLUMNS = 50;
+        constexpr i32 ROWS = 80;
+        constexpr i32 OVERLAP = 100;
+        for (i32 row = 0; row < ROWS; ++row) {
+            for (i32 column = 0; column < COLUMNS; ++column) {
+                const i32 left = column * (EXTENT / COLUMNS);
+                const i32 bottom = row * (EXTENT / ROWS);
+                const i32 right = left + EXTENT / COLUMNS + OVERLAP;
+                contours.push_back(box_contour(left, bottom, right, bottom + EXTENT / ROWS + OVERLAP));
+            }
+        }
+        return contours;
+    }
+
+    /// <summary>
+    /// A composite glyph of one component: a stress glyph at a twentieth of its size.
+    /// </summary>
+    void put_stress_composite(byte_writer &glyf, u16 component) {
+        constexpr u32 ARGS_ARE_XY_VALUES = 0x0002;
+        constexpr u32 WE_HAVE_A_SCALE = 0x0008;
+        constexpr i32 TWENTIETH = 819;                  // F2Dot14
+        (void) glyf.i16(-1);                            // numberOfContours: a composite
+        (void) glyf.i16(0);
+        (void) glyf.i16(0);
+        (void) glyf.i16(testing::LIGATURE_FONT_UNITS_PER_EM);
+        (void) glyf.i16(testing::LIGATURE_FONT_UNITS_PER_EM);
+        (void) glyf.u16(ARGS_ARE_XY_VALUES | WE_HAVE_A_SCALE);
+        (void) glyf.u16(component);
+        (void) glyf.u16(0);                             // both offsets, a byte each
+        (void) glyf.i16(TWENTIETH);
+    }
+
     struct character_glyph {
         u16 character = 0;
         u16 glyph = 0;
@@ -310,14 +356,17 @@ namespace {
         bool empty = false;
     };
 
-    [[nodiscard]] glyph_shape shape_of(u16 glyph, bool extraInked) {
+    [[nodiscard]] glyph_shape shape_of(u16 glyph, const testing::ligature_font_options &options) {
         using testing::ligature_glyph;
         const ligature_glyph named = glyph < testing::glyph_id(ligature_glyph::COUNT)
           ? static_cast<ligature_glyph>(glyph)
           : ligature_glyph::COUNT;
         switch (named) {
             case ligature_glyph::COUNT:
-                if (extraInked) {
+                if (options.extraGlyphsInked && options.extraGlyphWidth != 0) {
+                    return glyph_shape{100, 0, 100 + options.extraGlyphWidth, 600, testing::LIGATURE_FONT_CELL, false};
+                }
+                if (options.extraGlyphsInked) {
                     break;
                 }
                 return glyph_shape{0, 0, 0, 0, testing::LIGATURE_FONT_CELL, true};
@@ -1174,13 +1223,24 @@ namespace conjure::testing {
         const u32 outlineCount = options.outlineGlyphs ? static_cast<u32>(outline_glyph::COUNT) : 0u;
         const u32 overlapCount = options.overlapGlyphs ? static_cast<u32>(overlap_glyph::COUNT) : 0u;
         const u32 overlapStart = boxGlyphs + outlineCount;
-        const u32 glyphCount = overlapStart + overlapCount;
+        const u32 stressStart = overlapStart + overlapCount;
+        const u32 compositeStart = stressStart + (options.stressGlyphs ? static_cast<u32>(stress_glyph::COUNT) : 0u);
+        REQUIRE((options.stressGlyphs || options.stressComposites == 0));
+        const u32 glyphCount = compositeStart + options.stressComposites;
 
         // Long glyph locations, so every glyph may be any number of bytes.
         byte_writer glyf = {};
         byte_writer loca = {};
         for (u32 glyph = 0; glyph < glyphCount; ++glyph) {
             (void) loca.u32v(static_cast<u32>(glyf.size()));
+            if (glyph >= compositeStart) {
+                put_stress_composite(glyf, stress_glyph_id(options, stress_glyph::ZIGZAG));
+                continue;
+            }
+            if (glyph >= stressStart) {
+                put_contours(glyf, stress_contours(static_cast<stress_glyph>(glyph - stressStart)));
+                continue;
+            }
             if (glyph >= overlapStart) {
                 put_contours(glyf, overlap_contours(static_cast<overlap_glyph>(glyph - overlapStart)));
                 continue;
@@ -1189,7 +1249,7 @@ namespace conjure::testing {
                 put_contours(glyf, outline_contours(static_cast<outline_glyph>(glyph - boxGlyphs)));
                 continue;
             }
-            const glyph_shape shape = shape_of(static_cast<u16>(glyph), options.extraGlyphsInked);
+            const glyph_shape shape = shape_of(static_cast<u16>(glyph), options);
             if (!shape.empty) {
                 put_box(glyf, shape.left, shape.bottom, shape.right, shape.top);
             }
@@ -1236,6 +1296,11 @@ namespace conjure::testing {
 
         byte_writer hmtx = {};
         for (u32 glyph = 0; glyph < glyphCount; ++glyph) {
+            if (glyph >= stressStart) {
+                (void) hmtx.u16(LIGATURE_FONT_CELL);
+                (void) hmtx.i16(0);
+                continue;
+            }
             if (glyph >= boxGlyphs) {
                 // These glyphs are one cell wide; the bearing is the outline's left edge.
                 const bool triangle = static_cast<outline_glyph>(glyph - boxGlyphs) == outline_glyph::TRIANGLE;
@@ -1243,7 +1308,7 @@ namespace conjure::testing {
                 (void) hmtx.i16(triangle ? 100 : 50);
                 continue;
             }
-            const glyph_shape shape = shape_of(static_cast<u16>(glyph), options.extraGlyphsInked);
+            const glyph_shape shape = shape_of(static_cast<u16>(glyph), options);
             (void) hmtx.u16(shape.advance);
             (void) hmtx.i16(shape.left);
         }
@@ -1273,6 +1338,16 @@ namespace conjure::testing {
             mapping.push_back(character_glyph{0x2B, overlap_glyph_id(options, overlap_glyph::CROSS)});
             mapping.push_back(character_glyph{0x40, overlap_glyph_id(options, overlap_glyph::DOT_IN_RING)});
             mapping.push_back(character_glyph{0x23, overlap_glyph_id(options, overlap_glyph::CROSS_IN_RING)});
+        }
+        if (options.stressGlyphs) {
+            mapping.push_back(character_glyph{0x24, stress_glyph_id(options, stress_glyph::ZIGZAG)});
+            mapping.push_back(character_glyph{0x25, stress_glyph_id(options, stress_glyph::BOXES)});
+        }
+        for (u32 composite = 0; composite < options.stressComposites; ++composite) {
+            mapping.push_back(character_glyph{
+              static_cast<u16>(0x4E00 + composite),
+              static_cast<u16>(compositeStart + composite)
+            });
         }
         if (options.tildeGlyph != 0) {
             mapping.push_back(character_glyph{0x7E, options.tildeGlyph});
@@ -1352,10 +1427,11 @@ namespace conjure::testing {
             constexpr u32 LARGEST_PREDEFINED_CHARSET = 229;
             REQUIRE_FALSE(options.outlineGlyphs);
             REQUIRE_FALSE(options.overlapGlyphs);
+            REQUIRE_FALSE(options.stressGlyphs);
             REQUIRE(glyphCount <= LARGEST_PREDEFINED_CHARSET);
             std::vector<std::vector<std::byte>> outlines = {};
             for (u32 glyph = 0; glyph < glyphCount; ++glyph) {
-                outlines.push_back(cff_outline(shape_of(static_cast<u16>(glyph), options.extraGlyphsInked)));
+                outlines.push_back(cff_outline(shape_of(static_cast<u16>(glyph), options)));
             }
             tables.emplace_back("CFF ", options.cffCidKeyed ? cid_table(outlines) : cff_table(outlines));
         } else {

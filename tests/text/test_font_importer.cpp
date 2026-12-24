@@ -1,5 +1,6 @@
 #include "conjure/testing/doctest.h"
 #include "conjure/testing/log_capture.h"
+#include "conjure/testing/spin.h"
 #include "conjure/testing/truetype_builder.h"
 #include "fake_glyph_rasteriser.h"
 #include "text_test_support.h"
@@ -29,6 +30,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <initializer_list>
 #include <memory>
@@ -36,6 +38,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 // The font importers (docs/design/19_ui_system.md 12.1.5, 12.1.10, 12.1.14, 21.1): a font document cooks the metrics
@@ -194,7 +197,7 @@ namespace {
     /// </summary>
     class font_project {
         public:
-            scoped_fake_rasteriser rasteriser = {};
+            scoped_fake_rasteriser rasteriser;
             core::vfs::memory_file_system fileSystem = {};
             core::jobs::job_system jobs = {};
             assets::importer_registry importers = {};
@@ -204,14 +207,18 @@ namespace {
             std::unique_ptr<assets::hot_reload_controller> controller = {};
 
         public:
-            font_project() {
+            font_project() :
+                font_project(0) {}
+
+            explicit font_project(u32 workerCount, fake_measure_gate gate = {}) :
+                rasteriser(std::move(gate)) {
                 core::jobs::job_system_desc jobsDesc = {};
-                jobsDesc.workerCount = 0;
+                jobsDesc.workerCount = workerCount;
                 CONJURE_REQUIRE_OK(jobs.start(jobsDesc));
                 assets::asset_manager_desc desc = {};
                 desc.jobs = &jobs;
                 manager = std::make_unique<assets::asset_manager>(std::move(desc));
-                CONJURE_REQUIRE_OK(register_asset_types(manager->types(), importers));
+                CONJURE_REQUIRE_OK(register_asset_types(manager->types(), importers, &jobs));
                 database = std::make_unique<assets::asset_database>(fileSystem, importers, manager->types(), &jobs);
                 CONJURE_REQUIRE_OK(database->add_mount("assets", "assets"));
                 CONJURE_REQUIRE_OK(database->open(".conjure/cache", "test"));
@@ -1035,6 +1042,30 @@ TEST_SUITE("text/font_importer") {
         CHECK_FALSE(project.database->is_import_deferred(project.id_of("late")));
         CHECK(logs.count(core::log_level::WARN) == 0);
         CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("font_importer - one baked document that is imported alone is baked on the job system [parallel]") {
+        // The first glyph waits until a second thread has a context, which only the job system can bring.
+        std::atomic<u32> contexts = 0;
+        std::atomic<bool> timedOut = false;
+        font_project project(4, [&](const fake_rasteriser_counters &counts) {
+            if (!timedOut.load() &&
+                !conjure::testing::spin_until_polls([&] { return counts.contextsCreated.load() >= contexts.load(); })) {
+                timedOut.store(true);
+            }
+            return !timedOut.load();
+        });
+        constexpr std::string_view MEMBERS =
+          R"("render": {"mode": "RASTER", "raster": {"sizes": [10, 20, 30, 40], "scales": [1, 1.5]}})";
+        project.write_font("a", u'\u0410', MEMBERS);
+        CHECK(project.import_all().failures.empty());
+
+        contexts.store(project.rasteriser.counters().contextsCreated.load() + 2);
+        project.write_document("a", std::string(MEMBERS) + R"(, "name": "Edited")");
+        project.reload_changes();
+        CHECK(project.controller->last_report().sourcesReimported == 1);
+        CHECK_FALSE(timedOut.load());
+        CHECK(project.rasteriser.counters().concurrentUses.load() == 0);
     }
 
     TEST_CASE("font_family loader - without a rasteriser a DYNAMIC family fails and a baked one loads") {

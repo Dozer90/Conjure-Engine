@@ -6,6 +6,7 @@
 #include "conjure/core/result.h"
 
 #include <algorithm>
+#include <atomic>
 #include <format>
 #include <functional>
 #include <limits>
@@ -21,7 +22,8 @@
 // A distance field is checked against the glyph's coverage: a pixel that is all ink must not read as outside, nor an
 // empty one as inside. FreeType makes one field of all the outline's edges, which is wrong where contours overlap; it
 // can also join a field a contour, which is wrong where one contour lies in another's hole. A glyph whose first field
-// fails the check is made the second way, and the better of the two is kept.
+// fails the check is made the second way, and the better of the two is kept; the first one, when the rasteriser refuses
+// the second, which takes an image a contour.
 
 namespace conjure::text::detail {
 
@@ -92,6 +94,9 @@ namespace conjure::text::detail {
                 std::vector<glyph_bake_job> mList = {};
                 std::vector<glyph_bake_slot> mSlots = {};
                 font_atlas_data mAtlas = {};
+                // What the images measured so far take to render. Measuring stops when it is more than a bake may take:
+                // the outlines it loads are what the work is made of.
+                std::atomic<u64> mWork = 0;
 
             public:
                 glyph_bake(
@@ -113,7 +118,7 @@ namespace conjure::text::detail {
                       [this](glyph_bake_slot &slot, usize job) { measure(slot, job); },
                       outFailure
                     );
-                    if (!measured || !pack(outFailure)) {
+                    if (!measured || !affordable(outFailure) || !pack(outFailure)) {
                         return std::nullopt;
                     }
                     const bool rendered = for_each_job(
@@ -244,8 +249,13 @@ namespace conjure::text::detail {
                     slot.stopped.message = std::string(reason.message());
                 }
 
-                // The slot's face for a job, made on first use; null, with the slot stopped, when it cannot be.
+                // The slot's face for a job, made on first use; null, with the slot stopped, when it cannot be. After
+                // that only an earlier job tries again, so the failure stays that of the earliest one and a damaged
+                // program is not opened for every image.
                 [[nodiscard]] glyph_face *face_of(glyph_bake_slot &slot, usize job) {
+                    if (job >= slot.stoppedAt) {
+                        return nullptr;
+                    }
                     if (slot.context == nullptr) {
                         core::result<std::unique_ptr<glyph_rasteriser_context>> made = mRasteriser.create_context();
                         if (!made.has_value()) {
@@ -299,6 +309,9 @@ namespace conjure::text::detail {
                 }
 
                 void measure(glyph_bake_slot &slot, usize index) {
+                    if (mWork.load(std::memory_order_relaxed) > GLYPH_BAKE_MAX_WORK) {
+                        return;
+                    }
                     glyph_face *face = face_of(slot, index);
                     if (face == nullptr) {
                         return;
@@ -311,6 +324,7 @@ namespace conjure::text::detail {
                         refuse(slot, index, image.get_error());
                         return;
                     }
+                    mWork.fetch_add(image.value().work, std::memory_order_relaxed);
                     if (image.value().width == 0 || image.value().height == 0) {
                         job.status = glyph_bake_status::EMPTY;
                         return;
@@ -320,6 +334,24 @@ namespace conjure::text::detail {
                     job.placement.height = image.value().height;
                     job.placement.bearingX = image.value().bearingX;
                     job.placement.bearingY = image.value().bearingY;
+                }
+
+                // Which glyphs were measured before the sum passed the limit depends on the workers, so the failure is
+                // the whole bake's and carries its first face.
+                [[nodiscard]] bool affordable(glyph_bake_failure &outFailure) const {
+                    if (mWork.load(std::memory_order_relaxed) <= GLYPH_BAKE_MAX_WORK) {
+                        return true;
+                    }
+                    outFailure.style = mDesc.faces.front().style;
+                    outFailure.code = font_error::FONT_BAKE_FAILED;
+                    outFailure.message = std::format(
+                      "the outlines of the family's {} images at {} have too many points to draw them all at import; "
+                      "use DYNAMIC, fewer glyph sets or {}",
+                      mList.size(),
+                      size_text(),
+                      mDesc.mode == font_render_mode::SDF ? "a smaller 'bakeEmPx'" : "fewer sizes and scales"
+                    );
+                    return false;
                 }
 
                 /*-----------------------------------------------------------*/
@@ -468,7 +500,10 @@ namespace conjure::text::detail {
                     }
                     request.joinContours = true;
                     slot.joined.resize(width * height);
-                    CONJURE_TRY(face.render_sdf(request, slot.joined));
+                    if (!face.render_sdf(request, slot.joined).has_value()) {
+                        job.flawed = true;
+                        return {};
+                    }
                     const usize joinedFlaws = field_flaws(slot.joined, slot.coverage, job.placement);
                     if (joinedFlaws < flaws) {
                         std::swap(slot.pixels, slot.joined);
@@ -544,9 +579,11 @@ namespace conjure::text::detail {
                         const usize style = static_cast<usize>(mDesc.faces[job.face].style);
                         glyph_bake_faults &faults = result.faults[style];
                         if (job.status == glyph_bake_status::REFUSED) {
-                            if (first_time(refused[job.face], job.glyph) && ++faults.refused == 1) {
-                                faults.firstRefused = job.glyph;
-                                faults.refusal = refusal_of(index);
+                            if (first_time(refused[job.face], job.glyph)) {
+                                if (faults.refused.empty()) {
+                                    faults.refusal = refusal_of(index);
+                                }
+                                faults.refused.push_back(job.glyph);
                             }
                             continue;
                         }

@@ -49,12 +49,11 @@ namespace conjure::text::detail {
     };
 
     /// <summary>
-    /// What went wrong with single glyphs of a face: the ones the rasteriser refused, which have no image, and the
-    /// ones whose distance field is wrong somewhere, which are drawn as they are. Each with its first glyph.
+    /// What went wrong with single glyphs of a face: the ones the rasteriser refused at a size or at all of them, and
+    /// the ones whose distance field is wrong somewhere, which are drawn as they are.
     /// </summary>
     struct glyph_bake_faults {
-        usize refused = 0;
-        u16 firstRefused = 0;
+        std::vector<u16> refused = {};                  // each once, in the order they were met
         std::string refusal = {};                       // why the first one was refused
         usize flawed = 0;
         u16 firstFlawed = 0;
@@ -78,7 +77,14 @@ namespace conjure::text::detail {
     };
 
     /// <summary>
-    /// Bakes the faces. FONT_BAKE_FAILED for an image larger than a page and for images that do not fit the pages;
+    /// The most work of all images of one bake together, in distances of a field (glyph_image_info::work): some four
+    /// minutes of one processor core. 21,000 Chinese characters at the default em take a sixteenth of it.
+    /// </summary>
+    inline constexpr u64 GLYPH_BAKE_MAX_WORK = u64{1} << 35;
+
+    /// <summary>
+    /// Bakes the faces. FONT_BAKE_FAILED for an image larger than a page, for images that do not fit the pages and for
+    /// images that take more than GLYPH_BAKE_MAX_WORK together, before any is rendered;
     /// FONT_FACE_INVALID for a font program the rasteriser does not open. Runs on 'jobs' as well when it is not null;
     /// the result does not depend on it. A failure is written to 'outFailure', and nothing is returned.
     /// </summary>

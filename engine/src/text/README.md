@@ -76,9 +76,9 @@ base file (`cmake/ConjureNotices.cmake`).
 Free functions and value types: no shared state, so any thread may call them on its own data. An `opentype_font` is
 movable, not copyable, and read-only after `parse()`, so its `kerning()` and `kerning_pairs()` may be called from any
 thread. A `font_family` is a read-only shared payload: copies may be read from any thread, and a family's identity is a
-process counter, never an address. The importers and the loader's `load_cpu` run on asset workers; a bake runs on the
-job system of the worker it was called on, alone on any other thread, with the same result; registration and a
-`layout_cache` are main-thread only. A `glyph_pool` is main-thread only except the jobs its `rasterise()` hands the job
+process counter, never an address. The importers and the loader's `load_cpu` run on asset workers, and the import
+of a single source on the main thread; a bake runs on the job system the types were registered with, the importing
+thread helping, and its result does not depend on the threads; registration and a `layout_cache` are main-thread only. A `glyph_pool` is main-thread only except the jobs its `rasterise()` hands the job
 system. Each slot owns a rasteriser context, its faces and a scratch buffer. One thread uses the slot throughout a
 batch. After the join, a different thread can use it in the next batch. The pool uses `parallel_slot_count` to size and
 clear only the slots the batch can use. `parallel_for_slots` gives the caller slot zero and assigns workers and outside

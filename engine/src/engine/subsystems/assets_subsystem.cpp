@@ -74,7 +74,11 @@ core::result<void> assets_subsystem::startup(engine_context &context) {
     desc.jobs = &mServices->jobs;
     mServices->assetManager = std::make_unique<assets::asset_manager>(std::move(desc));
     CONJURE_TRY(assets::register_binary_asset_type(mServices->assetManager->types(), &mServices->importers));
-    CONJURE_TRY(text::register_asset_types(mServices->assetManager->types(), mServices->importers));
+    CONJURE_TRY(text::register_asset_types(
+      mServices->assetManager->types(),
+      mServices->importers,
+      &mServices->jobs
+    ));
 
     if (mServices->cooked) {
         // Exported project: the pack is the only source; no database, no importers at work.

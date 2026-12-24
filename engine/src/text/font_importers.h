@@ -19,6 +19,10 @@
 // document's importer (font_importer.cpp), the font file's (font_file_importer.cpp), the licence text's
 // (font_licence.cpp) and the family's loader (font_importer.cpp).
 
+namespace conjure::core::jobs {
+    class job_system;
+}
+
 namespace conjure::text::detail {
 
     struct font_family_data;
@@ -42,9 +46,17 @@ namespace conjure::text::detail {
     /// <summary>
     /// `.font.json`: the document, its faces, its licence and NOTICE texts and its generated glyph list, cooked into a
     /// family payload (font_family_data.h) that depends on the fallback documents. A fallback path with no document is
-    /// a warning, and the export refuses the font.
+    /// a warning, and the export refuses the font; the path is watched, so the document's appearance imports the font
+    /// again. A baked family is baked on 'jobs', the calling thread helping, or on that thread alone when it is null.
     /// </summary>
     class font_importer final : public assets::asset_importer {
+        private:
+            core::jobs::job_system *mJobs = nullptr;
+
+        public:
+            explicit font_importer(core::jobs::job_system *jobs) noexcept;
+            ~font_importer() override;
+
         public:
             [[nodiscard]] std::string_view id() const noexcept override;
             [[nodiscard]] u32 version() const noexcept override;

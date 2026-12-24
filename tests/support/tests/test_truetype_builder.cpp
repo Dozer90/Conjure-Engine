@@ -210,6 +210,29 @@ TEST_SUITE("testing/truetype_builder") {
         CHECK(find_table(font, "cmap").length == find_table(plain, "cmap").length + 3 * 8);
     }
 
+    TEST_CASE("make_ligature_font - stress glyphs come last, mapped from '$' and '%'") {
+        ligature_font_options options = {};
+        options.stressGlyphs = true;
+        CHECK(stress_glyph_id(options, stress_glyph::ZIGZAG) == glyph_id(ligature_glyph::COUNT));
+        options.overlapGlyphs = true;
+        const std::vector<std::byte> font = make_ligature_font(options);
+        const u16 zigzag = stress_glyph_id(options, stress_glyph::ZIGZAG);
+        const u16 boxes = stress_glyph_id(options, stress_glyph::BOXES);
+        CHECK(zigzag == overlap_glyph_id(options, overlap_glyph::CROSS_IN_RING) + 1);
+        CHECK(read_u16(font, find_table(font, "maxp").offset + 4) == boxes + 1u);
+
+        const usize zigzagAt = glyph_offset(font, zigzag);
+        CHECK(read_i16(font, zigzagAt) == 1);
+        CHECK(read_i16(font, zigzagAt + 6) == 14998);
+        CHECK(read_i16(font, zigzagAt + 8) == 15000);
+        CHECK(read_u16(font, zigzagAt + 10) == 13999);
+        const usize boxesAt = glyph_offset(font, boxes);
+        CHECK(read_i16(font, boxesAt) == 4000);
+        CHECK(read_i16(font, boxesAt + 6) == 15100);
+        CHECK(read_i16(font, boxesAt + 8) == 15060);
+        CHECK(read_u16(font, boxesAt + 10 + 2 * 3999) == 15999);
+    }
+
     TEST_CASE("build_kern - a version 0 table with one format 0 subtable, its pairs sorted") {
         const std::vector<std::byte> table = build_kern({{9, 7, -40}, {7, 9, -80}, {8, 8, 20}});
         REQUIRE(table.size() == 4 + 14 + 3 * 6);

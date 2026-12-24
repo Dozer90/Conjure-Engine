@@ -8,7 +8,7 @@
 // What the text module registers with the asset system (docs/design/19_ui_system.md 12.1.3, 12.1.10, 12.1.14,
 // 12.1.15).
 //
-//   CONJURE_TRY(text::register_asset_types(types, importers));                      // engine start-up, main thread
+//   CONJURE_TRY(text::register_asset_types(types, importers, &jobs));               // engine start-up, main thread
 //   CONJURE_TRY(text::install_freetype_component(freetypeLibrary));                 // when the component is present
 //   text::uninstall_glyph_rasteriser();                                             // shutdown, before it unloads
 //
@@ -48,6 +48,10 @@ namespace conjure::core {
     class dynamic_library;
 }
 
+namespace conjure::core::jobs {
+    class job_system;
+}
+
 namespace conjure::text {
 
     /// <summary>
@@ -71,12 +75,14 @@ namespace conjure::text {
     inline constexpr std::string_view FREETYPE_COMPONENT = "freetype";
 
     /// <summary>
-    /// Registers the three types and their importers. Main thread, from the assets subsystem's startup. Errors are
+    /// Registers the three types and their importers. Main thread, from the assets subsystem's startup. A RASTER or SDF
+    /// font is baked on 'jobs', which must outlive the importers; without it, on the importing thread alone. Errors are
     /// those of the two registries (TYPE_DUPLICATE, ALREADY_EXISTS, ...).
     /// </summary>
     [[nodiscard]] CONJURE_API core::result<void> register_asset_types(
       assets::asset_type_registry &types,
-      assets::importer_registry &importers
+      assets::importer_registry &importers,
+      core::jobs::job_system *jobs = nullptr
     );
 
     /// <summary>

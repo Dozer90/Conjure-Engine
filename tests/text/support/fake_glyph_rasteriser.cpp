@@ -101,13 +101,17 @@ namespace conjure::text::testing {
                 core::result<detail::glyph_image_info> measure(const detail::glyph_raster_request &request) override {
                     const fake_context_use use(*mBusy, *mCounters);
                     CONJURE_TRY(admit(request.glyph));
-                    return fake_glyph_image(request);
+                    detail::glyph_image_info image = fake_glyph_image(request);
+                    image.work = mCounters->workPerImage;
+                    return image;
                 }
 
                 core::result<detail::glyph_image_info> measure_sdf(const detail::glyph_sdf_request &request) override {
                     const fake_context_use use(*mBusy, *mCounters);
                     CONJURE_TRY(admit(request.glyph));
-                    return fake_sdf_image(request);
+                    detail::glyph_image_info image = fake_sdf_image(request);
+                    image.work = mCounters->workPerImage;
+                    return image;
                 }
 
                 core::result<void> render(const detail::glyph_raster_request &request, std::span<u8> pixels) override {
@@ -234,9 +238,14 @@ namespace conjure::text::testing {
     fake_glyph_rasteriser::fake_glyph_rasteriser() :
         fake_glyph_rasteriser(fake_measure_gate{}) {}
 
-    fake_glyph_rasteriser::fake_glyph_rasteriser(fake_measure_gate gate, fake_render_observer observer) :
+    fake_glyph_rasteriser::fake_glyph_rasteriser(
+      fake_measure_gate gate,
+      fake_render_observer observer,
+      u64 workPerImage
+    ) :
         mCounters(std::make_shared<fake_rasteriser_counters>()) {
         mCounters->measureGate = std::move(gate);
+        mCounters->workPerImage = workPerImage;
         mCounters->renderObserver = std::move(observer);
     }
 
