@@ -8,8 +8,8 @@
 #include <vector>
 
 // font_document.h (docs/design/19_ui_system.md 12.1.2, 21.1): the font document's strict schema, its diagnostics
-// (code, JSON pointer and line), the refusals of members a later version adds and of the render modes this build
-// cannot render, and the canonical writer's byte-for-byte round trip.
+// (code, JSON pointer and line), the refusals of the render modes this build cannot render, and the canonical writer's
+// byte-for-byte round trip; and the generated glyph list beside a document (12.1.13).
 
 using namespace conjure;
 using namespace conjure::text;
@@ -21,19 +21,33 @@ namespace {
   "version": 1,
   "name": "Inter",
   "faces": {
-    "regular": "Inter-Regular.ttf"
+    "regular": "Inter-Regular.ttf",
+    "bold": "Inter-Bold.ttf",
+    "italic": "Inter-Italic.ttf",
+    "boldItalic": "slanted/Inter-BoldItalic.ttf"
   },
   "licence": {
     "type": "OFL-1.1",
     "file": "LICENSE.txt",
     "copyright": "Copyright (c) 2016 The Inter Project Authors (https://github.com/rsms/inter)",
-    "notice": "Credit line\nsecond line"
+    "notice": "Credit line\nsecond line",
+    "noticeFile": "NOTICE"
+  },
+  "origin": {
+    "from": "LIBRARY",
+    "entry": "inter-4.100-9883fd",
+    "sha256": {
+      "Inter-Regular.ttf": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+      "LICENSE.txt": "E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855"
+    }
   },
   "render": {
     "mode": "DYNAMIC",
     "hinting": "LIGHT",
     "subpixelBelowPx": 24,
-    "dynamic": {},
+    "dynamic": {
+      "prewarm": "CLOSURE"
+    },
     "raster": {
       "sizes": "AUTO",
       "scales": [0.667, 1, 1.333, 2],
@@ -45,13 +59,16 @@ namespace {
     }
   },
   "glyphs": {
-    "sets": ["LATIN_1", "GENERAL_PUNCTUATION"]
+    "sets": ["LATIN_1", "GENERAL_PUNCTUATION"],
+    "ranges": [[8364, 8364], [0, 1114111]],
+    "closure": true
   },
   "atlas": {
     "pageSize": 1024,
     "paddingPx": 1,
     "maxPages": 16
   },
+  "fallback": ["assets://fonts/noto_sans_jp/noto_sans_jp.font.json", "engine://fonts/inter/inter.font.json"],
   "notes": "A \"quoted\" note\twith a tab"
 }
 )json";
@@ -120,15 +137,35 @@ TEST_SUITE("text/font_document") {
         const font_document &document = parsed.value();
         CHECK(document.name == "Inter");
         CHECK(document.faces.regular == "Inter-Regular.ttf");
+        CHECK(document.faces.bold == "Inter-Bold.ttf");
+        CHECK(document.faces.italic == "Inter-Italic.ttf");
+        CHECK(document.faces.boldItalic == "slanted/Inter-BoldItalic.ttf");
+        CHECK(document.faces.path_of(font_face_style::REGULAR) == &document.faces.regular);
+        CHECK(CONJURE_REQUIRE_NOT_NULL(document.faces.path_of(font_face_style::BOLD)) == "Inter-Bold.ttf");
+        CHECK(CONJURE_REQUIRE_NOT_NULL(document.faces.path_of(font_face_style::ITALIC)) == "Inter-Italic.ttf");
+        CHECK(
+          CONJURE_REQUIRE_NOT_NULL(document.faces.path_of(font_face_style::BOLD_ITALIC)) ==
+          "slanted/Inter-BoldItalic.ttf"
+        );
+        CHECK(document.faces.path_of(font_face_style::COUNT) == nullptr);
         REQUIRE(document.licence.has_value());
         CHECK(document.licence->type == font_licence_type::OFL_1_1);
         CHECK(document.licence->file == "LICENSE.txt");
         CHECK(document.licence->notice == "Credit line\nsecond line");
+        CHECK(document.licence->noticeFile == "NOTICE");
+        REQUIRE(document.origin.has_value());
+        CHECK(document.origin->from == font_origin_source::LIBRARY);
+        CHECK(document.origin->entry == "inter-4.100-9883fd");
+        REQUIRE(document.origin->sha256.has_value());
+        REQUIRE(document.origin->sha256->size() == 2);
+        CHECK(document.origin->sha256->front().path == "Inter-Regular.ttf");
+        CHECK(document.origin->sha256->front().sha256.starts_with("ba7816bf"));
         REQUIRE(document.render.has_value());
         CHECK(document.render->mode == font_render_mode::DYNAMIC);
         CHECK(document.render->hinting == font_hinting::LIGHT);
         CHECK(document.render->subpixelBelowPx == 24u);
-        CHECK(document.render->dynamic.has_value());
+        REQUIRE(document.render->dynamic.has_value());
+        CHECK(document.render->dynamic->prewarm == font_prewarm::CLOSURE);
         REQUIRE(document.render->raster.has_value());
         REQUIRE(document.render->raster->sizes.has_value());
         CHECK(document.render->raster->sizes->automatic);
@@ -140,6 +177,10 @@ TEST_SUITE("text/font_document") {
         REQUIRE(document.glyphs.has_value());
         CHECK(document.glyphs->sets ==
           std::vector<font_glyph_set>{font_glyph_set::LATIN_1, font_glyph_set::GENERAL_PUNCTUATION});
+        CHECK(document.glyphs->ranges == std::vector<code_point_range>{{0x20AC, 0x20AC}, {0, 0x10FFFF}});
+        CHECK(document.glyphs->closure == true);
+        CHECK(document.fallback == std::vector<std::string>{
+          "assets://fonts/noto_sans_jp/noto_sans_jp.font.json", "engine://fonts/inter/inter.font.json"});
         REQUIRE(document.atlas.has_value());
         CHECK(document.atlas->pageSize == 1024u);
         CHECK(document.atlas->paddingPx == 1u);
@@ -159,19 +200,33 @@ TEST_SUITE("text/font_document") {
         CHECK(document.effective_glyph_sets() ==
           std::vector<font_glyph_set>{font_glyph_set::LATIN_1, font_glyph_set::GENERAL_PUNCTUATION});
         CHECK(document.effective_licence_type() == font_licence_type::UNDECLARED);
+        CHECK(document.effective_closure());
+        CHECK(document.faces.path_of(font_face_style::BOLD) == nullptr);
+        CHECK_FALSE(document.fallback.has_value());
+        CHECK_FALSE(document.origin.has_value());
+
+        core::result<font_document> without =
+          parse_font_document(with_members("  \"glyphs\": {\"closure\": false},\n"), "body.font.json");
+        CONJURE_REQUIRE_OK(without);
+        CHECK_FALSE(without.value().effective_closure());
     }
 
     TEST_CASE("font_document - any member order and spacing is written back in canonical form") {
         constexpr std::string_view SCRAMBLED =
           R"json({"render":{"raster":{"sizes":[12,16.5],"antialias":false},"hinting":"NONE"},)json"
-          R"json("faces":{"regular":"a/b.ttf"},"version":1,"glyphs":{"sets":[]},)json"
+          R"json("faces":{"italic":"i.ttf","regular":"a/b.ttf"},"version":1,"fallback":[],)json"
+          R"json("glyphs":{"closure":false,"ranges":[ [65,90] ],"sets":[]},"origin":{"from":"PROJECT"},)json"
           R"json("format":"conjure.font","name":"Body"})json";
         constexpr std::string_view CANONICAL = R"json({
   "format": "conjure.font",
   "version": 1,
   "name": "Body",
   "faces": {
-    "regular": "a/b.ttf"
+    "regular": "a/b.ttf",
+    "italic": "i.ttf"
+  },
+  "origin": {
+    "from": "PROJECT"
   },
   "render": {
     "hinting": "NONE",
@@ -181,8 +236,11 @@ TEST_SUITE("text/font_document") {
     }
   },
   "glyphs": {
-    "sets": []
-  }
+    "sets": [],
+    "ranges": [[65, 90]],
+    "closure": false
+  },
+  "fallback": []
 }
 )json";
         core::result<font_document> parsed = parse_font_document(SCRAMBLED, "body.font.json");
@@ -337,35 +395,224 @@ TEST_SUITE("text/font_document") {
         const font_diagnostic licence = refusal(with_members("  \"licence\": {\"file\": \"../OFL.txt\"},\n"));
         CHECK(licence.code == font_error::FONT_PATH_INVALID);
         CHECK(licence.pointer == "/licence/file");
+        const font_diagnostic notice = refusal(with_members("  \"licence\": {\"noticeFile\": \"/NOTICE\"},\n"));
+        CHECK(notice.code == font_error::FONT_PATH_INVALID);
+        CHECK(notice.pointer == "/licence/noticeFile");
+        for (const std::string_view style : {"bold", "italic", "boldItalic"}) {
+            CAPTURE(style);
+            std::string text = "{\"format\": \"conjure.font\", \"version\": 1,\n";
+            text += "\"faces\": {\"regular\": \"R.ttf\",\n\"";
+            text += style;
+            text += "\": \"../Other.ttf\"}}";
+            const font_diagnostic face = refusal(text);
+            CHECK(face.code == font_error::FONT_PATH_INVALID);
+            CHECK(face.pointer == "/faces/" + std::string(style));
+            CHECK(face.line == 3);
+        }
     }
 
-    TEST_CASE("font_document - members a later version adds are refused naming the member and that version") {
-        struct later_member {
-            std::string_view members = {};
-            std::string_view pointer = {};
+    TEST_CASE("font_document - a fallback list holds font document paths, each once") {
+        struct bad_fallback {
+            std::string_view item = {};
+            font_error code = font_error::NONE;
         };
-        for (const later_member &later : {
-               later_member{"  \"origin\": {\"from\": \"PROJECT\"},\n", "/origin"},
-               later_member{"  \"fallback\": [],\n", "/fallback"},
-               later_member{"  \"glyphs\": {\"ranges\": [[8364, 8364]]},\n", "/glyphs/ranges"},
-               later_member{"  \"glyphs\": {\"closure\": true},\n", "/glyphs/closure"},
-               later_member{"  \"licence\": {\"noticeFile\": \"NOTICE\"},\n", "/licence/noticeFile"},
-               later_member{"  \"render\": {\"dynamic\": {\"prewarm\": \"CLOSURE\"}},\n", "/render/dynamic/prewarm"},
+        for (const bad_fallback &bad : {
+               bad_fallback{"\"fonts/a.font.json\"", font_error::FONT_PATH_INVALID},
+               bad_fallback{"\"files://a.font.json\"", font_error::FONT_PATH_INVALID},
+               bad_fallback{"\"assets://../a.font.json\"", font_error::FONT_PATH_INVALID},
+               bad_fallback{"\"assets:///a.font.json\"", font_error::FONT_PATH_INVALID},
+               bad_fallback{"\"assets://fonts/a.ttf\"", font_error::FONT_PATH_INVALID},
+               bad_fallback{"\"assets://fonts/.font.json\"", font_error::FONT_PATH_INVALID},
+               bad_fallback{"\"assets://\"", font_error::FONT_PATH_INVALID},
+               bad_fallback{"\"assets://b.font.json\"", font_error::FONT_VALUE_INVALID},
+               bad_fallback{"7", font_error::FONT_VALUE_INVALID},
              }) {
-            CAPTURE(later.pointer);
-            const font_diagnostic diagnostic = refusal(with_members(later.members));
-            CHECK(diagnostic.code == font_error::FONT_NOT_YET_SUPPORTED);
-            CHECK(diagnostic.pointer == later.pointer);
-            CHECK(diagnostic.line == 5);
-            CHECK(diagnostic.message.find("a later version of Conjure") != std::string::npos);
-            CHECK(diagnostic.message.find("wave") == std::string::npos);
+            CAPTURE(bad.item);
+            std::string members = "  \"fallback\": [\"assets://b.font.json\",\n    ";
+            members += bad.item;
+            members += "],\n";
+            const font_diagnostic diagnostic = refusal(with_members(members));
+            CHECK(diagnostic.code == bad.code);
+            CHECK(diagnostic.pointer == "/fallback/1");
+            // A value that is not a string has no place in the text, so its line is the list's.
+            CHECK(diagnostic.line == (bad.item == "7" ? 5u : 6u));
         }
-        const font_diagnostic bold = refusal(
-          R"json({"format": "conjure.font", "version": 1, "faces": {"regular": "R.ttf", "bold": "B.ttf"}})json"
+    }
+
+    TEST_CASE("font_document - a document cannot be its own fallback") {
+        const std::string text =
+          with_members("  \"fallback\": [\"assets://b.font.json\",\n    \"assets://a.font.json\"],\n");
+        CONJURE_CHECK_OK(parse_font_document(text, "assets://c.font.json"));
+        std::vector<font_diagnostic> diagnostics = {};
+        const core::result<font_document> parsed = parse_font_document(text, "assets://a.font.json", diagnostics);
+        CONJURE_CHECK_ERROR(parsed, font_error::FONT_VALUE_INVALID);
+        REQUIRE(diagnostics.size() == 1);
+        CHECK(diagnostics.front().pointer == "/fallback/1");
+        CHECK(diagnostics.front().line == 6);
+    }
+
+    TEST_CASE("font_document - an origin names its source, a library entry and the files' SHA-256") {
+        struct bad_origin {
+            std::string_view origin = {};
+            std::string_view pointer = {};
+            font_error code = font_error::NONE;
+        };
+        for (const bad_origin &bad : {
+               bad_origin{"{}", "/origin/from", font_error::FONT_MEMBER_MISSING},
+               bad_origin{"[]", "/origin", font_error::FONT_VALUE_INVALID},
+               bad_origin{R"({"from": "INTERNET"})", "/origin/from", font_error::FONT_VALUE_INVALID},
+               bad_origin{R"({"from": "PROJECT", "url": "x"})", "/origin/url", font_error::FONT_MEMBER_UNKNOWN},
+               bad_origin{R"({"from": "LIBRARY"})", "/origin/entry", font_error::FONT_MEMBER_MISSING},
+               bad_origin{R"({"from": "LIBRARY", "entry": ""})", "/origin/entry", font_error::FONT_VALUE_INVALID},
+               bad_origin{R"({"from": "ENGINE", "entry": "a"})", "/origin/entry", font_error::FONT_VALUE_INVALID},
+               bad_origin{R"({"from": "ENGINE", "sha256": 1})", "/origin/sha256", font_error::FONT_VALUE_INVALID},
+               bad_origin{
+                 R"({"from": "PROJECT", "sha256": {"a.ttf": "12"}})",
+                 "/origin/sha256/a.ttf",
+                 font_error::FONT_VALUE_INVALID
+               },
+               bad_origin{
+                 R"({"from": "PROJECT", "sha256": {"../a.ttf": "12"}})",
+                 "/origin/sha256/..~1a.ttf",
+                 font_error::FONT_PATH_INVALID
+               },
+             }) {
+            CAPTURE(bad.origin);
+            const font_diagnostic diagnostic =
+              refusal(with_members("  \"origin\": " + std::string(bad.origin) + ",\n"));
+            CHECK(diagnostic.code == bad.code);
+            CHECK(diagnostic.pointer == bad.pointer);
+            CHECK(diagnostic.line == 5);
+        }
+        const std::string digest(64, 'a');
+        const std::string pair = "\"a.ttf\": \"" + digest + "\"";
+        const font_diagnostic repeated = refusal(with_members(
+          "  \"origin\": {\"from\": \"PROJECT\", \"sha256\": {" + pair + ",\n" + pair + "}},\n"
+        ));
+        CHECK(repeated.code == font_error::FONT_MEMBER_DUPLICATE);
+        CHECK(repeated.pointer == "/origin/sha256/a.ttf");
+        CHECK(repeated.line == 6);
+    }
+
+    TEST_CASE("font_document - an origin without a source it can read still reports its other failures") {
+        for (const std::string_view from : {"\"from\": \"INTERNET\",", ""}) {
+            CAPTURE(from);
+            std::string members = "  \"origin\": {";
+            members += from;
+            members += "\n\"entry\": 7,\n\"sha256\": {\"../a.ttf\": \"12\"}},\n";
+            const std::vector<font_diagnostic> diagnostics = refusals(with_members(members));
+            REQUIRE(diagnostics.size() == 3);
+            CHECK(diagnostics[0].pointer == "/origin/from");
+            CHECK(diagnostics[1].pointer == "/origin/entry");
+            CHECK(diagnostics[2].pointer == "/origin/sha256/..~1a.ttf");
+        }
+        // Whether an entry belongs there cannot be said without the source, so the entry alone adds no failure.
+        CHECK(refusal(with_members("  \"origin\": {\"entry\": \"a\"},\n")).pointer == "/origin/from");
+    }
+
+    TEST_CASE("font_document - an origin of thousands of files reads, and a repeated one is found with its line") {
+        const std::string digest(64, 'a');
+        std::string members = "  \"origin\": {\"from\": \"PROJECT\", \"sha256\": {\n";
+        for (u32 file = 0; file < 3000; ++file) {
+            members += "\"" + std::to_string(file) + ".ttf\": \"" + digest + "\",\n";
+        }
+        const core::result<font_document> parsed =
+          parse_font_document(with_members(members + "\"last.ttf\": \"" + digest + "\"}},\n"), "a.font.json");
+        CONJURE_REQUIRE_OK(parsed);
+        REQUIRE(parsed.value().origin.has_value());
+        REQUIRE(parsed.value().origin->sha256.has_value());
+        CHECK(parsed.value().origin->sha256->size() == 3001);
+
+        // The first file is on line 6, so the entry after the 3000 is on line 3006.
+        const font_diagnostic repeated = refusal(with_members(members + "\"7.ttf\": \"" + digest + "\"}},\n"));
+        CHECK(repeated.code == font_error::FONT_MEMBER_DUPLICATE);
+        CHECK(repeated.pointer == "/origin/sha256/7.ttf");
+        CHECK(repeated.line == 3006);
+    }
+
+    TEST_CASE("font_document - an engine document may not hold glyphs.closure, true or false") {
+        CHECK(is_engine_font_document("engine://fonts/inter/inter.font.json"));
+        CHECK_FALSE(is_engine_font_document("assets://engine/inter.font.json"));
+        for (const std::string_view value : {"true", "false"}) {
+            CAPTURE(value);
+            const std::string text = with_members("  \"glyphs\": {\"closure\": " + std::string(value) + "},\n");
+            CONJURE_CHECK_OK(parse_font_document(text, "assets://fonts/a.font.json"));
+            std::vector<font_diagnostic> diagnostics = {};
+            const core::result<font_document> parsed =
+              parse_font_document(text, "engine://fonts/a.font.json", diagnostics);
+            CONJURE_CHECK_ERROR(parsed, font_error::FONT_VALUE_INVALID);
+            REQUIRE(diagnostics.size() == 1);
+            CHECK(diagnostics.front().pointer == "/glyphs/closure");
+            CHECK(diagnostics.front().line == 5);
+        }
+    }
+
+    TEST_CASE("font_document - a glyph list is read into its characters, sizes and outline widths") {
+        const core::result<font_glyph_list> parsed = parse_font_glyph_list(
+          R"json({"format": "conjure.font_glyphs", "version": 1, "characters": [0, 65, 8364, 1114111],)json"
+          R"json( "sizesPx": [12, 16.5], "outlinesPx": [1]})json",
+          "assets://fonts/body.glyphs.json"
         );
-        CHECK(bold.code == font_error::FONT_NOT_YET_SUPPORTED);
-        CHECK(bold.pointer == "/faces/bold");
-        CHECK(bold.message.find("'bold'") != std::string::npos);
+        CONJURE_REQUIRE_OK(parsed);
+        CHECK(parsed.value().characters == std::vector<char32_t>{0, U'A', U'\u20AC', 0x10FFFF});
+        CHECK(parsed.value().sizesPx == std::vector<f64>{12.0, 16.5});
+        CHECK(parsed.value().outlinesPx == std::vector<f64>{1.0});
+
+        const core::result<font_glyph_list> empty = parse_font_glyph_list(
+          R"json({"format": "conjure.font_glyphs", "version": 1, "characters": []})json",
+          "a.glyphs.json"
+        );
+        CONJURE_REQUIRE_OK(empty);
+        CHECK(empty.value() == font_glyph_list{});
+
+        // A family drawn without outlines: the list is written with the empty array.
+        const core::result<font_glyph_list> withoutOutlines = parse_font_glyph_list(
+          R"json({"format": "conjure.font_glyphs", "version": 1, "characters": [65], "sizesPx": [],)json"
+          R"json( "outlinesPx": []})json",
+          "a.glyphs.json"
+        );
+        CONJURE_REQUIRE_OK(withoutOutlines);
+        CHECK(withoutOutlines.value() == font_glyph_list{.characters = {U'A'}});
+    }
+
+    TEST_CASE("font_document - a glyph list is refused naming the file, the line and the member") {
+        struct bad_list {
+            std::string_view members = {};
+            std::string_view place = {};
+            font_error code = font_error::NONE;
+        };
+        for (const bad_list &bad : {
+               bad_list{"\"characters\": [65, 65]", "3: /characters/1: ", font_error::FONT_VALUE_INVALID},
+               bad_list{"\"characters\": [66, 65]", "3: /characters/1: ", font_error::FONT_VALUE_INVALID},
+               bad_list{"\"characters\": [1114112]", "3: /characters/0: ", font_error::FONT_VALUE_INVALID},
+               bad_list{"\"characters\": [4294967361]", "3: /characters/0: ", font_error::FONT_VALUE_INVALID},
+               bad_list{"\"characters\": [-1]", "3: /characters/0: ", font_error::FONT_VALUE_INVALID},
+               bad_list{"\"characters\": \"A\"", "3: /characters: ", font_error::FONT_VALUE_INVALID},
+               bad_list{"\"sizesPx\": [12]", "1: /characters: ", font_error::FONT_MEMBER_MISSING},
+               bad_list{
+                 "\"characters\": [], \"sizesPx\": [16, 12]", "3: /sizesPx: ", font_error::FONT_VALUE_INVALID
+               },
+               bad_list{
+                 "\"characters\": [], \"outlinesPx\": [0]", "3: /outlinesPx: ", font_error::FONT_VALUE_INVALID
+               },
+               bad_list{"\"characters\": [], \"glyphs\": []", "3: /glyphs: ", font_error::FONT_MEMBER_UNKNOWN},
+               bad_list{"\"characters\": [", "3: /: ", font_error::FONT_JSON_INVALID},
+             }) {
+            CAPTURE(bad.members);
+            std::string text = "{\"format\": \"conjure.font_glyphs\",\n\"version\": 1,\n";
+            text += bad.members;
+            text += "}";
+            const core::result<font_glyph_list> parsed = parse_font_glyph_list(text, "body.glyphs.json");
+            CONJURE_CHECK_ERROR(parsed, bad.code);
+            const std::string expected = "body.glyphs.json:" + std::string(bad.place);
+            CHECK(parsed.get_error().message().find(expected) != std::string_view::npos);
+        }
+        // A font document is not a glyph list, and a newer list is not read.
+        CONJURE_CHECK_ERROR(parse_font_glyph_list(MINIMAL_DOCUMENT, "a"), font_error::FONT_FORMAT_INVALID);
+        CONJURE_CHECK_ERROR(
+          parse_font_glyph_list(R"json({"format": "conjure.font_glyphs", "version": 2, "characters": []})json", "a"),
+          font_error::UNSUPPORTED_VERSION
+        );
     }
 
     TEST_CASE("font_document - values outside their type or range are refused") {
@@ -385,6 +632,7 @@ TEST_SUITE("text/font_document") {
                bad_value{"  \"render\": {\"raster\": {\"sizes\": []}},\n", "/render/raster/sizes"},
                bad_value{"  \"render\": {\"raster\": {\"sizes\": \"ALL\"}},\n", "/render/raster/sizes"},
                bad_value{"  \"render\": {\"raster\": {\"scales\": [1, 0]}},\n", "/render/raster/scales"},
+               bad_value{"  \"render\": {\"raster\": {\"scales\": []}},\n", "/render/raster/scales"},
                bad_value{"  \"render\": {\"raster\": {\"antialias\": 1}},\n", "/render/raster/antialias"},
                bad_value{"  \"render\": {\"sdf\": {\"spreadPx\": 1}},\n", "/render/sdf/spreadPx"},
                bad_value{"  \"render\": {\"sdf\": {\"spreadPx\": 33}},\n", "/render/sdf/spreadPx"},
@@ -393,6 +641,21 @@ TEST_SUITE("text/font_document") {
                bad_value{"  \"glyphs\": {\"sets\": [\"KLINGON\"]},\n", "/glyphs/sets/0"},
                bad_value{"  \"glyphs\": {\"sets\": [\"GREEK\", \"GREEK\"]},\n", "/glyphs/sets/1"},
                bad_value{"  \"glyphs\": {\"sets\": \"GREEK\"},\n", "/glyphs/sets"},
+               bad_value{"  \"glyphs\": {\"ranges\": 65},\n", "/glyphs/ranges"},
+               bad_value{"  \"glyphs\": {\"ranges\": [65]},\n", "/glyphs/ranges/0"},
+               bad_value{"  \"glyphs\": {\"ranges\": [[65, 90], [65]]},\n", "/glyphs/ranges/1"},
+               bad_value{"  \"glyphs\": {\"ranges\": [[65, 66, 67]]},\n", "/glyphs/ranges/0"},
+               bad_value{"  \"glyphs\": {\"ranges\": [[90, 65]]},\n", "/glyphs/ranges/0"},
+               bad_value{"  \"glyphs\": {\"ranges\": [[-1, 65]]},\n", "/glyphs/ranges/0"},
+               bad_value{"  \"glyphs\": {\"ranges\": [[65, 90.5]]},\n", "/glyphs/ranges/0"},
+               bad_value{"  \"glyphs\": {\"ranges\": [[65, 1114112]]},\n", "/glyphs/ranges/0"},
+               // 2^32 + 65 and 2^32 + 90: an end cut to 32 bits before the check would pass as A to Z.
+               bad_value{"  \"glyphs\": {\"ranges\": [[4294967361, 4294967386]]},\n", "/glyphs/ranges/0"},
+               bad_value{"  \"glyphs\": {\"closure\": 1},\n", "/glyphs/closure"},
+               bad_value{"  \"render\": {\"dynamic\": {\"prewarm\": \"ALL\"}},\n", "/render/dynamic/prewarm"},
+               bad_value{"  \"render\": {\"dynamic\": {\"prewarm\": true}},\n", "/render/dynamic/prewarm"},
+               bad_value{"  \"licence\": {\"noticeFile\": 1},\n", "/licence/noticeFile"},
+               bad_value{"  \"fallback\": \"assets://a.font.json\",\n", "/fallback"},
                bad_value{"  \"atlas\": {\"pageSize\": 768},\n", "/atlas/pageSize"},
                bad_value{"  \"atlas\": {\"pageSize\": 8192},\n", "/atlas/pageSize"},
                bad_value{"  \"atlas\": {\"paddingPx\": 9},\n", "/atlas/paddingPx"},
@@ -417,7 +680,7 @@ TEST_SUITE("text/font_document") {
         // The root's members are checked before the render block's; the report reads in line order.
         CHECK(diagnostics[0].pointer == "/render/mode");
         CHECK(diagnostics[1].pointer == "/render/hinting");
-        CHECK(diagnostics[2].pointer == "/origin");
+        CHECK(diagnostics[2].pointer == "/origin/from");
         CHECK(diagnostics[3].pointer == "/extra");
         CHECK(diagnostics[0].line == 5);
         CHECK(diagnostics[1].line == 5);
@@ -431,6 +694,24 @@ TEST_SUITE("text/font_document") {
         std::vector<font_diagnostic> cleared = diagnostics;
         CONJURE_CHECK_OK(parse_font_document(MINIMAL_DOCUMENT, "a.font.json", cleared));
         CHECK(cleared.empty());
+    }
+
+    TEST_CASE("font_document - a long list of bad items reports the first ones and how many more there are") {
+        std::string members = "  \"glyphs\": {\"ranges\": [0";
+        for (u32 item = 1; item < 2000; ++item) {
+            members += ", 0";
+        }
+        members += "]},\n  \"fallback\": [1, 2, 3],\n";
+        std::vector<font_diagnostic> diagnostics = {};
+        const core::result<font_document> parsed =
+          parse_font_document(with_members(members), "a.font.json", diagnostics);
+        CONJURE_CHECK_ERROR(parsed, font_error::FONT_VALUE_INVALID);
+        REQUIRE(diagnostics.size() == MAX_FONT_DIAGNOSTICS + 1);
+        CHECK(diagnostics.front().pointer == "/glyphs/ranges/0");
+        CHECK(diagnostics[MAX_FONT_DIAGNOSTICS - 1].pointer == "/glyphs/ranges/99");
+        CHECK(diagnostics.back().code == font_error::NONE);
+        CHECK(diagnostics.back().message == "failures found after these, not listed: 1903");
+        CHECK(parsed.get_error().message().ends_with(format_diagnostic(diagnostics.back())));
     }
 
     TEST_CASE("font_document - an escaped line break in a string does not move later lines") {
@@ -469,6 +750,10 @@ TEST_SUITE("text/font_document") {
         CHECK(to_string(font_hinting::NONE) == "NONE");
         CHECK(to_string(font_glyph_set::HANGUL) == "HANGUL");
         CHECK(to_string(font_licence_type::OFL_1_1) == "OFL-1.1");
+        CHECK(to_string(font_face_style::BOLD_ITALIC) == "boldItalic");
+        CHECK(to_string(font_face_style::COUNT).empty());
+        CHECK(to_string(font_prewarm::CLOSURE) == "CLOSURE");
+        CHECK(to_string(font_origin_source::ENGINE) == "ENGINE");
         CHECK(to_string(font_licence_type::COUNT).empty());
         CHECK(display_name(font_licence_type::OFL_1_1) == "SIL Open Font License 1.1");
         CHECK(display_name(font_licence_type::COUNT).empty());

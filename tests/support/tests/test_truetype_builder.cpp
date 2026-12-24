@@ -5,6 +5,8 @@
 #include "conjure/core/types.h"
 
 #include <cstddef>
+#include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -70,6 +72,16 @@ namespace {
             }
         }
         return {};
+    }
+
+    /// <summary>
+    /// A table's bytes; empty when the font has no such table.
+    /// </summary>
+    std::vector<std::byte> table_bytes(const std::vector<std::byte> &font, std::string_view tag) {
+        const table_place place = find_table(font, tag);
+        REQUIRE(place.offset + place.length <= font.size());
+        const std::span<const std::byte> bytes = std::span(font).subspan(place.offset, place.length);
+        return std::vector<std::byte>(bytes.begin(), bytes.end());
     }
 
     /// <summary>
@@ -246,6 +258,28 @@ TEST_SUITE("testing/truetype_builder") {
         CHECK(tag_at(font, name.offset + 30).substr(0, 3) == "Mac");
         CHECK(read_u16(font, name.offset + 33) == u'W');
         CHECK(read_u16(font, name.offset + 35) == u'i');
+    }
+
+    TEST_CASE("make_ligature_font - extraTables adds tables in tag order and leaves the others as they are") {
+        ligature_font_options options = {};
+        const std::vector<std::byte> content = {std::byte{1}, std::byte{2}, std::byte{3}};
+        options.extraTables = {{"zzzz", content}, {"fvar", content}};
+        const std::vector<std::byte> plain = make_ligature_font();
+        const std::vector<std::byte> font = make_ligature_font(options);
+        CHECK(table_bytes(font, "fvar") == content);
+        CHECK(table_bytes(font, "zzzz") == content);
+        const u32 count = read_u16(font, 4);
+        CHECK(count == read_u16(plain, 4) + 2);
+        std::string previous = {};
+        for (u32 index = 0; index < count; ++index) {
+            const std::string tag(tag_at(font, 12 + static_cast<usize>(index) * 16));
+            CAPTURE(tag);
+            CHECK(previous < tag);
+            previous = tag;
+            if (tag != "fvar" && tag != "zzzz") {
+                CHECK(table_bytes(font, tag) == table_bytes(plain, tag));
+            }
+        }
     }
 
     TEST_CASE("pair_format1 - one pair set per left glyph, the value in the first record's XAdvance") {

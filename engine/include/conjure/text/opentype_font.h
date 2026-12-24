@@ -190,6 +190,12 @@ namespace conjure::text {
             [[nodiscard]] u16 glyph_for(char32_t character) const noexcept;
 
             /// <summary>
+            /// Every character of the character map's segments or groups that glyph_for() gives a glyph other than 0,
+            /// ascending, with that glyph.
+            /// </summary>
+            [[nodiscard]] std::vector<std::pair<char32_t, u16>> characters() const;
+
+            /// <summary>
             /// The advance width of a glyph in font units (hmtx); 0 for a glyph the font does not have.
             /// </summary>
             [[nodiscard]] u16 advance(u16 glyph) const noexcept;

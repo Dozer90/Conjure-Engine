@@ -2,26 +2,32 @@
 #include "conjure/testing/truetype_builder.h"
 #include "text_test_support.h"
 
+#include "conjure/text/byte_reader.h"
 #include "conjure/text/font_check.h"
 #include "conjure/text/font_document.h"
 #include "conjure/text/opentype_font.h"
 #include "conjure/text/register.h"
 #include "conjure/text/text_layout.h"
 
+#include "conjure/assets/asset_cache.h"
+#include "conjure/assets/asset_database.h"
 #include "conjure/assets/asset_types.h"
+#include "conjure/core/jobs/job_system.h"
 #include "conjure/core/json/document.h"
 
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
 
 // The font importers (docs/design/19_ui_system.md 12.1.5, 12.1.10, 12.1.14, 21.1): a font document cooks the metrics
-// the reader computes (character map, advances, kerning, line metrics) for the characters of its glyph sets, with the
-// face's program and the licence record; a font file keeps its facts; a licence text is checked to be UTF-8; and each
-// refusal names the file.
+// the reader computes (the whole character map, advances, line metrics) of each of its faces, and kerning for the
+// characters of its glyph sets, its ranges and its glyph list, with the faces' programs and the licence record; a font
+// file keeps its facts; a licence text is checked to be UTF-8; and each refusal names the file.
 
 using namespace conjure;
 using namespace conjure::text;
@@ -44,6 +50,24 @@ namespace {
 
     [[nodiscard]] bool contains(std::string_view text, std::string_view part) {
         return text.find(part) != std::string_view::npos;
+    }
+
+    // A document whose "faces" object holds these members.
+    [[nodiscard]] std::string faces_document_text(std::string_view faces) {
+        std::string text = R"({"format": "conjure.font", "version": 1, "faces": {)";
+        text += faces;
+        text += "}}";
+        return text;
+    }
+
+    // The family "assets/fonts/test.font.json" cooks to.
+    [[nodiscard]] font_family import_family(text_import_fixture &fixture) {
+        const core::result<assets::import_output> imported = fixture.import(FONT_IMPORTER_ID, "fonts/test.font.json");
+        CONJURE_REQUIRE_OK(imported);
+        REQUIRE(imported.value().assets.size() == 1);
+        core::result<font_family> family = fixture.load(imported.value().assets[0].payload);
+        CONJURE_REQUIRE_OK(family);
+        return std::move(family).value();
     }
 
     // The family name the .ttf importer reads from a face whose 'name' table holds these records.
@@ -125,7 +149,7 @@ namespace {
 
 TEST_SUITE("text/font_importer") {
 
-    TEST_CASE("font_importer - DYNAMIC metrics equal the reader's for every cooked character, glyph and pair") {
+    TEST_CASE("font_importer - DYNAMIC metrics equal the reader's for every listed character, glyph and pair") {
         const std::vector<std::byte> face = kerned_font();
         core::result<opentype_font> reference = opentype_font::parse(face);
         CONJURE_REQUIRE_OK(reference);
@@ -179,8 +203,8 @@ TEST_SUITE("text/font_importer") {
         CHECK(family.glyph_for(U'a') == glyph_id(ligature_glyph::LETTER_A));
         CHECK(family.glyph_for(U' ') == glyph_id(ligature_glyph::SPACE));
         CHECK(family.glyph_for(U'é') == 0);
-        // The face maps U+0301 to its mark, but no set holds it, so it is not cooked.
-        CHECK(family.glyph_for(U'́') == 0);
+        // No set holds U+0301, and a DYNAMIC family draws it all the same: the face maps it to its mark.
+        CHECK(family.glyph_for(U'\u0301') == glyph_id(ligature_glyph::MARK));
     }
 
     TEST_CASE("font_importer - a face whose kerning would take too long to read draws without it, with a warning") {
@@ -306,7 +330,8 @@ TEST_SUITE("text/font_importer") {
         CHECK(contains(missing.warnings[0], "licence.file 'OFL.txt'"));
         CHECK(unlicensed.licence().licenceText.empty());
         // The absent licence is still a side file, so adding it re-imports the document.
-        CHECK(missing.sideFiles == std::vector<std::string>{"assets://fonts/OFL.txt", "assets://fonts/face.ttf"});
+        CHECK(missing.sideFiles == std::vector<std::string>{
+          "assets://fonts/OFL.txt", "assets://fonts/face.ttf", "assets://fonts/test.glyphs.json"});
     }
 
     TEST_CASE("font_importer - refusals name the document and the file") {
@@ -360,8 +385,409 @@ TEST_SUITE("text/font_importer") {
         CHECK(primary.displayName == "test");
         CHECK(primary.dependencies.empty());
 
-        // Both are side files, so replacing the face or the licence re-imports the document.
-        CHECK(fixture.sideFiles == std::vector<std::string>{"assets://fonts/OFL.txt", "assets://fonts/face.ttf"});
+        // Both are side files, so replacing the face or the licence re-imports the document; so is the glyph list,
+        // which this document does not have yet.
+        CHECK(fixture.sideFiles == std::vector<std::string>{
+          "assets://fonts/OFL.txt", "assets://fonts/face.ttf", "assets://fonts/test.glyphs.json"});
+        CHECK(fixture.warnings.empty());
+    }
+
+    TEST_CASE("font_importer - every face a document names is cooked with its own tables and program") {
+        const u16 letterA = glyph_id(ligature_glyph::LETTER_A);
+        const u16 letterX = glyph_id(ligature_glyph::LETTER_X);
+        // Four faces no two of which are alike: each kerns "ax" by its own amount, and only the bold one maps U+00E9.
+        const auto kerned_by = [&](i16 amount, bool accented) {
+            ligature_font_options options = {};
+            options.kernPairs = {{letterA, letterX, amount}};
+            if (accented) {
+                options.extraGlyphs = 1;
+                options.extraCharacters = {{u'\u00E9', glyph_id(ligature_glyph::COUNT)}};
+            }
+            return make_ligature_font(options);
+        };
+        const std::vector<std::byte> bold = kerned_by(-20, true);
+        const std::vector<std::byte> italic = kerned_by(-30, false);
+        const std::vector<std::byte> boldItalic = kerned_by(-40, false);
+        text_import_fixture fixture = {};
+        fixture.write("assets/fonts/face.ttf", kerned_by(-10, false));
+        fixture.write("assets/fonts/b.ttf", bold);
+        fixture.write("assets/fonts/i.ttf", italic);
+        fixture.write("assets/fonts/bi.ttf", boldItalic);
+        fixture.write(
+          "assets/fonts/test.font.json",
+          faces_document_text(R"("regular": "face.ttf", "bold": "b.ttf", "italic": "i.ttf", "boldItalic": "bi.ttf")")
+        );
+        const font_family family = import_family(fixture);
+        CHECK(fixture.warnings.empty());
+
+        CHECK(family.has_face(font_face_style::REGULAR));
+        CHECK(family.has_face(font_face_style::BOLD));
+        CHECK(family.has_face(font_face_style::ITALIC));
+        CHECK(family.has_face(font_face_style::BOLD_ITALIC));
+        CHECK_FALSE(family.has_face(font_face_style::COUNT));
+        CHECK(family.kerning(letterA, letterX) == -10);
+        CHECK(family.kerning(letterA, letterX, font_face_style::BOLD) == -20);
+        CHECK(family.kerning(letterA, letterX, font_face_style::ITALIC) == -30);
+        CHECK(family.kerning(letterA, letterX, font_face_style::BOLD_ITALIC) == -40);
+        CHECK(family.glyph_for(U'\u00E9') == 0);
+        CHECK(family.glyph_for(U'\u00E9', font_face_style::BOLD) == glyph_id(ligature_glyph::COUNT));
+        CHECK(family.advance(glyph_id(ligature_glyph::COUNT)) == 0);
+        CHECK(family.advance(glyph_id(ligature_glyph::COUNT), font_face_style::BOLD) != 0);
+        CHECK(family.units_per_em(font_face_style::ITALIC) == 1000);
+        CHECK(std::ranges::equal(family.font_program(font_face_style::BOLD), bold));
+        CHECK(std::ranges::equal(family.font_program(font_face_style::ITALIC), italic));
+        CHECK(std::ranges::equal(family.font_program(font_face_style::BOLD_ITALIC), boldItalic));
+
+        // Each face is a side file, so replacing one re-imports the family.
+        CHECK(fixture.sideFiles == std::vector<std::string>{"assets://fonts/b.ttf", "assets://fonts/bi.ttf",
+          "assets://fonts/face.ttf", "assets://fonts/i.ttf", "assets://fonts/test.glyphs.json"});
+    }
+
+    TEST_CASE("font_importer - a named face that is missing warns and its style draws with the regular face") {
+        text_import_fixture fixture = {};
+        const std::vector<std::byte> regular = kerned_font();
+        fixture.write("assets/fonts/face.ttf", regular);
+        fixture.write(
+          "assets/fonts/test.font.json",
+          faces_document_text(R"("regular": "face.ttf", "bold": "absent.ttf")")
+        );
+        const font_family family = import_family(fixture);
+        REQUIRE(fixture.warnings.size() == 1);
+        CHECK(contains(fixture.warnings[0], "faces.bold 'absent.ttf'"));
+        CHECK(contains(fixture.warnings[0], "regular face"));
+        CHECK_FALSE(family.has_face(font_face_style::BOLD));
+        CHECK(family.glyph_for(U'a', font_face_style::BOLD) == glyph_id(ligature_glyph::LETTER_A));
+        CHECK(std::ranges::equal(family.font_program(font_face_style::BOLD), regular));
+        // Its path is watched, so the file's arrival re-imports the family.
+        CHECK(std::ranges::find(fixture.sideFiles, "assets://fonts/absent.ttf") != fixture.sideFiles.end());
+
+        // A style the document does not name has nothing missing to warn about.
+        fixture.write("assets/fonts/test.font.json", faces_document_text(R"("regular": "face.ttf")"));
+        CHECK_FALSE(import_family(fixture).has_face(font_face_style::BOLD));
+        CHECK(fixture.warnings.empty());
+
+        // A face that is there and is no font fails the import, as the regular one does.
+        fixture.write("assets/fonts/absent.ttf", "not a font at all");
+        fixture.write(
+          "assets/fonts/test.font.json",
+          faces_document_text(R"("regular": "face.ttf", "bold": "absent.ttf")")
+        );
+        const core::result<assets::import_output> broken = fixture.import(FONT_IMPORTER_ID, "fonts/test.font.json");
+        CONJURE_CHECK_ERROR(broken, font_error::FONT_FACE_INVALID);
+        CHECK(contains(broken.get_error().message(), "faces.bold 'absent.ttf'"));
+    }
+
+    TEST_CASE("font_importer - a variable font warns that only its default instance is drawn") {
+        ligature_font_options options = {};
+        options.extraTables = {{"fvar", std::vector<std::byte>(16)}};
+        text_import_fixture fixture = {};
+        CHECK_FALSE(fixture.family_of(make_ligature_font(options)).is_tofu());
+        REQUIRE(fixture.warnings.size() == 1);
+        CHECK(contains(fixture.warnings[0], "faces.regular 'face.ttf' is a variable font"));
+    }
+
+    TEST_CASE("font_importer - a DYNAMIC family draws all its face has, and the listed characters kern") {
+        // Three characters outside the default sets: one the ranges name, one the list, one neither.
+        ligature_font_options options = {};
+        options.extraGlyphs = 3;
+        const u16 letterA = glyph_id(ligature_glyph::LETTER_A);
+        const u16 ranged = glyph_id(ligature_glyph::COUNT);
+        const u16 listed = static_cast<u16>(ranged + 1);
+        const u16 unlisted = static_cast<u16>(ranged + 2);
+        options.extraCharacters = {{u'\u0416', ranged}, {u'\u0E01', listed}, {u'\u1E00', unlisted}};
+        options.kernPairs = {{letterA, ranged, -10}, {letterA, listed, -20}, {letterA, unlisted, -30}};
+        const std::vector<std::byte> face = make_ligature_font(options);
+        constexpr std::string_view LIST = R"({"format": "conjure.font_glyphs", "version": 1, "characters": [97, 3585],)"
+                                          R"( "sizesPx": [16], "outlinesPx": []})";
+
+        text_import_fixture fixture = {};
+        fixture.write("assets/fonts/test.glyphs.json", LIST);
+        const font_family family = fixture.family_of(face, R"("glyphs": {"ranges": [[1024, 1279], [1040, 1050]]})");
+        CHECK(fixture.warnings.empty());
+        CHECK(family.glyph_for(U'a') == letterA);
+        CHECK(family.glyph_for(U'\u0416') == ranged);
+        CHECK(family.glyph_for(U'\u0E01') == listed);
+        CHECK(family.glyph_for(U'\u1E00') == unlisted);
+        CHECK(family.glyph_for(U'\u1E01') == 0);
+        CHECK(family.kerning(letterA, ranged) == -10);
+        CHECK(family.kerning(letterA, listed) == -20);
+        CHECK(family.kerning(letterA, unlisted) == 0);
+
+        // A document that opts out neither reads the list nor watches it.
+        const font_family closed = fixture.family_of(face, R"("glyphs": {"closure": false})");
+        CHECK(closed.glyph_for(U'\u0E01') == listed);
+        CHECK(closed.kerning(letterA, listed) == 0);
+        CHECK(fixture.sideFiles == std::vector<std::string>{"assets://fonts/face.ttf"});
+
+        // A list that is there and cannot be read (here a folder has its name) is a warning, unlike a missing one.
+        text_import_fixture unreadable = {};
+        REQUIRE(unreadable.fileSystem.create_directories("assets/fonts/test.glyphs.json").has_value());
+        CHECK(unreadable.family_of(face, R"("glyphs": {"ranges": [[1024, 1279]]})").kerning(letterA, ranged) == -10);
+        REQUIRE(unreadable.warnings.size() == 1);
+        CHECK(contains(unreadable.warnings[0], "the glyph list 'test.glyphs.json' cannot be read"));
+
+        // A list that is not one fails the import, naming its file and line.
+        fixture.write("assets/fonts/test.glyphs.json", "{\n<<<<<<< ours\n}");
+        fixture.write("assets/fonts/test.font.json", font_document_text());
+        const core::result<assets::import_output> broken = fixture.import(FONT_IMPORTER_ID, "fonts/test.font.json");
+        CONJURE_CHECK_ERROR(broken, font_error::FONT_JSON_INVALID);
+        CHECK(contains(broken.get_error().message(), "assets://fonts/test.glyphs.json:2: "));
+    }
+
+    TEST_CASE("font_importer - code points no text can hold are neither checked nor cooked") {
+        // Glyphs for a surrogate, a private use character, the replacement character and U+FFFE, and a closing segment
+        // whose idDelta of 0 maps U+FFFF to glyph 65535, as some fonts have it.
+        ligature_font_options options = {};
+        options.extraGlyphs = 4;
+        const u16 first = glyph_id(ligature_glyph::COUNT);
+        options.extraCharacters = {
+            {static_cast<char16_t>(0xD800), first},
+            {u'\uE000', static_cast<u16>(first + 1)},
+            {u'\uFFFD', static_cast<u16>(first + 2)},
+            {static_cast<char16_t>(0xFFFE), static_cast<u16>(first + 3)},
+        };
+        std::vector<std::byte> face = make_ligature_font(options);
+        const core::result<opentype_font> parsed = opentype_font::parse(face);
+        CONJURE_REQUIRE_OK(parsed);
+        const std::span<const std::byte> cmap = parsed.value().table(opentype_tag("cmap"));
+        // The format 4 subtable starts 12 bytes in: 14 bytes, the end codes, 2 bytes, the start codes, the deltas.
+        const usize segments = static_cast<usize>(read_u16(cmap, 12 + 6)) / 2;
+        const usize closingDelta = 12 + 16 + segments * 4 + (segments - 1) * 2;
+        REQUIRE(read_u16(cmap, closingDelta) == 1);
+        const usize place = static_cast<usize>(cmap.data() - parsed.value().data().data()) + closingDelta;
+        constexpr std::array<character_range, 2> CLOSING = {{{0x20, 0x7E}, {0xFFFF, 0xFFFF}}};
+        REQUIRE(check_font_data(face, CLOSING).has_value());
+        face.at(place + 1) = std::byte{0};
+        REQUIRE_FALSE(check_font_data(face, CLOSING).has_value());
+
+        text_import_fixture fixture = {};
+        const font_family family = fixture.family_of(face, R"("glyphs": {"ranges": [[0, 1114111]]})");
+        CHECK(fixture.warnings.empty());
+        CHECK(family.glyph_for(static_cast<char32_t>(0xD800)) == 0);
+        CHECK(family.glyph_for(U'\uE000') == first + 1);
+        CHECK(family.glyph_for(U'\uFFFD') == first + 2);
+        CHECK(family.glyph_for(static_cast<char32_t>(0xFFFE)) == 0);
+        CHECK(family.glyph_for(static_cast<char32_t>(0xFFFF)) == 0);
+    }
+
+    TEST_CASE("font_importer - kerning is cooked between 1024 glyphs at most, those of the glyph sets first") {
+        // The sets that are kerned fit together, whatever else a document lists.
+        usize setCharacters = 0;
+        for (usize set = 0; set < static_cast<usize>(font_glyph_set::COUNT); ++set) {
+            for (const code_point_range &range : glyph_set_ranges(static_cast<font_glyph_set>(set))) {
+                setCharacters += range.first < 0x3000 ? static_cast<usize>(range.last - range.first) + 1 : 0;
+            }
+        }
+        CHECK(setCharacters <= 1024);
+
+        // A small font that kerns every glyph with every other through one class pair: 3000 characters from U+1000 on,
+        // and the em dash, which stands after them and is in a default set.
+        constexpr u16 EXTRA = 3000;
+        const u16 letterA = glyph_id(ligature_glyph::LETTER_A);
+        const u16 first = glyph_id(ligature_glyph::COUNT);
+        const u16 emDash = static_cast<u16>(first + EXTRA);
+        ligature_font_options options = {};
+        options.extraGlyphs = EXTRA + 1;
+        for (u16 extra = 0; extra < EXTRA; ++extra) {
+            options.extraCharacters.emplace_back(
+              static_cast<char16_t>(0x1000 + extra),
+              static_cast<u16>(first + extra)
+            );
+        }
+        options.extraCharacters.emplace_back(u'\u2014', emDash);
+        conjure::testing::test_pair_classes classes = {};
+        for (u16 glyph = 1; glyph <= emDash; ++glyph) {
+            classes.coverage.push_back(glyph);
+        }
+        classes.xAdvances = {-10};
+        conjure::testing::test_gsub gpos = {};
+        gpos.lookups = {
+            conjure::testing::test_lookup{.type = 2, .subtables = {conjure::testing::pair_format2(classes)}}
+        };
+        gpos.featureLookups = {0};
+        gpos.feature = "kern";
+        options.gpos = conjure::testing::build_gpos(gpos);
+
+        text_import_fixture fixture = {};
+        const font_family family = fixture.family_of(
+          make_ligature_font(options),
+          R"("glyphs": {"ranges": [[0, 12287]]})"
+        );
+        // The default sets hold ten of the named characters and the em dash; the ranges add U+0301, then the extra ones
+        // in order. That leaves room for 1012 of the 3000.
+        CHECK(family.kerning(letterA, emDash) == -10);
+        CHECK(family.kerning(emDash, letterA) == -10);
+        CHECK(family.kerning(letterA, glyph_id(ligature_glyph::MARK)) == -10);
+        CHECK(family.kerning(letterA, static_cast<u16>(first + 1011)) == -10);
+        CHECK(family.kerning(letterA, static_cast<u16>(first + 1012)) == 0);
+        CHECK(family.glyph_for(static_cast<char32_t>(0x1000 + EXTRA - 1)) == first + EXTRA - 1);
+        REQUIRE(fixture.warnings.size() == 1);
+        CHECK(contains(fixture.warnings[0], "faces.regular 'face.ttf' is kerned between 1024 glyphs at most"));
+        CHECK(contains(fixture.warnings[0], "1988 more"));
+    }
+
+    TEST_CASE("font_importer - a changed glyph list re-imports the family through the asset database") {
+        const u16 letterA = glyph_id(ligature_glyph::LETTER_A);
+        ligature_font_options options = {};
+        options.extraGlyphs = 1;
+        options.extraCharacters = {{u'\u0416', glyph_id(ligature_glyph::COUNT)}};
+        options.kernPairs = {{letterA, glyph_id(ligature_glyph::COUNT), -25}};
+        text_import_fixture fixture = {};
+        fixture.write("assets/fonts/face.ttf", make_ligature_font(options));
+        fixture.write("assets/fonts/test.font.json", font_document_text());
+        core::jobs::job_system jobs = {};
+        core::jobs::job_system_desc jobsDesc = {};
+        jobsDesc.workerCount = 0;
+        CONJURE_REQUIRE_OK(jobs.start(jobsDesc));
+        {
+            assets::asset_database database(fixture.fileSystem, fixture.importers, fixture.types, &jobs);
+            CONJURE_REQUIRE_OK(database.add_mount("assets", "assets"));
+            CONJURE_REQUIRE_OK(database.open(".conjure/cache", "test"));
+            // Scans, imports what is stale and gives the kerning the cooked family then has before the character, which
+            // it has while the list names it.
+            const auto cooked_kerning = [&]() -> i16 {
+                CONJURE_REQUIRE_OK(database.scan());
+                const core::result<assets::import_report> report = database.import_stale(jobs);
+                CONJURE_REQUIRE_OK(report);
+                CHECK(report.value().failures.empty());
+                const std::optional<assets::asset_id> id = database.find_by_path("assets://fonts/test.font.json");
+                REQUIRE(id.has_value());
+                const core::result<assets::cooked_blob> blob =
+                  CONJURE_REQUIRE_NOT_NULL(database.cache()).read(*id);
+                CONJURE_REQUIRE_OK(blob);
+                const core::result<font_family> family = fixture.load(blob.value().payload);
+                CONJURE_REQUIRE_OK(family);
+                return family.value().kerning(letterA, family.value().glyph_for(U'\u0416'));
+            };
+            CHECK(cooked_kerning() == 0);
+            const auto write_list = [&](std::string_view characters) {
+                std::string text = R"({"format": "conjure.font_glyphs", "version": 1, "characters": [)";
+                text += characters;
+                text += "]}";
+                fixture.write("assets/fonts/test.glyphs.json", text);
+            };
+            // The list's first appearance, its change and its removal each reach the family.
+            write_list("1046");
+            CHECK(cooked_kerning() == -25);
+            write_list("1048");
+            CHECK(cooked_kerning() == 0);
+            write_list("1046, 1048");
+            CHECK(cooked_kerning() == -25);
+            CONJURE_REQUIRE_OK(fixture.fileSystem.remove("assets/fonts/test.glyphs.json"));
+            CHECK(cooked_kerning() == 0);
+        }
+        jobs.stop();
+    }
+
+    TEST_CASE("font_importer - a file that no longer matches its origin's SHA-256 warns") {
+        // The digests are the published SHA-256 examples of "abc" and of the 56-byte text, whose padding needs a
+        // second block, and that of a text longer than one block.
+        constexpr std::string_view TWO_BLOCKS = "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq";
+        constexpr std::string_view MEMBERS =
+          R"("licence": {"type": "OFL-1.1", "file": "OFL.txt", "noticeFile": "NOTICE"}, "origin": {"from": "PROJECT",)"
+          R"( "sha256": {"OFL.txt": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",)"
+          R"( "NOTICE": "248D6A61D20638B8E5C026930C3E6039A33CE45964FF2167F6ECEDD419DB06C1"}})";
+        text_import_fixture fixture = {};
+        fixture.write("assets/fonts/OFL.txt", "abc");
+        fixture.write("assets/fonts/NOTICE", TWO_BLOCKS);
+        const font_family family = fixture.family_of(make_ligature_font(), MEMBERS);
+        CHECK(fixture.warnings.empty());
+        CHECK(family.licence().licenceText == "abc");
+        CHECK(family.licence().noticeText == TWO_BLOCKS);
+
+        fixture.write("assets/fonts/OFL.txt", "abd");
+        CHECK(fixture.family_of(make_ligature_font(), MEMBERS).licence().licenceText == "abd");
+        REQUIRE(fixture.warnings.size() == 1);
+        CHECK(contains(fixture.warnings[0], "'OFL.txt'"));
+        CHECK(contains(fixture.warnings[0], "SHA-256"));
+
+        constexpr std::string_view LONG_TEXT =
+          "abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrst"
+          "nopqrstu";
+        fixture.write("assets/fonts/OFL.txt", LONG_TEXT);
+        (void) fixture.family_of(
+          make_ligature_font(),
+          R"("licence": {"file": "OFL.txt"}, "origin": {"from": "PROJECT", "sha256": {"OFL.txt":)"
+          R"( "cf5b16a778af8380036ce59e7b0492370b249b11e8f07a51afac45037afee9d1"}})"
+        );
+        CHECK(fixture.warnings.empty());
+    }
+
+    TEST_CASE("font_importer - a NOTICE file that is missing warns, and one that is not UTF-8 fails") {
+        constexpr std::string_view MEMBERS = R"("licence": {"type": "Apache-2.0", "noticeFile": "NOTICE"})";
+        text_import_fixture fixture = {};
+        CHECK(fixture.family_of(make_ligature_font(), MEMBERS).licence().noticeText.empty());
+        REQUIRE(fixture.warnings.size() == 1);
+        CHECK(contains(fixture.warnings[0], "licence.noticeFile 'NOTICE'"));
+
+        // The payload keeps whether the named file was read, in its twelfth byte (after the licence type), so an export
+        // can tell it from a file that is empty and from a document that names none.
+        constexpr usize UNREAD = 11;
+        const auto payload_of = [&fixture](std::string_view members) {
+            fixture.write("assets/fonts/test.font.json", font_document_text("face.ttf", members));
+            const core::result<assets::import_output> imported =
+              fixture.import(FONT_IMPORTER_ID, "fonts/test.font.json");
+            CONJURE_REQUIRE_OK(imported);
+            return imported.value().assets[0].payload;
+        };
+        const std::vector<std::byte> unread = payload_of(MEMBERS);
+        CHECK(unread.at(UNREAD) == std::byte{1});
+        CHECK(payload_of(R"("licence": {"type": "Apache-2.0"})").at(UNREAD) == std::byte{0});
+        fixture.write("assets/fonts/NOTICE", "");
+        CHECK(payload_of(MEMBERS).at(UNREAD) == std::byte{0});
+        CHECK(fixture.warnings.empty());
+        std::vector<std::byte> damaged = unread;
+        damaged.at(UNREAD) = std::byte{2};
+        CONJURE_CHECK_ERROR(fixture.load(damaged), core::error_code::PARSE_FAILURE);
+
+        fixture.write("assets/fonts/NOTICE", std::vector<std::byte>{std::byte{0xFF}});
+        const core::result<assets::import_output> refused = fixture.import(FONT_IMPORTER_ID, "fonts/test.font.json");
+        CONJURE_CHECK_ERROR(refused, font_error::FONT_LICENCE_INVALID);
+        CHECK(contains(refused.get_error().message(), "licence.noticeFile 'NOTICE'"));
+    }
+
+    TEST_CASE("font_family loader - a payload whose faces are out of order or incomplete is refused") {
+        text_import_fixture fixture = {};
+        const std::vector<std::byte> face = make_ligature_font();
+        fixture.write("assets/fonts/face.ttf", face);
+        fixture.write(
+          "assets/fonts/test.font.json",
+          faces_document_text(R"("regular": "face.ttf", "bold": "face.ttf")")
+        );
+        const core::result<assets::import_output> imported = fixture.import(FONT_IMPORTER_ID, "fonts/test.font.json");
+        CONJURE_REQUIRE_OK(imported);
+        const std::vector<std::byte> payload = imported.value().assets[0].payload;
+        CONJURE_REQUIRE_OK(fixture.load(payload));
+
+        // Both faces are the same file, so they take the same number of bytes and differ in the style byte only: the
+        // second one starts that many bytes from the end, and the first one as many before it, after the face count.
+        usize faceSize = 0;
+        for (usize size = face.size(); size * 2 + 4 < payload.size() && faceSize == 0; ++size) {
+            const usize second = payload.size() - size;
+            const std::span<const std::byte> bytes(payload);
+            const bool same = bytes[second - size] == std::byte{0} && bytes[second] == std::byte{1} &&
+              std::ranges::equal(bytes.subspan(second - size + 1, size - 1), bytes.subspan(second + 1));
+            faceSize = same ? size : 0;
+        }
+        REQUIRE(faceSize != 0);
+        const usize boldStyle = payload.size() - faceSize;
+        const usize regularStyle = boldStyle - faceSize;
+
+        std::vector<std::byte> twoRegular = payload;
+        twoRegular.at(boldStyle) = std::byte{0};
+        CONJURE_CHECK_ERROR(fixture.load(twoRegular), core::error_code::PARSE_FAILURE);
+        std::vector<std::byte> noRegular = payload;
+        noRegular.at(regularStyle) = std::byte{2};
+        CONJURE_CHECK_ERROR(fixture.load(noRegular), core::error_code::PARSE_FAILURE);
+        std::vector<std::byte> unknownStyle = payload;
+        unknownStyle.at(boldStyle) = std::byte{4};
+        CONJURE_CHECK_ERROR(fixture.load(unknownStyle), core::error_code::PARSE_FAILURE);
+        std::vector<std::byte> noFaces = payload;
+        noFaces.at(regularStyle - 4) = std::byte{0};
+        CONJURE_CHECK_ERROR(fixture.load(noFaces), core::error_code::PARSE_FAILURE);
+        std::vector<std::byte> tooManyFaces = payload;
+        tooManyFaces.at(regularStyle - 4) = std::byte{5};
+        CONJURE_CHECK_ERROR(fixture.load(tooManyFaces), core::error_code::PARSE_FAILURE);
     }
 
     TEST_CASE("font_family loader - a damaged payload fails and each load gets a new identity") {
@@ -471,6 +897,7 @@ TEST_SUITE("text/font_importer") {
             for (const char32_t character : MUTATION_CHARACTERS) {
                 checksum += static_cast<u64>(font.value().glyph_for(character));
             }
+            checksum += static_cast<u64>(font.value().characters().size());
             std::vector<u16> glyphs = {};
             for (u16 glyph = 0; glyph < MUTATION_GLYPHS_READ && glyph <= font.value().glyph_count(); ++glyph) {
                 glyphs.push_back(glyph);

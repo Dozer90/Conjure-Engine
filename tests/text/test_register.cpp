@@ -151,6 +151,23 @@ TEST_SUITE("text/register") {
         REQUIRE(embed.notices.size() == 1);
         CHECK(embed.notices[0] == "Paid (assets://fonts/test.font.json)\nCommercial: may embed the font\n\nLicensed.");
 
+        // The NOTICE file's text follows the licence text, then the document's own notice.
+        fixture.write("assets/fonts/NOTICE", "Portions by B.\n");
+        const assets::asset_export_inspection apache = inspect(
+          fixture,
+          font_payload(
+            fixture,
+            R"("name": "Open", "licence": {"type": "Apache-2.0", "file": "OFL.txt", "noticeFile": "NOTICE",)"
+            R"( "copyright": "Copyright A", "notice": "Thanks."})"
+          )
+        );
+        REQUIRE(apache.notices.size() == 1);
+        CHECK(
+          apache.notices[0] ==
+          "Open (assets://fonts/test.font.json)\nApache License 2.0\nCopyright A\n\nThe licence text.\n\n"
+          "Portions by B.\n\nThanks."
+        );
+
         // A type that lists nothing, or only a notice it does not have, gives no notice.
         const assets::asset_export_inspection undeclared = inspect(fixture, font_payload(fixture, {}));
         CHECK(undeclared.notices.empty());

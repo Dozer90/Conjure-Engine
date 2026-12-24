@@ -52,12 +52,15 @@ namespace conjure::text {
         std::string_view copyright = {};
         std::string_view notice = {};
         std::string_view licenceText = {};      // the file 'licence.file' names, read at import
+        std::string_view noticeText = {};       // the file 'licence.noticeFile' names, read at import
     };
 
     /// <summary>
-    /// A font document's cooked payload (asset type "conjure.text.font"): the regular face's font program, its
-    /// character map, advances, kerning and line metrics, and the document's render settings. Read-only and shared;
-    /// copies share one payload. The empty family is the tofu fallback: every character draws the missing-glyph box.
+    /// A font document's cooked payload (asset type "conjure.text.font"): each face's font program, character
+    /// map, advances and kerning, the regular face's line metrics, and the document's render settings. Read-only and
+    /// shared; copies share one payload. The empty family is the tofu fallback: every character draws the missing-glyph
+    /// box. A style the family has no face for answers as its regular face, which text of that style draws with; a
+    /// glyph id belongs to the style it was asked with. This build's layout sets every run in the regular face.
     /// </summary>
     class CONJURE_API font_family {
         private:
@@ -95,26 +98,40 @@ namespace conjure::text {
             [[nodiscard]] u32 subpixel_below_px() const noexcept;
 
             /// <summary>
-            /// The metrics at a pixel size (the em in pixels).
+            /// True when the family has a face of its own for a style; false for the tofu family.
+            /// </summary>
+            [[nodiscard]] bool has_face(font_face_style style) const noexcept;
+
+            /// <summary>
+            /// The regular face's line metrics at a pixel size (the em in pixels); every style of the family uses them.
             /// </summary>
             [[nodiscard]] line_metrics metrics_at(f32 sizePx) const noexcept;
 
             /// <summary>
             /// The glyph of a character; 0 (the missing glyph, drawn as tofu) when the face lacks it.
             /// </summary>
-            [[nodiscard]] u16 glyph_for(char32_t character) const noexcept;
+            [[nodiscard]] u16 glyph_for(
+              char32_t character,
+              font_face_style style = font_face_style::REGULAR
+            ) const noexcept;
 
             /// <summary>
             /// A glyph's advance and a pair's kerning, in font units; units_per_em() scales them to pixels.
             /// </summary>
-            [[nodiscard]] u16 advance(u16 glyph) const noexcept;
-            [[nodiscard]] i16 kerning(u16 left, u16 right) const noexcept;
-            [[nodiscard]] u16 units_per_em() const noexcept;
+            [[nodiscard]] u16 advance(u16 glyph, font_face_style style = font_face_style::REGULAR) const noexcept;
+            [[nodiscard]] i16 kerning(
+              u16 left,
+              u16 right,
+              font_face_style style = font_face_style::REGULAR
+            ) const noexcept;
+            [[nodiscard]] u16 units_per_em(font_face_style style = font_face_style::REGULAR) const noexcept;
 
             /// <summary>
-            /// The face's font program (the TrueType or OpenType bytes) the rasteriser reads; empty for tofu.
+            /// A face's font program (the TrueType or OpenType bytes) the rasteriser reads; empty for tofu.
             /// </summary>
-            [[nodiscard]] std::span<const std::byte> font_program() const noexcept;
+            [[nodiscard]] std::span<const std::byte> font_program(
+              font_face_style style = font_face_style::REGULAR
+            ) const noexcept;
 
             /// <summary>
             /// The document's licence record (12.1.10); UNDECLARED and empty for tofu.

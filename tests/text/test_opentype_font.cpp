@@ -335,6 +335,57 @@ TEST_SUITE("text/opentype_font") {
         }
     }
 
+    TEST_CASE("opentype_font - characters() is every character glyph_for() gives a glyph, in order") {
+        const auto swept = [](const opentype_font &font) {
+            std::vector<std::pair<char32_t, u16>> characters = {};
+            for (u32 character = 0; character <= 0x10FFFF; ++character) {
+                const u16 glyph = font.glyph_for(static_cast<char32_t>(character));
+                if (glyph != 0) {
+                    characters.emplace_back(static_cast<char32_t>(character), glyph);
+                }
+            }
+            return characters;
+        };
+        std::vector<std::byte> font = testing::make_ligature_font();
+        core::result<opentype_font> segments = opentype_font::parse(font);
+        CONJURE_REQUIRE_OK(segments);
+        CHECK(segments.value().characters().size() == 11);
+        CHECK(segments.value().characters() == swept(segments.value()));
+
+        // The same bytes as 8 groups of format 12: characters past U+FFFF, groups that touch and overlap, one that maps
+        // past the font's glyphs, and a last one that runs on past Unicode.
+        const usize subtable = read_u32(font, table_record(font, "cmap") + 8) + 12;
+        struct map_group {
+            u32 first = 0;
+            u32 last = 0;
+            u32 glyph = 0;
+        };
+        constexpr std::array<map_group, 8> GROUPS = {{
+            {0x20, 0x22, 1},
+            {0x23, 0x24, 5},
+            {0x61, 0x64, 7},
+            {0x63, 0x66, 2},
+            {0x4E00, 0x4E01, 9},
+            {0xF000, 0xF003, 4000},
+            {0x1F600, 0x1F602, 3},
+            {0x10FFFC, 0xFFFFFFFF, 1},
+        }};
+        write_u16(font, subtable, 12);
+        write_u32(font, subtable + 12, static_cast<u32>(GROUPS.size()));
+        for (usize group = 0; group < GROUPS.size(); ++group) {
+            write_u32(font, subtable + 16 + group * 12, GROUPS[group].first);
+            write_u32(font, subtable + 16 + group * 12 + 4, GROUPS[group].last);
+            write_u32(font, subtable + 16 + group * 12 + 8, GROUPS[group].glyph);
+        }
+        core::result<opentype_font> groups = opentype_font::parse(font);
+        CONJURE_REQUIRE_OK(groups);
+        const std::vector<std::pair<char32_t, u16>> characters = groups.value().characters();
+        CHECK(characters == swept(groups.value()));
+        CHECK(characters.front() == std::pair(U' ', u16{1}));
+        CHECK(characters.back() == std::pair(static_cast<char32_t>(0x10FFFF), u16{4}));
+        CHECK(std::ranges::find(characters, std::pair(static_cast<char32_t>(0x1F602), u16{5})) != characters.end());
+    }
+
     TEST_CASE("opentype_font - refuses a character map or advances cut short, to the byte") {
         const std::vector<std::byte> font = testing::make_ligature_font();
         const usize cmapRecord = table_record(font, "cmap");

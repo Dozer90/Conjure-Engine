@@ -22,10 +22,10 @@
 // ships the component, and gives one notice per family for the export's content notices. A notice is plain text,
 // lines separated by '\n' and no final line end: the family name and the document's asset path ("Inter
 // (engine://fonts/inter/inter.font.json)"), then the licence type's display name, then by the type's notice rule
-// (12.1.10) the copyright line, a blank line and the licence file's text for the open licences that require their
-// text (nothing more for CC0-1.0), and last a blank line and licence.notice whenever it is not empty (the whole notice
-// of the commercial types). A family whose licence.notice is empty gives no notice when its type lists nothing or
-// only that notice (the commercial types).
+// (12.1.10) the copyright line, a blank line and the licence file's text, and a blank line and the NOTICE file's text,
+// for the open licences that require their text (nothing more for CC0-1.0), and last a blank line and licence.notice
+// whenever it is not empty (the whole notice of the commercial types). A family whose licence.notice is empty gives no
+// notice when its type lists nothing or only that notice (the commercial types).
 // Import failures join font_error (FONT_FACE_MISSING, FONT_FACE_INVALID, FONT_LICENCE_INVALID), and so does a
 // refused component (FONT_RASTERISER_MISMATCH). The installed rasteriser is the one the DYNAMIC glyph pool uses
 // (glyph_pool.h); without one, DYNAMIC glyphs draw nothing.

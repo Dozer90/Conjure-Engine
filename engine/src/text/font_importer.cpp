@@ -7,30 +7,50 @@
 #include "conjure/text/register.h"
 
 #include "conjure/assets/asset_types.h"
+#include "conjure/assets/assets_error.h"
 #include "conjure/core/error.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/core/vfs/path_utils.h"
 
 #include <algorithm>
 #include <array>
+#include <bit>
+#include <cstddef>
 #include <format>
 #include <memory>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
-// The font document's importer and the family's loader (font_importers.h; docs/design/19_ui_system.md 12.1.5,
-// 12.1.10, 12.1.14). The import reads the document, then its regular face and its licence text as side files of the
-// document, checks the face as a rasteriser would read it, and cooks what layout reads at run time: the characters of
-// the document's glyph sets that the face maps, every glyph's advance, the kerning between those characters' glyphs
-// and the line metrics, with the face's font program and the licence record. A character of the sets that the face
-// lacks is left out and draws the missing glyph. It is no import warning (12.1.2 counts such characters in `font.get`):
-// a block holds format characters and rare marks few faces map, so the engine font, Inter, would warn at every import
-// of every project.
+// The font document's importer and the family's loader (font_importers.h; docs/design/19_ui_system.md 12.1.2, 12.1.5,
+// 12.1.10, 12.1.13, 12.1.14). The import reads the document, then its faces, its licence and NOTICE texts and its
+// generated glyph list as side files of the document, so a change of any of them re-imports the family. It checks each
+// face as a rasteriser would read it, and cooks what layout reads at run time: per face its characters, every glyph's
+// advance and kerning, with the face's font program; the regular face's line metrics; and the licence record.
 //
-// Kerning is cooked between the glyphs of characters below U+3000 (Latin, Greek, Cyrillic, punctuation, currency): the
-// reader fills every ordered pair in one pass (opentype_font::kerning_pairs), and the work still grows with the square
-// of the glyphs. A face whose kerning would take too long to read (MAX_KERNING_READS) draws without it, with a warning.
-// The CJK, kana and Hangul sets, which are set on a fixed grid, are not kerned.
+// A DYNAMIC family draws every character its faces have (12.1.3), so each face's whole character map is cooked: text a
+// player types is in no list. A baked family draws what was baked, so it keeps the characters the document lists: those
+// of its glyph sets, its ranges and its glyph list together. One that a face lacks draws the missing glyph. It is no
+// import warning (12.1.2 counts such characters in `font.get`): a block holds format characters and rare marks few
+// faces map, so the engine font, Inter, would warn at every import of every project.
+//
+// The font check refuses a face that maps a listed character to a glyph it does not have. For a character no list names
+// such a mapping only means that the face lacks it: the cooked map holds glyphs of the face alone, a rasteriser is
+// handed nothing else, and the check covers the outlines of every glyph.
+//
+// A named face whose file cannot be read is a warning, and its style draws with the regular face; without the regular
+// face there is no family, so that one fails the import. A project's document without a glyph list imports: the list is
+// generated once something draws text with the family. Its path is asked for all the same, so its first appearance
+// re-imports the family. A list that is there and cannot be read is a warning.
+//
+// Kerning is cooked between the glyphs of listed characters below U+3000 (Latin, Greek, Cyrillic, punctuation,
+// currency): the reader fills every ordered pair in one pass (opentype_font::kerning_pairs), and the work and the
+// payload grow with the square of the glyphs, so FONT_IMPORTER_MAX_KERNED_GLYPHS bounds them. A face whose kerning
+// would still take too long to read (MAX_KERNING_READS) draws without it, with a warning. The CJK, kana and Hangul
+// sets, which are set on a fixed grid, are not kerned.
 
 namespace conjure::text::detail {
 
@@ -38,6 +58,10 @@ namespace conjure::text::detail {
 
         constexpr std::array<std::string_view, 1> FONT_IMPORTER_EXTENSIONS = {FONT_DOCUMENT_EXTENSION};
         constexpr char32_t FONT_IMPORTER_KERNED_BELOW = 0x3000;
+
+        // The most glyphs of a face kerning is cooked between: about a million pairs, 6 MB. The glyph sets below U+3000
+        // have fewer characters together, so ranges and a glyph list alone can reach it.
+        constexpr usize FONT_IMPORTER_MAX_KERNED_GLYPHS = 1024;
 
         [[nodiscard]] std::string_view font_importer_text_of(std::span<const std::byte> bytes) noexcept {
             return std::string_view(reinterpret_cast<const char *>(bytes.data()), bytes.size());
@@ -52,12 +76,221 @@ namespace conjure::text::detail {
             return std::string(name);
         }
 
-        // The code points of the sets, ascending, each once.
-        [[nodiscard]] std::vector<code_point_range> font_importer_set_ranges(const std::vector<font_glyph_set> &sets) {
+        /*-------------------------------------------------------------------*/
+        // SHA-256 (FIPS 180-4), which `origin.sha256` records the document's files by
+
+        constexpr usize FONT_IMPORTER_SHA_BLOCK = 64;
+        constexpr std::array<u32, 8> FONT_IMPORTER_SHA_START = {
+            0x6a09e667u, 0xbb67ae85u, 0x3c6ef372u, 0xa54ff53au, 0x510e527fu, 0x9b05688cu, 0x1f83d9abu, 0x5be0cd19u
+        };
+        constexpr std::array<u32, 64> FONT_IMPORTER_SHA_ROUNDS = {
+            0x428a2f98u, 0x71374491u, 0xb5c0fbcfu, 0xe9b5dba5u, 0x3956c25bu, 0x59f111f1u, 0x923f82a4u, 0xab1c5ed5u,
+            0xd807aa98u, 0x12835b01u, 0x243185beu, 0x550c7dc3u, 0x72be5d74u, 0x80deb1feu, 0x9bdc06a7u, 0xc19bf174u,
+            0xe49b69c1u, 0xefbe4786u, 0x0fc19dc6u, 0x240ca1ccu, 0x2de92c6fu, 0x4a7484aau, 0x5cb0a9dcu, 0x76f988dau,
+            0x983e5152u, 0xa831c66du, 0xb00327c8u, 0xbf597fc7u, 0xc6e00bf3u, 0xd5a79147u, 0x06ca6351u, 0x14292967u,
+            0x27b70a85u, 0x2e1b2138u, 0x4d2c6dfcu, 0x53380d13u, 0x650a7354u, 0x766a0abbu, 0x81c2c92eu, 0x92722c85u,
+            0xa2bfe8a1u, 0xa81a664bu, 0xc24b8b70u, 0xc76c51a3u, 0xd192e819u, 0xd6990624u, 0xf40e3585u, 0x106aa070u,
+            0x19a4c116u, 0x1e376c08u, 0x2748774cu, 0x34b0bcb5u, 0x391c0cb3u, 0x4ed8aa4au, 0x5b9cca4fu, 0x682e6ff3u,
+            0x748f82eeu, 0x78a5636fu, 0x84c87814u, 0x8cc70208u, 0x90befffau, 0xa4506cebu, 0xbef9a3f7u, 0xc67178f2u
+        };
+
+        void font_importer_sha_block(std::array<u32, 8> &state, std::span<const std::byte> block) noexcept {
+            std::array<u32, 64> words = {};
+            for (usize index = 0; index < 16; ++index) {
+                words[index] = read_u32(block, index * 4);
+            }
+            for (usize index = 16; index < words.size(); ++index) {
+                const u32 early = words[index - 15];
+                const u32 late = words[index - 2];
+                const u32 sigma0 = std::rotr(early, 7) ^ std::rotr(early, 18) ^ (early >> 3u);
+                const u32 sigma1 = std::rotr(late, 17) ^ std::rotr(late, 19) ^ (late >> 10u);
+                words[index] = words[index - 16] + sigma0 + words[index - 7] + sigma1;
+            }
+            // The standard's working variables a to h, in that order.
+            std::array<u32, 8> work = state;
+            for (usize index = 0; index < words.size(); ++index) {
+                const u32 sum1 = std::rotr(work[4], 6) ^ std::rotr(work[4], 11) ^ std::rotr(work[4], 25);
+                const u32 choice = (work[4] & work[5]) ^ (~work[4] & work[6]);
+                const u32 first = work[7] + sum1 + choice + FONT_IMPORTER_SHA_ROUNDS[index] + words[index];
+                const u32 sum0 = std::rotr(work[0], 2) ^ std::rotr(work[0], 13) ^ std::rotr(work[0], 22);
+                const u32 majority = (work[0] & work[1]) ^ (work[0] & work[2]) ^ (work[1] & work[2]);
+                work = {
+                    first + sum0 + majority, work[0], work[1], work[2], work[3] + first, work[4], work[5], work[6]
+                };
+            }
+            for (usize index = 0; index < state.size(); ++index) {
+                state[index] += work[index];
+            }
+        }
+
+        // The SHA-256 of the bytes, as 64 lower-case hexadecimal digits.
+        [[nodiscard]] std::string font_importer_sha256(std::span<const std::byte> bytes) {
+            std::array<u32, 8> state = FONT_IMPORTER_SHA_START;
+            const usize whole = bytes.size() - bytes.size() % FONT_IMPORTER_SHA_BLOCK;
+            for (usize offset = 0; offset < whole; offset += FONT_IMPORTER_SHA_BLOCK) {
+                font_importer_sha_block(state, bytes.subspan(offset, FONT_IMPORTER_SHA_BLOCK));
+            }
+            // The rest, a 1 bit, zeros, and the length in bits as the last 8 bytes of a block.
+            const std::span<const std::byte> rest = bytes.subspan(whole);
+            std::array<std::byte, FONT_IMPORTER_SHA_BLOCK * 2> tail = {};
+            std::copy(rest.begin(), rest.end(), tail.begin());
+            tail[rest.size()] = std::byte{0x80};
+            const usize tailSize = rest.size() + 9 <= FONT_IMPORTER_SHA_BLOCK ? FONT_IMPORTER_SHA_BLOCK : tail.size();
+            const u64 bitCount = static_cast<u64>(bytes.size()) * 8;
+            for (usize index = 0; index < 8; ++index) {
+                tail[tailSize - 1 - index] = static_cast<std::byte>((bitCount >> (8 * index)) & 0xFFu);
+            }
+            for (usize offset = 0; offset < tailSize; offset += FONT_IMPORTER_SHA_BLOCK) {
+                font_importer_sha_block(
+                  state,
+                  std::span<const std::byte>(tail).subspan(offset, FONT_IMPORTER_SHA_BLOCK)
+                );
+            }
+            std::string digest = {};
+            for (const u32 word : state) {
+                digest += std::format("{:08x}", word);
+            }
+            return digest;
+        }
+
+        /*-------------------------------------------------------------------*/
+        // The document's files and characters
+
+        // A file the document names, as a side file of it. A file that is not the one `origin.sha256` recorded is a
+        // warning (12.1.2): someone replaced it after it was added, so its licence and entry may no longer describe it.
+        [[nodiscard]] core::result<std::vector<std::byte>> font_importer_read_file(
+          assets::import_context &context,
+          const font_document &document,
+          std::string_view path
+        ) {
+            core::result<std::vector<std::byte>> bytes = context.read_side_file(path);
+            if (!bytes.has_value() || !document.origin.has_value() || !document.origin->sha256.has_value()) {
+                return bytes;
+            }
+            for (const font_origin_file &file : *document.origin->sha256) {
+                if (file.path == path && !core::str::iequals(file.sha256, font_importer_sha256(bytes.value()))) {
+                    context.add_warning(
+                      std::format(
+                        "'{}' is not the file the font was added with: its SHA-256 differs from the one "
+                        "'origin' records",
+                        path
+                      )
+                    );
+                }
+            }
+            return bytes;
+        }
+
+        // The text of a file the licence names ('member' says which); nothing, with a warning, when it cannot be read.
+        [[nodiscard]] core::result<std::optional<std::string>> font_importer_read_licence_text(
+          assets::import_context &context,
+          const font_document &document,
+          std::string_view member,
+          std::string_view path
+        ) {
+            const core::result<std::vector<std::byte>> bytes = font_importer_read_file(context, document, path);
+            if (!bytes.has_value()) {
+                // Importing and previewing work whatever the licence says; the export decides what may ship.
+                context.add_warning(
+                  std::format(
+                    "licence.{} '{}' cannot be read, so the family does not carry its text: {}",
+                    member,
+                    path,
+                    bytes.get_error().message()
+                  )
+                );
+                return std::optional<std::string>();
+            }
+            const std::string_view text = font_importer_text_of(bytes.value());
+            if (!core::str::is_valid_utf8(text)) {
+                return core::make_error(
+                  font_error::FONT_LICENCE_INVALID,
+                  "{}: licence.{} '{}' is not UTF-8 text",
+                  context.source_path(),
+                  member,
+                  path
+                );
+            }
+            return std::optional<std::string>(text);
+        }
+
+        // The characters of the generated list beside the document; none when the document takes no list, or while
+        // the project has none. A list that is not one fails the import: a family without the characters it lists
+        // would draw tofu with nothing to say why.
+        [[nodiscard]] core::result<std::vector<char32_t>> font_importer_read_glyph_list(
+          assets::import_context &context,
+          const font_document &document
+        ) {
+            const std::string_view sourcePath = context.source_path();
+            if (is_engine_font_document(sourcePath) || !document.effective_closure()) {
+                return std::vector<char32_t>();
+            }
+            const std::string name = font_importer_document_stem(sourcePath) + std::string(FONT_GLYPH_LIST_EXTENSION);
+            const core::result<std::vector<std::byte>> bytes = context.read_side_file(name);
+            if (!bytes.has_value()) {
+                if (!bytes.get_error().is(assets::assets_error::NOT_FOUND)) {
+                    context.add_warning(
+                      std::format(
+                        "the glyph list '{}' cannot be read, so its characters are left out: {}",
+                        name,
+                        bytes.get_error().message()
+                      )
+                    );
+                }
+                return std::vector<char32_t>();
+            }
+            const std::string_view folder =
+              sourcePath.substr(0, sourcePath.size() - core::vfs::path_utils::filename(sourcePath).size());
+            core::result<font_glyph_list> list = parse_font_glyph_list(
+              font_importer_text_of(bytes.value()),
+              std::format("{}{}", folder, name)
+            );
+            if (!list.has_value()) {
+                return std::move(list).get_error();
+            }
+            return std::move(list).value().characters;
+        }
+
+        // True for a code point text can hold. A surrogate is no character, and the last two code points of each plane
+        // never will be; a character map may close with one of them and point nowhere (U+FFFF ends every format 4 map).
+        [[nodiscard]] bool font_importer_holds_text(char32_t character) noexcept {
+            const u32 value = static_cast<u32>(character);
+            return (value < 0xD800u || value > 0xDFFFu) && (value & 0xFFFEu) != 0xFFFEu;
+        }
+
+        // Adds the parts of 'range' text can hold to 'out'.
+        void font_importer_add_text_ranges(std::vector<code_point_range> &out, const code_point_range &range) {
+            char32_t character = range.first;
+            while (character <= range.last) {
+                if (!font_importer_holds_text(character)) {
+                    ++character;
+                    continue;
+                }
+                // The next code point text cannot hold: the surrogates' first, or the plane's last but one.
+                const char32_t planeEnd = (character & ~char32_t{0xFFFF}) | char32_t{0xFFFE};
+                const char32_t stop = character < 0xD800 ? char32_t{0xD800} : planeEnd;
+                const char32_t last = static_cast<char32_t>(stop - 1);
+                out.push_back(code_point_range{.first = character, .last = std::min(range.last, last)});
+                character = stop;
+            }
+        }
+
+        // The code points of the document's sets, its ranges and its glyph list that text can hold, ascending, each
+        // once.
+        [[nodiscard]] std::vector<code_point_range> font_importer_ranges(
+          const font_document &document,
+          std::span<const char32_t> listed
+        ) {
             std::vector<code_point_range> ranges = {};
-            for (const font_glyph_set set : sets) {
+            for (const font_glyph_set set : document.effective_glyph_sets()) {
                 const std::span<const code_point_range> setRanges = glyph_set_ranges(set);
                 ranges.insert(ranges.end(), setRanges.begin(), setRanges.end());
+            }
+            if (document.glyphs.has_value() && document.glyphs->ranges.has_value()) {
+                ranges.insert(ranges.end(), document.glyphs->ranges->begin(), document.glyphs->ranges->end());
+            }
+            for (const char32_t character : listed) {
+                ranges.push_back(code_point_range{.first = character, .last = character});
             }
             std::sort(ranges.begin(), ranges.end(), [](const code_point_range &left, const code_point_range &right) {
                 return left.first < right.first;
@@ -70,7 +303,132 @@ namespace conjure::text::detail {
                     merged.push_back(range);
                 }
             }
-            return merged;
+            std::vector<code_point_range> text = {};
+            for (const code_point_range &range : merged) {
+                font_importer_add_text_ranges(text, range);
+            }
+            return text;
+        }
+
+        /*-------------------------------------------------------------------*/
+        // The faces
+
+        // A face's bytes, checked and parsed; FONT_FACE_INVALID naming the document, the member and the file.
+        [[nodiscard]] core::result<opentype_font> font_importer_parse_face(
+          const assets::import_context &context,
+          std::string_view style,
+          std::string_view path,
+          std::vector<std::byte> bytes,
+          std::span<const code_point_range> ranges
+        ) {
+            const auto refused = [&context, style, path](std::string_view reason) {
+                return core::make_error(
+                  font_error::FONT_FACE_INVALID,
+                  "{}: faces.{} '{}' is not a font this build can draw: {}",
+                  context.source_path(),
+                  style,
+                  path,
+                  reason
+                );
+            };
+            std::vector<character_range> checkRanges = {{U'\x20', U'\x7E'}};
+            for (const code_point_range &range : ranges) {
+                checkRanges.push_back({range.first, range.last});
+            }
+            const core::result<void> checked = check_font_data(bytes, checkRanges);
+            if (!checked.has_value()) {
+                return refused(checked.get_error().message());
+            }
+            core::result<opentype_font> face = opentype_font::parse(std::move(bytes));
+            if (!face.has_value()) {
+                return refused(face.get_error().message());
+            }
+            return face;
+        }
+
+        // The characters a family of 'mode' draws with a face, with their glyphs, ascending (see the header comment).
+        [[nodiscard]] std::vector<std::pair<char32_t, u16>> font_importer_characters(
+          const opentype_font &font,
+          font_render_mode mode,
+          std::span<const code_point_range> listed
+        ) {
+            std::vector<std::pair<char32_t, u16>> characters = {};
+            if (mode == font_render_mode::DYNAMIC) {
+                characters = font.characters();
+                std::erase_if(characters, [](const std::pair<char32_t, u16> &entry) {
+                    return !font_importer_holds_text(entry.first);
+                });
+                return characters;
+            }
+            for (const code_point_range &range : listed) {
+                for (char32_t character = range.first; character <= range.last; ++character) {
+                    const u16 glyph = font.glyph_for(character);
+                    if (glyph != 0) {
+                        characters.emplace_back(character, glyph);
+                    }
+                }
+            }
+            return characters;
+        }
+
+        // The kerning between the glyphs of the listed characters below FONT_IMPORTER_KERNED_BELOW. Where there are
+        // more than FONT_IMPORTER_MAX_KERNED_GLYPHS, those of the glyph sets come first and 'outLeftOut' counts the
+        // rest.
+        // Fails when the kerning would take too long to read.
+        [[nodiscard]] core::result<std::vector<font_kerning_pair>> font_importer_kerning(
+          const opentype_font &font,
+          std::span<const font_glyph_set> sets,
+          std::span<const code_point_range> listed,
+          usize &outLeftOut
+        ) {
+            outLeftOut = 0;
+            std::vector<font_kerning_pair> kerning = {};
+            if (!font.has_kerning()) {
+                return kerning;
+            }
+            std::vector<bool> seen(font.glyph_count(), false);
+            std::vector<u16> glyphs = {};
+            const auto take = [&](const code_point_range &range) {
+                for (char32_t character = range.first;
+                     character <= range.last && character < FONT_IMPORTER_KERNED_BELOW;
+                     ++character) {
+                    const u16 glyph = font.glyph_for(character);
+                    if (glyph == 0 || seen[glyph]) {
+                        continue;
+                    }
+                    seen[glyph] = true;
+                    if (glyphs.size() < FONT_IMPORTER_MAX_KERNED_GLYPHS) {
+                        glyphs.push_back(glyph);
+                    } else {
+                        ++outLeftOut;
+                    }
+                }
+            };
+            for (const font_glyph_set set : sets) {
+                for (const code_point_range &range : glyph_set_ranges(set)) {
+                    take(range);
+                }
+            }
+            for (const code_point_range &range : listed) {
+                take(range);
+            }
+            std::sort(glyphs.begin(), glyphs.end());
+            CONJURE_TRY_ASSIGN(const std::vector<glyph_kerning> pairs, font.kerning_pairs(glyphs));
+            kerning.reserve(pairs.size());
+            for (const glyph_kerning &pair : pairs) {
+                kerning.push_back({pair.left, pair.right, pair.value});
+            }
+            return kerning;
+        }
+
+        // The advance of every glyph.
+        [[nodiscard]] std::vector<u16> font_importer_advances(const opentype_font &font) {
+            std::vector<u16> advances = {};
+            advances.reserve(font.glyph_count());
+            for (u32 glyph = 0; glyph < font.glyph_count(); ++glyph) {
+                advances.push_back(font.advance(static_cast<u16>(glyph)));
+            }
+            return advances;
         }
 
         // hhea's lineGap (offset 8); 0 when the table is too short, which parse() has already refused.
@@ -106,130 +464,126 @@ namespace conjure::text::detail {
         }
         const font_document document = std::move(parsed).value();
 
-        const std::string &facePath = document.faces.regular;
-        core::result<std::vector<std::byte>> faceBytes = context.read_side_file(facePath);
-        if (!faceBytes.has_value()) {
-            return core::make_error(
-              font_error::FONT_FACE_MISSING,
-              "{}: faces.regular '{}' cannot be read: {}",
-              sourcePath,
-              facePath,
-              faceBytes.get_error().message()
-            );
+        core::result<std::vector<char32_t>> listed = font_importer_read_glyph_list(context, document);
+        if (!listed.has_value()) {
+            return std::move(listed).get_error();
         }
+        const std::vector<code_point_range> ranges = font_importer_ranges(document, listed.value());
         const std::vector<font_glyph_set> sets = document.effective_glyph_sets();
-        const std::vector<code_point_range> setRanges = font_importer_set_ranges(sets);
-        std::vector<character_range> checkRanges = {{U'\x20', U'\x7E'}};
-        for (const code_point_range &range : setRanges) {
-            checkRanges.push_back({range.first, range.last});
-        }
-        const core::result<void> checked = check_font_data(faceBytes.value(), checkRanges);
-        if (!checked.has_value()) {
-            return core::make_error(
-              font_error::FONT_FACE_INVALID,
-              "{}: faces.regular '{}' is not a font this build can draw: {}",
-              sourcePath,
-              facePath,
-              checked.get_error().message()
-            );
-        }
-        core::result<opentype_font> face = opentype_font::parse(std::move(faceBytes).value());
-        if (!face.has_value()) {
-            return core::make_error(
-              font_error::FONT_FACE_INVALID,
-              "{}: faces.regular '{}' is not a font this build can draw: {}",
-              sourcePath,
-              facePath,
-              face.get_error().message()
-            );
-        }
-        const opentype_font &font = face.value();
 
         font_family_data data = {};
         data.head.mode = document.effective_mode();
         data.head.hinting = document.effective_hinting();
         data.head.subpixelBelowPx = document.effective_subpixel_below_px();
-        data.head.unitsPerEm = font.metrics().unitsPerEm;
-        data.head.ascender = font.metrics().ascender;
-        data.head.descender = font.metrics().descender;
-        data.head.lineGap = font_importer_line_gap(font);
-
         if (document.name.has_value()) {
             data.head.familyName = *document.name;
-        } else {
-            data.head.familyName = read_font_family_name(font.table(opentype_tag("name")));
+        }
+
+        for (usize index = 0; index < data.faces.size(); ++index) {
+            const font_face_style style = static_cast<font_face_style>(index);
+            const std::string *path = document.faces.path_of(style);
+            if (path == nullptr) {
+                continue;
+            }
+            const std::string_view name = to_string(style);
+            core::result<std::vector<std::byte>> bytes = font_importer_read_file(context, document, *path);
+            if (!bytes.has_value() && style == font_face_style::REGULAR) {
+                return core::make_error(
+                  font_error::FONT_FACE_MISSING,
+                  "{}: faces.{} '{}' cannot be read: {}",
+                  sourcePath,
+                  name,
+                  *path,
+                  bytes.get_error().message()
+                );
+            }
+            if (!bytes.has_value()) {
+                context.add_warning(
+                  std::format(
+                    "faces.{} '{}' cannot be read, so its text draws with the regular face: {}",
+                    name,
+                    *path,
+                    bytes.get_error().message()
+                  )
+                );
+                continue;
+            }
+            const core::result<opentype_font> parsedFace =
+              font_importer_parse_face(context, name, *path, std::move(bytes).value(), ranges);
+            if (!parsedFace.has_value()) {
+                return parsedFace.get_error();
+            }
+            const opentype_font &font = parsedFace.value();
+            if (!font.table(opentype_tag("fvar")).empty()) {
+                context.add_warning(
+                  std::format("faces.{} '{}' is a variable font; only its default instance is drawn", name, *path)
+                );
+            }
+            if (style == font_face_style::REGULAR) {
+                data.head.ascender = font.metrics().ascender;
+                data.head.descender = font.metrics().descender;
+                data.head.lineGap = font_importer_line_gap(font);
+                if (data.head.familyName.empty()) {
+                    data.head.familyName = read_font_family_name(font.table(opentype_tag("name")));
+                }
+            }
+            font_face_data &face = data.faces[index];
+            face.unitsPerEm = font.metrics().unitsPerEm;
+            face.characters = font_importer_characters(font, data.head.mode, ranges);
+            face.advances = font_importer_advances(font);
+            usize leftOut = 0;
+            core::result<std::vector<font_kerning_pair>> kerning = font_importer_kerning(font, sets, ranges, leftOut);
+            if (kerning.has_value()) {
+                face.kerning = std::move(kerning).value();
+            } else {
+                context.add_warning(
+                  std::format(
+                    "faces.{} '{}' is drawn without kerning: {}",
+                    name,
+                    *path,
+                    kerning.get_error().message()
+                  )
+                );
+            }
+            if (kerning.has_value() && leftOut != 0) {
+                context.add_warning(
+                  std::format(
+                    "faces.{} '{}' is kerned between {} glyphs at most, those of the glyph sets first; {} more that "
+                    "the ranges and the glyph list name are set without kerning",
+                    name,
+                    *path,
+                    FONT_IMPORTER_MAX_KERNED_GLYPHS,
+                    leftOut
+                  )
+                );
+            }
+            face.program.assign(font.data().begin(), font.data().end());
         }
         if (data.head.familyName.empty()) {
             data.head.familyName = font_importer_document_stem(sourcePath);
         }
+
         data.head.licenceType = document.effective_licence_type();
         if (document.licence.has_value()) {
-            data.head.copyright = document.licence->copyright.value_or(std::string());
-            data.head.notice = document.licence->notice.value_or(std::string());
-            if (document.licence->file.has_value()) {
-                const std::string &licencePath = *document.licence->file;
-                core::result<std::vector<std::byte>> licenceBytes = context.read_side_file(licencePath);
-                if (!licenceBytes.has_value()) {
-                    // Importing and previewing work whatever the licence says; the export decides what may ship.
-                    context.add_warning(
-                      std::format(
-                        "licence.file '{}' cannot be read, so the family carries no licence text: {}",
-                        licencePath,
-                        licenceBytes.get_error().message()
-                      )
-                    );
-                } else {
-                    const std::string_view licenceText = font_importer_text_of(licenceBytes.value());
-                    if (!core::str::is_valid_utf8(licenceText)) {
-                        return core::make_error(
-                          font_error::FONT_LICENCE_INVALID,
-                          "{}: licence.file '{}' is not UTF-8 text",
-                          sourcePath,
-                          licencePath
-                        );
-                    }
-                    data.head.licenceText = std::string(licenceText);
-                }
-            }
-        }
-
-        std::vector<u16> kernedGlyphs = {};
-        for (const code_point_range &range : setRanges) {
-            for (char32_t character = range.first; character <= range.last; ++character) {
-                const u16 glyph = font.glyph_for(character);
-                if (glyph == 0) {
-                    continue;
-                }
-                data.characters.emplace_back(character, glyph);
-                if (character < FONT_IMPORTER_KERNED_BELOW) {
-                    kernedGlyphs.push_back(glyph);
-                }
-            }
-        }
-        data.advances.reserve(font.glyph_count());
-        for (u32 glyph = 0; glyph < font.glyph_count(); ++glyph) {
-            data.advances.push_back(font.advance(static_cast<u16>(glyph)));
-        }
-        if (font.has_kerning()) {
-            std::sort(kernedGlyphs.begin(), kernedGlyphs.end());
-            kernedGlyphs.erase(std::unique(kernedGlyphs.begin(), kernedGlyphs.end()), kernedGlyphs.end());
-            const core::result<std::vector<glyph_kerning>> pairs = font.kerning_pairs(kernedGlyphs);
-            if (pairs.has_value()) {
-                data.kerning.reserve(pairs.value().size());
-                for (const glyph_kerning &pair : pairs.value()) {
-                    data.kerning.push_back({pair.left, pair.right, pair.value});
-                }
-            } else {
-                context.add_warning(
-                  std::format(
-                    "faces.regular '{}' is drawn without kerning: {}",
-                    facePath,
-                    pairs.get_error().message()
-                  )
+            const font_licence &licence = *document.licence;
+            data.head.copyright = licence.copyright.value_or(std::string());
+            data.head.notice = licence.notice.value_or(std::string());
+            if (licence.file.has_value()) {
+                CONJURE_TRY_ASSIGN(
+                  std::optional<std::string> text,
+                  font_importer_read_licence_text(context, document, "file", *licence.file)
                 );
+                data.head.licenceText = std::move(text).value_or(std::string());
+            }
+            if (licence.noticeFile.has_value()) {
+                CONJURE_TRY_ASSIGN(
+                  std::optional<std::string> text,
+                  font_importer_read_licence_text(context, document, "noticeFile", *licence.noticeFile)
+                );
+                data.head.noticeFileUnread = !text.has_value();
+                data.head.noticeText = std::move(text).value_or(std::string());
             }
         }
-        data.program.assign(font.data().begin(), font.data().end());
 
         assets::imported_asset primary = {};
         primary.displayName = font_importer_document_stem(sourcePath);

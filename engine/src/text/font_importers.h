@@ -20,14 +20,14 @@
 
 namespace conjure::text::detail {
 
-    inline constexpr u32 FONT_IMPORTER_VERSION = 1;
+    inline constexpr u32 FONT_IMPORTER_VERSION = 2;
     inline constexpr u32 FONT_FILE_IMPORTER_VERSION = 1;
     inline constexpr u32 FONT_LICENCE_IMPORTER_VERSION = 1;
 
     /// <summary>
     /// The version of the font type's cooked payload (asset_type_desc::version).
     /// </summary>
-    inline constexpr u32 FONT_TYPE_VERSION = 1;
+    inline constexpr u32 FONT_TYPE_VERSION = 2;
 
     /// <summary>
     /// A font's family name from its 'name' table: the typographic family (name ID 16), else the family (1); a
@@ -37,7 +37,8 @@ namespace conjure::text::detail {
     [[nodiscard]] std::string read_font_family_name(std::span<const std::byte> nameTable);
 
     /// <summary>
-    /// `.font.json`: the document, its face and its licence text, cooked into a family payload (font_family_data.h).
+    /// `.font.json`: the document, its faces, its licence and NOTICE texts and its generated glyph list, cooked into a
+    /// family payload (font_family_data.h).
     /// </summary>
     class font_importer final : public assets::asset_importer {
         public:

@@ -1043,6 +1043,12 @@ namespace conjure::testing {
         if (!options.nameRecords.empty()) {
             tables.emplace_back("name", name_table(options.nameRecords));
         }
+        for (const auto &[tag, data] : options.extraTables) {
+            tables.emplace_back(tag, data);
+        }
+        std::stable_sort(tables.begin(), tables.end(), [](const auto &left, const auto &right) {
+            return left.first < right.first;
+        });
 
         byte_writer font = {};
         (void) font.u32v(0x00010000u);  // sfnt version: TrueType outlines

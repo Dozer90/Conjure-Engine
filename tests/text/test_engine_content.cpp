@@ -133,6 +133,8 @@ TEST_SUITE("text/engine_content") {
         REQUIRE(font.has_value());
         CHECK(database.type_of(*font) == assets::make_asset_type_id(FONT_TYPE_NAME));
         CHECK(database.owners_of_side_file("engine://fonts/inter/Inter-Regular.ttf") == std::vector{*font});
+        // The engine font has no glyph list: no project's characters belong in it.
+        CHECK(database.owners_of_side_file("engine://fonts/inter/inter.glyphs.json").empty());
         CHECK(database.owners_of_side_file("engine://fonts/inter/LICENSE.txt") == std::vector{*font});
         const core::result<assets::cooked_blob> blob = database.cache()->read(*font);
         REQUIRE(blob.has_value());
@@ -145,6 +147,9 @@ TEST_SUITE("text/engine_content") {
         const u16 v = family.value().glyph_for(U'V');
         CHECK(family.value().kerning(a, v) == -140);
         CHECK(family.value().glyph_for(U'\u2014') != 0);
+        // Characters outside the document's sets, which a price or a player's name may hold.
+        CHECK(family.value().glyph_for(U'\u20AC') != 0);
+        CHECK(family.value().glyph_for(U'\u0141') != 0);
 
         // A second scan finds every engine source unchanged: the hashes read the engine content, not the project.
         const core::result<assets::scan_report> rescanned = database.scan();

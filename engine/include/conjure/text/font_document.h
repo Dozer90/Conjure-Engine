@@ -13,12 +13,12 @@
 
 // The font document (docs/design/19_ui_system.md 12.1.2): `<name>.font.json`, one per family, the settings document a
 // game maker edits and the font importer reads. This header holds its model, the strict parser and the canonical
-// writer; the importer, the cooked family and the glyph sources live elsewhere in conjure_text.
+// writer; the importer, the cooked family and the glyph sources live elsewhere in conjure_text. It also reads the
+// generated glyph list beside a document, `<name>.glyphs.json` (12.1.13).
 //
-// The schema is strict: an unknown member fails, a member a later version of Conjure adds is refused naming the
-// member (the UI importer's rule for its documents), and `render.mode` RASTER or SDF fails with
-// FONT_MODE_NOT_SUPPORTED, never a silent fallback to DYNAMIC. Every failure is a font_diagnostic carrying the file,
-// the member's JSON pointer and the line of its key, so a game maker finds the member in the file.
+// The schema is strict: an unknown member fails, and `render.mode` RASTER or SDF fails with FONT_MODE_NOT_SUPPORTED,
+// never a silent fallback to DYNAMIC. Every failure is a font_diagnostic carrying the file, the member's JSON pointer
+// and the line of its key, so a game maker finds the member in the file.
 //
 // The canonical writer keeps the members a document holds, and only those, in one fixed order (doc 19 18.2): objects
 // one member per line with two-space indentation, arrays of plain values on one line, LF line ends and a final line
@@ -39,14 +39,13 @@ namespace conjure::text {
         UNSUPPORTED_VERSION,        // "version" is newer than FONT_DOCUMENT_VERSION
         FONT_MEMBER_UNKNOWN,        // a member the schema does not define
         FONT_MEMBER_DUPLICATE,      // a member that appears twice in one object
-        FONT_MEMBER_MISSING,        // a required member is absent ("version", "faces", "faces.regular")
+        FONT_MEMBER_MISSING,        // a required member is absent ("version", "faces.regular", "origin.from")
         FONT_VALUE_INVALID,         // a member of the wrong JSON type, or a value outside its range or names
         FONT_PATH_INVALID,          // a file path that is empty, absolute, holds '..', '\' or a control character
-        FONT_NOT_YET_SUPPORTED,     // a member a later version adds; the message names the member
         FONT_MODE_NOT_SUPPORTED,    // "render.mode" names a mode this build cannot render
         FONT_FACE_MISSING,          // the importer cannot read a face file the document names
         FONT_FACE_INVALID,          // a face file is not a font a rasteriser can read (the font check refuses it)
-        FONT_LICENCE_INVALID,       // the licence file the document names is not UTF-8 text
+        FONT_LICENCE_INVALID,       // the licence or NOTICE file the document names is not UTF-8 text
         FONT_RASTERISER_MISMATCH,   // a rasteriser component of another build: its identity differs from the engine's
         COUNT
     };
@@ -73,6 +72,14 @@ namespace conjure::text {
     inline constexpr std::string_view FONT_DOCUMENT_EXTENSION = ".font.json";
 
     /// <summary>
+    /// The generated glyph list's "format", the newest "version" this build reads, and its file name ending: the list
+    /// of `inter.font.json` is `inter.glyphs.json`, beside it.
+    /// </summary>
+    inline constexpr std::string_view FONT_GLYPH_LIST_FORMAT = "conjure.font_glyphs";
+    inline constexpr u32 FONT_GLYPH_LIST_VERSION = 1;
+    inline constexpr std::string_view FONT_GLYPH_LIST_EXTENSION = ".glyphs.json";
+
+    /// <summary>
     /// The defaults of the optional settings (doc 19 12.1.2).
     /// </summary>
     inline constexpr u32 DEFAULT_SUBPIXEL_BELOW_PX = 24;
@@ -94,6 +101,16 @@ namespace conjure::text {
     inline constexpr u32 MAX_ATLAS_PADDING_PX = 8;
 
     /// <summary>
+    /// The largest code point `glyphs.ranges` and a glyph list may name (Unicode's last).
+    /// </summary>
+    inline constexpr u32 MAX_FONT_CODE_POINT = 0x10FFFF;
+
+    /// <summary>
+    /// The most failures one parse reports, so that a long list of bad items cannot fill the memory.
+    /// </summary>
+    inline constexpr usize MAX_FONT_DIAGNOSTICS = 100;
+
+    /// <summary>
     /// The largest SDF bake em: a glyph baked at a larger em could not fit the largest atlas page.
     /// </summary>
     inline constexpr u32 MAX_SDF_BAKE_EM_PX = MAX_ATLAS_PAGE_SIZE;
@@ -106,6 +123,34 @@ namespace conjure::text {
         DYNAMIC = 0,
         RASTER,
         SDF
+    };
+
+    /// <summary>
+    /// The faces of a family, in the order of the document's `faces` members.
+    /// </summary>
+    enum class font_face_style : u8 {
+        REGULAR = 0,
+        BOLD,
+        ITALIC,
+        BOLD_ITALIC,
+        COUNT
+    };
+
+    /// <summary>
+    /// What a DYNAMIC family rasterises ahead of its first use: CLOSURE, the characters of its glyph list.
+    /// </summary>
+    enum class font_prewarm : u8 {
+        CLOSURE = 0
+    };
+
+    /// <summary>
+    /// Where a document's files came from: added in this project, copied from the editor's font library, or shipped
+    /// with the engine.
+    /// </summary>
+    enum class font_origin_source : u8 {
+        PROJECT = 0,
+        LIBRARY,
+        ENGINE
     };
 
     /// <summary>
@@ -163,12 +208,16 @@ namespace conjure::text {
     };
 
     /// <summary>
-    /// The names the document uses: "DYNAMIC", "LIGHT", "LATIN_1", "OFL-1.1". "" for values outside an enumeration.
+    /// The names the document uses: "DYNAMIC", "LIGHT", "LATIN_1", "OFL-1.1", "boldItalic", "CLOSURE", "LIBRARY".
+    /// "" for values outside an enumeration.
     /// </summary>
     [[nodiscard]] CONJURE_API std::string_view to_string(font_render_mode mode) noexcept;
     [[nodiscard]] CONJURE_API std::string_view to_string(font_hinting hinting) noexcept;
     [[nodiscard]] CONJURE_API std::string_view to_string(font_glyph_set set) noexcept;
     [[nodiscard]] CONJURE_API std::string_view to_string(font_licence_type type) noexcept;
+    [[nodiscard]] CONJURE_API std::string_view to_string(font_face_style style) noexcept;
+    [[nodiscard]] CONJURE_API std::string_view to_string(font_prewarm prewarm) noexcept;
+    [[nodiscard]] CONJURE_API std::string_view to_string(font_origin_source source) noexcept;
 
     /// <summary>
     /// A licence type as the export's notices show it ("SIL Open Font License 1.1"); "" outside the enumeration.
@@ -181,12 +230,21 @@ namespace conjure::text {
     [[nodiscard]] CONJURE_API std::span<const code_point_range> glyph_set_ranges(font_glyph_set set) noexcept;
 
     /// <summary>
-    /// `faces`: the font files of the family, paths relative to the document. This build reads `regular` only.
+    /// `faces`: the font files of the family, paths relative to the document. A style the document leaves out, or whose
+    /// file cannot be read, draws with `regular`.
     /// </summary>
-    struct font_faces {
+    struct CONJURE_API font_faces {
         std::string regular = {};
+        std::optional<std::string> bold = {};
+        std::optional<std::string> italic = {};
+        std::optional<std::string> boldItalic = {};
 
         [[nodiscard]] bool operator==(const font_faces &) const = default;
+
+        /// <summary>
+        /// The file the document names for a style; null when it names none.
+        /// </summary>
+        [[nodiscard]] const std::string *path_of(font_face_style style) const noexcept;
     };
 
     /// <summary>
@@ -197,15 +255,39 @@ namespace conjure::text {
         std::optional<std::string> file = {};           // the licence text, a path like a face's
         std::optional<std::string> copyright = {};      // one line
         std::optional<std::string> notice = {};         // free text printed with the family's entry
+        std::optional<std::string> noticeFile = {};     // a NOTICE file the licence asks to reproduce, a path too
 
         [[nodiscard]] bool operator==(const font_licence &) const = default;
     };
 
     /// <summary>
-    /// `render.dynamic`. It holds no setting in this build (its `prewarm` arrives in a later version); an empty block
-    /// is kept as written.
+    /// One file `origin.sha256` records: its path, as the document names it, and its SHA-256 (64 hexadecimal digits).
+    /// </summary>
+    struct font_origin_file {
+        std::string path = {};
+        std::string sha256 = {};
+
+        [[nodiscard]] bool operator==(const font_origin_file &) const = default;
+    };
+
+    /// <summary>
+    /// `origin`: where the family's files came from, written by the editor. The import warns about a file that no
+    /// longer matches its SHA-256; nothing else reads it.
+    /// </summary>
+    struct font_origin {
+        font_origin_source from = font_origin_source::PROJECT;
+        std::optional<std::string> entry = {};          // the font library's entry; with LIBRARY, and only then
+        std::optional<std::vector<font_origin_file>> sha256 = {};   // no path twice
+
+        [[nodiscard]] bool operator==(const font_origin &) const = default;
+    };
+
+    /// <summary>
+    /// `render.dynamic`: read when the mode is DYNAMIC.
     /// </summary>
     struct font_dynamic_settings {
+        std::optional<font_prewarm> prewarm = {};
+
         [[nodiscard]] bool operator==(const font_dynamic_settings &) const = default;
     };
 
@@ -255,10 +337,14 @@ namespace conjure::text {
     };
 
     /// <summary>
-    /// `glyphs`: the characters the family is expected to draw. This build reads `sets` only.
+    /// `glyphs`: the characters the family is expected to draw: the sets, the ranges and, unless `closure` is false,
+    /// the characters of the generated glyph list beside the document. A baked family (RASTER, SDF) has no others; a
+    /// DYNAMIC family draws every character its faces have, and these are the ones it kerns.
     /// </summary>
     struct font_glyphs {
-        std::optional<std::vector<font_glyph_set>> sets = {};  // no set twice
+        std::optional<std::vector<font_glyph_set>> sets = {};       // no set twice
+        std::optional<std::vector<code_point_range>> ranges = {};   // each up to MAX_FONT_CODE_POINT; may overlap
+        std::optional<bool> closure = {};                           // refused in an engine document
 
         [[nodiscard]] bool operator==(const font_glyphs &) const = default;
     };
@@ -282,23 +368,46 @@ namespace conjure::text {
         std::optional<std::string> name = {};           // absent: the importer takes the font's own family name
         font_faces faces = {};
         std::optional<font_licence> licence = {};
+        std::optional<font_origin> origin = {};
         std::optional<font_render_settings> render = {};
         std::optional<font_glyphs> glyphs = {};
         std::optional<font_atlas> atlas = {};
+        // Font documents by asset path, in the order they are asked for a character this family lacks; none twice, and
+        // never this document.
+        std::optional<std::vector<std::string>> fallback = {};
         std::optional<std::string> notes = {};
 
         [[nodiscard]] bool operator==(const font_document &) const = default;
 
         /// <summary>
         /// The settings with their defaults applied (DYNAMIC, LIGHT, DEFAULT_SUBPIXEL_BELOW_PX, LATIN_1 and
-        /// GENERAL_PUNCTUATION, UNDECLARED).
+        /// GENERAL_PUNCTUATION, UNDECLARED, and the glyph list included, which holds for a project's document only:
+        /// an engine document has no list).
         /// </summary>
         [[nodiscard]] font_render_mode effective_mode() const noexcept;
         [[nodiscard]] font_hinting effective_hinting() const noexcept;
         [[nodiscard]] u32 effective_subpixel_below_px() const noexcept;
         [[nodiscard]] std::vector<font_glyph_set> effective_glyph_sets() const;
         [[nodiscard]] font_licence_type effective_licence_type() const noexcept;
+        [[nodiscard]] bool effective_closure() const noexcept;
     };
+
+    /// <summary>
+    /// A generated glyph list (doc 19 12.1.13): what the project's texts draw with one family, for the font importer.
+    /// </summary>
+    struct font_glyph_list {
+        std::vector<char32_t> characters = {};          // ascending, each once
+        std::vector<f64> sizesPx = {};                  // the pixel sizes they are drawn at, ascending; may be empty
+        std::vector<f64> outlinesPx = {};               // the outline widths they are drawn with, likewise
+
+        [[nodiscard]] bool operator==(const font_glyph_list &) const = default;
+    };
+
+    /// <summary>
+    /// True for a document of the engine's own content, by its asset path ("engine://..."). No project's characters
+    /// belong in it, so it has no glyph list and its `glyphs.closure` is refused.
+    /// </summary>
+    [[nodiscard]] CONJURE_API bool is_engine_font_document(std::string_view file) noexcept;
 
     /// <summary>
     /// One failure of a document: the code, the file as the caller named it, the JSON pointer of the member ("" for
@@ -320,9 +429,11 @@ namespace conjure::text {
     [[nodiscard]] CONJURE_API std::string format_diagnostic(const font_diagnostic &diagnostic);
 
     /// <summary>
-    /// Parses a font document. 'file' names it in diagnostics. "format" and "version" are checked first: when either
+    /// Parses a font document. 'file' names it in diagnostics, and an engine document (is_engine_font_document) may not
+    /// hold `glyphs.closure`. "format" and "version" are checked first: when either
     /// fails, that is the one failure reported (a newer version may hold members this build does not know). Otherwise
-    /// every member is checked, so every failure of a well-formed JSON text is reported; text that is not JSON (or not
+    /// every member is checked, so every failure of a well-formed JSON text is reported, MAX_FONT_DIAGNOSTICS of them
+    /// at most: a last diagnostic with the code NONE then says how many more there are. Text that is not JSON (or not
     /// UTF-8) gives one FONT_JSON_INVALID. The diagnostics are ordered by line (failures on one line in the order they
     /// were checked). On failure the error carries the first diagnostic's code and every diagnostic, one
     /// format_diagnostic() line each, and 'outDiagnostics' receives them as records (it is cleared first, and left
@@ -338,6 +449,16 @@ namespace conjure::text {
     /// parse_font_document() without the diagnostic records.
     /// </summary>
     [[nodiscard]] CONJURE_API core::result<font_document> parse_font_document(
+      std::string_view text,
+      std::string_view file
+    );
+
+    /// <summary>
+    /// Parses a glyph list, as strictly as a font document: "format", "version" and "characters" are required, the
+    /// code points and the "sizesPx" and "outlinesPx" ascend, and the error holds every diagnostic, one
+    /// format_diagnostic() line each.
+    /// </summary>
+    [[nodiscard]] CONJURE_API core::result<font_glyph_list> parse_font_glyph_list(
       std::string_view text,
       std::string_view file
     );

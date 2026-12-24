@@ -316,7 +316,7 @@ namespace conjure::text {
             cached_face made = {};
             made.identity = asked.key.family;
             core::result<std::unique_ptr<detail::glyph_face>> created =
-              thread.context->create_face(asked.data->program);
+              thread.context->create_face(asked.data->face(font_face_style::REGULAR).program);
             if (created.has_value()) {
                 made.face = std::move(created).value();
             } else {
@@ -657,7 +657,7 @@ namespace conjure::text {
         CONJURE_ASSERT(key.sizeQuarterPx > 0, "a glyph is looked up at size 0");
         CONJURE_ASSERT(key.phase < GLYPH_SUBPIXEL_PHASES, "a glyph's subpixel phase is out of range");
         CONJURE_ASSERT(key.outlineQuarterPx == 0, "this build draws no glyph outlines");
-        CONJURE_ASSERT(key.face == 0, "this build's font families have one face");
+        CONJURE_ASSERT(key.face == 0, "this build draws the regular face only");
 
         if (family.is_tofu() || family.font_program().empty()) {
             return {.status = glyph_lookup_status::TOFU};

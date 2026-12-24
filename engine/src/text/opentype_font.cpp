@@ -22,6 +22,7 @@ namespace conjure::text {
         constexpr u16 OPENTYPE_FONT_PLATFORM_MICROSOFT = 3;
         constexpr u16 OPENTYPE_FONT_MICROSOFT_UNICODE_BMP = 1;
         constexpr u16 OPENTYPE_FONT_MICROSOFT_UNICODE_FULL = 10;
+        constexpr u32 OPENTYPE_FONT_LAST_CODE_POINT = 0x10FFFF;
 
         // The sizes of the table parts read here (OpenType: head, hhea, maxp).
         constexpr u64 HEAD_MIN_LENGTH = 54;
@@ -663,6 +664,48 @@ namespace conjure::text {
             glyph = format4_glyph(map, mCharacterMap, character, found) ? found : 0u;
         }
         return glyph < mGlyphCount ? static_cast<u16>(glyph) : 0;
+    }
+
+    std::vector<std::pair<char32_t, u16>> opentype_font::characters() const {
+        const std::span<const std::byte> map =
+          std::span<const std::byte>(mData).subspan(mCharacterMapTable.offset, mCharacterMapTable.length);
+        const u64 subtable = mCharacterMap;
+
+        // The first and last characters of every segment (format 4) or group (format 12).
+        std::vector<std::pair<u32, u32>> spans = {};
+        if (mCharacterMapFormat == 4) {
+            const u64 segmentCount = read_u16(map, subtable + 6) / 2;
+            const u64 endCodes = subtable + 14;
+            const u64 startCodes = endCodes + segmentCount * 2 + 2;
+            spans.reserve(segmentCount);
+            for (u64 segment = 0; segment < segmentCount; ++segment) {
+                spans.emplace_back(read_u16(map, startCodes + segment * 2), read_u16(map, endCodes + segment * 2));
+            }
+        } else if (mCharacterMapFormat == 12) {
+            const u64 groupCount = read_u32(map, subtable + 12);
+            spans.reserve(groupCount);
+            for (u64 group = 0; group < groupCount; ++group) {
+                const u64 record = subtable + 16 + group * 12;
+                spans.emplace_back(read_u32(map, record), read_u32(map, record + 4));
+            }
+        }
+        std::sort(spans.begin(), spans.end());
+
+        // Spans of a damaged map may overlap; 'next' is the first character no span has covered yet, so the work ends
+        // at Unicode's last code point whatever the spans say.
+        std::vector<std::pair<char32_t, u16>> mapped = {};
+        u32 next = 0;
+        for (const auto &[first, last] : spans) {
+            const u32 end = std::min(last, OPENTYPE_FONT_LAST_CODE_POINT);
+            for (u32 character = std::max(first, next); character <= end; ++character) {
+                const u16 glyph = glyph_for(static_cast<char32_t>(character));
+                if (glyph != 0) {
+                    mapped.emplace_back(static_cast<char32_t>(character), glyph);
+                }
+            }
+            next = std::max(next, end + 1);
+        }
+        return mapped;
     }
 
     u16 opentype_font::advance(u16 glyph) const noexcept {

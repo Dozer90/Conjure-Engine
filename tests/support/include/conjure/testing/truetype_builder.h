@@ -16,12 +16,13 @@
 // GSUB: a few characters, each a box one cell (600 units of 1000) wide, a spacer, three ligature glyphs that keep the
 // cell advance but reach one cell to the left (a negative bearing), a glyph two cells wide and a combining mark.
 //
-// Five additions are opt-in, so the default font keeps its bytes: outline glyphs
+// Six additions are opt-in, so the default font keeps its bytes: outline glyphs
 // (ligature_font_options::outlineGlyphs: 'o', a ring of two contours with quadratic off-curve points whose inner
 // contour is a hole, and 'v', a triangle), a 'kern' table (ligature_font_options::kernPairs, version 0 with one
 // format 0 subtable), a GPOS table (ligature_font_options::gpos, built by build_gpos from pair adjustment
-// subtables, pair_format1 and pair_format2), more mapped characters (ligature_font_options::extraCharacters) and a
-// 'name' table (ligature_font_options::nameRecords, format 0).
+// subtables, pair_format1 and pair_format2), more mapped characters (ligature_font_options::extraCharacters), a
+// 'name' table (ligature_font_options::nameRecords, format 0) and any other table a test writes itself
+// (ligature_font_options::extraTables).
 //
 // The standard calt (make_standard_calt) replays the spike's cases: "->" through a format 3 rule and an extension
 // lookup, "-->" blocked by a format 1 ignore rule, "!=" through format 2 classes, "==" through a range coverage while
@@ -327,6 +328,8 @@ namespace conjure::testing {
         std::vector<std::pair<char16_t, u16>> extraCharacters = {};
         // Not empty: a 'name' table of these records, in this order.
         std::vector<test_name_record> nameRecords = {};
+        // More tables, each a four-character tag the font does not have already and its bytes.
+        std::vector<std::pair<std::string, std::vector<std::byte>>> extraTables = {};
     };
 
     /// <summary>

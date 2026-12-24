@@ -1,20 +1,25 @@
 #include "conjure/text/font_document.h"
 
+#include "conjure/core/string_utils.h"
+
 #include <yyjson.h>
 
 #include <algorithm>
 #include <array>
 #include <charconv>
 #include <format>
+#include <functional>
 #include <memory>
+#include <set>
 #include <string>
 #include <utility>
 
-// The font document's parser and canonical writer (font_document.h). The parser reads a padded copy of the text with
-// yyjson in situ, so every string, key included, points into that copy, and its line is counted at the same offset in
-// the caller's text: the line of a member is the line of its key (core::json keeps no positions, which is why
-// conjure_text reads yyjson itself). The checks run over every member, so one parse reports every failure of a
-// well-formed text.
+// The font document's parser and canonical writer, and the glyph list's parser (font_document.h). A parser reads a
+// padded copy of the text with yyjson in situ, so every string, key included, points into that copy, and its line is
+// counted at the same offset in the caller's text: the line of a member is the line of its key (core::json keeps no
+// positions, which is why conjure_text reads yyjson itself). The checks run over every member, so one parse reports
+// every failure of a well-formed text, up to MAX_FONT_DIAGNOSTICS. Counting a line reads the text from its start, so a
+// line is counted for a message only: a list of any length is read in one pass.
 
 namespace conjure::text {
 
@@ -33,7 +38,6 @@ namespace conjure::text {
             "FONT_MEMBER_MISSING",
             "FONT_VALUE_INVALID",
             "FONT_PATH_INVALID",
-            "FONT_NOT_YET_SUPPORTED",
             "FONT_MODE_NOT_SUPPORTED",
             "FONT_FACE_MISSING",
             "FONT_FACE_INVALID",
@@ -43,6 +47,19 @@ namespace conjure::text {
 
         constexpr std::array<std::string_view, 3> FONT_DOCUMENT_MODE_NAMES = {"DYNAMIC", "RASTER", "SDF"};
         constexpr std::array<std::string_view, 2> FONT_DOCUMENT_HINTING_NAMES = {"LIGHT", "NONE"};
+        constexpr std::array<std::string_view, 1> FONT_DOCUMENT_PREWARM_NAMES = {"CLOSURE"};
+        constexpr std::array<std::string_view, 3> FONT_DOCUMENT_ORIGIN_NAMES = {"PROJECT", "LIBRARY", "ENGINE"};
+
+        constexpr std::array<std::string_view, static_cast<usize>(font_face_style::COUNT)> FONT_DOCUMENT_FACE_NAMES = {
+            "regular",
+            "bold",
+            "italic",
+            "boldItalic",
+        };
+
+        // The asset paths a fallback list may name start with one of these mounts.
+        constexpr std::array<std::string_view, 2> FONT_DOCUMENT_MOUNTS = {"assets://", "engine://"};
+        constexpr usize FONT_DOCUMENT_SHA256_DIGITS = 64;
 
         constexpr std::array<std::string_view, static_cast<usize>(font_glyph_set::COUNT)> FONT_DOCUMENT_SET_NAMES = {
             "BASIC_LATIN",
@@ -178,6 +195,53 @@ namespace conjure::text {
             return token;
         }
 
+        /// <summary>
+        /// True for a path inside a folder: '/'-separated names, none empty, "." or "..", no '\' or ':', no control
+        /// character (NUL included) and no leading '/'.
+        /// </summary>
+        [[nodiscard]] bool font_document_is_inner_path(std::string_view path) noexcept {
+            const bool characters = !path.empty() && path.find_first_of("\\:") == std::string_view::npos &&
+              std::none_of(path.begin(), path.end(), [](char character) {
+                  return static_cast<u8>(character) < 0x20u;
+              });
+            if (!characters) {
+                return false;
+            }
+            usize start = 0;
+            while (start <= path.size()) {
+                const usize end = std::min(path.find('/', start), path.size());
+                const std::string_view segment = path.substr(start, end - start);
+                if (segment.empty() || segment == "." || segment == "..") {
+                    return false;
+                }
+                start = end + 1;
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// True for the asset path of a font document: "assets://" or "engine://", an inner path and ".font.json".
+        /// </summary>
+        [[nodiscard]] bool font_document_is_document_path(std::string_view path) noexcept {
+            for (const std::string_view mount : FONT_DOCUMENT_MOUNTS) {
+                if (path.starts_with(mount)) {
+                    const std::string_view inner = path.substr(mount.size());
+                    const std::string_view name = inner.substr(inner.find_last_of('/') + 1);
+                    return font_document_is_inner_path(inner) && name.size() > FONT_DOCUMENT_EXTENSION.size() &&
+                      core::str::iends_with(name, FONT_DOCUMENT_EXTENSION);
+                }
+            }
+            return false;
+        }
+
+        [[nodiscard]] bool font_document_is_sha256(std::string_view text) noexcept {
+            return text.size() == FONT_DOCUMENT_SHA256_DIGITS &&
+              std::all_of(text.begin(), text.end(), [](char character) {
+                  return (character >= '0' && character <= '9') || (character >= 'a' && character <= 'f') ||
+                    (character >= 'A' && character <= 'F');
+              });
+        }
+
         /*-------------------------------------------------------------------*/
         // Reading
 
@@ -197,32 +261,43 @@ namespace conjure::text {
         };
 
         /// <summary>
-        /// The members one object of the schema defines, and those a later wave adds.
+        /// The two kinds of file: what each one's header must say, and how a diagnostic names it.
         /// </summary>
-        struct font_document_object_rules {
-            std::span<const std::string_view> known = {};
-            std::span<const std::string_view> later = {};
+        struct font_document_kind {
+            std::string_view noun = {};
+            std::string_view format = {};
+            u32 version = 0;
         };
 
-        constexpr std::array<std::string_view, 9> FONT_DOCUMENT_ROOT_MEMBERS = {
-            "format", "version", "name", "faces", "licence", "render", "glyphs", "atlas", "notes"
+        constexpr font_document_kind FONT_DOCUMENT_KIND = {
+            .noun = "a font document",
+            .format = FONT_DOCUMENT_FORMAT,
+            .version = FONT_DOCUMENT_VERSION
         };
-        constexpr std::array<std::string_view, 2> FONT_DOCUMENT_ROOT_LATER = {"origin", "fallback"};
-        constexpr std::array<std::string_view, 1> FONT_DOCUMENT_FACES_MEMBERS = {"regular"};
-        constexpr std::array<std::string_view, 3> FONT_DOCUMENT_FACES_LATER = {"bold", "italic", "boldItalic"};
-        constexpr std::array<std::string_view, 4> FONT_DOCUMENT_LICENCE_MEMBERS = {
-            "type", "file", "copyright", "notice"
+        constexpr font_document_kind FONT_DOCUMENT_LIST_KIND = {
+            .noun = "a glyph list",
+            .format = FONT_GLYPH_LIST_FORMAT,
+            .version = FONT_GLYPH_LIST_VERSION
         };
-        constexpr std::array<std::string_view, 1> FONT_DOCUMENT_LICENCE_LATER = {"noticeFile"};
+
+        constexpr std::array<std::string_view, 11> FONT_DOCUMENT_ROOT_MEMBERS = {
+            "format", "version", "name", "faces", "licence", "origin", "render", "glyphs", "atlas", "fallback", "notes"
+        };
+        constexpr std::array<std::string_view, 5> FONT_DOCUMENT_LICENCE_MEMBERS = {
+            "type", "file", "copyright", "notice", "noticeFile"
+        };
+        constexpr std::array<std::string_view, 3> FONT_DOCUMENT_ORIGIN_MEMBERS = {"from", "entry", "sha256"};
         constexpr std::array<std::string_view, 6> FONT_DOCUMENT_RENDER_MEMBERS = {
             "mode", "hinting", "subpixelBelowPx", "dynamic", "raster", "sdf"
         };
-        constexpr std::array<std::string_view, 1> FONT_DOCUMENT_DYNAMIC_LATER = {"prewarm"};
+        constexpr std::array<std::string_view, 1> FONT_DOCUMENT_DYNAMIC_MEMBERS = {"prewarm"};
         constexpr std::array<std::string_view, 3> FONT_DOCUMENT_RASTER_MEMBERS = {"sizes", "scales", "antialias"};
         constexpr std::array<std::string_view, 2> FONT_DOCUMENT_SDF_MEMBERS = {"bakeEmPx", "spreadPx"};
-        constexpr std::array<std::string_view, 1> FONT_DOCUMENT_GLYPHS_MEMBERS = {"sets"};
-        constexpr std::array<std::string_view, 2> FONT_DOCUMENT_GLYPHS_LATER = {"ranges", "closure"};
+        constexpr std::array<std::string_view, 3> FONT_DOCUMENT_GLYPHS_MEMBERS = {"sets", "ranges", "closure"};
         constexpr std::array<std::string_view, 3> FONT_DOCUMENT_ATLAS_MEMBERS = {"pageSize", "paddingPx", "maxPages"};
+        constexpr std::array<std::string_view, 5> FONT_DOCUMENT_LIST_MEMBERS = {
+            "format", "version", "characters", "sizesPx", "outlinesPx"
+        };
 
         /// <summary>
         /// Reads one document: the text in situ, and the diagnostics it finds.
@@ -235,24 +310,39 @@ namespace conjure::text {
                 const char *mBase = nullptr;
                 std::string_view mText = {};
                 std::string_view mFile = {};
+                std::string_view mNoun = {};
                 // The caller's list; a reference because the reader only lives inside one parse call.
                 std::vector<font_diagnostic> &mDiagnostics;
+                usize mLeftOut = 0;     // failures found after the list was full
 
             public:
                 font_document_reader(
                   const char *base,
                   std::string_view text,
                   std::string_view file,
+                  std::string_view noun,
                   std::vector<font_diagnostic> &diagnostics
                 ) :
                     mBase(base),
                     mText(text),
                     mFile(file),
+                    mNoun(noun),
                     mDiagnostics(diagnostics) {}
 
             public:
                 [[nodiscard]] bool failed() const noexcept {
                     return !mDiagnostics.empty();
+                }
+
+                /// <summary>
+                /// How many failures were found after the MAX_FONT_DIAGNOSTICS that are reported.
+                /// </summary>
+                [[nodiscard]] usize left_out() const noexcept {
+                    return mLeftOut;
+                }
+
+                [[nodiscard]] std::string_view file() const noexcept {
+                    return mFile;
                 }
 
                 /// <summary>
@@ -264,11 +354,11 @@ namespace conjure::text {
                 }
 
                 /// <summary>
-                /// The line of a string value or key (read in situ, so it points into the text); 'fallback' for
-                /// anything else.
+                /// The line of a string value or key (read in situ, so it points into the text), for a message;
+                /// 'fallback' for anything else, and once no further message is kept.
                 /// </summary>
                 [[nodiscard]] u32 line_of(yyjson_val *value, u32 fallback) const noexcept {
-                    if (value == nullptr || !yyjson_is_str(value)) {
+                    if (mDiagnostics.size() >= MAX_FONT_DIAGNOSTICS || value == nullptr || !yyjson_is_str(value)) {
                         return fallback;
                     }
                     const char *text = yyjson_get_str(value);
@@ -279,6 +369,10 @@ namespace conjure::text {
                 }
 
                 void fail(font_error code, std::string pointer, u32 line, std::string message) {
+                    if (mDiagnostics.size() >= MAX_FONT_DIAGNOSTICS) {
+                        ++mLeftOut;
+                        return;
+                    }
                     mDiagnostics.push_back(font_diagnostic{
                       .code = code,
                       .file = std::string(mFile),
@@ -289,13 +383,13 @@ namespace conjure::text {
                 }
 
                 /// <summary>
-                /// The members of an object: unknown ones, duplicates and later-wave ones are reported, the rest
-                /// returned in text order.
+                /// The members of an object: ones not among 'known' and duplicates are reported, the rest returned
+                /// in text order.
                 /// </summary>
                 [[nodiscard]] std::vector<font_document_member> members(
                   yyjson_val *object,
                   std::string_view pointer,
-                  const font_document_object_rules &rules
+                  std::span<const std::string_view> known
                 ) {
                     std::vector<font_document_member> found = {};
                     yyjson_obj_iter iterator = yyjson_obj_iter_with(object);
@@ -308,26 +402,12 @@ namespace conjure::text {
                           pointer,
                           font_document_pointer_token(name)
                         );
-                        const u32 line = line_of(key, 1);
-                        if (std::find(rules.later.begin(), rules.later.end(), name) != rules.later.end()) {
-                            fail(
-                              font_error::FONT_NOT_YET_SUPPORTED,
-                              memberPointer,
-                              line,
-                              std::format(
-                                "'{}' is not supported in this version of the engine; a later version of Conjure "
-                                "adds it",
-                                name
-                              )
-                            );
-                            continue;
-                        }
-                        if (std::find(rules.known.begin(), rules.known.end(), name) == rules.known.end()) {
+                        if (std::find(known.begin(), known.end(), name) == known.end()) {
                             fail(
                               font_error::FONT_MEMBER_UNKNOWN,
                               memberPointer,
-                              line,
-                              std::format("'{}' is not a member of a font document here", name)
+                              line_of(key, 1),
+                              std::format("'{}' is not a member of {} here", name, mNoun)
                             );
                             continue;
                         }
@@ -338,7 +418,7 @@ namespace conjure::text {
                             fail(
                               font_error::FONT_MEMBER_DUPLICATE,
                               memberPointer,
-                              line,
+                              line_of(key, 1),
                               std::format("'{}' appears more than once", name)
                             );
                             continue;
@@ -420,14 +500,15 @@ namespace conjure::text {
                 }
 
                 /// <summary>
-                /// A non-empty array of positive numbers.
+                /// An array of positive numbers, of one at least unless it 'mayBeEmpty'.
                 /// </summary>
                 [[nodiscard]] std::optional<std::vector<f64>> read_positive_numbers(
                   const font_document_member &member,
-                  const std::string &pointer
+                  const std::string &pointer,
+                  bool mayBeEmpty
                 ) {
                     std::vector<f64> numbers = {};
-                    bool valid = yyjson_is_arr(member.value) && yyjson_arr_size(member.value) != 0;
+                    bool valid = yyjson_is_arr(member.value) && (mayBeEmpty || yyjson_arr_size(member.value) != 0);
                     if (valid) {
                         yyjson_arr_iter iterator = yyjson_arr_iter_with(member.value);
                         yyjson_val *item = nullptr;
@@ -444,7 +525,11 @@ namespace conjure::text {
                           font_error::FONT_VALUE_INVALID,
                           pointer,
                           line_of(member.key, 1),
-                          std::format("'{}' must be a non-empty list of positive numbers", member.name)
+                          std::format(
+                            "'{}' must be a {}list of positive numbers",
+                            member.name,
+                            mayBeEmpty ? "" : "non-empty "
+                          )
                         );
                         return std::nullopt;
                     }
@@ -480,47 +565,68 @@ namespace conjure::text {
                 }
 
                 /// <summary>
-                /// A file path relative to the document, inside its folder: '/'-separated names, none empty, "."
-                /// or "..", no '\' or ':', no control character (NUL included) and no leading '/'.
+                /// A file path relative to the document, inside its folder (font_document_is_inner_path).
                 /// </summary>
                 [[nodiscard]] std::optional<std::string> read_path(
                   const font_document_member &member,
                   const std::string &pointer
                 ) {
                     std::optional<std::string> path = read_string(member, pointer);
-                    if (!path.has_value()) {
-                        return std::nullopt;
-                    }
-                    bool valid = !path->empty() && path->find_first_of("\\:") == std::string::npos &&
-                      std::none_of(path->begin(), path->end(), [](char character) {
-                          return static_cast<u8>(character) < 0x20u;
-                      });
-                    usize start = 0;
-                    while (valid && start <= path->size()) {
-                        usize end = path->find('/', start);
-                        if (end == std::string::npos) {
-                            end = path->size();
-                        }
-                        const std::string_view segment = std::string_view(*path).substr(start, end - start);
-                        valid = !segment.empty() && segment != "." && segment != "..";
-                        start = end + 1;
-                    }
-                    if (!valid) {
-                        fail(
-                          font_error::FONT_PATH_INVALID,
-                          pointer,
-                          line_of(member.value, line_of(member.key, 1)),
-                          std::format(
-                            "'{}' must name a file inside the document's folder: a relative path of '/'-separated "
-                            "names, without '..', '.', '\\', ':' or control characters",
-                            *path
-                          )
-                        );
+                    if (path.has_value() && !check_path(*path, pointer, member.value)) {
                         return std::nullopt;
                     }
                     return path;
                 }
+
+                /// <summary>
+                /// True when 'path' is inside the document's folder; reported at the line of 'text', the string that
+                /// holds it, otherwise.
+                /// </summary>
+                [[nodiscard]] bool check_path(std::string_view path, const std::string &pointer, yyjson_val *text) {
+                    if (font_document_is_inner_path(path)) {
+                        return true;
+                    }
+                    fail(
+                      font_error::FONT_PATH_INVALID,
+                      pointer,
+                      line_of(text, 1),
+                      std::format(
+                        "'{}' must name a file inside the document's folder: a relative path of '/'-separated "
+                        "names, without '..', '.', '\\', ':' or control characters",
+                        path
+                      )
+                    );
+                    return false;
+                }
+
+                /// <summary>
+                /// True when the member is an array; reported otherwise, 'expected' saying what it must be.
+                /// </summary>
+                [[nodiscard]] bool expect_array(
+                  const font_document_member &member,
+                  const std::string &pointer,
+                  std::string_view expected
+                ) {
+                    if (yyjson_is_arr(member.value)) {
+                        return true;
+                    }
+                    fail(
+                      font_error::FONT_VALUE_INVALID,
+                      pointer,
+                      line_of(member.key, 1),
+                      std::format("'{}' must be {}", member.name, expected)
+                    );
+                    return false;
+                }
         };
+
+        /// <summary>
+        /// True for a whole number that is a code point. JSON's numbers are wider, so a value passes here before it is
+        /// narrowed.
+        /// </summary>
+        [[nodiscard]] bool font_document_is_code_point(yyjson_val *value) noexcept {
+            return value != nullptr && yyjson_is_uint(value) && yyjson_get_uint(value) <= MAX_FONT_CODE_POINT;
+        }
 
         [[nodiscard]] const font_document_member *font_document_find(
           const std::vector<font_document_member> &members,
@@ -549,26 +655,31 @@ namespace conjure::text {
             if (!reader.expect_object(member, pointer)) {
                 return std::nullopt;
             }
-            const std::vector<font_document_member> members = reader.members(
-              member.value,
-              pointer,
-              {.known = FONT_DOCUMENT_FACES_MEMBERS, .later = FONT_DOCUMENT_FACES_LATER}
-            );
-            const font_document_member *regular = font_document_find(members, "regular");
-            if (regular == nullptr) {
+            font_faces faces = {};
+            bool named = false;
+            for (const font_document_member &child :
+                 reader.members(member.value, pointer, FONT_DOCUMENT_FACE_NAMES)) {
+                std::optional<std::string> path = reader.read_path(child, font_document_child(pointer, child.name));
+                if (child.name == to_string(font_face_style::REGULAR)) {
+                    named = true;
+                    faces.regular = std::move(path).value_or(std::string());
+                } else if (child.name == to_string(font_face_style::BOLD)) {
+                    faces.bold = std::move(path);
+                } else if (child.name == to_string(font_face_style::ITALIC)) {
+                    faces.italic = std::move(path);
+                } else {
+                    faces.boldItalic = std::move(path);
+                }
+            }
+            if (!named) {
                 reader.fail(
                   font_error::FONT_MEMBER_MISSING,
                   font_document_child(pointer, "regular"),
                   reader.line_of(member.key, 1),
                   "'faces' must name the 'regular' face"
                 );
-                return std::nullopt;
             }
-            std::optional<std::string> path = reader.read_path(*regular, font_document_child(pointer, "regular"));
-            if (!path.has_value()) {
-                return std::nullopt;
-            }
-            return font_faces{.regular = std::move(*path)};
+            return faces;
         }
 
         [[nodiscard]] std::optional<font_licence> font_document_read_licence(
@@ -580,11 +691,8 @@ namespace conjure::text {
                 return std::nullopt;
             }
             font_licence licence = {};
-            for (const font_document_member &child : reader.members(
-                   member.value,
-                   pointer,
-                   {.known = FONT_DOCUMENT_LICENCE_MEMBERS, .later = FONT_DOCUMENT_LICENCE_LATER}
-                 )) {
+            for (const font_document_member &child :
+                 reader.members(member.value, pointer, FONT_DOCUMENT_LICENCE_MEMBERS)) {
                 const std::string childPointer = font_document_child(pointer, child.name);
                 if (child.name == "type") {
                     const std::optional<usize> type =
@@ -606,11 +714,140 @@ namespace conjure::text {
                           "'copyright' must be one line"
                         );
                     }
-                } else {
+                } else if (child.name == "notice") {
                     licence.notice = reader.read_string(child, childPointer);
+                } else {
+                    licence.noticeFile = reader.read_path(child, childPointer);
                 }
             }
             return licence;
+        }
+
+        /// <summary>
+        /// `origin.sha256`: an object whose members are the files' paths, each with its SHA-256.
+        /// </summary>
+        [[nodiscard]] std::vector<font_origin_file> font_document_read_origin_files(
+          font_document_reader &reader,
+          const font_document_member &member,
+          const std::string &pointer
+        ) {
+            std::vector<font_origin_file> files = {};
+            std::set<std::string_view> paths = {};
+            yyjson_obj_iter iterator = yyjson_obj_iter_with(member.value);
+            yyjson_val *key = nullptr;
+            while ((key = yyjson_obj_iter_next(&iterator)) != nullptr) {
+                const std::string_view path(yyjson_get_str(key), yyjson_get_len(key));
+                const std::string filePointer = font_document_child(pointer, font_document_pointer_token(path));
+                if (!reader.check_path(path, filePointer, key)) {
+                    continue;
+                }
+                if (!paths.insert(path).second) {
+                    reader.fail(
+                      font_error::FONT_MEMBER_DUPLICATE,
+                      filePointer,
+                      reader.line_of(key, 1),
+                      std::format("'{}' appears more than once", path)
+                    );
+                    continue;
+                }
+                const std::optional<std::string> digest = reader.read_string(
+                  font_document_member{.name = path, .key = key, .value = yyjson_obj_iter_get_val(key)},
+                  filePointer
+                );
+                if (digest.has_value() && !font_document_is_sha256(*digest)) {
+                    reader.fail(
+                      font_error::FONT_VALUE_INVALID,
+                      filePointer,
+                      reader.line_of(key, 1),
+                      std::format("the SHA-256 of '{}' must be 64 hexadecimal digits", path)
+                    );
+                }
+                files.push_back(font_origin_file{.path = std::string(path), .sha256 = digest.value_or(std::string())});
+            }
+            return files;
+        }
+
+        [[nodiscard]] std::optional<font_origin> font_document_read_origin(
+          font_document_reader &reader,
+          const font_document_member &member
+        ) {
+            const std::string pointer = "/origin";
+            if (!reader.expect_object(member, pointer)) {
+                return std::nullopt;
+            }
+            const std::vector<font_document_member> members =
+              reader.members(member.value, pointer, FONT_DOCUMENT_ORIGIN_MEMBERS);
+            const font_document_member *from = font_document_find(members, "from");
+            std::optional<usize> source = {};
+            if (from != nullptr) {
+                source = reader.read_name(*from, font_document_child(pointer, "from"), FONT_DOCUMENT_ORIGIN_NAMES);
+            } else {
+                reader.fail(
+                  font_error::FONT_MEMBER_MISSING,
+                  font_document_child(pointer, "from"),
+                  reader.line_of(member.key, 1),
+                  std::format("'origin' must say 'from': {}", font_document_name_list(FONT_DOCUMENT_ORIGIN_NAMES))
+                );
+            }
+
+            font_origin origin = {};
+            if (source.has_value()) {
+                origin.from = static_cast<font_origin_source>(*source);
+            }
+            // Whether an entry belongs here depends on a 'from' that could be read; what kind of value it is does not.
+            const bool library = origin.from == font_origin_source::LIBRARY;
+            const std::string entryPointer = font_document_child(pointer, "entry");
+            const font_document_member *entry = font_document_find(members, "entry");
+            if (entry != nullptr) {
+                origin.entry = reader.read_string(*entry, entryPointer);
+                const bool valid = library && origin.entry != std::string();
+                if (source.has_value() && origin.entry.has_value() && !valid) {
+                    reader.fail(
+                      font_error::FONT_VALUE_INVALID,
+                      entryPointer,
+                      reader.line_of(entry->key, 1),
+                      "'entry' must be the name of a font library entry, and 'from' must then be LIBRARY"
+                    );
+                }
+            } else if (source.has_value() && library) {
+                reader.fail(
+                  font_error::FONT_MEMBER_MISSING,
+                  entryPointer,
+                  reader.line_of(member.key, 1),
+                  "an 'origin' from the LIBRARY must name its 'entry'"
+                );
+            }
+            const font_document_member *files = font_document_find(members, "sha256");
+            if (files != nullptr) {
+                const std::string filesPointer = font_document_child(pointer, "sha256");
+                if (reader.expect_object(*files, filesPointer)) {
+                    origin.sha256 = font_document_read_origin_files(reader, *files, filesPointer);
+                }
+            }
+            if (!source.has_value()) {
+                return std::nullopt;
+            }
+            return origin;
+        }
+
+        [[nodiscard]] std::optional<font_dynamic_settings> font_document_read_dynamic(
+          font_document_reader &reader,
+          const font_document_member &member,
+          const std::string &pointer
+        ) {
+            if (!reader.expect_object(member, pointer)) {
+                return std::nullopt;
+            }
+            font_dynamic_settings dynamic = {};
+            for (const font_document_member &child :
+                 reader.members(member.value, pointer, FONT_DOCUMENT_DYNAMIC_MEMBERS)) {
+                const std::optional<usize> prewarm =
+                  reader.read_name(child, font_document_child(pointer, child.name), FONT_DOCUMENT_PREWARM_NAMES);
+                if (prewarm.has_value()) {
+                    dynamic.prewarm = static_cast<font_prewarm>(*prewarm);
+                }
+            }
+            return dynamic;
         }
 
         [[nodiscard]] std::optional<font_raster_settings> font_document_read_raster(
@@ -623,7 +860,7 @@ namespace conjure::text {
             }
             font_raster_settings raster = {};
             for (const font_document_member &child :
-                 reader.members(member.value, pointer, {.known = FONT_DOCUMENT_RASTER_MEMBERS})) {
+                 reader.members(member.value, pointer, FONT_DOCUMENT_RASTER_MEMBERS)) {
                 const std::string childPointer = font_document_child(pointer, child.name);
                 if (child.name == "sizes") {
                     const bool automatic = yyjson_is_str(child.value) &&
@@ -641,12 +878,12 @@ namespace conjure::text {
                         );
                         continue;
                     }
-                    std::optional<std::vector<f64>> pixels = reader.read_positive_numbers(child, childPointer);
+                    std::optional<std::vector<f64>> pixels = reader.read_positive_numbers(child, childPointer, false);
                     if (pixels.has_value()) {
                         raster.sizes = font_raster_sizes{.automatic = false, .pixels = std::move(*pixels)};
                     }
                 } else if (child.name == "scales") {
-                    raster.scales = reader.read_positive_numbers(child, childPointer);
+                    raster.scales = reader.read_positive_numbers(child, childPointer, false);
                 } else {
                     raster.antialias = reader.read_bool(child, childPointer);
                 }
@@ -664,7 +901,7 @@ namespace conjure::text {
             }
             font_sdf_settings sdf = {};
             for (const font_document_member &child :
-                 reader.members(member.value, pointer, {.known = FONT_DOCUMENT_SDF_MEMBERS})) {
+                 reader.members(member.value, pointer, FONT_DOCUMENT_SDF_MEMBERS)) {
                 const std::string childPointer = font_document_child(pointer, child.name);
                 if (child.name == "bakeEmPx") {
                     sdf.bakeEmPx = reader.read_integer(child, childPointer, 1, MAX_SDF_BAKE_EM_PX);
@@ -728,7 +965,7 @@ namespace conjure::text {
             }
             font_render_settings render = {};
             for (const font_document_member &child :
-                 reader.members(member.value, pointer, {.known = FONT_DOCUMENT_RENDER_MEMBERS})) {
+                 reader.members(member.value, pointer, FONT_DOCUMENT_RENDER_MEMBERS)) {
                 const std::string childPointer = font_document_child(pointer, child.name);
                 if (child.name == "mode") {
                     render.mode = font_document_read_mode(reader, child, childPointer);
@@ -741,10 +978,7 @@ namespace conjure::text {
                 } else if (child.name == "subpixelBelowPx") {
                     render.subpixelBelowPx = reader.read_integer(child, childPointer, 0, MAX_SUBPIXEL_BELOW_PX);
                 } else if (child.name == "dynamic") {
-                    if (reader.expect_object(child, childPointer)) {
-                        (void) reader.members(child.value, childPointer, {.later = FONT_DOCUMENT_DYNAMIC_LATER});
-                        render.dynamic = font_dynamic_settings{};
-                    }
+                    render.dynamic = font_document_read_dynamic(reader, child, childPointer);
                 } else if (child.name == "raster") {
                     render.raster = font_document_read_raster(reader, child, childPointer);
                 } else {
@@ -752,6 +986,92 @@ namespace conjure::text {
                 }
             }
             return render;
+        }
+
+        [[nodiscard]] std::optional<std::vector<font_glyph_set>> font_document_read_sets(
+          font_document_reader &reader,
+          const font_document_member &member,
+          const std::string &pointer
+        ) {
+            if (!reader.expect_array(member, pointer, "a list of glyph set names")) {
+                return std::nullopt;
+            }
+            std::vector<font_glyph_set> sets = {};
+            usize index = 0;
+            yyjson_arr_iter iterator = yyjson_arr_iter_with(member.value);
+            yyjson_val *item = nullptr;
+            while ((item = yyjson_arr_iter_next(&iterator)) != nullptr) {
+                const std::string itemPointer = std::format("{}/{}", pointer, index);
+                ++index;
+                usize set = FONT_DOCUMENT_SET_NAMES.size();
+                if (yyjson_is_str(item)) {
+                    set = font_document_find_name(
+                      FONT_DOCUMENT_SET_NAMES,
+                      std::string_view(yyjson_get_str(item), yyjson_get_len(item))
+                    );
+                }
+                if (set == FONT_DOCUMENT_SET_NAMES.size()) {
+                    reader.fail(
+                      font_error::FONT_VALUE_INVALID,
+                      itemPointer,
+                      reader.line_of(item, reader.line_of(member.key, 1)),
+                      std::format("a glyph set must be {}", font_document_name_list(FONT_DOCUMENT_SET_NAMES))
+                    );
+                    continue;
+                }
+                const font_glyph_set named = static_cast<font_glyph_set>(set);
+                if (std::find(sets.begin(), sets.end(), named) != sets.end()) {
+                    reader.fail(
+                      font_error::FONT_VALUE_INVALID,
+                      itemPointer,
+                      reader.line_of(item, reader.line_of(member.key, 1)),
+                      std::format("glyph set {} is listed twice", FONT_DOCUMENT_SET_NAMES[set])
+                    );
+                    continue;
+                }
+                sets.push_back(named);
+            }
+            return sets;
+        }
+
+        [[nodiscard]] std::optional<std::vector<code_point_range>> font_document_read_ranges(
+          font_document_reader &reader,
+          const font_document_member &member,
+          const std::string &pointer
+        ) {
+            if (!reader.expect_array(member, pointer, "a list of [first, last] code point pairs")) {
+                return std::nullopt;
+            }
+            std::vector<code_point_range> ranges = {};
+            usize index = 0;
+            yyjson_arr_iter iterator = yyjson_arr_iter_with(member.value);
+            yyjson_val *item = nullptr;
+            while ((item = yyjson_arr_iter_next(&iterator)) != nullptr) {
+                const std::string itemPointer = std::format("{}/{}", pointer, index);
+                ++index;
+                const bool pair = yyjson_is_arr(item) && yyjson_arr_size(item) == 2;
+                yyjson_val *first = pair ? yyjson_arr_get(item, 0) : nullptr;
+                yyjson_val *last = pair ? yyjson_arr_get(item, 1) : nullptr;
+                const bool valid = font_document_is_code_point(first) && font_document_is_code_point(last) &&
+                  yyjson_get_uint(first) <= yyjson_get_uint(last);
+                if (!valid) {
+                    reader.fail(
+                      font_error::FONT_VALUE_INVALID,
+                      itemPointer,
+                      reader.line_of(member.key, 1),
+                      std::format(
+                        "a range must be [first, last]: two code points from 0 to {}, the first no larger",
+                        MAX_FONT_CODE_POINT
+                      )
+                    );
+                    continue;
+                }
+                ranges.push_back(code_point_range{
+                  .first = static_cast<char32_t>(yyjson_get_uint(first)),
+                  .last = static_cast<char32_t>(yyjson_get_uint(last)),
+                });
+            }
+            return ranges;
         }
 
         [[nodiscard]] std::optional<font_glyphs> font_document_read_glyphs(
@@ -763,65 +1083,87 @@ namespace conjure::text {
                 return std::nullopt;
             }
             font_glyphs glyphs = {};
-            for (const font_document_member &child : reader.members(
-                   member.value,
-                   pointer,
-                   {.known = FONT_DOCUMENT_GLYPHS_MEMBERS, .later = FONT_DOCUMENT_GLYPHS_LATER}
-                 )) {
+            for (const font_document_member &child :
+                 reader.members(member.value, pointer, FONT_DOCUMENT_GLYPHS_MEMBERS)) {
                 const std::string childPointer = font_document_child(pointer, child.name);
-                if (!yyjson_is_arr(child.value)) {
+                if (child.name == "sets") {
+                    glyphs.sets = font_document_read_sets(reader, child, childPointer);
+                } else if (child.name == "ranges") {
+                    glyphs.ranges = font_document_read_ranges(reader, child, childPointer);
+                } else if (is_engine_font_document(reader.file())) {
                     reader.fail(
                       font_error::FONT_VALUE_INVALID,
                       childPointer,
                       reader.line_of(child.key, 1),
-                      "'sets' must be a list of glyph set names"
+                      "an engine font document has no glyph list, so it may not hold 'closure'"
                     );
-                    continue;
-                }
-                std::vector<font_glyph_set> sets = {};
-                bool valid = true;
-                usize index = 0;
-                yyjson_arr_iter iterator = yyjson_arr_iter_with(child.value);
-                yyjson_val *item = nullptr;
-                while ((item = yyjson_arr_iter_next(&iterator)) != nullptr) {
-                    const std::string itemPointer = std::format("{}/{}", childPointer, index);
-                    const u32 line = reader.line_of(item, reader.line_of(child.key, 1));
-                    ++index;
-                    usize set = FONT_DOCUMENT_SET_NAMES.size();
-                    if (yyjson_is_str(item)) {
-                        set = font_document_find_name(
-                          FONT_DOCUMENT_SET_NAMES,
-                          std::string_view(yyjson_get_str(item), yyjson_get_len(item))
-                        );
-                    }
-                    if (set == FONT_DOCUMENT_SET_NAMES.size()) {
-                        reader.fail(
-                          font_error::FONT_VALUE_INVALID,
-                          itemPointer,
-                          line,
-                          std::format("a glyph set must be {}", font_document_name_list(FONT_DOCUMENT_SET_NAMES))
-                        );
-                        valid = false;
-                        continue;
-                    }
-                    const font_glyph_set named = static_cast<font_glyph_set>(set);
-                    if (std::find(sets.begin(), sets.end(), named) != sets.end()) {
-                        reader.fail(
-                          font_error::FONT_VALUE_INVALID,
-                          itemPointer,
-                          line,
-                          std::format("glyph set {} is listed twice", FONT_DOCUMENT_SET_NAMES[set])
-                        );
-                        valid = false;
-                        continue;
-                    }
-                    sets.push_back(named);
-                }
-                if (valid) {
-                    glyphs.sets = std::move(sets);
+                } else {
+                    glyphs.closure = reader.read_bool(child, childPointer);
                 }
             }
             return glyphs;
+        }
+
+        [[nodiscard]] std::optional<std::vector<std::string>> font_document_read_fallback(
+          font_document_reader &reader,
+          const font_document_member &member
+        ) {
+            const std::string pointer = "/fallback";
+            if (!reader.expect_array(member, pointer, "a list of font document paths")) {
+                return std::nullopt;
+            }
+            std::vector<std::string> paths = {};
+            std::set<std::string_view> listed = {};
+            usize index = 0;
+            yyjson_arr_iter iterator = yyjson_arr_iter_with(member.value);
+            yyjson_val *item = nullptr;
+            while ((item = yyjson_arr_iter_next(&iterator)) != nullptr) {
+                const std::string itemPointer = std::format("{}/{}", pointer, index);
+                ++index;
+                if (!yyjson_is_str(item)) {
+                    reader.fail(
+                      font_error::FONT_VALUE_INVALID,
+                      itemPointer,
+                      reader.line_of(item, reader.line_of(member.key, 1)),
+                      "a fallback must be the path of a font document"
+                    );
+                    continue;
+                }
+                const std::string_view path(yyjson_get_str(item), yyjson_get_len(item));
+                if (!font_document_is_document_path(path)) {
+                    reader.fail(
+                      font_error::FONT_PATH_INVALID,
+                      itemPointer,
+                      reader.line_of(item, reader.line_of(member.key, 1)),
+                      std::format(
+                        "'{}' must be the path of a font document: assets:// or engine://, then a file ending in {}",
+                        path,
+                        FONT_DOCUMENT_EXTENSION
+                      )
+                    );
+                    continue;
+                }
+                if (path == reader.file()) {
+                    reader.fail(
+                      font_error::FONT_VALUE_INVALID,
+                      itemPointer,
+                      reader.line_of(item, reader.line_of(member.key, 1)),
+                      "a font document cannot be its own fallback"
+                    );
+                    continue;
+                }
+                if (!listed.insert(path).second) {
+                    reader.fail(
+                      font_error::FONT_VALUE_INVALID,
+                      itemPointer,
+                      reader.line_of(item, reader.line_of(member.key, 1)),
+                      std::format("fallback '{}' is listed twice", path)
+                    );
+                    continue;
+                }
+                paths.emplace_back(path);
+            }
+            return paths;
         }
 
         [[nodiscard]] std::optional<font_atlas> font_document_read_atlas(
@@ -834,7 +1176,7 @@ namespace conjure::text {
             }
             font_atlas atlas = {};
             for (const font_document_member &child :
-                 reader.members(member.value, pointer, {.known = FONT_DOCUMENT_ATLAS_MEMBERS})) {
+                 reader.members(member.value, pointer, FONT_DOCUMENT_ATLAS_MEMBERS)) {
                 const std::string childPointer = font_document_child(pointer, child.name);
                 if (child.name == "pageSize") {
                     atlas.pageSize = reader.read_integer(child, childPointer, MIN_ATLAS_PAGE_SIZE, MAX_ATLAS_PAGE_SIZE);
@@ -874,22 +1216,40 @@ namespace conjure::text {
         /// Checks "format" and "version" before anything else, since a newer version may hold members this build
         /// does not know; false when the rest of the document must not be read.
         /// </summary>
-        [[nodiscard]] bool font_document_read_header(font_document_reader &reader, yyjson_val *root) {
+        [[nodiscard]] bool font_document_read_header(
+          font_document_reader &reader,
+          yyjson_val *root,
+          const font_document_kind &kind
+        ) {
+            if (!yyjson_is_obj(root)) {
+                reader.fail(
+                  font_error::FONT_VALUE_INVALID,
+                  "",
+                  1,
+                  std::format("{} must be a JSON object", kind.noun)
+                );
+                return false;
+            }
             const font_document_member format = font_document_raw_member(root, "format");
             const bool formatValid = format.value != nullptr && yyjson_is_str(format.value) &&
-              std::string_view(yyjson_get_str(format.value), yyjson_get_len(format.value)) == FONT_DOCUMENT_FORMAT;
+              std::string_view(yyjson_get_str(format.value), yyjson_get_len(format.value)) == kind.format;
             if (!formatValid) {
                 reader.fail(
                   font_error::FONT_FORMAT_INVALID,
                   "/format",
                   reader.line_of(format.key, 1),
-                  std::format("a font document's \"format\" must be \"{}\"", FONT_DOCUMENT_FORMAT)
+                  std::format("{}'s \"format\" must be \"{}\"", kind.noun, kind.format)
                 );
                 return false;
             }
             const font_document_member version = font_document_raw_member(root, "version");
             if (version.value == nullptr) {
-                reader.fail(font_error::FONT_MEMBER_MISSING, "/version", 1, "a font document needs a \"version\"");
+                reader.fail(
+                  font_error::FONT_MEMBER_MISSING,
+                  "/version",
+                  1,
+                  std::format("{} needs a \"version\"", kind.noun)
+                );
                 return false;
             }
             const u32 line = reader.line_of(version.key, 1);
@@ -902,7 +1262,7 @@ namespace conjure::text {
                 );
                 return false;
             }
-            if (yyjson_get_uint(version.value) > FONT_DOCUMENT_VERSION) {
+            if (yyjson_get_uint(version.value) > kind.version) {
                 reader.fail(
                   font_error::UNSUPPORTED_VERSION,
                   "/version",
@@ -910,7 +1270,7 @@ namespace conjure::text {
                   std::format(
                     "version {} is newer than this engine reads ({})",
                     yyjson_get_uint(version.value),
-                    FONT_DOCUMENT_VERSION
+                    kind.version
                   )
                 );
                 return false;
@@ -920,18 +1280,10 @@ namespace conjure::text {
 
         [[nodiscard]] font_document font_document_read(font_document_reader &reader, yyjson_val *root) {
             font_document document = {};
-            if (!yyjson_is_obj(root)) {
-                reader.fail(font_error::FONT_VALUE_INVALID, "", 1, "a font document must be a JSON object");
+            if (!font_document_read_header(reader, root, FONT_DOCUMENT_KIND)) {
                 return document;
             }
-            if (!font_document_read_header(reader, root)) {
-                return document;
-            }
-            const std::vector<font_document_member> members = reader.members(
-              root,
-              "",
-              {.known = FONT_DOCUMENT_ROOT_MEMBERS, .later = FONT_DOCUMENT_ROOT_LATER}
-            );
+            const std::vector<font_document_member> members = reader.members(root, "", FONT_DOCUMENT_ROOT_MEMBERS);
             if (font_document_find(members, "faces") == nullptr) {
                 reader.fail(font_error::FONT_MEMBER_MISSING, "/faces", 1, "a font document needs \"faces\"");
             }
@@ -953,17 +1305,168 @@ namespace conjure::text {
                     }
                 } else if (member.name == "licence") {
                     document.licence = font_document_read_licence(reader, member);
+                } else if (member.name == "origin") {
+                    document.origin = font_document_read_origin(reader, member);
                 } else if (member.name == "render") {
                     document.render = font_document_read_render(reader, member);
                 } else if (member.name == "glyphs") {
                     document.glyphs = font_document_read_glyphs(reader, member);
                 } else if (member.name == "atlas") {
                     document.atlas = font_document_read_atlas(reader, member);
+                } else if (member.name == "fallback") {
+                    document.fallback = font_document_read_fallback(reader, member);
                 } else if (member.name == "notes") {
                     document.notes = reader.read_string(member, "/notes");
                 }
             }
             return document;
+        }
+
+        /*-------------------------------------------------------------------*/
+        // The glyph list
+
+        /// <summary>
+        /// `characters`: ascending code points, each once. The first failure stands for the list: a tool writes it.
+        /// </summary>
+        [[nodiscard]] std::vector<char32_t> font_document_read_characters(
+          font_document_reader &reader,
+          const font_document_member &member
+        ) {
+            const std::string pointer = "/characters";
+            std::vector<char32_t> characters = {};
+            if (!reader.expect_array(member, pointer, "a list of code points")) {
+                return characters;
+            }
+            characters.reserve(yyjson_arr_size(member.value));
+            yyjson_arr_iter iterator = yyjson_arr_iter_with(member.value);
+            yyjson_val *item = nullptr;
+            while ((item = yyjson_arr_iter_next(&iterator)) != nullptr) {
+                const bool valid = font_document_is_code_point(item) &&
+                  (characters.empty() || yyjson_get_uint(item) > static_cast<u64>(characters.back()));
+                if (!valid) {
+                    reader.fail(
+                      font_error::FONT_VALUE_INVALID,
+                      std::format("{}/{}", pointer, characters.size()),
+                      reader.line_of(member.key, 1),
+                      std::format(
+                        "'characters' must be code points from 0 to {} in ascending order, each once",
+                        MAX_FONT_CODE_POINT
+                      )
+                    );
+                    return characters;
+                }
+                characters.push_back(static_cast<char32_t>(yyjson_get_uint(item)));
+            }
+            return characters;
+        }
+
+        [[nodiscard]] std::vector<f64> font_document_read_pixels(
+          font_document_reader &reader,
+          const font_document_member &member
+        ) {
+            const std::string pointer = font_document_child("", member.name);
+            // A family drawn without outlines has no outline widths, and a tool writes the empty list.
+            std::vector<f64> pixels = reader.read_positive_numbers(member, pointer, true).value_or(std::vector<f64>{});
+            if (std::adjacent_find(pixels.begin(), pixels.end(), std::greater_equal<f64>{}) != pixels.end()) {
+                reader.fail(
+                  font_error::FONT_VALUE_INVALID,
+                  pointer,
+                  reader.line_of(member.key, 1),
+                  std::format("'{}' must be in ascending order, each once", member.name)
+                );
+            }
+            return pixels;
+        }
+
+        [[nodiscard]] font_glyph_list font_document_read_list(font_document_reader &reader, yyjson_val *root) {
+            font_glyph_list list = {};
+            if (!font_document_read_header(reader, root, FONT_DOCUMENT_LIST_KIND)) {
+                return list;
+            }
+            const std::vector<font_document_member> members = reader.members(root, "", FONT_DOCUMENT_LIST_MEMBERS);
+            if (font_document_find(members, "characters") == nullptr) {
+                reader.fail(
+                  font_error::FONT_MEMBER_MISSING,
+                  "/characters",
+                  1,
+                  "a glyph list needs its \"characters\""
+                );
+            }
+            for (const font_document_member &member : members) {
+                if (member.name == "characters") {
+                    list.characters = font_document_read_characters(reader, member);
+                } else if (member.name == "sizesPx") {
+                    list.sizesPx = font_document_read_pixels(reader, member);
+                } else if (member.name == "outlinesPx") {
+                    list.outlinesPx = font_document_read_pixels(reader, member);
+                }
+            }
+            return list;
+        }
+
+        /// <summary>
+        /// Reads a text with 'readRoot', which reports what it finds, and turns the diagnostics into the error.
+        /// </summary>
+        template <typename ValueType>
+        [[nodiscard]] core::result<ValueType> font_document_parse(
+          std::string_view text,
+          std::string_view file,
+          const font_document_kind &kind,
+          std::vector<font_diagnostic> &outDiagnostics,
+          ValueType (*readRoot)(font_document_reader &, yyjson_val *)
+        ) {
+            outDiagnostics.clear();
+
+            // yyjson reads in situ from a padded copy, so keys keep their place in the text.
+            std::vector<char> buffer(text.size() + YYJSON_PADDING_SIZE, '\0');
+            std::copy(text.begin(), text.end(), buffer.begin());
+            font_document_reader reader(buffer.data(), text, file, kind.noun, outDiagnostics);
+
+            yyjson_read_err readError = {};
+            const std::unique_ptr<yyjson_doc, font_document_yyjson_deleter> json(
+              yyjson_read_opts(buffer.data(), text.size(), YYJSON_READ_INSITU, nullptr, &readError)
+            );
+            ValueType value = {};
+            if (json == nullptr) {
+                reader.fail(
+                  font_error::FONT_JSON_INVALID,
+                  "",
+                  reader.line_at(readError.pos),
+                  std::format(
+                    "the file is not valid JSON: {}",
+                    readError.msg != nullptr ? readError.msg : "unknown error"
+                  )
+                );
+            } else {
+                value = readRoot(reader, yyjson_doc_get_root(json.get()));
+            }
+
+            if (!reader.failed()) {
+                return value;
+            }
+            // Checks run root members first, then each object's members; the report reads in line order, so the
+            // error's code is the first failure in the file. Failures on one line keep the order they were checked in.
+            std::stable_sort(
+              outDiagnostics.begin(),
+              outDiagnostics.end(),
+              [](const font_diagnostic &left, const font_diagnostic &right) { return left.line < right.line; }
+            );
+            if (reader.left_out() != 0) {
+                outDiagnostics.push_back(font_diagnostic{
+                  .code = font_error::NONE,
+                  .file = std::string(file),
+                  .line = outDiagnostics.back().line,
+                  .message = std::format("failures found after these, not listed: {}", reader.left_out()),
+                });
+            }
+            std::string message = {};
+            for (const font_diagnostic &diagnostic : outDiagnostics) {
+                if (!message.empty()) {
+                    message += '\n';
+                }
+                message += format_diagnostic(diagnostic);
+            }
+            return core::make_error(outDiagnostics.front().code, message);
         }
 
         /*-------------------------------------------------------------------*/
@@ -1027,6 +1530,20 @@ namespace conjure::text {
                             mText += ", ";
                         }
                         number(values[index]);
+                    }
+                    mText += ']';
+                }
+
+                void ranges(std::string_view name, std::span<const code_point_range> values) {
+                    key(name);
+                    mText += '[';
+                    for (usize index = 0; index < values.size(); ++index) {
+                        mText += std::format(
+                          "{}[{}, {}]",
+                          index != 0 ? ", " : "",
+                          static_cast<u32>(values[index].first),
+                          static_cast<u32>(values[index].last)
+                        );
                     }
                     mText += ']';
                 }
@@ -1118,6 +1635,21 @@ namespace conjure::text {
         return index < FONT_DOCUMENT_LICENCE_NAMES.size() ? FONT_DOCUMENT_LICENCE_NAMES[index] : std::string_view{};
     }
 
+    std::string_view to_string(font_face_style style) noexcept {
+        const usize index = static_cast<usize>(style);
+        return index < FONT_DOCUMENT_FACE_NAMES.size() ? FONT_DOCUMENT_FACE_NAMES[index] : std::string_view{};
+    }
+
+    std::string_view to_string(font_prewarm prewarm) noexcept {
+        const usize index = static_cast<usize>(prewarm);
+        return index < FONT_DOCUMENT_PREWARM_NAMES.size() ? FONT_DOCUMENT_PREWARM_NAMES[index] : std::string_view{};
+    }
+
+    std::string_view to_string(font_origin_source source) noexcept {
+        const usize index = static_cast<usize>(source);
+        return index < FONT_DOCUMENT_ORIGIN_NAMES.size() ? FONT_DOCUMENT_ORIGIN_NAMES[index] : std::string_view{};
+    }
+
     std::string_view display_name(font_licence_type type) noexcept {
         const usize index = static_cast<usize>(type);
         if (index >= FONT_DOCUMENT_LICENCE_DISPLAY_NAMES.size()) {
@@ -1137,7 +1669,26 @@ namespace conjure::text {
 
     /*===========================================================================*/
     /*===========================================================================*/
-    // Effective settings
+    // The document's members and effective settings
+
+    const std::string *font_faces::path_of(font_face_style style) const noexcept {
+        const auto named = [](const std::optional<std::string> &path) noexcept {
+            return path.has_value() ? &*path : nullptr;
+        };
+        switch (style) {
+            case font_face_style::REGULAR:
+                return &regular;
+            case font_face_style::BOLD:
+                return named(bold);
+            case font_face_style::ITALIC:
+                return named(italic);
+            case font_face_style::BOLD_ITALIC:
+                return named(boldItalic);
+            case font_face_style::COUNT:
+                break;
+        }
+        return nullptr;
+    }
 
     font_render_mode font_document::effective_mode() const noexcept {
         return render.has_value() && render->mode.has_value() ? *render->mode : font_render_mode::DYNAMIC;
@@ -1168,6 +1719,14 @@ namespace conjure::text {
         return font_licence_type::UNDECLARED;
     }
 
+    bool font_document::effective_closure() const noexcept {
+        return !glyphs.has_value() || glyphs->closure.value_or(true);
+    }
+
+    bool is_engine_font_document(std::string_view file) noexcept {
+        return file.starts_with("engine://");
+    }
+
     /*===========================================================================*/
     /*===========================================================================*/
     // Parsing
@@ -1187,52 +1746,17 @@ namespace conjure::text {
       std::string_view file,
       std::vector<font_diagnostic> &outDiagnostics
     ) {
-        outDiagnostics.clear();
-
-        // yyjson reads in situ from a padded copy, so keys keep their place in the text.
-        std::vector<char> buffer(text.size() + YYJSON_PADDING_SIZE, '\0');
-        std::copy(text.begin(), text.end(), buffer.begin());
-        font_document_reader reader(buffer.data(), text, file, outDiagnostics);
-
-        yyjson_read_err readError = {};
-        const std::unique_ptr<yyjson_doc, font_document_yyjson_deleter> json(
-          yyjson_read_opts(buffer.data(), text.size(), YYJSON_READ_INSITU, nullptr, &readError)
-        );
-        font_document document = {};
-        if (json == nullptr) {
-            reader.fail(
-              font_error::FONT_JSON_INVALID,
-              "",
-              reader.line_at(readError.pos),
-              std::format("the file is not valid JSON: {}", readError.msg != nullptr ? readError.msg : "unknown error")
-            );
-        } else {
-            document = font_document_read(reader, yyjson_doc_get_root(json.get()));
-        }
-
-        if (!reader.failed()) {
-            return document;
-        }
-        // Checks run root members first, then each object's members; the report reads in line order, so the error's
-        // code is the first failure in the file. Failures on one line keep the order they were checked in.
-        std::stable_sort(
-          outDiagnostics.begin(),
-          outDiagnostics.end(),
-          [](const font_diagnostic &left, const font_diagnostic &right) { return left.line < right.line; }
-        );
-        std::string message = {};
-        for (const font_diagnostic &diagnostic : outDiagnostics) {
-            if (!message.empty()) {
-                message += '\n';
-            }
-            message += format_diagnostic(diagnostic);
-        }
-        return core::make_error(outDiagnostics.front().code, message);
+        return font_document_parse(text, file, FONT_DOCUMENT_KIND, outDiagnostics, &font_document_read);
     }
 
     core::result<font_document> parse_font_document(std::string_view text, std::string_view file) {
         std::vector<font_diagnostic> diagnostics = {};
         return parse_font_document(text, file, diagnostics);
+    }
+
+    core::result<font_glyph_list> parse_font_glyph_list(std::string_view text, std::string_view file) {
+        std::vector<font_diagnostic> diagnostics = {};
+        return font_document_parse(text, file, FONT_DOCUMENT_LIST_KIND, diagnostics, &font_document_read_list);
     }
 
     /*===========================================================================*/
@@ -1248,7 +1772,13 @@ namespace conjure::text {
             out.string("name", *document.name);
         }
         out.begin_object("faces");
-        out.string("regular", document.faces.regular);
+        for (u32 style = 0; style < static_cast<u32>(font_face_style::COUNT); ++style) {
+            const font_face_style named = static_cast<font_face_style>(style);
+            const std::string *path = document.faces.path_of(named);
+            if (path != nullptr) {
+                out.string(to_string(named), *path);
+            }
+        }
         out.end_object();
 
         if (document.licence.has_value()) {
@@ -1265,6 +1795,25 @@ namespace conjure::text {
             }
             if (licence.notice.has_value()) {
                 out.string("notice", *licence.notice);
+            }
+            if (licence.noticeFile.has_value()) {
+                out.string("noticeFile", *licence.noticeFile);
+            }
+            out.end_object();
+        }
+
+        if (document.origin.has_value()) {
+            out.begin_object("origin");
+            out.string("from", to_string(document.origin->from));
+            if (document.origin->entry.has_value()) {
+                out.string("entry", *document.origin->entry);
+            }
+            if (document.origin->sha256.has_value()) {
+                out.begin_object("sha256");
+                for (const font_origin_file &file : *document.origin->sha256) {
+                    out.string(file.path, file.sha256);
+                }
+                out.end_object();
             }
             out.end_object();
         }
@@ -1283,6 +1832,9 @@ namespace conjure::text {
             }
             if (render.dynamic.has_value()) {
                 out.begin_object("dynamic");
+                if (render.dynamic->prewarm.has_value()) {
+                    out.string("prewarm", to_string(*render.dynamic->prewarm));
+                }
                 out.end_object();
             }
             if (render.raster.has_value()) {
@@ -1325,6 +1877,12 @@ namespace conjure::text {
                 }
                 out.names("sets", names);
             }
+            if (document.glyphs->ranges.has_value()) {
+                out.ranges("ranges", *document.glyphs->ranges);
+            }
+            if (document.glyphs->closure.has_value()) {
+                out.boolean("closure", *document.glyphs->closure);
+            }
             out.end_object();
         }
 
@@ -1340,6 +1898,11 @@ namespace conjure::text {
                 out.integer("maxPages", *document.atlas->maxPages);
             }
             out.end_object();
+        }
+
+        if (document.fallback.has_value()) {
+            const std::vector<std::string_view> paths(document.fallback->begin(), document.fallback->end());
+            out.names("fallback", paths);
         }
 
         if (document.notes.has_value()) {

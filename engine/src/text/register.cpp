@@ -22,7 +22,7 @@ namespace conjure::text {
     namespace {
 
         // What the export lists for a licence type (docs/design/19_ui_system.md 12.1.10): the copyright line and the
-        // licence text, the family and source only, the document's notice if any, or nothing.
+        // licence and NOTICE texts, the family and source only, the document's notice if any, or nothing.
         enum class register_notice_kind : u8 {
             COPYRIGHT_AND_TEXT,
             NAME_ONLY,
@@ -75,6 +75,10 @@ namespace conjure::text {
                 const std::string_view licenceText = register_trim_line_ends(head.licenceText);
                 if (!licenceText.empty()) {
                     text += std::format("\n\n{}", licenceText);
+                }
+                const std::string_view noticeText = register_trim_line_ends(head.noticeText);
+                if (!noticeText.empty()) {
+                    text += std::format("\n\n{}", noticeText);
                 }
             }
             if (!notice.empty()) {
