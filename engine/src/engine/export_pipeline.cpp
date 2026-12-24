@@ -1615,8 +1615,8 @@ namespace {
     }
 
     /// <summary>
-    /// A runtime component the cook needs, and why the cook holds the asset that needs it
-    /// (export_font_use::reason_for); empty when the project's content names that asset itself.
+    /// A runtime component the cook needs, and the first use of the font that needs it (export_font_use::reason_for);
+    /// empty when that asset is no font.
     /// </summary>
     struct needed_component {
         assets::cook_runtime_component component = {};
@@ -2855,6 +2855,11 @@ core::result<void> export_run::state::cook() {
     };
     assets::asset_cooker cooker(database, *database.cache(), destination, *jobs);
     core::result<assets::cook_report> cooked = cooker.cook(cook);
+    for (const auto &[id, fields] : scriptUse.users()) {
+        for (const std::string &field : fields) {
+            fontUse.add_use(id, field);
+        }
+    }
     if (!cooked.has_value()) {
         if (fontUse.refusal().has_value()) {
             return export_error(export_pipeline::STEP_NAMES[1], *fontUse.refusal());
@@ -2902,17 +2907,19 @@ core::result<void> export_run::state::cook() {
     };
     const bool defaultUsed = defaultFontCooked && !fontUse.default_user().empty();
     if (defaultUsed) {
+        // What names the font itself is the reason to give: without a default font the game would hold it all the same.
+        const std::string named = fontUse.named_by(fontSettings.defaultFont);
         note_font(
           fontSettings.defaultFont,
           uiSettings.defaultFont,
-          std::format("{} has no font and project.json ui.default_font names it", fontUse.default_user())
+          named.empty()
+            ? std::format("{} has no font and project.json ui.default_font names it", fontUse.default_user())
+            : named
         );
     }
-    if (engineFallbackCooked && !(defaultUsed && fontSettings.engineFont == fontSettings.defaultFont)) {
-        // None when a document names it: turning the setting off would not drop it then.
-        const std::string reason = fontUse.reason_for(fontSettings.engineFont);
-        if (!reason.empty()) {
-            note_font(fontSettings.engineFont, text::ENGINE_FONT_DOCUMENT, reason);
+    for (const assets::asset_id &font : fontUse.cooked_engine_fonts()) {
+        if (!defaultUsed || font != fontSettings.defaultFont) {
+            note_font(font, database.asset_path_of(font).value_or(std::string()), fontUse.reason_for(font));
         }
     }
     // The licences of the cooked content travel with it (19 12.1.10): OFL 1.1 asks for the copyright notice and

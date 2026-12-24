@@ -114,9 +114,9 @@
 // ships with its notices or not at all: a component library or notices fragment missing from the distribution
 // directory fails the export.
 //
-// export_report::notes says why an optional piece ships (the default font family, the engine font of
-// ui.engine_font_fallback, a runtime component); each note is also logged once at INFO with the "export: " prefix, so
-// the editor's Console and a headless log show it.
+// export_report::notes says why an optional piece ships (the default font family, an engine font, a runtime
+// component), naming the first thing found that uses it; each note is also logged once at INFO with the "export: "
+// prefix, so the editor's Console and a headless log show it.
 
 namespace conjure::engine {
 
@@ -286,8 +286,8 @@ namespace conjure::engine {
         std::vector<std::string> skippedSteps = {};
         std::vector<std::string> copiedFiles = {};              // paths relative to the output directory
         std::vector<std::string> warnings = {};
-        // Why an optional piece ships: a default font family a text node uses, the engine font every other font falls
-        // back to, a runtime component a cooked asset needs. Each is logged at INFO as it is added.
+        // Why an optional piece ships: a default font family a text node uses, an engine font, a runtime component a
+        // cooked asset needs. Each is logged at INFO as it is added.
         std::vector<std::string> notes = {};
         f64 elapsedSeconds = 0.0;
     };

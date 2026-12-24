@@ -22,7 +22,8 @@ using namespace conjure::engine;
 
 namespace {
 
-    // The project.json keys as the export's messages name them.
+    // The asset paths of the engine's own content, and the project.json keys as the export's messages name them.
+    constexpr std::string_view ENGINE_CONTENT = "engine://";
     constexpr std::string_view DEFAULT_FONT_KEY = "project.json ui.default_font";
     constexpr std::string_view ENGINE_FALLBACK_KEY = "project.json ui.engine_font_fallback";
 
@@ -63,6 +64,7 @@ core::result<std::vector<assets::asset_id>> engine::detail::export_font_use::ext
     mParts.clear();
     mDefaultUser.clear();
     mDefaultDocuments.clear();
+    mNodes.clear();
     mHasOtherFont = false;
     std::string noFont = {};
     for (const assets::asset_id &id : closure) {
@@ -94,6 +96,7 @@ core::result<std::vector<assets::asset_id>> engine::detail::export_font_use::ext
         bool usesDefault = false;
         for (const ui::text_node &node : nodes.value()) {
             if (node.source != ui::text_family_source::NONE) {
+                mNodes.try_emplace(node.family, export_node_text(node, path));
                 continue;
             }
             if (mSettings.defaultFont.is_null()) {
@@ -141,14 +144,36 @@ void engine::detail::export_font_use::add_use(const assets::asset_id &id, std::s
     mUses.emplace_back(id, std::move(user));
 }
 
+std::vector<assets::asset_id> engine::detail::export_font_use::cooked_engine_fonts() const {
+    std::vector<assets::asset_id> fonts = {};
+    for (const assets::asset_id &id : mClosure) {
+        if (is_font(id) && path_of(id).starts_with(ENGINE_CONTENT)) {
+            fonts.push_back(id);
+        }
+    }
+    return fonts;
+}
+
+std::string engine::detail::export_font_use::named_by(const assets::asset_id &id) const {
+    if (!is_cooked(id) || !is_font(id)) {
+        return {};
+    }
+    if (const auto node = mNodes.find(id); node != mNodes.end()) {
+        return std::format("{} names it", node->second);
+    }
+    if (const std::vector<std::string> documents = documents_naming(id); !documents.empty()) {
+        return std::format("'{}' names it", documents.front());
+    }
+    const auto told = std::find_if(mUses.begin(), mUses.end(), [&id](const auto &use) { return use.first == id; });
+    return told != mUses.end() ? std::format("{} names it", told->second) : std::string();
+}
+
 std::string engine::detail::export_font_use::reason_for(const assets::asset_id &id) const {
     if (!is_cooked(id) || !is_font(id)) {
         return {};
     }
-    // What a document or project.json names itself stays in the game whatever changes in the uses below.
-    const bool told = std::any_of(mUses.begin(), mUses.end(), [&id](const auto &use) { return use.first == id; });
-    if (told || !documents_naming(id).empty()) {
-        return {};
+    if (std::string named = named_by(id); !named.empty()) {
+        return named;
     }
     if (id == mSettings.defaultFont && !mDefaultUser.empty()) {
         return std::format("it is the default font of {} ({})", mDefaultUser, DEFAULT_FONT_KEY);

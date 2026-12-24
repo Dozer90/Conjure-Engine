@@ -4970,6 +4970,66 @@ TEST_SUITE("engine/export") {
         CHECK(logs.count(core::log_level::ERR) == 0);
     }
 
+    TEST_CASE("export_pipeline - the notes name the text node or the font that uses the engine font, before "
+              "ui.engine_font_fallback") {
+        log_capture logs = {};
+        temp_directory directory("engine_export_ui_engine_font_named");
+        const std::filesystem::path outputDir = directory.path() / "out";
+        std::string reason = {};
+        usize expectedNotes = 2;
+        SUBCASE("a text node") {
+            // Another label draws with the title font, the default, which has a note of its own.
+            static_cast<void>(export_ui_project(
+              directory,
+              EXPORT_UI_INTER,
+              EXPORT_UI_TITLE,
+              "assets://ui/game.uiregistry.json",
+              true
+            ));
+            export_ui_font(directory, "title", std::format("{}, {}", EXPORT_UI_OFL, EXPORT_UI_RASTER));
+            reason = std::format("node 'Score' of '{}' names it", EXPORT_UI_DOCUMENT);
+            expectedNotes = 3;
+        }
+        SUBCASE("a text node, beside one that uses it as the default font") {
+            static_cast<void>(export_ui_project(
+              directory,
+              EXPORT_UI_INTER,
+              EXPORT_UI_INTER,
+              "assets://ui/game.uiregistry.json",
+              true
+            ));
+            export_ui_font(directory, "title", std::format("{}, {}", EXPORT_UI_OFL, EXPORT_UI_RASTER));
+            reason = std::format("node 'Score' of '{}' names it", EXPORT_UI_DOCUMENT);
+        }
+        SUBCASE("a fallback list") {
+            static_cast<void>(export_ui_project(directory, EXPORT_UI_TITLE, ""));
+            export_ui_font(
+              directory,
+              "title",
+              std::format(R"({}, {}, "fallback": ["{}"])", EXPORT_UI_OFL, EXPORT_UI_RASTER, EXPORT_UI_INTER)
+            );
+            reason = std::format("it is a fallback of '{}'", EXPORT_UI_TITLE);
+        }
+        // With the setting on, both games would hold the engine font for it alone; the note names what else uses it.
+        const project loaded = export_ui_with_engine_fallback(directory);
+        std::string interId = {};
+        const core::result<export_report> ran =
+          export_ui_run(loaded, outputDir, interId, export_ui_distribution(directory));
+        CONJURE_REQUIRE_OK(ran);
+        const std::vector<std::string> &notes = ran.value().notes;
+        REQUIRE(notes.size() == expectedNotes);
+        const std::string &pack = notes[expectedNotes - 2];
+        const std::string &component = notes[expectedNotes - 1];
+        CAPTURE(pack);
+        CAPTURE(component);
+        CHECK(pack.starts_with(std::format("'{}' (", EXPORT_UI_INTER)));
+        CHECK(pack.ends_with(std::format("is in the pack because {}", reason)));
+        CHECK(component.find(std::format("'{}' needs the runtime component 'freetype'", EXPORT_UI_INTER))
+          != std::string::npos);
+        CHECK(component.ends_with(std::format(": {}", reason)));
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
     TEST_CASE("export_pipeline - no note gives a fallback list or ui.engine_font_fallback as the reason for a font "
               "that a label or assets.always_include names") {
         log_capture logs = {};
@@ -7424,6 +7484,69 @@ TEST_SUITE("engine/export_script_assets") {
           "always_include 'assets://fonts/title.ttf' is a file that is never packed by itself; list "
           "'assets://fonts/title.font.json', which uses it, instead"
         ) == 1);
+    }
+
+    TEST_CASE("export_pipeline - the note about the engine font names always_include or the script field that "
+              "holds it") {
+        log_capture logs = {};
+        const temp_directory directory("engine_export_engine_font_users");
+        std::string_view script = R"("fields": {})";
+        std::string_view settings = {};
+        std::string_view user = {};
+        SUBCASE("always_include") {
+            settings = R"("assets": {"always_include": ["engine://fonts/inter/inter.font.json"]})";
+            user = "project.json assets.always_include";
+        }
+        SUBCASE("a script field") {
+            script = R"("fields": {"Font": "engine://fonts/inter/inter.font.json"})";
+            user = "field 'Font' of script 'Game.Spawner' on 'Spawn point' in 'assets://scenes/start.scene.json'";
+        }
+        const core::result<export_report> ran = export_script_scene(directory, script, settings);
+        CONJURE_REQUIRE_OK(ran);
+        REQUIRE(ran.value().notes.size() == 1);
+        const std::string &note = ran.value().notes.front();
+        CAPTURE(note);
+        CHECK(note.starts_with("'engine://fonts/inter/inter.font.json' ("));
+        CHECK(note.ends_with(std::format("is in the pack because {} names it", user)));
+    }
+
+    TEST_CASE("export_pipeline - a refused export names always_include and the script fields that use the asset") {
+        log_capture logs = {};
+        // The cook logs what it refuses.
+        logs.allow_errors();
+        const temp_directory directory("engine_export_refused_users");
+        CONJURE_REQUIRE_OK(directory.write_text(
+          "project/assets/fonts/title.font.json",
+          R"({"format": "conjure.font", "version": 1, "faces": {"regular": "title.ttf"},
+          "render": {"mode": "DYNAMIC"}})"
+        ));
+        std::error_code copyError = {};
+        std::filesystem::copy_file(
+          core::executable_directory() / "engine" / "fonts" / "inter" / "Inter-Regular.ttf",
+          directory.path() / "project" / "assets" / "fonts" / "title.ttf",
+          copyError
+        );
+        REQUIRE_FALSE(copyError);
+        const core::result<export_report> ran = export_script_scene(
+          directory,
+          R"("fields": {"Body": "assets://fonts/title.font.json", "Caption": "assets://fonts/title.font.json",
+          "Font": "assets://fonts/title.font.json", "Hint": "assets://fonts/title.font.json",
+          "Title": "assets://fonts/title.font.json", "Unit": "assets://fonts/title.font.json"})",
+          R"("assets": {"always_include": ["assets://fonts/title.font.json"]})"
+        );
+        CONJURE_CHECK_ERROR(ran, engine_error::EXPORT_FAILED);
+        REQUIRE_FALSE(ran.has_value());
+        const std::string &message = ran.get_error().message();
+        CAPTURE(message);
+        std::string used = "'assets://fonts/title.font.json' (used by project.json assets.always_include";
+        for (const std::string_view field : {"Body", "Caption", "Font", "Hint"}) {
+            used += std::format(
+              ", field '{}' of script 'Game.Spawner' on 'Spawn point' in 'assets://scenes/start.scene.json'",
+              field
+            );
+        }
+        used += " and 2 more): its licence is not declared";
+        CHECK(message.find(used) != std::string::npos);
     }
 
     TEST_CASE("regression - F034 a module's content is in the exported game") {

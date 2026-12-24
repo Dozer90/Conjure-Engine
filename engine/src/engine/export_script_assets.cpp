@@ -70,21 +70,28 @@ namespace {
         return false;
     }
 
-    [[nodiscard]] std::string missing_asset_text(
+    /// <summary>
+    /// A script field as the export's messages name it, in the scene or prefab 'documentPath'.
+    /// </summary>
+    [[nodiscard]] std::string script_field_text(
       const engine::detail::script_asset_value &where,
       std::string_view documentPath
     ) {
         const std::string script = where.script.empty() ? "a script" : std::format("script '{}'", where.script);
         const std::string entity = where.entity.empty() ? "an entity" : std::format("'{}'", where.entity);
+        return std::format("field '{}' of {} on {} in '{}'", where.field, script, entity, documentPath);
+    }
+
+    [[nodiscard]] std::string missing_asset_text(
+      const engine::detail::script_asset_value &where,
+      std::string_view documentPath
+    ) {
         // The field may be any text that looks like an id, so no more is said than what is known.
         const std::string held =
           where.path.empty() ? std::format("the id {}", where.id) : std::format("the path '{}'", where.path);
         return std::format(
-          "field '{}' of {} on {} in '{}' holds {}, which is no asset of this project",
-          where.field,
-          script,
-          entity,
-          documentPath,
+          "{} holds {}, which is no asset of this project",
+          script_field_text(where, documentPath),
           held
         );
     }
@@ -148,6 +155,7 @@ core::result<std::vector<assets::asset_id>> engine::detail::script_asset_use::ex
     constexpr assets::asset_type_id SCENE_TYPE = assets::make_asset_type_id(scene::SCENE_ASSET_TYPE_NAME);
     constexpr assets::asset_type_id PREFAB_TYPE = assets::make_asset_type_id(scene::PREFAB_ASSET_TYPE_NAME);
     mWarnings.clear();
+    mUsers.clear();
     std::vector<assets::asset_id> named = {};
     for (const assets::asset_id &id : closure) {
         const std::optional<assets::asset_record> record = mDatabase->find(id);
@@ -181,6 +189,7 @@ core::result<std::vector<assets::asset_id>> engine::detail::script_asset_use::ex
               asked.has_value() ? mDatabase->find(*asked) : std::nullopt;
             if (target.has_value() && target->status != assets::asset_record_status::MISSING_SOURCE) {
                 named.push_back(*asked);
+                mUsers[*asked].push_back(script_field_text(where, path));
                 continue;
             }
             const bool isKnown = std::any_of(missing.begin(), missing.end(), [&where](const script_asset_value *known) {

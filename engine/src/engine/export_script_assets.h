@@ -57,6 +57,7 @@ namespace conjure::engine::detail {
             // document's blob does not change between two calls.
             std::map<assets::asset_id, std::vector<script_asset_value>> mRead = {};
             std::vector<std::string> mWarnings = {};
+            std::map<assets::asset_id, std::vector<std::string>> mUsers = {};
 
         public:
             script_asset_use(const assets::asset_database &database, const assets::asset_cache &cache) noexcept;
@@ -74,6 +75,15 @@ namespace conjure::engine::detail {
             /// </summary>
             [[nodiscard]] const std::vector<std::string> &warnings() const noexcept {
                 return mWarnings;
+            }
+
+            /// <summary>
+            /// The script fields that name each asset of the last extend(), in the order of the closure and of each
+            /// document: "field 'Font' of script 'Game.Hud' on 'Menu' in 'assets://scenes/start.scene.json'". Two
+            /// entities of one name with the same script give the same text twice.
+            /// </summary>
+            [[nodiscard]] const std::map<assets::asset_id, std::vector<std::string>> &users() const noexcept {
+                return mUsers;
             }
     };
 }
