@@ -3,6 +3,7 @@
 #include "conjure/assets/asset_meta.h"
 #include "conjure/assets/asset_pack.h"
 #include "conjure/assets/log_category.h"
+#include "assets/dependency_loop.h"
 
 #include "conjure/core/assert.h"
 #include "conjure/core/containers/flat_hash_map.h"
@@ -90,34 +91,19 @@ namespace {
     }
 
     /// <summary>
-    /// The shortest way from 'id' back to itself through the assets of a dependency cycle, each naming the next
-    /// ("'assets://a.font.json' -> 'assets://b.font.json' -> 'assets://a.font.json'"); empty when there is none.
+    /// The shortest way from 'id' back to itself through the assets of a dependency cycle; empty when there is none.
     /// </summary>
     std::string cycle_text(const asset_database &database, const asset_id &id) {
-        struct step {
-            asset_id asset = {};
-            usize previous = 0;     // the step that led here; the first one leads to itself
-        };
-        std::vector<step> steps = {step{id, 0}};
-        core::flat_hash_map<asset_id, bool> seen = {};
-        for (usize next = 0; next < steps.size(); ++next) {
-            for (const asset_id &dependency : database.dependencies_of(steps[next].asset)) {
-                if (dependency == id) {
-                    std::string text = quoted_path(database, id);
-                    for (usize at = next; at != 0; at = steps[at].previous) {
-                        text = std::format("{} -> {}", quoted_path(database, steps[at].asset), text);
-                    }
-                    return std::format("{} -> {}", quoted_path(database, id), text);
-                }
-                if (
-                  database.status_of(dependency) == asset_record_status::CYCLIC_DEPENDENCY &&
-                  seen.try_emplace(dependency, true).second
-                ) {
-                    steps.push_back(step{dependency, next});
-                }
-            }
-        }
-        return {};
+        const std::vector<asset_id> loop = detail::shortest_loop(id, [&database](const asset_id &asset) {
+            std::vector<asset_id> named = database.dependencies_of(asset);
+            std::erase_if(named, [&database](const asset_id &dependency) {
+                return database.status_of(dependency) != asset_record_status::CYCLIC_DEPENDENCY;
+            });
+            return named;
+        });
+        return detail::loop_text(loop, [&database](const asset_id &asset) {
+            return database.asset_path_of(asset).value_or(asset.to_string());
+        });
     }
 
     /// <summary>

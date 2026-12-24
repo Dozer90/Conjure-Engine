@@ -32,6 +32,7 @@
 #include <array>
 #include <atomic>
 #include <cstddef>
+#include <format>
 #include <initializer_list>
 #include <limits>
 #include <memory>
@@ -1004,6 +1005,42 @@ TEST_SUITE("text/font_importer") {
               CONJURE_REQUIRE_NOT_NULL(project.manager->last_error(project.id_of(name)))
                 .is(assets::assets_error::CYCLIC_DEPENDENCY)
             );
+        }
+    }
+
+    TEST_CASE("font fallbacks - the warning about fonts that list each other names the files of the loop in order") {
+        font_project project = {};
+        std::vector<std::string_view> names = {};
+        SUBCASE("two fonts") {
+            names = {"latin", "japanese"};
+        }
+        SUBCASE("three fonts") {
+            names = {"latin", "japanese", "arabic"};
+        }
+        for (usize index = 0; index < names.size(); ++index) {
+            const std::string_view next = names[(index + 1) % names.size()];
+            project.write_font(names[index], static_cast<char16_t>(u'\u0410' + index), fallback_member({next}));
+        }
+        conjure::testing::log_capture logs = {};
+        logs.allow_errors();
+        static_cast<void>(project.import_all());
+
+        const std::vector<std::string> warnings = logs.messages(core::log_level::WARN);
+        for (usize index = 0; index < names.size(); ++index) {
+            const std::string file = std::format("'assets://{}.font.json'", names[index]);
+            std::string loop = file;
+            for (usize step = 1; step <= names.size(); ++step) {
+                loop += std::format(" -> 'assets://{}.font.json'", names[(index + step) % names.size()]);
+            }
+            const std::string expected = std::format(
+              "{} (asset {}) is part of a dependency cycle, so it can never load: {}. Take one asset of the loop out "
+              "of the list that names it, such as a font's 'fallback'",
+              file,
+              project.id_of(names[index]),
+              loop
+            );
+            CAPTURE(expected);
+            CHECK(std::count(warnings.begin(), warnings.end(), expected) == 1);
         }
     }
 

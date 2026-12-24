@@ -1173,6 +1173,23 @@ TEST_SUITE("assets/asset_database") {
         CHECK(fixture.database->find(b)->status == asset_record_status::OK);
     }
 
+    TEST_CASE("asset_database - the warning of a long dependency cycle names its first ten files and counts the rest") {
+        pipeline_fixture fixture = {};
+        conjure::testing::log_capture logs = {};
+        constexpr u32 LENGTH = 12;
+        const auto name_of = [](u32 index) { return std::format("ring{:02}.ta", index % LENGTH); };
+        for (u32 index = 0; index < LENGTH; ++index) {
+            fixture.write_source(name_of(index), std::format("dep-path {}\nlink", name_of(index + 1)));
+        }
+        fixture.scan_and_import();
+        std::string loop = {};
+        for (u32 index = 0; index < 10; ++index) {
+            loop += std::format("'assets://{}' -> ", name_of(index));
+        }
+        loop += "(2 more) -> 'assets://ring00.ta'. ";
+        CHECK(logs.contains(core::log_level::WARN, "can never load: " + loop));
+    }
+
     TEST_CASE("asset_database - side files are hashed and their owners are known") {
         pipeline_fixture fixture = {};
         CONJURE_REQUIRE_OK(fixture.fileSystem->write_file("assets/models/robot.bin", bytes_of("bin")));

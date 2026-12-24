@@ -2,6 +2,7 @@
 #include "conjure/assets/log_category.h"
 #include "assets/binary_io.h"
 #include "assets/database_snapshot.h"
+#include "assets/dependency_loop.h"
 #include "assets/fnv1a.h"
 #include "assets/path_filters.h"
 
@@ -4512,11 +4513,33 @@ void asset_database::detect_cycles_locked() {
         }
     }
 
+    const auto cyclic_dependencies_of = [&](const asset_id &id) {
+        std::vector<asset_id> named = {};
+        for (const asset_id &dependency : mEntries[mIndexById.find(id)->second].dependencies) {
+            const auto found = mIndexById.find(dependency);
+            if (found != mIndexById.end() && cyclic[found->second]) {
+                named.push_back(dependency);
+            }
+        }
+        return named;
+    };
+    const auto path_of = [this](const asset_id &id) {
+        const asset_record &record = mEntries[mIndexById.find(id)->second].record;
+        return make_asset_path(mMounts[record.mountIndex].name, record.relativePath, record.subPath);
+    };
+
     for (usize node = 0; node < count; ++node) {
         entry &item = mEntries[node];
         if (cyclic[node]) {
             if (item.record.status == asset_record_status::OK) {
-                CONJURE_LOG_WARN(LOG_ASSETS, "asset {} is part of a dependency cycle", item.record.id);
+                CONJURE_LOG_WARN(
+                  LOG_ASSETS,
+                  "'{}' (asset {}) is part of a dependency cycle, so it can never load: {}. Take one asset of the loop "
+                  "out of the list that names it, such as a font's 'fallback'",
+                  path_of(item.record.id),
+                  item.record.id,
+                  detail::loop_text(detail::shortest_loop(item.record.id, cyclic_dependencies_of), path_of)
+                );
             }
             if (
               item.record.status == asset_record_status::OK || item.record.status == asset_record_status::IMPORT_FAILED

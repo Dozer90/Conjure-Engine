@@ -36,7 +36,8 @@ hot reload with dependency propagation and a deterministic export pack. The bind
 
 Private: `asset_slot_table.{h,cpp}` (slots + `slot_data`), `completion_queue.h`, `load_pipeline.{h,cpp}`
 (`load_cpu_stage`, shared by jobs and `load_blocking`), `database_snapshot.{h,cpp}` (`db.bin`),
-`binary_io.h` (little-endian field I/O for every on-disk format), `fnv1a.h`, `path_filters.h`
+`binary_io.h` (little-endian field I/O for every on-disk format), `dependency_loop.h` (a dependency cycle as a loop of
+paths, for the Console's warning and the cook's failure), `fnv1a.h`, `path_filters.h`
 (`is_temporary_path`: `*.tmp` and `*.tmp-<uuid>` atomic-write leftovers are never sources, never watched;
 `is_in_state_folder`: neither is what lies in a folder `.conjure` at the root of a mount or of a watched folder).
 
