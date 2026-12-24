@@ -8,6 +8,7 @@
 #include "conjure/core/math.h"
 #include "conjure/core/types.h"
 #include "conjure/engine/application.h"
+#include "conjure/engine/game_screen.h"
 #include "conjure/engine/ui_event_router.h"
 #include "conjure/platform/button_action.h"
 #include "conjure/platform/event.h"
@@ -228,6 +229,123 @@ TEST_SUITE("engine/ui_event_router") {
         window.push_event(ui_event_router_key(platform::key::SPACE, platform::button_action::PRESS));
         CONJURE_REQUIRE_OK(app.step_frame());
         CHECK(input.snapshot().is_key_pressed(platform::key::SPACE));
+        app.shutdown();
+    }
+
+    TEST_CASE("frame_loop - a press or a scroll in a bar beside a framed picture reaches neither UI nor input") {
+        testing::fake_ui_router router = {};
+        engine_config config = engine_test::inline_config();
+        REQUIRE(config.window.width == 1280);
+        REQUIRE(config.window.height == 720);
+        config.window.aspectRatio = aspect_ratio{4, 3};         // 960 x 720, 160 pixels of bar on either side
+        application app(engine_test::make_desc(config));
+        app.set_ui_event_router(&router);
+        CONJURE_REQUIRE_OK(app.initialise());
+        ui_event_router_settle_startup(app, router);
+        platform::null_backend &window = ui_event_router_window(app);
+        const platform::input &input = ui_event_router_input(app);
+        const auto move = [](f32 x) {
+            return platform::event(platform::mouse_move_event{.position = math::vec2(x, 300.0f)});
+        };
+        const platform::event press =
+          ui_event_router_button(platform::mouse_button::LEFT, platform::button_action::PRESS);
+        const platform::event release =
+          ui_event_router_button(platform::mouse_button::LEFT, platform::button_action::RELEASE);
+        const platform::event scroll =
+          platform::event(platform::mouse_scroll_event{.offset = math::vec2(0.0f, 2.0f)});
+
+        for (const f32 bar : {0.0f, 159.0f, 1120.0f, 1279.0f}) {
+            CAPTURE(bar);
+            router.clear();
+            window.push_event(move(bar));
+            window.push_event(press);
+            window.push_event(scroll);
+            CONJURE_REQUIRE_OK(app.step_frame());
+            CHECK(router.mRouted.size() == 1);                  // the move
+            CHECK(input.snapshot().mousePosition.x == bar);
+            CHECK_FALSE(input.snapshot().is_mouse_button_down(platform::mouse_button::LEFT));
+            CHECK(input.snapshot().scrollDelta == math::vec2(0.0f));
+            window.push_event(release);
+            CONJURE_REQUIRE_OK(app.step_frame());
+        }
+        for (const f32 picture : {160.0f, 1119.0f}) {
+            CAPTURE(picture);
+            window.push_event(move(picture));
+            window.push_event(press);
+            window.push_event(scroll);
+            CONJURE_REQUIRE_OK(app.step_frame());
+            CHECK(input.snapshot().is_mouse_button_pressed(platform::mouse_button::LEFT));
+            CHECK(input.snapshot().scrollDelta == math::vec2(0.0f, 2.0f));
+            // A drag that ends over a bar ends.
+            window.push_event(move(1200.0f));
+            window.push_event(release);
+            CONJURE_REQUIRE_OK(app.step_frame());
+            CHECK(input.snapshot().is_mouse_button_released(platform::mouse_button::LEFT));
+        }
+
+        // A game that holds the cursor gets its presses wherever the cursor is said to be.
+        for (const platform::cursor_mode mode : {platform::cursor_mode::DISABLED, platform::cursor_mode::CAPTURED}) {
+            CONJURE_REQUIRE_OK(window.set_cursor_mode(mode));
+            window.push_event(move(10.0f));
+            window.push_event(press);
+            CONJURE_REQUIRE_OK(app.step_frame());
+            CHECK(input.snapshot().is_mouse_button_pressed(platform::mouse_button::LEFT));
+            window.push_event(release);
+            CONJURE_REQUIRE_OK(app.step_frame());
+        }
+
+        // Where the held cursor was said to be is no place in the window: a click once the game lets it go counts.
+        CONJURE_REQUIRE_OK(window.set_cursor_mode(platform::cursor_mode::DISABLED));
+        window.push_event(move(-500.0f));
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CONJURE_REQUIRE_OK(window.set_cursor_mode(platform::cursor_mode::NORMAL));
+        window.push_event(press);
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(input.snapshot().is_mouse_button_pressed(platform::mouse_button::LEFT));
+        app.shutdown();
+    }
+
+    TEST_CASE("frame_loop - a host's framed picture has the same bars, a picture without them drops nothing") {
+        // The editor's Game panel, which shows the picture somewhere in the editor's window.
+        engine_config config = engine_test::inline_config();
+        config.editor = true;
+        application app(engine_test::make_desc(config));
+        CONJURE_REQUIRE_OK(app.initialise());
+        platform::null_backend &window = ui_event_router_window(app);
+        const platform::input &input = ui_event_router_input(app);
+        const platform::event press =
+          ui_event_router_button(platform::mouse_button::LEFT, platform::button_action::PRESS);
+        const platform::event release =
+          ui_event_router_button(platform::mouse_button::LEFT, platform::button_action::RELEASE);
+        game_picture picture = {
+          .windowRect = math::rect{math::vec2(300.0f, 100.0f), math::vec2(500.0f, 300.0f)},
+          .pixels = math::uvec2(400, 400),
+        };
+        // The pointer reaches 'x' and presses in the same frame.
+        const auto pressed_at = [&](f32 x) {
+            window.push_event(platform::event(platform::mouse_move_event{.position = math::vec2(x, 200.0f)}));
+            window.push_event(press);
+            CONJURE_REQUIRE_OK(app.step_frame());
+            CHECK(input.snapshot().mousePosition.x == x);
+            const bool pressed = input.snapshot().is_mouse_button_pressed(platform::mouse_button::LEFT);
+            window.push_event(release);
+            CONJURE_REQUIRE_OK(app.step_frame());
+            return pressed;
+        };
+        app.set_game_picture(picture);
+        CHECK(pressed_at(250.0f));
+        picture.framed = true;
+        app.set_game_picture(picture);
+        CHECK_FALSE(pressed_at(250.0f));
+        CHECK(pressed_at(300.0f));
+        CHECK(pressed_at(499.0f));
+        CHECK_FALSE(pressed_at(500.0f));
+        CONJURE_REQUIRE_OK(window.set_cursor_mode(platform::cursor_mode::DISABLED));
+        CHECK(pressed_at(250.0f));
+        CONJURE_REQUIRE_OK(window.set_cursor_mode(platform::cursor_mode::NORMAL));
+        picture.framed = false;
+        app.set_game_picture(picture);
+        CHECK(pressed_at(250.0f));
         app.shutdown();
     }
 

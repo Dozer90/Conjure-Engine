@@ -55,6 +55,7 @@ class CONJURE_API application
 <tr><td>private</td><td><code class="signature">mFixedClock</code></td><td><code class="signature"><a href="../fixed-step-clock/fixed-step-clock.html">fixed_step_clock</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Fixed<wbr>Steps<wbr>Pending</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Forced<wbr>Step<wbr>Carry</code></td><td><code class="signature"><a href="../../core/types.html#symbol-f64">f64</a></code></td><td><code class="signature"><span class="mi">0.0</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Framed<wbr>Screen</code></td><td><code class="signature"><a href="../game-screen/game-screen.html">game_screen</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFrameLoop</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../application.html">frame_<wbr>loop</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mGamePicture</code></td><td><code class="signature"><a href="../game-screen/game-picture.html">game_picture</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Game<wbr>Ui<wbr>Surface</code></td><td><code class="signature"><a href="../ui-event-router/game-ui-surface.html">game_ui_surface</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
@@ -124,7 +125,7 @@ class CONJURE_API application
 
 <div class="function-declaration" id="function-current-game-screen-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../game-screen/game-screen.html">game_screen</a> current_game_screen() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The screen of the game as it is now: the picture <code>set_game_picture</code> set, else a headless runtime&#x27;s off-screen target (<code>rendering.offscreenWidth</code> x offscreenHeight, its corner at the window&#x27;s), else the window&#x27;s framebuffer. Scripts, camera picking, the game UI and debug text all take the picture&#x27;s size and the map from window coordinates from here. Main thread only.</p>
+<p>The screen of the game as it is now: the picture <code>set_game_picture</code> set, else a headless runtime&#x27;s off-screen target (<code>rendering.offscreenWidth</code> x offscreenHeight, its corner at the window&#x27;s), else the window&#x27;s framebuffer. A runtime frames the last two to <code>window.aspectRatio</code> (<code>framed_screen</code>); a host frames its picture before it sets it. Scripts, camera picking, the game UI and debug text all take the size of the picture and the map from window coordinates from here. Main thread only.</p>
 
 #### `current_game_ui_surface` {#function-current-game-ui-surface}
 
@@ -257,7 +258,7 @@ class CONJURE_API application
 <div class="function-declaration" id="function-set-game-ui-surface-1"><pre><code><span class="k">void</span> set_game_ui_surface(
     <span class="k">const</span> <a href="../ui-event-router/game-ui-surface.html">game_ui_surface</a> &amp;surface) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Sets where the game&#x27;s picture sits in the window and how window coordinates map to its pixels: the editor&#x27;s Game panel sets a <code>PICTURE</code> surface every frame it draws while a game runs (<code>PLAYING</code> or <code>PAUSED</code>) and a <code>HIDDEN</code> one while it is hidden or closed, has no area, or no game runs (editing). A runtime never sets it and keeps the <code>WINDOW</code> surface, the game&#x27;s whole picture: the window&#x27;s framebuffer, or in a headless runtime the off-screen target (<code>rendering.offscreenWidth</code> x offscreenHeight); <code><a href="#function-shutdown-1">shutdown</a>()</code> restores <code>WINDOW</code>. Main thread only.</p>
+<p>Sets where the game&#x27;s picture sits in the window and how window coordinates map to its pixels: the editor&#x27;s Game panel sets a <code>PICTURE</code> surface every frame it draws while a game runs (<code>PLAYING</code> or <code>PAUSED</code>) and a <code>HIDDEN</code> one while it is hidden or closed, has no area, or no game runs (editing). A runtime never sets it and keeps the <code>WINDOW</code> surface, the game&#x27;s whole picture (<code>current_game_screen</code>); <code><a href="#function-shutdown-1">shutdown</a>()</code> restores <code>WINDOW</code>. Main thread only.</p>
 
 #### `set_simulation_mode` {#function-set-simulation-mode}
 
@@ -381,6 +382,12 @@ class CONJURE_API application
 #### `stop_subsystems` {#function-stop-subsystems}
 
 <div class="function-declaration" id="function-stop-subsystems-1"><pre><code><span class="k">void</span> stop_subsystems();</code></pre></div>
+
+#### `take_framed_screen` {#function-take-framed-screen}
+
+<div class="function-declaration" id="function-take-framed-screen-1"><pre><code><span class="k">void</span> take_framed_screen() <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Keeps the screen of a picture with bars beside it, a runtime&#x27;s by its aspect ratio or a host&#x27;s (<code>game_picture::framed</code>), once per event pump: the pointer events of the pump are held against it, and while the window is minimised the picture&#x27;s corner stays where it was.</p>
 
 <!-- doc-content:notes:start -->
 

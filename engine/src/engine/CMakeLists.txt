@@ -14,6 +14,7 @@ endif()
 set(CONJURE_ENGINE_PUBLIC_HEADERS
     ${PROJECT_SOURCE_DIR}/engine/include/conjure/engine/application.h
     ${PROJECT_SOURCE_DIR}/engine/include/conjure/engine/application_desc.h
+    ${PROJECT_SOURCE_DIR}/engine/include/conjure/engine/aspect_ratio.h
     ${PROJECT_SOURCE_DIR}/engine/include/conjure/engine/command_line.h
     ${PROJECT_SOURCE_DIR}/engine/include/conjure/engine/debug_overlay_layer.h
     ${PROJECT_SOURCE_DIR}/engine/include/conjure/engine/diagnostics/check_registry.h
@@ -43,6 +44,7 @@ set(CONJURE_ENGINE_PUBLIC_HEADERS
 set(CONJURE_ENGINE_SOURCES
     application.cpp
     application_desc.cpp
+    aspect_ratio.cpp
     builtin_modules.cpp
     builtin_modules.h
     check_registry.cpp

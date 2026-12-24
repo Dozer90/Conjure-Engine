@@ -24,6 +24,14 @@ kind: header
 
 ### Public
 
+#### `framed_screen` {#function-framed-screen}
+
+<div class="function-declaration" id="function-framed-screen-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">inline</span> <a href="game-screen/game-screen.html">game_screen</a> framed_screen(
+    <span class="k">const</span> <a href="game-screen/game-screen.html">game_screen</a> &amp;whole,
+    <span class="k">const</span> <a href="aspect-ratio/aspect-ratio.html">aspect_ratio</a> &amp;ratio) <span class="k">noexcept</span>;</code></pre></div>
+
+<p><code>whole</code>, a screen that fills its target, with the picture framed to <code>ratio</code> in it (<code>framed_picture</code>): the smaller size, its corner in the window and in the target, and the same scales and states. <code>whole</code> itself when the picture covers it: a ratio that fills, a target of that shape, and a minimised window.</p>
+
 #### `game_screen_of` {#function-game-screen-of}
 
 <div class="function-declaration" id="function-game-screen-of-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">inline</span> <a href="game-screen/game-screen.html">game_screen</a> game_screen_of(

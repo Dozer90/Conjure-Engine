@@ -654,7 +654,20 @@ void renderer_subsystem::extract(ecs::system_context &context, renderer::render_
     // whole target as their viewport, with the configured debug view). Without either (headless tests on the null
     // device) they have nowhere to go, and in the editor they would sit behind the panels (presents_cameras), so
     // they are counted but not submitted instead of being warned about every frame. The first selected camera is
-    // the main one, which debug text faces whether or not its view is submitted.
+    // the main one, which debug text faces whether or not its view is submitted. The project's aspect ratio places
+    // every view in the picture's part of the target; the first one clears the bars around it.
+    const platform::window *window = mServices->window.get();
+    const game_screen screen = mApplication != nullptr ? mApplication->current_game_screen()
+      : game_screen_of(window, game_picture::over(window, game_picture_size()));
+    const auto submit = [&](renderer::render_view view) {
+        if (screen.framed) {
+            view.viewport = screen.place();
+            if (target.views.empty()) {
+                view.flags |= renderer::view_flags::CLEAR_TARGET;
+            }
+        }
+        target.views.push_back(view);
+    };
     const renderer::render_view *mainView = nullptr;
     for (const camera_candidate &candidate : cameras) {
         if (anyMain && !candidate.isMain) {
@@ -668,13 +681,12 @@ void renderer_subsystem::extract(ecs::system_context &context, renderer::render_
             ++mStats.viewsWithSettingsOverride;
         }
         if (mPresentCameras) {
-            target.views.push_back(candidate.view);
+            submit(candidate.view);
         } else if (mOffscreenTarget.is_valid()) {
             renderer::render_view offscreen = candidate.view;
             offscreen.target = mOffscreenTarget;
-            offscreen.viewport = {};
             offscreen.debugMode = mOffscreenDebugMode;
-            target.views.push_back(offscreen);
+            submit(offscreen);
         }
     }
 
@@ -792,9 +804,6 @@ void renderer_subsystem::extract(ecs::system_context &context, renderer::render_
       });
 
     if (mServices->debugDraw != nullptr) {
-        const platform::window *window = mServices->window.get();
-        const game_screen screen = mApplication != nullptr ? mApplication->current_game_screen()
-          : game_screen_of(window, game_picture::over(window, game_picture_size()));
         const renderer::debug_text_view textView = text_view_of(mainView, screen);
         mServices->debugDraw->append_to(target.debugDraw, textView);
     }

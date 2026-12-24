@@ -7,7 +7,9 @@ namespace conjure::ui::detail {
 
     const hit_entry *hit_list::topmost_at(math::vec2 point) const noexcept {
         for (auto entry = mEntries.rbegin(); entry != mEntries.rend(); ++entry) {
-            if (entry->rect.contains(point)) {
+            // Half open, as pixels are: the right and the lower edge are already the next element's, or a bar's.
+            const math::rect &rect = entry->rect;
+            if (point.x >= rect.min.x && point.y >= rect.min.y && point.x < rect.max.x && point.y < rect.max.y) {
                 return &*entry;
             }
         }

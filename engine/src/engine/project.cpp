@@ -301,6 +301,15 @@ namespace {
         CONJURE_TRY(read_bool(section, "fullscreen", settings.fullscreen));
         CONJURE_TRY(read_bool(section, "resizable", settings.resizable));
         CONJURE_TRY(read_bool(section, "vsync", settings.vsync));
+        if (section["aspect_ratio"].is_valid()) {
+            std::string text = {};
+            CONJURE_TRY(read_string(section, "aspect_ratio", text));
+            const core::result<aspect_ratio> parsed = parse_aspect_ratio(text);
+            if (!parsed.has_value()) {
+                return invalid("window/aspect_ratio", parsed.get_error().message());
+            }
+            settings.aspectRatio = parsed.value();
+        }
         return core::result<void>::success();
     }
 
@@ -960,6 +969,7 @@ core::json::document project::to_json() const {
     window.set("fullscreen", desc.window.fullscreen);
     window.set("resizable", desc.window.resizable);
     window.set("vsync", desc.window.vsync);
+    window.set("aspect_ratio", to_string(desc.window.aspectRatio));
     root.set("window", window);
 
     core::json::document time = core::json::document::object();
@@ -1117,6 +1127,7 @@ void project::apply_to(engine_config &config) const {
     config.window.fullscreen = desc.window.fullscreen;
     config.window.resizable = desc.window.resizable;
     config.window.vsync = desc.window.vsync;
+    config.window.aspectRatio = desc.window.aspectRatio;
 
     if (!headless) {
         // Headless keeps its null devices, its window size, its disabled scripting (--scripting turns it on

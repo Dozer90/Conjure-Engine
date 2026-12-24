@@ -5,6 +5,7 @@
 
 #include "conjure/engine/engine_error.h"
 #include "conjure/engine/engine_phase.h"
+#include "conjure/engine/game_screen.h"
 #include "conjure/engine/log_category.h"
 #include "conjure/engine/ui_event_router.h"
 
@@ -326,6 +327,7 @@ void frame_loop::pump_events() {
         return;
     }
     const std::span<const platform::event> events = mServices->window->pump_events();
+    app.take_framed_screen();
     bool closeHandled = false;
     for (const platform::event &event : events) {
         if (platform::event_as<platform::close_event>(event) != nullptr) {
@@ -336,7 +338,13 @@ void frame_loop::pump_events() {
             }
         }
         handle_window_event(event);
-        bool consumed = app.mLayers.dispatch_event(app.mContext, event);
+        if (const platform::mouse_move_event *move = platform::event_as<platform::mouse_move_event>(event);
+            move != nullptr) {
+            // DISABLED reports places outside the window: a press after it counts until the window names a real one.
+            const bool real = mServices->window->current_cursor_mode() != platform::cursor_mode::DISABLED;
+            mPointer = real ? std::optional<math::vec2>(move->position) : std::nullopt;
+        }
+        bool consumed = app.mLayers.dispatch_event(app.mContext, event) || lands_in_bar(event);
         if (!consumed && app.mUiRouter != nullptr) {
             // The seam, not the router, keeps releases and level events flowing (19 D34).
             const bool claimed = app.mUiRouter->route_event(event);
@@ -353,6 +361,26 @@ void frame_loop::pump_events() {
     if (!closeHandled && mServices->window->should_close()) {
         (void) handle_close_request();
     }
+}
+
+/// <summary>
+/// True for a press or a scroll with the pointer in a black bar beside the game's picture, the window's own or one a
+/// host shows (game_picture::framed): it is outside the game, as a click beside the window is, and reaches neither its
+/// UI nor its scripts. A release always goes through, so nothing stays held, and so does everything while the game
+/// holds the cursor (DISABLED, CAPTURED), whose position means nothing then.
+/// </summary>
+bool frame_loop::lands_in_bar(const platform::event &event) const {
+    const platform::mouse_button_event *button = platform::event_as<platform::mouse_button_event>(event);
+    const bool pressed = button != nullptr && button->action != platform::button_action::RELEASE;
+    if (!pressed && platform::event_as<platform::mouse_scroll_event>(event) == nullptr) {
+        return false;
+    }
+    const platform::cursor_mode mode = mServices->window->current_cursor_mode();
+    if (!mPointer.has_value() || mode == platform::cursor_mode::DISABLED || mode == platform::cursor_mode::CAPTURED) {
+        return false;
+    }
+    const game_screen &screen = mApp->mFramedScreen;
+    return screen.framed && !screen.contains(mPointer.value());
 }
 
 void frame_loop::settle_ui_capture() {

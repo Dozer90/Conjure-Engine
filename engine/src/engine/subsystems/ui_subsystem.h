@@ -48,7 +48,8 @@
 //                                the game picture's target
 //
 // The surface (application::current_game_ui_surface) decides where the GAME context lays out and draws: WINDOW is
-// the game's whole picture (the window's framebuffer, or a headless runtime's off-screen target), PICTURE the Game
+// the game's whole picture (the window's framebuffer, or a headless runtime's off-screen target, without the bars of
+// the project's aspect ratio: the extraction moves the paint to the picture's place in its target), PICTURE the Game
 // panel's target, HIDDEN nowhere. A context that has not had a non-empty surface since start_game lays out against the
 // WINDOW one, so a layout exists before the first picture; while the surface is empty only focus and cursor enter or
 // leave events reach the runtime (they drop its hover and an armed press), the capture flags stay NONE and nothing is

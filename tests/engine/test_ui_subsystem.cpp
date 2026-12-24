@@ -455,6 +455,45 @@ TEST_SUITE("engine/ui_subsystem") {
         app.shutdown();
     }
 
+    TEST_CASE("ui_subsystem - in a framed picture the HUD lies in the picture and takes the pointer there") {
+        temp_directory directory("engine_ui_subsystem_framed");
+        engine_config config = engine_test::inline_config();
+        application app(ui_subsystem_project(
+          directory, config, std::string(UI_SUBSYSTEM_SETTINGS) + R"(, "window": {"aspect_ratio": "9:16"})"
+        ));
+        CONJURE_REQUIRE_OK(app.initialise());
+        platform::null_backend &window = ui_subsystem_window(app);
+        REQUIRE(window.framebuffer_size() == math::uvec2(1280, 720));
+        ui_subsystem_show_hud(app);
+        const platform::input &input = CONJURE_REQUIRE_NOT_NULL(app.context().input);
+        CHECK(app.current_game_screen().place() == math::urect{437, 0, 405, 720});
+
+        // The button starts at the picture's corner, 437 pixels into the window.
+        window.push_event(ui_subsystem_move(440.0f, 20.0f));
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(app.ui_capture() == ui_capture_flags::POINTER);
+        window.push_event(ui_subsystem_move(430.0f, 20.0f));
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(app.ui_capture() == ui_capture_flags::NONE);
+
+        // A press on the button let go over the bar is no click; let go over the button it is one.
+        ui::ui_runtime &runtime = CONJURE_REQUIRE_NOT_NULL(app.context().ui);
+        const auto click = [&](f32 releasedAt) {
+            const u64 before = runtime.counters().occurrencesQueued;
+            window.push_event(ui_subsystem_move(440.0f, 20.0f));
+            window.push_event(ui_subsystem_button(platform::button_action::PRESS));
+            CONJURE_REQUIRE_OK(app.step_frame());
+            CHECK_FALSE(input.snapshot().is_mouse_button_down(platform::mouse_button::LEFT));
+            window.push_event(ui_subsystem_move(releasedAt, 20.0f));
+            window.push_event(ui_subsystem_button(platform::button_action::RELEASE));
+            CONJURE_REQUIRE_OK(app.step_frame());
+            return runtime.counters().occurrencesQueued - before;
+        };
+        CHECK(click(430.0f) == 0);
+        CHECK(click(445.0f) == 1);
+        app.shutdown();
+    }
+
     TEST_CASE("ui_subsystem - a pointer move maps from window units to the picture's pixels") {
         temp_directory directory("engine_ui_subsystem_scale");
         application app(ui_subsystem_project(directory, engine_test::inline_config()));
@@ -872,6 +911,37 @@ TEST_SUITE("engine/ui_subsystem") {
         CHECK(glyphs.fullPoolTofu == 0);
         CHECK(app.game_ui_has_list());
         app.stop_game_ui();
+    }
+
+    TEST_CASE("ui_subsystem - a framed picture's UI is drawn in the picture, between black bars [gpu]") {
+        CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
+        REQUIRE_FALSE(engine_test::shader_directory().empty());
+        log_capture logs = {};
+        temp_directory directory("engine_ui_subsystem_offscreen_framed");
+        application app(ui_subsystem_project(
+          directory,
+          engine_test::software_offscreen_config(101, 64),
+          std::string(UI_SUBSYSTEM_SETTINGS) + R"(, "window": {"aspect_ratio": "1:1"})"
+        ));
+        CONJURE_REQUIRE_OK(app.initialise());
+        ui_subsystem_show_hud(app);
+        CONJURE_REQUIRE_OK(app.step_frame());
+
+        // The red root panel covers the 64 x 64 picture from x = 18, and nothing beside it; the button in its top left
+        // corner paints nothing.
+        const core::result<core::image> readBack = app.read_back_offscreen();
+        CONJURE_REQUIRE_OK(readBack);
+        REQUIRE(readBack.value().width() == 101);
+        const core::rgba8 red = core::rgba8{255, 0, 0, 255};
+        const core::rgba8 black = core::rgba8{0, 0, 0, 255};
+        CHECK(readBack.value().pixel(17, 60) == black);
+        CHECK(readBack.value().pixel(18, 60) == red);
+        CHECK(readBack.value().pixel(81, 60) == red);
+        CHECK(readBack.value().pixel(82, 60) == black);
+        CHECK(readBack.value().pixel(0, 0) == black);
+        CHECK(readBack.value().pixel(100, 63) == black);
+        CHECK(logs.count(core::log_level::ERR) == 0);
+        app.shutdown();
     }
 
     TEST_CASE("ui_subsystem - a headless runtime draws its UI onto the off-screen target with no camera [gpu]") {

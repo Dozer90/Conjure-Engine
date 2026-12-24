@@ -428,6 +428,39 @@ TEST_SUITE("engine/project") {
         }
     }
 
+    TEST_CASE("project - window.aspect_ratio fills by default, takes any ratio, is always written, refuses the rest") {
+        const auto parse_window = [](std::string_view window) {
+            const std::string text =
+              std::format(R"({{"schema_version": 1, "name": "ratio", "window": {{{}}}}})", window);
+            return project::parse(text, std::filesystem::path("."));
+        };
+        const core::result<project> older = parse_window(R"("width": 640)");
+        CONJURE_REQUIRE_OK(older);
+        CHECK(older.value().description().window.aspectRatio.fills());
+        CHECK(older.value().to_json().root()["window"]["aspect_ratio"].as_string() == "fill");
+
+        const core::result<project> framed = parse_window(R"("aspect_ratio": "5:4")");
+        CONJURE_REQUIRE_OK(framed);
+        CHECK(framed.value().description().window.aspectRatio == aspect_ratio{5, 4});
+        CHECK(framed.value().to_json().root()["window"]["aspect_ratio"].as_string() == "5:4");
+        const core::result<project> again = reparse(framed.value());
+        CONJURE_REQUIRE_OK(again);
+        CHECK(again.value().description().window == framed.value().description().window);
+
+        // A headless run frames its picture too, so a captured frame looks as the game does.
+        for (engine_config config : {engine_config::defaults(), engine_config::headless_defaults()}) {
+            framed.value().apply_to(config);
+            CHECK(config.window.aspectRatio == aspect_ratio{5, 4});
+        }
+
+        for (const std::string_view refused : {R"("wide")", R"("")", R"("0:9")", "1.5", "null", "true"}) {
+            CAPTURE(refused);
+            const core::result<project> bad = parse_window(std::format(R"("aspect_ratio": {})", refused));
+            CONJURE_CHECK_ERROR(bad, engine_error::PROJECT_INVALID);
+            CHECK(bad.get_error().message().find("aspect_ratio") != std::string_view::npos);
+        }
+    }
+
     TEST_CASE("project - apply_to copies the project settings and honours headless") {
         core::result<project> parsed = project::parse(FULL_PROJECT, std::filesystem::path("."));
         CONJURE_REQUIRE_OK(parsed);

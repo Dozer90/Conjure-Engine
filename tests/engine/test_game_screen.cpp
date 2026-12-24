@@ -72,6 +72,75 @@ namespace {
 
 TEST_SUITE("engine/game_screen") {
 
+    TEST_CASE("framed_screen - a smaller picture, its corner in the target and the window, and the same scales") {
+        game_screen whole = {};
+        whole.pixels = math::uvec2(2560, 1440);
+        whole.windowOrigin = math::vec2(10.0f, 20.0f);
+        whole.contentScale = math::vec2(2.0f, 2.0f);
+        whole.uiScale = 1.5f;
+        whole.focused = true;
+
+        const game_screen framed = framed_screen(whole, aspect_ratio{4, 3});
+        CHECK(framed.framed);
+        CHECK(framed.place() == math::urect{320, 0, 1920, 1440});
+        CHECK(framed.windowOrigin == math::vec2(170.0f, 20.0f));
+        CHECK(framed.contentScale == whole.contentScale);
+        CHECK(framed.uiScale == 1.5f);
+        CHECK(framed.focused);
+        CHECK(framed.to_pixels(math::vec2(170.0f, 20.0f)) == math::vec2(0.0f));
+        CHECK(framed.contains(math::vec2(170.0f, 20.0f)));
+        CHECK(framed.contains(math::vec2(1129.5f, 739.5f)));
+        CHECK_FALSE(framed.contains(math::vec2(169.5f, 20.0f)));
+        CHECK_FALSE(framed.contains(math::vec2(1130.0f, 20.0f)));
+
+        CHECK(framed_screen(whole, aspect_ratio{}) == whole);
+        CHECK(framed_screen(whole, aspect_ratio{16, 9}) == whole);
+        CHECK(framed_screen(game_screen{}, aspect_ratio{4, 3}) == game_screen{});
+    }
+
+    TEST_CASE("application - a runtime frames its screen to the project's ratio, an editor leaves that to its host") {
+        engine_config config = engine_test::inline_config();
+        config.window.aspectRatio = aspect_ratio{1, 1};
+        SUBCASE("a runtime") {
+            application app(engine_test::make_desc(config));
+            CONJURE_REQUIRE_OK(app.initialise());
+            CHECK(app.current_game_screen().place() == math::urect{280, 0, 720, 720});
+            // The picture follows a resize and a window of its own shape has no bars.
+            platform::window &window = CONJURE_REQUIRE_NOT_NULL(app.context().window);
+            platform::null_backend &backend = CONJURE_REQUIRE_NOT_NULL(window.as_null());
+            backend.simulate_resize(600, 900);
+            CONJURE_REQUIRE_OK(app.step_frame());
+            CHECK(app.current_game_screen().place() == math::urect{0, 150, 600, 600});
+            // Minimised it has no size, and the pointer keeps its place in it.
+            const math::vec2 corner = app.current_game_screen().windowOrigin;
+            CHECK(corner == math::vec2(0.0f, 150.0f));
+            backend.simulate_minimise(true);
+            CONJURE_REQUIRE_OK(app.step_frame());
+            CHECK(app.current_game_screen().pixels == math::uvec2(0));
+            CHECK(app.current_game_screen().windowOrigin == corner);
+            backend.simulate_minimise(false);
+            backend.simulate_resize(600, 600);
+            CONJURE_REQUIRE_OK(app.step_frame());
+            CHECK_FALSE(app.current_game_screen().framed);
+            CHECK(app.current_game_screen() == game_screen_of(&window));
+            app.shutdown();
+        }
+        SUBCASE("an editor") {
+            config.editor = true;
+            application app(engine_test::make_desc(config));
+            CONJURE_REQUIRE_OK(app.initialise());
+            CHECK_FALSE(app.current_game_screen().framed);
+            CHECK(app.current_game_screen().pixels == math::uvec2(1280, 720));
+            const game_picture picture = {
+                .windowRect = math::rect{math::vec2(100.0f, 50.0f), math::vec2(300.0f, 250.0f)},
+                .pixels = math::uvec2(400, 400),
+            };
+            app.set_game_picture(picture);
+            CHECK(app.current_game_screen() == game_screen_of(app.context().window, picture));
+            app.shutdown();
+        }
+    }
+
     TEST_CASE("game_screen - no window gives the default screen") {
         const game_screen screen = game_screen_of(nullptr);
         CHECK(screen == game_screen{});

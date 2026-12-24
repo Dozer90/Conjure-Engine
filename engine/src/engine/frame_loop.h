@@ -53,6 +53,7 @@ namespace conjure::engine {
             u32 mConsecutiveRenderFailures = 0;
             u32 mResizeFailures = 0;
             bool mHasPreviousFrame = false;
+            std::optional<math::vec2> mPointer = std::nullopt;     // the last pointer position the window reported
 
         public:
             frame_loop(application &app, engine_services &services);
@@ -77,6 +78,7 @@ namespace conjure::engine {
         private:
             [[nodiscard]] f64 measure_raw_delta(std::optional<f64> deltaOverride);
             void pump_events();
+            [[nodiscard]] bool lands_in_bar(const platform::event &event) const;
             void settle_ui_capture();
             [[nodiscard]] bool handle_close_request();
             void handle_window_event(const platform::event &event);

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "conjure/engine/aspect_ratio.h"
+
 #include "conjure/platform/monitor.h"
 #include "conjure/platform/window.h"
 
@@ -12,8 +14,9 @@
 // The game's output surface (docs/design/06_engine_loop.md D4): the picture the player sees, in pixels, where its
 // corner is in the window's logical coordinates and the scales that relate it to them and to the OS UI scale. It is
 // the window's framebuffer unless a host shows the picture elsewhere (game_picture: the editor's Game view, a headless
-// runtime's off-screen target). application::current_game_screen() is the one answer for the running game: scripts
-// (Screen, Input), camera picking, the game UI and debug text all read it, so a point means the same pixel to each.
+// runtime's off-screen target), and the part of it the project's aspect ratio leaves (framed).
+// application::current_game_screen() is the one answer for the running game: scripts (Screen, Input), camera picking,
+// the game UI and debug text all read it, so a point means the same pixel to each.
 // Pixels start at (0, 0) in the picture's top left corner, y down. The scripting subsystem copies it into the
 // per-frame block every frame, after the platform pump.
 
@@ -27,6 +30,7 @@ namespace conjure::engine {
     struct game_picture {
         math::rect windowRect = {};
         math::uvec2 pixels = math::uvec2(0);
+        bool framed = false;        // the host gives the game the mouse beside it too, over the black bars
 
         [[nodiscard]] bool has_area() const noexcept {
             const math::vec2 size = windowRect.size();
@@ -55,6 +59,8 @@ namespace conjure::engine {
         math::uvec2 pixels = math::uvec2(0);        // the picture's size; 0 x 0 while minimised or with no window
         math::vec2 windowOrigin = math::vec2(0.0f); // the picture's top left corner in logical window coordinates
         math::vec2 contentScale = math::vec2(1.0f); // picture pixels per logical window unit, per axis
+        math::uvec2 targetOrigin = math::uvec2(0);  // the picture's top left corner in its target, framed ones only
+        bool framed = false;                        // black bars fill the rest of the target
         f32 uiScale = 1.0f;                         // OS UI scale of the window's monitor (DPI / 96 on Windows)
         bool focused = false;
         bool minimised = false;
@@ -65,6 +71,22 @@ namespace conjure::engine {
         /// </summary>
         [[nodiscard]] math::vec2 to_pixels(math::vec2 windowPoint) const noexcept {
             return (windowPoint - windowOrigin) * contentScale;
+        }
+
+        /// <summary>
+        /// True when a point in logical window coordinates is on one of the picture's pixels, not in a bar.
+        /// </summary>
+        [[nodiscard]] bool contains(math::vec2 windowPoint) const noexcept {
+            const math::vec2 point = to_pixels(windowPoint);
+            return point.x >= 0.0f && point.y >= 0.0f && point.x < static_cast<f32>(pixels.x)
+              && point.y < static_cast<f32>(pixels.y);
+        }
+
+        /// <summary>
+        /// The picture's pixels in its target.
+        /// </summary>
+        [[nodiscard]] math::urect place() const noexcept {
+            return math::urect{targetOrigin.x, targetOrigin.y, pixels.x, pixels.y};
         }
 
         [[nodiscard]] bool operator==(const game_screen &) const = default;
@@ -157,6 +179,24 @@ namespace conjure::engine {
         screen.pixels = screen.minimised ? math::uvec2(0) : picture.pixels;
         screen.windowOrigin = picture.windowRect.min;
         screen.contentScale = math::vec2(picture.pixels) / picture.windowRect.size();
+        return screen;
+    }
+
+    /// <summary>
+    /// 'whole', a screen that fills its target, with the picture framed to 'ratio' in it (framed_picture): the smaller
+    /// size, its corner in the window and in the target, and the same scales and states. 'whole' itself when the
+    /// picture covers it: a ratio that fills, a target of that shape, and a minimised window.
+    /// </summary>
+    [[nodiscard]] inline game_screen framed_screen(const game_screen &whole, const aspect_ratio &ratio) noexcept {
+        const math::urect place = framed_picture(whole.pixels, ratio);
+        if (math::uvec2(place.width, place.height) == whole.pixels) {
+            return whole;
+        }
+        game_screen screen = whole;
+        screen.pixels = math::uvec2(place.width, place.height);
+        screen.targetOrigin = math::uvec2(place.x, place.y);
+        screen.windowOrigin = whole.windowOrigin + math::vec2(screen.targetOrigin) / whole.contentScale;
+        screen.framed = true;
         return screen;
     }
 }

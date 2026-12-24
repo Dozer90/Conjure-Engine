@@ -19,6 +19,7 @@ set(CONJURE_ENGINE_TEST_SOURCES
     test_application.cpp
     test_application_desc.cpp
     test_application_headless.cpp
+    test_aspect_ratio.cpp
     test_assets_module_consumer.cpp
     test_builtin_modules.cpp
     test_command_line.cpp

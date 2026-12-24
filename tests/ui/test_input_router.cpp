@@ -236,6 +236,13 @@ TEST_SUITE("ui/input_router") {
         CHECK(hits.topmost_at({7.0f, 7.0f})->element == upper);
         CHECK(hits.topmost_at({2.0f, 2.0f})->element == lower);
         CHECK(hits.topmost_at({20.0f, 20.0f}) == nullptr);
+        // The left and the upper edge belong to the rectangle, the right and the lower one do not.
+        CHECK(hits.topmost_at({0.0f, 0.0f})->element == lower);
+        CHECK(hits.topmost_at({5.0f, 5.0f})->element == upper);
+        CHECK(hits.topmost_at({10.0f, 2.0f}) == nullptr);
+        CHECK(hits.topmost_at({2.0f, 10.0f}) == nullptr);
+        CHECK(hits.topmost_at({15.0f, 7.0f}) == nullptr);
+        CHECK(hits.topmost_at({7.0f, 15.0f}) == nullptr);
         hits.clear();
         CHECK(hits.entries().empty());
         CHECK(hits.topmost_at({2.0f, 2.0f}) == nullptr);

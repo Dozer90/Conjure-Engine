@@ -405,6 +405,22 @@ TEST_SUITE("ui/paint") {
         CHECK_FALSE(rig.trees[0].needs_paint());
     }
 
+    TEST_CASE("paint - an element takes the pointer only where the surface shows it") {
+        paint_rig rig = {};
+        const std::string nodes = fixed_node(2, "button", {-40.0f, -20.0f, 100.0f, 50.0f}, R"("colour": [1, 0, 0, 1])")
+          + ", " + fixed_node(3, "button", {-90.0f, 200.0f, 80.0f, 50.0f}, R"("colour": [1, 0, 0, 1])");
+        static_cast<void>(rig.show(screen_json(nodes)));
+        rig.frame();
+        const detail::hit_list &hits = rig.router.hits();
+        const element_handle partly = rig.trees[0].handle_of(1);
+        const detail::hit_entry &inside = CONJURE_REQUIRE_NOT_NULL(hits.topmost_at(math::vec2(5.0f, 5.0f)));
+        CHECK(inside.element == partly);
+        // Left of the surface, where the button would go on: the bar beside a framed picture.
+        CHECK(hits.topmost_at(math::vec2(-5.0f, 5.0f)) == nullptr);
+        CHECK(hits.topmost_at(math::vec2(5.0f, -5.0f)) == nullptr);
+        CHECK(hits.topmost_at(math::vec2(-50.0f, 220.0f)) == nullptr);
+    }
+
     TEST_CASE("paint - a steady frame allocates nothing") {
         paint_rig rig = {};
         const std::string nodes = paint_test_label(2, "a0x a0x", 20.0f) + ", " +

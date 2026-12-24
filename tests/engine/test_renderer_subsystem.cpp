@@ -1016,6 +1016,41 @@ TEST_SUITE("engine/renderer_subsystem") {
         app.shutdown();
     }
 
+    TEST_CASE("renderer_subsystem - the project's aspect ratio places every camera's view between black bars [gpu]") {
+        CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
+        REQUIRE_FALSE(engine_test::shader_directory().empty());
+        log_capture logs = {};
+        // In the ambient-occlusion debug view a scene with nothing in it is white, so the picture shows where it lies.
+        engine_config config =
+          engine_test::software_offscreen_config(96, 101, offscreen_debug_view::AMBIENT_OCCLUSION);
+        config.window.aspectRatio = aspect_ratio{16, 9};
+        application app(engine_test::make_desc(config));
+        CONJURE_REQUIRE_OK(app.initialise());
+        CONJURE_UNUSED(create_camera(app));
+        CONJURE_UNUSED(create_camera(app));
+        CONJURE_REQUIRE_OK(app.step_frame());
+        renderer_subsystem *subsystem = renderer_subsystem::find(app.subsystems());
+        REQUIRE(subsystem != nullptr);
+        CHECK(subsystem->stats().views == 2);
+        const math::urect place = app.current_game_screen().place();
+        CHECK(place == math::urect{0, 23, 96, 54});
+
+        const core::result<core::image> readBack = subsystem->read_back_offscreen();
+        CONJURE_REQUIRE_OK(readBack);
+        REQUIRE(readBack.value().width() == 96);
+        REQUIRE(readBack.value().height() == 101);
+        u32 wrong = 0;
+        for (u32 y = 0; y < 101; ++y) {
+            const u8 shade = y >= place.y && y < place.y + place.height ? 255 : 0;
+            for (u32 x = 0; x < 96; ++x) {
+                wrong += readBack.value().pixel(x, y) != core::rgba8{shade, shade, shade, 255} ? 1u : 0u;
+            }
+        }
+        CHECK(wrong == 0);
+        CHECK(logs.count(core::log_level::ERR) == 0);
+        app.shutdown();
+    }
+
     TEST_CASE("renderer_subsystem - a mesh renderer without a GPU mesh is skipped and counted") {
         REQUIRE_FALSE(engine_test::shader_directory().empty());
         engine_config config = engine_test::inline_config();

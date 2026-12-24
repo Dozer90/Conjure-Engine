@@ -1,5 +1,6 @@
 #pragma once
 
+#include "conjure/engine/aspect_ratio.h"
 #include "conjure/engine/engine_error.h"
 
 #include "conjure/core/api.h"
@@ -72,6 +73,7 @@ namespace conjure::engine {
         bool fullscreen = false;
         bool resizable = true;
         bool vsync = true;
+        aspect_ratio aspectRatio = {};          // the game's picture in the window; fills it by default
 
         [[nodiscard]] bool operator==(const window_settings &) const = default;
     };

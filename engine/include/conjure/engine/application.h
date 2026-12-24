@@ -121,6 +121,7 @@ namespace conjure::engine {
             ui_event_router *mUiRouter = nullptr;                       // not owned; frame step 3 offers it events
             game_ui_surface mGameUiSurface = {};
             game_picture mGamePicture = {};                             // where a host shows the game; no area = none
+            game_screen mFramedScreen = {};                             // take_framed_screen's; default without bars
             application_state mState = application_state::CREATED;
             simulation_mode mSimulationMode = simulation_mode::RUNNING;
             exit_code mExitCode = exit_code::OK;
@@ -329,8 +330,7 @@ namespace conjure::engine {
             /// Sets where the game's picture sits in the window and how window coordinates map to its pixels (19
             /// 14.8): the editor's Game panel sets a PICTURE surface every frame it draws while a game runs (PLAYING
             /// or PAUSED) and a HIDDEN one while it is hidden or closed, has no area, or no game runs (editing). A
-            /// runtime never sets it and keeps the WINDOW surface, the game's whole picture: the window's framebuffer,
-            /// or in a headless runtime the off-screen target (rendering.offscreenWidth x offscreenHeight);
+            /// runtime never sets it and keeps the WINDOW surface, the game's whole picture (current_game_screen);
             /// shutdown() restores WINDOW. Main thread only.
             /// </summary>
             void set_game_ui_surface(const game_ui_surface &surface) noexcept;
@@ -356,8 +356,9 @@ namespace conjure::engine {
             /// <summary>
             /// The screen of the game as it is now: the picture set_game_picture set, else a headless runtime's
             /// off-screen target (rendering.offscreenWidth x offscreenHeight, its corner at the window's), else the
-            /// window's framebuffer. Scripts, camera picking, the game UI and debug text all take the picture's size
-            /// and the map from window coordinates from here. Main thread only.
+            /// window's framebuffer. A runtime frames the last two to window.aspectRatio (framed_screen); a host frames
+            /// its picture before it sets it. Scripts, camera picking, the game UI and debug text all take the size of
+            /// the picture and the map from window coordinates from here. Main thread only.
             /// </summary>
             [[nodiscard]] game_screen current_game_screen() const noexcept;
 
@@ -488,5 +489,12 @@ namespace conjure::engine {
             [[nodiscard]] core::result<void> load_startup_scene();
             [[nodiscard]] core::result<void> run_frame(std::optional<f64> deltaOverride);
             void raise_exit_code(exit_code code) noexcept;
+
+            /// <summary>
+            /// Keeps the screen of a picture with bars beside it, a runtime's by its aspect ratio or a host's
+            /// (game_picture::framed), once per event pump: the pointer events of the pump are held against it, and
+            /// while the window is minimised the picture's corner stays where it was.
+            /// </summary>
+            void take_framed_screen() noexcept;
     };
 }

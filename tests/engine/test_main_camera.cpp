@@ -15,11 +15,15 @@
 
     #include "conjure/assets/asset_manager.h"
     #include "conjure/assets/asset_source.h"
+    #include "conjure/core/enum_flags.h"
     #include "conjure/core/math.h"
     #include "conjure/ecs/scheduler.h"
     #include "conjure/ecs/system_phase.h"
+    #include "conjure/engine/application.h"
+    #include "conjure/engine/aspect_ratio.h"
     #include "conjure/engine/engine_config.h"
     #include "conjure/engine/engine_context.h"
+    #include "conjure/engine/game_screen.h"
     #include "conjure/renderer/components.h"
     #include "conjure/renderer/render_scene.h"
     #include "conjure/rhi/device.h"
@@ -145,9 +149,9 @@ namespace {
 
         public:
             /// <summary>
-            /// The camera position of every view one run of engine.render_extract submits for 'world', in order.
+            /// Every view one run of engine.render_extract submits for 'world', in order.
             /// </summary>
-            [[nodiscard]] std::vector<math::vec3> extracted_view_positions(ecs::world &world) {
+            [[nodiscard]] std::vector<renderer::render_view> extracted_views(ecs::world &world) {
                 ecs::scheduler_desc schedulerDesc = {};
                 schedulerDesc.parallelSystems = false;
                 schedulerDesc.parallelChunks = false;
@@ -158,8 +162,15 @@ namespace {
                 services.extractTarget = &target;
                 scheduler.run_phase(ecs::system_phase::EXTRACT, ecs::frame_info{});
                 services.extractTarget = nullptr;
+                return {target.views.begin(), target.views.end()};
+            }
+
+            /// <summary>
+            /// The camera position of each of those views.
+            /// </summary>
+            [[nodiscard]] std::vector<math::vec3> extracted_view_positions(ecs::world &world) {
                 std::vector<math::vec3> positions = {};
-                for (const renderer::render_view &view : target.views) {
+                for (const renderer::render_view &view : extracted_views(world)) {
                     positions.push_back(view.cameraPosition);
                 }
                 return positions;
@@ -421,6 +432,42 @@ TEST_SUITE("engine/main_camera") {
         }
         // No view at all when every camera is disabled or inactive: 8 of the 12 states per camera.
         CHECK(withoutView == 8u * 8u * 8u);
+    }
+
+    TEST_CASE("renderer_subsystem - on a swapchain the aspect ratio places every view and the first clears the bars") {
+        // The exported game's window; the off-screen target of a headless run has its own case.
+        engine_config config = engine_test::inline_config();
+        SUBCASE("4:3") {
+            config.window.aspectRatio = aspect_ratio{4, 3};
+        }
+        SUBCASE("fill") {
+            config.window.aspectRatio = aspect_ratio{};
+        }
+        const bool framed = !config.window.aspectRatio.fills();
+        CAPTURE(framed);
+        application app(engine_test::make_desc(config));
+        CONJURE_REQUIRE_OK(app.initialise());
+        extraction_harness harness = {};
+        harness.context.app = &app;
+        ecs::world world(*harness.services.components);
+        for (u32 index = 0; index < 3; ++index) {
+            const core::result<ecs::entity> created = world.create_entity();
+            CONJURE_REQUIRE_OK(created);
+            CONJURE_REQUIRE_OK(world.add<renderer::camera_component>(created.value()));
+            CONJURE_REQUIRE_OK(world.add<scene::render_world_transform>(created.value()));
+        }
+        const std::vector<renderer::render_view> views = harness.extracted_views(world);
+        REQUIRE(views.size() == 3);
+        const math::urect place = app.current_game_screen().place();
+        CHECK(place == (framed ? math::urect{160, 0, 960, 720} : math::urect{0, 0, 1280, 720}));
+        for (usize index = 0; index < views.size(); ++index) {
+            CAPTURE(index);
+            const renderer::render_view &view = views[index];
+            CHECK_FALSE(view.target.is_valid());
+            CHECK(view.viewport == (framed ? place : math::urect{}));
+            CHECK(has_flag(view.flags, renderer::view_flags::CLEAR_TARGET) == (framed && index == 0));
+        }
+        app.shutdown();
     }
 #endif
 }

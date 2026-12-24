@@ -144,9 +144,11 @@ namespace conjure::ui::detail {
                         ++nextRun;
                         break;
                 }
-                if (!rect.is_empty()) {
+                // Only what the surface shows takes the pointer: the clip above, applied to the hit.
+                const math::rect seen = rect.intersection(frame.surface);
+                if (!seen.is_empty()) {
                     const element_handle handle = tree->handle_of(static_cast<u16>(index));
-                    hits.add({.rect = rect, .element = handle, .target = state.target});
+                    hits.add({.rect = seen, .element = handle, .target = state.target});
                 }
             }
             tree->finish_paint();

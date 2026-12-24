@@ -950,6 +950,9 @@ nav:
               - "application_desc.h":
                   - handbook/engine/engine/application-desc.md
                   - "application_desc": handbook/engine/engine/application-desc/application-desc.md
+              - "aspect_ratio.h":
+                  - handbook/engine/engine/aspect-ratio.md
+                  - "aspect_ratio": handbook/engine/engine/aspect-ratio/aspect-ratio.md
               - "check_registry.h":
                   - handbook/engine/engine/diagnostics/check-registry.md
                   - "diagnostics::check_record": handbook/engine/engine/diagnostics/check-registry/diagnostics-check-record.md

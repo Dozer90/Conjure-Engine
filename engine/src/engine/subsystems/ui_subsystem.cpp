@@ -662,11 +662,16 @@ void ui_subsystem::extract(renderer::render_scene &target) {
     if (!hasCommands) {
         return;
     }
+    // The game lays out from (0, 0); a framed picture starts further into its target.
+    const math::uvec2 origin = mPictureTarget == 0 ? mScreen.targetOrigin : math::uvec2(0);
+    const math::vec2 offset = math::vec2(origin);
     list.viewport = paint->viewport;
+    list.viewport.x += origin.x;
+    list.viewport.y += origin.y;
     list.vertices.resize(paint->vertices.size());
     for (usize index = 0; index < paint->vertices.size(); ++index) {
         const ui::draw_vertex &source = paint->vertices[index];
-        list.vertices[index] = renderer::ui_vertex{source.position, source.uv, source.colour, source.params};
+        list.vertices[index] = renderer::ui_vertex{source.position + offset, source.uv, source.colour, source.params};
     }
     list.indices.assign(paint->indices.begin(), paint->indices.end());
     list.commands.resize(paint->commands.size());
@@ -674,7 +679,7 @@ void ui_subsystem::extract(renderer::render_scene &target) {
         const ui::draw_command &source = paint->commands[index];
         renderer::ui_draw_command &command = list.commands[index];
         command = {};
-        command.clip = source.clip;
+        command.clip = math::rect{source.clip.min + offset, source.clip.max + offset};
         command.firstIndex = source.firstIndex;
         command.indexCount = source.indexCount;
         command.material = static_cast<renderer::ui_material>(source.material);

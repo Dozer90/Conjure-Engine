@@ -573,6 +573,7 @@ void application::shutdown() {
     mUiCapture = ui_capture_flags::NONE;
     mGameUiSurface = {};
     mGamePicture = {};
+    mFramedScreen = {};
     mState = application_state::STOPPED;
 }
 
@@ -692,15 +693,37 @@ void application::set_game_picture(const game_picture &picture) noexcept {
 
 game_screen application::current_game_screen() const noexcept {
     const platform::window *window = mServices != nullptr ? mServices->window.get() : nullptr;
-    game_picture picture = mGamePicture;
+    if (mGamePicture.has_area()) {
+        return game_screen_of(window, mGamePicture);
+    }
+    game_picture picture = {};
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
-    if (!picture.has_area()) {
-        if (const renderer_subsystem *renderer = renderer_subsystem::find(mSubsystems); renderer != nullptr) {
-            picture = game_picture::over(window, renderer->game_picture_size());
-        }
+    if (const renderer_subsystem *renderer = renderer_subsystem::find(mSubsystems); renderer != nullptr) {
+        picture = game_picture::over(window, renderer->game_picture_size());
     }
 #endif
-    return game_screen_of(window, picture);
+    const game_screen whole = game_screen_of(window, picture);
+    // An editor's window is not the game's: the ratio is its host's to apply, before set_game_picture.
+    game_screen screen = mDesc.config.editor ? whole : framed_screen(whole, mDesc.config.window.aspectRatio);
+    if (screen.minimised) {
+        // Without a size there is nothing to frame, and the pointer keeps its place in the picture.
+        screen.windowOrigin = mFramedScreen.windowOrigin;
+    }
+    return screen;
+}
+
+void application::take_framed_screen() noexcept {
+    const bool hosted = mGamePicture.has_area();
+    const bool bars = hosted ? mGamePicture.framed
+      : !mDesc.config.editor && !mDesc.config.window.aspectRatio.fills();
+    if (!bars) {
+        mFramedScreen = {};
+        return;
+    }
+    if (const game_screen screen = current_game_screen(); !screen.minimised) {
+        mFramedScreen = screen;
+        mFramedScreen.framed = hosted || screen.framed;
+    }
 }
 
 core::result<void> application::start_game_ui(const ui_project_settings &settings) {
