@@ -4,6 +4,7 @@
 #include "conjure/core/types.h"
 #include "conjure/core/vfs/file_system.h"
 
+#include <array>
 #include <cstddef>
 #include <filesystem>
 #include <memory>
@@ -233,6 +234,35 @@ namespace conjure::core::vfs {
     /// device reports an error.
     /// </summary>
     [[nodiscard]] CONJURE_API result<void> flush_native_file(const std::filesystem::path &path);
+
+    /// <summary>
+    /// Which file it is and which state of it, as far as that shows without reading it (identify_native_file).
+    /// </summary>
+    struct native_file_identity {
+        u64 volume = 0;                     // the volume's serial number (Windows) or device number (POSIX)
+        std::array<u64, 2> file = {};       // the file on that volume: a move there keeps it, a copy has another
+        u64 size = 0;                       // bytes
+        u64 writeTime = 0;                  // of the last write, in the operating system's own unit
+        u64 changeTime = 0;                 // of the last change of any kind, which no program can set; 0 if unknown
+
+        /// <summary>
+        /// Whether both are the same file with the same size and write time. A move, a new hard link or an attribute
+        /// changes changeTime alone, so it is left out.
+        /// </summary>
+        [[nodiscard]] bool same_file_and_time(const native_file_identity &other) const noexcept {
+            return volume == other.volume && file == other.file && size == other.size && writeTime == other.writeTime;
+        }
+    };
+
+    /// <summary>
+    /// What tells the file at the on-disk path 'path' and its present state from another file and from a later state,
+    /// however large it is. A program that sets the write time back after its write shows in 'changeTime' alone. A
+    /// write within the resolution of the volume's times, two seconds on FAT, does not show; read the contents where
+    /// that matters. A link stands for what it names. No VFS rule applies: the path is not normalised or confined to
+    /// a root; the caller owns it. NOT_FOUND when nothing is at 'path'; IO_FAILURE naming it when it is no regular
+    /// file or cannot be looked at.
+    /// </summary>
+    [[nodiscard]] CONJURE_API result<native_file_identity> identify_native_file(const std::filesystem::path &path);
 
     /// <summary>
     /// Whether another program, or this one, holds the file at the on-disk path 'path' in a way that keeps it from

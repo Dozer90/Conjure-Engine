@@ -1666,6 +1666,70 @@ TEST_SUITE("core/native_file_system") {
         CHECK(internal::flushed_file_count() == before + 2);
     }
 
+    TEST_CASE("identify_native_file - a moved file stays the same one, and a write or another file shows") {
+        const testing::temp_directory directory("core_vfs_identity");
+        CONJURE_REQUIRE_OK(directory.write_text("stone.bin", "stone"));
+        const std::filesystem::path path = directory.file("stone.bin");
+        const result<native_file_identity> before = identify_native_file(path);
+        CONJURE_REQUIRE_OK(before);
+        CHECK(before.value().size == 5);
+        const std::filesystem::path moved = directory.file("folder") / "moved.bin";
+        CONJURE_REQUIRE_OK(move_native_entry(path, moved));
+        const result<native_file_identity> after = identify_native_file(moved);
+        CONJURE_REQUIRE_OK(after);
+        CHECK(after.value().same_file_and_time(before.value()));
+
+        const std::filesystem::file_time_type written = std::filesystem::last_write_time(moved);
+        SUBCASE("other contents of the same size") {
+            CONJURE_REQUIRE_OK(directory.write_text("folder/moved.bin", "spoon"));
+            std::filesystem::last_write_time(moved, written + std::chrono::seconds(2));
+        }
+        SUBCASE("other contents of the same time") {
+            CONJURE_REQUIRE_OK(directory.write_text("folder/moved.bin", "stones"));
+            std::filesystem::last_write_time(moved, written);
+        }
+        SUBCASE("a copy with the same contents and the same time in its place") {
+            const std::filesystem::path copy = directory.file("copy.bin");
+            std::filesystem::copy_file(moved, copy);
+            std::filesystem::last_write_time(copy, written);
+            std::filesystem::rename(copy, moved);
+        }
+        const result<native_file_identity> now = identify_native_file(moved);
+        CONJURE_REQUIRE_OK(now);
+        CHECK_FALSE(now.value().same_file_and_time(before.value()));
+    }
+
+    TEST_CASE("identify_native_file - a write whose time was set back shows in the change time") {
+        const testing::temp_directory directory("core_vfs_identity_time");
+        CONJURE_REQUIRE_OK(directory.write_text("stone.bin", "stone"));
+        const std::filesystem::path path = directory.file("stone.bin");
+        const std::filesystem::file_time_type written = std::filesystem::last_write_time(path);
+        const result<native_file_identity> before = identify_native_file(path);
+        CONJURE_REQUIRE_OK(before);
+        if (before.value().changeTime == 0) {
+            MESSAGE("This volume keeps no change times. The case did not run.");
+            return;
+        }
+        // The system's clock may stand still for some milliseconds, so one write can fall into the same instant.
+        constexpr u32 MOST_WRITES = 100'000;
+        native_file_identity now = before.value();
+        for (u32 write = 0; write < MOST_WRITES && now.changeTime == before.value().changeTime; ++write) {
+            CONJURE_REQUIRE_OK(directory.write_text("stone.bin", "spoon"));
+            std::filesystem::last_write_time(path, written);
+            const result<native_file_identity> seen = identify_native_file(path);
+            CONJURE_REQUIRE_OK(seen);
+            now = seen.value();
+        }
+        CHECK(now.same_file_and_time(before.value()));
+        CHECK(now.changeTime != before.value().changeTime);
+    }
+
+    TEST_CASE("identify_native_file - nothing there is NOT_FOUND, and a folder is no file") {
+        const testing::temp_directory directory("core_vfs_identity_none");
+        CONJURE_CHECK_ERROR(identify_native_file(directory.file("missing.bin")), error_code::NOT_FOUND);
+        CONJURE_CHECK_ERROR(identify_native_file(directory.path()), error_code::IO_FAILURE);
+    }
+
     TEST_CASE("native_kind_of - says what an entry is by itself, and NOT_FOUND only for nothing") {
         const testing::temp_directory directory("core_vfs_kind");
         CONJURE_REQUIRE_OK(directory.write_text("folder/file.txt", "file"));

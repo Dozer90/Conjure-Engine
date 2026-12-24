@@ -17,6 +17,11 @@
 // free functions are implemented once per platform in native_platform_<platform>.cpp; read_handle and
 // the flush statistics live in native_platform.cpp.
 
+namespace conjure::core::vfs {
+
+    struct native_file_identity;
+}
+
 namespace conjure::core::vfs::internal {
 
     /// <summary>
@@ -175,6 +180,14 @@ namespace conjure::core::vfs::internal {
     /// look) and false on POSIX. 'displayPath' is used in messages.
     /// </summary>
     [[nodiscard]] result<bool> is_private_file(const std::filesystem::path &path, std::string_view displayPath);
+
+    /// <summary>
+    /// The system's part of vfs::identify_native_file, whose comment has the rule. 'displayPath' is used in messages.
+    /// </summary>
+    [[nodiscard]] result<native_file_identity> identify_file(
+      const std::filesystem::path &path,
+      std::string_view displayPath
+    );
 
     /// <summary>
     /// The system's part of vfs::is_file_in_use, whose comment has the rule. 'displayPath' is used in messages.

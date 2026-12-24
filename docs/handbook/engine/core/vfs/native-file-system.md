@@ -18,6 +18,7 @@ kind: header
 | File | Description |
 |---|---|
 | [`vfs::native_entry`](native-file-system/vfs-native-entry.md) | One entry of an on-disk folder: its path (the folder as given to <code>list_native_directory</code>, then the entry&#x27;s name) and its kind. |
+| [`vfs::native_file_identity`](native-file-system/vfs-native-file-identity.md) | Which file it is and which state of it, as far as that shows without reading it (<code>identify_native_file</code>). |
 
 ## Classes
 
@@ -66,6 +67,12 @@ What <code>remove_native_entry</code> does about a read-only file, and on POSIX 
 <div class="function-declaration" id="function-vfs-flush-native-file-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../result/result.html">result</a>&lt;<span class="k">void</span>&gt; flush_native_file(<span class="k">const</span> std::filesystem::path &amp;path);</code></pre></div>
 
 <p>Has the operating system push the contents of the file at the on-disk path <code>path</code>, whoever wrote them, to its storage device (FlushFileBuffers, fsync): once this returns, a power cut no longer loses them. The file, its times included, stays as it is. The limits of <code>write_file_atomic</code>&#x27;s flush apply: a volume whose driver has no flush at all is a success with one warning per process, and on macOS fsync does not wait for the drive&#x27;s own write cache. The name is not flushed. Windows: a file that another program keeps from being written, as a virus scanner can for a moment, is tried again for about two seconds, and a read-only one is writable until this returns. A link stands for what it names. No VFS rule applies: the path is not normalised or confined to a root; the caller owns it. <code>NOT_FOUND</code> when nothing is at <code>path</code>; <code>IO_FAILURE</code> naming it when it cannot be opened or the device reports an error.</p>
+
+#### `vfs::identify_native_file` {#function-vfs-identify-native-file}
+
+<div class="function-declaration" id="function-vfs-identify-native-file-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../result/result.html">result</a>&lt;<a href="native-file-system/vfs-native-file-identity.html">native_file_identity</a>&gt; identify_native_file(<span class="k">const</span> std::filesystem::path &amp;path);</code></pre></div>
+
+<p>What tells the file at the on-disk path <code>path</code> and its present state from another file and from a later state, however large it is. A program that sets the write time back after its write shows in <code>changeTime</code> alone. A write within the resolution of the volume&#x27;s times, two seconds on FAT, does not show; read the contents where that matters. A link stands for what it names. No VFS rule applies: the path is not normalised or confined to a root; the caller owns it. <code>NOT_FOUND</code> when nothing is at <code>path</code>; <code>IO_FAILURE</code> naming it when it is no regular file or cannot be looked at.</p>
 
 #### `vfs::is_file_in_use` {#function-vfs-is-file-in-use}
 

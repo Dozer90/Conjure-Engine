@@ -3,6 +3,7 @@
 #include "core/vfs/vfs_internal.h"
 
 #include "conjure/core/native_path.h"
+#include "conjure/core/vfs/native_file_system.h"
 
 #include <Windows.h>
 
@@ -593,6 +594,52 @@ result<bool> internal::is_private_file(const std::filesystem::path &path, std::s
         return io_failure("inspect", displayPath, inspectError);
     }
     return isPrivate;
+}
+
+result<native_file_identity> internal::identify_file(const std::filesystem::path &path, std::string_view displayPath) {
+    const DWORD share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+    // The flag lets a folder be opened too, so that it is refused below by what it is.
+    const DWORD flags = FILE_FLAG_BACKUP_SEMANTICS;
+    const HANDLE handle =
+      CreateFileW(path.c_str(), FILE_READ_ATTRIBUTES, share, nullptr, OPEN_EXISTING, flags, nullptr);
+    if (handle == INVALID_HANDLE_VALUE) {
+        const DWORD errorCode = GetLastError();
+        if (errorCode == ERROR_FILE_NOT_FOUND || errorCode == ERROR_PATH_NOT_FOUND) {
+            return not_found(displayPath);
+        }
+        return io_failure("inspect", displayPath, errorCode);
+    }
+    BY_HANDLE_FILE_INFORMATION info = {};
+    const bool answered = GetFileInformationByHandle(handle, &info) != 0;
+    const DWORD errorCode = answered ? DWORD{ERROR_SUCCESS} : GetLastError();
+    // The 128 bits that name a file on every volume; one that does not know them (FAT, some shares) has the 64 above.
+    FILE_ID_INFO wide = {};
+    const bool isWide = GetFileInformationByHandleEx(handle, FileIdInfo, &wide, sizeof(wide)) != 0;
+    FILE_BASIC_INFO times = {};
+    const bool hasTimes = GetFileInformationByHandleEx(handle, FileBasicInfo, &times, sizeof(times)) != 0;
+    CloseHandle(handle);
+    if (!answered) {
+        return io_failure("inspect", displayPath, errorCode);
+    }
+    if ((info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+        return make_error(error_code::IO_FAILURE, std::format("'{}' is no regular file", displayPath));
+    }
+    const auto joined = [](DWORD high, DWORD low) {
+        return (static_cast<u64>(high) << 32) | low;
+    };
+    native_file_identity identity = {};
+    if (isWide) {
+        identity.volume = wide.VolumeSerialNumber;
+        static_assert(sizeof(identity.file) == sizeof(wide.FileId));
+        std::memcpy(identity.file.data(), &wide.FileId, sizeof(wide.FileId));
+    } else {
+        identity.volume = info.dwVolumeSerialNumber;
+        identity.file[0] = joined(info.nFileIndexHigh, info.nFileIndexLow);
+    }
+    identity.size = joined(info.nFileSizeHigh, info.nFileSizeLow);
+    identity.writeTime = joined(info.ftLastWriteTime.dwHighDateTime, info.ftLastWriteTime.dwLowDateTime);
+    identity.changeTime = hasTimes ? static_cast<u64>(times.ChangeTime.QuadPart) : 0;
+    return identity;
 }
 
 result<bool> internal::is_file_in_use(const std::filesystem::path &path, std::string_view displayPath) {

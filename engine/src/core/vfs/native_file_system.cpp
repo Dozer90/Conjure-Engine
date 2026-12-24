@@ -795,6 +795,10 @@ result<void> conjure::core::vfs::write_private_file(
     return replaced;
 }
 
+result<native_file_identity> conjure::core::vfs::identify_native_file(const std::filesystem::path &path) {
+    return internal::identify_file(native_path(path), internal::path_to_utf8(path));
+}
+
 result<bool> conjure::core::vfs::is_file_in_use(const std::filesystem::path &path) {
     return internal::is_file_in_use(native_path(path), internal::path_to_utf8(path));
 }

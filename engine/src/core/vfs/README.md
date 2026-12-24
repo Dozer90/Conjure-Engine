@@ -16,6 +16,7 @@ umbrella. The binding contract is `docs/design/10_core.md` section 2.9.
 | `native_kind_of` | `native_file_system.h` | free function over an on-disk path: what the entry is, a link not followed; `NOT_FOUND` only when the system says nothing is there, `IO_FAILURE` when it cannot look |
 | `move_native_entry` | `native_file_system.h` | free function over on-disk paths: moves an entry (a link as a link) on its volume, creates the folders above the new place, replaces nothing, and on Windows tries again for about half a second while a program holds the entry |
 | `is_file_in_use` | `native_file_system.h` | free function over an on-disk path: whether an open handle, or on Windows a running program, keeps the file from being replaced; always false on POSIX, where nothing does |
+| `native_file_identity`, `identify_native_file` | `native_file_system.h` | free function over an on-disk path: volume, file id, size, write time and change time, which tell a file and its state from another one without reading it |
 | `memory_file_system` | `memory_file_system.h` | an in-memory tree; `set_read_only()`, `write_counter()` |
 | `mount_table` | `mount_table.h` | routes `scheme://path` to backends; `mount`, `unmount`, `find_mount`, `schemes`, `split` |
 | `path_utils` | `path_utils.h` | `normalize`, `join`, `parent`, `filename`, `stem`, `extension`, `has_extension`, `is_absolute`, `relative_to`, `is_portable_name` |

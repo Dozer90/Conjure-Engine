@@ -2,6 +2,9 @@
 
 #include "core/vfs/vfs_internal.h"
 
+#include "conjure/core/platform_detect.h"
+#include "conjure/core/vfs/native_file_system.h"
+
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -296,6 +299,38 @@ result<bool> internal::is_private_file(const std::filesystem::path &path, std::s
         return io_failure("inspect", displayPath, errorNumber);
     }
     return is_owner_only(info);
+}
+
+result<native_file_identity> internal::identify_file(const std::filesystem::path &path, std::string_view displayPath) {
+    struct stat info = {};
+    if (::stat(path.c_str(), &info) != 0) {
+        const int errorNumber = errno;
+        if (errorNumber == ENOENT || errorNumber == ENOTDIR) {
+            return not_found(displayPath);
+        }
+        return io_failure("inspect", displayPath, errorNumber);
+    }
+    if (!S_ISREG(info.st_mode)) {
+        return make_error(error_code::IO_FAILURE, std::format("'{}' is no regular file", displayPath));
+    }
+#if CONJURE_PLATFORM_MACOS
+    const struct timespec written = info.st_mtimespec;
+    const struct timespec changed = info.st_ctimespec;
+#else
+    const struct timespec written = info.st_mtim;
+    const struct timespec changed = info.st_ctim;
+#endif
+    const auto nanoseconds = [](const struct timespec &time) {
+        constexpr u64 NANOSECONDS_PER_SECOND = 1'000'000'000;
+        return static_cast<u64>(time.tv_sec) * NANOSECONDS_PER_SECOND + static_cast<u64>(time.tv_nsec);
+    };
+    native_file_identity identity = {};
+    identity.volume = static_cast<u64>(info.st_dev);
+    identity.file[0] = static_cast<u64>(info.st_ino);
+    identity.size = static_cast<u64>(info.st_size);
+    identity.writeTime = nanoseconds(written);
+    identity.changeTime = nanoseconds(changed);
+    return identity;
 }
 
 result<bool> internal::is_file_in_use(const std::filesystem::path &path, std::string_view displayPath) {
