@@ -3232,6 +3232,56 @@ TEST_SUITE("renderer/gpu") {
         CHECK(logs.count(core::log_level::ERR) == 0);
     }
 
+    TEST_CASE("gpu - CLEAR_TARGET leaves opaque black around a view smaller than its target [gpu]") {
+        CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
+        log_capture logs = {};
+        headless_renderer fixture = make_headless_renderer(true);
+        constexpr math::urect PLACE = math::urect{13, 7, PLACED_VIEW_SIZE.x, PLACED_VIEW_SIZE.y};
+        for (const rhi::texture_format format : {rhi::texture_format::RGBA8_UNORM, rhi::texture_format::RGBA8_SRGB}) {
+            CAPTURE(rhi::to_string(format));
+            const render_target_id aloneTarget = make_target(*fixture, PLACED_VIEW_SIZE, true, format);
+            const render_target_id target = make_target(*fixture, math::uvec2(131, 101), true, format);
+            render_scene scene = placement_scene(*fixture);
+            // The bars' pixels that are not opaque black.
+            const auto unclear = [&](const core::image &image) {
+                u32 count = 0;
+                for (u32 y = 0; y < image.height(); ++y) {
+                    for (u32 x = 0; x < image.width(); ++x) {
+                        const bool inside = x >= PLACE.x && x < PLACE.x + PLACE.width && y >= PLACE.y
+                          && y < PLACE.y + PLACE.height;
+                        count += !inside && image.pixel(x, y) != core::rgba8{0, 0, 0, 255} ? 1u : 0u;
+                    }
+                }
+                return count;
+            };
+
+            // A frame that fills the target, then the smaller view without the flag: it leaves the rest alone.
+            render_view whole = placement_view(0.0f, target);
+            whole.background = core::rgba8{200, 40, 40, 255};
+            scene.views = {whole};
+            CONJURE_REQUIRE_OK(fixture->render(scene));
+            CONJURE_REQUIRE_OK(fixture->render(scene));
+            render_view placed = placement_view(0.0f, target);
+            placed.viewport = PLACE;
+            scene.views = {placement_view(0.0f, aloneTarget), placed};
+            CONJURE_REQUIRE_OK(fixture->render(scene));
+            core::result<core::image> image = fixture->read_back(target);
+            CONJURE_REQUIRE_OK(image);
+            CHECK(unclear(image.value()) > 1000);
+
+            // With it the rest is black, and the view shows what it shows alone.
+            scene.views[1].flags |= view_flags::CLEAR_TARGET;
+            CONJURE_REQUIRE_OK(fixture->render(scene));
+            image = fixture->read_back(target);
+            CONJURE_REQUIRE_OK(image);
+            CHECK(unclear(image.value()) == 0);
+            const core::result<core::image> alone = fixture->read_back(aloneTarget);
+            CONJURE_REQUIRE_OK(alone);
+            CHECK(differing_pixels(image.value(), math::uvec2(PLACE.x, PLACE.y), alone.value()) == 0);
+        }
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
     TEST_CASE("gpu - a view smaller than its target leaves the target's depth at the far plane [gpu]") {
         CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
         // The target's depth has the target's size, so a smaller view renders with a depth of its own; the target's

@@ -55,10 +55,11 @@ namespace {
     // An invalid perspective field of view is clamped to [CAMERA_FOV_MARGIN_RADIANS, PI - CAMERA_FOV_MARGIN_RADIANS].
     constexpr f32 CAMERA_FOV_MARGIN_RADIANS = 0.01f;
 
-    // What a UI-only view clears its target to (19_ui_system.md 13.18): opaque black, 0, 0, 0, 1 in every encoding a
-    // target or back buffer has. A render target is created with it as its optimized clear value, because that clear
-    // is the only one its colour texture receives: on D3D12 a clear to any other value raises debug-layer message 820.
-    constexpr math::vec4 UI_ONLY_VIEW_CLEAR = math::vec4(0.0f, 0.0f, 0.0f, 1.0f);
+    // What a UI-only view (19_ui_system.md 13.18) and a CLEAR_TARGET view clear their target to: opaque black, 0, 0,
+    // 0, 1 in every encoding a target or back buffer has. A render target is created with it as its optimized clear
+    // value, because that clear is the only one its colour texture receives: on D3D12 a clear to any other value
+    // raises debug-layer message 820.
+    constexpr math::vec4 OPAQUE_BLACK = math::vec4(0.0f, 0.0f, 0.0f, 1.0f);
 
     /// <summary>
     /// The anti-aliasing in effect (anti-aliasing design 2.5): the run-time override while one is set
@@ -622,10 +623,10 @@ core::result<render_target_id> renderer::create_render_target(const render_targe
     colour.keepInitialState = true;
     colour.useClearValue = true;
     colour.clearValue = nvrhi::Color(
-      UI_ONLY_VIEW_CLEAR.x,
-      UI_ONLY_VIEW_CLEAR.y,
-      UI_ONLY_VIEW_CLEAR.z,
-      UI_ONLY_VIEW_CLEAR.w
+      OPAQUE_BLACK.x,
+      OPAQUE_BLACK.y,
+      OPAQUE_BLACK.z,
+      OPAQUE_BLACK.w
     );
     targetState.colour = mImpl->device->createTexture(colour);
     if (targetState.colour == nullptr) {
@@ -946,6 +947,8 @@ namespace {
 void prepare_view(renderer_state &state, frame_view_state &stateOfView, const render_scene &scene);
 void prepare_ui_only_views(renderer_state &state, const render_scene &scene, nvrhi::ITexture *backBuffer);
 void prepare_ui_lists(renderer_state &state, const render_scene &scene);
+bool record_colour_clear(renderer_state &state, nvrhi::ITexture *texture, const math::vec4 &value, bool transferable);
+void clear_target_to_black(renderer_state &state, const frame_view_state &stateOfView);
 
 /// <summary>
 /// Copies the scene's settings groups into the frame's (renderer_state::frameSettings) and sanitises each one
@@ -1822,6 +1825,7 @@ void prepare_view(renderer_state &state, frame_view_state &stateOfView, const re
     const bool hasGeometry = !stateOfView.main.batches.empty();
     stateOfView.autoExposure = stateOfView.autoExposure && hasGeometry;
     stateOfView.bloom = stateOfView.bloom && (hasGeometry || stateOfView.hasEnvironment);
+    stateOfView.clearsTarget = has_flag(view.flags, view_flags::CLEAR_TARGET) && !stateOfView.fills_target();
     u32 flags = 0;
     flags |= noPostProcess ? gpu::VIEW_FLAG_NO_POST_PROCESS : 0u;
     flags |= stateOfView.shadows ? gpu::VIEW_FLAG_SHADOWS : 0u;
@@ -2020,6 +2024,13 @@ void render_view_graph(renderer_state &state, frame_view_state &stateOfView, con
     stateOfView.resolvedDepthWritten = false;
 
     state.commandList->writeBuffer(state.frame.view_constants(), &stateOfView.constants, sizeof(stateOfView.constants));
+
+    if (stateOfView.clearsTarget) {
+        // The whole target: the pass that writes it draws the view's place over the clear.
+        state.commandList->beginMarker("clear_target");
+        clear_target_to_black(state, stateOfView);
+        state.commandList->endMarker();
+    }
 
     render_graph &graph = state.graph;
     graph.reset();
@@ -2227,6 +2238,15 @@ void record_back_buffer_clear(renderer_state &state, const rhi::swapchain &swapc
 }
 
 /// <summary>
+/// Clears the view's target to opaque black with record_colour_clear. A clear the device cannot record (no framebuffer
+/// or no clear pipeline) is skipped without a WARN, as the back buffer's is.
+/// </summary>
+void clear_target_to_black(renderer_state &state, const frame_view_state &stateOfView) {
+    const bool transferable = stateOfView.target.is_valid() || state.desc.swapchain->back_buffer_transfer_destination();
+    record_colour_clear(state, stateOfView.targetTexture, OPAQUE_BLACK, transferable);
+}
+
+/// <summary>
 /// A UI-only view (prepare_ui_only_views; 19_ui_system.md 13.4, 13.18): the target cleared to opaque black, then a
 /// graph of ui_pass alone when the view has lists to draw. It is no camera view, so it adds nothing to
 /// render_stats::viewsRendered or views; its passes are timed under its target. A clear the device cannot record (no
@@ -2239,9 +2259,8 @@ void render_ui_only_view(renderer_state &state, frame_view_state &stateOfView, c
     shared.graph = view_graph_resources();
     shared.frameIndex = state.frameIndex;
 
-    const bool transferable = stateOfView.target.is_valid() || state.desc.swapchain->back_buffer_transfer_destination();
     state.commandList->beginMarker("clear_ui_only_view");
-    record_colour_clear(state, stateOfView.targetTexture, UI_ONLY_VIEW_CLEAR, transferable);
+    clear_target_to_black(state, stateOfView);
     state.commandList->endMarker();
 
     render_graph &graph = state.graph;

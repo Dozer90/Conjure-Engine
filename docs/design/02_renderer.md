@@ -147,7 +147,7 @@ struct render_view {
     math::urect viewport = {};                      // pixels inside the target
     render_target_id target = {};                   // invalid => swapchain
     view_flags flags = view_flags::NONE;            // DRAW_DEBUG, NO_POST_PROCESS, SKIP_SHADOWS, ISOLATED_SHADOWS,
-                                                    // KEEP_COVERAGE_ALPHA (enum class, R31)
+                                                    // KEEP_COVERAGE_ALPHA, CLEAR_TARGET (enum class, R31)
     std::uint32_t layerMask = 0xFFFFFFFFu;
     // As built, also: settingsOverride, debugMode, postProcess, ssao (the per-view settings) and
     core::rgba8 background = {};                    // display colour where nothing drew (see below)

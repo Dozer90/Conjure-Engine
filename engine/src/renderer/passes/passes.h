@@ -113,6 +113,7 @@ namespace conjure::renderer {
         bool shadows = false;
         bool hasEnvironment = false;
         bool drawDebug = false;
+        bool clearsTarget = false;              // view_flags::CLEAR_TARGET of a view smaller than its target
         // render_view::debugMode is AMBIENT_OCCLUSION: the view shows the SSAO term
         bool debugAmbientOcclusion = false;
         const gpu_environment *environment = nullptr;

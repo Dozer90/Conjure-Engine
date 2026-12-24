@@ -57,7 +57,11 @@ enum class view_flags : u8 {
     // a solid surface or the sky) and render_view::background is not composited: for a picture shown over a
     // backdrop of its own (the editor's Scene panel, whose themed backdrop and grid show where the scene drew
     // nothing). Every other view's image is opaque.
-    KEEP_COVERAGE_ALPHA = 1 << 4
+    KEEP_COVERAGE_ALPHA = 1 << 4,
+    // The pixels of the target outside this view's viewport are cleared to opaque black, whatever they held,
+    // before the view is drawn: the bars around a framed picture. For the first view into a target; it clears
+    // what an earlier view of the frame drew. Nothing to do for a view that fills its target.
+    CLEAR_TARGET = 1 << 5
 };
 ```
 
