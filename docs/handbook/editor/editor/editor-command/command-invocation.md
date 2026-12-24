@@ -41,6 +41,7 @@ struct command_invocation
 <tr><td>public</td><td><code class="signature">mayDiscard</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">true</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">reply</code></td><td><code class="signature"><a href="async-reply.html">async_reply</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">takingBack</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">unrecorded<wbr>Reason</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 </tbody>
 </table>
 

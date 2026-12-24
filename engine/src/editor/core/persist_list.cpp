@@ -1578,7 +1578,7 @@ namespace conjure::editor {
             steps.label = std::format(UNDO_LABEL_FORMAT, report.applied);
             report.undoLabel = steps.label;
             // Pushed past any open transaction: a gizmo drag the stop interrupted keeps its own entry and label.
-            context.undo().push(std::move(steps));
+            (void) context.push_undo_step(std::move(steps));
         }
         return report;
     }

@@ -14,6 +14,7 @@
 #include <cstddef>
 #include <filesystem>
 #include <fstream>
+#include <initializer_list>
 #include <iterator>
 #include <memory>
 #include <optional>
@@ -67,6 +68,50 @@ namespace {
         entry.redo.push_back(replay_of("test.set"));
         entry.redo.back().payloads.push_back(std::move(payload));
         return entry;
+    }
+
+    /// <summary>
+    /// An entry of one command that is exactly 'bytes' large, in memory alone.
+    /// </summary>
+    undo_entry entry_of(std::string_view label, usize bytes) {
+        const auto padded = [label](usize padding) {
+            undo_entry entry = {};
+            entry.label = std::string(label);
+            entry.clientId = 1;
+            entry.undo.push_back(inverse_of("test.set"));
+            const std::string text(padding, 'x');
+            entry.undo.back().args.set("text", std::string_view(text));
+            entry.redo.push_back(replay_of("test.set"));
+            return entry;
+        };
+        const usize empty = undo_stack::size_of(padded(0)).memory;
+        REQUIRE(bytes >= empty);
+        undo_entry entry = padded(bytes - empty);
+        REQUIRE(undo_stack::size_of(entry).memory == bytes);
+        return entry;
+    }
+
+    /// <summary>
+    /// An entry of one command per element of 'bytes', each that large.
+    /// </summary>
+    undo_entry group_of(std::string_view label, std::initializer_list<usize> bytes) {
+        undo_entry group = {};
+        group.label = std::string(label);
+        group.clientId = 1;
+        for (const usize size : bytes) {
+            undo_entry part = entry_of("", size);
+            group.undo.push_back(std::move(part.undo.front()));
+            group.redo.push_back(std::move(part.redo.front()));
+        }
+        return group;
+    }
+
+    std::vector<std::string> labels_of(const undo_stack &stack) {
+        std::vector<std::string> labels = {};
+        for (const undo_entry *entry : stack.entries()) {
+            labels.push_back(entry->label);
+        }
+        return labels;
     }
 
     usize undo_file_count(const std::filesystem::path &project) {
@@ -289,15 +334,202 @@ TEST_SUITE("editor/undo_stack") {
 
     TEST_CASE("undo_stack - the byte budget evicts the oldest entries") {
         undo_stack stack = {};
-        stack.set_byte_budget(1);
         record_simple(stack, "a");
+        stack.set_byte_budget(stack.byte_size());
         record_simple(stack, "b");
-        // A single entry above the budget stays; the older one went.
         CHECK(stack.size() == 1);
         CHECK(stack.entries().front()->label == "b");
         CHECK(stack.cursor() == 1);
         CHECK(stack.byte_size() == stack.entries().front()->byteSize);
         CHECK(undo_stack::measure(*stack.entries().front()) == stack.entries().front()->byteSize);
+    }
+
+    TEST_CASE("undo_stack - an entry that cannot fit alone is not kept and the history starts again") {
+        undo_stack stack = {};
+        CHECK(stack.push(entry_of("small", 200)) == undo_push::RECORDED);
+        stack.set_byte_budget(1000);
+        CHECK(stack.fits(undo_stack::size_of(entry_of("fits", 1000))));
+        CHECK_FALSE(stack.fits(undo_stack::size_of(entry_of("large", 1001))));
+        CHECK(stack.push(entry_of("large", 1001)) == undo_push::TOO_LARGE);
+        CHECK(stack.size() == 0);
+        CHECK(stack.cursor() == 0);
+        CHECK(stack.byte_size() == 0);
+        // The size limit can be the lower of the two.
+        stack.set_size_limit(500);
+        CHECK(stack.memory_budget() == 500);
+        CHECK(stack.push(entry_of("large", 501)) == undo_push::TOO_LARGE);
+        CHECK(stack.push(entry_of("fits", 500)) == undo_push::RECORDED);
+        CHECK(stack.size() == 1);
+    }
+
+    TEST_CASE("undo_stack - a new step drops as many of the oldest as it needs") {
+        undo_stack stack = {};
+        for (const std::string_view label : {"a", "b", "c", "d", "e"}) {
+            stack.push(entry_of(label, 200));
+        }
+        stack.set_size_limit(1000);
+        CHECK(stack.size() == 5);
+        stack.push(entry_of("f", 600));
+        CHECK(labels_of(stack) == std::vector<std::string>{"d", "e", "f"});
+        stack.push(entry_of("g", 1000));
+        CHECK(labels_of(stack) == std::vector<std::string>{"g"});
+        CHECK(stack.cursor() == 1);
+        CHECK(stack.byte_size() == 1000);
+    }
+
+    TEST_CASE("undo_stack - the redo tail is freed before any undo step is dropped") {
+        undo_stack stack = {};
+        stack.set_size_limit(1000);
+        stack.push(entry_of("a", 200));
+        stack.push(entry_of("b", 800));
+        (void) stack.pop_for_undo();
+        stack.push(entry_of("c", 800));
+        CHECK(labels_of(stack) == std::vector<std::string>{"a", "c"});
+    }
+
+    TEST_CASE("undo_stack - a lowered limit drops undo steps first, then redo steps from the far end") {
+        undo_stack stack = {};
+        for (const std::string_view label : {"a", "b", "c", "d"}) {
+            stack.push(entry_of(label, 200));
+        }
+        (void) stack.pop_for_undo();
+        (void) stack.pop_for_undo();
+        SUBCASE("the depth") {
+            stack.set_max_depth(1);
+        }
+        SUBCASE("the size") {
+            stack.set_size_limit(200);
+        }
+        SUBCASE("the memory") {
+            stack.set_byte_budget(200);
+        }
+        CHECK(labels_of(stack) == std::vector<std::string>{"c"});
+        CHECK(stack.cursor() == 0);
+        const std::optional<undo_entry> next = stack.pop_for_redo();
+        REQUIRE(next.has_value());
+        CHECK(next->label == "c");
+    }
+
+    TEST_CASE("undo_stack - a group stays one step as long as it fits alone") {
+        undo_stack stack = {};
+        stack.push(entry_of("before", 200));
+        stack.set_size_limit(1000);
+        CHECK(stack.push(group_of("Move", {300, 300, 300})) == undo_push::RECORDED);
+        CHECK(labels_of(stack) == std::vector<std::string>{"Move"});
+    }
+
+    TEST_CASE("undo_stack - a group too large for one step becomes one step per command") {
+        undo_stack stack = {};
+        stack.push(entry_of("before", 200));
+        stack.set_size_limit(1000);
+        SUBCASE("a complete entry") {
+            CHECK(stack.push(group_of("Move", {450, 450, 450})) == undo_push::SPLIT);
+        }
+        SUBCASE("a transaction") {
+            CONJURE_REQUIRE_OK(stack.begin_transaction("Move", 1));
+            undo_entry group = group_of("", {450, 450, 450});
+            for (usize index = 0; index < 3; ++index) {
+                CHECK(stack.record(
+                  std::move(group.redo[index]), std::move(group.undo[index]), "part", 1, 0
+                ) == undo_push::RECORDED);
+            }
+            const core::result<undo_push> ended = stack.end_transaction(1);
+            CONJURE_REQUIRE_OK(ended);
+            CHECK(ended.value() == undo_push::SPLIT);
+        }
+        // Room for two of the three, so the first goes like any oldest step.
+        CHECK(labels_of(stack) == std::vector<std::string>{"Move (2 of 3)", "Move (3 of 3)"});
+        CHECK(stack.cursor() == 2);
+        REQUIRE(stack.size() == 2);
+        CHECK(stack.entries().front()->undo.size() == 1);
+        CHECK(stack.entries().front()->redo.size() == 1);
+        CHECK(stack.entries().front()->clientId == 1);
+    }
+
+    TEST_CASE("undo_stack - a group's command that cannot fit starts the history new, and those after it are kept") {
+        undo_stack stack = {};
+        stack.push(entry_of("before", 200));
+        CONJURE_REQUIRE_OK(stack.begin_transaction("Move", 1));
+        undo_entry group = group_of("", {200, 900, 200});
+        for (usize index = 0; index < 3; ++index) {
+            stack.record(std::move(group.redo[index]), std::move(group.undo[index]), "part", 1, 0);
+        }
+        // Each fitted when it ran.
+        stack.set_size_limit(600);
+        const core::result<undo_push> ended = stack.end_transaction(1);
+        CONJURE_REQUIRE_OK(ended);
+        CHECK(ended.value() == undo_push::TOO_LARGE);
+        CHECK(labels_of(stack) == std::vector<std::string>{"Move (3 of 3)"});
+    }
+
+    TEST_CASE("undo_stack - a coalesced record that would not fit becomes its own step") {
+        undo_stack stack = {};
+        const std::string text(300, 'x');
+        command_inverse firstInverse = inverse_of("test.set");
+        firstInverse.args.set("text", std::string_view(text));
+        CHECK(stack.record(
+          replay_of("test.set"), std::move(firstInverse), "drag", 1, 7
+        ) == undo_push::RECORDED);
+        // Room for either text, not for an entry with the first record's undo and the second one's redo.
+        stack.set_size_limit(stack.byte_size() + 50);
+        command_request lastReplay = replay_of("test.set");
+        lastReplay.args.set("text", std::string_view(text));
+        CHECK(stack.record(
+          std::move(lastReplay), inverse_of("test.set"), "drag", 1, 7
+        ) == undo_push::RECORDED);
+        REQUIRE(stack.size() == 1);
+        CHECK_FALSE(stack.entries().front()->undo.front().args.root().contains("text"));
+        CHECK(stack.entries().front()->redo.front().args.root().contains("text"));
+        CHECK(stack.byte_size() <= stack.size_limit());
+    }
+
+    TEST_CASE("undo_stack - start_new empties open transactions and keeps them open, clear forgets them") {
+        undo_stack stack = {};
+        record_simple(stack, "before");
+        CONJURE_REQUIRE_OK(stack.begin_transaction("Move", 1));
+        record_simple(stack, "inside");
+        REQUIRE(stack.transaction_of(1) != nullptr);
+        CHECK(stack.transaction_of(1)->undo.size() == 1);
+        const u64 revision = stack.revision();
+        stack.start_new();
+        CHECK(stack.revision() != revision);
+        CHECK(stack.size() == 0);
+        CHECK(stack.byte_size() == 0);
+        REQUIRE(stack.has_transaction(1));
+        CHECK(stack.transaction_of(1)->label == "Move");
+        CHECK(stack.transaction_of(1)->undo.empty());
+        record_simple(stack, "after");
+        const core::result<undo_push> ended = stack.end_transaction(1);
+        CONJURE_REQUIRE_OK(ended);
+        CHECK(ended.value() == undo_push::RECORDED);
+        REQUIRE(stack.size() == 1);
+        CHECK(stack.entries().front()->undo.size() == 1);
+
+        CONJURE_REQUIRE_OK(stack.begin_transaction("Again", 1));
+        stack.clear();
+        CHECK_FALSE(stack.has_transaction(1));
+        CHECK(stack.transaction_of(1) == nullptr);
+    }
+
+    TEST_CASE("undo_stack - a redone entry too large for a lowered limit stays until the next one is pushed") {
+        const testing::temp_directory project("undo");
+        undo_payload_store store(project.path());
+        undo_stack stack = {};
+        record_simple(stack, "before");
+        std::shared_ptr<undo_payload> payload = store.reserve(undo_payload_use::UNDO, "assets://stone.bin");
+        stack.push(entry_with("delete", payload));
+        (void) stack.pop_for_undo();
+        stack.set_size_limit(4 * KIB);
+        (void) stack.pop_for_redo();
+        CONJURE_REQUIRE_OK(store.store(*payload, std::vector<std::byte>(5 * KIB)));
+        payload.reset();
+        CHECK(stack.settle_step(false) == 0);
+        // The deleted file lies in the undo folder and nowhere else.
+        CHECK(labels_of(stack) == std::vector<std::string>{"delete"});
+        CHECK(undo_file_count(project.path()) == 1);
+        record_simple(stack, "after");
+        CHECK(labels_of(stack) == std::vector<std::string>{"after"});
+        CHECK(undo_file_count(project.path()) == 0);
     }
 
     TEST_CASE("undo_stack - the size limit counts memory and disk together and evicts the oldest entries' files") {
@@ -369,8 +601,26 @@ TEST_SUITE("editor/undo_stack") {
             stack.set_max_depth(1);
             record_simple(stack, "new");
         }
+        SUBCASE("the size limit") {
+            stack.set_size_limit(50);
+        }
+        SUBCASE("a redo step the limit has no room for") {
+            (void) stack.pop_for_undo();
+            stack.set_size_limit(50);
+        }
         SUBCASE("clear") {
             stack.clear();
+        }
+        SUBCASE("a history that starts new") {
+            stack.start_new();
+        }
+        SUBCASE("a history that starts new with a transaction open") {
+            stack.clear();
+            CONJURE_REQUIRE_OK(stack.begin_transaction("Move", 1));
+            command_inverse inverse = inverse_of("test.set");
+            inverse.payloads.push_back(stored_payload(store, 100, undo_payload_use::UNDO));
+            stack.record(replay_of("test.set"), std::move(inverse), "inside", 1, 0);
+            stack.start_new();
         }
         SUBCASE("an undo that failed") {
             (void) stack.pop_for_undo();

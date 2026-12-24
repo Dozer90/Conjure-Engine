@@ -59,6 +59,16 @@ namespace conjure::editor {
         std::optional<command_request> replay = std::nullopt;       // normalised forward request; default original
         std::string label = "";                                     // undo label, "Rename 'Wall_3'"
         bool skipRecording = false;                                 // this run of a MUTATES command has nothing to undo
+        bool unrecorded = false;            // too large to undo and allowed: no record, and the history starts new
+        std::string unrecordedReason = "";  // why, a sentence for the notice
+    };
+
+    /// <summary>
+    /// Whether a command keeps an undo record of its change (command_dispatcher::reserve_undo).
+    /// </summary>
+    enum class undo_keeping : u8 {
+        RECORDED = 0,
+        UNRECORDED      // the record would be too large and the request allows a run without one
     };
 
     /// <summary>
@@ -154,6 +164,7 @@ namespace conjure::editor {
         bool mayDiscard = true;
         std::optional<scene_moment> heldSince = std::nullopt;       // see protocol_request::heldSince
         file_history_step files = {};
+        std::string unrecordedReason = "";                          // why reserve_undo answered UNRECORDED
     };
 
     using command_handler = std::function<core::result<command_outcome>(command_invocation &invocation)>;

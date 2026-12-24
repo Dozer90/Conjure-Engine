@@ -245,6 +245,16 @@ class CONJURE_API command_dispatcher
 
 <p>Answers a request that was held and is not carried out any more; the next <code><a href="#function-resolve-completed-1">resolve_completed</a>()</code> delivers it. The audit log has it as refused, or the log, for one that was recorded when it began to wait.</p>
 
+#### `refuse_undo_files` {#function-refuse-undo-files}
+
+<div class="function-declaration" id="function-refuse-undo-files-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/result/result.html">core::result</a>&lt;<a href="../editor-command.html#symbol-undo-keeping">undo_keeping</a>&gt; refuse_undo_files(
+    <a href="../editor-command/command-invocation.html">command_invocation</a> &amp;invocation,
+    std::string_view label,
+    <a href="../../../engine/core/types.html#symbol-u64">u64</a> bytes,
+    std::string_view cause);</code></pre></div>
+
+<p>The same answers, <code>RECORDED</code> excepted, for files of <code>bytes</code> that can be kept nowhere: the undo folder refused them (<code>cause</code>) and they are too large for the memory of an undo step.</p>
+
 #### `replaying` {#function-replaying}
 
 <div class="function-declaration" id="function-replaying-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> replaying() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
@@ -256,6 +266,15 @@ class CONJURE_API command_dispatcher
 <div class="function-declaration" id="function-requires-synchronous-completion-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> requires_synchronous_completion() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 <p>True while a request dispatched now must answer before its handler returns: inside a batch (its children are recorded into one entry and rolled back together), an undo or redo step and a batch rollback (<code><a href="#function-replaying-1">replaying</a>()</code>). A <code>SYNC_IN_BATCH</code> handler checks it and completes its reply synchronously; an <code>ASYNC</code> handler that does not is answered with <code>INTERNAL</code> and its reply is dropped.</p>
+
+#### `reserve_undo` {#function-reserve-undo}
+
+<div class="function-declaration" id="function-reserve-undo-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/result/result.html">core::result</a>&lt;<a href="../editor-command.html#symbol-undo-keeping">undo_keeping</a>&gt; reserve_undo(
+    <a href="../editor-command/command-invocation.html">command_invocation</a> &amp;invocation,
+    std::string_view label,
+    <span class="k">const</span> <a href="../undo-stack/undo-size.html">undo_size</a> &amp;size);</code></pre></div>
+
+<p>For a handler that knows how large its undo record will be before it changes anything: <code>RECORDED</code> when an empty history could hold it; <code>UNRECORDED</code> when it could not and the request allows that, the handler then builds no record (<code>support::mark_unrecorded</code>); otherwise <code>UNDO_TOO_LARGE</code> with <code>invocation.errorDetails</code> filled. <code>RECORDED</code> for a step of undo, redo or a rollback, whose record nobody keeps. A handler that does not ask is checked by the dispatcher afterwards, which takes the change back.</p>
 
 #### `resolve_completed` {#function-resolve-completed}
 
@@ -339,6 +358,13 @@ class CONJURE_API command_dispatcher
 
 <p>True when this request may run without an undo record: it carries <code>allowUnrecorded</code> and is neither a child of a batch, which promises a rollback, nor a step of undo, redo or a rollback, which keeps no record.</p>
 
+#### `announce_mutation` {#function-announce-mutation}
+
+<div class="function-declaration" id="function-announce-mutation-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../protocol/protocol-message/protocol-response.html">protocol_response</a> announce_mutation(
+    <span class="k">const</span> <a href="../protocol/protocol-message/protocol-request.html">protocol_request</a> &amp;request,
+    std::string_view label,
+    <a href="../../../engine/core/json/document/json-document.html">core::json::document</a> result);</code></pre></div>
+
 #### `audit` {#function-audit}
 
 <div class="function-declaration" id="function-audit-1"><pre><code><span class="k">void</span> audit(
@@ -357,7 +383,10 @@ class CONJURE_API command_dispatcher
 <div class="function-declaration" id="function-conclude-mutation-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../protocol/protocol-message/protocol-response.html">protocol_response</a> conclude_mutation(
     <a href="../command-desc.html#symbol-command-flags">command_flags</a> flags,
     <span class="k">const</span> <a href="../protocol/protocol-message/protocol-request.html">protocol_request</a> &amp;request,
-    <a href="../editor-command/command-outcome.html">command_outcome</a> &amp;outcome);</code></pre></div>
+    <a href="../editor-command/command-outcome.html">command_outcome</a> &amp;outcome,
+    <span class="k">const</span> <a href="../command-dispatcher.html">scene_before</a> *before = nullptr);</code></pre></div>
+
+<p><code>before</code> is the state a scene edit began in; <code>null</code> when nobody noted it (an <code>ON_DISK</code> command, an asynchronous completion).</p>
 
 #### `dispatch_internal` {#function-dispatch-internal}
 
@@ -374,6 +403,11 @@ class CONJURE_API command_dispatcher
     <a href="../../../engine/core/types.html#symbol-u32">u32</a> clientId,
     <span class="k">bool</span> *outUnchanged);</code></pre></div>
 
+#### `excess_of` {#function-excess-of}
+
+<div class="function-declaration" id="function-excess-of-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../command-dispatcher.html">undo_excess</a> excess_of(
+    <span class="k">const</span> <a href="../undo-stack/undo-size.html">undo_size</a> &amp;size) <span class="k">const</span>;</code></pre></div>
+
 #### `keep_play_edits` {#function-keep-play-edits}
 
 <div class="function-declaration" id="function-keep-play-edits-1"><pre><code><span class="k">void</span> keep_play_edits(
@@ -389,6 +423,17 @@ class CONJURE_API command_dispatcher
 
 <div class="function-declaration" id="function-now-seconds-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/types.html#symbol-f64">f64</a> now_seconds() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
+#### `put_back` {#function-put-back}
+
+<div class="function-declaration" id="function-put-back-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../protocol/protocol-message/protocol-response.html">protocol_response</a> put_back(
+    <a href="../command-desc.html#symbol-command-flags">command_flags</a> flags,
+    <span class="k">const</span> <a href="../protocol/protocol-message/protocol-request.html">protocol_request</a> &amp;request,
+    <span class="k">const</span> <a href="../editor-command/command-outcome.html">command_outcome</a> &amp;outcome,
+    <span class="k">const</span> <a href="../command-dispatcher.html">undo_excess</a> &amp;excess,
+    <span class="k">const</span> <a href="../command-dispatcher.html">scene_before</a> *before);</code></pre></div>
+
+<p>Takes back a change whose undo record turned out too large, through its own inverse, and answers <code>UNDO_TOO_LARGE</code>. When the inverse fails the change stands: <code>INTERNAL</code>, and the history starts new.</p>
+
 #### `record` {#function-record}
 
 <div class="function-declaration" id="function-record-1"><pre><code><span class="k">void</span> record(
@@ -403,6 +448,20 @@ class CONJURE_API command_dispatcher
     <a href="../command-desc.html#symbol-command-flags">command_flags</a> flags,
     <span class="k">const</span> <a href="../protocol/protocol-message/protocol-request.html">protocol_request</a> &amp;request,
     <a href="../editor-command/command-outcome.html">command_outcome</a> &amp;outcome);</code></pre></div>
+
+#### `refuse_undo` {#function-refuse-undo}
+
+<div class="function-declaration" id="function-refuse-undo-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/result/result.html">core::result</a>&lt;<a href="../editor-command.html#symbol-undo-keeping">undo_keeping</a>&gt; refuse_undo(
+    <a href="../editor-command/command-invocation.html">command_invocation</a> &amp;invocation,
+    std::string_view label,
+    <span class="k">const</span> <a href="../command-dispatcher.html">undo_excess</a> &amp;excess) <span class="k">const</span>;</code></pre></div>
+
+#### `too_large` {#function-too-large}
+
+<div class="function-declaration" id="function-too-large-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/error/error.html">core::error</a> too_large(
+    std::string_view label,
+    <span class="k">const</span> <a href="../command-dispatcher.html">undo_excess</a> &amp;excess,
+    <a href="../../../engine/core/json/document/json-document.html">core::json::document</a> &amp;outDetails) <span class="k">const</span>;</code></pre></div>
 
 <!-- doc-content:notes:start -->
 

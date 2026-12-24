@@ -36,6 +36,8 @@ struct command_outcome
 <tr><td>public</td><td><code class="signature">replay</code></td><td><code class="signature">std::<wbr>optional&lt;<wbr><a href="command-request.html">command_<wbr>request</a>&gt;</code></td><td><code class="signature">std::nullopt</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">result</code></td><td><code class="signature"><a href="../../../engine/core/json/document/json-document.html">core::json::document</a></code></td><td><code class="signature">core::<wbr>json::<wbr>document::<wbr>object()</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">skip<wbr>Recording</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">unrecorded</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">unrecorded<wbr>Reason</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 </tbody>
 </table>
 

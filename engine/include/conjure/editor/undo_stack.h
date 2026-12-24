@@ -18,8 +18,9 @@
 // Undo as inverse commands (docs/design/04_editor.md D3, 2.2). An entry holds the inverses (applied in reverse
 // by history.undo) and the replays (applied forwards by history.redo); the dispatcher records one entry per
 // mutating command, or appends to the client's open transaction / the running batch. Depth 1024, about 256 MiB of
-// arguments and 4 GiB with the files kept in the project's undo folder (oldest evicted first), coalescing of
-// drag-style edits, frozen during play.
+// arguments and 4 GiB with the files kept in the project's undo folder, coalescing of drag-style edits, frozen during
+// play. A new step drops as many of the oldest as it needs. One that has no room even alone is never recorded: the
+// dispatcher refuses its command, or runs it unrecorded and starts the history new; a group becomes a step per command.
 
 namespace conjure::editor {
 
@@ -44,6 +45,16 @@ namespace conjure::editor {
         [[nodiscard]] u64 total() const noexcept {
             return u64{memory} + disk;
         }
+    };
+
+    /// <summary>
+    /// What became of a record or a step handed to the stack.
+    /// </summary>
+    enum class undo_push : u8 {
+        IGNORED = 0,    // frozen, or nothing to record
+        RECORDED,       // a step, or a part of one: coalesced into the top step, staged in an open transaction
+        SPLIT,          // a group too large for one step: a step per command
+        TOO_LARGE       // a command of it has no room even alone: the history started new after that command
     };
 
     struct CONJURE_API undo_entry {
@@ -104,10 +115,10 @@ namespace conjure::editor {
             /// Records one mutating command: appended to the client's open transaction when there is one
             /// (coalesced with the transaction's last record when the key and command match), coalesced into
             /// the top entry when the keys match (same non-zero key, same single command name: the new replay
-            /// replaces the old, the first inverse is kept), otherwise pushed as a new entry after discarding
-            /// the redo tail. Nothing is recorded while frozen.
+            /// replaces the old, the first inverse is kept) and the merged entry fits, otherwise pushed as a new entry
+            /// after discarding the redo tail. Nothing is recorded while frozen.
             /// </summary>
-            void record(
+            undo_push record(
               command_request replay,
               command_inverse inverse,
               std::string_view label,
@@ -116,9 +127,10 @@ namespace conjure::editor {
             );
 
             /// <summary>
-            /// Pushes a complete entry (a batch). Empty entries are ignored.
+            /// Pushes a complete entry (a batch). Empty entries are ignored. One that does not fit becomes an entry per
+            /// command, "<label> (1 of 3)", so when room is needed its own first commands go like any oldest step.
             /// </summary>
-            void push(undo_entry entry);
+            undo_push push(undo_entry entry);
 
             /// <summary>
             /// How the stack tells who made an entry from its client id as the entry is pushed (undo_entry::source):
@@ -132,10 +144,15 @@ namespace conjure::editor {
             [[nodiscard]] core::result<void> begin_transaction(std::string_view label, u32 clientId);
 
             /// <summary>
-            /// Closes the client's transaction and pushes it when it recorded anything. INVALID_REQUEST
+            /// Closes the client's transaction and pushes it when it recorded anything (push). INVALID_REQUEST
             /// when none is open.
             /// </summary>
-            [[nodiscard]] core::result<void> end_transaction(u32 clientId);
+            [[nodiscard]] core::result<undo_push> end_transaction(u32 clientId);
+
+            /// <summary>
+            /// What the client's open transaction has recorded so far; null when none is open.
+            /// </summary>
+            [[nodiscard]] const undo_entry *transaction_of(u32 clientId) const noexcept;
 
             /// <summary>
             /// True while the client has an open transaction.
@@ -179,7 +196,8 @@ namespace conjure::editor {
             /// Counts the entry an undo or redo has just applied anew: an undone or redone step moves files into the
             /// undo folder or out of it. When it needs more room than before and the limits are passed, the redo steps
             /// furthest from the cursor go first (the undone entry itself can be the last of them), then the oldest
-            /// undo steps. Returns how many redo steps were removed.
+            /// undo steps. A redone entry stays whatever its size until the next one is pushed: it can hold the only
+            /// copy of a file, and nobody was asked. Returns how many redo steps were removed.
             /// </summary>
             usize settle_step(bool afterUndo);
 
@@ -207,18 +225,19 @@ namespace conjure::editor {
             }
 
             /// <summary>
-            /// Changes the budget of the entries' memory and evicts the oldest entries until it holds.
+            /// Changes the budget of the entries' memory and evicts entries until it holds: the oldest undo steps,
+            /// then, with none left, the redo steps furthest from the cursor (a redo needs those before it).
             /// </summary>
             void set_byte_budget(usize bytes) noexcept;
 
             /// <summary>
-            /// Changes the limit of what the entries hold in memory and on disk together, and evicts the oldest
-            /// entries until it holds.
+            /// Changes the limit of what the entries hold in memory and on disk together, and evicts like
+            /// set_byte_budget.
             /// </summary>
             void set_size_limit(u64 bytes) noexcept;
 
             /// <summary>
-            /// Changes the depth cap and evicts the oldest entries until it holds (at least 1).
+            /// Changes the depth cap (at least 1) and evicts like set_byte_budget.
             /// </summary>
             void set_max_depth(usize depth) noexcept;
 
@@ -229,6 +248,16 @@ namespace conjure::editor {
             [[nodiscard]] u64 size_limit() const noexcept {
                 return mSizeLimit;
             }
+
+            /// <summary>
+            /// The most memory one entry may take: byte_budget(), or size_limit() when that is less.
+            /// </summary>
+            [[nodiscard]] usize memory_budget() const noexcept;
+
+            /// <summary>
+            /// Whether an otherwise empty history could hold an entry of this size.
+            /// </summary>
+            [[nodiscard]] bool fits(const undo_size &size) const noexcept;
 
             [[nodiscard]] usize max_depth() const noexcept {
                 return mMaxDepth;
@@ -283,6 +312,12 @@ namespace conjure::editor {
             void clear();
 
             /// <summary>
+            /// Forgets every entry and what open transactions recorded; those stay open. For a change that was not
+            /// recorded: nothing from before it can be taken back correctly any more.
+            /// </summary>
+            void start_new();
+
+            /// <summary>
             /// The memory an entry accounts for: its label, its command names and about what their arguments would
             /// take as JSON text. Nothing is written out for it.
             /// </summary>
@@ -293,8 +328,18 @@ namespace conjure::editor {
             /// </summary>
             [[nodiscard]] static undo_size size_of(const undo_entry &entry);
 
+            /// <summary>
+            /// size_of() an entry of this one command.
+            /// </summary>
+            [[nodiscard]] static undo_size size_of(
+              std::string_view label,
+              const command_request &replay,
+              const command_inverse &inverse
+            );
+
         private:
-            void push_entry(undo_entry entry);
+            undo_push push_entry(undo_entry entry);
+            void append(undo_entry entry);
             void evict();
             void drop_last_redo(usize blockedAt, bool expires);
             [[nodiscard]] bool is_over_size() const noexcept;

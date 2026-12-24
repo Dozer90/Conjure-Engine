@@ -71,19 +71,22 @@ namespace conjure::editor {
         }
 
         /// <summary>
-        /// The bytes of the files the entry's requests keep on disk, each file once.
+        /// The bytes of the files these requests keep on disk, each file once.
         /// </summary>
-        [[nodiscard]] u64 disk_of(const undo_entry &entry) {
+        [[nodiscard]] u64 disk_of(
+          std::span<const command_inverse> inverses,
+          std::span<const command_request> replays
+        ) {
             std::vector<const undo_payload *> counted = {};
             const auto count = [&](std::span<const std::shared_ptr<undo_payload>> payloads) {
                 for (const std::shared_ptr<undo_payload> &payload : payloads) {
                     counted.push_back(payload.get());
                 }
             };
-            for (const command_inverse &inverse : entry.undo) {
+            for (const command_inverse &inverse : inverses) {
                 count(inverse.payloads);
             }
-            for (const command_request &replay : entry.redo) {
+            for (const command_request &replay : replays) {
                 count(replay.payloads);
             }
             // Both directions of a step name the same files.
@@ -144,11 +147,22 @@ namespace conjure::editor {
     undo_size undo_stack::size_of(const undo_entry &entry) {
         undo_size size = {};
         size.memory = measure(entry);
-        size.disk = disk_of(entry);
+        size.disk = disk_of(entry.undo, entry.redo);
         return size;
     }
 
-    void undo_stack::record(
+    undo_size undo_stack::size_of(
+      std::string_view label,
+      const command_request &replay,
+      const command_inverse &inverse
+    ) {
+        undo_size size = {};
+        size.memory = label.size() + memory_of(replay) + memory_of(inverse);
+        size.disk = disk_of(std::span(&inverse, 1), std::span(&replay, 1));
+        return size;
+    }
+
+    undo_push undo_stack::record(
       command_request replay,
       command_inverse inverse,
       std::string_view label,
@@ -156,7 +170,7 @@ namespace conjure::editor {
       u64 coalesceKey
     ) {
         if (mFrozen) {
-            return;
+            return undo_push::IGNORED;
         }
         replay.clientId = clientId;
         replay.coalesceKey = coalesceKey;
@@ -172,32 +186,38 @@ namespace conjure::editor {
             ) {
                 transaction->redo.back() = std::move(replay);
                 expire_all(inverse.payloads);       // a state in the middle of the drag
-                return;
+                return undo_push::RECORDED;
             }
             transaction->undo.push_back(std::move(inverse));
             transaction->redo.push_back(std::move(replay));
             if (transaction->label.empty()) {
                 transaction->label = std::string(label);
             }
-            return;
+            return undo_push::RECORDED;
         }
 
         // Coalescing: the top undoable entry has the same non-zero key and the same single command.
         if (coalesceKey != 0 && mCursor > 0 && mCursor == mEntries.size()) {
             undo_entry &top = mEntries[mCursor - 1];
-            if (
-              top.coalesceKey == coalesceKey && top.clientId == clientId && top.single_command_name() == replay.name &&
-              support::merge_file_edits(top.redo.front(), replay)
-            ) {
+            const bool matches = top.coalesceKey == coalesceKey && top.clientId == clientId &&
+              top.single_command_name() == replay.name;
+            undo_size merged = {};
+            if (matches) {
+                merged.memory = top.byteSize - memory_of(top.redo.front()) + memory_of(replay);
+                merged.disk = disk_of(top.undo, std::span(&replay, 1));
+            }
+            // Asked in this order: merge_file_edits() already changes the entry.
+            if (matches && fits(merged) && support::merge_file_edits(top.redo.front(), replay)) {
                 subtract_size(top);
-                top.byteSize = top.byteSize - memory_of(top.redo.front()) + memory_of(replay);
                 top.redo.front() = std::move(replay);
                 expire_all(inverse.payloads);
-                top.diskBytes = disk_of(top);
+                top.byteSize = merged.memory;
+                top.diskBytes = merged.disk;
                 mBytes += top.byteSize;
                 mDiskBytes += top.diskBytes;
                 ++mRevision;
-                return;
+                evict();
+                return undo_push::RECORDED;
             }
         }
 
@@ -207,14 +227,14 @@ namespace conjure::editor {
         entry.redo.push_back(std::move(replay));
         entry.coalesceKey = coalesceKey;
         entry.clientId = clientId;
-        push_entry(std::move(entry));
+        return push_entry(std::move(entry));
     }
 
-    void undo_stack::push(undo_entry entry) {
+    undo_push undo_stack::push(undo_entry entry) {
         if (mFrozen || (entry.undo.empty() && entry.redo.empty())) {
-            return;
+            return undo_push::IGNORED;
         }
-        push_entry(std::move(entry));
+        return push_entry(std::move(entry));
     }
 
     core::result<void> undo_stack::begin_transaction(std::string_view label, u32 clientId) {
@@ -231,7 +251,7 @@ namespace conjure::editor {
         return core::result<void>::success();
     }
 
-    core::result<void> undo_stack::end_transaction(u32 clientId) {
+    core::result<undo_push> undo_stack::end_transaction(u32 clientId) {
         const auto position = std::find_if(mTransactions.begin(), mTransactions.end(), [clientId](const auto &pair) {
             return pair.first == clientId;
         });
@@ -243,19 +263,23 @@ namespace conjure::editor {
         }
         undo_entry entry = std::move(position->second);
         mTransactions.erase(position);
-        if (!entry.undo.empty() || !entry.redo.empty()) {
-            push_entry(std::move(entry));
+        if (entry.undo.empty() && entry.redo.empty()) {
+            return undo_push::IGNORED;
         }
-        return core::result<void>::success();
+        return push_entry(std::move(entry));
+    }
+
+    const undo_entry *undo_stack::transaction_of(u32 clientId) const noexcept {
+        for (const auto &pair : mTransactions) {
+            if (pair.first == clientId) {
+                return &pair.second;
+            }
+        }
+        return nullptr;
     }
 
     bool undo_stack::has_transaction(u32 clientId) const noexcept {
-        for (const auto &pair : mTransactions) {
-            if (pair.first == clientId) {
-                return true;
-            }
-        }
-        return false;
+        return transaction_of(clientId) != nullptr;
     }
 
     std::optional<undo_entry> undo_stack::pop_for_undo() {
@@ -330,7 +354,15 @@ namespace conjure::editor {
         if (dropped != 0) {
             ++mRevision;
         }
-        evict();
+        // The redone entry stays, and what the loop above put after it.
+        const usize keep = afterUndo ? 0 : 1 + (mCursor - blockedAt);
+        while (is_over_size() && mCursor > keep) {
+            subtract_size(mEntries.front());
+            mEntries.front().expire_files();
+            mEntries.pop_front();
+            --mCursor;
+            ++mRevision;
+        }
         return dropped;
     }
 
@@ -378,25 +410,39 @@ namespace conjure::editor {
     }
 
     void undo_stack::clear() {
+        start_new();
+        mTransactions.clear();
+    }
+
+    void undo_stack::start_new() {
         for (const undo_entry &entry : mEntries) {
             entry.expire_files();
         }
         mEntries.clear();
-        for (const auto &pair : mTransactions) {
+        for (auto &pair : mTransactions) {
             pair.second.expire_files();
+            pair.second.undo.clear();
+            pair.second.redo.clear();
         }
-        mTransactions.clear();
         mCursor = 0;
         mBytes = 0;
         mDiskBytes = 0;
         ++mRevision;
     }
 
+    usize undo_stack::memory_budget() const noexcept {
+        return static_cast<usize>(std::min(u64{mByteBudget}, mSizeLimit));
+    }
+
+    bool undo_stack::fits(const undo_size &size) const noexcept {
+        return size.memory <= mByteBudget && size.total() <= mSizeLimit;
+    }
+
     void undo_stack::set_source_resolver(std::function<undo_source(u32)> resolver) {
         mSourceOf = std::move(resolver);
     }
 
-    void undo_stack::push_entry(undo_entry entry) {
+    undo_push undo_stack::push_entry(undo_entry entry) {
         // A new record discards the redo tail. A deletion whose undo is blocked stays in effect, so it stays a step.
         const usize blockedAt = mCursor;
         while (mEntries.size() > mCursor) {
@@ -408,6 +454,39 @@ namespace conjure::editor {
         } else {
             entry.source = entry.clientId == 0 ? undo_source::EDITOR : undo_source::CLIENT;
         }
+        if (fits(size_of(entry))) {
+            append(std::move(entry));
+            return undo_push::RECORDED;
+        }
+        // Too large for one step. As one step per command it loses only what the room is needed for.
+        const usize count = entry.undo.size();
+        if (count < 2 || entry.redo.size() != count) {
+            entry.expire_files();
+            start_new();
+            return undo_push::TOO_LARGE;
+        }
+        undo_push outcome = undo_push::SPLIT;
+        for (usize index = 0; index < count; ++index) {
+            undo_entry step = {};
+            step.label = std::format("{} ({} of {})", entry.label, index + 1, count);
+            step.undo.push_back(std::move(entry.undo[index]));
+            step.redo.push_back(std::move(entry.redo[index]));
+            step.clientId = entry.clientId;
+            step.source = entry.source;
+            step.independent = entry.independent;
+            if (fits(size_of(step))) {
+                append(std::move(step));
+            } else {
+                // The limits were lowered after the command ran.
+                step.expire_files();
+                start_new();
+                outcome = undo_push::TOO_LARGE;
+            }
+        }
+        return outcome;
+    }
+
+    void undo_stack::append(undo_entry entry) {
         add_size(entry);
         mEntries.push_back(std::move(entry));
         mCursor = mEntries.size();
@@ -416,25 +495,17 @@ namespace conjure::editor {
     }
 
     void undo_stack::evict() {
-        while (!mEntries.empty() && (mEntries.size() > mMaxDepth || (is_over_size() && mEntries.size() > 1))) {
-            subtract_size(mEntries.front());
-            mEntries.front().expire_files();
-            mEntries.pop_front();
+        while (!mEntries.empty() && (mEntries.size() > mMaxDepth || is_over_size())) {
             if (mCursor > 0) {
+                subtract_size(mEntries.front());
+                mEntries.front().expire_files();
+                mEntries.pop_front();
                 --mCursor;
+            } else {
+                // Only redo steps are left. Each needs those before it.
+                drop_last_redo(mCursor, true);
             }
             ++mRevision;
-        }
-        if (!mEntries.empty() && is_over_size()) {
-            // A single entry above the budget stays: evicting it would lose the only undo step.
-            CONJURE_LOG_DEBUG(
-              LOG_EDITOR,
-              "undo stack: one entry of {} bytes in memory and {} on disk exceeds the limits of {} and {} together",
-              mBytes,
-              mDiskBytes,
-              mByteBudget,
-              mSizeLimit
-            );
         }
     }
 
@@ -502,7 +573,7 @@ namespace conjure::editor {
             return;
         }
         mActive = false;
-        const core::result<void> ended = mStack->end_transaction(mClientId);
+        const core::result<undo_push> ended = mStack->end_transaction(mClientId);
         if (!ended.has_value()) {
             CONJURE_LOG_WARN(LOG_EDITOR, "transaction_scope: {}", ended.get_error().message());
         }

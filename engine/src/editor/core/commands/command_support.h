@@ -512,6 +512,16 @@ namespace conjure::editor::support {
     [[nodiscard]] bool merge_file_edits(const command_request &first, command_request &next);
 
     /// <summary>
+    /// Lets the undo files of a change that is kept without an undo record be deleted: the request allowed that.
+    /// </summary>
+    void expire_undo_files(const command_outcome &outcome) noexcept;
+
+    /// <summary>
+    /// Whether an undo or redo left the files of 'edit' as they were, because something else had changed them.
+    /// </summary>
+    [[nodiscard]] bool was_left_alone(const std::shared_ptr<asset_edit> &edit);
+
+    /// <summary>
     /// Takes out of 'entry', which was undone, the deletions whose restore something else in the place still blocks:
     /// they are in effect, and hold the only copies of their files. An entry without requests when there are none.
     /// </summary>

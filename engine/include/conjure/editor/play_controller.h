@@ -233,6 +233,11 @@ namespace conjure::editor {
             void keep_file_edit(std::string_view command, command_request replay, command_inverse inverse);
 
             /// <summary>
+            /// Forgets the file edits kept so far: a change that was not recorded came after them.
+            /// </summary>
+            void drop_file_edits() noexcept;
+
+            /// <summary>
             /// The file edits kept in this play session so far (what the entry stop() pushes will hold); 0 while
             /// EDITING.
             /// </summary>

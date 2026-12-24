@@ -11,6 +11,7 @@
 #include "conjure/core/json/document.h"
 #include "conjure/core/log.h"
 #include "conjure/core/result.h"
+#include "conjure/core/types.h"
 #include "conjure/core/uuid.h"
 #include "conjure/editor/command_dispatcher.h"
 #include "conjure/editor/command_registry.h"
@@ -108,6 +109,87 @@ namespace {
 
     core::json::document child(std::string_view command, core::json::document args) {
         return core::json::object({{"cmd", command}, {"args", args}});
+    }
+
+    /// <summary>
+    /// Registers "test.blob" {bytes, grow?, fail?, asBatch?}: a scene edit that adds one to 'value', clears the
+    /// selection and whose undo record holds a text of 'bytes'. Its inverse "test.blob_back" takes the one away, fails
+    /// when told to, and its own record holds a text of 'grow' bytes. With asBatch the inverse is an editor.batch.
+    /// </summary>
+    void add_blob(command_registry &registry, const std::shared_ptr<i64> &value) {
+        command_descriptor blob = {};
+        blob.name = "test.blob";
+        blob.summary = "Adds one, with an undo record of the size asked for.";
+        blob.argsSchema = R"({"type":"object","additionalProperties":true})";
+        blob.resultSchema = R"({"type":"object"})";
+        blob.flags = command_flags::MUTATES;
+        blob.owner = "test";
+        blob.handler = [value](command_invocation &invocation) -> core::result<command_outcome> {
+            ++*value;
+            invocation.context.selection().clear();
+            const std::string text(static_cast<usize>(invocation.args["bytes"].as_u64()), 'x');
+            const core::json::document back = core::json::object({
+              {"text", std::string_view(text)},
+              {"grow", invocation.args["grow"].as_u64()},
+              {"fail", invocation.args["fail"].as_bool()},
+            });
+            command_outcome outcome = {};
+            outcome.label = "Blob";
+            outcome.inverse = command_inverse{"test.blob_back", back};
+            if (invocation.args["asBatch"].as_bool()) {
+                const core::json::document commands = core::json::array({child("test.blob_back", back)});
+                outcome.inverse = command_inverse{"editor.batch", core::json::object({{"commands", commands}})};
+            }
+            return outcome;
+        };
+        CONJURE_REQUIRE_OK(registry.add(std::move(blob)));
+
+        command_descriptor back = {};
+        back.name = "test.blob_back";
+        back.summary = "Takes the one of test.blob away.";
+        back.argsSchema = R"({"type":"object","additionalProperties":true})";
+        back.resultSchema = R"({"type":"object"})";
+        back.flags = command_flags::MUTATES;
+        back.owner = "test";
+        back.handler = [value](command_invocation &invocation) -> core::result<command_outcome> {
+            if (invocation.args["fail"].as_bool()) {
+                return core::make_error(protocol_error_code::IO_ERROR, "it stays as it is");
+            }
+            --*value;
+            const std::string text(static_cast<usize>(invocation.args["grow"].as_u64()), 'x');
+            command_outcome outcome = {};
+            outcome.label = "Blob back";
+            outcome.inverse = command_inverse{"test.blob", core::json::object({{"text", std::string_view(text)}})};
+            return outcome;
+        };
+        CONJURE_REQUIRE_OK(registry.add(std::move(back)));
+    }
+
+    core::json::document blob_of(usize bytes) {
+        return core::json::object({{"bytes", bytes}});
+    }
+
+    /// <summary>
+    /// Sends the request with allowUnrecorded.
+    /// </summary>
+    protocol_response send_allowed(
+      editor_test::headless_editor &editor,
+      std::string_view command,
+      core::json::document args
+    ) {
+        protocol_request request = request_of(command, std::move(args), editor.client_id());
+        request.allowUnrecorded = true;
+        std::optional<protocol_response> response = editor.context().dispatcher().dispatch(request);
+        REQUIRE(response.has_value());
+        return std::move(*response);
+    }
+
+    std::vector<std::string> undo_labels(editor_test::headless_editor &editor) {
+        std::vector<std::string> labels = {};
+        for (const undo_entry *entry : editor.context().undo().entries()) {
+            labels.push_back(entry->label);
+        }
+        return labels;
     }
 
     constexpr std::string_view FULL_TOKEN = "tok-7f3a9c41";
@@ -779,6 +861,245 @@ TEST_SUITE("editor/command_dispatcher") {
             CHECK(editor.context().dispatcher().dispatch(outer)->ok);
         }
         CHECK(*seen == std::vector<bool>{false, false, false});
+    }
+
+    TEST_CASE("regression - F756 a command whose undo record cannot fit is refused and changes nothing") {
+        editor_test::headless_editor editor = {};
+        const std::shared_ptr<i64> value = std::make_shared<i64>(0);
+        add_blob(editor.context().registry(), value);
+        const std::vector<core::uuid> guids = {
+          core::uuid::parse(editor.create_entity("first")).value(),
+          core::uuid::parse(editor.create_entity("second")).value(),
+        };
+        undo_stack &stack = editor.context().undo();
+        stack.set_byte_budget(64 * KIB);
+        std::string_view limit = "";
+        usize bytes = 0;
+        usize limitBytes = 0;
+        SUBCASE("above the memory of one step") {
+            limit = "memory";
+            bytes = 100 * KIB;
+            limitBytes = 64 * KIB;
+        }
+        SUBCASE("above a smaller size limit") {
+            stack.set_size_limit(32 * KIB);
+            limit = "size";
+            bytes = 40 * KIB;
+            limitBytes = 32 * KIB;
+        }
+        editor.context().selection().set(guids);
+        editor.context().set_scene_dirty(false);
+        editor.clear_events();
+        const std::vector<std::string> steps = undo_labels(editor);
+        CHECK(steps.size() == 2);
+        const u64 revision = editor.context().revision();
+
+        const protocol_response refused = editor.send("test.blob", blob_of(bytes));
+        REQUIRE_FALSE(refused.ok);
+        CHECK(refused.errorCode == protocol_error_code::UNDO_TOO_LARGE);
+        CHECK(refused.errorMessage.find("Nothing was changed.") != std::string::npos);
+        const core::json::value details = refused.errorDetails.root();
+        CHECK(details["label"].as_string() == "Blob");
+        CHECK(details["limit"].as_string() == limit);
+        CHECK(details["neededBytes"].as_u64() > bytes);
+        CHECK(details["limitBytes"].as_u64() == limitBytes);
+        CHECK(details["allowable"].as_bool());
+        CHECK_FALSE(details["reason"].as_string().empty());
+
+        CHECK(*value == 0);
+        CHECK(undo_labels(editor) == steps);
+        CHECK(editor.context().revision() == revision);
+        CHECK(scene_changed_count(editor) == 0);
+        CHECK_FALSE(editor.context().scene_dirty());
+        CHECK(editor.context().selection().size() == 2);
+        CHECK(editor.context().selection().primary() == guids.back());
+        CHECK(editor.warnings("UNDO_HISTORY_RESET").empty());
+    }
+
+    TEST_CASE("command_dispatcher - with allowUnrecorded a command too large to undo runs and the history starts new") {
+        editor_test::headless_editor editor = {};
+        const std::shared_ptr<i64> value = std::make_shared<i64>(0);
+        add_blob(editor.context().registry(), value);
+        (void) editor.create_entity("first");
+        editor.context().undo().set_byte_budget(64 * KIB);
+        // The flag changes nothing for a command that fits.
+        const protocol_response small = send_allowed(editor, "test.blob", blob_of(10));
+        REQUIRE(small.ok);
+        CHECK_FALSE(small.result.root().contains("unrecorded"));
+        CHECK(editor.context().undo().size() == 2);
+
+        editor.clear_events();
+        const u64 revision = editor.context().revision();
+        const testing::log_capture logs = {};
+        const protocol_response large = send_allowed(editor, "test.blob", blob_of(100 * KIB));
+        REQUIRE(large.ok);
+        CHECK(large.result.root()["unrecorded"].as_bool());
+        CHECK(large.result.root()["revision"].as_u64() == revision + 1);
+        CHECK(*value == 2);
+        CHECK(editor.context().undo().size() == 0);
+        CHECK(editor.context().scene_dirty());
+        CHECK(scene_changed_count(editor) == 1);
+        CHECK(logs.contains(core::log_level::WARN, "Blob: not recorded for undo."));
+        const std::vector<protocol_event> warnings = editor.warnings("UNDO_HISTORY_RESET");
+        REQUIRE(warnings.size() == 1);
+        CHECK(warnings.front().data.root()["cmd"].as_string() == "test.blob");
+    }
+
+    TEST_CASE("command_dispatcher - a change too large to undo that cannot be put back stands and is told") {
+        editor_test::headless_editor editor = {};
+        editor.log().allow_errors();
+        const std::shared_ptr<i64> value = std::make_shared<i64>(0);
+        add_blob(editor.context().registry(), value);
+        (void) editor.create_entity("first");
+        editor.context().undo().set_byte_budget(64 * KIB);
+        editor.context().set_scene_dirty(false);
+        editor.clear_events();
+        const u64 revision = editor.context().revision();
+        const protocol_response failed = editor.send(
+          "test.blob", core::json::object({{"bytes", 100 * KIB}, {"fail", true}})
+        );
+        REQUIRE_FALSE(failed.ok);
+        CHECK(failed.errorCode == protocol_error_code::INTERNAL);
+        CHECK(failed.errorMessage.find("it stays as it is") != std::string::npos);
+        CHECK(*value == 1);
+        CHECK(editor.context().undo().size() == 0);
+        CHECK(editor.context().scene_dirty());
+        CHECK(editor.context().revision() == revision + 1);
+        CHECK(scene_changed_count(editor) == 1);
+        CHECK(editor.warnings("UNDO_HISTORY_RESET").size() == 1);
+    }
+
+    TEST_CASE("editor.batch - a child too large to undo fails the batch, with or without allowUnrecorded") {
+        editor_test::headless_editor editor = {};
+        const std::shared_ptr<i64> value = std::make_shared<i64>(0);
+        add_blob(editor.context().registry(), value);
+        (void) editor.create_entity("first");
+        editor.context().undo().set_byte_budget(64 * KIB);
+        bool atomic = true;
+        bool asBatch = false;
+        SUBCASE("atomic") {
+        }
+        SUBCASE("the inverse of the child is itself a batch") {
+            asBatch = true;
+        }
+        SUBCASE("not atomic: the other children stand") {
+            atomic = false;
+        }
+        const core::json::document commands = core::json::array({
+          child("test.blob", blob_of(10)),
+          child("test.blob", blob_of(10)),
+          child("test.blob", core::json::object({{"bytes", 100 * KIB}, {"asBatch", asBatch}})),
+        });
+        const core::json::document args = core::json::object({{"commands", commands}, {"atomic", atomic}});
+        for (const bool allowed : {false, true}) {
+            CAPTURE(allowed);
+            *value = 0;
+            const usize steps = editor.context().undo().size();
+            const protocol_response response = allowed ? send_allowed(editor, "editor.batch", args) :
+              editor.send("editor.batch", args);
+            CHECK(response.ok == !atomic);
+            // Put back once. A batch that collected what takes the put-back back would make the change again.
+            CHECK(*value == (atomic ? 0 : 2));
+            CHECK(editor.context().undo().size() == (atomic ? steps : steps + 1));
+            if (atomic) {
+                CHECK(response.errorCode == protocol_error_code::UNDO_TOO_LARGE);
+                CHECK(response.errorDetails.root()["failedIndex"].as_i64() == 2);
+                CHECK_FALSE(response.errorDetails.root()["allowable"].as_bool(true));
+            }
+        }
+    }
+
+    TEST_CASE("command_dispatcher - a group too large for one step is recorded as one step per command") {
+        editor_test::headless_editor editor = {};
+        const std::shared_ptr<i64> value = std::make_shared<i64>(0);
+        add_blob(editor.context().registry(), value);
+        (void) editor.create_entity("first");
+        editor.context().undo().set_byte_budget(64 * KIB);
+        const core::json::document blob = blob_of(30 * KIB);
+        const testing::log_capture logs = {};
+        SUBCASE("a batch") {
+            const core::json::document commands = core::json::array({
+              child("test.blob", blob), child("test.blob", blob), child("test.blob", blob),
+            });
+            (void) editor.ok("editor.batch", core::json::object({{"label", "Blobs"}, {"commands", commands}}));
+        }
+        SUBCASE("a transaction") {
+            (void) editor.ok("editor.begin_transaction", core::json::object({{"label", "Blobs"}}));
+            for (usize index = 0; index < 3; ++index) {
+                (void) editor.ok("test.blob", blob);
+            }
+            (void) editor.ok("editor.end_transaction");
+        }
+        SUBCASE("a transaction its client left open") {
+            editor_test::parked_client client(editor);
+            CHECK(client.dispatch("editor.begin_transaction", core::json::object({{"label", "Blobs"}}))->ok);
+            for (usize index = 0; index < 3; ++index) {
+                CHECK(client.dispatch("test.blob", blob)->ok);
+            }
+            editor.context().dispatcher().cancel_client(client.client_id());
+        }
+        CHECK(undo_labels(editor) == std::vector<std::string>{"Blobs (2 of 3)", "Blobs (3 of 3)"});
+        const std::vector<protocol_event> warnings = editor.warnings("UNDO_STEP_SPLIT");
+        REQUIRE(warnings.size() == 1);
+        CHECK(warnings.front().data.root()["message"].as_string().find("The first 1 of 3") != std::string_view::npos);
+        CHECK(logs.contains(core::log_level::WARN, "one step per command"));
+        (void) editor.ok("history.undo");
+        CHECK(*value == 2);
+    }
+
+    TEST_CASE("command_dispatcher - an unrecorded command inside a transaction leaves it open and empty") {
+        editor_test::headless_editor editor = {};
+        const std::shared_ptr<i64> value = std::make_shared<i64>(0);
+        add_blob(editor.context().registry(), value);
+        (void) editor.create_entity("first");
+        undo_stack &stack = editor.context().undo();
+        stack.set_byte_budget(64 * KIB);
+        (void) editor.ok("editor.begin_transaction", core::json::object({{"label", "Blobs"}}));
+        (void) editor.ok("test.blob", blob_of(10));
+        REQUIRE(send_allowed(editor, "test.blob", blob_of(100 * KIB)).ok);
+        CHECK(stack.size() == 0);
+        REQUIRE(stack.has_transaction(editor.client_id()));
+        CHECK(stack.transaction_of(editor.client_id())->undo.empty());
+        (void) editor.ok("test.blob", blob_of(10));
+        (void) editor.ok("editor.end_transaction");
+        REQUIRE(stack.size() == 1);
+        CHECK(stack.entries().front()->undo.size() == 1);
+        (void) editor.ok("history.undo");
+        CHECK(*value == 2);
+    }
+
+    TEST_CASE("history.undo - a step is never refused for its size") {
+        editor_test::headless_editor editor = {};
+        const std::shared_ptr<i64> value = std::make_shared<i64>(0);
+        add_blob(editor.context().registry(), value);
+        editor.context().undo().set_byte_budget(64 * KIB);
+        // The record of the undo itself, which nobody keeps, would be too large.
+        (void) editor.ok("test.blob", core::json::object({{"bytes", 10}, {"grow", 100 * KIB}}));
+        CHECK(*value == 1);
+        (void) editor.ok("history.undo");
+        CHECK(*value == 0);
+        (void) editor.ok("history.redo");
+        CHECK(*value == 1);
+        CHECK(editor.context().undo().size() == 1);
+    }
+
+    TEST_CASE("command_dispatcher - an asynchronous mutation too large to undo is put back at its completion") {
+        editor_test::headless_editor editor = {};
+        async_rename command = {};
+        command.install(editor.context());
+        const std::string guid = editor.create_entity("Before");
+        editor_test::parked_client client(editor);
+        CHECK_FALSE(client.dispatch(async_rename::NAME, rename_args(guid, "After")).has_value());
+        editor.context().undo().set_byte_budget(1);
+        const u64 revision = editor.context().revision();
+        command.finish(editor.context(), 0);
+        const protocol_response answered = client.wait();
+        REQUIRE_FALSE(answered.ok);
+        CHECK(answered.errorCode == protocol_error_code::UNDO_TOO_LARGE);
+        CHECK(editor.context().revision() == revision);
+        const ecs::entity entity = editor.scene().find_guid(core::uuid::parse(guid).value());
+        REQUIRE_FALSE(entity.is_null());
+        CHECK(editor.scene().name_of(entity).to_string() == "Before");
     }
 
     TEST_CASE("command_dispatcher - execute runs a request in process for the local client") {

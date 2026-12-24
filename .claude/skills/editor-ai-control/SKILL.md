@@ -244,6 +244,12 @@ mode below), `read_only` (the command changes nothing, so an inspect-only sessio
   makes one entry of many, `editor.begin_transaction` / `editor.end_transaction` group a client's
   commands, `history.undo {"count":n}` / `history.redo` / `history.list` drive it. Undo is frozen while
   playing (`WRONG_PLAY_STATE`).
+- **A change too large to undo** (deleting or replacing a file larger than the undo limit) answers `UNDO_TOO_LARGE`
+  and changes nothing; `details` say `reason`, `neededBytes`, `limitBytes`, `limit` and `allowable`. The same request
+  with `"allowUnrecorded":true` beside `cmd` and `args` runs without an undo record (`"unrecorded":true` in the
+  result): the change is final and **the whole undo history is cleared**. Ask the user before you send it. Where
+  `allowable` is false (a child of `editor.batch`) send the command on its own instead. A batch or a transaction
+  whose commands fit only one by one is kept as one undo entry per command (`warning` `UNDO_STEP_SPLIT`).
 - **Play mode**: `play.start` snapshots the scene; `play.stop` restores it byte for byte. `play.pause`,
   `play.resume`, `play.step {"fixedSteps":n}` for deterministic stepping; `input.inject` feeds keys, buttons
   and taps. What an edit made while playing leaves behind depends on the command:
@@ -435,7 +441,8 @@ Events (`session.subscribe` chooses which a client gets):
 `STARTUP_SCENE_DELETED` with `path`, `STARTUP_SCENE_UNKNOWN` with `path` (a `project.set_settings` that names a
 startup scene which is no known asset, or an asset that is no scene: it is saved, and the game refuses to start until
 a scene is there),
-`STARTUP_SCENE_FAILED`, and `PROJECT_OPEN_FAILED` with `project`. The two about a deleted or unknown startup scene
+`STARTUP_SCENE_FAILED`, `UNDO_HISTORY_RESET` with `cmd` (a command ran unrecorded, so the undo history starts again
+from empty), `UNDO_STEP_SPLIT`, and `PROJECT_OPEN_FAILED` with `project`. The two about a deleted or unknown startup scene
 are also logged at WARN, so a client that reads `log` events sees each twice.
 
 `PROJECT_OPEN_FAILED {message, project}` goes to every client when a `project.open` that was answered (`pending:

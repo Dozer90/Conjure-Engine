@@ -127,16 +127,23 @@ class CONJURE_API undo_stack
 
 #### `end_transaction` {#function-end-transaction}
 
-<div class="function-declaration" id="function-end-transaction-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; end_transaction(
+<div class="function-declaration" id="function-end-transaction-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/result/result.html">core::result</a>&lt;<a href="../undo-stack.html#symbol-undo-push">undo_push</a>&gt; end_transaction(
     <a href="../../../engine/core/types.html#symbol-u32">u32</a> clientId);</code></pre></div>
 
-<p>Closes the client&#x27;s transaction and pushes it when it recorded anything. <code>INVALID_REQUEST</code> when none is open.</p>
+<p>Closes the client&#x27;s transaction and pushes it when it recorded anything (push). <code>INVALID_REQUEST</code> when none is open.</p>
 
 #### `entries` {#function-entries}
 
 <div class="function-declaration" id="function-entries-1"><pre><code>[[<span class="na">nodiscard</span>]] std::vector&lt;<span class="k">const</span> <a href="undo-entry.html">undo_entry</a> *&gt; entries() <span class="k">const</span>;</code></pre></div>
 
 <p>Every entry, oldest first (entries below <code><a href="#function-cursor-1">cursor</a>()</code> are undoable).</p>
+
+#### `fits` {#function-fits}
+
+<div class="function-declaration" id="function-fits-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> fits(
+    <span class="k">const</span> <a href="undo-size.html">undo_size</a> &amp;size) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Whether an otherwise empty history could hold an entry of this size.</p>
 
 #### `frozen` {#function-frozen}
 
@@ -173,6 +180,12 @@ class CONJURE_API undo_stack
 
 <p>The memory an entry accounts for: its label, its command names and about what their arguments would take as JSON text. Nothing is written out for it.</p>
 
+#### `memory_budget` {#function-memory-budget}
+
+<div class="function-declaration" id="function-memory-budget-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/types.html#symbol-usize">usize</a> memory_budget() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The most memory one entry may take: <code><a href="#function-byte-budget-1">byte_budget</a>()</code>, or <code><a href="#function-size-limit-1">size_limit</a>()</code> when that is less.</p>
+
 #### `pop_for_redo` {#function-pop-for-redo}
 
 <div class="function-declaration" id="function-pop-for-redo-1"><pre><code>[[<span class="na">nodiscard</span>]] std::optional&lt;<a href="undo-entry.html">undo_entry</a>&gt; pop_for_redo();</code></pre></div>
@@ -187,21 +200,21 @@ class CONJURE_API undo_stack
 
 #### `push` {#function-push}
 
-<div class="function-declaration" id="function-push-1"><pre><code><span class="k">void</span> push(
+<div class="function-declaration" id="function-push-1"><pre><code><a href="../undo-stack.html#symbol-undo-push">undo_push</a> push(
     <a href="undo-entry.html">undo_entry</a> entry);</code></pre></div>
 
-<p>Pushes a complete entry (a batch). Empty entries are ignored.</p>
+<p>Pushes a complete entry (a batch). Empty entries are ignored. One that does not fit becomes an entry per command, &quot;&lt;label&gt; (1 of 3)&quot;, so when room is needed its own first commands go like any oldest step.</p>
 
 #### `record` {#function-record}
 
-<div class="function-declaration" id="function-record-1"><pre><code><span class="k">void</span> record(
+<div class="function-declaration" id="function-record-1"><pre><code><a href="../undo-stack.html#symbol-undo-push">undo_push</a> record(
     <a href="../editor-command/command-request.html">command_request</a> replay,
     <a href="../editor-command/command-inverse.html">command_inverse</a> inverse,
     std::string_view label,
     <a href="../../../engine/core/types.html#symbol-u32">u32</a> clientId,
     <a href="../../../engine/core/types.html#symbol-u64">u64</a> coalesceKey);</code></pre></div>
 
-<p>Records one mutating command: appended to the client&#x27;s open transaction when there is one (coalesced with the transaction&#x27;s last record when the key and command match), coalesced into the top entry when the keys match (same non-zero key, same single command name: the new replay replaces the old, the first inverse is kept), otherwise pushed as a new entry after discarding the redo tail. Nothing is recorded while frozen.</p>
+<p>Records one mutating command: appended to the client&#x27;s open transaction when there is one (coalesced with the transaction&#x27;s last record when the key and command match), coalesced into the top entry when the keys match (same non-zero key, same single command name: the new replay replaces the old, the first inverse is kept) and the merged entry fits, otherwise pushed as a new entry after discarding the redo tail. Nothing is recorded while frozen.</p>
 
 #### `revision` {#function-revision}
 
@@ -214,7 +227,7 @@ class CONJURE_API undo_stack
 <div class="function-declaration" id="function-set-byte-budget-1"><pre><code><span class="k">void</span> set_byte_budget(
     <a href="../../../engine/core/types.html#symbol-usize">usize</a> bytes) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Changes the budget of the entries&#x27; memory and evicts the oldest entries until it holds.</p>
+<p>Changes the budget of the entries&#x27; memory and evicts entries until it holds: the oldest undo steps, then, with none left, the redo steps furthest from the cursor (a redo needs those before it).</p>
 
 #### `set_frozen` {#function-set-frozen}
 
@@ -226,14 +239,14 @@ class CONJURE_API undo_stack
 <div class="function-declaration" id="function-set-max-depth-1"><pre><code><span class="k">void</span> set_max_depth(
     <a href="../../../engine/core/types.html#symbol-usize">usize</a> depth) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Changes the depth cap and evicts the oldest entries until it holds (at least 1).</p>
+<p>Changes the depth cap (at least 1) and evicts like <code>set_byte_budget</code>.</p>
 
 #### `set_size_limit` {#function-set-size-limit}
 
 <div class="function-declaration" id="function-set-size-limit-1"><pre><code><span class="k">void</span> set_size_limit(
     <a href="../../../engine/core/types.html#symbol-u64">u64</a> bytes) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Changes the limit of what the entries hold in memory and on disk together, and evicts the oldest entries until it holds.</p>
+<p>Changes the limit of what the entries hold in memory and on disk together, and evicts like <code>set_byte_budget</code>.</p>
 
 #### `set_source_resolver` {#function-set-source-resolver}
 
@@ -247,7 +260,7 @@ class CONJURE_API undo_stack
 <div class="function-declaration" id="function-settle-step-1"><pre><code><a href="../../../engine/core/types.html#symbol-usize">usize</a> settle_step(
     <span class="k">bool</span> afterUndo);</code></pre></div>
 
-<p>Counts the entry an undo or redo has just applied anew: an undone or redone step moves files into the undo folder or out of it. When it needs more room than before and the limits are passed, the redo steps furthest from the cursor go first (the undone entry itself can be the last of them), then the oldest undo steps. Returns how many redo steps were removed.</p>
+<p>Counts the entry an undo or redo has just applied anew: an undone or redone step moves files into the undo folder or out of it. When it needs more room than before and the limits are passed, the redo steps furthest from the cursor go first (the undone entry itself can be the last of them), then the oldest undo steps. A redone entry stays whatever its size until the next one is pushed: it can hold the only copy of a file, and nobody was asked. Returns how many redo steps were removed.</p>
 
 #### `size` {#function-size}
 
@@ -264,11 +277,31 @@ class CONJURE_API undo_stack
 
 <p><code><a href="#function-measure-1">measure</a>()</code>, and the bytes of the files the entry&#x27;s requests keep on disk now, each file once.</p>
 
+<div class="function-declaration" id="function-size-of-2"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <a href="undo-size.html">undo_size</a> size_of(
+    std::string_view label,
+    <span class="k">const</span> <a href="../editor-command/command-request.html">command_request</a> &amp;replay,
+    <span class="k">const</span> <a href="../editor-command/command-inverse.html">command_inverse</a> &amp;inverse);</code></pre></div>
+
+<p><code><a href="#function-size-of-1">size_of</a>()</code> an entry of this one command.</p>
+
+#### `start_new` {#function-start-new}
+
+<div class="function-declaration" id="function-start-new-1"><pre><code><span class="k">void</span> start_new();</code></pre></div>
+
+<p>Forgets every entry and what open transactions recorded; those stay open. For a change that was not recorded: nothing from before it can be taken back correctly any more.</p>
+
 #### `total_size` {#function-total-size}
 
 <div class="function-declaration" id="function-total-size-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/types.html#symbol-u64">u64</a> total_size() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 <p><code><a href="#function-byte-size-1">byte_size</a>()</code> and <code><a href="#function-disk-size-1">disk_size</a>()</code> together: what <code><a href="#function-size-limit-1">size_limit</a>()</code> limits.</p>
+
+#### `transaction_of` {#function-transaction-of}
+
+<div class="function-declaration" id="function-transaction-of-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> <a href="undo-entry.html">undo_entry</a> *transaction_of(
+    <a href="../../../engine/core/types.html#symbol-u32">u32</a> clientId) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>What the client&#x27;s open transaction has recorded so far; <code>null</code> when none is open.</p>
 
 ### Private
 
@@ -276,6 +309,11 @@ class CONJURE_API undo_stack
 
 <div class="function-declaration" id="function-add-size-1"><pre><code><span class="k">void</span> add_size(
     <a href="undo-entry.html">undo_entry</a> &amp;entry);</code></pre></div>
+
+#### `append` {#function-append}
+
+<div class="function-declaration" id="function-append-1"><pre><code><span class="k">void</span> append(
+    <a href="undo-entry.html">undo_entry</a> entry);</code></pre></div>
 
 #### `drop_last_redo` {#function-drop-last-redo}
 
@@ -298,7 +336,7 @@ class CONJURE_API undo_stack
 
 #### `push_entry` {#function-push-entry}
 
-<div class="function-declaration" id="function-push-entry-1"><pre><code><span class="k">void</span> push_entry(
+<div class="function-declaration" id="function-push-entry-1"><pre><code><a href="../undo-stack.html#symbol-undo-push">undo_push</a> push_entry(
     <a href="undo-entry.html">undo_entry</a> entry);</code></pre></div>
 
 #### `subtract_size` {#function-subtract-size}

@@ -11,8 +11,10 @@
 #include "conjure/editor/command_dispatcher.h"
 #include "conjure/editor/editor_context.h"
 #include "conjure/editor/editor_error.h"
+#include "conjure/editor/play_controller.h"
 #include "conjure/editor/protocol/protocol_message.h"
 #include "conjure/editor/undo_stack.h"
+#include "editor/core/commands/command_support.h"
 #include "editor/core/undo_payload_store.h"
 
 #include <algorithm>
@@ -20,9 +22,12 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 // The asset commands with files too large for the undo history (docs/design/04_editor.md D3, F756): such a file is
@@ -99,6 +104,25 @@ namespace {
 
     void delete_asset(editor_test::headless_editor &editor, std::string_view name) {
         (void) editor.ok("asset.delete", core::json::object({{"asset", name}}));
+    }
+
+    /// <summary>
+    /// Sends the request with allowUnrecorded.
+    /// </summary>
+    protocol_response send_allowed(
+      editor_test::headless_editor &editor,
+      std::string_view command,
+      core::json::document args
+    ) {
+        protocol_request request = {};
+        request.id = make_id(1);
+        request.command = std::string(command);
+        request.args = std::move(args);
+        request.clientId = editor.client_id();
+        request.allowUnrecorded = true;
+        std::optional<protocol_response> response = editor.context().dispatcher().dispatch(request);
+        REQUIRE(response.has_value());
+        return std::move(*response);
     }
 
     /// <summary>
@@ -367,6 +391,206 @@ TEST_SUITE("editor/asset_undo_files") {
         CHECK(undone.root()["message"].as_string().find("cannot be redone") != std::string_view::npos);
     }
 
+    TEST_CASE("regression - F756 asset.delete of a file too large to undo is refused before anything is removed") {
+        editor_test::headless_editor editor = {};
+        const std::string text = padded_material(0.5f, 100 * KIB);
+        import_text(editor, "stone.cmat", text);
+        import_text(editor, "large.cmat", padded_material(0.5f));
+        editor.context().undo().set_size_limit(64 * KIB);
+        const usize steps = editor.context().undo().size();
+        CHECK(steps == 2);
+        core::json::document args = {};
+        bool stoneStays = false;
+        SUBCASE("held in memory") {
+            args = core::json::object({{"asset", "stone.cmat"}});
+        }
+        SUBCASE("held on disk") {
+            args = core::json::object({{"asset", "large.cmat"}});
+            stoneStays = true;
+        }
+        SUBCASE("a selection") {
+            args = core::json::object({{"assets", core::json::array({"stone.cmat", "large.cmat"})}});
+        }
+        const protocol_response refused = editor.send("asset.delete", args);
+        REQUIRE_FALSE(refused.ok);
+        CHECK(refused.errorCode == protocol_error_code::UNDO_TOO_LARGE);
+        CHECK(refused.errorDetails.root()["limit"].as_string() == "size");
+        CHECK(refused.errorDetails.root()["allowable"].as_bool());
+        CHECK(editor_test::read_text_file(asset_file(editor, "stone.cmat")) == text);
+        CHECK(std::filesystem::exists(asset_file(editor, "large.cmat")));
+        CHECK(undo_files(editor).empty());
+        CHECK(editor.context().undo().size() == steps);
+
+        // Allowed, it goes for good: no copy is kept and the history starts new.
+        editor.clear_events();
+        const protocol_response deleted = send_allowed(editor, "asset.delete", args);
+        REQUIRE(deleted.ok);
+        CHECK(deleted.result.root()["unrecorded"].as_bool());
+        CHECK(undo_files(editor).empty());
+        CHECK(editor.context().undo().size() == 0);
+        CHECK(editor.warnings("UNDO_HISTORY_RESET").size() == 1);
+        CHECK(std::filesystem::exists(asset_file(editor, "stone.cmat")) == stoneStays);
+    }
+
+    TEST_CASE("asset.delete - an open scene too large to undo is deleted and closed when allowed") {
+        editor_test::headless_editor editor = {};
+        (void) editor.create_entity("Kept");
+        (void) editor.ok("scene.save");
+        const std::string scene = std::string(editor.context().scene_path());
+        editor.context().undo().set_size_limit(64);
+        const core::json::document args = core::json::object({
+          {"asset", std::string_view(scene)}, {"closeOpenScene", true},
+        });
+        CHECK(editor.fail("asset.delete", args) == protocol_error_code::UNDO_TOO_LARGE);
+        CHECK(editor.context().has_scene());
+        CHECK(editor.context().filesystem().exists(scene));
+        const protocol_response deleted = send_allowed(editor, "asset.delete", args);
+        REQUIRE(deleted.ok);
+        CHECK(deleted.result.root()["unrecorded"].as_bool());
+        CHECK(deleted.result.root()["closedScene"].as_bool());
+        CHECK_FALSE(editor.context().has_scene());
+        CHECK_FALSE(editor.context().filesystem().exists(scene));
+        CHECK(editor.context().undo().size() == 0);
+    }
+
+    TEST_CASE("regression - F756 a file too large to keep is replaced or changed only when that is allowed") {
+        editor_test::headless_editor editor = {};
+        const std::string before = padded_material(0.25f, 100 * KIB);
+        const std::string after = padded_material(0.75f, 64);
+        import_text(editor, "stone.cmat", before);
+        const std::filesystem::path source = editor.project_directory() / "incoming" / "after.cmat";
+        write_file(source, after);
+        editor.context().undo().set_size_limit(64 * KIB);
+        std::string_view command = "";
+        core::json::document args = {};
+        SUBCASE("asset.import") {
+            command = "asset.import";
+            args = core::json::object({
+              {"source", source.generic_string()}, {"destination", "stone.cmat"}, {"overwrite", true},
+            });
+        }
+        SUBCASE("asset.restore") {
+            command = "asset.restore";
+            args = core::json::object({
+              {"path", "assets://stone.cmat"},
+              {"contentBase64", support::base64_encode(std::as_bytes(std::span(after)))},
+            });
+        }
+        SUBCASE("asset.set") {
+            command = "asset.set";
+            args = core::json::object({{"asset", "stone.cmat"}, {"path", "metallicFactor"}, {"value", 0.75}});
+        }
+        CAPTURE(command);
+        const std::filesystem::path file = asset_file(editor, "stone.cmat");
+        const usize steps = editor.context().undo().size();
+        CHECK(editor.fail(command, args) == protocol_error_code::UNDO_TOO_LARGE);
+        CHECK(editor_test::read_text_file(file) == before);
+        CHECK(editor.context().undo().size() == steps);
+
+        const protocol_response allowed = send_allowed(editor, command, args);
+        REQUIRE(allowed.ok);
+        CHECK(allowed.result.root()["unrecorded"].as_bool());
+        const std::string now = editor_test::read_text_file(file);
+        CHECK(now != before);
+        if (command != "asset.set") {
+            CHECK(now == after);
+        }
+        CHECK(editor.context().undo().size() == 0);
+    }
+
+    TEST_CASE("asset.import - a new file never asks, however small the undo limit is") {
+        editor_test::headless_editor editor = {};
+        editor.context().undo().set_size_limit(64 * KIB);
+        import_text(editor, "large.cmat", padded_material(0.5f));
+        CHECK(editor.context().undo().size() == 1);
+        (void) editor.ok("history.undo");
+        CHECK_FALSE(std::filesystem::exists(asset_file(editor, "large.cmat")));
+    }
+
+    TEST_CASE("asset commands - a file whose undo copy can be kept nowhere needs the permission") {
+        editor_test::headless_editor editor = {};
+        const std::string before = padded_material(0.25f);
+        import_text(editor, "large.cmat", before);
+        const std::filesystem::path source = editor.project_directory() / "incoming" / "after.cmat";
+        write_file(source, padded_material(0.75f, 64));
+        block_undo_folder(editor);
+        editor.context().undo().set_byte_budget(64 * KIB);
+        std::string_view command = "";
+        core::json::document args = {};
+        SUBCASE("asset.delete") {
+            command = "asset.delete";
+            args = core::json::object({{"asset", "large.cmat"}});
+        }
+        SUBCASE("asset.import") {
+            command = "asset.import";
+            args = core::json::object({
+              {"source", source.generic_string()}, {"destination", "large.cmat"}, {"overwrite", true},
+            });
+        }
+        SUBCASE("asset.set") {
+            command = "asset.set";
+            args = core::json::object({{"asset", "large.cmat"}, {"path", "metallicFactor"}, {"value", 0.75}});
+        }
+        CAPTURE(command);
+        const std::filesystem::path file = asset_file(editor, "large.cmat");
+        const usize steps = editor.context().undo().size();
+        const protocol_response refused = editor.send(command, args);
+        REQUIRE_FALSE(refused.ok);
+        CHECK(refused.errorCode == protocol_error_code::UNDO_TOO_LARGE);
+        CHECK(refused.errorDetails.root()["limit"].as_string() == "copy");
+        CHECK(editor_test::read_text_file(file) == before);
+        CHECK(editor.context().undo().size() == steps);
+
+        const protocol_response allowed = send_allowed(editor, command, args);
+        REQUIRE(allowed.ok);
+        CHECK(allowed.result.root()["unrecorded"].as_bool());
+        CHECK(editor.context().undo().size() == 0);
+        if (command == "asset.delete") {
+            CHECK_FALSE(std::filesystem::exists(file));
+        } else {
+            CHECK(editor_test::read_text_file(file) != before);
+        }
+        // Nothing that was set aside for a moment stays beside the asset.
+        for (const auto &entry : std::filesystem::directory_iterator(file.parent_path())) {
+            CHECK(entry.path().filename().string().find(".tmp") == std::string::npos);
+        }
+    }
+
+    TEST_CASE("asset.delete - too large while playing is refused, and allowed takes the session's file edits along") {
+        editor_test::headless_editor editor = {};
+        import_text(editor, "stone.cmat", padded_material(0.5f, 100 * KIB));
+        editor.context().undo().set_size_limit(64 * KIB);
+        (void) editor.ok("play.start");
+        (void) editor.ok("asset.create_folder", core::json::object({{"path", "folder"}}));
+        CHECK(editor.context().play().kept_file_edits() == 1);
+        const core::json::document args = core::json::object({{"asset", "stone.cmat"}});
+        CHECK(editor.fail("asset.delete", args) == protocol_error_code::UNDO_TOO_LARGE);
+        CHECK(editor.context().play().kept_file_edits() == 1);
+        REQUIRE(send_allowed(editor, "asset.delete", args).ok);
+        CHECK(editor.context().play().kept_file_edits() == 0);
+        (void) editor.ok("play.stop");
+        CHECK(editor.context().undo().size() == 0);
+    }
+
+    TEST_CASE("play.stop - file edits too large for one step become one step each") {
+        editor_test::headless_editor editor = {};
+        import_text(editor, "first.cmat", padded_material(0.5f, 36 * KIB));
+        import_text(editor, "second.cmat", padded_material(0.5f, 36 * KIB));
+        editor.context().undo().set_size_limit(64 * KIB);
+        (void) editor.ok("play.start");
+        delete_asset(editor, "first.cmat");
+        delete_asset(editor, "second.cmat");
+        editor.clear_events();
+        (void) editor.ok("play.stop");
+        CHECK(editor.warnings("UNDO_STEP_SPLIT").size() == 1);
+        // As base64 each takes 48 KiB, so there is room for one.
+        REQUIRE(editor.context().undo().size() == 1);
+        CHECK(editor.context().undo().entries().front()->label == "File changes during play (2 of 2)");
+        (void) editor.ok("history.undo");
+        CHECK(std::filesystem::exists(asset_file(editor, "second.cmat")));
+        CHECK_FALSE(std::filesystem::exists(asset_file(editor, "first.cmat")));
+    }
+
     TEST_CASE("asset commands - only history may name undo files") {
         editor_test::headless_editor editor = {};
         import_text(editor, "large.cmat", padded_material(0.5f));
@@ -630,6 +854,10 @@ TEST_SUITE("editor/asset_undo_files") {
             (void) editor.ok("history.undo");
             CHECK(undo_files(editor).size() == 1);
             (void) editor.ok("asset.create_folder", core::json::object({{"path", "new"}}));
+        }
+        SUBCASE("the size limit") {
+            delete_asset(editor, "large.cmat");
+            editor.context().undo().set_size_limit(64 * KIB);
         }
         CHECK(undo_files(editor).empty());
         CHECK_FALSE(std::filesystem::exists(recovered_folder(editor)));

@@ -276,7 +276,7 @@ namespace conjure::editor::support {
         }
 
         core::result<command_outcome> editor_end_transaction(command_invocation &invocation) {
-            CONJURE_TRY(invocation.context.undo().end_transaction(invocation.clientId));
+            CONJURE_TRY(invocation.context.end_transaction(invocation.clientId));
             command_outcome outcome = {};
             outcome.result = core::json::object({{"entries", invocation.context.undo().size()}});
             return outcome;

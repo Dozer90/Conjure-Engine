@@ -241,6 +241,13 @@ class CONJURE_API editor_context
 
 <p>Emits <code>selection.changed</code> with <code><a href="#function-selection-payload-1">selection_payload</a>()</code>. The selection&#x27;s <code>on_changed</code> and <code>play.stop</code> both emit through it, so every <code>selection.changed</code> has the same shape.</p>
 
+#### `end_transaction` {#function-end-transaction}
+
+<div class="function-declaration" id="function-end-transaction-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; end_transaction(
+    <a href="../../../engine/core/types.html#symbol-u32">u32</a> clientId);</code></pre></div>
+
+<p><code><a href="#function-undo-1">undo</a>()</code>.<code><a href="#function-end-transaction-1">end_transaction</a>()</code>, and tells the same.</p>
+
 #### `engine` {#function-engine}
 
 <div class="function-declaration" id="function-engine-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/engine/application/application.html">engine::application</a> &amp;engine() <span class="k">noexcept</span>;</code></pre></div>
@@ -431,6 +438,13 @@ class CONJURE_API editor_context
 <p>The editor&#x27;s copy of the project (mutable: <code>project.set_settings</code> edits and saves it).</p>
 
 <div class="function-declaration" id="function-project-2"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> <a href="../../../engine/engine/project/project.html">engine::project</a> *project() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+#### `push_undo_step` {#function-push-undo-step}
+
+<div class="function-declaration" id="function-push-undo-step-1"><pre><code><a href="../undo-stack.html#symbol-undo-push">undo_push</a> push_undo_step(
+    <a href="../undo-stack/undo-entry.html">undo_entry</a> entry);</code></pre></div>
+
+<p><code><a href="#function-undo-1">undo</a>()</code>.<code>push()</code>, and tells when the step was too large to be one: a <code>WARN</code> and warning {code: &quot;<code>UNDO_STEP_SPLIT</code>&quot;} saying how many of its commands can no longer be undone.</p>
 
 #### `raise_trust_prompt` {#function-raise-trust-prompt}
 
@@ -697,6 +711,15 @@ class CONJURE_API editor_context
 
 <p>Records the viewport&#x27;s width / height; a value that is not finite or not positive is ignored.</p>
 
+#### `start_new_history` {#function-start-new-history}
+
+<div class="function-declaration" id="function-start-new-history-1"><pre><code><span class="k">void</span> start_new_history(
+    std::string_view command,
+    std::string_view label,
+    std::string_view reason);</code></pre></div>
+
+<p>Starts the undo history new after <code>command</code> changed something without an undo record: every step, what open transactions recorded and the file edits the play session kept go, since none of them can be taken back correctly across that change. A <code>WARN</code> and warning {code: &quot;<code>UNDO_HISTORY_RESET</code>&quot;, message, cmd}.</p>
+
 #### `sync_themes` {#function-sync-themes}
 
 <div class="function-declaration" id="function-sync-themes-1"><pre><code><span class="k">void</span> sync_themes();</code></pre></div>
@@ -853,6 +876,15 @@ class CONJURE_API editor_context
 <div class="function-declaration" id="function-requests-go-first-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> requests_go_first() <span class="k">const</span>;</code></pre></div>
 
 <p>True while requests of clients go before the action of the person that waits for its imports: all that wait, for an action that needs the whole list, and otherwise those that can change the scene or the play state. What such a request started has to end too (an <code>editor.exec_file</code>).</p>
+
+#### `tell_undo_push` {#function-tell-undo-push}
+
+<div class="function-declaration" id="function-tell-undo-push-1"><pre><code><span class="k">void</span> tell_undo_push(
+    <a href="../undo-stack.html#symbol-undo-push">undo_push</a> pushed,
+    std::string_view label,
+    <a href="../../../engine/core/types.html#symbol-usize">usize</a> commands);</code></pre></div>
+
+<p><code><a href="#function-push-undo-step-1">push_undo_step</a>()</code> and <code><a href="#function-end-transaction-1">end_transaction</a>()</code>: the notice about a step of <code>commands</code> commands, when one is due.</p>
 
 <!-- doc-content:notes:start -->
 

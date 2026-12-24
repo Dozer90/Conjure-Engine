@@ -30,6 +30,19 @@ kind: header
 |---|---|
 | [`async_reply`](editor-command/async-reply.md) | The handle an <code>ASYNC</code> handler keeps to answer later. Copyable (a job completion captures it by value); the completion itself runs on the main thread. A second completion is a programmer error (asserted, ignored). |
 
+## Enumerations
+
+### `undo_keeping` {#symbol-undo-keeping}
+
+```cpp
+enum class undo_keeping : u8 {
+    RECORDED = 0,
+    UNRECORDED      // the record would be too large and the request allows a run without one
+};
+```
+
+Whether a command keeps an undo record of its change (<code>command_dispatcher::reserve_undo</code>).
+
 ## Type Aliases
 
 ### `command_handler` {#symbol-command-handler}

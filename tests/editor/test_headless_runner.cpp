@@ -209,6 +209,30 @@ TEST_SUITE("editor/headless_runner") {
         CHECK(*seen == std::vector<bool>{true, false});
     }
 
+    TEST_CASE("headless_runner - a file stops at UNDO_TOO_LARGE and passes with allowUnrecorded on that line") {
+        editor_test::headless_editor editor = {};
+        editor.context().undo().set_byte_budget(1);
+        bool allowed = false;
+        SUBCASE("without the flag") {
+        }
+        SUBCASE("with the flag") {
+            allowed = true;
+        }
+        CAPTURE(allowed);
+        const std::string flag = allowed ? R"(,"allowUnrecorded":true)" : "";
+        const core::result<std::vector<protocol_request>> requests = headless_runner::parse_command_file(
+          R"([{"cmd":"entity.create","args":{"name":"a"})" + flag + R"(},{"cmd":"editor.state"}])"
+        );
+        CONJURE_REQUIRE_OK(requests);
+        std::ostringstream out = {};
+        headless_runner runner = {};
+        const exec_summary summary = runner.run_requests(editor.application(), requests.value(), out, false);
+        CHECK(summary.exitCode == (allowed ? 0 : 1));
+        CHECK(summary.executed == (allowed ? 2 : 1));
+        CHECK(editor.scene().world().entity_count() == (allowed ? 1 : 0));
+        CHECK((out.str().find("UNDO_TOO_LARGE") != std::string::npos) == !allowed);
+    }
+
     TEST_CASE("headless_runner::run_requests - keep going runs every request") {
         editor_test::headless_editor editor = {};
         const core::result<std::vector<protocol_request>> requests = headless_runner::parse_command_file(

@@ -8,6 +8,7 @@
 #include "conjure/editor/log_category.h"
 
 #include "conjure/core/assert.h"
+#include "conjure/core/string_utils.h"
 
 #include <algorithm>
 #include <array>
@@ -87,6 +88,19 @@ namespace conjure::editor {
             "history.undo", "history.redo", "history.clear", "scene.close", "play.start",
         };
 
+        /// <summary>
+        /// The selected entities, the primary last.
+        /// </summary>
+        [[nodiscard]] std::vector<core::uuid> selection_of(editor_context &context) {
+            const std::span<const core::uuid> selected = context.selection().guids();
+            std::vector<core::uuid> guids(selected.begin(), selected.end());
+            const core::uuid primary = context.selection().primary();
+            if (!primary.is_null()) {
+                guids.push_back(primary);
+            }
+            return guids;
+        }
+
         [[nodiscard]] bool is_scene_command(
           const command_descriptor &descriptor,
           const core::json::value &args
@@ -104,12 +118,28 @@ namespace conjure::editor {
     }
 
     /// <summary>
+    /// 'limit' names what is passed: "size", which a higher size limit helps; "memory", the fixed ceiling; "copy",
+    /// files the undo folder did not take.
+    /// </summary>
+    struct command_dispatcher::undo_excess {
+        std::string_view limit = "";
+        u64 neededBytes = 0;
+        u64 limitBytes = 0;
+        std::string reason = "";
+    };
+
+    /// <summary>
     /// Why a command of an undo or redo step failed; no 'cause' when it did not. 'unchanged' while everything is as it
     /// was before the step.
     /// </summary>
     struct command_dispatcher::step_failure {
         std::optional<core::error> cause = std::nullopt;
         bool unchanged = false;
+    };
+
+    struct command_dispatcher::scene_before {
+        std::vector<core::uuid> selection = {};     // the primary last, as selection_set::set() takes it
+        bool dirty = false;
     };
 
     command_dispatcher::command_dispatcher(editor_context &context, command_registry &registry, undo_stack &undo) :
@@ -262,8 +292,7 @@ namespace conjure::editor {
             return response.clientId == clientId;
         });
         if (mUndo->has_transaction(clientId)) {
-            const core::result<void> ended = mUndo->end_transaction(clientId);
-            (void) ended;
+            (void) mContext->end_transaction(clientId);
         }
     }
 
@@ -536,7 +565,7 @@ namespace conjure::editor {
                     );
                 }
             } else {
-                mUndo->push(std::move(batch.entry));
+                (void) mContext->push_undo_step(std::move(batch.entry));
             }
         }
     }
@@ -882,6 +911,13 @@ namespace conjure::editor {
         invocation.allowUnrecorded = allows_unrecorded(request);
         invocation.mayDiscard = request.changedScene != mContext->scene_generation();
         invocation.heldSince = request.heldSince;
+        const bool editsScene = has_flag(descriptor->flags, command_flags::MUTATES) &&
+          !has_flag(descriptor->flags, command_flags::NO_UNDO) && !has_flag(descriptor->flags, command_flags::ON_DISK);
+        scene_before before = {};
+        if (editsScene) {
+            before.selection = selection_of(*mContext);
+            before.dirty = mContext->scene_dirty();
+        }
 
         if (has_flag(descriptor->flags, command_flags::ASYNC)) {
             const auto busy = [this, &id, &request]() {
@@ -992,7 +1028,7 @@ namespace conjure::editor {
         }
         command_outcome &value = outcome.value();
         if (has_flag(descriptor->flags, command_flags::MUTATES)) {
-            return conclude_mutation(descriptor->flags, request, value);
+            return conclude_mutation(descriptor->flags, request, value, editsScene ? &before : nullptr);
         }
         if (!value.result.root().is_object()) {
             value.result = core::json::document::object();
@@ -1044,11 +1080,32 @@ namespace conjure::editor {
     protocol_response command_dispatcher::conclude_mutation(
       command_flags flags,
       const protocol_request &request,
-      command_outcome &outcome
+      command_outcome &outcome,
+      const scene_before *before
     ) {
-        const core::json::value id = request.id.root();
         if (!outcome.result.root().is_object()) {
             outcome.result = core::json::document::object();
+        }
+        const bool recorded = !has_flag(flags, command_flags::NO_UNDO) && !outcome.skipRecording &&
+          mSuppressRecording == 0 && (!mUndo->frozen() || has_flag(flags, command_flags::ON_DISK));
+        if (recorded && !outcome.unrecorded && outcome.inverse.has_value()) {
+            if (!outcome.replay.has_value()) {
+                outcome.replay = command_request{request.command, request.args};
+            }
+            const undo_size size = undo_stack::size_of(outcome.label, *outcome.replay, *outcome.inverse);
+            if (!mUndo->fits(size)) {
+                const undo_excess excess = excess_of(size);
+                if (!allows_unrecorded(request)) {
+                    return put_back(flags, request, outcome, excess, before);
+                }
+                outcome.unrecorded = true;
+                outcome.unrecordedReason = excess.reason;
+                support::expire_undo_files(outcome);
+            }
+        }
+        if (outcome.unrecorded) {
+            mContext->start_new_history(request.command, outcome.label, outcome.unrecordedReason);
+            outcome.result.set("unrecorded", true);
         }
         record_outcome(flags, request, outcome);
         // Only a scene edit makes the scene differ from its file. An ON_DISK command changes the project's files,
@@ -1059,19 +1116,169 @@ namespace conjure::editor {
         }
         if (mSuppressRevision > 0) {
             // An undo or redo step: history.undo / redo bump the revision and announce the step once.
-            return make_ok_response(id, std::move(outcome.result));
+            return make_ok_response(request.id.root(), std::move(outcome.result));
         }
+        return announce_mutation(request, outcome.label, std::move(outcome.result));
+    }
+
+    protocol_response command_dispatcher::announce_mutation(
+      const protocol_request &request,
+      std::string_view label,
+      core::json::document result
+    ) {
         const u64 revision = mContext->bump_revision();
-        outcome.result.set("revision", revision);
+        result.set("revision", revision);
         mContext->events().emit(
           editor_event::SCENE_CHANGED,
           core::json::object({
             {"revision", revision},
-            {"label", std::string_view(outcome.label)},
+            {"label", label},
             {"cmd", std::string_view(request.command)},
           })
         );
-        return make_ok_response(id, std::move(outcome.result));
+        return make_ok_response(request.id.root(), std::move(result));
+    }
+
+    command_dispatcher::undo_excess command_dispatcher::excess_of(const undo_size &size) const {
+        using core::str::format_bytes;
+        undo_excess excess = {};
+        if (size.memory > mUndo->byte_budget()) {
+            excess.limit = "memory";
+            excess.neededBytes = size.memory;
+            excess.limitBytes = mUndo->byte_budget();
+            excess.reason = std::format(
+              "It needs {} of undo data in memory and one step may use {}.",
+              format_bytes(excess.neededBytes),
+              format_bytes(excess.limitBytes)
+            );
+        } else {
+            excess.limit = "size";
+            excess.neededBytes = size.total();
+            excess.limitBytes = mUndo->size_limit();
+            excess.reason = std::format(
+              "It needs {} of undo history and the limit is {}.",
+              format_bytes(excess.neededBytes),
+              format_bytes(excess.limitBytes)
+            );
+        }
+        return excess;
+    }
+
+    core::error command_dispatcher::too_large(
+      std::string_view label,
+      const undo_excess &excess,
+      core::json::document &outDetails
+    ) const {
+        const bool allowable = mBatch == nullptr;
+        outDetails.set("label", label);
+        outDetails.set("reason", std::string_view(excess.reason));
+        outDetails.set("neededBytes", excess.neededBytes);
+        outDetails.set("limitBytes", excess.limitBytes);
+        outDetails.set("limit", excess.limit);
+        outDetails.set("allowable", allowable);
+        return core::make_error(
+          protocol_error_code::UNDO_TOO_LARGE,
+          std::format(
+            "{}: too large to undo. {} Nothing was changed. {}",
+            label,
+            excess.reason,
+            allowable ? "Send the request with \"allowUnrecorded\": true to run it without an undo record; the undo "
+                        "history then starts again from empty." :
+                        "It cannot run without an undo record as part of a batch: send it on its own."
+          )
+        );
+    }
+
+    core::result<undo_keeping> command_dispatcher::refuse_undo(
+      command_invocation &invocation,
+      std::string_view label,
+      const undo_excess &excess
+    ) const {
+        if (!invocation.allowUnrecorded) {
+            return too_large(label, excess, invocation.errorDetails);
+        }
+        invocation.unrecordedReason = excess.reason;
+        return undo_keeping::UNRECORDED;
+    }
+
+    core::result<undo_keeping> command_dispatcher::reserve_undo(
+      command_invocation &invocation,
+      std::string_view label,
+      const undo_size &size
+    ) {
+        if (mSuppressRecording > 0 || mUndo->fits(size)) {
+            return undo_keeping::RECORDED;
+        }
+        return refuse_undo(invocation, label, excess_of(size));
+    }
+
+    core::result<undo_keeping> command_dispatcher::refuse_undo_files(
+      command_invocation &invocation,
+      std::string_view label,
+      u64 bytes,
+      std::string_view cause
+    ) {
+        undo_excess excess = {};
+        excess.limit = "copy";
+        excess.neededBytes = bytes;
+        excess.limitBytes = mUndo->memory_budget();
+        excess.reason = std::format(
+          "What it replaces or removes ({}) cannot be kept in the project's .conjure/undo folder: {}.",
+          core::str::format_bytes(bytes),
+          cause
+        );
+        return refuse_undo(invocation, label, excess);
+    }
+
+    protocol_response command_dispatcher::put_back(
+      command_flags flags,
+      const protocol_request &request,
+      const command_outcome &outcome,
+      const undo_excess &excess,
+      const scene_before *before
+    ) {
+        const bool editsScene = !has_flag(flags, command_flags::ON_DISK);
+        const bool wasDirty = before != nullptr ? before->dirty : mContext->scene_dirty();
+        // Set aside, or the batch would collect what the inverse itself can take back, and its rollback make the
+        // change again. It would also refuse an inverse that is a batch.
+        batch_state *const batch = std::exchange(mBatch, nullptr);
+        core::result<void> restored = dispatch_inverses(std::span(&*outcome.inverse, 1), request.clientId);
+        mBatch = batch;
+        if (restored.has_value() && support::was_left_alone(outcome.inverse->fileEdit)) {
+            restored = support::io_error("its files changed meanwhile");
+        }
+        if (restored.has_value()) {
+            expire_redo_files(*outcome.inverse);
+            if (mContext->scene_dirty() != wasDirty) {
+                mContext->set_scene_dirty(wasDirty);
+            }
+            if (before != nullptr) {
+                mContext->selection().set(before->selection);
+                if (mContext->has_scene()) {
+                    mContext->selection().rebuild(mContext->scene());
+                }
+            }
+            core::json::document details = core::json::document::object();
+            const core::error refused = too_large(outcome.label, excess, details);
+            return make_error_response(
+              request.id.root(), protocol_error_code::UNDO_TOO_LARGE, refused.message(), std::move(details)
+            );
+        }
+        const std::string message = std::format(
+          "{}: too large to undo and it could not be put back ({}); the change stands and the undo history starts "
+          "again from empty",
+          outcome.label,
+          restored.get_error().message()
+        );
+        CONJURE_LOG_ERROR(LOG_EDITOR, "{}", message);
+        mContext->start_new_history(request.command, outcome.label, excess.reason);
+        if (editsScene) {
+            mContext->set_scene_dirty(true);
+        }
+        (void) announce_mutation(
+          request, std::format("{} (not recorded)", outcome.label), core::json::document::object()
+        );
+        return make_error_response(request.id.root(), protocol_error_code::INTERNAL, message);
     }
 
     void command_dispatcher::record_outcome(
@@ -1079,7 +1286,7 @@ namespace conjure::editor {
       const protocol_request &request,
       command_outcome &outcome
     ) {
-        if (has_flag(flags, command_flags::NO_UNDO) || outcome.skipRecording) {
+        if (has_flag(flags, command_flags::NO_UNDO) || outcome.skipRecording || outcome.unrecorded) {
             return;
         }
         if (!outcome.inverse.has_value()) {

@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/editor/undo_stack.h` |
 | C++ guides | [Headless mode and the command model](guides/headless-and-commands.md), [The editor](guides/index.md) |
 
-<p>Undo as inverse commands. An entry holds the inverses (applied in reverse by <code>history.undo</code>) and the replays (applied forwards by <code>history.redo</code>); the dispatcher records one entry per mutating command, or appends to the client&#x27;s open transaction / the running batch. Depth 1024, about 256 MiB of arguments and 4 GiB with the files kept in the project&#x27;s undo folder (oldest evicted first), coalescing of drag-style edits, frozen during play.</p>
+<p>Undo as inverse commands. An entry holds the inverses (applied in reverse by <code>history.undo</code>) and the replays (applied forwards by <code>history.redo</code>); the dispatcher records one entry per mutating command, or appends to the client&#x27;s open transaction / the running batch. Depth 1024, about 256 MiB of arguments and 4 GiB with the files kept in the project&#x27;s undo folder, coalescing of drag-style edits, frozen during play. A new step drops as many of the oldest as it needs. One that has no room even alone is never recorded: the dispatcher refuses its command, or runs it unrecorded and starts the history new; a group becomes a step per command.</p>
 
 ## Structs
 
@@ -28,6 +28,19 @@ kind: header
 | [`undo_stack`](undo-stack/undo-stack.md) |  |
 
 ## Enumerations
+
+### `undo_push` {#symbol-undo-push}
+
+```cpp
+enum class undo_push : u8 {
+    IGNORED = 0,    // frozen, or nothing to record
+    RECORDED,       // a step, or a part of one: coalesced into the top step, staged in an open transaction
+    SPLIT,          // a group too large for one step: a step per command
+    TOO_LARGE       // a command of it has no room even alone: the history started new after that command
+};
+```
+
+What became of a record or a step handed to the stack.
 
 ### `undo_source` {#symbol-undo-source}
 

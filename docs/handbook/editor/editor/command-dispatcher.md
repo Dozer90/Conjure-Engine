@@ -28,10 +28,22 @@ kind: header
 
 ## Forward Declarations
 
+### `command_dispatcher::scene_before` {#symbol-command-dispatcher-scene-before}
+
+```cpp
+struct scene_before;
+```
+
 ### `command_dispatcher::step_failure` {#symbol-command-dispatcher-step-failure}
 
 ```cpp
 struct step_failure;
+```
+
+### `command_dispatcher::undo_excess` {#symbol-command-dispatcher-undo-excess}
+
+```cpp
+struct undo_excess;
 ```
 
 ### `editor_context` {#symbol-editor-context}

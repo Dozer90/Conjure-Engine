@@ -163,6 +163,7 @@ namespace conjure::editor {
         mDispatcher->cancel_all(protocol_error_code::CANCELLED, "the editor is shutting down");
         mFrameTasks.clear();
         mScreenshots->cancel_pending();
+        mPlay->drop_file_edits();
         mUndo.clear();      // and with it the files: closing the editor ends the history
         mConsole.remove_sink();
     }
@@ -232,8 +233,71 @@ namespace conjure::editor {
         return mEngine->time().frameIndex;
     }
 
+    undo_push editor_context::push_undo_step(undo_entry entry) {
+        const std::string label = entry.label;
+        const usize commands = entry.undo.size();
+        const undo_push pushed = mUndo.push(std::move(entry));
+        tell_undo_push(pushed, label, commands);
+        return pushed;
+    }
+
+    core::result<void> editor_context::end_transaction(u32 clientId) {
+        const undo_entry *open = mUndo.transaction_of(clientId);
+        const std::string label = open != nullptr ? open->label : std::string();
+        const usize commands = open != nullptr ? open->undo.size() : 0;
+        CONJURE_TRY_ASSIGN(const undo_push pushed, mUndo.end_transaction(clientId));
+        tell_undo_push(pushed, label, commands);
+        return core::result<void>::success();
+    }
+
+    void editor_context::tell_undo_push(undo_push pushed, std::string_view label, usize commands) {
+        if (pushed != undo_push::SPLIT && pushed != undo_push::TOO_LARGE) {
+            return;
+        }
+        // The step's first commands go after everything older, so the history holds the end of it.
+        const usize lost = commands - std::min(commands, mUndo.size());
+        std::string message = "";
+        if (lost == commands) {
+            message = std::format("{}: too large for the undo history, so it cannot be undone.", label);
+        } else {
+            message = std::format(
+              "{}: too large for one undo step, so it was recorded as one step per command.", label
+            );
+        }
+        if (lost != 0 && lost != commands) {
+            message += std::format(
+              " The first {} of {} no longer {} and cannot be undone.", lost, commands, lost == 1 ? "fits" : "fit"
+            );
+        }
+        CONJURE_LOG_WARN(LOG_EDITOR, "{}", message);
+        mEvents.emit(
+          editor_event::WARNING,
+          core::json::object({{"code", "UNDO_STEP_SPLIT"}, {"message", std::string_view(message)}})
+        );
+    }
+
+    void editor_context::start_new_history(
+      std::string_view command,
+      std::string_view label,
+      std::string_view reason
+    ) {
+        mUndo.start_new();
+        mPlay->drop_file_edits();
+        const std::string message = std::format(
+          "{}: not recorded for undo. {} The undo history starts again from empty.", label, reason
+        );
+        CONJURE_LOG_WARN(LOG_EDITOR, "{}", message);
+        mEvents.emit(
+          editor_event::WARNING,
+          core::json::object({
+            {"code", "UNDO_HISTORY_RESET"}, {"message", std::string_view(message)}, {"cmd", command},
+          })
+        );
+    }
+
     void editor_context::rebind(engine::application &engine) {
         mEngine = &engine;
+        mPlay->drop_file_edits();
         mUndo.clear();
         mSelection.clear();
         mSceneOpen = false;

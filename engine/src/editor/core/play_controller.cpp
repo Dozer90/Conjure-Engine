@@ -233,7 +233,7 @@ namespace conjure::editor {
             // The restore above took back the scene, not the files: what the session wrote to disk becomes one
             // undoable step now that the stack records again (D21).
             mFileEdits.label = std::string(FILE_EDITS_LABEL);
-            mContext->undo().push(std::exchange(mFileEdits, {}));
+            (void) mContext->push_undo_step(std::exchange(mFileEdits, {}));
         }
         // After OnDestroy, which may still start a sound, and after the restore, which gives back those of entities.
         end_game_sound();
@@ -530,6 +530,11 @@ namespace conjure::editor {
              )},
           })
         );
+    }
+
+    void play_controller::drop_file_edits() noexcept {
+        mFileEdits.expire_files();
+        mFileEdits = {};
     }
 
     void play_controller::keep_file_edit(std::string_view command, command_request replay, command_inverse inverse) {

@@ -353,7 +353,33 @@ namespace conjure::editor {
                 return mOnLocalResponse;
             }
 
+            /// <summary>
+            /// For a handler that knows how large its undo record will be before it changes anything: RECORDED when an
+            /// empty history could hold it; UNRECORDED when it could not and the request allows that, the handler then
+            /// builds no record (support::mark_unrecorded); otherwise UNDO_TOO_LARGE with invocation.errorDetails
+            /// filled. RECORDED for a step of undo, redo or a rollback, whose record nobody keeps. A handler that does
+            /// not ask is checked by the dispatcher afterwards, which takes the change back.
+            /// </summary>
+            [[nodiscard]] core::result<undo_keeping> reserve_undo(
+              command_invocation &invocation,
+              std::string_view label,
+              const undo_size &size
+            );
+
+            /// <summary>
+            /// The same answers, RECORDED excepted, for files of 'bytes' that can be kept nowhere: the undo folder
+            /// refused them ('cause') and they are too large for the memory of an undo step.
+            /// </summary>
+            [[nodiscard]] core::result<undo_keeping> refuse_undo_files(
+              command_invocation &invocation,
+              std::string_view label,
+              u64 bytes,
+              std::string_view cause
+            );
+
         private:
+            struct undo_excess;                             // which limit an undo record passes, and by how much
+            struct scene_before;                            // what put_back() gives back beside the inverse
             struct step_failure;                            // why a command of an undo or redo step failed
 
             // The commands of one undo ('undo') or redo step. When one fails, what ran before it is taken back with the
@@ -393,11 +419,45 @@ namespace conjure::editor {
               const command_descriptor &descriptor,
               core::json::document &details
             ) const;
+            [[nodiscard]] undo_excess excess_of(const undo_size &size) const;
+            [[nodiscard]] core::error too_large(
+              std::string_view label,
+              const undo_excess &excess,
+              core::json::document &outDetails
+            ) const;
+            [[nodiscard]] core::result<undo_keeping> refuse_undo(
+              command_invocation &invocation,
+              std::string_view label,
+              const undo_excess &excess
+            ) const;
+
+            /// <summary>
+            /// Takes back a change whose undo record turned out too large, through its own inverse, and answers
+            /// UNDO_TOO_LARGE. When the inverse fails the change stands: INTERNAL, and the history starts new.
+            /// </summary>
+            [[nodiscard]] protocol_response put_back(
+              command_flags flags,
+              const protocol_request &request,
+              const command_outcome &outcome,
+              const undo_excess &excess,
+              const scene_before *before
+            );
             void record_outcome(command_flags flags, const protocol_request &request, command_outcome &outcome);
+
+            /// <summary>
+            /// 'before' is the state a scene edit began in; null when nobody noted it (an ON_DISK command, an
+            /// asynchronous completion).
+            /// </summary>
             [[nodiscard]] protocol_response conclude_mutation(
               command_flags flags,
               const protocol_request &request,
-              command_outcome &outcome
+              command_outcome &outcome,
+              const scene_before *before = nullptr
+            );
+            [[nodiscard]] protocol_response announce_mutation(
+              const protocol_request &request,
+              std::string_view label,
+              core::json::document result
             );
             void keep_play_edits(batch_state &batch);
             void note_touched(const command_outcome &outcome, std::vector<core::uuid> &outTouched) const;

@@ -5565,6 +5565,20 @@ TEST_SUITE("editor/commands_asset_prefab") {
         CHECK(imported);
     }
 
+    TEST_CASE("regression - F756 a prefab.create too large to undo is put back, its file and its links with it") {
+        editor_test::headless_editor editor = {};
+        const std::string root = editor.create_entity("Cell");
+        const std::string part = editor.create_entity("Part", root);
+        editor.context().undo().set_byte_budget(1);
+        CHECK(editor.fail(
+          "prefab.create", core::json::object({{"entity", root}, {"path", "prefabs/cell"}})
+        ) == protocol_error_code::UNDO_TOO_LARGE);
+        CHECK_FALSE(std::filesystem::exists(prefab_file(editor, "prefabs/cell")));
+        CHECK_FALSE(is_instance(editor, root));
+        CHECK(prefab_link_of(editor, root).empty());
+        CHECK(prefab_link_of(editor, part).empty());
+    }
+
     TEST_CASE("regression - code sweep F736 a prefab.create whose world changed before its prefab loaded answers "
               "STALE_STATE and removes its file") {
         editor_test::headless_editor editor = {};

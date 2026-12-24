@@ -243,10 +243,26 @@ inspector's drags), and inside an open transaction merges consecutive records of
 gizmo's drag session is one step however many frames it lasted). Inverses that restore several subtrees
 (`entity.destroy_many`) are one `editor.batch` whose children run forwards in ascending sibling order, so
 surviving siblings keep their places. The stack keeps at most 1024 steps, about 256 MiB of arguments, and 4 GiB
-together with the files its steps keep on disk; the oldest steps go first. Play mode freezes the stack (`D9`): `play.start` captures a
+together with the files its steps keep on disk; the oldest steps go first. A change too large for that even alone is
+described below. Play mode freezes the stack (`D9`): `play.start` captures a
 `scene_snapshot`, `play.stop` restores it byte for byte and remaps the selection by guid. Both call
 `application::restore_configured_time_scale()` (19_ui_system.md 4.6): `play.start` before the scripts' OnCreate,
 so a scale OnCreate sets wins, and `play.stop` after OnDestroy, so a game's `Time.TimeScale` ends with its session.
+
+A change too large to undo (F756): when even an empty history could not hold its record (`undo_stack::fits`), the
+command answers `UNDO_TOO_LARGE`, and nothing is changed. `details` holds `label`, `reason`, `neededBytes`,
+`limitBytes`, `limit` (`size`: the size limit; `memory`: the most one step may hold in memory; `copy`: the undo folder
+did not take a file that is too large for memory) and `allowable`. The same request with `"allowUnrecorded": true` runs
+without a record: the result says `unrecorded`, and `editor_context::start_new_history` empties the history with a WARN
+and `warning {code: "UNDO_HISTORY_RESET", message, cmd}`, since no older step can be taken back correctly across the
+change. Open transactions stay open and empty, and the file edits kept while playing go too. A child of a batch cannot
+be allowed, and a step of undo, redo or a rollback is never checked. The asset commands know the size of their files, so
+they ask before they change anything (`command_dispatcher::reserve_undo`, `refuse_undo_files`). For every other command
+the dispatcher measures the record afterwards and takes the change back through its own inverse, with the selection and
+the unsaved mark of before (`put_back`); if that fails the change stands, the answer is `INTERNAL` and the history
+starts new. A group whose commands fit one by one but not together (a batch, a transaction, the file edits of a play
+session, a drop) becomes one step per command, `<label> (2 of 3)`, with a WARN and `warning {code: "UNDO_STEP_SPLIT",
+message}` that says how many of its first commands no longer fit (`editor_context::push_undo_step`).
 
 Files undo keeps on disk (F756). `undo_payload_store` holds them in `<project>/.conjure/undo/s<process>-<random>/`,
 one folder per editor session, made when the first file comes, marked by a lock file and removed with the store; the
@@ -260,7 +276,7 @@ arguments and holds it in `command_request::payloads` / `command_inverse::payloa
 first, then the oldest undo steps.
 
 **A file that was moved out of the project is never deleted because its last holder goes.** Deleting is an act of its
-own: a limit pushes the step out, the history is cleared, a new edit drops the redo steps, the editor
+own: a limit pushes the step out, the history is cleared or starts new, a new edit drops the redo steps, the editor
 closes (all through `undo_entry::expire_files`), or the project has the contents again (a restore that is done, a
 rollback carried out to its end). In every other case the payload's destructor moves the file to
 `<project>/.conjure/recovered/` under its own name, numbered if that is taken, and a WARN names it. No sweep touches
@@ -290,9 +306,9 @@ deleted outside the editor before the undo; for a larger one redo ends there and
 replaced in three moves: the new one is written and flushed beside the place, the old one is renamed beside it, the new
 one is renamed into the place; the old one goes to the undo folder after that. A file that history brings back never
 replaces one the step does not know of. `asset.set` changes its file in place, so it keeps a copy
-(`undo_payload_use::COPY`). When the undo folder cannot be written, a command keeps the file in memory with a WARN, the
-undo of an import goes through without a redo (`support::lacks_redo_files`), and the redo of a deletion fails and can
-be tried again.
+(`undo_payload_use::COPY`). When the undo folder cannot be written, a command keeps the file in memory with a WARN, or
+is refused when it is too large for that; the undo of an import goes through without a redo
+(`support::lacks_redo_files`), and the redo of a deletion fails and can be tried again.
 
 Edits while playing (`D21`, code sweep F089). The restore takes back the scene and nothing on disk, so the
 dispatcher sorts what a handler returned by the command's flags while the stack is frozen:

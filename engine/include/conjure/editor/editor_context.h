@@ -419,6 +419,24 @@ namespace conjure::editor {
                 return *mUndoPayloads;
             }
 
+            /// <summary>
+            /// undo().push(), and tells when the step was too large to be one: a WARN and warning
+            /// {code: "UNDO_STEP_SPLIT"} saying how many of its commands can no longer be undone.
+            /// </summary>
+            undo_push push_undo_step(undo_entry entry);
+
+            /// <summary>
+            /// undo().end_transaction(), and tells the same.
+            /// </summary>
+            [[nodiscard]] core::result<void> end_transaction(u32 clientId);
+
+            /// <summary>
+            /// Starts the undo history new after 'command' changed something without an undo record: every step, what
+            /// open transactions recorded and the file edits the play session kept go, since none of them can be taken
+            /// back correctly across that change. A WARN and warning {code: "UNDO_HISTORY_RESET", message, cmd}.
+            /// </summary>
+            void start_new_history(std::string_view command, std::string_view label, std::string_view reason);
+
             [[nodiscard]] event_broadcaster &events() noexcept {
                 return mEvents;
             }
@@ -1143,6 +1161,11 @@ namespace conjure::editor {
             /// the export runs.
             /// </summary>
             [[nodiscard]] bool hold_request(protocol_request &request);
+
+            /// <summary>
+            /// push_undo_step() and end_transaction(): the notice about a step of 'commands' commands, when one is due.
+            /// </summary>
+            void tell_undo_push(undo_push pushed, std::string_view label, usize commands);
 
             /// <summary>
             /// hold_request() only: the request is carried out although its client leaves, and the audit log has it.

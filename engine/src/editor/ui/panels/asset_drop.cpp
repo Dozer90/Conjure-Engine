@@ -183,7 +183,7 @@ namespace conjure::editor::ui {
             if (!stack.frozen()) {
                 // Each file and folder was made on its own: an undo goes on past one that cannot be removed.
                 entry.independent = true;
-                stack.push(std::move(entry));
+                (void) context.push_undo_step(std::move(entry));
                 return;
             }
             for (usize index = 0; index < entry.undo.size() && index < entry.redo.size(); ++index) {
