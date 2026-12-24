@@ -163,10 +163,16 @@ namespace conjure::ui {
             void set_global_font_fallback(const text::font_family &family) noexcept;
 
             /// <summary>
-            /// Takes every measure again at the next step 4: a font family finished loading or reloaded, or an image
-            /// changed size, so text and images may measure differently with no value written. Main thread.
+            /// Takes every measure again at the next step 4: an image changed size, so it may measure differently with
+            /// no value written. Main thread.
             /// </summary>
             void invalidate_content() noexcept;
+
+            /// <summary>
+            /// invalidate_content() for fonts: a family finished loading, reloaded or went, or the default font
+            /// changed. The glyphs of every label are also rasterised ahead again (19 12.1.8). Main thread.
+            /// </summary>
+            void invalidate_fonts() noexcept;
 
             /// <summary>
             /// The DYNAMIC glyph pool every context draws its text from: after step 4 the renderer uploads its

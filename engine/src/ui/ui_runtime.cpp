@@ -31,6 +31,10 @@ namespace conjure::ui {
 
     namespace {
 
+        // How long a new scale must last before glyphs are rasterised ahead at it: while a window's edge is dragged,
+        // every frame has another one, and laying out the labels that do not show for each would be wasted.
+        constexpr u32 UI_RUNTIME_PREWARM_SETTLE_FRAMES = 10;
+
         core::error ui_runtime_wrong_thread() {
             return core::make_error(
               ui_error::WRONG_THREAD,
@@ -91,6 +95,11 @@ namespace conjure::ui {
                     mReported.clear();
                 }
 
+                // The provider itself, which reports nothing: for text that does not draw yet.
+                [[nodiscard]] const font_provider *installed() const noexcept {
+                    return mProvider;
+                }
+
                 [[nodiscard]] const text::font_family *find_family(assets::asset_id family) const noexcept override {
                     if (mProvider == nullptr) {
                         return nullptr;
@@ -140,6 +149,7 @@ namespace conjure::ui {
             std::optional<detail::element_tree> tree = {};
             core::bit_vector dirtyBindings = {};
             std::vector<u32> subscribers = {};
+            bool prewarmed = false;             // its glyphs were queued at 'prewarmScale'
             bool initialised = false;           // 4.1 evaluated every binding once
             bool onBindList = false;
         };
@@ -178,6 +188,11 @@ namespace conjure::ui {
         runtime_counters counters = {};
         publication_sink sink;
         u64 paintedEvictions = 0;
+        f32 prewarmScale = 0.0f;                            // the scale glyphs are rasterised ahead at; 0 for none yet
+        u32 prewarmWait = 0;                                // frames until that scale counts as settled
+        // The families whose prewarm lists prewarm() reads, empty between frames. Kept, because MSVC's debug library
+        // allocates for every vector it constructs, an empty one too.
+        std::vector<text::font_family> prewarmFamilies = {};
         bool repaint = true;                                // the last paint is stale whatever the trees say
 
         explicit state(const runtime_desc &desc) :
@@ -214,8 +229,10 @@ namespace conjure::ui {
         void evaluate(instance_entry &entry, const presentation_store &store, u16 binding);
         void bind();
         void layout_and_paint();
+        void prewarm();
         void click(element_handle clicked);
         void invalidate_content() noexcept;
+        void invalidate_fonts() noexcept;
     };
 
     void ui_runtime::state::publication_sink::on_published(const published_change &change) {
@@ -351,7 +368,10 @@ namespace conjure::ui {
         if (!stale) {
             return;
         }
-        const u64 standInsBefore = stats.budgetFallbacks + stats.fullPoolTofu;
+        const auto stand_ins = [&stats] {
+            return stats.budgetFallbacks + stats.fullPoolTofu + stats.unansweredRequests;
+        };
+        const u64 standInsBefore = stand_ins();
         const detail::paint_frame paintFrame = {
           .surface = game.layout_surface(),
           .scale = game.scale(),
@@ -367,8 +387,46 @@ namespace conjure::ui {
         router.forget_lost_press();
         counters.paintsRun += presented.size();
         paintedEvictions = stats.pageEvictions;
-        // A glyph past the frame's rasterise budget or turned away by a full pool drew a stand-in: paint again.
-        repaint = stats.budgetFallbacks + stats.fullPoolTofu != standInsBefore;
+        // A glyph past the frame's rasterise budget or turned away by a full pool drew a stand-in, and one past its
+        // request list nothing: paint again.
+        repaint = stand_ins() != standInsBefore;
+    }
+
+    void ui_runtime::state::prewarm() {
+        if (game.surface_is_empty()) {
+            return;
+        }
+        const f32 scale = game.scale();
+        if (scale != prewarmScale) {
+            prewarmWait = prewarmScale == 0.0f ? 0 : UI_RUNTIME_PREWARM_SETTLE_FRAMES;
+            prewarmScale = scale;
+            pool.forget_prewarms();
+            for (instance_entry &entry : instances) {
+                entry.prewarmed = false;
+            }
+        }
+        if (prewarmWait > 0) {
+            --prewarmWait;
+            return;
+        }
+        const instance_entry *screen = find(manager.screen());
+        const detail::paint_services services = {
+          .layouts = &layouts,
+          .pool = &pool,
+          .jobs = jobs,
+          .fonts = fonts.installed(),
+        };
+        for (instance_entry &entry : instances) {
+            if (entry.tree.has_value() && !entry.prewarmed) {
+                entry.prewarmed = true;
+                detail::prewarm_labels(*entry.tree, &entry == screen, scale, services, prewarmFamilies);
+            }
+        }
+        for (const text::font_family &family : prewarmFamilies) {
+            pool.prewarm_closure(family, scale);
+        }
+        prewarmFamilies.clear();
+        pool.start_prewarm(jobs);
     }
 
     void ui_runtime::state::click(element_handle clicked) {
@@ -397,6 +455,13 @@ namespace conjure::ui {
             }
         }
         repaint = true;
+    }
+
+    void ui_runtime::state::invalidate_fonts() noexcept {
+        invalidate_content();
+        for (instance_entry &entry : instances) {
+            entry.prewarmed = false;
+        }
     }
 
     /*===========================================================================*/
@@ -429,18 +494,23 @@ namespace conjure::ui {
     void ui_runtime::set_font_provider(const font_provider *provider) noexcept {
         CONJURE_ASSERT(mState->game.is_owner_thread(), "ui_runtime::set_font_provider: not the owner thread");
         mState->fonts.install(provider);
-        mState->invalidate_content();
+        mState->invalidate_fonts();
     }
 
     void ui_runtime::set_global_font_fallback(const text::font_family &family) noexcept {
         CONJURE_ASSERT(mState->game.is_owner_thread(), "ui_runtime::set_global_font_fallback: not the owner thread");
         mState->layouts.set_global_fallback(family);
-        mState->invalidate_content();
+        mState->invalidate_fonts();
     }
 
     void ui_runtime::invalidate_content() noexcept {
         CONJURE_ASSERT(mState->game.is_owner_thread(), "ui_runtime::invalidate_content: not the owner thread");
         mState->invalidate_content();
+    }
+
+    void ui_runtime::invalidate_fonts() noexcept {
+        CONJURE_ASSERT(mState->game.is_owner_thread(), "ui_runtime::invalidate_fonts: not the owner thread");
+        mState->invalidate_fonts();
     }
 
     const text::glyph_pool &ui_runtime::glyph_pool() const noexcept {
@@ -735,6 +805,7 @@ namespace conjure::ui {
         owner.bind();
         owner.pool.begin_frame();
         owner.layout_and_paint();
+        owner.prewarm();
     }
 
     const draw_data *ui_runtime::draw_data_of(context_id context) const noexcept {

@@ -358,6 +358,32 @@ namespace conjure::text::detail {
             return text;
         }
 
+        // A document without the member asks for none: CLOSURE is the only value it has.
+        [[nodiscard]] bool font_importer_prewarms_list(const font_document &document) noexcept {
+            return document.render.has_value() && document.render->dynamic.has_value() &&
+              document.render->dynamic->prewarm == font_prewarm::CLOSURE;
+        }
+
+        // What the family is prewarmed with: the list's characters, without those the regular face lacks (a fallback
+        // draws them and has a list of its own), and its sizes, as the layout's f32, without those text is never set
+        // at.
+        void font_importer_list_prewarm(const font_glyph_list &listed, font_family_data &data) {
+            const std::vector<std::pair<char32_t, u16>> &regular =
+              data.faces[static_cast<usize>(font_face_style::REGULAR)].characters;
+            for (const char32_t character : listed.characters) {
+                if (std::ranges::binary_search(regular, character, {}, &std::pair<char32_t, u16>::first)) {
+                    data.prewarmCharacters.push_back(character);
+                }
+            }
+            for (const f64 size : listed.sizesPx) {
+                const f32 sizePx = static_cast<f32>(size);
+                const f32 above = data.prewarmSizesPx.empty() ? 0.0f : data.prewarmSizesPx.back();
+                if (sizePx > above && sizePx <= MAX_TEXT_SIZE_PX) {
+                    data.prewarmSizesPx.push_back(sizePx);
+                }
+            }
+        }
+
         /*-------------------------------------------------------------------*/
         // The faces
 
@@ -827,6 +853,8 @@ namespace conjure::text::detail {
         }
         if (data.head.mode != font_render_mode::DYNAMIC) {
             CONJURE_TRY(font_importer_bake(mJobs, context, document, listed.sizesPx, data));
+        } else if (font_importer_prewarms_list(document)) {
+            font_importer_list_prewarm(listed, data);
         }
 
         data.head.licenceType = document.effective_licence_type();

@@ -45,6 +45,9 @@ namespace {
         return math::rect{.min = math::vec2(0.0f), .max = math::vec2(1920.0f, 1080.0f)};
     }
 
+    // More frames than a new scale must last before glyphs are rasterised ahead at it.
+    constexpr u32 RUNTIME_TEST_SETTLE_FRAMES = 14;
+
     // The middle of the HUD's pause button at 1920x1080: 48 reference units square, 16 in from the top right.
     constexpr math::vec2 RUNTIME_TEST_BUTTON = {1880.0f, 40.0f};
 
@@ -369,6 +372,143 @@ TEST_SUITE("ui/ui_runtime") {
         }
         CHECK(standInFrames > 1);
         CHECK_FALSE(drewStandIns);
+    }
+
+    TEST_CASE("ui_runtime - a screen made before it shows, or at a new scale, finds its glyphs rasterised") {
+        runtime_rig rig = {};
+        const text::glyph_pool_stats &stats = rig.runtime.glyph_pool().stats();
+        const instance_handle screen = rig.create();
+        rig.frame();
+        rig.frame();
+        REQUIRE(stats.glyphsPrewarmed > 0);
+        const u64 ahead = stats.glyphsRasterised;
+        CHECK(ahead == stats.glyphsPrewarmed);
+        REQUIRE(rig.runtime.show_screen(screen).has_value());
+        rig.frame();
+        rig.frame();
+        CHECK(rig.runtime.counters().paintsRun > 0);
+        CHECK(stats.glyphsRasterised == ahead);
+
+        // Another instance, hidden while the surface halves: its glyphs are queued at the new size.
+        static_cast<void>(rig.create());
+        rig.runtime.set_surface(GAME_CONTEXT, {.min = math::vec2(0.0f), .max = math::vec2(960.0f, 540.0f)});
+        for (u32 frame = 0; frame < RUNTIME_TEST_SETTLE_FRAMES; ++frame) {
+            rig.frame();
+        }
+        CHECK(stats.glyphsPrewarmed > ahead);
+        const u64 settled = stats.glyphsRasterised;
+        rig.frame();
+        CHECK(stats.glyphsRasterised == settled);
+    }
+
+    TEST_CASE("ui_runtime - a window that is dragged rasterises nothing ahead until its size stays") {
+        runtime_rig rig = {};
+        const text::glyph_pool_stats &stats = rig.runtime.glyph_pool().stats();
+        const instance_handle screen = rig.create();
+        rig.frame();
+        rig.frame();
+        const u64 before = stats.glyphsRasterised;
+        REQUIRE(before > 0);
+        for (u32 step = 1; step <= 100; ++step) {
+            const math::vec2 size = math::vec2(1920.0f, 1080.0f) * (1.0f - static_cast<f32>(step) * 0.004f);
+            rig.runtime.set_surface(GAME_CONTEXT, {.min = math::vec2(0.0f), .max = size});
+            rig.frame();
+        }
+        CHECK(stats.glyphsRasterised == before);
+
+        // The last size is the one the screen finds when it shows.
+        for (u32 frame = 0; frame < RUNTIME_TEST_SETTLE_FRAMES; ++frame) {
+            rig.frame();
+        }
+        const u64 ahead = stats.glyphsRasterised;
+        CHECK(ahead > before);
+        REQUIRE(rig.runtime.show_screen(screen).has_value());
+        rig.frame();
+        rig.frame();
+        CHECK(rig.runtime.counters().paintsRun > 0);
+        CHECK(stats.glyphsRasterised == ahead);
+    }
+
+    TEST_CASE("ui_runtime - a new scale drops the glyphs that still wait to be rasterised at the old one") {
+        text::glyph_pool_desc pool = {};
+        pool.rasterisePerFrame = 1;
+        const math::rect half = {.min = math::vec2(0.0f), .max = math::vec2(960.0f, 540.0f)};
+        const auto rasterised_after = [](runtime_rig &rig, u32 frames) {
+            for (u32 frame = 0; frame < frames; ++frame) {
+                rig.frame();
+            }
+            return rig.runtime.glyph_pool().stats().glyphsRasterised;
+        };
+        runtime_rig small(pool);
+        small.runtime.set_surface(GAME_CONTEXT, half);
+        static_cast<void>(small.create());
+        const u64 needed = rasterised_after(small, 1000);
+        REQUIRE(needed > 4);
+        REQUIRE(rasterised_after(small, 10) == needed);
+
+        runtime_rig rig(pool);
+        static_cast<void>(rig.create());
+        static_cast<void>(rasterised_after(rig, 2));
+        rig.runtime.set_surface(GAME_CONTEXT, half);
+        const u64 before = rasterised_after(rig, 1);
+        CHECK(rasterised_after(rig, 1010) <= before + needed);
+    }
+
+    TEST_CASE("ui_runtime - an image event or another instance does not read a font's prewarm list again") {
+        text::glyph_pool_desc pool = {};
+        pool.pages = 1;
+        runtime_rig rig(pool);
+        // Forty large glyphs, of which the page keeps six at most, so a list that is read again is drawn again.
+        rig.fonts.family = text::testing::edited_family(rig.fonts.family, [](text::detail::font_family_data &data) {
+            for (u32 index = 0; index < 40; ++index) {
+                const char32_t character = static_cast<char32_t>(0x4E00 + index);
+                data.faces[0].characters.emplace_back(character, static_cast<u16>(60 + index));
+                data.prewarmCharacters.push_back(character);
+            }
+            data.prewarmSizesPx = {300.0f};
+        });
+        const auto rendered_after_frames = [&rig]() {
+            for (u32 frame = 0; frame < 4; ++frame) {
+                rig.frame();
+            }
+            return rig.fake.counters().glyphsRendered.load();
+        };
+        static_cast<void>(rig.create());
+        const u32 once = rendered_after_frames();
+        CHECK(once > 40);
+        rig.runtime.invalidate_content();
+        CHECK(rendered_after_frames() == once);
+        static_cast<void>(rig.create());
+        CHECK(rendered_after_frames() == once);
+
+        // A font event has the labels queued again, whose glyphs are there, and a reloaded family is another one.
+        rig.runtime.invalidate_fonts();
+        CHECK(rendered_after_frames() == once);
+        rig.fonts.family = text::testing::edited_family(rig.fonts.family, [](text::detail::font_family_data &) {});
+        rig.runtime.invalidate_fonts();
+        CHECK(rendered_after_frames() > once);
+    }
+
+    TEST_CASE("ui_runtime - glyphs past the frame's request list are asked for again until every one is drawn") {
+        runtime_rig plain = {};
+        plain.create_shown();
+        const usize whole = CONJURE_REQUIRE_NOT_NULL(plain.runtime.draw_data_of(GAME_CONTEXT)).vertices.size();
+        const u32 glyphs = plain.fake.counters().glyphsRendered;
+
+        text::glyph_pool_desc pool = {};
+        pool.requestCapacity = 2;
+        runtime_rig rig(pool);
+        rig.create_shown();
+        const draw_data &drawn = CONJURE_REQUIRE_NOT_NULL(rig.runtime.draw_data_of(GAME_CONTEXT));
+        CHECK(drawn.vertices.size() < whole);
+        CHECK(rig.runtime.glyph_pool().stats().unansweredRequests > 0);
+        for (u32 frame = 0; frame < glyphs / 2 + 1; ++frame) {
+            rig.frame();
+        }
+        CHECK(drawn.vertices.size() == whole);
+        const u64 paints = rig.runtime.counters().paintsRun;
+        rig.frame();
+        CHECK(rig.runtime.counters().paintsRun == paints);
     }
 
     TEST_CASE("ui_runtime - set_value and get_value with another contract's hash fail with CONTRACT_MISMATCH") {

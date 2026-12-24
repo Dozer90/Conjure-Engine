@@ -147,6 +147,20 @@ namespace conjure::ui::detail {
     );
 
     /// <summary>
+    /// Queues the glyphs of a tree's labels in the pool ahead of their first paint at 'scale' (12.1.8). 'shown' says
+    /// the tree is painted this frame, which rasterises what shows, so only its hidden labels are queued. Adds every
+    /// label's family that 'families' does not hold yet: their prewarm lists (glyph_pool::prewarm_closure) go after the
+    /// labels of all trees, which text surely needs.
+    /// </summary>
+    void prewarm_labels(
+      const element_tree &tree,
+      bool shown,
+      f32 scale,
+      const paint_services &services,
+      std::vector<text::font_family> &families
+    );
+
+    /// <summary>
     /// Draws a run whose lookups are final, in text order: COVERAGE_TEXT quads from the pool's pages or a RASTER
     /// family's own, SDF_TEXT quads from an SDF family's, the tofu box as SOLID quads.
     /// </summary>

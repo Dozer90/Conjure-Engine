@@ -20,14 +20,24 @@
 //
 // Requests are deduplicated and packed in first-request order on the main thread, so the pages are byte-identical
 // whatever the thread count (21.1), and a glyph requested this frame is drawn this frame. A full pool evicts the least
-// recently drawn page (never one drawn this frame); when no page can be freed the glyph draws as the tofu box, counted
-// in the stats, with one WARN naming the setting ui.text.dynamic_pool_pages.
+// recently drawn page (never one drawn this frame). When every page holds a glyph drawn this frame, the pool grows past
+// its budget, to GLYPH_POOL_MAX_GROWTH times it, with one WARN (TEXT_POOL_OVER_BUDGET) naming the setting
+// ui.text.dynamic_pool_pages, and gives the extra pages back once no text needs them. Past that a glyph draws as the
+// tofu box, counted in the stats, with one WARN.
+//
+// Text that will show soon can be rasterised ahead, with what a frame leaves of its budget:
+//
+//   pool.prewarm(family, key);                                  // any time, for instance when a screen is made
+//   pool.start_prewarm(&jobs);                                  // each frame, after its last rasterise()
+//
+// Those jobs run at low priority across the frame boundary; the next begin_frame() waits for them and packs what they
+// drew in the order it was asked for. A glyph that is looked up before then is rasterised in its frame as always.
 //
 // Face lifetime across a reload (12.1.8): while the pool caches a rasteriser face or holds a request of a family, it
 // keeps a strong reference to the family's payload. A reload swaps the family's payload; once nothing but the pool
-// holds the old payload, the next begin_frame(), which runs after the previous frame's rasterise() has joined its
-// jobs, destroys its faces and drops the reference, so no face reads freed bytes. Glyphs already packed from the old
-// payload stay in the pages, keyed by its identity, until they age out.
+// holds the old payload, the next begin_frame(), once the prewarm jobs have joined (the previous frame's rasterise()
+// joined its own), destroys its faces and drops the reference, so no face reads freed bytes. Glyphs already packed from
+// the old payload stay in the pages, keyed by its identity, until they age out.
 
 namespace conjure::core::jobs {
     class job_system;
@@ -46,11 +56,23 @@ namespace conjure::text {
     inline constexpr u32 GLYPH_SUBPIXEL_PHASES = 4;
 
     /// <summary>
-    /// The largest page count a pool takes; a larger desc count is clamped to it. A pool never opens more pages than
-    /// its desc's count. The value is a quarter of the 16-bit no-page value, so the growth past the budget to four
-    /// times the count that 12.1.7 plans still fits the page index.
+    /// How far a pool grows past its desc's page count while the text of one frame needs more, as a multiple of that
+    /// count (12.1.7), and how many frames a page past the count stays unused before it is given back.
     /// </summary>
-    inline constexpr u32 GLYPH_POOL_MAX_PAGES = 0xFFFFu / 4u;
+    inline constexpr u32 GLYPH_POOL_MAX_GROWTH = 4;
+    inline constexpr u32 GLYPH_POOL_IDLE_FRAMES = 60;
+
+    /// <summary>
+    /// The largest page count a pool takes; a larger desc count is clamped to it. Grown to its limit, a pool of this
+    /// many pages still numbers them below the 16-bit no-page value.
+    /// </summary>
+    inline constexpr u32 GLYPH_POOL_MAX_PAGES = 0xFFFFu / GLYPH_POOL_MAX_GROWTH;
+
+    /// <summary>
+    /// The most glyphs that wait for prewarming; prewarm() ignores more, and prewarm_closure() reads no more listed
+    /// characters than this in one call. Far more than the default pool holds.
+    /// </summary>
+    inline constexpr u32 GLYPH_POOL_PREWARM_QUEUE = 65536;
 
     /// <summary>
     /// The request number of a lookup that queued nothing.
@@ -132,22 +154,27 @@ namespace conjure::text {
     /// The pool's counters since it was made (pagesUsed and glyphsCached: now).
     /// </summary>
     struct glyph_pool_stats {
-        u32 pagesUsed = 0;
+        u32 pagesUsed = 0;              // above the desc's page count while the pool is over its budget
         u32 glyphsCached = 0;
-        u64 glyphsRasterised = 0;
-        u64 pageEvictions = 0;
+        u64 glyphsRasterised = 0;       // the prewarmed ones included
+        u64 glyphsPrewarmed = 0;        // rasterised before a frame asked for them
+        u64 pageEvictions = 0;          // pages cleared or given back
         u64 fullPoolTofu = 0;           // glyphs drawn as tofu because every page held a glyph drawn this frame
         u64 budgetFallbacks = 0;        // FALLBACK answers: a glyph drawn five times in a frame counts five
         u64 rasterScaleMisses = 0;      // runs of RASTER families painted at a size their import did not bake
+        // Lookups that got no answer in their frame though the pool has a rasteriser: the request list was full, or no
+        // context could be made. Such a glyph is not drawn, so a caller that keeps its picture looks it up again.
+        u64 unansweredRequests = 0;
 
         [[nodiscard]] bool operator==(const glyph_pool_stats &) const noexcept = default;
     };
 
     /// <summary>
-    /// The DYNAMIC glyph pool. Main thread only, except the work rasterise() hands its job system. A warm frame (every
-    /// glyph cached) allocates nothing. The pool keeps the rasteriser it picked up, with its contexts and faces, until
-    /// its next begin_frame() or its destruction, so shutdown destroys the pool, or starts a frame of it, before the
-    /// rasteriser's library unloads.
+    /// The DYNAMIC glyph pool. Main thread only, except the work rasterise() and start_prewarm() hand their job system.
+    /// A warm frame (every glyph cached, nothing to prewarm) allocates nothing. The pool keeps the rasteriser it picked
+    /// up, with its contexts and faces, until its next begin_frame() or its destruction, so shutdown destroys the pool,
+    /// or starts a frame of it, before the rasteriser's library unloads. Both wait for the prewarm jobs, so the job
+    /// system outlives the pool or is stopped before the pool goes.
     /// </summary>
     class CONJURE_API glyph_pool {
         private:
@@ -167,9 +194,10 @@ namespace conjure::text {
 
         public:
             /// <summary>
-            /// Starts a frame: clears the dirty list and the requests, picks up the installed rasteriser (unless the
-            /// desc's installedRasteriser is false), and destroys the faces of payloads that only the pool still holds
-            /// (the previous frame's rasterise() has joined, so no job still reads them).
+            /// Starts a frame: waits for the prewarm jobs, clears the dirty list and the requests, packs the prewarmed
+            /// glyphs, gives back pages past the budget that no text has needed for GLYPH_POOL_IDLE_FRAMES, picks up
+            /// the installed rasteriser (unless the desc's installedRasteriser is false), and destroys the faces of
+            /// payloads that only the pool still holds (every job has joined, so none still reads them).
             /// </summary>
             void begin_frame();
 
@@ -188,13 +216,45 @@ namespace conjure::text {
             void rasterise(core::jobs::job_system *jobs);
 
             /// <summary>
+            /// Queues a glyph that text will probably need soon, in every subpixel phase the family draws it with at
+            /// that size ('key.phase' is not read). A glyph the pool holds or that waits already is not queued again,
+            /// and one of the tofu family or of a baked one never. A queued glyph does not keep the family's payload
+            /// alive: it is forgotten with it.
+            /// </summary>
+            void prewarm(const font_family &family, const glyph_key &key);
+
+            /// <summary>
+            /// Queues the glyphs of the family's prewarm list (font_family::prewarm_characters(), regular face, at each
+            /// of prewarm_sizes() times 'scale'), and those of every family of its chain from that family's own list.
+            /// A family's list is read once at a scale, until forget_prewarms(): asking again does nothing.
+            /// </summary>
+            void prewarm_closure(const font_family &family, f32 scale);
+
+            /// <summary>
+            /// Forgets the glyphs that wait for prewarming and which lists were read, for instance because the scale
+            /// they were queued at is gone. Glyphs already on a job are still packed.
+            /// </summary>
+            void forget_prewarms() noexcept;
+
+            /// <summary>
+            /// Starts rasterising queued glyphs on low-priority jobs (null, or no worker: on this thread, before it
+            /// returns), as many as this frame's requests leave of the desc's rasterisePerFrame; the others wait for a
+            /// later frame. Call it once a frame, after the last rasterise(); the next begin_frame() packs the glyphs.
+            /// They take free room within the budget, and pages unused for GLYPH_POOL_IDLE_FRAMES. When there is
+            /// neither, the glyphs still waiting are forgotten and each is rasterised when it is drawn. So is one the
+            /// rasteriser refuses, which is reported then.
+            /// </summary>
+            void start_prewarm(core::jobs::job_system *jobs);
+
+            /// <summary>
             /// The answer to a lookup that returned REQUESTED, once a rasterise() after it has run this frame: CACHED,
             /// EMPTY or TOFU, or REQUESTED when it was not rasterised. REQUESTED for NO_GLYPH_REQUEST.
             /// </summary>
             [[nodiscard]] glyph_lookup result(u32 request) const noexcept;
 
             /// <summary>
-            /// The pages opened so far, at most the desc's page count.
+            /// The pages open now, at most GLYPH_POOL_MAX_GROWTH times the desc's page count. Only begin_frame() makes
+            /// the number smaller, and a page keeps its number while it is open.
             /// </summary>
             [[nodiscard]] u32 page_count() const noexcept;
 
@@ -204,7 +264,7 @@ namespace conjure::text {
             [[nodiscard]] std::span<const u8> page_pixels(u16 page) const noexcept;
 
             /// <summary>
-            /// The pages rasterise() changed this frame, in ascending order.
+            /// The pages begin_frame() and rasterise() changed this frame, in ascending order.
             /// </summary>
             [[nodiscard]] std::span<const u16> dirty_pages() const noexcept;
 
@@ -222,8 +282,8 @@ namespace conjure::text {
             );
 
             /// <summary>
-            /// The counters: lookup() adds the budget fallbacks, report_scale_miss() the scale misses and rasterise()
-            /// the rest.
+            /// The counters: lookup() adds the budget fallbacks and the requests past the capacity, report_scale_miss()
+            /// the scale misses, and begin_frame() and rasterise() the rest.
             /// </summary>
             [[nodiscard]] const glyph_pool_stats &stats() const noexcept;
     };

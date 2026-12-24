@@ -49,6 +49,8 @@
 #include "conjure/ui/value.h"
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    #include "engine/subsystems/renderer_subsystem.h"
+
     #include "conjure/core/image.h"
     #include "conjure/renderer/gpu_ids.h"
     #include "conjure/renderer/render_target.h"
@@ -638,6 +640,20 @@ TEST_SUITE("engine/ui_subsystem") {
         CONJURE_REQUIRE_OK(app.step_frame());
         CHECK(editor.stats().uiOnlyViews == 0);
         CHECK(editor.stats().uiListsDrawn == 0);
+    }
+
+    TEST_CASE("ui_subsystem - a frame releases the textures of the pages the glyph pool no longer has") {
+        ui_subsystem_editor editor = {};
+        application &app = editor.app;
+        CONJURE_REQUIRE_OK(app.start_game_ui(ui_subsystem_settings(app)));
+        renderer_subsystem &drawing = CONJURE_REQUIRE_NOT_NULL(renderer_subsystem::find(app.subsystems()));
+        const text::glyph_pool &pool = CONJURE_REQUIRE_NOT_NULL(app.context().ui).glyph_pool();
+        const std::vector<u8> pixels(usize{text::GLYPH_POOL_PAGE_SIZE} * text::GLYPH_POOL_PAGE_SIZE, u8{0x80});
+        const u16 extra = 20;
+        REQUIRE(drawing.upload_ui_glyph_page(extra, pixels).is_valid());
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(pool.page_count() <= extra);
+        CHECK_FALSE(drawing.ui_glyph_page(extra).is_valid());
     }
 
     TEST_CASE("ui_subsystem - a hidden surface keeps a layout, routes nothing and draws nothing") {

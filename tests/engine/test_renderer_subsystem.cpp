@@ -890,8 +890,21 @@ TEST_SUITE("engine/renderer_subsystem") {
         CHECK(first.is_valid());
         CHECK(first != page);
 
-        // Past the pool's largest page count: nothing is uploaded.
-        const u16 beyond = static_cast<u16>(text::GLYPH_POOL_MAX_PAGES);
+        // Pages the pool gave back go, and one that opens again is uploaded anew.
+        subsystem.release_ui_glyph_pages(1);
+        CHECK(subsystem.ui_glyph_page(0) == first);
+        CHECK_FALSE(subsystem.ui_glyph_page(2).is_valid());
+        CHECK(subsystem.upload_ui_glyph_page(2, pixels).is_valid());
+        subsystem.release_ui_glyph_pages(3);
+        CHECK(subsystem.ui_glyph_page(2).is_valid());
+
+        // A pool grown to its limit numbers pages past its largest page count.
+        const u16 grown = static_cast<u16>(text::GLYPH_POOL_MAX_PAGES);
+        CHECK(subsystem.upload_ui_glyph_page(grown, pixels).is_valid());
+        subsystem.release_ui_glyph_pages(3);
+
+        // Past that limit nothing is uploaded.
+        const u16 beyond = static_cast<u16>(text::GLYPH_POOL_MAX_PAGES * text::GLYPH_POOL_MAX_GROWTH);
         CHECK_FALSE(subsystem.upload_ui_glyph_page(beyond, pixels).is_valid());
         CHECK_FALSE(subsystem.ui_glyph_page(beyond).is_valid());
         CHECK(logs.count(core::log_level::WARN) == 0);

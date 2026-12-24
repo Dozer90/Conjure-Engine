@@ -29,14 +29,17 @@
 #include <stop_token>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
-// glyph_pool.h (docs/design/19_ui_system.md 12.1.7, 12.1.8, 21.1): the DYNAMIC pool with the fake rasteriser. A glyph
-// requested in a frame is drawn in that frame; glyphs drawn this frame are never evicted and a pool full of them draws
-// the tofu box; the per-frame budget falls back to the nearest cached size; the pages and statistics do not depend on
-// the worker count; a reloaded font's old payload outlives its last rasterisation and is released at the next frame;
-// a pool set not to take the installed rasteriser never references it; a warm frame allocates nothing. With the real
-// conjure_freetype component installed, the engine font's glyphs match the committed hashes of
+// glyph_pool.h (docs/design/19_ui_system.md 12.1.7, 12.1.8, 21.1): the DYNAMIC pool with the fake rasteriser. A
+// glyph requested in a frame is drawn in that frame; glyphs drawn this frame are never evicted, a pool full of them
+// grows to four times its pages and then draws the tofu box, and gives the extra pages back; the per-frame budget
+// falls back to the nearest cached size; the pages and statistics do not depend on the worker count; a reloaded
+// font's old payload outlives its last rasterisation and is released at the next frame; a pool set not to take the
+// installed rasteriser never references it; a warm frame allocates nothing. Prewarmed glyphs are cached in the next
+// frame, share the frame's budget, take no page that is in use, and a payload their jobs read lives until the join.
+// With the real conjure_freetype component installed, the engine font's glyphs match the committed hashes of
 // tests/text/data/dynamic_glyph_hashes.json and a warm frame still allocates nothing.
 
 using namespace conjure;
@@ -377,8 +380,8 @@ TEST_SUITE("text/glyph_pool") {
         CHECK(pool.page_count() == 0);
     }
 
-    TEST_CASE("glyph_pool - a glyph drawn this frame is never evicted, a pool full of them draws the tofu box, counts "
-              "it and warns once, and the next frame evicts as usual") {
+    TEST_CASE("glyph_pool - a glyph drawn this frame is never evicted, a pool full of them grows to four times its "
+              "pages, then draws the tofu box, and each is reported once") {
         const scoped_fake_rasteriser fake = {};
         text_import_fixture fixture = {};
         const font_family family = fixture.family_of(make_ligature_font());
@@ -395,30 +398,52 @@ TEST_SUITE("text/glyph_pool") {
         }
         REQUIRE(pool.page_count() == 1);
 
-        std::vector<glyph_key> sixAndOne = six;
-        sixAndOne.push_back(key_of(family, 20, 300.0f));
-        const std::vector<glyph_lookup> full = run_frame(pool, family, sixAndOne);
+        CHECK(logs.count(core::log_level::WARN) == 0);
+
+        // The seventh opens a page past the budget.
+        const std::vector<glyph_lookup> grown = run_frame(pool, family, keys_of(family, 10, 7, 300.0f));
         for (usize drawn = 0; drawn < six.size(); ++drawn) {
-            CHECK(full[drawn].status == glyph_lookup_status::CACHED);
-            CHECK(full[drawn].placement == filled[drawn].placement);
+            CHECK(grown[drawn].status == glyph_lookup_status::CACHED);
+            CHECK(grown[drawn].placement == filled[drawn].placement);
         }
-        CHECK(full[6].status == glyph_lookup_status::TOFU);
-        CHECK(pool.stats().fullPoolTofu == 1);
+        CHECK(grown[6].status == glyph_lookup_status::CACHED);
+        CHECK(grown[6].placement.page == 1);
+        CHECK(pool.page_count() == 2);
+        CHECK(pool.stats().pagesUsed == 2);
+        CHECK(pool.stats().fullPoolTofu == 0);
         CHECK(pool.stats().pageEvictions == 0);
         CHECK(logs.count(core::log_level::WARN) == 1);
+        CHECK(logs.contains(core::log_level::WARN, "TEXT_POOL_OVER_BUDGET"));
         CHECK(logs.contains(core::log_level::WARN, "ui.text.dynamic_pool_pages"));
 
-        // Again: counted again, not logged again.
-        static_cast<void>(run_frame(pool, family, sixAndOne));
+        // Four pages hold 24: the last two of 26 find no room.
+        const std::vector<glyph_key> most = keys_of(family, 10, 26, 300.0f);
+        const std::vector<glyph_lookup> full = run_frame(pool, family, most);
+        for (usize drawn = 0; drawn < 24; ++drawn) {
+            CAPTURE(drawn);
+            CHECK(full[drawn].status == glyph_lookup_status::CACHED);
+        }
+        CHECK(full[24].status == glyph_lookup_status::TOFU);
+        CHECK(full[25].status == glyph_lookup_status::TOFU);
+        CHECK(pool.page_count() == GLYPH_POOL_MAX_GROWTH);
         CHECK(pool.stats().fullPoolTofu == 2);
-        CHECK(logs.count(core::log_level::WARN) == 1);
+        CHECK(logs.count(core::log_level::WARN) == 2);
+        CHECK(logs.contains(core::log_level::WARN, "each of the 4 pages"));
 
-        // A frame that draws only the new glyph evicts the page and packs it.
-        const std::vector<glyph_key> one = {key_of(family, 20, 300.0f)};
+        // Again: counted again, not logged again.
+        static_cast<void>(run_frame(pool, family, most));
+        CHECK(pool.page_count() == GLYPH_POOL_MAX_GROWTH);
+        CHECK(pool.stats().fullPoolTofu == 4);
+        CHECK(pool.stats().pageEvictions == 0);
+        CHECK(logs.count(core::log_level::WARN) == 2);
+
+        // A frame that draws only a new glyph evicts the page of the budget and packs it.
+        const std::vector<glyph_key> one = {key_of(family, 40, 300.0f)};
         const std::vector<glyph_lookup> evicted = run_frame(pool, family, one);
         CHECK(evicted[0].status == glyph_lookup_status::CACHED);
+        CHECK(evicted[0].placement.page == 0);
         CHECK(pool.stats().pageEvictions == 1);
-        CHECK(pool.stats().glyphsCached == 1);
+        CHECK(pool.stats().glyphsCached == 24 - 6 + 1);
         REQUIRE(pool.dirty_pages().size() == 1);
 
         pool.begin_frame();
@@ -426,6 +451,52 @@ TEST_SUITE("text/glyph_pool") {
         CHECK(gone.status == glyph_lookup_status::REQUESTED);
         CHECK(gone.request != NO_GLYPH_REQUEST);
         pool.rasterise(nullptr);
+    }
+
+    TEST_CASE("glyph_pool - the pages past the budget are given back 60 frames after the text that needs them is gone, "
+              "and not while an unchanged screen shows it") {
+        const scoped_fake_rasteriser fake = {};
+        text_import_fixture fixture = {};
+        const font_family family = fixture.family_of(make_ligature_font());
+        glyph_pool_desc desc = {};
+        desc.pages = 1;
+        glyph_pool pool(desc);
+        conjure::testing::log_capture logs = {};
+
+        const std::vector<glyph_key> six = keys_of(family, 10, 6, 300.0f);
+        const std::vector<glyph_key> thirteen = keys_of(family, 10, 13, 300.0f);
+        const std::vector<glyph_lookup> shown = run_frame(pool, family, thirteen);
+        REQUIRE(pool.page_count() == 3);
+
+        // Nothing is painted again, so nothing is looked up, and the text still shows.
+        for (u32 frame = 0; frame < 3 * GLYPH_POOL_IDLE_FRAMES; ++frame) {
+            pool.begin_frame();
+            pool.rasterise(nullptr);
+        }
+        CHECK(pool.page_count() == 3);
+
+        for (u32 frame = 1; frame < GLYPH_POOL_IDLE_FRAMES; ++frame) {
+            static_cast<void>(run_frame(pool, family, six));
+        }
+        CHECK(pool.page_count() == 3);
+        CHECK(pool.stats().pageEvictions == 0);
+
+        const std::vector<glyph_lookup> kept = run_frame(pool, family, six);
+        CHECK(pool.page_count() == 1);
+        CHECK(pool.page_pixels(1).empty());
+        CHECK(pool.dirty_pages().empty());
+        CHECK(pool.stats().pagesUsed == 1);
+        CHECK(pool.stats().pageEvictions == 2);
+        CHECK(pool.stats().glyphsCached == six.size());
+        for (usize drawn = 0; drawn < six.size(); ++drawn) {
+            CHECK(kept[drawn].status == glyph_lookup_status::CACHED);
+            CHECK(kept[drawn].placement == shown[drawn].placement);
+        }
+
+        // The pool may grow again, which is not news.
+        CHECK(run_frame(pool, family, thirteen)[12].status == glyph_lookup_status::CACHED);
+        CHECK(pool.page_count() == 3);
+        CHECK(logs.count(core::log_level::WARN) == 1);
     }
 
     TEST_CASE("glyph_pool - past the per-frame budget a glyph draws its nearest cached size scaled, and a glyph with "
@@ -697,6 +768,478 @@ TEST_SUITE("text/glyph_pool") {
         }
         CHECK(pixels_at(pool, answers[0].placement)
               != fake_glyph_pixels(make_ligature_font(), raster_of(after, afterKeys[0])));
+    }
+
+    TEST_CASE("glyph_pool - a prewarmed glyph is cached in the next frame in every phase, and a warm frame still "
+              "allocates nothing") {
+        const scoped_fake_rasteriser fake = {};
+        text_import_fixture fixture = {};
+        const font_family family = fixture.family_of(make_ligature_font());
+        REQUIRE(family.subpixel_below_px() == 24);
+        glyph_pool pool = {};
+        conjure::testing::log_capture logs = {};
+
+        pool.begin_frame();
+        pool.prewarm(family, key_of(family, 5, 16.0f));
+        pool.prewarm(family, key_of(family, 5, 16.0f, 2));
+        pool.prewarm(family, key_of(family, 6, 30.0f));
+        pool.prewarm(family, key_of(family, FAKE_EMPTY_GLYPH, 30.0f));
+        pool.prewarm(family, key_of(family, FAKE_REFUSED_GLYPH, 30.0f));
+        const font_family tofu = font_family::create_fallback();
+        pool.prewarm(tofu, key_of(tofu, 5, 30.0f));
+        pool.rasterise(nullptr);
+        CHECK(fake.counters().glyphsRendered == 0);
+        pool.start_prewarm(nullptr);
+        CHECK(fake.counters().glyphsRendered == 5);
+        CHECK(pool.stats().glyphsCached == 0);
+        CHECK(pool.page_count() == 0);
+
+        pool.begin_frame();
+        CHECK(pool.stats().glyphsPrewarmed == 6);
+        CHECK(pool.stats().glyphsRasterised == 6);
+        CHECK(pool.stats().glyphsCached == 5);
+        REQUIRE(pool.dirty_pages().size() == 1);
+        std::vector<glyph_key> keys = {key_of(family, 6, 30.0f)};
+        for (u8 phase = 0; phase < GLYPH_SUBPIXEL_PHASES; ++phase) {
+            keys.push_back(key_of(family, 5, 16.0f, phase));
+        }
+        for (const glyph_key &key : keys) {
+            CAPTURE(key.phase);
+            const glyph_lookup found = pool.lookup(family, key);
+            REQUIRE(found.status == glyph_lookup_status::CACHED);
+            CHECK(pixels_at(pool, found.placement) == fake_glyph_pixels(family.font_program(), raster_of(family, key)));
+        }
+        CHECK(pool.lookup(family, key_of(family, FAKE_EMPTY_GLYPH, 30.0f)).status == glyph_lookup_status::EMPTY);
+
+        // The refusal is news only once text needs the glyph.
+        CHECK(logs.count(core::log_level::WARN) == 0);
+        const std::vector<glyph_key> refused = {key_of(family, FAKE_REFUSED_GLYPH, 30.0f)};
+        CHECK(run_frame(pool, family, refused)[0].status == glyph_lookup_status::TOFU);
+        CHECK(logs.count(core::log_level::WARN) == 1);
+
+        // Nothing is left to prewarm.
+        conjure::testing::allocation_scope scope = {};
+        pool.begin_frame();
+        for (const glyph_key &key : keys) {
+            pool.prewarm(family, key);
+            static_cast<void>(pool.lookup(family, key));
+        }
+        pool.rasterise(nullptr);
+        pool.start_prewarm(nullptr);
+        const u64 allocations = scope.allocation_count();
+        CHECK(allocations == 0);
+        CHECK(fake.counters().glyphsRendered == 5);
+    }
+
+    TEST_CASE("glyph_pool - prewarming takes what a frame's requests leave of the budget") {
+        const scoped_fake_rasteriser fake = {};
+        text_import_fixture fixture = {};
+        const font_family family = fixture.family_of(make_ligature_font());
+        glyph_pool_desc desc = {};
+        desc.rasterisePerFrame = 5;
+        glyph_pool pool(desc);
+        for (const glyph_key &key : keys_of(family, 10, 9, 30.0f)) {
+            pool.prewarm(family, key);
+        }
+
+        // Three requests leave two. A second call in the frame starts nothing.
+        static_cast<void>(run_frame(pool, family, keys_of(family, 40, 3, 30.0f)));
+        pool.start_prewarm(nullptr);
+        pool.start_prewarm(nullptr);
+        CHECK(fake.counters().glyphsRendered == 3 + 2);
+
+        // Five leave none, though one of them waited to be prewarmed.
+        std::vector<glyph_key> five = keys_of(family, 50, 4, 30.0f);
+        five.push_back(key_of(family, 14, 30.0f));
+        static_cast<void>(run_frame(pool, family, five));
+        pool.start_prewarm(nullptr);
+        CHECK(pool.stats().glyphsPrewarmed == 2);
+        CHECK(fake.counters().glyphsRendered == 5 + 5);
+
+        // An idle frame gives all five, a later one the last: the one that was drawn meanwhile is left out.
+        pool.begin_frame();
+        pool.start_prewarm(nullptr);
+        CHECK(fake.counters().glyphsRendered == 10 + 5);
+        pool.begin_frame();
+        pool.start_prewarm(nullptr);
+        CHECK(fake.counters().glyphsRendered == 15 + 1);
+        pool.begin_frame();
+        pool.start_prewarm(nullptr);
+        CHECK(fake.counters().glyphsRendered == 16);
+        CHECK(pool.stats().glyphsPrewarmed == 8);
+        CHECK(pool.stats().budgetFallbacks == 0);
+    }
+
+    TEST_CASE("glyph_pool - prewarming clears no page in use, does not grow the pool and is silent about it") {
+        const scoped_fake_rasteriser fake = {};
+        text_import_fixture fixture = {};
+        const font_family family = fixture.family_of(make_ligature_font());
+        glyph_pool_desc desc = {};
+        desc.pages = 2;
+        desc.rasterisePerFrame = 6;
+        glyph_pool pool(desc);
+        conjure::testing::log_capture logs = {};
+
+        const std::vector<glyph_key> older = keys_of(family, 10, 6, 300.0f);
+        const std::vector<glyph_key> newer = keys_of(family, 30, 6, 300.0f);
+        static_cast<void>(run_frame(pool, family, older));
+        const std::vector<glyph_lookup> shown = run_frame(pool, family, newer);
+        for (const glyph_key &key : keys_of(family, 50, 8, 300.0f)) {
+            pool.prewarm(family, key);
+        }
+        pool.begin_frame();
+        pool.start_prewarm(nullptr);
+        CHECK(fake.counters().glyphsRendered == 12 + 6);
+
+        // The first finds no room, so the two that still wait are forgotten with it.
+        pool.begin_frame();
+        pool.start_prewarm(nullptr);
+        CHECK(fake.counters().glyphsRendered == 12 + 6);
+        CHECK(pool.stats().glyphsPrewarmed == 0);
+        CHECK(pool.stats().glyphsCached == 12);
+        CHECK(pool.stats().pageEvictions == 0);
+        CHECK(pool.page_count() == 2);
+
+        // The older page has not been drawn from for 60 frames: now it may go.
+        for (u32 frame = 0; frame < GLYPH_POOL_IDLE_FRAMES; ++frame) {
+            static_cast<void>(run_frame(pool, family, newer));
+        }
+        const glyph_key late = key_of(family, 50, 300.0f);
+        pool.prewarm(family, late);
+        pool.start_prewarm(nullptr);
+        pool.begin_frame();
+        CHECK(pool.stats().glyphsPrewarmed == 1);
+        CHECK(pool.stats().pageEvictions == 1);
+        const glyph_lookup found = pool.lookup(family, late);
+        CHECK(found.status == glyph_lookup_status::CACHED);
+        CHECK(found.placement.page == 0);
+        for (usize glyph = 0; glyph < newer.size(); ++glyph) {
+            CHECK(pool.lookup(family, newer[glyph]).placement == shown[glyph].placement);
+        }
+        CHECK(logs.count(core::log_level::WARN) == 0);
+    }
+
+    TEST_CASE("glyph_pool - prewarm_closure() queues the listed characters of each family of a chain at its listed "
+              "sizes") {
+        const scoped_fake_rasteriser fake = {};
+        text_import_fixture fixture = {};
+        const font_family plain = fixture.family_of(make_ligature_font());
+        const font_family fallback = edited_family(plain, [](detail::font_family_data &data) {
+            data.prewarmCharacters = {U'x'};
+            data.prewarmSizesPx = {16.0f};
+        });
+        // The font has no U+4E00, and 3,000 px at this scale is more than text is set at.
+        const font_family listed = edited_family(plain, [&fallback](detail::font_family_data &data) {
+            data.prewarmCharacters = {U'a', U'0', U'\u4E00'};
+            data.prewarmSizesPx = {20.0f, 30.5f, 3000.0f};
+            data.chain = {fallback};
+        });
+
+        glyph_pool pool = {};
+        pool.begin_frame();
+        pool.prewarm_closure(plain, 1.5f);
+        pool.start_prewarm(nullptr);
+        CHECK(fake.counters().glyphsRendered == 0);
+        pool.prewarm_closure(listed, 1.5f);
+        pool.start_prewarm(nullptr);
+        CHECK(fake.counters().glyphsRendered == 2 * 2 + 1);
+
+        // 45.75 px is a whole number of quarters: 183.
+        pool.begin_frame();
+        CHECK(pool.lookup(listed, key_of(listed, listed.glyph_for(U'a'), 30.0f)).status == glyph_lookup_status::CACHED);
+        CHECK(pool.lookup(listed, key_of(listed, listed.glyph_for(U'0'), 45.75f)).status ==
+              glyph_lookup_status::CACHED);
+        CHECK(pool.lookup(fallback, key_of(fallback, fallback.glyph_for(U'x'), 24.0f)).status ==
+              glyph_lookup_status::CACHED);
+    }
+
+    TEST_CASE("glyph_pool - a prewarm list is read once at a scale, until the pool is told to forget it") {
+        const scoped_fake_rasteriser fake = {};
+        text_import_fixture fixture = {};
+        // Forty glyphs, of which one page holds six at this size: the others are drawn for nothing.
+        const font_family listed =
+          edited_family(fixture.family_of(make_ligature_font()), [](detail::font_family_data &data) {
+              data.faces[0].characters.clear();
+              for (u32 index = 0; index < 40; ++index) {
+                  const char32_t character = static_cast<char32_t>(0x4E00 + index);
+                  data.faces[0].characters.emplace_back(character, static_cast<u16>(3 + index));
+                  data.prewarmCharacters.push_back(character);
+              }
+              data.prewarmSizesPx = {300.0f};
+          });
+        glyph_pool_desc desc = {};
+        desc.pages = 1;
+        glyph_pool pool(desc);
+        const auto prewarm_at = [&pool, &listed](f32 scale) {
+            pool.prewarm_closure(listed, scale);
+            pool.start_prewarm(nullptr);
+            pool.begin_frame();
+        };
+
+        pool.begin_frame();
+        prewarm_at(1.0f);
+        CHECK(fake.counters().glyphsRendered == 40);
+        CHECK(pool.stats().glyphsCached == 6);
+        prewarm_at(1.0f);
+        CHECK(fake.counters().glyphsRendered == 40);
+        prewarm_at(0.75f);
+        CHECK(fake.counters().glyphsRendered == 80);
+        prewarm_at(1.0f);
+        CHECK(fake.counters().glyphsRendered == 80);
+
+        pool.forget_prewarms();
+        prewarm_at(1.0f);
+        CHECK(fake.counters().glyphsRendered == 80 + 34);
+
+        // What waits is forgotten too.
+        pool.prewarm(listed, key_of(listed, 60, 30.0f));
+        pool.forget_prewarms();
+        pool.start_prewarm(nullptr);
+        CHECK(fake.counters().glyphsRendered == 80 + 34);
+    }
+
+    TEST_CASE("glyph_pool - prewarm_closure() reads no more listed characters than the queue holds glyphs") {
+        const scoped_fake_rasteriser fake = {};
+        text_import_fixture fixture = {};
+        // 40,000 characters that all draw one glyph never fill the queue. At four sizes they are 160,000 steps.
+        const font_family listed =
+          edited_family(fixture.family_of(make_ligature_font()), [](detail::font_family_data &data) {
+              data.faces[0].characters.clear();
+              for (u32 index = 0; index < 40000; ++index) {
+                  data.faces[0].characters.emplace_back(static_cast<char32_t>(0x20000 + index), u16{5});
+                  data.prewarmCharacters.push_back(static_cast<char32_t>(0x20000 + index));
+              }
+              data.prewarmSizesPx = {30.0f, 40.0f, 50.0f, 60.0f};
+          });
+        glyph_pool pool = {};
+        pool.begin_frame();
+        pool.prewarm_closure(listed, 1.0f);
+        pool.start_prewarm(nullptr);
+        CHECK(fake.counters().glyphsRendered == 2);
+    }
+
+    TEST_CASE("glyph_pool - the prewarm queue's limit counts only the glyphs that still wait") {
+        const scoped_fake_rasteriser fake = {};
+        text_import_fixture fixture = {};
+        // A glyph the fake refuses takes no room, and every size has four phases: 16,384 sizes fill the queue.
+        const font_family family =
+          edited_family(fixture.family_of(make_ligature_font()), [](detail::font_family_data &data) {
+              data.head.subpixelBelowPx = 4100;
+          });
+        glyph_pool_desc desc = {};
+        desc.rasterisePerFrame = 1000;
+        glyph_pool pool(desc);
+        for (u32 quarters = 1; quarters <= GLYPH_POOL_PREWARM_QUEUE / GLYPH_SUBPIXEL_PHASES; ++quarters) {
+            pool.prewarm(family, key_of(family, FAKE_REFUSED_GLYPH, static_cast<f32>(quarters) * 0.25f));
+        }
+        const glyph_key refused = key_of(family, 5, 30.0f);
+        const glyph_key taken = key_of(family, 6, 30.0f);
+        pool.prewarm(family, refused);
+        pool.begin_frame();
+        pool.start_prewarm(nullptr);
+        pool.prewarm(family, taken);
+        for (u32 frame = 0; frame < GLYPH_POOL_PREWARM_QUEUE / 1000 + 2; ++frame) {
+            pool.begin_frame();
+            pool.start_prewarm(nullptr);
+        }
+        pool.begin_frame();
+        CHECK(pool.stats().glyphsPrewarmed == GLYPH_SUBPIXEL_PHASES);
+        CHECK(pool.lookup(family, taken).status == glyph_lookup_status::CACHED);
+        CHECK(pool.lookup(family, refused).status == glyph_lookup_status::REQUESTED);
+    }
+
+    TEST_CASE("glyph_pool - begin_frame() waits for its prewarm jobs without running other queued jobs [parallel]") {
+        const scoped_fake_rasteriser fake = {};
+        text_import_fixture fixture = {};
+        const font_family family = fixture.family_of(make_ligature_font());
+        const std::thread::id mainThread = std::this_thread::get_id();
+        std::atomic<bool> entered = false;
+        std::atomic<bool> release = false;
+        std::atomic<bool> loadedHere = false;
+        core::jobs::job_system jobs = {};
+        core::jobs::job_system_desc jobDesc = {};
+        jobDesc.workerCount = 1;
+        REQUIRE(jobs.start(jobDesc).has_value());
+
+        // The only worker is busy, and an asset load waits for it ahead of the prewarm job.
+        const core::jobs::job_handle busy = jobs.schedule([&entered, &release] {
+            entered.store(true);
+            static_cast<void>(conjure::testing::spin_until_polls([&release] { return release.load(); }));
+        });
+        const bool held = conjure::testing::spin_until_polls([&entered] { return entered.load(); });
+        const core::jobs::job_handle load = jobs.schedule([&loadedHere, mainThread] {
+            loadedHere.store(std::this_thread::get_id() == mainThread);
+        });
+        glyph_pool pool = {};
+        pool.begin_frame();
+        pool.prewarm(family, key_of(family, 5, 30.0f));
+        pool.start_prewarm(&jobs);
+        pool.begin_frame();
+        const bool loadedInFrame = loadedHere.load();
+        release.store(true);
+        jobs.wait(busy);
+        jobs.wait(load);
+        jobs.stop();
+
+        REQUIRE(held);
+        CHECK_FALSE(loadedInFrame);
+        CHECK(pool.stats().glyphsPrewarmed == 1);
+    }
+
+    TEST_CASE("glyph_pool - prewarmed pages and statistics are the same at 0, 2 and 8 workers [parallel]") {
+        const scoped_fake_rasteriser fake = {};
+        text_import_fixture fixture = {};
+        const font_family family = fixture.family_of(make_ligature_font());
+        const std::vector<glyph_key> ahead = keys_of(family, 3, 120, 40.0f);
+        const std::vector<glyph_key> early = keys_of(family, 100, 40, 40.0f);
+
+        struct outcome {
+            glyph_pool_stats stats = {};
+            std::vector<glyph_lookup> answers = {};
+            std::vector<u8> pixels = {};
+        };
+        std::vector<outcome> outcomes = {};
+        for (const u32 workerCount : {0u, 2u, 8u}) {
+            core::jobs::job_system jobs = {};
+            core::jobs::job_system_desc jobDesc = {};
+            jobDesc.workerCount = workerCount;
+            REQUIRE(jobs.start(jobDesc).has_value());
+            glyph_pool pool = {};
+            for (const glyph_key &key : ahead) {
+                pool.prewarm(family, key);
+            }
+            pool.begin_frame();
+            pool.start_prewarm(&jobs);
+            // Drawn after the jobs have started: the frame rasterises these itself, and packs them first.
+            for (const glyph_key &key : early) {
+                static_cast<void>(pool.lookup(family, key));
+            }
+            pool.rasterise(&jobs);
+
+            outcome result = {};
+            result.answers = run_frame(pool, family, ahead, &jobs);
+            result.stats = pool.stats();
+            const std::span<const u8> pixels = pool.page_pixels(0);
+            result.pixels.assign(pixels.begin(), pixels.end());
+            outcomes.push_back(std::move(result));
+            jobs.stop();
+        }
+
+        CHECK(outcomes[0].stats.glyphsCached == 137);
+        CHECK(outcomes[0].stats.glyphsPrewarmed == 97);
+        for (const glyph_lookup &answer : outcomes[0].answers) {
+            CHECK(answer.status == glyph_lookup_status::CACHED);
+        }
+        for (usize run = 1; run < outcomes.size(); ++run) {
+            CHECK(outcomes[run].stats == outcomes[0].stats);
+            CHECK(same_answers(outcomes[run].answers, outcomes[0].answers));
+            CHECK(outcomes[run].pixels == outcomes[0].pixels);
+        }
+        CHECK(fake.counters().concurrentUses == 0);
+    }
+
+    TEST_CASE("glyph_pool - a font reloaded while a prewarm job reads it keeps its payload and its face until the job "
+              "has joined [parallel]") {
+        const std::thread::id mainThread = std::this_thread::get_id();
+        std::atomic<bool> entered = false;
+        std::atomic<bool> release = false;
+        // Holds the prewarm job at its first glyph; a wait that ends without the signal refuses the glyph.
+        const auto gate = [&](const fake_rasteriser_counters &) {
+            if (std::this_thread::get_id() == mainThread) {
+                return true;
+            }
+            entered.store(true);
+            return conjure::testing::spin_until_polls([&] { return release.load(); });
+        };
+        const scoped_fake_rasteriser fake(gate);
+        text_import_fixture fixture = {};
+        font_family before = fixture.family_of(make_ligature_font());
+        const std::weak_ptr<const detail::font_family_data> beforePayload = before.data();
+        core::jobs::job_system jobs = {};
+        core::jobs::job_system_desc jobDesc = {};
+        jobDesc.workerCount = 1;
+        REQUIRE(jobs.start(jobDesc).has_value());
+        glyph_pool pool = {};
+
+        pool.begin_frame();
+        for (const glyph_key &key : keys_of(before, 3, 6, 30.0f)) {
+            pool.prewarm(before, key);
+        }
+        pool.start_prewarm(&jobs);
+        const bool started = conjure::testing::spin_until_polls([&] { return entered.load(); });
+
+        // The new payload replaces the old one, whose last holder outside the pool lets go, and the frame goes on.
+        const font_family after = fixture.family_of(make_ligature_font());
+        before = font_family{};
+        const std::vector<glyph_key> afterKeys = keys_of(after, 3, 6, 30.0f);
+        for (const glyph_key &key : afterKeys) {
+            static_cast<void>(pool.lookup(after, key));
+        }
+        pool.rasterise(nullptr);
+        const bool heldInFlight = !beforePayload.expired();
+        const u32 facesInFlight = fake.counters().facesLive;
+        release.store(true);
+
+        const std::vector<glyph_lookup> answers = run_frame(pool, after, afterKeys, &jobs);
+        jobs.stop();
+        REQUIRE(started);
+        CHECK(heldInFlight);
+        CHECK(facesInFlight == 2);
+        CHECK(beforePayload.expired());
+        CHECK(fake.counters().facesLive == 1);
+        CHECK(fake.counters().concurrentUses == 0);
+        CHECK(pool.stats().glyphsPrewarmed == 6);
+        for (usize glyph = 0; glyph < afterKeys.size(); ++glyph) {
+            REQUIRE(answers[glyph].status == glyph_lookup_status::CACHED);
+            CHECK(pixels_at(pool, answers[glyph].placement) ==
+                  fake_glyph_pixels(after.font_program(), raster_of(after, afterKeys[glyph])));
+        }
+
+        // A family that goes before its glyphs were started takes them with it.
+        font_family brief = fixture.family_of(make_ligature_font());
+        const std::weak_ptr<const detail::font_family_data> briefPayload = brief.data();
+        pool.prewarm(brief, key_of(brief, 3, 30.0f));
+        brief = font_family{};
+        pool.begin_frame();
+        CHECK(briefPayload.expired());
+        const u32 rendered = fake.counters().glyphsRendered;
+        pool.start_prewarm(nullptr);
+        CHECK(fake.counters().glyphsRendered == rendered);
+    }
+
+    TEST_CASE("glyph_pool - a pool that is destroyed waits for its prewarm jobs [parallel]") {
+        const scoped_fake_rasteriser fake = {};
+        text_import_fixture fixture = {};
+        const font_family family = fixture.family_of(make_ligature_font());
+        core::jobs::job_system jobs = {};
+        core::jobs::job_system_desc jobDesc = {};
+        jobDesc.workerCount = 2;
+        REQUIRE(jobs.start(jobDesc).has_value());
+        {
+            glyph_pool pool = {};
+            for (const glyph_key &key : keys_of(family, 3, 150, 40.0f)) {
+                pool.prewarm(family, key);
+            }
+            pool.begin_frame();
+            pool.start_prewarm(&jobs);
+        }
+        CHECK(fake.counters().glyphsRendered == 150);
+        CHECK(fake.counters().facesLive == 0);
+        CHECK(fake.counters().contextsLive == 0);
+
+        // A system that has stopped, and is gone, has run them.
+        glyph_pool outliving = {};
+        {
+            core::jobs::job_system brief = {};
+            REQUIRE(brief.start(jobDesc).has_value());
+            outliving.begin_frame();
+            outliving.prewarm(family, key_of(family, 3, 40.0f));
+            outliving.start_prewarm(&brief);
+            brief.stop();
+        }
+        outliving.begin_frame();
+        CHECK(outliving.stats().glyphsPrewarmed == 1);
+        jobs.stop();
     }
 
     TEST_CASE("glyph_pool - a 64 KiB scrolled text requests only the glyphs that show, and a full request list asks "

@@ -121,7 +121,7 @@ namespace conjure::engine {
             renderer::render_target_id mOffscreenTarget = {};   // the headless runtime's target; invalid = none
             math::uvec2 mOffscreenSize = math::uvec2(0, 0);
             renderer::view_debug_mode mOffscreenDebugMode = renderer::view_debug_mode::NONE;
-            std::vector<renderer::gpu_texture_id> mUiGlyphPages = {};    // by glyph pool page; released at shutdown
+            std::vector<renderer::gpu_texture_id> mUiGlyphPages = {};    // by glyph pool page
 
         public:
             explicit renderer_subsystem(engine_services &services);
@@ -209,9 +209,15 @@ namespace conjure::engine {
             /// Uploads one page of the game UI's DYNAMIC glyph pool (docs/design/19_ui_system.md 13.2): 'pixels' is
             /// the whole GLYPH_POOL_PAGE_SIZE square R8 page, rows top to bottom. The page keeps its texture across
             /// uploads, so a draw command names it by ui_glyph_page(page). An invalid id without a renderer or for a
-            /// page past GLYPH_POOL_MAX_PAGES. Main thread.
+            /// page no pool has, from GLYPH_POOL_MAX_PAGES times GLYPH_POOL_MAX_GROWTH on. Main thread.
             /// </summary>
             renderer::gpu_texture_id upload_ui_glyph_page(u16 page, std::span<const u8> pixels);
+
+            /// <summary>
+            /// Releases the textures of the pages from number 'pageCount' on, which the pool gave back. A page that
+            /// opens again is uploaded to a new one. Main thread.
+            /// </summary>
+            void release_ui_glyph_pages(u32 pageCount);
 
             /// <summary>
             /// The texture of a glyph pool page upload_ui_glyph_page uploaded, or an invalid id.

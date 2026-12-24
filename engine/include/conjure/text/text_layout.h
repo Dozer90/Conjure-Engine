@@ -164,6 +164,14 @@ namespace conjure::text {
             ) const noexcept;
 
             /// <summary>
+            /// What the glyph pool may rasterise ahead for a DYNAMIC family whose document asks for it
+            /// ('render.dynamic.prewarm'): the characters of its glyph list, and the sizes the project draws them at,
+            /// in pixels at scale 1. Both ascending; both empty for every other family.
+            /// </summary>
+            [[nodiscard]] std::span<const char32_t> prewarm_characters() const noexcept;
+            [[nodiscard]] std::span<const f32> prewarm_sizes() const noexcept;
+
+            /// <summary>
             /// The effective chain (12.1.16): this family, then the families its 'fallback' list leads to, depth first
             /// and each once; a fallback that failed to load is left out. chain_size() is at least 1 and
             /// chain_family(0) is this family; 'index' is below chain_size() (asserted).

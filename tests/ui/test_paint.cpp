@@ -285,13 +285,13 @@ TEST_SUITE("ui/paint") {
         paint_rig rig(desc);
         conjure::testing::log_capture logs = {};
 
-        // At 300 px six fake glyphs fill the one page; the label asks for eight distinct ones.
-        static_cast<void>(rig.show(screen_json(paint_test_label(2, "a0x.-=<>", 300.0f, {0.0f, 0.0f}))));
+        // At 600 px one fake glyph fills a page and the pool grows to four; the label asks for eight distinct ones.
+        static_cast<void>(rig.show(screen_json(paint_test_label(2, "a0x.-=<>", 600.0f, {0.0f, 0.0f}))));
         rig.frame();
 
-        CHECK(rig.quads_of(draw_material::COVERAGE_TEXT) == 6);
-        CHECK(rig.quads_of(draw_material::SOLID) == 8);
-        CHECK(rig.pool.stats().fullPoolTofu == 2);
+        CHECK(rig.quads_of(draw_material::COVERAGE_TEXT) == 4);
+        CHECK(rig.quads_of(draw_material::SOLID) == 4 * 4);
+        CHECK(rig.pool.stats().fullPoolTofu == 4);
         CHECK(logs.contains(core::log_level::WARN, "ui.text.dynamic_pool_pages"));
         paint_test_check_glyph_quads(rig);
     }

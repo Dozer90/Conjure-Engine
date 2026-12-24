@@ -33,6 +33,7 @@
 #include <atomic>
 #include <cstddef>
 #include <initializer_list>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <span>
@@ -130,6 +131,9 @@ namespace {
         put(62, selection);
         return table;
     }
+
+    // A DYNAMIC family's payload ends with its prewarm list: here the counts of no characters and no sizes.
+    constexpr usize EMPTY_PREWARM_BYTES = 8;
 
     // The copies each mutation loop tries, and the characters and glyphs it reads back from a copy that loads.
     constexpr u32 MUTATED_COPIES = 10000;
@@ -665,8 +669,8 @@ TEST_SUITE("text/font_importer") {
         options.extraCharacters = {{u'\u0416', ranged}, {u'\u0E01', listed}, {u'\u1E00', unlisted}};
         options.kernPairs = {{letterA, ranged, -10}, {letterA, listed, -20}, {letterA, unlisted, -30}};
         const std::vector<std::byte> face = make_ligature_font(options);
-        constexpr std::string_view LIST = R"({"format": "conjure.font_glyphs", "version": 1, "characters": [97, 3585],)"
-                                          R"( "sizesPx": [16], "outlinesPx": []})";
+        constexpr std::string_view LIST = R"({"format": "conjure.font_glyphs", "version": 1, )"
+                                          R"("characters": [97, 3585, 3586], "sizesPx": [16], "outlinesPx": []})";
 
         text_import_fixture fixture = {};
         fixture.write("assets/fonts/test.glyphs.json", LIST);
@@ -680,6 +684,35 @@ TEST_SUITE("text/font_importer") {
         CHECK(family.kerning(letterA, ranged) == -10);
         CHECK(family.kerning(letterA, listed) == -20);
         CHECK(family.kerning(letterA, unlisted) == 0);
+
+        // The list is what a DYNAMIC family may be prewarmed with, for a document that asks for it: the characters
+        // its face has (this one lacks U+0E02).
+        CHECK(family.prewarm_characters().empty());
+        CHECK(family.prewarm_sizes().empty());
+        const font_family prewarmed = fixture.family_of(face, R"("render": {"dynamic": {"prewarm": "CLOSURE"}})");
+        CHECK(std::ranges::equal(prewarmed.prewarm_characters(), std::vector<char32_t>{U'a', U'\u0E01'}));
+        CHECK(std::ranges::equal(prewarmed.prewarm_sizes(), std::vector<f32>{16.0f}));
+        const auto refused = [&prewarmed](auto &&change) {
+            detail::font_family_data bad = *prewarmed.data();
+            change(bad);
+            CONJURE_CHECK_ERROR(
+              detail::decode_font_family(detail::encode_font_family(bad)),
+              core::error_code::PARSE_FAILURE
+            );
+        };
+        refused([](detail::font_family_data &bad) { bad.prewarmCharacters = {U'a', U' '}; });
+        refused([](detail::font_family_data &bad) { bad.prewarmCharacters = {U'a', U'b'}; });
+        refused([](detail::font_family_data &bad) { bad.prewarmCharacters = {static_cast<char32_t>(0x110000)}; });
+        refused([](detail::font_family_data &bad) { bad.prewarmSizesPx = {0.0f}; });
+        refused([](detail::font_family_data &bad) { bad.prewarmSizesPx = {16.0f, 16.0f}; });
+        refused([](detail::font_family_data &bad) { bad.prewarmSizesPx = {std::numeric_limits<f32>::quiet_NaN()}; });
+        refused([](detail::font_family_data &bad) { bad.prewarmSizesPx = {5000.0f}; });
+        refused([](detail::font_family_data &bad) {
+            bad.prewarmSizesPx.clear();
+            for (usize size = 1; size <= MAX_FONT_SIZE_COUNT + 1; ++size) {
+                bad.prewarmSizesPx.push_back(static_cast<f32>(size));
+            }
+        });
 
         // A document that opts out neither reads the list nor watches it.
         const font_family closed = fixture.family_of(face, R"("glyphs": {"closure": false})");
@@ -1180,17 +1213,17 @@ TEST_SUITE("text/font_importer") {
         CONJURE_REQUIRE_OK(fixture.load(payload));
 
         // Both faces are the same file, so they take the same number of bytes and differ in the style byte only: the
-        // second one starts that many bytes from the end, and the first one as many before it, after the face count.
+        // second one starts that many bytes from the faces' end, and the first one as many before it, after the count.
+        const std::span<const std::byte> bytes = std::span(payload).first(payload.size() - EMPTY_PREWARM_BYTES);
         usize faceSize = 0;
-        for (usize size = face.size(); size * 2 + 4 < payload.size() && faceSize == 0; ++size) {
-            const usize second = payload.size() - size;
-            const std::span<const std::byte> bytes(payload);
+        for (usize size = face.size(); size * 2 + 4 < bytes.size() && faceSize == 0; ++size) {
+            const usize second = bytes.size() - size;
             const bool same = bytes[second - size] == std::byte{0} && bytes[second] == std::byte{1} &&
               std::ranges::equal(bytes.subspan(second - size + 1, size - 1), bytes.subspan(second + 1));
             faceSize = same ? size : 0;
         }
         REQUIRE(faceSize != 0);
-        const usize boldStyle = payload.size() - faceSize;
+        const usize boldStyle = bytes.size() - faceSize;
         const usize regularStyle = boldStyle - faceSize;
 
         std::vector<std::byte> twoRegular = payload;
@@ -1522,9 +1555,10 @@ TEST_SUITE("text/font_importer") {
         core::result<assets::import_output> imported = fixture.import(FONT_IMPORTER_ID, "fonts/test.font.json");
         CONJURE_REQUIRE_OK(imported);
         const std::vector<std::byte> payload = imported.value().assets[0].payload;
-        // The font program comes last: every other copy mutates only the head and tables before it.
-        REQUIRE(payload.size() > face.size());
-        const usize tablesEnd = payload.size() - face.size();
+        // Only the empty prewarm list follows the font program: every other copy mutates only the head and tables
+        // before it.
+        REQUIRE(payload.size() > face.size() + EMPTY_PREWARM_BYTES);
+        const usize tablesEnd = payload.size() - EMPTY_PREWARM_BYTES - face.size();
         REQUIRE(std::equal(face.begin(), face.end(), payload.begin() + static_cast<std::ptrdiff_t>(tablesEnd)));
 
         u64 state = 0xD1B54A32D192ED03ull;

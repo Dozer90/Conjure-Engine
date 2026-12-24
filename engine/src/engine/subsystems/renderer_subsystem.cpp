@@ -478,12 +478,7 @@ void renderer_subsystem::shutdown(engine_context &context) {
     mOffscreenTarget = {};
     mOffscreenSize = math::uvec2(0, 0);
     mOffscreenDebugMode = renderer::view_debug_mode::NONE;
-    for (const renderer::gpu_texture_id page : mUiGlyphPages) {
-        if (page.is_valid() && mServices->renderer != nullptr) {
-            mServices->renderer->release_texture(page);
-        }
-    }
-    mUiGlyphPages.clear();
+    release_ui_glyph_pages(0);
     mUiGlyphPages.shrink_to_fit();
     mServices->renderer.reset();
     mServices->shaders.reset();
@@ -552,7 +547,7 @@ bool renderer_subsystem::has_offscreen_target() const noexcept {
 }
 
 renderer::gpu_texture_id renderer_subsystem::upload_ui_glyph_page(u16 page, std::span<const u8> pixels) {
-    if (mServices->renderer == nullptr || page >= text::GLYPH_POOL_MAX_PAGES) {
+    if (mServices->renderer == nullptr || page >= text::GLYPH_POOL_MAX_PAGES * text::GLYPH_POOL_MAX_GROWTH) {
         return renderer::gpu_texture_id();
     }
     const renderer::gpu_texture_id texture = mServices->renderer->upload_glyph_page(
@@ -566,6 +561,16 @@ renderer::gpu_texture_id renderer_subsystem::upload_ui_glyph_page(u16 page, std:
     }
     mUiGlyphPages[page] = texture;
     return texture;
+}
+
+void renderer_subsystem::release_ui_glyph_pages(u32 pageCount) {
+    while (mUiGlyphPages.size() > pageCount) {
+        const renderer::gpu_texture_id page = mUiGlyphPages.back();
+        mUiGlyphPages.pop_back();
+        if (page.is_valid() && mServices->renderer != nullptr) {
+            mServices->renderer->release_texture(page);
+        }
+    }
 }
 
 renderer::gpu_texture_id renderer_subsystem::ui_glyph_page(u16 page) const noexcept {

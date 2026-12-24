@@ -127,6 +127,12 @@ if(TARGET conjure::bindings)
     list(APPEND CONJURE_BENCHMARK_DEPS conjure::ui conjure::assets)
     set(CONJURE_BENCH_UI_HUD_FILE "${PROJECT_SOURCE_DIR}/tests/ui/data/gameplay_hud.ui.json")
 endif()
+# The glyph pool's figures are those of the real rasteriser, so the scenarios load this build's conjure_freetype.
+if(TARGET conjure_freetype)
+    list(APPEND CONJURE_BENCHMARK_SOURCES bench_text_pool.cpp)
+    list(APPEND CONJURE_BENCHMARK_SCENARIOS text.dynamic_rasterise_200_cold text.dynamic_pool_cjk_scroll)
+    list(APPEND CONJURE_BENCHMARK_DEPS conjure::text)
+endif()
 # The widget kit's frame budgets (docs/design/04b_editor_widget_kit.md 3.16.10 item 4): a headless editor drawn without
 # a renderer backend, with the Grid Sweeper command file of the editor tests and the fonts conjure_editor_ui installs.
 if(TARGET conjure::editor_ui)
@@ -190,6 +196,13 @@ endif()
 if(TARGET conjure::editor_ui)
     target_compile_definitions(conjure_benchmarks PRIVATE
         CONJURE_BENCH_EDITOR_COMMANDS_DIR="$<PATH:CMAKE_PATH,NORMALIZE,${CONJURE_BENCH_EDITOR_COMMANDS_DIR}>"
+    )
+endif()
+
+if(TARGET conjure_freetype)
+    add_dependencies(conjure_benchmarks conjure_freetype)
+    target_compile_definitions(conjure_benchmarks PRIVATE
+        CONJURE_BENCH_FREETYPE_COMPONENT="$<TARGET_FILE:conjure_freetype>"
     )
 endif()
 

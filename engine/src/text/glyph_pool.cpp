@@ -7,10 +7,13 @@
 
 #include "conjure/core/assert.h"
 #include "conjure/core/hash.h"
+#include "conjure/core/jobs/job_handle.h"
 #include "conjure/core/jobs/job_system.h"
 #include "conjure/core/log.h"
 
 #include <algorithm>
+#include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <format>
@@ -21,14 +24,17 @@
 #include <string>
 #include <tuple>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
 // The DYNAMIC glyph pool (glyph_pool.h). Glyphs live in entries found through a hash index by their key; a glyph
 // requested this frame has a PENDING entry, so a second lookup of it finds the same request. Pages are packed in
 // shelves (rows of glyphs of about one height) and evicted whole, least recently drawn first, so the packing depends
-// only on the sequence of frames. Every rasteriser call runs in rasterise(): the jobs write each request's image into
-// their slot's scratch buffer, and the main thread packs the images after the join in request order.
+// only on the sequence of frames. Every rasteriser call runs in rasterise() or a prewarm job: the jobs write each
+// request's image into their slot's scratch buffer, and the main thread packs the images after the join in request
+// order. Prewarm jobs run while the main thread goes on, so their requests and slots are their own, and the main thread
+// leaves both alone, and the rasteriser and the payloads with them, from start_prewarm() to the join in begin_frame().
 
 namespace conjure::text {
 
@@ -36,13 +42,18 @@ namespace conjure::text {
 
         constexpr u16 GLYPH_POOL_NO_PAGE = 0xFFFF;
         constexpr u32 GLYPH_POOL_NO_ENTRY = 0xFFFFFFFFu;
-        static_assert(GLYPH_POOL_MAX_PAGES * 4u < GLYPH_POOL_NO_PAGE);
+        static_assert(GLYPH_POOL_MAX_PAGES * GLYPH_POOL_MAX_GROWTH < GLYPH_POOL_NO_PAGE);
 
         // An empty border around every glyph, so a linear sampler at a glyph's edge never reads its neighbour.
         constexpr u32 GLYPH_POOL_PADDING = 1;
 
         // Requests per job: enough work per range that FreeType reuses its size between glyphs of one run.
         constexpr usize GLYPH_POOL_REQUEST_GRAIN = 8;
+
+        // The least glyphs of a prewarm job and the most jobs: each job has a context with faces of its own, and
+        // nothing waits for them before the next frame.
+        constexpr usize GLYPH_POOL_PREWARM_GRAIN = 32;
+        constexpr usize GLYPH_POOL_PREWARM_JOBS = 4;
 
         enum class glyph_pool_entry_state : u8 {
             FREE,
@@ -97,7 +108,12 @@ namespace conjure::text {
             std::vector<shelf> shelves = {};
             u32 nextShelfY = 0;
             u64 lastDrawnFrame = 0;
+            u64 lastPrewarmedFrame = 0;                 // prewarmed glyphs were packed in it
             bool dirty = false;
+
+            [[nodiscard]] u64 last_used_frame() const noexcept {
+                return std::max(lastDrawnFrame, lastPrewarmedFrame);
+            }
         };
 
         struct retained_payload {
@@ -137,6 +153,14 @@ namespace conjure::text {
             [[nodiscard]] bool operator==(const scale_miss &) const noexcept = default;
         };
 
+        // A family's prewarm list that was read at a scale.
+        struct read_list {
+            u64 family = 0;
+            f32 scale = 0.0f;
+
+            [[nodiscard]] bool operator==(const read_list &) const noexcept = default;
+        };
+
         // One slot's rasteriser state. Faces are declared after the context, so they are destroyed before it.
         struct worker {
             std::unique_ptr<detail::glyph_rasteriser_context> context = {};
@@ -162,10 +186,23 @@ namespace conjure::text {
         std::vector<scale_miss> scaleMisses = {};
         glyph_pool_stats stats = {};
         u64 frame = 0;
+        u64 lastPaintedFrame = 0;   // the last frame with a lookup: what it drew is what shows
         u32 packedRequests = 0;     // this frame's requests rasterise() has answered
+        bool warnedOverBudget = false;
         bool warnedFull = false;
         bool warnedContext = false;
         std::vector<worker> workers = {};
+
+        // The glyphs prewarm() queued, waiting from 'nextPrewarm' on, and the same as a set; then the ones the jobs
+        // rasterise, each in the slot its 'workerIndex' names, until begin_frame() has packed them.
+        std::vector<glyph_key> prewarmQueue = {};
+        std::vector<read_list> readLists = {};          // the prewarm lists prewarm_closure() has read
+        std::unordered_set<glyph_key, glyph_pool_key_hash> prewarmQueued = {};
+        usize nextPrewarm = 0;
+        std::vector<request> prewarming = {};
+        std::vector<worker> prewarmWorkers = {};
+        core::jobs::job_system *prewarmSystem = nullptr;
+        core::jobs::job_handle prewarmJobs = {};
 
         explicit state(const glyph_pool_desc &poolDesc) :
             desc(poolDesc) {
@@ -176,6 +213,15 @@ namespace conjure::text {
             requests.reserve(desc.requestCapacity);
             order.reserve(desc.requestCapacity);
         }
+
+        ~state() {
+            join_prewarm();
+        }
+
+        state(const state &) = delete;
+        state &operator=(const state &) = delete;
+        state(state &&) = delete;
+        state &operator=(state &&) = delete;
 
         /*-------------------------------------------------------------------*/
         // Entries
@@ -287,16 +333,18 @@ namespace conjure::text {
         // Faces
 
         void release_faces(u64 identity) {
-            for (worker &thread : workers) {
-                std::erase_if(thread.faces, [identity](const cached_face &face) {
-                    return face.identity == identity;
-                });
+            for (std::vector<worker> *slots : {&workers, &prewarmWorkers}) {
+                for (worker &thread : *slots) {
+                    std::erase_if(thread.faces, [identity](const cached_face &face) {
+                        return face.identity == identity;
+                    });
+                }
             }
         }
 
         // Destroys the faces of every payload nothing outside the pool holds any more, then drops the payload and its
         // answers: its identity is never looked up again. No job runs here: the previous frame's rasterise() joined
-        // before it returned.
+        // before it returned, and begin_frame() has joined the prewarm jobs.
         void release_unused_payloads() {
             for (usize held = retained.size(); held > 0; --held) {
                 retained_payload &payload = retained[held - 1];
@@ -311,6 +359,10 @@ namespace conjure::text {
                 std::erase(refusedFamilies, identity);
                 retained.erase(retained.begin() + static_cast<std::ptrdiff_t>(held - 1));
             }
+            // A family of which nothing was kept may be gone too, and reading its list again costs little.
+            std::erase_if(readLists, [this](const read_list &read) {
+                return std::ranges::find(retained, read.family, &retained_payload::identity) == retained.end();
+            });
         }
 
         /*-------------------------------------------------------------------*/
@@ -425,7 +477,14 @@ namespace conjure::text {
             }
         }
 
-        [[nodiscard]] bool place_in(u16 pageIndex, u32 cellWidth, u32 cellHeight, glyph_placement &placement) {
+        // A page does not count as drawn for a prewarmed glyph, so it can still be evicted this frame.
+        [[nodiscard]] bool place_in(
+          u16 pageIndex,
+          u32 cellWidth,
+          u32 cellHeight,
+          bool prewarmed,
+          glyph_placement &placement
+        ) {
             page &target = pages[pageIndex];
 
             // A shelf takes cells up to a quarter (plus two pixels) shorter than itself, so small glyphs do not fill
@@ -451,7 +510,7 @@ namespace conjure::text {
             placement.x = static_cast<u16>(chosen->x + GLYPH_POOL_PADDING);
             placement.y = static_cast<u16>(chosen->y + GLYPH_POOL_PADDING);
             chosen->x = static_cast<u16>(chosen->x + cellWidth);
-            target.lastDrawnFrame = frame;
+            (prewarmed ? target.lastPrewarmedFrame : target.lastDrawnFrame) = frame;
             mark_dirty(pageIndex);
             return true;
         }
@@ -463,55 +522,116 @@ namespace conjure::text {
             stats.pagesUsed = static_cast<u32>(pages.size());
         }
 
-        void evict(u16 pageIndex) {
+        void free_glyphs_of(u16 pageIndex) {
             for (u32 entryIndex = 0; entryIndex < entries.size(); ++entryIndex) {
                 const entry &held = entries[entryIndex];
                 if (held.status == glyph_pool_entry_state::CACHED && held.placement.page == pageIndex) {
                     free_entry(entryIndex);
                 }
             }
+            ++stats.pageEvictions;
+        }
+
+        void evict(u16 pageIndex) {
+            free_glyphs_of(pageIndex);
             page &cleared = pages[pageIndex];
             std::fill(cleared.pixels.begin(), cleared.pixels.end(), u8{0});
             cleared.shelves.clear();
             cleared.nextShelfY = 0;
             mark_dirty(pageIndex);
-            ++stats.pageEvictions;
         }
 
-        // Finds room in an open page, then a new page, then the least recently drawn page not drawn this frame (the
-        // lowest of equals), which is cleared. False when every page holds a glyph drawn this frame.
-        [[nodiscard]] bool place(const detail::glyph_image_info &image, glyph_placement &placement) {
-            const u32 cellWidth = image.width + 2 * GLYPH_POOL_PADDING;
-            const u32 cellHeight = image.height + 2 * GLYPH_POOL_PADDING;
-            for (usize pageIndex = 0; pageIndex < pages.size(); ++pageIndex) {
-                if (place_in(static_cast<u16>(pageIndex), cellWidth, cellHeight, placement)) {
-                    return true;
+        // The first lookup of a frame starts a paint. What the last one drew has been showing until now.
+        void note_lookup() noexcept {
+            if (lastPaintedFrame == frame) {
+                return;
+            }
+            for (page &held : pages) {
+                if (held.lastDrawnFrame != 0 && held.lastDrawnFrame == lastPaintedFrame) {
+                    held.lastDrawnFrame = frame - 1;
                 }
             }
-            if (pages.size() < desc.pages) {
-                open_page();
-                return place_in(static_cast<u16>(pages.size() - 1), cellWidth, cellHeight, placement);
-            }
+            lastPaintedFrame = frame;
+        }
 
+        // True when nothing that shows is drawn from the page and nothing has been for GLYPH_POOL_IDLE_FRAMES. An
+        // unchanged screen is not painted again, so the pages of the last painted frame are in use however long ago
+        // that was.
+        [[nodiscard]] bool idle(const page &held) const noexcept {
+            return held.lastDrawnFrame != lastPaintedFrame && frame - held.last_used_frame() >= GLYPH_POOL_IDLE_FRAMES;
+        }
+
+        // The least recently used page of [first, last) not drawn this frame (the lowest of equals), or none; for a
+        // prewarmed glyph only an idle one.
+        [[nodiscard]] u16 victim_in(usize first, usize last, bool prewarmed) const noexcept {
             u16 victim = GLYPH_POOL_NO_PAGE;
-            for (usize pageIndex = 0; pageIndex < pages.size(); ++pageIndex) {
-                const u64 lastDrawn = pages[pageIndex].lastDrawnFrame;
-                if (lastDrawn >= frame) {
+            for (usize pageIndex = first; pageIndex < last; ++pageIndex) {
+                const page &held = pages[pageIndex];
+                if (held.lastDrawnFrame >= frame || (prewarmed && !idle(held))) {
                     continue;
                 }
-                if (victim == GLYPH_POOL_NO_PAGE || lastDrawn < pages[victim].lastDrawnFrame) {
+                if (victim == GLYPH_POOL_NO_PAGE || held.last_used_frame() < pages[victim].last_used_frame()) {
                     victim = static_cast<u16>(pageIndex);
                 }
             }
-            if (victim == GLYPH_POOL_NO_PAGE) {
-                return false;
-            }
-            evict(victim);
-            return place_in(victim, cellWidth, cellHeight, placement);
+            return victim;
         }
 
-        void copy_image(const request &packed, const glyph_placement &placement) {
-            const u8 *source = workers[packed.workerIndex].scratch.data() + packed.scratchOffset;
+        // Finds room in the pages of the budget: an open one, a new one, then the one victim_in() names, which is
+        // cleared. When each of them holds a glyph drawn this frame, a glyph of the frame does the same past the
+        // budget, clearing a page before it opens one; so the extra pages fall out of use as soon as the budget holds
+        // the text again. False when there is no room.
+        [[nodiscard]] bool place(const detail::glyph_image_info &image, bool prewarmed, glyph_placement &placement) {
+            const u32 cellWidth = image.width + 2 * GLYPH_POOL_PADDING;
+            const u32 cellHeight = image.height + 2 * GLYPH_POOL_PADDING;
+            const auto placed = [&](usize pageIndex) {
+                return place_in(static_cast<u16>(pageIndex), cellWidth, cellHeight, prewarmed, placement);
+            };
+            const usize budget = desc.pages;
+            for (usize pageIndex = 0; pageIndex < std::min(pages.size(), budget); ++pageIndex) {
+                if (placed(pageIndex)) {
+                    return true;
+                }
+            }
+            if (pages.size() < budget) {
+                open_page();
+                return placed(pages.size() - 1);
+            }
+            u16 victim = victim_in(0, budget, prewarmed);
+            if (victim == GLYPH_POOL_NO_PAGE) {
+                if (prewarmed) {
+                    return false;
+                }
+                for (usize pageIndex = budget; pageIndex < pages.size(); ++pageIndex) {
+                    if (placed(pageIndex)) {
+                        return true;
+                    }
+                }
+                victim = victim_in(budget, pages.size(), prewarmed);
+            }
+            if (victim != GLYPH_POOL_NO_PAGE) {
+                evict(victim);
+                return placed(victim);
+            }
+            if (pages.size() >= budget * GLYPH_POOL_MAX_GROWTH) {
+                return false;
+            }
+            report_over_budget();
+            open_page();
+            return placed(pages.size() - 1);
+        }
+
+        // Gives back idle pages past the budget, the last one first, so that the others keep their numbers.
+        void release_extra_pages() {
+            while (pages.size() > desc.pages && idle(pages.back())) {
+                free_glyphs_of(static_cast<u16>(pages.size() - 1));
+                pages.pop_back();
+                stats.pagesUsed = static_cast<u32>(pages.size());
+            }
+        }
+
+        void copy_image(const worker &thread, const request &packed, const glyph_placement &placement) {
+            const u8 *source = thread.scratch.data() + packed.scratchOffset;
             std::vector<u8> &pixels = pages[placement.page].pixels;
             for (u32 row = 0; row < placement.height; ++row) {
                 const usize target = (static_cast<usize>(placement.y) + row) * GLYPH_POOL_PAGE_SIZE + placement.x;
@@ -537,6 +657,20 @@ namespace conjure::text {
             );
         }
 
+        void report_over_budget() {
+            if (warnedOverBudget) {
+                return;
+            }
+            warnedOverBudget = true;
+            CONJURE_LOG_WARN(
+              LOG_TEXT,
+              "TEXT_POOL_OVER_BUDGET: the text of one frame needs more than the glyph pool's {} pages, so the pool "
+              "grows, to {} pages at most, until that text is gone; raise ui.text.dynamic_pool_pages",
+              desc.pages,
+              desc.pages * GLYPH_POOL_MAX_GROWTH
+            );
+        }
+
         void report_full() {
             if (warnedFull) {
                 return;
@@ -544,9 +678,9 @@ namespace conjure::text {
             warnedFull = true;
             CONJURE_LOG_WARN(
               LOG_TEXT,
-              "every one of the glyph pool's {} pages holds a glyph drawn this frame: glyphs that find no room draw as "
-              "missing-glyph boxes; raise ui.text.dynamic_pool_pages",
-              desc.pages
+              "each of the {} pages the glyph pool can grow to holds a glyph drawn this frame: glyphs that find no "
+              "room draw as missing-glyph boxes; raise ui.text.dynamic_pool_pages",
+              desc.pages * GLYPH_POOL_MAX_GROWTH
             );
         }
 
@@ -563,6 +697,32 @@ namespace conjure::text {
             );
         }
 
+        // Copies a request's image from its slot into a page and makes its entry CACHED there. False when there is no
+        // room for it.
+        [[nodiscard]] bool keep_image(
+          u32 entryIndex,
+          const worker &thread,
+          const request &packed,
+          bool prewarmed,
+          glyph_placement &placement
+        ) {
+            placement.width = packed.image.width;
+            placement.height = packed.image.height;
+            placement.bearingX = packed.image.bearingX;
+            placement.bearingY = packed.image.bearingY;
+            if (!place(packed.image, prewarmed, placement)) {
+                return false;
+            }
+            copy_image(thread, packed, placement);
+            entry &kept = entries[entryIndex];
+            kept.status = glyph_pool_entry_state::CACHED;
+            kept.request = NO_GLYPH_REQUEST;
+            kept.placement = placement;
+            link_size(entryIndex);
+            ++stats.glyphsCached;
+            return true;
+        }
+
         void pack(u32 firstRequest) {
             for (usize requestIndex = firstRequest; requestIndex < requests.size(); ++requestIndex) {
                 request &packed = requests[requestIndex];
@@ -570,6 +730,7 @@ namespace conjure::text {
                 switch (packed.outcome) {
                     case glyph_pool_outcome::NOT_RASTERISED:
                         free_entry(packed.entryIndex);
+                        ++stats.unansweredRequests;
                         packed.result = {};
                         report_no_context(packed);
                         break;
@@ -588,29 +749,118 @@ namespace conjure::text {
                     case glyph_pool_outcome::INK: {
                         ++stats.glyphsRasterised;
                         glyph_placement placement = {};
-                        placement.width = packed.image.width;
-                        placement.height = packed.image.height;
-                        placement.bearingX = packed.image.bearingX;
-                        placement.bearingY = packed.image.bearingY;
-                        if (!place(packed.image, placement)) {
+                        if (!keep_image(packed.entryIndex, workers[packed.workerIndex], packed, false, placement)) {
                             free_entry(packed.entryIndex);
                             ++stats.fullPoolTofu;
                             packed.result = {.status = glyph_lookup_status::TOFU};
                             report_full();
                             break;
                         }
-                        copy_image(packed, placement);
-                        entry &placed = entries[packed.entryIndex];
-                        placed.status = glyph_pool_entry_state::CACHED;
-                        placed.request = NO_GLYPH_REQUEST;
-                        placed.placement = placement;
-                        link_size(packed.entryIndex);
-                        ++stats.glyphsCached;
                         packed.result = {.status = glyph_lookup_status::CACHED, .placement = placement};
                         break;
                     }
                 }
             }
+            std::sort(dirty.begin(), dirty.end());
+        }
+
+        /*-------------------------------------------------------------------*/
+        // Prewarming
+
+        // The system is asked only while a job is unfinished: one that has stopped ran every job, and may be gone.
+        // wait() would run every job of a higher priority first, such as asset loads, in the middle of the frame;
+        // wait_until() runs only these.
+        void join_prewarm() {
+            while (!prewarmJobs.is_complete()) {
+                const auto deadline = std::chrono::steady_clock::now() + std::chrono::minutes(1);
+                static_cast<void>(prewarmSystem->wait_until(prewarmJobs, deadline));
+            }
+            prewarmJobs.reset();
+            prewarmSystem = nullptr;
+        }
+
+        void forget_queued_prewarms() noexcept {
+            prewarmQueue.clear();
+            prewarmQueued.clear();
+            nextPrewarm = 0;
+        }
+
+        [[nodiscard]] bool prewarm_queue_full() const noexcept {
+            return prewarmQueue.size() - nextPrewarm >= GLYPH_POOL_PREWARM_QUEUE;
+        }
+
+        // Queues a glyph in each phase it is drawn in, without those the pool holds or that wait, while there is room.
+        void queue_prewarm(const font_family &family, const glyph_key &key) {
+            const bool subpixel = static_cast<u32>(key.sizeQuarterPx) < family.subpixel_below_px() * 4;
+            glyph_key wanted = key;
+            for (u32 phase = 0; phase < (subpixel ? GLYPH_SUBPIXEL_PHASES : 1) && !prewarm_queue_full(); ++phase) {
+                wanted.phase = static_cast<u8>(phase);
+                if (!index.contains(wanted) && prewarmQueued.insert(wanted).second) {
+                    prewarmQueue.push_back(wanted);
+                    retain(family);
+                }
+            }
+        }
+
+        // Moves up to 'count' glyphs from the queue to 'prewarming', without those the pool holds by now and those
+        // whose payload is gone.
+        void take_prewarms(usize count) {
+            while (nextPrewarm < prewarmQueue.size() && prewarming.size() < count) {
+                const glyph_key key = prewarmQueue[nextPrewarm];
+                ++nextPrewarm;
+                prewarmQueued.erase(key);
+                const auto held = std::ranges::find(retained, key.family, &retained_payload::identity);
+                if (held == retained.end() || index.contains(key)) {
+                    continue;
+                }
+                request &asked = prewarming.emplace_back();
+                asked.key = key;
+                asked.data = held->data.get();
+                asked.hinting = held->data->head.hinting;
+            }
+            if (nextPrewarm == prewarmQueue.size()) {
+                forget_queued_prewarms();
+            } else if (nextPrewarm >= prewarmQueue.size() / 2) {
+                // The taken half goes at once, so a queue that never empties does not grow without end.
+                prewarmQueue.erase(
+                  prewarmQueue.begin(),
+                  prewarmQueue.begin() + static_cast<std::ptrdiff_t>(nextPrewarm)
+                );
+                nextPrewarm = 0;
+            }
+        }
+
+        // One job: a part of 'prewarming', in a slot no other job has.
+        void prewarm_range(usize begin, usize end, u32 slot) {
+            for (usize position = begin; position < end; ++position) {
+                prewarming[position].workerIndex = slot;
+                rasterise_request(prewarmWorkers[slot], prewarming[position]);
+            }
+        }
+
+        // Packs what the joined jobs drew. A glyph that a frame asked for meanwhile is there already. One that was not
+        // drawn (refused, or no context) stays unknown, so the frame that needs it asks again and reports it.
+        void pack_prewarmed() {
+            for (const request &made : prewarming) {
+                const bool drawn = made.outcome == glyph_pool_outcome::INK || made.outcome == glyph_pool_outcome::EMPTY;
+                if (!drawn || index.contains(made.key)) {
+                    continue;
+                }
+                const u32 entryIndex = allocate_entry();
+                entries[entryIndex].key = made.key;
+                entries[entryIndex].status = glyph_pool_entry_state::EMPTY;
+                index.emplace(made.key, entryIndex);
+                glyph_placement placement = {};
+                if (made.outcome == glyph_pool_outcome::INK &&
+                    !keep_image(entryIndex, prewarmWorkers[made.workerIndex], made, true, placement)) {
+                    free_entry(entryIndex);
+                    forget_queued_prewarms();
+                    break;
+                }
+                ++stats.glyphsRasterised;
+                ++stats.glyphsPrewarmed;
+            }
+            prewarming.clear();
             std::sort(dirty.begin(), dirty.end());
         }
     };
@@ -635,6 +885,7 @@ namespace conjure::text {
 
     void glyph_pool::begin_frame() {
         state &pool = *mState;
+        pool.join_prewarm();
         ++pool.frame;
         for (const u16 pageIndex : pool.dirty) {
             pool.pages[pageIndex].dirty = false;
@@ -647,6 +898,8 @@ namespace conjure::text {
         }
         pool.requests.clear();
         pool.packedRequests = 0;
+        pool.pack_prewarmed();
+        pool.release_extra_pages();
 
         // A new rasteriser may draw what the old one refused. A pool whose owner does not hold the rasteriser's library
         // never takes it: the holder's stop unloads that library while this pool may still run.
@@ -654,11 +907,13 @@ namespace conjure::text {
           pool.desc.installedRasteriser ? detail::installed_glyph_rasteriser() : nullptr;
         if (installed != pool.rasteriser) {
             pool.workers.clear();
+            pool.prewarmWorkers.clear();
             pool.rasteriser = std::move(installed);
             pool.free_answers([](const state::entry &answered) {
                 return answered.status == glyph_pool_entry_state::TOFU;
             });
             pool.refusedFamilies.clear();
+            pool.readLists.clear();
         }
         pool.release_unused_payloads();
     }
@@ -670,6 +925,7 @@ namespace conjure::text {
         CONJURE_ASSERT(key.phase < GLYPH_SUBPIXEL_PHASES, "a glyph's subpixel phase is out of range");
         CONJURE_ASSERT(key.outlineQuarterPx == 0, "this build draws no glyph outlines");
         CONJURE_ASSERT(key.face < static_cast<u8>(font_face_style::COUNT), "a glyph's face is out of range");
+        pool.note_lookup();
 
         if (family.is_tofu() || family.font_program(static_cast<font_face_style>(key.face)).empty()) {
             return {.status = glyph_lookup_status::TOFU};
@@ -714,6 +970,7 @@ namespace conjure::text {
             }
         }
         if (pool.requests.size() >= pool.desc.requestCapacity) {
+            ++pool.stats.unansweredRequests;
             return {};
         }
 
@@ -773,6 +1030,97 @@ namespace conjure::text {
 
         pool.pack(firstRequest);
         pool.packedRequests = static_cast<u32>(pool.requests.size());
+    }
+
+    void glyph_pool::prewarm(const font_family &family, const glyph_key &key) {
+        state &pool = *mState;
+        CONJURE_ASSERT(key.family == family.identity(), "a glyph key names another family than the one prewarmed");
+        CONJURE_ASSERT(key.sizeQuarterPx > 0, "a glyph is prewarmed at size 0");
+        CONJURE_ASSERT(key.outlineQuarterPx == 0, "this build draws no glyph outlines");
+        CONJURE_ASSERT(key.face < static_cast<u8>(font_face_style::COUNT), "a prewarmed glyph's face is out of range");
+        if (family.is_tofu() || family.font_program(static_cast<font_face_style>(key.face)).empty()) {
+            return;
+        }
+        pool.queue_prewarm(family, key);
+    }
+
+    void glyph_pool::prewarm_closure(const font_family &family, f32 scale) {
+        state &pool = *mState;
+        // Many characters may draw one glyph, so the queue alone does not bound the walk.
+        u32 charactersLeft = GLYPH_POOL_PREWARM_QUEUE;
+        for (usize member = 0; member < family.chain_size(); ++member) {
+            const font_family &from = family.chain_family(member);
+            const state::read_list list = {.family = from.identity(), .scale = scale};
+            if (from.prewarm_sizes().empty() || std::ranges::find(pool.readLists, list) != pool.readLists.end()) {
+                continue;
+            }
+            pool.readLists.push_back(list);
+            for (const f32 sizePx : from.prewarm_sizes()) {
+                const f32 quarters = std::round(sizePx * scale * 4.0f);
+                if (!(quarters >= 1.0f && quarters <= static_cast<f32>(detail::FONT_ATLAS_MAX_BUCKET_QUARTER_PX))) {
+                    continue;
+                }
+                glyph_key key = {.family = from.identity(), .sizeQuarterPx = static_cast<u16>(quarters)};
+                for (const char32_t character : from.prewarm_characters()) {
+                    if (charactersLeft == 0 || pool.prewarm_queue_full()) {
+                        return;
+                    }
+                    --charactersLeft;
+                    key.glyph = from.glyph_for(character);
+                    if (key.glyph != 0) {
+                        prewarm(from, key);
+                    }
+                }
+            }
+        }
+    }
+
+    void glyph_pool::forget_prewarms() noexcept {
+        mState->forget_queued_prewarms();
+        mState->readLists.clear();
+    }
+
+    void glyph_pool::start_prewarm(core::jobs::job_system *jobs) {
+        state &pool = *mState;
+        if (pool.nextPrewarm == pool.prewarmQueue.size() || !pool.prewarming.empty()) {
+            return;
+        }
+        if (pool.rasteriser == nullptr) {
+            forget_prewarms();
+            return;
+        }
+        if (pool.requests.size() >= pool.desc.rasterisePerFrame) {
+            return;
+        }
+        pool.take_prewarms(pool.desc.rasterisePerFrame - pool.requests.size());
+        const usize count = pool.prewarming.size();
+        if (count == 0) {
+            return;
+        }
+
+        const usize workerCount = jobs != nullptr ? jobs->worker_count() : 0;
+        const usize wanted = (count + GLYPH_POOL_PREWARM_GRAIN - 1) / GLYPH_POOL_PREWARM_GRAIN;
+        const usize slots = std::min(wanted, std::clamp<usize>(workerCount, 1, GLYPH_POOL_PREWARM_JOBS));
+        if (pool.prewarmWorkers.size() < slots) {
+            pool.prewarmWorkers.resize(slots);
+        }
+        state *rasterising = &pool;
+        std::vector<std::function<void()>> parts = {};
+        for (usize slot = 0; slot < slots; ++slot) {
+            pool.prewarmWorkers[slot].scratch.clear();
+            pool.prewarmWorkers[slot].contextFailed = false;
+            const usize begin = count * slot / slots;
+            const usize end = count * (slot + 1) / slots;
+            parts.emplace_back([rasterising, begin, end, slot] {
+                rasterising->prewarm_range(begin, end, static_cast<u32>(slot));
+            });
+        }
+        if (jobs == nullptr) {
+            parts.front()();
+            return;
+        }
+        pool.prewarmSystem = jobs;
+        pool.prewarmJobs = jobs->schedule(parts, core::jobs::job_priority::LOW);
     }
 
     glyph_lookup glyph_pool::result(u32 request) const noexcept {

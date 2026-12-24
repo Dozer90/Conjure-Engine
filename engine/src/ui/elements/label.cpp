@@ -266,6 +266,58 @@ namespace conjure::ui::detail {
         return run;
     }
 
+    void prewarm_labels(
+      const element_tree &tree,
+      bool shown,
+      f32 scale,
+      const paint_services &services,
+      std::vector<text::font_family> &families
+    ) {
+        if (services.layouts == nullptr || services.pool == nullptr) {
+            return;
+        }
+        const std::span<const element> elements = tree.elements();
+        const std::span<const program_node> nodes = tree.program()->nodes;
+        std::vector<bool> hidden(elements.size(), false);
+        for (usize index = 0; index < elements.size(); ++index) {
+            const element &label = elements[index];
+            const program_node &node = nodes[index];
+            hidden[index] = !label.visible || (node.parent != PROGRAM_NONE && hidden[node.parent]);
+            const f32 sizePx = label_size_px(node, scale);
+            if (label.type != node_type::LABEL || !label_size_drawable(sizePx)) {
+                continue;
+            }
+            const text::font_family &family = resolve_family(services.fonts, label.font);
+            if (family.is_tofu()) {
+                continue;
+            }
+            const auto same = [&family](const text::font_family &known) {
+                return known.identity() == family.identity();
+            };
+            if (std::ranges::none_of(families, same)) {
+                families.push_back(family);
+            }
+            if (label.text.empty() || (shown && !hidden[index])) {
+                continue;
+            }
+            const text::layout_request request = {.text = label.text, .style = {.family = family, .sizePx = sizePx}};
+            const core::result<text::laid_out_text> laid = text::layout(*services.layouts, request);
+            if (!laid.has_value()) {
+                continue;
+            }
+            for (const text::positioned_glyph &glyph : laid.value().glyphs) {
+                const text::font_family &from = services.layouts->family_at(family, glyph.family);
+                const text::glyph_key key = {
+                  .family = from.identity(),
+                  .sizeQuarterPx = static_cast<u16>(std::lround(sizePx * 4.0f)),
+                  .glyph = glyph.glyph,
+                  .face = static_cast<u8>(glyph.face),
+                };
+                services.pool->prewarm(from, key);
+            }
+        }
+    }
+
     void draw_label(const text_run &run, std::span<const glyph_slot> glyphs, draw_writer &out) {
         for (const glyph_slot &slot : glyphs.subspan(run.firstGlyph, run.glyphCount)) {
             switch (slot.lookup.status) {

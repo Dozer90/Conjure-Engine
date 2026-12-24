@@ -34,7 +34,10 @@
 //     u32 n, n x u16 advance                                            by glyph id, every glyph of the face
 //     u32 n, n x (u16 left, u16 right, i16 value)                       ascending (left, right), value not 0
 //     u32 n, n bytes                                                    the face's font program; none when baked
-//   -- a DYNAMIC family ends here; a baked one (RASTER, SDF) goes on with its atlas --
+//   -- a DYNAMIC family goes on with what it is prewarmed with, both empty without 'render.dynamic.prewarm' --
+//   u32 n, n x u32 code point                                           ascending
+//   u32 n, n x u32 pixel size at scale 1, the bits of an f32            ascending, above 0, up to MAX_TEXT_SIZE_PX
+//   -- a baked one (RASTER, SDF) goes on with its atlas --
 //   u16 pageSize, u8 spreadPx (0 for RASTER), u8 antialias (0 or 1)
 //   u16 n, n x u16 bucket size in quarter pixels                        ascending; for SDF one, the bake's em
 //   u32 n, n x glyph image                                              ascending (face, bucket, phase, glyph)
@@ -107,8 +110,9 @@ namespace conjure::text::detail {
     };
 
     /// <summary>
-    /// The largest size a bucket has: layout sets no text above it.
+    /// The largest size in pixels layout sets text at, and so the largest a bucket has, in quarter pixels.
     /// </summary>
+    inline constexpr f32 MAX_TEXT_SIZE_PX = 4096.0f;
     inline constexpr u32 FONT_ATLAS_MAX_BUCKET_QUARTER_PX = 4096 * 4;
 
     /// <summary>
@@ -179,6 +183,8 @@ namespace conjure::text::detail {
         font_family_head head = {};
         std::array<font_face_data, static_cast<usize>(font_face_style::COUNT)> faces = {};     // by style
         font_atlas_data atlas = {};                 // of a RASTER or SDF family; no page for a DYNAMIC one
+        std::vector<char32_t> prewarmCharacters = {};       // of a DYNAMIC family: its glyph list, when it says so
+        std::vector<f32> prewarmSizesPx = {};
         std::vector<assets::asset_id> fallbacks = {};       // the documents of the 'fallback' list, in its order
         // The rest of the effective chain (12.1.16), which the loader computes from 'fallbacks'.
         std::vector<font_family> chain = {};
@@ -204,8 +210,8 @@ namespace conjure::text::detail {
 
     /// <summary>
     /// Reads a whole payload; PARSE_FAILURE naming what is wrong for bytes encode_font_family did not write (wrong
-    /// magic or version, a value outside its enumeration, no regular face, faces or tables out of order, a glyph past
-    /// the advance table, a glyph image outside its page, text that is not UTF-8, bytes left over).
+    /// magic or version, a value outside its enumeration, no regular face, faces, tables or a prewarm list out of
+    /// order, a glyph past the advance table, a glyph image outside its page, text that is not UTF-8, bytes left over).
     /// </summary>
     [[nodiscard]] core::result<font_family_data> decode_font_family(std::span<const std::byte> payload);
 

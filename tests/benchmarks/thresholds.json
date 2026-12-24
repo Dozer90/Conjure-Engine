@@ -188,6 +188,14 @@
             "ci": { "p50_ms": 31.5 },
             "allocs": 0
         },
+        "text.dynamic_rasterise_200_cold": {
+            "desktop": { "p50_ms": 0.60 },
+            "ci": { "p50_ms": 1.80 }
+        },
+        "text.dynamic_pool_cjk_scroll": {
+            "desktop": { "p50_ms": 0.80 },
+            "ci": { "p50_ms": 2.40 }
+        },
         "editor.default_layout_frame": {
             "desktop": { "p50_ms": 1.00 },
             "ci": { "p50_ms": 3.00 }

@@ -316,6 +316,61 @@ namespace conjure::text {
         }
 
         /*-------------------------------------------------------------------*/
+        // What a DYNAMIC family is prewarmed with
+
+        void write_font_prewarm(font_payload_writer &writer, const detail::font_family_data &data) {
+            writer.u32_value(static_cast<u32>(data.prewarmCharacters.size()));
+            for (const char32_t character : data.prewarmCharacters) {
+                writer.u32_value(static_cast<u32>(character));
+            }
+            writer.u32_value(static_cast<u32>(data.prewarmSizesPx.size()));
+            for (const f32 sizePx : data.prewarmSizesPx) {
+                writer.u32_value(std::bit_cast<u32>(sizePx));
+            }
+        }
+
+        /// <summary>
+        /// Reads the two lists into 'data', whose faces are read already; the caller checks the reader. False when a
+        /// value is out of range or order, a character is not the regular face's, or there are more sizes than a glyph
+        /// list may name: the pool walks the characters once for every size.
+        /// </summary>
+        [[nodiscard]] bool read_font_prewarm(font_payload_reader &reader, detail::font_family_data &data) {
+            const std::vector<std::pair<char32_t, u16>> &regular =
+              data.faces[static_cast<usize>(font_face_style::REGULAR)].characters;
+            auto known = regular.begin();
+            const u32 characterCount = reader.count(4);
+            data.prewarmCharacters.reserve(characterCount);
+            for (u32 index = 0; index < characterCount; ++index) {
+                const char32_t character = static_cast<char32_t>(reader.u32_value());
+                if (character > MAX_FONT_CODE_POINT || (index > 0 && data.prewarmCharacters.back() >= character)) {
+                    return false;
+                }
+                while (known != regular.end() && known->first < character) {
+                    ++known;
+                }
+                if (known == regular.end() || known->first != character) {
+                    return false;
+                }
+                data.prewarmCharacters.push_back(character);
+            }
+            const u32 sizeCount = reader.count(4);
+            if (sizeCount > MAX_FONT_SIZE_COUNT) {
+                return false;
+            }
+            data.prewarmSizesPx.reserve(sizeCount);
+            for (u32 index = 0; index < sizeCount; ++index) {
+                const f32 sizePx = std::bit_cast<f32>(reader.u32_value());
+                const f32 above = index == 0 ? 0.0f : data.prewarmSizesPx.back();
+                // Written so that a NaN is refused too.
+                if (!(sizePx > above && sizePx <= detail::MAX_TEXT_SIZE_PX)) {
+                    return false;
+                }
+                data.prewarmSizesPx.push_back(sizePx);
+            }
+            return true;
+        }
+
+        /*-------------------------------------------------------------------*/
         // The atlas of a baked family
 
         constexpr usize FONT_FAMILY_ATLAS_IMAGE_BYTES = 20;
@@ -506,7 +561,9 @@ namespace conjure::text {
                     write_font_face(writer, static_cast<font_face_style>(style), data.faces[style]);
                 }
             }
-            if (data.head.mode != font_render_mode::DYNAMIC) {
+            if (data.head.mode == font_render_mode::DYNAMIC) {
+                write_font_prewarm(writer, data);
+            } else {
                 write_font_atlas(writer, data.atlas);
             }
             return out;
@@ -560,7 +617,15 @@ namespace conjure::text {
                 data.faces[style] = std::move(face);
                 nextStyle = style + 1;
             }
-            if (data.head.mode != font_render_mode::DYNAMIC) {
+            if (data.head.mode == font_render_mode::DYNAMIC) {
+                const bool valid = read_font_prewarm(reader, data);
+                if (reader.failed()) {
+                    return font_payload_error("the prewarm list is truncated");
+                }
+                if (!valid) {
+                    return font_payload_error("the prewarm list is out of range or order, or not the regular face's");
+                }
+            } else {
                 u32 pageCount = 0;
                 data.atlas = read_font_atlas(reader, pageCount);
                 if (reader.failed()) {
@@ -694,6 +759,14 @@ namespace conjure::text {
             return {};
         }
         return mData->face(style).program;
+    }
+
+    std::span<const char32_t> font_family::prewarm_characters() const noexcept {
+        return mData == nullptr ? std::span<const char32_t>() : std::span<const char32_t>(mData->prewarmCharacters);
+    }
+
+    std::span<const f32> font_family::prewarm_sizes() const noexcept {
+        return mData == nullptr ? std::span<const f32>() : std::span<const f32>(mData->prewarmSizesPx);
     }
 
     usize font_family::chain_size() const noexcept {

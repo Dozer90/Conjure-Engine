@@ -528,7 +528,7 @@ void ui_subsystem::use_default_font(const std::string &path) {
     }
     mDefaultFontId = defaultFont;
     mFonts->set_default_font(defaultFont);
-    mRuntime->invalidate_content();
+    mRuntime->invalidate_fonts();
 }
 
 void ui_subsystem::hold_default_font() {
@@ -644,15 +644,18 @@ void ui_subsystem::handle_asset_event(const assets::asset_event &event) {
     if (!changed || mRuntime == nullptr) {
         return;
     }
-    bool measured = event.type == assets::asset_type_traits<text::font_family>::id();
+    const bool font = event.type == assets::asset_type_traits<text::font_family>::id();
+    bool measured = false;
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
-    measured = measured || event.type == assets::asset_type_traits<renderer::texture_asset>::id();
+    measured = event.type == assets::asset_type_traits<renderer::texture_asset>::id();
 #endif
     if (mEngineFontHold.is_bound() && event.id == mEngineFontHold.id()) {
         // A reload made another family.
         use_engine_font();
     }
-    if (measured) {
+    if (font) {
+        mRuntime->invalidate_fonts();
+    } else if (measured) {
         mRuntime->invalidate_content();
     }
 }
@@ -678,6 +681,7 @@ void ui_subsystem::extract(renderer::render_scene &target) {
         for (const u16 page : pool.dirty_pages()) {
             CONJURE_UNUSED(mRenderer->upload_ui_glyph_page(page, pool.page_pixels(page)));
         }
+        mRenderer->release_ui_glyph_pages(pool.page_count());
     }
 
     // Only onto a real picture: a host's target, a headless runtime's off-screen target or a windowed runtime's

@@ -192,7 +192,8 @@ creates them at Play
 (`application::start_game_ui`, given the ui settings of the project it edits, which may have gained `ui.registry` or
 a new `ui.default_font` since startup) and destroys them at Stop (`stop_game_ui`). `engine.ui_publish` and `engine.ui_update`
 run in SYNC before `engine.render_sync` and `engine.audio_sync`, also paused; `engine.ui_extract` (EXTRACT, with a
-renderer) uploads the glyph pool's dirty pages through `renderer_subsystem::upload_ui_glyph_page` and copies the GAME
+renderer) uploads the glyph pool's dirty pages through `renderer_subsystem::upload_ui_glyph_page`, releases the textures
+of the pages the pool gave back and copies the GAME
 paint into `render_scene::uiLists` with `gamePicture` set, onto the host's target, the headless off-screen target or
 a windowed runtime's swapchain, never the editor's back buffer. Once the UI paints nothing one empty list clears the
 picture, then none is extracted. The event queue maps each `ui::event_delivery` to a `conjure_ui_event_record`
