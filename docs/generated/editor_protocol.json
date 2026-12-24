@@ -3012,7 +3012,7 @@
         },
         {
             "name": "prefab.apply",
-            "summary": "Writes an instance's current state back into its prefab asset. While playing the file change is kept: play.stop records it for undo with the session's other file changes. Asynchronous: it answers once the prefab is loaded (at once when it is resident or inside editor.batch) and applies the instance as it is then, with STALE_STATE when the scene or the play state changed or the entity left the instance. An instance of a prefab in the engine's read-only content is READ_ONLY_MOUNT.",
+            "summary": "Writes an instance's current state back into its prefab asset. While playing the file change is kept: play.stop records it for undo with the session's other file changes. Asynchronous: it answers once the prefab is loaded (at once when it is resident or inside editor.batch) and applies the instance as it is then, with STALE_STATE when the scene or the play state changed or the entity left the instance. An instance of a prefab in the engine's or a module's read-only content is READ_ONLY_MOUNT.",
             "flags": [
                 "mutates",
                 "requires_project",
@@ -3054,7 +3054,7 @@
         },
         {
             "name": "prefab.create",
-            "summary": "Saves an entity's subtree as a .prefab.json asset and marks the subtree as its first instance. Editing state only: play.stop would discard the marked instance and keep the file. Asynchronous: it answers once the new prefab has loaded (inside editor.batch at once), with STALE_STATE and the file removed when the scene, the play state, the entity or its subtree changed meanwhile. A path in the engine's read-only content is READ_ONLY_MOUNT.",
+            "summary": "Saves an entity's subtree as a .prefab.json asset and marks the subtree as its first instance. Editing state only: play.stop would discard the marked instance and keep the file. Asynchronous: it answers once the new prefab has loaded (inside editor.batch at once), with STALE_STATE and the file removed when the scene, the play state, the entity or its subtree changed meanwhile. A path in the engine's or a module's read-only content is READ_ONLY_MOUNT.",
             "flags": [
                 "mutates",
                 "requires_project",
@@ -4001,7 +4001,7 @@
         },
         {
             "name": "scene.save",
-            "summary": "Writes the open scene to its path. Editing state only: while playing, the scene holds the play session's state, which play.stop discards. A scene whose path is in the engine's read-only content is READ_ONLY_MOUNT.",
+            "summary": "Writes the open scene to its path. Editing state only: while playing, the scene holds the play session's state, which play.stop discards. A scene whose path is in the engine's or a module's read-only content is READ_ONLY_MOUNT.",
             "flags": [
                 "mutates",
                 "requires_scene",
@@ -4023,7 +4023,7 @@
         },
         {
             "name": "scene.save_as",
-            "summary": "Writes the open scene to a new path, which becomes its path. Editing state only, like scene.save. A path in the engine's read-only content is READ_ONLY_MOUNT.",
+            "summary": "Writes the open scene to a new path, which becomes its path. Editing state only, like scene.save. A path in the engine's or a module's read-only content is READ_ONLY_MOUNT.",
             "flags": [
                 "mutates",
                 "requires_scene",
@@ -4635,7 +4635,7 @@
         },
         {
             "name": "ui.create",
-            "summary": "Creates a UI document with an empty root panel and its contract (the path's stem in PascalCase unless contract names one). When ui.registry is empty it also writes the empty registry assets://ui/project.uiregistry.json (unless that file exists) and sets ui.registry to it, and sets ui.default_font to the engine font when that is empty too; values already set are kept. A contract name another document of the project uses, UiLibrary, a name the generated code takes, Conjure, System or the name of a Conjure SDK type (Log, Time...) is UI_CONTRACT_NAME_TAKEN; a path in the engine's read-only content is READ_ONLY_MOUNT. This version creates SCREEN documents. Undo removes what it wrote.",
+            "summary": "Creates a UI document with an empty root panel and its contract (the path's stem in PascalCase unless contract names one). When ui.registry is empty it also writes the empty registry assets://ui/project.uiregistry.json (unless that file exists) and sets ui.registry to it, and sets ui.default_font to the engine font when that is empty too; values already set are kept. A contract name another document of the project uses, UiLibrary, a name the generated code takes, Conjure, System or the name of a Conjure SDK type (Log, Time...) is UI_CONTRACT_NAME_TAKEN; a path in the engine's or a module's read-only content is READ_ONLY_MOUNT. This version creates SCREEN documents. Undo removes what it wrote.",
             "flags": [
                 "mutates",
                 "requires_project",
@@ -4692,7 +4692,7 @@
         },
         {
             "name": "ui.edit",
-            "summary": "Applies ops to a UI document in order, all or nothing: add_node {parent, node, index?}, remove_node {node} (with its children, bindings and routes), set {node, prop, value} (prop a dotted path such as layout.x.position; null clears it), bind {node, prop, source, convert?, mode?}, unbind {node, prop}, add_member {category: PROPERTY or EVENT, member}, set_member {member, values}, remove_member {member} and set_route {node, on, do} (do null removes the route). A node is named by its id or its name, a member by its name; ids are assigned by the editor. expectedRevision is the revision ui.get gave: another one is STALE_STATE with details.revision. A document the edit leaves invalid is refused with every problem in details.diagnostics. The reply's documentRevision is the next expectedRevision; contractChanged says when ui.generate has new code to write. Edit, undo and redo refresh the loaded document. A path in the engine's read-only content is READ_ONLY_MOUNT.",
+            "summary": "Applies ops to a UI document in order, all or nothing: add_node {parent, node, index?}, remove_node {node} (with its children, bindings and routes), set {node, prop, value} (prop a dotted path such as layout.x.position; null clears it), bind {node, prop, source, convert?, mode?}, unbind {node, prop}, add_member {category: PROPERTY or EVENT, member}, set_member {member, values}, remove_member {member} and set_route {node, on, do} (do null removes the route). A node is named by its id or its name, a member by its name; ids are assigned by the editor. expectedRevision is the revision ui.get gave: another one is STALE_STATE with details.revision. A document the edit leaves invalid is refused with every problem in details.diagnostics. The reply's documentRevision is the next expectedRevision; contractChanged says when ui.generate has new code to write. Edit, undo and redo refresh the loaded document. A path in the engine's or a module's read-only content is READ_ONLY_MOUNT.",
             "flags": [
                 "mutates",
                 "requires_project",
@@ -5356,5 +5356,5 @@
         "UI_CONTRACT_NAME_TAKEN",
         "INTERNAL"
     ],
-    "schemaHash": "1045db5145c99285"
+    "schemaHash": "66abbd26d433b5bd"
 }
