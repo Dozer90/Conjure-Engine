@@ -335,6 +335,13 @@ class CONJURE_API asset_database
 
 <div class="function-declaration" id="function-records-1"><pre><code>[[<span class="na">nodiscard</span>]] std::vector&lt;<a href="asset-record.html">asset_record</a>&gt; records() <span class="k">const</span>;</code></pre></div>
 
+#### `refresh_source` {#function-refresh-source}
+
+<div class="function-declaration" id="function-refresh-source-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; refresh_source(
+    <span class="k">const</span> <a href="../asset-types.html#symbol-asset-id">asset_id</a> &amp;id);</code></pre></div>
+
+<p>Takes the size, the write time and the content hash of a <code>NO_IMPORTER</code> source from its file, as a scan would. The hot reload controller calls it for a saved file that no importer reads, which has nothing to import. A file of more than 16 MB gets the hash 0, and the next scan hashes it: this runs inside a frame. <code>INVALID_STATE</code> for a record in another state, <code>NOT_FOUND</code> without a record or a file.</p>
+
 #### `release_cycle_check` {#function-release-cycle-check}
 
 <div class="function-declaration" id="function-release-cycle-check-1"><pre><code><span class="k">void</span> release_cycle_check();</code></pre></div>

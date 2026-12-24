@@ -261,6 +261,35 @@ namespace {
     }
 
     /// <summary>
+    /// Whether 'id' is a file that no importer reads (a model's .bin, a text beside a texture) and needs no import:
+    /// its record is brought up to date instead. It is an import when the .meta names an importer, also one that is
+    /// not registered, which the import says. So it is when an importer for the file was registered since the .meta
+    /// was written: the .meta gets it, as at a scan.
+    /// </summary>
+    bool is_plain_file(asset_database &database, const asset_id &id) {
+        const std::optional<asset_record> record = database.find(id);
+        if (!record.has_value() || record->status != asset_record_status::NO_IMPORTER || !record->importerId.empty()) {
+            return false;
+        }
+        const core::result<asset_meta> meta = database.read_meta(id);
+        if (!meta.has_value() || !meta.value().importerId.empty()) {
+            return false;
+        }
+        const asset_importer *importer = database.importers().find_for_path(record->relativePath);
+        core::result<void> done =
+          importer != nullptr ? database.set_importer(id, importer->id()) : database.refresh_source(id);
+        if (!done.has_value()) {
+            CONJURE_LOG_WARN(
+              LOG_ASSETS,
+              "hot reload cannot update '{}': {}",
+              record->relativePath,
+              done.get_error().message()
+            );
+        }
+        return importer == nullptr || !done.has_value();
+    }
+
+    /// <summary>
     /// A source add_file() has just registered. One that arrives imported and up to date is a source that was
     /// moved with its meta: its record was re-pointed, and its cached files are what its bytes and settings
     /// give, so it needs no import. A new file has no type yet and is stale.
@@ -427,8 +456,8 @@ void hot_reload_controller::update() {
     // A source that was only moved is not imported: its bytes and settings are what its cached files were made
     // from. It stays in dirty, which wakes the loads that were refused while it was away.
     std::vector<asset_id> stale = dirty;
-    std::erase_if(stale, [&current](const asset_id &id) {
-        return std::find(current.begin(), current.end(), id) != current.end();
+    std::erase_if(stale, [this, &current](const asset_id &id) {
+        return std::find(current.begin(), current.end(), id) != current.end() || is_plain_file(*mDatabase, id);
     });
     import_report imported = {};
     if (!stale.empty()) {

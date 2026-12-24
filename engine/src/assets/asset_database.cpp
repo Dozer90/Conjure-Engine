@@ -3335,6 +3335,48 @@ core::result<void> asset_database::mark_source_present(const asset_id &id) {
     return set_source_status(id, true);
 }
 
+core::result<void> asset_database::refresh_source(const asset_id &id) {
+    CONJURE_ASSERT(core::jobs::is_main_thread(), "asset_database::refresh_source is main-thread only");
+    CONJURE_TRY(ensure_open());
+    constexpr u64 MAX_HASHED_BYTES = 16ull * 1024 * 1024;   // a saved video or scene of another program can be large
+    const std::optional<asset_record> record = find(id);
+    if (!record.has_value()) {
+        return core::make_error(assets_error::NOT_FOUND, std::format("asset {} is unknown", id));
+    }
+    if (record->status != asset_record_status::NO_IMPORTER || record->is_sub_asset()) {
+        return core::error(
+          core::error_code::INVALID_STATE,
+          std::format("asset {} is {}", id, to_string(record->status))
+        );
+    }
+
+    // The size and write time are taken before the bytes, as by an import.
+    const std::string filePath = file_path_for(record->mountIndex, record->relativePath);
+    const core::result<core::vfs::file_stat> stat = file_system_of(record->mountIndex).stat(filePath);
+    if (!stat.has_value() || !stat.value().isRegular) {
+        return core::make_error(assets_error::NOT_FOUND, std::format("no source file at '{}'", filePath));
+    }
+    const i64 writeTime = static_cast<i64>(stat.value().writeTimeNanoseconds);
+    if (record->sourceHash != 0 && record->sourceSize == stat.value().size && record->sourceWriteTime == writeTime) {
+        return core::status::success();   // add_file() has just read it
+    }
+    const u64 sourceHash =
+      stat.value().size > MAX_HASHED_BYTES ? 0 : hash_source(record->mountIndex, record->relativePath, {});
+    {
+        const std::unique_lock lock(mMutex);
+        entry *primary = find_entry_locked(id);
+        primary->record.sourceSize = stat.value().size;
+        primary->record.sourceWriteTime = writeTime;
+        primary->record.sourceHash = sourceHash;
+        mRevision.fetch_add(1, std::memory_order_release);   // a record change that rebuilds no index
+    }
+    core::result<void> saved = persist_snapshot();
+    if (!saved.has_value()) {
+        CONJURE_LOG_WARN(LOG_ASSETS, "{}", saved.get_error().message());
+    }
+    return core::status::success();
+}
+
 core::result<void> asset_database::save_snapshot() const {
     CONJURE_TRY(ensure_open());
     detail::database_snapshot snapshot = {};

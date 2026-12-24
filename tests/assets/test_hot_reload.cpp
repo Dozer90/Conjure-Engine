@@ -529,6 +529,104 @@ TEST_SUITE("assets/hot_reload") {
         CHECK(fixture.textureHandle.get<test_asset>()->content == "PIXELS V1");
     }
 
+    TEST_CASE("regression - a file that no importer reads is saved without a word and without an import") {
+        // Each save logged "import of robot.bin skipped", though nothing went wrong and there is nothing to do
+        // about it.
+        reload_fixture fixture = {};
+        asset_database &database = *fixture.pipeline.database;
+        const conjure::testing::log_capture logs = {};
+        const auto record_of = [&](std::string_view name) {
+            return database.find(fixture.pipeline.id_of(name)).value();
+        };
+
+        SUBCASE("a side file of a model") {
+            fixture.pipeline.write_source("robot.bin", "mesh");
+            fixture.pipeline.write_source("robot.ta", "side robot.bin\nrobot");
+            fixture.pipeline.scan_and_import();
+            CONJURE_REQUIRE_OK(fixture.watcher.snapshot());
+            const asset_record before = record_of("robot.bin");
+            REQUIRE(before.status == asset_record_status::NO_IMPORTER);
+
+            fixture.pipeline.write_source("robot.bin", "mesh, edited");
+            fixture.tick();
+            CHECK(fixture.controller.last_report().sourcesReimported == 1);
+            const asset_record after = record_of("robot.bin");
+            CHECK(after.status == asset_record_status::NO_IMPORTER);
+            CHECK(after.sourceSize == 12);
+            CHECK(after.sourceWriteTime != before.sourceWriteTime);
+            CHECK(after.sourceHash != before.sourceHash);
+            CHECK(after.sourceHash != 0);
+            CHECK(
+              text_of(fixture.pipeline.cache().read(fixture.pipeline.id_of("robot.ta")).value().payload) ==
+              "robot|mesh, edited"
+            );
+            CHECK(fixture.tick() == 0);
+            CHECK(fixture.controller.last_report().sourcesReimported == 0);
+        }
+        SUBCASE("a file on its own, new and then saved") {
+            fixture.pipeline.write_source("notes.xyz", "to do");
+            fixture.tick();
+            CHECK(record_of("notes.xyz").status == asset_record_status::NO_IMPORTER);
+            fixture.pipeline.write_source("notes.xyz", "to do: nothing");
+            fixture.tick();
+            CHECK(record_of("notes.xyz").sourceSize == 14);
+            CHECK(fixture.controller.last_report().sourcesReimported == 0);
+            // The record is the file's: the next scan has no reason to read it again.
+            CHECK(database.scan().value().hashed == 0);
+        }
+        SUBCASE("a large one, which the next scan hashes") {
+            fixture.pipeline.write_source("intro.xyz", "short");
+            fixture.pipeline.scan_and_import();
+            CONJURE_REQUIRE_OK(fixture.watcher.snapshot());
+            fixture.pipeline.write_source("intro.xyz", std::string(16 * 1024 * 1024 + 1, 'x'));
+            fixture.tick();
+            CHECK(record_of("intro.xyz").sourceSize == 16 * 1024 * 1024 + 1);
+            CHECK(record_of("intro.xyz").sourceHash == 0);
+            CHECK(database.scan().value().hashed == 1);
+            CHECK(record_of("intro.xyz").sourceHash != 0);
+        }
+        SUBCASE("one whose importer was registered since is imported") {
+            fixture.pipeline.write_source("late.alt", "early");
+            fixture.pipeline.scan_and_import();
+            CONJURE_REQUIRE_OK(fixture.watcher.snapshot());
+            REQUIRE(record_of("late.alt").status == asset_record_status::NO_IMPORTER);
+            CONJURE_REQUIRE_OK(
+              fixture.pipeline.importers.register_importer(std::make_unique<alternate_text_importer>())
+            );
+            fixture.pipeline.write_source("late.alt", "saved");
+            fixture.tick();
+            CHECK(fixture.controller.last_report().sourcesReimported == 1);
+            CHECK(record_of("late.alt").status == asset_record_status::OK);
+            CHECK(record_of("late.alt").importerId == alternate_text_importer::ID);
+            CHECK(
+              text_of(fixture.pipeline.cache().read(fixture.pipeline.id_of("late.alt")).value().payload) == "saved"
+            );
+            // The .meta that was written for it asks for nothing more.
+            fixture.tick();
+            CHECK(fixture.controller.last_report().sourcesReimported == 0);
+        }
+        CHECK(logs.count(core::log_level::WARN) == 0);
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("hot_reload - a saved file whose .meta names an importer that is not registered says so") {
+        reload_fixture fixture = {};
+        fixture.pipeline.write_source("level.xyz", "one");
+        CONJURE_REQUIRE_OK(fixture.pipeline.database->scan());
+        const asset_id level = fixture.pipeline.id_of("level.xyz");
+        asset_meta meta = fixture.pipeline.database->read_meta(level).value();
+        meta.importerId = "conjure.test.missing_plugin";
+        CONJURE_REQUIRE_OK(write_asset_meta(*fixture.pipeline.fileSystem, "assets/level.xyz.meta", meta));
+        CONJURE_REQUIRE_OK(fixture.pipeline.database->scan());
+        CONJURE_REQUIRE_OK(fixture.watcher.snapshot());
+
+        const conjure::testing::log_capture logs = {};
+        fixture.pipeline.write_source("level.xyz", "another");
+        fixture.tick();
+        CHECK(fixture.pipeline.database->status_of(level) == std::optional(asset_record_status::NO_IMPORTER));
+        CHECK(logs.contains(core::log_level::WARN, "importer 'conjure.test.missing_plugin' named by the meta"));
+    }
+
     TEST_CASE("regression - an importer switch through write_meta re-imports even at the same version") {
         reload_fixture fixture = {};
         CONJURE_REQUIRE_OK(fixture.pipeline.importers.register_importer(std::make_unique<alternate_text_importer>()));

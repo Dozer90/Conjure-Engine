@@ -173,6 +173,13 @@ as a side file are imported as before, and so is the source of a damaged cached 
 its loads that failed with `NOT_FOUND` are asked again all the same: it can be a file that came back and that a scan
 took up first (an export scans in the middle of a session).
 
+A file that no importer reads (`NO_IMPORTER`, its `.meta` names none: a model's `.bin`, a text beside a texture) has
+nothing to import. When it is added or saved, hot reload only calls `refresh_source()`, which takes its size, write time
+and hash (above 16 MB the next scan takes the hash), and imports the sources that read it as a side file. It used to ask
+for an import, which logged a WARN on every save. A `.meta` that names an importer nobody registered still gives that
+WARN. A file whose importer was registered since its `.meta` was written gets it on the next save, as at a scan, and is
+imported.
+
 Mounts (`asset_mount`) address a root directory as `<name>://`. A mount added over another file system reads its
 sources, metas and side files there, while the cache and the snapshot stay in the database's: the engine's content is
 mounted that way as `engine://`, read-only, so its metas are committed, every edit of its assets is refused with

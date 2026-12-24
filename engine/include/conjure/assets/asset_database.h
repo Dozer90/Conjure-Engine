@@ -477,6 +477,14 @@ namespace conjure::assets {
             [[nodiscard]] core::result<void> mark_source_present(const asset_id &id);
 
             /// <summary>
+            /// Takes the size, the write time and the content hash of a NO_IMPORTER source from its file, as a scan
+            /// would. The hot reload controller calls it for a saved file that no importer reads, which has nothing
+            /// to import. A file of more than 16 MB gets the hash 0, and the next scan hashes it: this runs inside a
+            /// frame. INVALID_STATE for a record in another state, NOT_FOUND without a record or a file.
+            /// </summary>
+            [[nodiscard]] core::result<void> refresh_source(const asset_id &id);
+
+            /// <summary>
             /// Captures a primary whose file is absent, its children and its optional .meta for undo. The watcher
             /// need not have run. Of a shadowed primary (is_shadowed) only the records are captured. Main thread
             /// only. The result is opaque and valid only within this database.
