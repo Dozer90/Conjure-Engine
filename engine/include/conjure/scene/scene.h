@@ -380,6 +380,13 @@ namespace conjure::scene {
             void expect_reported_parent_edit(ecs::entity target);
 
             /// <summary>
+            /// Call after overwriting a live parent component and reporting the edit to its author. A write
+            /// fires no observer. The old parent's children lose the entity at once if it moved, and the next
+            /// hierarchy pass repairs the new link and subtree as for a raw add, keeping the local transform.
+            /// </summary>
+            void repair_reported_parent_write(ecs::entity target, parent previous);
+
+            /// <summary>
             /// Moves the entity among its siblings (or among the roots); an index past the end is
             /// clamped to the last position. INVALID_ENTITY for a dead entity, INVALID_SIBLING_INDEX
             /// when the parent is dead.

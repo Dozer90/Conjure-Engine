@@ -182,6 +182,7 @@ internal static unsafe class UiDispatcher
         ReadOnlySpan<byte> bytes = (ulong)record->PayloadOffset + record->PayloadSize <= (ulong)payload.Length
             ? payload.Slice((int)record->PayloadOffset, (int)record->PayloadSize)
             : ReadOnlySpan<byte>.Empty;
+        using ScriptCall caller = new ScriptCall(owner.ClassInfo);
         try
         {
             invoker.Invoke(info, bytes);

@@ -4534,7 +4534,7 @@
         "T:Conjure.IComponent"
       ],
       "doc": {
-        "summary": "The entity's parent and its place among the parent's children (SiblingIndex). A root entity has no Parent."
+        "summary": "The entity's parent and its place among the parent's children (SiblingIndex). A root entity has no Parent.\nUse Transform.SetParent to move an entity. Entity.AddComponent, SetComponent and RemoveComponent of Parent\nkeep the local transform and log a warning once per script type. The engine repairs child lists and depth\nbefore drawing. A missing or dead parent, a cycle or a hierarchy that would be too deep makes the entity a root.\nA write through a ComponentQuery span bypasses both the warning and the hierarchy repair."
       },
       "members": [
         {
@@ -7921,7 +7921,7 @@
             "public void SetComponent<T>(\n    in T value)\n    where T : unmanaged"
           ],
           "doc": {
-            "summary": "Overwrites the component with 'value' (its AssetRef fields bound first). Throws EntityNotAliveException\nfor a dead entity and InvalidOperationException when the entity lacks it. On an entity Create reserved in\nthe current ComponentQuery scope a valid write is recorded and applied in call order when the\nscope closes, after the AddComponent calls before it, and skipped with a DEBUG count when no AddComponent of\nT is left on the entity at the scope end (none was made, or a later RemoveComponent took it). On a live\nentity, fields the engine keeps for itself (AudioSourceData's PlaybackRequest, IsPlaying and Handle) keep\ntheir live values.\nAn invalid LocalTransform throws InvalidOperationException at the call, even inside a scope.\nUse finite values and a rotation longer than 1e-6. Rotations outside the unit tolerance are normalised."
+            "summary": "Overwrites the component with 'value' (its AssetRef fields bound first). Throws EntityNotAliveException\nfor a dead entity and InvalidOperationException when the entity lacks it. On an entity Create reserved in\nthe current ComponentQuery scope a valid write is recorded and applied in call order when the\nscope closes, after the AddComponent calls before it, and skipped with a DEBUG count when no AddComponent of\nT is left on the entity at the scope end (none was made, or a later RemoveComponent took it). On a live\nentity, fields the engine keeps for itself (AudioSourceData's PlaybackRequest, IsPlaying and Handle) keep\ntheir live values.\nWriting Parent keeps the local transform. The hierarchy updates before transforms are drawn, and an\ninvalid parent makes the entity a root. Use Transform.SetParent to choose which pose to keep.\nAn invalid LocalTransform throws InvalidOperationException at the call, even inside a scope.\nUse finite values and a rotation longer than 1e-6. Rotations outside the unit tolerance are normalised."
           }
         },
         {

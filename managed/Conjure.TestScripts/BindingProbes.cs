@@ -1404,6 +1404,46 @@ public sealed class EntityNameProbe : ScriptBehaviour
 }
 
 /// <summary>
+/// Different scripts write the same target through a shared helper. Each script type should get a single warning.
+/// </summary>
+public sealed class ParentWriterProbe : ScriptBehaviour
+{
+    public int Writes;
+    public string Errors = "";
+
+    internal static int Write(ref string errors)
+    {
+        try
+        {
+            Parent link = new Parent { Value = Conjure.Entity.Find("next") };
+            Conjure.Entity.Find("child").SetComponent(link);
+            return 1;
+        }
+        catch (Exception exception)
+        {
+            errors += exception.Message + "\n";
+            return 0;
+        }
+    }
+
+    protected override void OnUpdate(float deltaTime)
+    {
+        Writes += Write(ref Errors);
+    }
+}
+
+public sealed class OtherParentWriterProbe : ScriptBehaviour
+{
+    public int Writes;
+    public string Errors = "";
+
+    protected override void OnUpdate(float deltaTime)
+    {
+        Writes += ParentWriterProbe.Write(ref Errors);
+    }
+}
+
+/// <summary>
 /// The Tag property both ways, TagId and the obsolete SetTag forward (code sweep OWN-TAG).
 /// </summary>
 public sealed class EntityTagProbe : ScriptBehaviour

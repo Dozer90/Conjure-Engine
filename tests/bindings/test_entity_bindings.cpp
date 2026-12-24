@@ -1,6 +1,8 @@
 #include "conjure/testing/doctest.h"
 
+#include "conjure/testing/approx.h"
 #include "conjure/testing/log_capture.h"
+#include "conjure/testing/test_environment.h"
 #include "bindings_test_support.h"
 
 #include "conjure/bindings/bindings_error.h"
@@ -10,6 +12,7 @@
 #include "conjure/core/hash.h"
 #include "conjure/core/string_id.h"
 #include "conjure/core/vfs/memory_file_system.h"
+#include "conjure/engine/application.h"
 #include "conjure/scene/components.h"
 #include "conjure/scene/scene.h"
 #include "conjure/scene/scene_manager.h"
@@ -546,6 +549,233 @@ TEST_SUITE("bindings/entity_bindings") {
         CHECK(logs.count(core::log_level::WARN) == 2);
         CHECK(warnings_with(logs, SCRIPT_PARENT_WARN) == 2);
         CHECK(warnings_with(logs, SCENE_PARENT_WARN) == 0);
+        CONJURE_CHECK_OK(active.validate());
+    }
+
+    TEST_CASE("regression - #283 setting Parent moves the subtree with its local pose even in a query") {
+        bare_fixture fixture = {};
+        conjure_native_api &api = fixture.api();
+        scene::scene &active = fixture.active();
+        const uint32_t type = parent_type_id(fixture);
+        const ecs::entity old = fixture.create("old");
+        const ecs::entity child = fixture.create("child", old);
+        const ecs::entity leaf = fixture.create("leaf", child);
+        const ecs::entity holder = fixture.create("holder");
+        const ecs::entity next = fixture.create("next", holder);
+        const ecs::entity sibling = fixture.create("sibling", next);
+        scene::local_transform local = {};
+        local.position.x = 5.0f;
+        CONJURE_REQUIRE_OK(active.set_local_transform(child, local));
+        local.position.x = 10.0f;
+        CONJURE_REQUIRE_OK(active.set_local_transform(next, local));
+        CONJURE_REQUIRE_OK(active.set_enabled(holder, false));
+        fixture.step();
+        log_capture logs = {};
+
+        const scene::parent last{next, 0};
+        CHECK(api.component_set(old.to_u64(), type, &last) == 0);
+        CHECK(api.component_set(child.to_u64(), type, nullptr) == 0);
+        CHECK(active.pending_repair_count() == 0);
+        CHECK(warnings_with(logs, SCRIPT_PARENT_WARN) == 0);
+        SUBCASE("two writes in a frame") {
+            const scene::parent first{holder, 0};
+            CHECK(api.component_set(child.to_u64(), type, &first) == 1);
+            CHECK(api.component_set(child.to_u64(), type, &last) == 1);
+        }
+        SUBCASE("the link can be read at once inside a query") {
+            fixture.inside_scope([&](conjure_query_scope &) {
+                CHECK(api.component_set(child.to_u64(), type, &last) == 1);
+                scene::parent read = {};
+                CHECK(api.component_get(child.to_u64(), type, &read) == 1);
+                CHECK(read == last);
+            });
+        }
+        CHECK(active.pending_repair_count() == 1);
+        CHECK(active.tree().children_of(old).empty());
+        CONJURE_REQUIRE_OK(active.destroy_now(old));
+        fixture.step();
+        REQUIRE(fixture.world.is_alive(child));
+        CHECK(active.pending_repair_count() == 0);
+        CHECK(active.tree().parent_of(child) == next);
+        REQUIRE(active.tree().children_of(next).size() == 2);
+        CHECK(active.tree().children_of(next)[0] == child);
+        CHECK(active.tree().children_of(next)[1] == sibling);
+        CHECK(active.tree().depth_of(child) == 2);
+        CHECK(active.tree().depth_of(leaf) == 3);
+        CHECK_FALSE(active.is_active(child));
+        CHECK_FALSE(active.is_active(leaf));
+        const auto childLocal = active.local_transform_of(child);
+        const auto childWorld = active.world_transform_of(child);
+        REQUIRE(childLocal.has_value());
+        REQUIRE(childWorld.has_value());
+        CONJURE_CHECK_APPROX(childLocal->position.x, 5.0f);
+        CONJURE_CHECK_APPROX(childWorld->position.x, 15.0f);
+        CHECK(warnings_with(logs, SCRIPT_PARENT_WARN) == 1);
+        CHECK(warnings_with(logs, SCENE_PARENT_WARN) == 0);
+        CONJURE_CHECK_OK(active.validate());
+    }
+
+    TEST_CASE("regression - #283 setting Parent on two siblings keeps both requested positions") {
+        bare_fixture fixture = {};
+        conjure_native_api &api = fixture.api();
+        scene::scene &active = fixture.active();
+        const uint32_t type = parent_type_id(fixture);
+        const ecs::entity root = fixture.create("root");
+        const ecs::entity first = fixture.create("first", root);
+        const ecs::entity second = fixture.create("second", root);
+        const ecs::entity third = fixture.create("third", root);
+        const scene::parent back{root, scene::APPEND_CHILD};
+        const scene::parent middle{root, 1};
+        CHECK(api.component_set(first.to_u64(), type, &back) == 1);
+        CHECK(api.component_set(second.to_u64(), type, &back) == 1);
+        CHECK(api.component_set(second.to_u64(), type, &middle) == 1);
+        fixture.step();
+        const auto ordered = active.tree().children_of(root);
+        REQUIRE(ordered.size() == 3);
+        CHECK(ordered[0] == third);
+        CHECK(ordered[1] == second);
+        CHECK(ordered[2] == first);
+        CONJURE_CHECK_OK(active.validate());
+    }
+
+    TEST_CASE("regression - #283 a final Parent write can accept the index after a sibling leaves") {
+        bare_fixture fixture = {};
+        conjure_native_api &api = fixture.api();
+        scene::scene &active = fixture.active();
+        const uint32_t type = parent_type_id(fixture);
+        const ecs::entity root = fixture.create("root");
+        const ecs::entity first = fixture.create("first", root);
+        const ecs::entity second = fixture.create("second", root);
+        const ecs::entity third = fixture.create("third", root);
+        const scene::parent back{root, scene::APPEND_CHILD};
+        const scene::parent away{fixture.create("other"), 0};
+        const scene::parent front{root, 0};
+        CHECK(api.component_set(second.to_u64(), type, &back) == 1);
+        CHECK(api.component_set(first.to_u64(), type, &away) == 1);
+        CHECK(api.component_set(second.to_u64(), type, &front) == 1);
+        fixture.step();
+        const auto ordered = active.tree().children_of(root);
+        REQUIRE(ordered.size() == 2);
+        CHECK(ordered[0] == second);
+        CHECK(ordered[1] == third);
+        CONJURE_CHECK_OK(active.validate());
+    }
+
+    TEST_CASE("regression - #283 a later parent operation keeps its requested child or root position") {
+        bare_fixture fixture = {};
+        conjure_native_api &api = fixture.api();
+        scene::scene &active = fixture.active();
+        const uint32_t type = parent_type_id(fixture);
+        const ecs::entity root = fixture.create("root");
+        const ecs::entity child = fixture.create("first", root);
+        const ecs::entity second = fixture.create("second", root);
+        const ecs::entity third = fixture.create("third", root);
+        const ecs::entity other = fixture.create("other");
+        const scene::parent back{root, 2};
+        const scene::parent front{root, 0};
+        bool detached = false;
+        SUBCASE("SetParent after a raw reorder") {
+            REQUIRE(api.component_set(child.to_u64(), type, &back) == 1);
+            REQUIRE(api.transform_set_parent_ex(child.to_u64(), root.to_u64(), 1, 0) == 0);
+        }
+        SUBCASE("Remove and Add after a raw reorder") {
+            REQUIRE(api.component_set(child.to_u64(), type, &back) == 1);
+            REQUIRE(api.component_remove(child.to_u64(), type) == 1);
+            REQUIRE(api.component_add(child.to_u64(), type, &front) == 1);
+        }
+        SUBCASE("SetParent to the first root after a raw move") {
+            const scene::parent moved{other, 0};
+            REQUIRE(api.component_set(child.to_u64(), type, &moved) == 1);
+            REQUIRE(api.transform_set_parent_ex(child.to_u64(), 0, 1, 0) == 0);
+            detached = true;
+        }
+        fixture.step();
+        CHECK(active.pending_repair_count() == 0);
+        CHECK(active.tree().children_of(other).empty());
+        const auto children = active.tree().children_of(root);
+        if (detached) {
+            REQUIRE(active.roots().size() == 3);
+            CHECK(active.roots().front().entity == child);
+            REQUIRE(children.size() == 2);
+        } else {
+            REQUIRE(children.size() == 3);
+            CHECK(children.front() == child);
+        }
+        CHECK(children[children.size() - 2] == second);
+        CHECK(children.back() == third);
+        CONJURE_CHECK_OK(active.validate());
+    }
+
+    TEST_CASE("regression - #283 setting an unusable Parent makes a root in the original scene") {
+        bare_fixture fixture = {};
+        scene::scene &active = fixture.active();
+        const ecs::entity old = fixture.create("old");
+        const ecs::entity child = fixture.create("child", old);
+        const ecs::entity leaf = fixture.create("leaf", child);
+        const scene::scene_id owner{5, 2};
+        CONJURE_REQUIRE_OK(active.set_root_owner(old, owner));
+        scene::parent bad = {};
+        SUBCASE("null") {
+            bad.value = ecs::NULL_ENTITY;
+        }
+        SUBCASE("dead") {
+            bad.value = fixture.create("dead");
+            CONJURE_REQUIRE_OK(active.destroy_now(bad.value));
+        }
+        SUBCASE("self") {
+            bad.value = child;
+        }
+        SUBCASE("descendant") {
+            bad.value = leaf;
+        }
+        SUBCASE("the last child would be too deep") {
+            bad.value = fixture.create("chain");
+            for (u32 depth = 1; depth < scene::MAX_HIERARCHY_DEPTH - 1; ++depth) {
+                CAPTURE(depth);
+                bad.value = fixture.create("link", bad.value);
+            }
+        }
+        log_capture logs = {};
+        CHECK(fixture.api().component_set(child.to_u64(), parent_type_id(fixture), &bad) == 1);
+        fixture.step();
+        CHECK_FALSE(fixture.world.has<scene::parent>(child));
+        CHECK(active.root_owner(child) == owner);
+        CHECK(active.tree().children_of(old).empty());
+        CHECK(active.tree().depth_of(child) == 0);
+        CHECK(active.tree().depth_of(leaf) == 1);
+        CHECK(warnings_with(logs, "unusable parent") == 1);
+        CHECK(warnings_with(logs, SCRIPT_PARENT_WARN) == 1);
+        CHECK(warnings_with(logs, SCENE_PARENT_WARN) == 0);
+        CONJURE_CHECK_OK(active.validate());
+    }
+
+    TEST_CASE("regression - #283 Parent writes name each calling script type once [dotnet]" * doctest::timeout(120)) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        managed_app fixture = {};
+        scene::scene &active = fixture.app().context().scenes->active();
+        const ecs::entity old = fixture.create("old");
+        const ecs::entity next = fixture.create("next");
+        const ecs::entity child = fixture.create("child");
+        CONJURE_REQUIRE_OK(active.set_parent(child, old));
+        constexpr std::string_view WRITER = "Conjure.TestScripts.ParentWriterProbe";
+        constexpr std::string_view OTHER = "Conjure.TestScripts.OtherParentWriterProbe";
+        log_capture logs = {};
+        const auto first = fixture.attach(fixture.create("writer"), WRITER, 0);
+        const auto second = fixture.attach(fixture.create("second"), WRITER, 0);
+        const auto other = fixture.attach(fixture.create("other"), OTHER, 0);
+        fixture.step(3);
+        for (const auto probe : std::array{first, second, other}) {
+            CAPTURE(probe.setHandle);
+            CHECK(fixture.field_string(probe, "Errors").empty());
+            CHECK(fixture.field_i64(probe, "Writes") == 3);
+        }
+        CHECK(warnings_with(logs, WRITER) == 1);
+        CHECK(warnings_with(logs, OTHER) == 1);
+        CHECK(warnings_with(logs, SCRIPT_PARENT_WARN) == 2);
+        CHECK(warnings_with(logs, SCENE_PARENT_WARN) == 0);
+        CHECK(active.tree().children_of(old).empty());
+        REQUIRE(active.tree().children_of(next).size() == 1);
+        CHECK(active.tree().children_of(next)[0] == child);
         CONJURE_CHECK_OK(active.validate());
     }
 

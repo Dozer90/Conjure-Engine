@@ -75,7 +75,11 @@ headers), `scene_observers.cpp`, `scene_link_pass.cpp` (`instantiate_archive`, h
   with one WARN per frame (a raw edit its caller marked with `expect_reported_parent_edit`, a script's
   `Parent` write that the bindings report in C# words, is repaired the same way but left out of that WARN; the
   repair pass drops marks no event consumed); a raw detach keeps the owner of the tree it left (the REMOVED
-  observer reads it while the link is still there), so the entity still dies with its loaded scene. Repairs are
+  observer reads it while the link is still there), so the entity still dies with its loaded scene.
+  A script overwriting an existing parent triggers no observer. `repair_reported_parent_write` unlinks a moved
+  child immediately and queues the final link for the same repair. A reorder updates the existing list at once,
+  so a later move wins. A write after a deferred move has flushed takes over its repair, including the unlink
+  from the original parent's list. Repairs are
   applied one flush each: `retag_subtree` and `refresh_inactive_subtree` decide from the live mask, so two repairs
   on one subtree in a frame must each see the previous one landed (one archetype move per repaired entity,
   bounded by the repair count). `deferred_set_parent` (the bindings' locked-scope route, R55) records the

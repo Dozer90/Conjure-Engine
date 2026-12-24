@@ -86,8 +86,10 @@ tool) never chains a hook behind itself.
 The component hooks answer a script that writes the `Parent` component itself (`AddComponent`, `RemoveComponent`,
 `SetComponent` of `Parent`) instead of calling `Transform.SetParent`. An add or a remove is marked on the active
 scene before it is forwarded (`scene::expect_reported_parent_edit`), so the scene still repairs the hierarchy but
-leaves the edit out of its C++-worded "use set_parent" WARN; the hook logs one WARN per frame in C# words instead,
-naming `Transform.SetParent`. A Parent set fires no scene observer and is only reported. The add and set
+leaves the edit out of its C++ warning. A successful live set fires no observer, so its hook saves the old link
+and calls `scene::repair_reported_parent_write`. The managed callback identifies the calling script and warns
+once per type in its loaded assembly, naming `Transform.SetParent`. Without a managed host the hook retains the
+one-per-frame warning. The add and set
 hooks also check `LocalTransform` first. They record a last error on refusal and normalise the rotation in
 a copy when needed. All other component writes pass through unchanged.
 

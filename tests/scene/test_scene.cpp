@@ -361,6 +361,36 @@ TEST_SUITE("scene/scene") {
         CHECK_FALSE(DEFERRED_SET_PARENT_TAKES<u32>);
     }
 
+    TEST_CASE("regression - #283 a raw write supersedes a flushed deferred parent before repair") {
+        scene_fixture fixture = {};
+        scene::scene &target = fixture.active();
+        const ecs::entity first = fixture.create("first");
+        const ecs::entity child = fixture.create("child", first);
+        const ecs::entity middle = fixture.create("middle");
+        const ecs::entity last = fixture.create("last");
+        ecs::command_buffer commands(fixture.world);
+        CONJURE_REQUIRE_OK(target.deferred_set_parent(commands, child, middle, reparent_mode::KEEP_LOCAL));
+        REQUIRE(fixture.world.flush(commands).applied >= 1);
+        REQUIRE(target.tree().parent_of(child) == middle);
+        REQUIRE(target.tree().children_of(first).size() == 1);
+
+        // A script overwrites the live link between the command buffer flush and the hierarchy pass.
+        auto &link = CONJURE_REQUIRE_NOT_NULL(fixture.world.get<scene::parent>(child));
+        const scene::parent previous = link;
+        link = scene::parent{last, 0};
+        target.repair_reported_parent_write(child, previous);
+        fixture.step();
+        CHECK(target.pending_repair_count() == 0);
+        CHECK(target.tree().children_of(first).empty());
+        CHECK(target.tree().children_of(middle).empty());
+        REQUIRE(target.tree().children_of(last).size() == 1);
+        CHECK(target.tree().children_of(last).front() == child);
+        CONJURE_CHECK_OK(target.validate());
+        CONJURE_REQUIRE_OK(target.destroy_now(first));
+        CHECK(fixture.world.is_alive(child));
+        CONJURE_CHECK_OK(target.validate());
+    }
+
     TEST_CASE("regression - deferred_set_parent repair waits for the buffer flush") {
         scene_fixture fixture = {};
         scene::scene &target = fixture.active();

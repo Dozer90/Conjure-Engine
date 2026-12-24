@@ -36,6 +36,10 @@ public struct InterpolatedTransform : IComponent
 // 12 bytes.
 /// <summary>
 /// The entity's parent and its place among the parent's children (SiblingIndex). A root entity has no Parent.
+/// Use Transform.SetParent to move an entity. Entity.AddComponent, SetComponent and RemoveComponent of Parent
+/// keep the local transform and log a warning once per script type. The engine repairs child lists and depth
+/// before drawing. A missing or dead parent, a cycle or a hierarchy that would be too deep makes the entity a root.
+/// A write through a ComponentQuery span bypasses both the warning and the hierarchy repair.
 /// </summary>
 [NativeComponent("conjure.scene.parent")]
 [StructLayout(LayoutKind.Sequential)]

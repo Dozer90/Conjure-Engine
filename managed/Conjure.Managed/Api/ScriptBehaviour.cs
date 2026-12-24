@@ -264,6 +264,7 @@ public abstract class ScriptBehaviour
         {
             return;
         }
+        using ScriptCall caller = new ScriptCall(ClassInfo);
         try
         {
             switch (callback)
@@ -312,6 +313,7 @@ public abstract class ScriptBehaviour
         {
             return;
         }
+        using ScriptCall caller = new ScriptCall(ClassInfo);
         try
         {
             switch (callback)

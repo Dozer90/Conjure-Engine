@@ -346,6 +346,10 @@ void scene::apply_hierarchy_changes() {
             // repair would move the root to the end (code sweep F042).
             continue;
         }
+        if (entry.reported && !mWorld->has_raw(entry.entity, mIds.parent) && root_owner(entry.entity).has_value()) {
+            // A later SetParent already placed this root. Repair must not append it past its requested index.
+            continue;
+        }
         if (entry.hasIntent && !(mTree.parent_of(entry.entity) == entry.intendedParent)) {
             // The command buffer of a deferred_set_parent has not been flushed yet: the live tree still
             // shows the old parent, so the repair waits for a later pass.

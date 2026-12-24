@@ -5,6 +5,7 @@
 #include "conjure/core/log.h"
 
 #include <algorithm>
+#include <utility>
 #include <vector>
 
 // The scene's ECS observers (docs/design/13_scene.md 3.6 - 3.8). They run synchronously inside structural
@@ -217,6 +218,51 @@ void scene::on_local_transform_added(ecs::entity target, ecs::command_buffer &de
 
 void scene::expect_reported_parent_edit(ecs::entity target) {
     mReportedEdits.push_back(target);
+}
+
+void scene::repair_reported_parent_write(ecs::entity target, parent previous) {
+    const parent *link = std::as_const(*mWorld).get<parent>(target);
+    if (link == nullptr) {
+        return;
+    }
+    // A deferred move may have reached the parent column but not yet the child lists. Take over that
+    // repair (and its original owner) before overwriting its intent can make it wait forever.
+    bool queued = false;
+    for (repair_entry &entry : mRepairQueue) {
+        if (entry.entity != target || entry.adoption) {
+            continue;
+        }
+        if (entry.hasIntent) {
+            if (entry.intendedParent != previous.value) {
+                continue;
+            }
+            if (mWorld->is_alive(entry.previousParent)) {
+                unlink_child(target, entry.previousParent);
+            }
+            entry.previousParent = ecs::NULL_ENTITY;
+            entry.hasIntent = false;
+            entry.reported = true;
+        }
+        queued = true;
+    }
+    if (*link == previous) {
+        return;
+    }
+
+    if (previous.value == link->value) {
+        // Reorder a listed child now. This changes no ECS rows, even in a query, and leaves no saved
+        // index that could undo a later SetParent. A new link still awaiting repair has no list entry.
+        if (mWorld->is_alive(previous.value) && set_sibling_index(target, link->siblingIndex).has_value()) {
+            return;
+        }
+    } else if (mWorld->is_alive(previous.value)) {
+        // Destroying the old parent before the repair must not destroy this child.
+        unlink_child(target, previous.value);
+    }
+    if (!queued) {
+        queue_repair(target, owner_of_tree(previous.value));
+        mRepairQueue.back().reported = true;
+    }
 }
 
 void scene::queue_repair(ecs::entity target, scene_id owner) {

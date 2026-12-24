@@ -240,6 +240,7 @@ public readonly partial struct Entity : IEquatable<Entity>
         AssetRefBinder<T>.Bind(ref bound);
         if (api->ComponentAdd(Id, ComponentType<T>.RequireId(), &bound) != 0)
         {
+            ComponentType<T>.ReportWrite(this);
             return;
         }
         throw ComponentFailure<T>(NativeFunction.ComponentAdd);
@@ -253,6 +254,8 @@ public readonly partial struct Entity : IEquatable<Entity>
     /// T is left on the entity at the scope end (none was made, or a later RemoveComponent took it). On a live
     /// entity, fields the engine keeps for itself (AudioSourceData's PlaybackRequest, IsPlaying and Handle) keep
     /// their live values.
+    /// Writing Parent keeps the local transform. The hierarchy updates before transforms are drawn, and an
+    /// invalid parent makes the entity a root. Use Transform.SetParent to choose which pose to keep.
     /// An invalid LocalTransform throws InvalidOperationException at the call, even inside a scope.
     /// Use finite values and a rotation longer than 1e-6. Rotations outside the unit tolerance are normalised.
     /// </summary>
@@ -263,6 +266,7 @@ public readonly partial struct Entity : IEquatable<Entity>
         AssetRefBinder<T>.Bind(ref bound);
         if (api->ComponentSet(Id, ComponentType<T>.RequireId(), &bound) != 0)
         {
+            ComponentType<T>.ReportWrite(this);
             return;
         }
         throw ComponentFailure<T>(NativeFunction.ComponentSet);
@@ -279,7 +283,12 @@ public readonly partial struct Entity : IEquatable<Entity>
     public unsafe bool RemoveComponent<T>() where T : unmanaged
     {
         NativeApi* api = NativeBridge.RequireApi();
-        return api->ComponentRemove(Id, ComponentType<T>.RequireId()) != 0;
+        if (api->ComponentRemove(Id, ComponentType<T>.RequireId()) == 0)
+        {
+            return false;
+        }
+        ComponentType<T>.ReportWrite(this);
+        return true;
     }
 
     /// <summary>

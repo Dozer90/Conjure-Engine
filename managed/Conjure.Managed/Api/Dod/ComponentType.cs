@@ -21,6 +21,7 @@ public static unsafe class ComponentType<T> where T : unmanaged
 
     private static bool _described;
     private static bool _isMirror;
+    private static bool _isParent;
     private static bool _isEcsComponent;
     private static bool _layoutInvalid;
     private static ulong _nameHash;
@@ -49,6 +50,15 @@ public static unsafe class ComponentType<T> where T : unmanaged
                 typeof(T).FullName + " is not a registered component or its layout does not match the native type");
         }
         return id;
+    }
+
+    // Called only after RequireId and a successful write. Custom mirrors of Parent use the same route.
+    internal static void ReportWrite(Entity entity)
+    {
+        if (_isParent)
+        {
+            ScriptCall.ReportParentWrite(entity);
+        }
     }
 
     private static uint Resolve()
@@ -112,6 +122,7 @@ public static unsafe class ComponentType<T> where T : unmanaged
         _size = (uint)size;
         _layoutHash = layoutHash;
         _isMirror = true;
+        _isParent = mirror.RegisteredName == "conjure.scene.parent";
         _described = true;
     }
 }

@@ -389,6 +389,40 @@ public sealed class FieldAccessor
 }
 
 /// <summary>
+/// The script making a call, which can be on a different entity from the one being edited. Callbacks
+/// run on the main thread. Restore the caller on return, even on re-entry or a fault, so a game class
+/// cannot stay rooted here after its assembly unloads.
+/// </summary>
+internal readonly ref struct ScriptCall
+{
+    private static ScriptClassInfo? _current;
+    private readonly ScriptClassInfo? _previous;
+
+    internal ScriptCall(ScriptClassInfo? caller)
+    {
+        _previous = _current;
+        _current = caller;
+    }
+
+    public void Dispose() => _current = _previous;
+
+    internal static void ReportParentWrite(Entity entity)
+    {
+        ScriptClassInfo? caller = _current;
+        if (caller == null || caller.ReportedParentWrite)
+        {
+            return;
+        }
+        caller.ReportedParentWrite = true;
+        NativeBridge.Log(
+            LogLevel.Warn,
+            caller.FullName + " wrote the Parent component of entity " + entity
+                + ". To parent entities, use Transform.SetParent(parent, keepWorld, index)."
+        );
+    }
+}
+
+/// <summary>
 /// Everything the runtime knows about one ScriptBehaviour subclass. Owned by the catalog of its load context and
 /// dropped at unload.
 /// </summary>
@@ -426,10 +460,13 @@ public sealed class ScriptClassInfo
 
     internal PhaseList[] Lists { get; }
 
+    internal bool ReportedParentWrite { get; set; }
+
     public bool Overrides(ScriptCallback callback) => (CallbackMask & Guard.Bit(callback)) != 0;
 
     public ScriptBehaviour CreateInstance()
     {
+        using ScriptCall caller = new ScriptCall(this);
         ScriptBehaviour instance = (ScriptBehaviour)Constructor.Invoke(null);
         instance.ClassInfo = this;
         return instance;

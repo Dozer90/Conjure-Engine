@@ -12,6 +12,7 @@
 #include "conjure/modules/module_manager.h"
 #include "conjure/scene/components.h"
 #include "conjure/scene/prefab.h"
+#include "conjure/scripting/script_host.h"
 
 #include <algorithm>
 #include <array>
@@ -71,10 +72,14 @@ namespace {
     }
 
     /// <summary>
-    /// The script-facing WARN for a Parent component write, once per frame: a script parents through
-    /// Transform.SetParent, which keeps the children lists, the depth tags and the world pose right at once.
+    /// Managed callbacks have the calling script's type and report the write once per type. For table
+    /// callers without a managed host, keep the frame-limited message.
     /// </summary>
     void report_parent_write(uint64_t entity) {
+        if (sActiveContext.scripting != nullptr
+          && sActiveContext.scripting->host().backend() == scripting::script_backend::DOTNET) {
+            return;
+        }
         const u64 frame = sActiveContext.time != nullptr ? sActiveContext.time->frameIndex : 0;
         if (sParentWriteReported && sParentWriteFrame == frame) {
             return;
@@ -172,19 +177,24 @@ namespace {
     }
 
     /// <summary>
-    /// Installed over component_set by wrap_with_counters. A set fires no scene observer, so there is nothing to
-    /// mark; the script still gets report_parent_write. LocalTransform is checked first, with a last error
-    /// on refusal or a normalised copy when needed.
+    /// A live Parent set fires no observer. Keep the old link for repair only if the core write succeeds.
+    /// A reserved entity has no live link, and its ADDED observer handles the final value at the flush.
     /// </summary>
     int32_t component_set_interposer(uint64_t entity, uint32_t typeId, const void *data) {
-        const scene::scene *active = component_write_scene();
+        scene::scene *active = component_write_scene();
         const auto pose = write_transform_component(active, native_function_id::component_set, entity, typeId, data);
         if (pose.has_value()) {
             return *pose;
         }
         const bool parent = active != nullptr && typeId == active->ids().parent.value;
+        const ecs::entity target = marshal::to_entity(entity);
+        const scene::parent *link = parent ? std::as_const(*sActiveContext.world).get<scene::parent>(target) : nullptr;
+        const scene::parent previous = link != nullptr ? *link : scene::parent{};
         const int32_t written = sComponentSetTarget != nullptr ? sComponentSetTarget(entity, typeId, data) : 0;
         if (parent && written > 0) {
+            if (link != nullptr) {
+                active->repair_reported_parent_write(target, previous);
+            }
             report_parent_write(entity);
         }
         return written;

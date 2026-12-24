@@ -354,6 +354,14 @@ class CONJURE_API scene
 
 <p>Ends the announcement of the copy rooted at <code>root</code> (adopted, or never created because its buffer was cleared or its root destroyed in that buffer). Guids its live entities carry stay as they are, unindexed. A root that is not announced changes nothing.</p>
 
+#### `repair_reported_parent_write` {#function-repair-reported-parent-write}
+
+<div class="function-declaration" id="function-repair-reported-parent-write-1"><pre><code><span class="k">void</span> repair_reported_parent_write(
+    <a href="../../ecs/entity/entity.html">ecs::entity</a> target,
+    <a href="../components/parent.html">parent</a> previous);</code></pre></div>
+
+<p>Call after overwriting a live parent component and reporting the edit to its author. A write fires no observer. The old parent&#x27;s children lose the entity at once if it moved, and the next hierarchy pass repairs the new link and subtree as for a raw add, keeping the local transform.</p>
+
 #### `resolve_guid` {#function-resolve-guid}
 
 <div class="function-declaration" id="function-resolve-guid-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<a href="../../ecs/entity/entity.html">ecs::entity</a>&gt; resolve_guid(

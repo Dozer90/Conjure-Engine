@@ -13,7 +13,7 @@ kind: csharp-type
 | Assembly | `Conjure.Managed` |
 | Implements | [`IComponent`](../Conjure/IComponent.md) |
 
-<p>The entity's parent and its place among the parent's children (<code><a href="Parent.html#field-siblingindex">SiblingIndex</a></code>). A root entity has no <code><a href="Parent.html">Parent</a></code>.</p>
+<p>The entity's parent and its place among the parent's children (<code><a href="Parent.html#field-siblingindex">SiblingIndex</a></code>). A root entity has no <code><a href="Parent.html">Parent</a></code>. Use <code><a href="../Conjure/Transform.html#function-setparent">Transform.SetParent</a></code> to move an entity. <code><a href="../Conjure/Entity.html#function-addcomponent">Entity.AddComponent</a></code>, SetComponent and RemoveComponent of <code><a href="Parent.html">Parent</a></code> keep the local transform and log a warning once per script type. The engine repairs child lists and depth before drawing. A missing or dead parent, a cycle or a hierarchy that would be too deep makes the entity a root. A write through a <code><a href="../Conjure.Dod/ComponentQuery.html">ComponentQuery</a></code> span bypasses both the warning and the hierarchy repair.</p>
 
 ## Syntax
 
