@@ -479,6 +479,7 @@ TEST_SUITE("renderer/texture_asset") {
     TEST_CASE("texture_asset - read_preview refuses what it cannot read") {
         const texture_asset texture = texture_asset::checker(core::rgba8{}, core::rgba8{1, 2, 3, 4}, 16, 2);
         const std::vector<std::byte> blob = texture.write_blob();
+        REQUIRE(blob.size() >= 1000);   // cut at up to 1000 bytes below
         counting_file whole(blob);
         core::result<texture_asset> refused = texture_asset::read_preview(whole, 0, 0);
         CHECK(refused.get_error().is(core::error_code::INVALID_ARGUMENT));
@@ -492,7 +493,9 @@ TEST_SUITE("renderer/texture_asset") {
         }
         // Another format, and a level too large to read for a picture (its size alone says so: no pixels follow).
         std::vector<std::byte> other = blob;
-        other[8] = static_cast<std::byte>(rhi::texture_format::R8_UNORM);
+        // at(), as it ends the case where the byte is missing: gcc -O2 (-Wnull-dereference) follows other[8] into a
+        // copy of an empty blob, which a REQUIRE of the size does not rule out for it.
+        other.at(8) = static_cast<std::byte>(rhi::texture_format::R8_UNORM);
         counting_file otherFormat(other);
         refused = texture_asset::read_preview(otherFormat, 0, 16);
         CHECK(refused.get_error().is(core::error_code::UNSUPPORTED));
