@@ -224,6 +224,32 @@ TEST_SUITE("ui/paint") {
         CHECK(rig.pool.stats().glyphsCached == 0);
     }
 
+    TEST_CASE("paint - text that fits its label keeps its last character wherever the label is and at any scale") {
+        // Four boxes of one em fill 64 units exactly. Snapped to pixels the label can be narrower than its text.
+        paint_rig rig = {};
+        rig.fonts.resolves = false;
+        constexpr u32 LABELS = 40;
+        std::string children = {};
+        for (u32 index = 0; index < LABELS; ++index) {
+            const math::vec4 place = {104.0f + static_cast<f32>(index), 20.0f * static_cast<f32>(index), 64.0f, 20.0f};
+            children += index == 0 ? "" : ", ";
+            children += fixed_node(2 + index, "label", place, R"("text": "aaaa", "size": 16)");
+        }
+        rig.show(screen_json(children));
+        for (const math::vec2 surface : {math::vec2(1920.0f, 1080.0f), math::vec2(1366.0f, 768.0f)}) {
+            CAPTURE(surface.y);
+            rig.frame(surface.x, surface.y);
+            CHECK(rig.context.scale() == doctest::Approx(surface.y / 1080.0f));
+            CHECK(rig.quads_of(draw_material::SOLID) == LABELS * 4 * 4);
+        }
+
+        // A label that is too narrow is still cut at the last character that fits.
+        rig.trees.clear();
+        rig.show(screen_json(fixed_node(2, "label", {104.0f, 0.0f, 63.0f, 20.0f}, R"("text": "aaaa", "size": 16)")));
+        rig.frame(1366.0f, 768.0f);
+        CHECK(rig.quads_of(draw_material::SOLID) == 3 * 4);
+    }
+
     TEST_CASE("paint - a missing character and a refused glyph draw the tofu box as solid quads and a space draws "
               "nothing") {
         paint_rig rig = {};

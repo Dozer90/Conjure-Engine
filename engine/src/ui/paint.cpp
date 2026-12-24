@@ -106,7 +106,8 @@ namespace conjure::ui::detail {
                 if (mNodes[index].shown && elements[index].type == node_type::LABEL) {
                     const math::rect rect = snap_rect(elements[index].rect);
                     const program_node &node = tree->program()->nodes[index];
-                    mRuns.push_back(look_up_label(elements[index], node, rect, frame, services, mGlyphs));
+                    const f32 width = elements[index].rect.width();
+                    mRuns.push_back(look_up_label(elements[index], node, rect, width, frame, services, mGlyphs));
                 }
             }
         }

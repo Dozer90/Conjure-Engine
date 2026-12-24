@@ -21,6 +21,15 @@ namespace conjure::ui::detail {
         // stay apart.
         constexpr f32 LABEL_TOFU_INSET = 0.1f;
 
+        // The width a label's text is laid out in: its own, not that of its snapped rectangle, which can be almost a
+        // pixel narrower and changes as the label moves. In 64ths of a pixel, so that a label that only moves keeps its
+        // layout.
+        constexpr f32 LABEL_WIDTH_STEPS = 64.0f;
+
+        f32 label_layout_width(f32 width) noexcept {
+            return std::max(std::round(width * LABEL_WIDTH_STEPS) / LABEL_WIDTH_STEPS, 0.0f);
+        }
+
         bool label_size_drawable(f32 sizePx) noexcept {
             return sizePx >= LABEL_MIN_SIZE_PX && sizePx <= LABEL_MAX_SIZE_PX;
         }
@@ -89,6 +98,7 @@ namespace conjure::ui::detail {
       const element &label,
       const program_node &node,
       const math::rect &rect,
+      f32 width,
       const paint_frame &frame,
       const paint_services &services,
       std::vector<glyph_slot> &glyphs
@@ -106,14 +116,15 @@ namespace conjure::ui::detail {
         // width holds no glyph (a maxWidthPx of 0 would mean no limit).
         const bool fitsWidth = node.x.placement == axis_placement::mode::POINT &&
           node.x.size == axis_placement::size_mode::FIT;
-        if (!fitsWidth && !(rect.width() > 0.0f)) {
+        const f32 layoutWidth = label_layout_width(width);
+        if (!fitsWidth && !(layoutWidth > 0.0f)) {
             return run;
         }
         const text::font_family &family = resolve_family(services.fonts, label.font);
         const text::layout_request request = {
           .text = label.text,
           .style = {.family = family, .sizePx = sizePx},
-          .maxWidthPx = fitsWidth ? 0.0f : rect.width(),
+          .maxWidthPx = fitsWidth ? 0.0f : layoutWidth,
         };
         const core::result<text::laid_out_text> laid = text::layout(*services.layouts, request);
         if (!laid.has_value()) {

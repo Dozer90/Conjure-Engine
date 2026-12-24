@@ -13,7 +13,8 @@
 #include <utility>
 
 // The layout cache (text_layout.h): one line, one style, one code point per glyph, kerning between neighbours. Pen
-// positions are summed in font units (integers) and scaled once per glyph, so a long run collects no rounding.
+// positions are summed in font units (integers) and scaled once per glyph, exactly (layout_to_pixels), so a long run
+// collects no rounding and one that fills its box to the pixel fits it.
 //
 // The entries are a fixed array linked twice: a hash index (a chain per bucket) and a recency list (newest to oldest).
 // A miss takes an unused entry or the oldest one; the entry keeps its text and glyph storage, so a run no longer than
@@ -27,11 +28,25 @@ namespace conjure::text {
         constexpr f32 LAYOUT_MIN_SIZE_PX = 1.0f;
         constexpr f32 LAYOUT_MAX_SIZE_PX = 4096.0f;
 
+        // How far past its width a line may end. A box's width comes from sums and products of f32 values, so it may be
+        // a hair less than the text it was made for; a 64th of a pixel shows nowhere.
+        constexpr f64 LAYOUT_WIDTH_SLACK_PX = 1.0 / 64.0;
+
         [[nodiscard]] u64 layout_cache_key(const layout_request &request) noexcept {
             u64 hash = core::hash::fnv1a64(request.text);
             hash = core::hash::combine(hash, request.style.family.identity());
             hash = core::hash::combine(hash, std::bit_cast<u32>(request.style.sizePx));
             return core::hash::combine(hash, std::bit_cast<u32>(request.maxWidthPx));
+        }
+
+        // Font units in pixels. Multiplied before it is divided, in f64: at 16 px, three ems of a font of 1,000 units
+        // an em end at 48 px, not a rounding of 16 / 1000 past it.
+        [[nodiscard]] f64 layout_to_pixels(i64 units, f32 sizePx, u16 unitsPerEm) noexcept {
+            return static_cast<f64>(units) * static_cast<f64>(sizePx) / static_cast<f64>(unitsPerEm);
+        }
+
+        [[nodiscard]] bool layout_fits(f64 endPx, f32 widthPx) noexcept {
+            return endPx <= static_cast<f64>(widthPx) + LAYOUT_WIDTH_SLACK_PX;
         }
 
         // The code point at 'offset' of valid UTF-8 and the number of bytes it takes.
@@ -155,7 +170,7 @@ namespace conjure::text {
         link_newest(index);
 
         const font_family &face = request.style.family;
-        const f32 scale = sizePx / static_cast<f32>(face.units_per_em());
+        const u16 unitsPerEm = face.units_per_em();
         const line_metrics lineMetrics = face.metrics_at(sizePx);
         cached.glyphs.clear();
         cached.metrics = {};
@@ -173,17 +188,20 @@ namespace conjure::text {
                 pen += face.kerning(previous, glyph);
             }
             const i64 glyphEnd = pen + face.advance(glyph);
-            if (request.maxWidthPx > 0.0f && static_cast<f32>(glyphEnd) * scale > request.maxWidthPx) {
+            if (request.maxWidthPx > 0.0f &&
+                !layout_fits(layout_to_pixels(glyphEnd, sizePx, unitsPerEm), request.maxWidthPx)) {
                 truncated = true;
                 break;
             }
-            cached.glyphs.push_back({glyph, static_cast<f32>(pen) * scale, static_cast<u32>(offset)});
+            const f32 penX = static_cast<f32>(layout_to_pixels(pen, sizePx, unitsPerEm));
+            cached.glyphs.push_back({glyph, penX, static_cast<u32>(offset)});
             penUnits = glyphEnd;
             endUnits = glyphEnd;
             previous = glyph;
             offset += length;
         }
-        cached.metrics.size = math::vec2(static_cast<f32>(endUnits) * scale, lineMetrics.lineHeight);
+        const f32 width = static_cast<f32>(layout_to_pixels(endUnits, sizePx, unitsPerEm));
+        cached.metrics.size = math::vec2(width, lineMetrics.lineHeight);
         cached.metrics.baseline = lineMetrics.ascender;
         cached.metrics.lineCount = 1;
         cached.metrics.truncated = truncated;

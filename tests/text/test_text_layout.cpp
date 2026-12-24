@@ -174,6 +174,36 @@ TEST_SUITE("text/text_layout") {
         CHECK(static_cast<f32>(LIGATURE_FONT_CELL) * 0.04f + 0.6f == doctest::Approx(whole.value().metrics.size.x));
     }
 
+    TEST_CASE("layout_cache - a line that ends exactly on its width keeps its last glyph") {
+        // Ems of 1,000 units at 16 px: 16 / 1000 is no f32, so scaled by it the third box would end just past 48 px.
+        const font_family tofu = font_family::create_fallback();
+        layout_cache cache(8);
+        for (const usize count : {usize{3}, usize{13}}) {
+            CAPTURE(count);
+            const std::string text(count, 'a');
+            const f32 width = static_cast<f32>(count) * 16.0f;
+            layout_request request = request_of(text, tofu, 16.0f);
+            request.maxWidthPx = width;
+            core::result<laid_out_text> laid = cache.layout(request);
+            CONJURE_REQUIRE_OK(laid);
+            REQUIRE(laid.value().glyphs.size() == count);
+            CHECK(laid.value().glyphs.back().penX == width - 16.0f);
+            CHECK(laid.value().metrics.size.x == width);
+            CHECK_FALSE(laid.value().metrics.truncated);
+
+            // A width a rounding short of the text still holds it, one that is visibly narrower does not.
+            request.maxWidthPx = width - 1.0f / 128.0f;
+            core::result<text_metrics> rounded = cache.measure(request);
+            CONJURE_REQUIRE_OK(rounded);
+            CHECK(rounded.value().size.x == width);
+            request.maxWidthPx = width - 1.0f / 32.0f;
+            core::result<text_metrics> narrower = cache.measure(request);
+            CONJURE_REQUIRE_OK(narrower);
+            CHECK(narrower.value().size.x == width - 16.0f);
+            CHECK(narrower.value().truncated);
+        }
+    }
+
     TEST_CASE("layout_cache - text that is not UTF-8 and sizes or widths out of range are refused") {
         const font_family tofu = font_family::create_fallback();
         layout_cache cache(2);

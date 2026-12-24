@@ -114,12 +114,14 @@ namespace conjure::ui::detail {
 
     /// <summary>
     /// Lays out a label's text and looks up its glyphs, skipping those outside the clip (12.1.8); appends its slots to
-    /// 'glyphs' and returns its run.
+    /// 'glyphs' and returns its run. 'rect' is the label's snapped rectangle, which places the text; 'width' is its
+    /// width before snapping, which the text is laid out in.
     /// </summary>
     [[nodiscard]] text_run look_up_label(
       const element &label,
       const program_node &node,
       const math::rect &rect,
+      f32 width,
       const paint_frame &frame,
       const paint_services &services,
       std::vector<glyph_slot> &glyphs
