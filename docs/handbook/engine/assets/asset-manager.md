@@ -76,6 +76,14 @@ Why <code>asset_manager::release_component_values</code> is called. <code>MODULE
 using asset_event_callback = std::function<void(const asset_event &event)>;
 ```
 
+### `asset_load_hook` {#symbol-asset-load-hook}
+
+```cpp
+using asset_load_hook = std::function<void(std::span<const asset_id> ids)>;
+```
+
+Called with the uuids that are about to be loaded (<code>asset_manager::set_load_hook</code>).
+
 ## Forward Declarations
 
 ### `asset_manager::state` {#symbol-asset-manager-state}

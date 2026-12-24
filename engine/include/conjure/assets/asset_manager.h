@@ -67,6 +67,11 @@ namespace conjure::assets {
     using asset_event_callback = std::function<void(const asset_event &event)>;
 
     /// <summary>
+    /// Called with the uuids that are about to be loaded (asset_manager::set_load_hook).
+    /// </summary>
+    using asset_load_hook = std::function<void(std::span<const asset_id> ids)>;
+
+    /// <summary>
     /// Whether asset_manager::load_blocking logs its once-per-frame hitch WARN when it is called inside a frame
     /// (R23), and in whose words. WARN_INSIDE_FRAME is the default and the right choice for native game code, where
     /// a blocking load is a mistake worth seeing. WARN_INSIDE_FRAME_SCRIPT is the same WARN for a C# script's
@@ -249,6 +254,19 @@ namespace conjure::assets {
 
             /*---------------------------------------------------------------*/
             // Loading
+
+            /// <summary>
+            /// Main thread. Sets what runs before any load: with the ids of load(), load_batch() (once, with all
+            /// of them) and load_blocking(), and with the dependencies of an asset whose blob was just read, each
+            /// time before the source is asked for them. The editor imports an asset there whose import was
+            /// deferred (asset_database::import_deferred_for), so no load finds it missing. It is told about
+            /// every request, for a resident asset too, so it has to be quick when there is nothing to do. It
+            /// must not call the manager, and what it captures has to outlive the hook. An empty function takes
+            /// it away, and so does shutdown(). A new hook is told at once about the loads that are still queued.
+            /// A script's AssetRef.Load() does not get here while no source knows the type of its asset, which is
+            /// refused first. So no script may run while the hook is what brings an asset into its source.
+            /// </summary>
+            void set_load_hook(asset_load_hook hook);
 
             /// <summary>
             /// Refreshes an UNLOADED slot's type from its source, queues it and returns a handle.

@@ -218,6 +218,13 @@ class CONJURE_API asset_manager
 
 <p><code>FAILED</code> -&gt; <code>QUEUED</code>. Ignored in other states.</p>
 
+#### `set_load_hook` {#function-set-load-hook}
+
+<div class="function-declaration" id="function-set-load-hook-1"><pre><code><span class="k">void</span> set_load_hook(
+    <a href="../asset-manager.html#symbol-asset-load-hook">asset_load_hook</a> hook);</code></pre></div>
+
+<p>Main thread. Sets what runs before any load: with the ids of <code><a href="#function-load-1">load</a>()</code>, <code><a href="#function-load-batch-1">load_batch</a>()</code> (once, with all of them) and <code><a href="#function-load-blocking-1">load_blocking</a>()</code>, and with the dependencies of an asset whose blob was just read, each time before the source is asked for them. The editor imports an asset there whose import was deferred (<code>asset_database::import_deferred_for</code>), so no load finds it missing. It is told about every request, for a resident asset too, so it has to be quick when there is nothing to do. It must not call the manager, and what it captures has to outlive the hook. An empty function takes it away, and so does <code><a href="#function-shutdown-1">shutdown</a>()</code>. A new hook is told at once about the loads that are still queued. A script&#x27;s <code>AssetRef.Load()</code> does not get here while no source knows the type of its asset, which is refused first. So no script may run while the hook is what brings an asset into its source.</p>
+
 #### `shutdown` {#function-shutdown}
 
 <div class="function-declaration" id="function-shutdown-1"><pre><code><span class="k">void</span> shutdown();</code></pre></div>

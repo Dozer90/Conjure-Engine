@@ -1005,6 +1005,80 @@ TEST_SUITE("assets/asset_manager_load") {
         CHECK(fixture.manager().stats().pending == 0);
     }
 
+    TEST_CASE("asset_manager - the load hook runs before a load, a batch, a blocking load and the dependencies") {
+        load_fixture fixture = {};
+        const asset_id root = test_id(1);
+        const asset_id middle = test_id(2);
+        const asset_id leaf = test_id(3);
+        const asset_id single = test_id(4);
+        std::vector<std::vector<asset_id>> told = {};
+        // Nothing is in the source until the hook hears of it, as with an asset whose import was deferred.
+        fixture.manager().set_load_hook([&](std::span<const asset_id> ids) {
+            told.emplace_back(ids.begin(), ids.end());
+            for (const asset_id &id : ids) {
+                if (id == root) {
+                    fixture.add(root, "root", {middle, leaf});
+                } else if (id == middle) {
+                    fixture.add(middle, "middle", {leaf});
+                } else {
+                    fixture.add(id, "x");
+                }
+            }
+        });
+
+        SUBCASE("load") {
+            const asset_handle handle = fixture.manager().load(root);
+            CHECK(told == std::vector<std::vector<asset_id>>{{root}});
+            fixture.manager().flush();
+            CHECK(handle.state() == asset_state::LOADED);
+            CHECK(fixture.manager().state_of(leaf) == asset_state::LOADED);
+            CHECK(told == std::vector<std::vector<asset_id>>{{root}, {middle, leaf}, {leaf}});
+        }
+        SUBCASE("load_batch") {
+            const std::array<asset_id, 2> ids = {single, leaf};
+            const asset_load_batch batch = fixture.manager().load_batch(ids);
+            CHECK(told == std::vector<std::vector<asset_id>>{{single, leaf}});
+            fixture.manager().flush();
+            CHECK(batch.is_complete());
+            CHECK(fixture.manager().state_of(single) == asset_state::LOADED);
+        }
+        SUBCASE("load_blocking") {
+            CONJURE_REQUIRE_OK(fixture.manager().load_blocking(root));
+            CHECK(fixture.manager().state_of(middle) == asset_state::LOADED);
+            CHECK(told == std::vector<std::vector<asset_id>>{{root}, {middle, leaf}, {leaf}});
+        }
+        SUBCASE("a load that was queued before the hook was set") {
+            fixture.manager().set_load_hook({});
+            const asset_handle early = fixture.manager().load(single);
+            std::vector<asset_id> heard = {};
+            fixture.manager().set_load_hook([&](std::span<const asset_id> ids) {
+                heard.assign(ids.begin(), ids.end());
+                for (const asset_id &id : ids) {
+                    fixture.add(id, "x");
+                }
+            });
+            CHECK(heard == std::vector<asset_id>{single});
+            fixture.manager().flush();
+            CHECK(early.state() == asset_state::LOADED);
+            heard.clear();
+            fixture.manager().set_load_hook([&](std::span<const asset_id> ids) {
+                heard.assign(ids.begin(), ids.end());
+            });
+            CHECK(heard.empty());   // nothing waits now
+        }
+        SUBCASE("not after it was taken away") {
+            fixture.add(single, "x");
+            fixture.manager().set_load_hook({});
+            CONJURE_REQUIRE_OK(fixture.manager().load_blocking(single));
+            CHECK(told.empty());
+        }
+        SUBCASE("not after shutdown") {
+            fixture.manager().shutdown();
+            const asset_handle handle = fixture.manager().load(single);
+            CHECK(told.empty());
+        }
+    }
+
     TEST_CASE("load_batch - progress and completion") {
         load_fixture fixture = {};
         conjure::testing::log_capture logs = {};

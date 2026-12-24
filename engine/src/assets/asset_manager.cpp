@@ -158,6 +158,7 @@ struct asset_manager::state {
     std::vector<pending_event> events = {};
     std::vector<subscriber> subscribers = {};
     u64 nextSubscription = 1;
+    asset_load_hook loadHook = {};
 
     core::flat_hash_map<asset_type_id, asset_payload> fallbacks = {};
     core::flat_hash_set<asset_type_id> fallbackAttempted = {};
@@ -495,6 +496,7 @@ struct asset_manager::state {
         data.dependencyIds = std::move(stage.dependencies);
         data.pendingPayloadBytes = stage.header.payloadSize;
         data.pendingDependencyHandles.clear();
+        before_load(data.dependencyIds);
         for (const asset_id &dependency : data.dependencyIds) {
             data.pendingDependencyHandles.push_back(load(dependency, data.priority, false));
         }
@@ -839,6 +841,12 @@ struct asset_manager::state {
 
     /*-------------------------------------------------------------------*/
     // Public operations implemented on the state
+
+    void before_load(std::span<const asset_id> ids) const {
+        if (loadHook && !shutDown && !ids.empty()) {
+            loadHook(ids);
+        }
+    }
 
     [[nodiscard]] asset_handle load(const asset_id &id, asset_load_priority priority, bool refresh = true) {
         asset_slot *slot = find_or_create(id, refresh && !shutDown);
@@ -1269,6 +1277,7 @@ struct asset_manager::state {
             return;
         }
         shutDown = true;
+        loadHook = {};   // it can point at a database that goes before the manager
         wait_for_jobs();
         drain_completions();
         for (auto &queue : queues) {
@@ -1553,13 +1562,29 @@ std::optional<asset_id> asset_manager::find(std::string_view assetPath) const {
     return std::nullopt;
 }
 
+void asset_manager::set_load_hook(asset_load_hook hook) {
+    CONJURE_ASSERT(core::jobs::is_main_thread(), "asset_manager::set_load_hook is main-thread only");
+    mState->loadHook = std::move(hook);
+    // What was asked for before the hook was there reads its blob at the next update(), and no other hook runs then.
+    std::vector<asset_id> waiting = {};
+    for (u32 index = 0; index < mState->slots.size(); ++index) {
+        const asset_slot &slot = mState->slots.at(index);
+        if (mState->slots.data(slot).queued) {
+            waiting.push_back(slot.id);
+        }
+    }
+    mState->before_load(waiting);
+}
+
 asset_handle asset_manager::load(const asset_id &id, asset_load_priority priority) {
     CONJURE_ASSERT(core::jobs::is_main_thread(), "asset_manager::load is main-thread only");
+    mState->before_load(std::span<const asset_id>(&id, 1));
     return mState->load(id, priority);
 }
 
 asset_load_batch asset_manager::load_batch(std::span<const asset_id> ids, asset_load_priority priority) {
     CONJURE_ASSERT(core::jobs::is_main_thread(), "asset_manager::load_batch is main-thread only");
+    mState->before_load(ids);
     std::vector<asset_handle> handles = {};
     handles.reserve(ids.size());
     for (const asset_id &id : ids) {
@@ -1570,6 +1595,7 @@ asset_load_batch asset_manager::load_batch(std::span<const asset_id> ids, asset_
 
 core::result<asset_handle> asset_manager::load_blocking(const asset_id &id, blocking_load_warning warning) {
     CONJURE_ASSERT(core::jobs::is_main_thread(), "asset_manager::load_blocking is main-thread only");
+    mState->before_load(std::span<const asset_id>(&id, 1));
     return mState->load_blocking(id, warning);
 }
 

@@ -434,17 +434,28 @@ place of the start's `import_stale()`: it lists the stale sources, the smallest 
 their turn. `import_deferred()` imports the next batch, which `deferred_import_limits` keeps to a number of sources and
 an amount of source bytes, since a batch is held in memory at once. `import_deferred_for()` imports the listed ones
 among some ids now, for something that is about to load them, and `advance_deferred()` puts them at the head for
-something that can wait a moment. All of it runs on the main thread and ends inside the call, so an import never runs
-beside hot reload, a delete or a cook. Every import takes its sources off the list, whoever asked for it and whatever
-comes of it: a file that is saved while it waits is imported by hot reload, and one that fails waits for a change to its
-file as always. `delete_assets()` takes what it deletes off the list at once; it counts as done. Hot reload leaves a
-listed source alone when only the `.meta` that the scan wrote for it is reported; a changed importer or setting is
-imported at once. The import log is written once, at the end, with every failure since the list was made. The snapshot
-is saved at the end and every 25 imports, so a crash costs little, and `stop_deferring_imports()` does both when the
-editor closes early: the next start finds the rest stale. A source that a scan found it lost a sub-asset goes first, and
-until then no snapshot of the deferral is saved: the one from before the scan is what lets the next start find it. These
-saves go around no `hold_snapshot()`, and the deferral itself holds none, so `has_open_batch()` is false between two
-batches.
+something that can wait a moment. The one door for the former is `asset_manager::set_load_hook()`, which runs before
+every load and before the loads of an asset's dependencies, and which hears at once about the loads that were queued
+before it was set, so native code that loads need not know about the list. A script has to: `AssetRef.Load()` refuses an
+asset that has no type yet before the manager hears of it, so no script may run while sources are listed.
+`import_deferred_closure()` imports an asset and all it uses side by side, round by round, for a scene that is about to
+open. Both find the source of a sub-asset that only the pulled `.meta` knows by the claim the scan noted.
+
+All of it runs on the main thread and ends inside the call, so an import never runs beside hot reload, a delete or a
+cook. Every import takes its sources off the list, whoever asked for it and whatever comes of it: a file that is saved
+while it waits is imported by hot reload, one that was moved is imported where it is now, and one that fails waits for a
+change to its file as always. `delete_assets()` takes what it deletes off the list at once; it counts as done. Hot
+reload leaves a listed source alone when only the `.meta` that the scan wrote for it is reported. A changed importer or
+setting does not wait: `write_meta()` takes the source off the list, for its caller or hot reload to import, and hot
+reload imports it at once when the `.meta` changed on disk. A dependency cycle with a listed source in it is not judged
+until that source is imported, because a reference that was turned round looks like a cycle while only one of the two
+files is. The import log is written once, at the end, with every failure since the list was made. The snapshot is saved
+at the end and every 25 imports, so a crash costs little, and `stop_deferring_imports()` does both when the editor
+closes early: the next start finds the rest stale. A switch to another importer survives that: a cached file does not
+say which importer made it, so the snapshot keeps the record without one until the import. A source that a scan found it
+lost a sub-asset goes first, and while it is listed no snapshot of the deferral is saved: the one from before the scan
+is what lets the next start find it. These saves go around no `hold_snapshot()`, and the deferral itself holds none, so
+`has_open_batch()` is false between two batches.
 
 ## Threading
 
