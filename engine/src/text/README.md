@@ -14,7 +14,8 @@ its ranges and the generated glyph list beside it, `<name>.glyphs.json`), the re
 programs and the licence record into a `font_family`, a `.ttf` or `.otf` keeps its facts (names, licence, embedding,
 weight, slant, coverage), a licence text is checked to be UTF-8; the asset registration (`conjure.text.font` cooked only
 when referenced, with the tofu family as its pinned fallback and an export inspector naming `freetype` and the licence
-notice, and refusing a font its licence does not let a game ship); and single-line layout with kerning and `measure()` through a fixed-capacity cache (12.2, 12.4); and the
+notice, and refusing a font its licence does not let a game ship); and layout with kerning, line breaking and the
+`CLIP`, `ELLIPSIS` and `SHRINK` overflows, and `measure()`, through a fixed-capacity cache (12.2, 12.4); and the
 DYNAMIC glyph pool (12.1.7, 12.1.8): R8 pages filled on demand through the internal rasteriser interface, rasterised
 across the job system and packed in request order, with page eviction, the per-frame budget and the face lifetime rule
 across a font reload; and the `conjure_freetype` component behind that interface (12.1.6, 12.1.15). U2 adds the baked
@@ -25,8 +26,8 @@ without the font programs, so an exported game needs neither the font nor FreeTy
 first with each once, and layout takes each character from the first family that has it in the face the text asks for,
 or in that family's regular face. After the chain comes the global fallback (`layout_cache::set_global_fallback`), and a
 character nothing has is the run's own missing glyph, counted and, outside a Distribution build, named once in the log.
-A DYNAMIC family loads only while a rasteriser is installed. Line breaking follows (27); `render.dynamic.prewarm` is
-read, checked and kept, and nothing uses it yet.
+A DYNAMIC family loads only while a rasteriser is installed. `render.dynamic.prewarm` is read, checked and kept, and
+nothing uses it yet.
 
 ## Public headers (`conjure/text/`)
 
@@ -36,7 +37,7 @@ read, checked and kept, and nothing uses it yet.
 | `byte_reader.h` | `in_range`, `read_u8`, `read_u16`, `read_i16`, `read_u32` (big-endian, 0 outside the data), `opentype_tag` |
 | `opentype_font.h` | `opentype_font` (an sfnt font that owns its bytes: table directory, glyph count, `face_metrics`, advances, the character map stb_truetype selects, read by a `character_map_rule`, `characters()`, `kerning(left, right)`, `kerning_pairs(glyphs)`), `glyph_kerning`, `character_map_rule` (as stb_truetype reads a format 4 map, for the editor kit, or as OpenType defines it, for the font importers), `format4_glyph`, `format12_glyph`, `read_face_metrics`, `font_table`, `NO_GLYPH`, `MIN_UNITS_PER_EM`, `MAX_UNITS_PER_EM`, `MAX_KERNING_SUBTABLES`, `MAX_KERNING_READS` |
 | `font_document.h` | `font_document` and its parts (`font_faces`, `font_licence`, `font_origin`, `font_render_settings`, `font_glyphs`, `font_atlas`), `parse_font_document`, `write_font_document`, `is_engine_font_document`, `font_glyph_list`, `parse_font_glyph_list`, `font_diagnostic`, `format_diagnostic`, the `font_error` category (`text.font`), `font_render_mode`, `font_hinting`, `font_face_style`, `font_glyph_set`, `glyph_set_ranges`, `font_licence_type`, `display_name` |
-| `text_layout.h` | `font_family` (the cooked payload of `conjure.text.font`, shared; `create_fallback()` is the tofu family; `identity()`, `document()`, `has_face`, `face_of`, `chain_size`, `chain_family`, `find_in_chain`, `metrics_at`, `glyph_for`, `advance`, `kerning`, `font_program`, `licence`), `font_chain_glyph`, `font_ref`, `text_style`, `layout_request`, `positioned_glyph`, `text_metrics`, `laid_out_text`, `layout_cache` (`layout`, `measure`, `set_global_fallback`, `family_at`, `missing_characters`), the free `layout()`/`measure()` |
+| `text_layout.h` | `font_family` (the cooked payload of `conjure.text.font`, shared; `create_fallback()` is the tofu family; `identity()`, `document()`, `has_face`, `face_of`, `chain_size`, `chain_family`, `find_in_chain`, `metrics_at`, `glyph_for`, `advance`, `kerning`, `font_program`, `licence`), `font_chain_glyph`, `font_ref`, `text_style`, `overflow_mode`, `layout_request`, `positioned_glyph`, `text_line`, `text_metrics`, `laid_out_text`, `layout_cache` (`layout`, `measure`, `set_global_fallback`, `family_at`, `missing_characters`), the free `layout()`/`measure()` |
 | `register.h` | `register_asset_types`, the type names (`FONT_TYPE_NAME`, `FONT_FILE_TYPE_NAME`, `FONT_LICENCE_TYPE_NAME`), the importer ids, `FREETYPE_COMPONENT`, `install_freetype_component`, `uninstall_glyph_rasteriser` |
 | `glyph_atlas.h` | `glyph_atlas` (the baked pages of a RASTER or SDF family: `page_size`, `page_count`, `page_pixels`, `size_at`, `find`), `glyph_atlas_size` |
 | `glyph_pool.h` | `glyph_pool` (`begin_frame`, `lookup`, `rasterise`, `result`, `page_pixels`, `dirty_pages`, `report_scale_miss`, `stats`), `glyph_key`, `glyph_placement`, `glyph_lookup`, `glyph_lookup_status`, `glyph_pool_desc`, `glyph_pool_stats`, `GLYPH_POOL_PAGE_SIZE`, `DEFAULT_GLYPH_POOL_PAGES`, `DEFAULT_RASTERISE_PER_FRAME`, `GLYPH_SUBPIXEL_PHASES`, `GLYPH_POOL_MAX_PAGES`, `NO_GLYPH_REQUEST` |

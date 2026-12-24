@@ -76,8 +76,8 @@ namespace conjure::ui::detail {
         void label_draw_tofu(const text_run &run, const glyph_slot &slot, draw_writer &out) {
             const f32 inset = std::round(slot.advance * LABEL_TOFU_INSET);
             const math::rect box = snap_rect({
-              .min = {slot.x + inset, run.baseline - run.ascender},
-              .max = {slot.x + slot.advance - inset, run.baseline - run.descender},
+              .min = {slot.x + inset, slot.baseline - run.ascender},
+              .max = {slot.x + slot.advance - inset, slot.baseline - run.descender},
             });
             const f32 stroke = std::min(run.tofuStroke, std::floor(std::min(box.width(), box.height()) * 0.5f));
             if (stroke <= 0.0f) {
@@ -94,7 +94,7 @@ namespace conjure::ui::detail {
             const f32 scale = slot.lookup.scale;
             const math::vec2 origin = {
               slot.x + static_cast<f32>(placement.bearingX) * scale,
-              run.baseline - static_cast<f32>(placement.bearingY) * scale
+              slot.baseline - static_cast<f32>(placement.bearingY) * scale
             };
             const math::vec2 extent =
               math::vec2(static_cast<f32>(placement.width), static_cast<f32>(placement.height)) * scale;
@@ -174,19 +174,17 @@ namespace conjure::ui::detail {
             return run;
         }
 
-        // A FIT width is the text's own; any other width cuts the text at the last glyph that fits, and a box with no
-        // width holds no glyph (a maxWidthPx of 0 would mean no limit).
+        // A FIT width is the text's own; any other width cuts each line at the last glyph that fits, and a box with no
+        // width holds no glyph.
         const bool fitsWidth = node.x.placement == axis_placement::mode::POINT &&
           node.x.size == axis_placement::size_mode::FIT;
-        const f32 layoutWidth = label_layout_width(width);
-        if (!fitsWidth && !(layoutWidth > 0.0f)) {
-            return run;
-        }
         const text::font_family &family = resolve_family(services.fonts, label.font);
         const text::layout_request request = {
           .text = label.text,
           .style = {.family = family, .sizePx = sizePx},
-          .maxWidthPx = fitsWidth ? 0.0f : layoutWidth,
+          .unbounded = fitsWidth,
+          .wrapWidth = fitsWidth ? 0.0f : label_layout_width(width),
+          .wrap = false,
         };
         const core::result<text::laid_out_text> laid = text::layout(*services.layouts, request);
         if (!laid.has_value()) {
@@ -194,71 +192,74 @@ namespace conjure::ui::detail {
         }
 
         const text::line_metrics metrics = family.metrics_at(sizePx);
-        run.baseline = std::round(rect.min.y + laid.value().metrics.baseline);
         run.ascender = metrics.ascender;
         run.descender = metrics.descender;
         run.tofuStroke = std::max(1.0f, std::round(sizePx / 16.0f));
         const math::rect &clip = frame.surface;
-        if (run.baseline - run.ascender > clip.max.y || run.baseline - run.descender < clip.min.y) {
-            return run;
-        }
-
         const u16 sizeQuarterPx = static_cast<u16>(std::lround(sizePx * 4.0f));
         label_source source = {};
-        const std::span<const text::positioned_glyph> laidGlyphs = laid.value().glyphs;
-        for (usize index = 0; index < laidGlyphs.size(); ++index) {
-            const text::positioned_glyph &glyph = laidGlyphs[index];
-            const f32 nextPen =
-              index + 1 < laidGlyphs.size() ? laidGlyphs[index + 1].penX : laid.value().metrics.size.x;
-            const f32 penX = rect.min.x + glyph.penX;
-            const f32 advance = nextPen - glyph.penX;
-
-            // Glyphs past either edge of the clip are never looked up (12.1.8); a bearing may overhang by an em.
-            if (penX - sizePx > clip.max.x) {
-                break;
-            }
-            if (penX + advance + sizePx < clip.min.x) {
+        for (const text::text_line &line : laid.value().lines) {
+            const f32 baseline = std::round(rect.min.y + line.baseline);
+            if (baseline - run.ascender > clip.max.y || baseline - run.descender < clip.min.y) {
                 continue;
             }
+            const std::span<const text::positioned_glyph> laidGlyphs =
+              laid.value().glyphs.subspan(line.firstGlyph, line.glyphCount);
+            for (usize index = 0; index < laidGlyphs.size(); ++index) {
+                const text::positioned_glyph &glyph = laidGlyphs[index];
+                const f32 nextPen = index + 1 < laidGlyphs.size() ? laidGlyphs[index + 1].penX : line.width;
+                const f32 penX = rect.min.x + glyph.penX;
+                const f32 advance = nextPen - glyph.penX;
 
-            const text::font_family &from = services.layouts->family_at(family, glyph.family);
-            if (source.family != &from || source.face != glyph.face) {
-                source = label_source_of(from, glyph.face, glyph.family == 0 ? label.font : from.document(), sizePx);
-            }
-            glyph_slot slot = source.slot;
-            slot.advance = advance;
-            slot.missing = glyph.glyph == 0;
-            u8 phase = 0;
-            if (!source.baked.snapsPen) {
-                slot.x = penX;
-            } else if (source.subpixel) {
-                slot.x = std::floor(penX);
-                const i32 quarters = static_cast<i32>(std::lround((penX - slot.x) * 4.0f));
-                slot.x += quarters == 4 ? 1.0f : 0.0f;
-                phase = static_cast<u8>(quarters % 4);
-            } else {
-                slot.x = std::round(penX);
-            }
+                // Glyphs past either edge of the clip are never looked up (12.1.8); a bearing may overhang by an em.
+                if (penX - sizePx > clip.max.x) {
+                    break;
+                }
+                if (penX + advance + sizePx < clip.min.x) {
+                    continue;
+                }
 
-            // Glyph 0 of a family that loaded is its font's own missing-character glyph (12.1.16).
-            if (from.is_tofu()) {
-                slot.lookup = {.status = text::glyph_lookup_status::TOFU};
-            } else if (!source.atlas.empty()) {
-                slot.lookup = label_baked_glyph(source.atlas, source.baked, glyph.glyph, phase, glyph.face);
-            } else if (services.pool != nullptr) {
-                const text::glyph_key key = {
-                  .family = from.identity(),
-                  .sizeQuarterPx = sizeQuarterPx,
-                  .glyph = glyph.glyph,
-                  .face = static_cast<u8>(glyph.face),
-                  .phase = phase,
-                };
-                slot.lookup = services.pool->lookup(from, key);
-            }
-            glyphs.push_back(slot);
-            if (source.baked.miss && !source.missReported && services.pool != nullptr) {
-                source.missReported = true;
-                services.pool->report_scale_miss(from, source.baked.bucketQuarterPx, sizePx, glyph.face);
+                const text::font_family &from = services.layouts->family_at(family, glyph.family);
+                if (source.family != &from || source.face != glyph.face) {
+                    const assets::asset_id document = glyph.family == 0 ? label.font : from.document();
+                    source = label_source_of(from, glyph.face, document, sizePx);
+                }
+                glyph_slot slot = source.slot;
+                slot.baseline = baseline;
+                slot.advance = advance;
+                slot.missing = glyph.glyph == 0;
+                u8 phase = 0;
+                if (!source.baked.snapsPen) {
+                    slot.x = penX;
+                } else if (source.subpixel) {
+                    slot.x = std::floor(penX);
+                    const i32 quarters = static_cast<i32>(std::lround((penX - slot.x) * 4.0f));
+                    slot.x += quarters == 4 ? 1.0f : 0.0f;
+                    phase = static_cast<u8>(quarters % 4);
+                } else {
+                    slot.x = std::round(penX);
+                }
+
+                // Glyph 0 of a family that loaded is its font's own missing-character glyph (12.1.16).
+                if (from.is_tofu()) {
+                    slot.lookup = {.status = text::glyph_lookup_status::TOFU};
+                } else if (!source.atlas.empty()) {
+                    slot.lookup = label_baked_glyph(source.atlas, source.baked, glyph.glyph, phase, glyph.face);
+                } else if (services.pool != nullptr) {
+                    const text::glyph_key key = {
+                      .family = from.identity(),
+                      .sizeQuarterPx = sizeQuarterPx,
+                      .glyph = glyph.glyph,
+                      .face = static_cast<u8>(glyph.face),
+                      .phase = phase,
+                    };
+                    slot.lookup = services.pool->lookup(from, key);
+                }
+                glyphs.push_back(slot);
+                if (source.baked.miss && !source.missReported && services.pool != nullptr) {
+                    source.missReported = true;
+                    services.pool->report_scale_miss(from, source.baked.bucketQuarterPx, sizePx, glyph.face);
+                }
             }
         }
         run.glyphCount = static_cast<u32>(glyphs.size()) - run.firstGlyph;

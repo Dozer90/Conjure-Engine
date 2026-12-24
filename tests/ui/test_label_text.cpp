@@ -22,8 +22,8 @@
 // What a label draws by its family's render mode (docs/design/19_ui_system.md 12.1.7, 13.1, 13.3): SDF text from the
 // family's own pages with the edge gain of its size, RASTER text from its nearest bucket's coverage, a size with no
 // bucket reported once, and neither asking the DYNAMIC pool for a glyph. Quads merge only with an equal effect, and
-// what has none (boxes, images, DYNAMIC text) paints the same bytes as before there were effects. The rest of DYNAMIC
-// text is test_paint.cpp's.
+// what has none (boxes, images, DYNAMIC text) paints the same bytes as before there were effects. Text of several
+// lines, and none in a box 0 wide. The rest of DYNAMIC text is test_paint.cpp's.
 
 using namespace conjure;
 using namespace conjure::ui;
@@ -409,6 +409,39 @@ TEST_SUITE("ui/label_text") {
         CHECK(rig.out.commands[1].glyphs.font == LABEL_TEST_FALLBACK_ID);
         rig.frame();
         CONJURE_CHECK_NO_ALLOCATIONS(rig.frame());
+    }
+
+    TEST_CASE("label - a line end starts a line below, at the label's left edge and as high as the text's lines are") {
+        paint_rig rig = {};
+        detail::element_tree &tree = rig.show(screen_json(label_test_node(2, "a\\nxa", 20.0f)));
+        rig.frame();
+        const std::vector<draw_command> commands = rig.commands_of(draw_material::COVERAGE_TEXT);
+        REQUIRE(commands.size() == 1);
+        REQUIRE(commands[0].indexCount == 3 * 6);
+        const math::rect first = rig.quad_rect(commands[0].firstIndex);
+        const math::rect below = rig.quad_rect(commands[0].firstIndex + 2 * 6);     // the 'a' of the second line
+        const core::result<text::text_metrics> line =
+          text::measure(rig.layouts, {.text = "x", .style = {.family = rig.fonts.family, .sizePx = 20.0f}});
+        CONJURE_REQUIRE_OK(line);
+        CHECK(below.min.x - first.min.x == doctest::Approx(line.value().size.x));
+        CHECK(below.min.y - first.min.y == doctest::Approx(line.value().size.y));
+        CHECK(tree.elements()[1].rect.height() == doctest::Approx(2.0f * line.value().size.y));
+        CHECK(tree.elements()[1].rect.width() == doctest::Approx(2.0f * line.value().size.x));
+    }
+
+    TEST_CASE("label - a box 0 wide holds no glyph, and a FIT one holds them all") {
+        paint_rig rig = {};
+        const std::string none = R"({"id": 2, "type": "label", "name": "None", "text": "a0x", "size": 20,
+          "layout": {"pivot": [0, 0], "x": {"anchor": 0, "position": 10, "size": {"mode": "FIXED", "value": 0}},
+          "y": {"anchor": 0, "position": 10}}})";
+        static_cast<void>(rig.show(screen_json(none)));
+        rig.frame();
+        CHECK(rig.quads_of(draw_material::COVERAGE_TEXT) == 0);
+
+        paint_rig fit = {};
+        static_cast<void>(fit.show(screen_json(label_test_node(2, "a0x", 20.0f))));
+        fit.frame();
+        CHECK(fit.quads_of(draw_material::COVERAGE_TEXT) == 3);
     }
 
     TEST_CASE("label - baked text needs no glyph pool, and a steady frame of it allocates nothing") {

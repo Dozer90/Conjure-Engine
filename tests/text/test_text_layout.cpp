@@ -9,17 +9,19 @@
 #include "conjure/assets/asset_ref.h"
 #include "conjure/assets/asset_types.h"
 #include "conjure/core/log.h"
+#include "conjure/core/math.h"
 
 #include <algorithm>
+#include <limits>
 #include <span>
 #include <string>
 #include <string_view>
 #include <vector>
 
 // text_layout.h (docs/design/19_ui_system.md 12.1.4, 12.1.16, 12.2, 12.4, 22.2): the cooked family's accessors, the
-// tofu fallback, the chain a character is looked up in and the global fallback at its end, single-line layout with
-// kerning and a width limit, measure(), and the fixed-capacity cache whose eviction allocates nothing. The chain's
-// order and its reload are test_font_importer.cpp's.
+// tofu fallback, the chain a character is looked up in and the global fallback at its end, layout with kerning, line
+// breaks, wrapping and the three kinds of overflow, measure(), and the fixed-capacity cache whose eviction allocates
+// nothing. The chain's order and its reload are test_font_importer.cpp's.
 
 using namespace conjure;
 using namespace conjure::text;
@@ -82,6 +84,33 @@ namespace {
         request.style.sizePx = sizePx;
         return request;
     }
+
+    // The request held to a width, on lines that do not wrap unless 'wrap'.
+    [[nodiscard]] layout_request within(layout_request request, f32 width, bool wrap = false) {
+        request.unbounded = false;
+        request.wrapWidth = width;
+        request.wrap = wrap;
+        return request;
+    }
+
+    // The characters of each line: a glyph's own, '.' for a full stop's glyph (an ellipsis's too), '#' beyond ASCII.
+    [[nodiscard]] std::vector<std::string> lines_of(layout_cache &cache, const layout_request &request) {
+        const core::result<laid_out_text> laid = cache.layout(request);
+        CONJURE_REQUIRE_OK(laid);
+        std::vector<std::string> lines = {};
+        for (const text_line &line : laid.value().lines) {
+            std::string characters = {};
+            for (const positioned_glyph &glyph : laid.value().glyphs.subspan(line.firstGlyph, line.glyphCount)) {
+                const bool fullStop = glyph.glyph == glyph_id(ligature_glyph::PERIOD);
+                const char lead = fullStop ? '.' : request.text[glyph.cluster];
+                characters += (static_cast<u8>(lead) & 0x80u) != 0 ? '#' : lead;
+            }
+            lines.push_back(characters);
+        }
+        return lines;
+    }
+
+    using text_lines = std::vector<std::string>;
 }
 
 TEST_SUITE("text/text_layout") {
@@ -267,8 +296,7 @@ TEST_SUITE("text/text_layout") {
         CHECK(laid.value().metrics.baseline == alone.value().baseline);
 
         // The width limit counts the fallback's advance: 23.2 px end the third glyph.
-        layout_request narrow = request_of("ax\xD0\x96" "ax", family);
-        narrow.maxWidthPx = 23.0f;
+        const layout_request narrow = within(request_of("ax\xD0\x96" "ax", family), 23.0f);
         const core::result<laid_out_text> cut = cache.layout(narrow);
         CONJURE_REQUIRE_OK(cut);
         CHECK(cut.value().glyphs.size() == 2);
@@ -394,17 +422,15 @@ TEST_SUITE("text/text_layout") {
         text_import_fixture fixture = {};
         const font_family family = kerned_family(fixture);
         layout_cache cache(8);
-        layout_request request = request_of("0000", family);
-        request.maxWidthPx = 13.0f;
+        const layout_request request = request_of("0000", family);
 
         // "00" kerns +0.2 px: glyphs end at 6, 12.2, 18.4 and 24.6 px, so two fit in 13 px.
-        core::result<laid_out_text> cut = cache.layout(request);
+        core::result<laid_out_text> cut = cache.layout(within(request, 13.0f));
         CONJURE_REQUIRE_OK(cut);
         CHECK(cut.value().glyphs.size() == 2);
         CHECK(cut.value().metrics.truncated);
         CHECK(cut.value().metrics.size.x == doctest::Approx(12.2f));
 
-        request.maxWidthPx = 0.0f;
         core::result<laid_out_text> whole = cache.layout(request);
         CONJURE_REQUIRE_OK(whole);
         CHECK(whole.value().glyphs.size() == 4);
@@ -420,8 +446,7 @@ TEST_SUITE("text/text_layout") {
             CAPTURE(count);
             const std::string text(count, 'a');
             const f32 width = static_cast<f32>(count) * 16.0f;
-            layout_request request = request_of(text, tofu, 16.0f);
-            request.maxWidthPx = width;
+            layout_request request = within(request_of(text, tofu, 16.0f), width);
             core::result<laid_out_text> laid = cache.layout(request);
             CONJURE_REQUIRE_OK(laid);
             REQUIRE(laid.value().glyphs.size() == count);
@@ -429,27 +454,273 @@ TEST_SUITE("text/text_layout") {
             CHECK(laid.value().metrics.size.x == width);
             CHECK_FALSE(laid.value().metrics.truncated);
 
+            // So nothing wraps and nothing shrinks either.
+            const core::result<text_metrics> wrapped = cache.measure(within(request, width, true));
+            CONJURE_REQUIRE_OK(wrapped);
+            CHECK(wrapped.value().lineCount == 1);
+            layout_request shrinking = request;
+            shrinking.overflow = overflow_mode::SHRINK;
+            const core::result<text_metrics> shrunk = cache.measure(shrinking);
+            CONJURE_REQUIRE_OK(shrunk);
+            CHECK(shrunk.value().appliedScale == 1.0f);
+
             // A width a rounding short of the text still holds it, one that is visibly narrower does not.
-            request.maxWidthPx = width - 1.0f / 128.0f;
+            request.wrapWidth = width - 1.0f / 128.0f;
             core::result<text_metrics> rounded = cache.measure(request);
             CONJURE_REQUIRE_OK(rounded);
             CHECK(rounded.value().size.x == width);
-            request.maxWidthPx = width - 1.0f / 32.0f;
+            request.wrapWidth = width - 1.0f / 32.0f;
             core::result<text_metrics> narrower = cache.measure(request);
             CONJURE_REQUIRE_OK(narrower);
             CHECK(narrower.value().size.x == width - 16.0f);
             CHECK(narrower.value().truncated);
         }
+
+        // An ellipsis: two characters of 600 units and three full stops of 600 end at 48 px.
+        text_import_fixture fixture = {};
+        layout_request dots = within(request_of("aaaaaaa", fixture.family_of(make_ligature_font()), 16.0f), 48.0f);
+        dots.overflow = overflow_mode::ELLIPSIS;
+        CHECK(lines_of(cache, dots) == text_lines{"aa..."});
     }
 
-    TEST_CASE("layout_cache - text that is not UTF-8 and sizes or widths out of range are refused") {
+    TEST_CASE("layout_cache - requests that differ only in what has no effect share one entry") {
+        // A FIT label measures its text wrapped and paints it on lines that do not wrap.
+        text_import_fixture fixture = {};
+        const font_family family = fixture.family_of(make_ligature_font());
+        layout_cache cache(8);
+        const auto storage_of = [&cache](const layout_request &request) {
+            const core::result<laid_out_text> laid = cache.layout(request);
+            CONJURE_REQUIRE_OK(laid);
+            return laid.value().glyphs.data();
+        };
+        const layout_request unbounded = request_of("aax", family);
+        layout_request unwrapped = unbounded;
+        unwrapped.wrap = false;
+        CHECK(storage_of(unwrapped) == storage_of(unbounded));
+        layout_request scaled = unbounded;
+        scaled.minScale = 0.5f;
+        CHECK(storage_of(scaled) == storage_of(unbounded));
+
+        // Within a width 'wrap' counts, and with SHRINK the least scale does.
+        CHECK(storage_of(within(unbounded, 13.0f, true)) != storage_of(within(unbounded, 13.0f, false)));
+        layout_request shrinking = within(unbounded, 13.0f);
+        shrinking.overflow = overflow_mode::SHRINK;
+        layout_request further = shrinking;
+        further.minScale = 0.5f;
+        CHECK(storage_of(shrinking) != storage_of(further));
+    }
+
+    TEST_CASE("layout_cache - a width of 0 is no room, and only 'unbounded' is no limit") {
+        text_import_fixture fixture = {};
+        const font_family family = kerned_family(fixture);
+        layout_cache cache(8);
+        for (const bool wrap : {false, true}) {
+            CAPTURE(wrap);
+            const core::result<laid_out_text> none = cache.layout(within(request_of("00", family), 0.0f, wrap));
+            CONJURE_REQUIRE_OK(none);
+            CHECK(none.value().glyphs.empty());
+            CHECK(none.value().metrics.truncated);
+            CHECK(none.value().metrics.size.x == 0.0f);
+        }
+        const core::result<laid_out_text> all = cache.layout(request_of("00", family));
+        CONJURE_REQUIRE_OK(all);
+        CHECK(all.value().glyphs.size() == 2);
+        CHECK_FALSE(all.value().metrics.truncated);
+    }
+
+    // In the cases below a character of the test face is 6 px wide at 10 px, and a line 10 px high.
+
+    TEST_CASE("layout - a line breaks at every line end, and an empty text is one empty line") {
+        text_import_fixture fixture = {};
+        const font_family family = fixture.family_of(make_ligature_font());
+        layout_cache cache(8);
+        CHECK(lines_of(cache, request_of("a\r\nx0\n\n0\r", family)) == text_lines{"a", "x0", "", "0", ""});
+        const core::result<laid_out_text> laid = cache.layout(request_of("a\r\nx0\n\n0\r", family));
+        CONJURE_REQUIRE_OK(laid);
+        CHECK(laid.value().metrics.lineCount == 5);
+        CHECK(laid.value().metrics.size.x == doctest::Approx(12.0f));
+        CHECK(laid.value().metrics.size.y == doctest::Approx(50.0f));
+        CHECK(laid.value().metrics.baseline == doctest::Approx(8.0f));
+        CHECK(laid.value().lines[1].width == doctest::Approx(12.0f));
+        CHECK(laid.value().lines[1].baseline == doctest::Approx(18.0f));
+        CHECK(laid.value().glyphs[laid.value().lines[1].firstGlyph].penX == 0.0f);
+        CHECK(laid.value().glyphs[laid.value().lines[3].firstGlyph].cluster == 7);
+
+        const core::result<laid_out_text> empty = cache.layout(request_of("", family));
+        CONJURE_REQUIRE_OK(empty);
+        CHECK(empty.value().lines.size() == 1);
+        CHECK(empty.value().glyphs.empty());
+        CHECK(empty.value().metrics.size == math::vec2(0.0f, 10.0f));
+        CHECK_FALSE(empty.value().metrics.truncated);
+    }
+
+    TEST_CASE("layout - wrapping breaks after a space, whose width does not count, and after a hyphen in a word") {
+        text_import_fixture fixture = {};
+        const font_family family = fixture.family_of(make_ligature_font());
+        layout_cache cache(16);
+
+        // The space that does not fit gets no glyph; one that fits keeps its glyph and adds no width.
+        CHECK(lines_of(cache, within(request_of("aa x0 a", family), 31.0f, true)) == text_lines{"aa x0", "a"});
+        CHECK(lines_of(cache, within(request_of("aa x0", family), 25.0f, true)) == text_lines{"aa ", "x0"});
+        const core::result<laid_out_text> laid = cache.layout(within(request_of("aa x0", family), 25.0f, true));
+        CONJURE_REQUIRE_OK(laid);
+        CHECK(laid.value().lines[0].width == doctest::Approx(12.0f));
+        CHECK(laid.value().metrics.size.x == doctest::Approx(12.0f));
+        CHECK(laid.value().metrics.size.y == doctest::Approx(20.0f));
+        CHECK_FALSE(laid.value().metrics.truncated);
+
+        // Not before a number, and not after the hyphens that start a word.
+        CHECK(lines_of(cache, within(request_of("aa-xx", family), 26.0f, true)) == text_lines{"aa-", "xx"});
+        CHECK(lines_of(cache, within(request_of("aa-00", family), 26.0f, true)) == text_lines{"aa-0", "0"});
+        CHECK(lines_of(cache, within(request_of("x --xa", family), 26.0f, true)) == text_lines{"x ", "--xa"});
+
+        // Spaces alone never wrap and are never cut.
+        const core::result<laid_out_text> spaces = cache.layout(within(request_of("    ", family), 15.0f, true));
+        CONJURE_REQUIRE_OK(spaces);
+        CHECK(spaces.value().lines.size() == 1);
+        CHECK(spaces.value().metrics.size.x == doctest::Approx(12.0f));
+        CHECK_FALSE(spaces.value().metrics.truncated);
+    }
+
+    TEST_CASE("layout - a word wider than a line breaks inside, and a line too narrow for a glyph has none") {
+        text_import_fixture fixture = {};
+        const font_family family = fixture.family_of(make_ligature_font());
+        layout_cache cache(8);
+        const layout_request request = within(request_of("a xxxxx 0", family), 20.0f, true);
+        CHECK(lines_of(cache, request) == text_lines{"a ", "xxx", "xx ", "0"});
+        const layout_request narrow = within(request_of("aa\nx", family), 5.0f, true);
+        CHECK(lines_of(cache, narrow) == text_lines{"", ""});
+        const core::result<text_metrics> metrics = cache.measure(narrow);
+        CONJURE_REQUIRE_OK(metrics);
+        CHECK(metrics.value().truncated);
+    }
+
+    TEST_CASE("layout - a line breaks beside a CJK character, but not before closing punctuation") {
+        const font_family family = family_with(std::vector{U'\u4E00', U'\u3002'});
+        layout_cache cache(8);
+        const std::string_view stop = "\xE4\xB8\x80\xE4\xB8\x80\xE4\xB8\x80\xE3\x80\x82";    // three, then U+3002
+        CHECK(lines_of(cache, within(request_of(stop, family), 19.0f, true)) == text_lines{"##", "##"});
+        const std::string_view mixed = "a\xE4\xB8\x80" "aa";
+        CHECK(lines_of(cache, within(request_of(mixed, family), 19.0f, true)) == text_lines{"a#", "aa"});
+    }
+
+    TEST_CASE("layout - ELLIPSIS ends a cut line with three full stops, or with U+2026 when the font has it") {
+        text_import_fixture fixture = {};
+        const font_family family = fixture.family_of(make_ligature_font());
+        layout_cache cache(16);
+        const auto cut = [&family](std::string_view text, f32 width, u16 maxLines, bool wrap = true) {
+            layout_request request = within(request_of(text, family), width, wrap);
+            request.overflow = overflow_mode::ELLIPSIS;
+            request.maxLines = maxLines;
+            return request;
+        };
+
+        // The ellipsis takes the room of the glyphs before it, and the space before it goes.
+        CHECK(lines_of(cache, cut("aa xx 00", 40.0f, 1)) == text_lines{"aa..."});
+        const core::result<laid_out_text> one = cache.layout(cut("aa xx 00", 40.0f, 1));
+        CONJURE_REQUIRE_OK(one);
+        CHECK(one.value().metrics.truncated);
+        CHECK(one.value().metrics.size.x == doctest::Approx(30.0f));
+        CHECK(one.value().glyphs[2].penX == doctest::Approx(12.0f));
+        CHECK(one.value().glyphs[4].penX == doctest::Approx(24.0f));
+        CHECK(one.value().glyphs[2].cluster == 2);
+
+        // On the last line allowed; none when everything fits, or when only spaces and line ends are left.
+        CHECK(lines_of(cache, cut("aa xx 00 aa x", 31.0f, 2)) == text_lines{"aa xx", "00..."});
+        CHECK(lines_of(cache, cut("aa xx 00 aa", 31.0f, 2)) == text_lines{"aa xx", "00 aa"});
+        CHECK(lines_of(cache, cut("aa\nxx", 40.0f, 1)) == text_lines{"aa..."});
+        CHECK(lines_of(cache, cut("aa\n ", 40.0f, 1)) == text_lines{"aa"});
+
+        // Lines that do not wrap are each cut, and a line with no room for the ellipsis is cut as CLIP cuts it.
+        CHECK(lines_of(cache, cut("aaaaa\nxx", 26.0f, 0, false)) == text_lines{"a...", "xx"});
+        CHECK(lines_of(cache, cut("aaaa", 17.0f, 0, false)) == text_lines{"aa"});
+
+        const font_family withEllipsis = family_with(std::vector{U'\u2026'});
+        layout_request request = cut("aa xx 00", 40.0f, 1);
+        request.style.family = withEllipsis;
+        const core::result<laid_out_text> single = cache.layout(request);
+        CONJURE_REQUIRE_OK(single);
+        REQUIRE(single.value().glyphs.size() == 6);
+        CHECK(single.value().glyphs[5].glyph == glyph_id(ligature_glyph::COUNT));
+        CHECK(single.value().glyphs[5].penX == doctest::Approx(30.0f));
+
+        // The run's own full stops come before a fallback's U+2026.
+        request.style.family = with_chain(family, {withEllipsis});
+        CHECK(lines_of(cache, request) == text_lines{"aa..."});
+    }
+
+    TEST_CASE("layout - CLIP fills the last line allowed up to the last glyph that fits") {
+        text_import_fixture fixture = {};
+        const font_family family = fixture.family_of(make_ligature_font());
+        layout_cache cache(8);
+        layout_request request = within(request_of("aa xx 00", family), 26.0f, true);
+        request.maxLines = 1;
+        CHECK(lines_of(cache, request) == text_lines{"aa x"});
+        request.maxLines = 2;
+        CHECK(lines_of(cache, request) == text_lines{"aa ", "xx 0"});
+    }
+
+    TEST_CASE("layout - SHRINK takes the largest quarter-pixel size that fits, down to minScale, then cuts") {
+        text_import_fixture fixture = {};
+        const font_family family = fixture.family_of(make_ligature_font());
+        layout_cache cache(16);
+        const auto shrunk = [&family](std::string_view text, f32 width, bool wrap, u16 maxLines = 0) {
+            layout_request request = within(request_of(text, family), width, wrap);
+            request.overflow = overflow_mode::SHRINK;
+            request.maxLines = maxLines;
+            return request;
+        };
+        const auto metrics_of = [&cache](const layout_request &request) {
+            const core::result<text_metrics> measured = cache.measure(request);
+            CONJURE_REQUIRE_OK(measured);
+            return measured.value();
+        };
+
+        CHECK(metrics_of(shrunk("aaaa", 25.0f, false)).appliedScale == 1.0f);
+
+        // 24 px at 10 px; 8.25 px gives 19.8 and 8.5 px 20.4. A hit in the cache answers the same.
+        for (u32 round = 0; round < 2; ++round) {
+            const text_metrics fitted = metrics_of(shrunk("aaaa", 20.0f, false));
+            CHECK(fitted.appliedScale == doctest::Approx(0.825f));
+            CHECK(fitted.size.x == doctest::Approx(19.8f));
+            CHECK(fitted.size.y == doctest::Approx(8.25f));
+            CHECK_FALSE(fitted.truncated);
+        }
+
+        // At 7.5 px a glyph is 4.5 px wide, so two fit in 10 px; a smaller minScale lets all of them in.
+        layout_request request = shrunk("aaaa", 10.0f, false);
+        CHECK(metrics_of(request).appliedScale == doctest::Approx(0.75f));
+        CHECK(metrics_of(request).truncated);
+        CHECK(lines_of(cache, request) == text_lines{"aa"});
+        request.minScale = 0.25f;
+        CHECK(metrics_of(request).appliedScale == doctest::Approx(0.4f));
+        CHECK_FALSE(metrics_of(request).truncated);
+
+        // Wrapped text shrinks to keep to its lines, and to keep a word whole.
+        CHECK(metrics_of(shrunk("aa xx", 25.0f, true, 1)).appliedScale == doctest::Approx(0.825f));
+        CHECK(metrics_of(shrunk("aa xx", 25.0f, true)).appliedScale == 1.0f);
+        CHECK(metrics_of(shrunk("a xxxx", 20.0f, true)).appliedScale == doctest::Approx(0.825f));
+        CHECK(lines_of(cache, shrunk("a xxxx", 20.0f, true)) == text_lines{"a ", "xxxx"});
+    }
+
+    TEST_CASE("layout_cache - text that is not UTF-8 and sizes, widths or scales out of range are refused") {
         const font_family tofu = font_family::create_fallback();
         layout_cache cache(2);
         CONJURE_CHECK_ERROR(cache.layout(request_of("\xC3", tofu)), core::error_code::INVALID_ARGUMENT);
         CONJURE_CHECK_ERROR(cache.measure(request_of("a", tofu, 0.5f)), core::error_code::INVALID_ARGUMENT);
         CONJURE_CHECK_ERROR(cache.measure(request_of("a", tofu, 5000.0f)), core::error_code::INVALID_ARGUMENT);
         layout_request widthRequest = request_of("a", tofu);
-        widthRequest.maxWidthPx = -1.0f;
+        for (const f32 width : {-1.0f, std::numeric_limits<f32>::infinity(), std::numeric_limits<f32>::quiet_NaN()}) {
+            CONJURE_CHECK_ERROR(cache.layout(within(widthRequest, width)), core::error_code::INVALID_ARGUMENT);
+        }
+        for (const f32 minScale : {0.0f, -0.5f, 1.5f, std::numeric_limits<f32>::quiet_NaN()}) {
+            layout_request scaleRequest = widthRequest;
+            scaleRequest.minScale = minScale;
+            CONJURE_CHECK_ERROR(cache.layout(scaleRequest), core::error_code::INVALID_ARGUMENT);
+        }
+
+        // A width beside 'unbounded' is a caller that forgot to clear the flag.
+        widthRequest.wrapWidth = 20.0f;
         CONJURE_CHECK_ERROR(cache.layout(widthRequest), core::error_code::INVALID_ARGUMENT);
         CONJURE_CHECK_OK(cache.layout(request_of("a", tofu, 1.0f)));
         CONJURE_CHECK_OK(cache.layout(request_of("a", tofu, 4096.0f)));
@@ -472,9 +743,7 @@ TEST_SUITE("text/text_layout") {
         CHECK(metrics_of(request_of("ax", family)).size.x == doctest::Approx(11.2f));
         CHECK(metrics_of(request_of("ax", tofu)).size.x == doctest::Approx(20.0f));
         CHECK(metrics_of(request_of("ax", family, 20.0f)).size.x == doctest::Approx(22.4f));
-        layout_request narrow = request_of("ax", family);
-        narrow.maxWidthPx = 7.0f;
-        CHECK(metrics_of(narrow).truncated);
+        CHECK(metrics_of(within(request_of("ax", family), 7.0f)).truncated);
 
         // Many more runs than entries, revisited in turns: every answer matches a cache that never evicts.
         layout_cache reference(256);

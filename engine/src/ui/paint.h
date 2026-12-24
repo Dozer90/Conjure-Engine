@@ -66,13 +66,15 @@ namespace conjure::ui::detail {
     };
 
     /// <summary>
-    /// One glyph of a label: where its pen sits (surface pixels; snapped, except for a scaled baked image), what the
-    /// pool or its family's baked pages answered, and how its image draws. Each glyph has its own pages and material,
-    /// because a run may take its glyphs from several families of a fallback chain (12.1.16).
+    /// One glyph of a label: where its pen sits (surface pixels; 'x' is snapped, except for a scaled baked image, and
+    /// 'baseline' is its line's), what the pool or its family's baked pages answered, and how its image draws. Each
+    /// glyph has its own pages and material, because a run may take its glyphs from several families of a fallback
+    /// chain (12.1.16).
     /// </summary>
     struct glyph_slot {
         text::glyph_lookup lookup = {};
         f32 x = 0.0f;
+        f32 baseline = 0.0f;
         f32 advance = 0.0f;
         glyph_page_ref pages = {.from = glyph_page_ref::source::DYNAMIC_POOL};      // the lookup sets the page
         u32 pageSize = text::GLYPH_POOL_PAGE_SIZE;
@@ -82,12 +84,12 @@ namespace conjure::ui::detail {
     };
 
     /// <summary>
-    /// One label's run of glyph slots and its line, measured before the pool rasterises and drawn after.
+    /// One label's run of glyph slots, of all its lines, and what they share, measured before the pool rasterises and
+    /// drawn after.
     /// </summary>
     struct text_run {
         u32 firstGlyph = 0;
         u32 glyphCount = 0;
-        f32 baseline = 0.0f;
         f32 ascender = 0.0f;
         f32 descender = 0.0f;
         f32 tofuStroke = 1.0f;                  // the tofu box's line width in pixels
