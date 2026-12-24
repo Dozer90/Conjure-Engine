@@ -13,7 +13,7 @@ kind: csharp-type
 | Assembly | `Conjure.Managed` |
 | Declared in | [`Diagnostics`](Diagnostics.md) |
 
-<p>Debug drawing in world space through the engine's debug lines; <code>seconds</code> of 0 means this frame only, a positive value keeps the shape for that long. Colours are packed RGBA8. Every call is validated (an invalid argument throws) and then drawn in Debug and Development builds, the editor included, when a renderer runs; it is a silent no-op in Distribution and without a renderer (rendering disabled or compiled out). A timed shape that would exceed 1,048,576 queued vertices in its depth mode is dropped whole, with one warning in the log when drops begin.</p>
+<p>Draws in world space for this frame when <code>seconds</code> is zero or for the given number of seconds when positive. Every number, including each colour channel, must be finite. A negative duration or another invalid argument throws <code><a href="https://learn.microsoft.com/dotnet/api/system.argumentexception">ArgumentException</a></code> naming the argument, even without a renderer. Valid calls draw in Debug and Development builds, including the editor, when a renderer runs. A timed shape that would exceed 1,048,576 queued vertices in its depth mode is dropped whole, with one warning in the log when drops begin.</p>
 
 ## Syntax
 
@@ -38,7 +38,7 @@ public static class Draw
     <a href="Color.html">Color</a> color,
     <span class="k">float</span> seconds = <span class="mi">0f</span>)</code></pre></div>
 
-<p>The twelve edges of a box of halfExtents around center, rotated by rotation, hidden behind geometry. Silent no-op in Distribution and without a renderer.</p>
+<p>The twelve edges of a box around center with the given halfExtents, hidden behind geometry. Both vectors must be finite. As for <code><a href="Transform.html">Transform</a></code>, a rotation with non-finite components or length at most 0.000001 throws <code><a href="https://learn.microsoft.com/dotnet/api/system.argumentexception">ArgumentException</a></code>. A usable rotation outside unit tolerance is normalised before drawing. Use Quaternion.Identity for an axis-aligned box. Silent no-op in Distribution and without a renderer.</p>
 
 #### `Line` {#function-line}
 
@@ -48,14 +48,14 @@ public static class Draw
     <a href="Color.html">Color</a> color,
     <span class="k">float</span> seconds = <span class="mi">0f</span>)</code></pre></div>
 
-<p>A line from a to b, hidden behind geometry. Silent no-op in Distribution and without a renderer.</p>
+<p>A line between finite endpoints a and b, hidden behind geometry. Silent no-op in Distribution and without a renderer.</p>
 
 #### `Pack` {#function-pack}
 
 <div class="function-declaration" id="function-pack-1"><pre><code><span class="k">public</span> <span class="k">static</span> <span class="k">uint</span> Pack(
     <a href="Color.html">Color</a> color)</code></pre></div>
 
-<p>RGBA8 with red in the top byte.</p>
+<p>Packs color as RGBA8 with red in the top byte. Each channel is clamped to the range 0 to 1. A non-finite channel throws <code><a href="https://learn.microsoft.com/dotnet/api/system.argumentexception">ArgumentException</a></code>.</p>
 
 #### `Sphere` {#function-sphere}
 
@@ -65,7 +65,7 @@ public static class Draw
     <a href="Color.html">Color</a> color,
     <span class="k">float</span> seconds = <span class="mi">0f</span>)</code></pre></div>
 
-<p>Three great circles of a sphere (radius finite and at least 0), hidden behind geometry. Silent no-op in Distribution and without a renderer.</p>
+<p>Three great circles of a sphere, hidden behind geometry. The center and radius must be finite and the radius at least zero. Silent no-op in Distribution and without a renderer.</p>
 
 #### `Text` {#function-text}
 
@@ -75,4 +75,4 @@ public static class Draw
     <a href="Color.html">Color</a> color,
     <span class="k">float</span> seconds = <span class="mi">0f</span>)</code></pre></div>
 
-<p>Debug text drawn as lines of a small built-in stroke font, facing the main camera and drawn on top of the scene: each line centred horizontally on position with the first baseline through it, a new line below for each '\n'. It is 14 pixels high times the monitor's UI scale (21 at 150 %) at any distance, measured against the window's height: a picture smaller than the window, such as the editor's Game panel, shows it smaller in proportion, and the editor's <code><a href="Scene.html">Scene</a></code> view shows it facing the main camera, not the <code><a href="Scene.html">Scene</a></code> view's own. Printable ASCII only: lowercase is drawn as uppercase and any other character as '?'. Text over 1024 UTF-8 bytes is cut. Text at or behind the main camera is not drawn; this-frame text while no enabled camera exists, and text beyond 64 KiB of queued text, is dropped. Silent no-op in Distribution and without a renderer.</p>
+<p>Debug text at a finite position, drawn in a small stroke font facing the main camera on top of the scene: each line centred horizontally on position with the first baseline through it, a new line below for each '\n'. It is 14 pixels high times the monitor's UI scale (21 at 150 %) at any distance, measured against the window's height: a picture smaller than the window, such as the editor's Game panel, shows it smaller in proportion, and the editor's <code><a href="Scene.html">Scene</a></code> view shows it facing the main camera, not the <code><a href="Scene.html">Scene</a></code> view's own. Printable ASCII only: lowercase is drawn as uppercase and any other character as '?'. Text over 1024 UTF-8 bytes is cut. Text at or behind the main camera is not drawn; this-frame text while no enabled camera exists, and text beyond 64 KiB of queued text, is dropped. Silent no-op in Distribution and without a renderer.</p>

@@ -22,7 +22,7 @@ The core of scripting: entities and the scripts on them, the scene, input, time,
 | [`AssetTypeId<T>`](AssetTypeId-1.md) | The native asset type id of a tag, resolved once per class load (and per native handshake) through <code>asset_type_id</code>; 0 for an untyped T or before the handshake. |
 | [`Audio`](Audio.md) | Mixer-level audio through the <code>audio_*</code> entries: one-shots, the master and group gains and clip durations. |
 | [`Diagnostics`](Diagnostics.md) | Scripted diagnostics through the <code>diagnostics_*</code> entries: checks that land in the engine's check registry (the feature tests read them), debug drawing (a silent no-op without a drawer), frame statistics and the native call counters. |
-| [`Diagnostics.Draw`](Diagnostics.Draw.md) | Debug drawing in world space through the engine's debug lines; <code>seconds</code> of 0 means this frame only, a positive value keeps the shape for that long. |
+| [`Diagnostics.Draw`](Diagnostics.Draw.md) | Draws in world space for this frame when <code>seconds</code> is zero or for the given number of seconds when positive. |
 | [`EcsComponentAttribute`](EcsComponentAttribute.md) | Marks an unmanaged struct as a user-defined ECS component registered at assembly load. |
 | [`HideInInspectorAttribute`](HideInInspectorAttribute.md) | Marks a field to hide from the Inspector. |
 | [`Input`](Input.md) | The input snapshot of the frame, read straight from the shared frame block: no native call per query. |

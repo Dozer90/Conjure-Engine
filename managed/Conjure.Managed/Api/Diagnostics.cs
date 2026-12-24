@@ -148,18 +148,18 @@ public static unsafe class Diagnostics
     }
 
     /// <summary>
-    /// Debug drawing in world space through the engine's debug lines; 'seconds' of 0 means this frame only, a
-    /// positive value keeps the shape for that long. Colours are packed RGBA8. Every call is validated (an
-    /// invalid argument throws) and then drawn in Debug and Development builds, the editor included, when a
-    /// renderer runs; it is a silent no-op in Distribution and without a renderer (rendering disabled or
-    /// compiled out).
+    /// Draws in world space for this frame when 'seconds' is zero or for the given number of seconds when positive.
+    /// Every number, including each colour channel, must be finite. A negative duration or another invalid
+    /// argument throws ArgumentException naming the argument, even without a renderer. Valid calls draw in
+    /// Debug and Development builds, including the editor, when a renderer runs.
     /// A timed shape that would exceed 1,048,576 queued vertices in its depth mode is dropped whole,
     /// with one warning in the log when drops begin.
     /// </summary>
     public static class Draw
     {
         /// <summary>
-        /// A line from a to b, hidden behind geometry. Silent no-op in Distribution and without a renderer.
+        /// A line between finite endpoints a and b, hidden behind geometry. Silent no-op in Distribution and
+        /// without a renderer.
         /// </summary>
         public static void Line(Vector3 a, Vector3 b, Color color, float seconds = 0.0f)
         {
@@ -169,8 +169,11 @@ public static unsafe class Diagnostics
         }
 
         /// <summary>
-        /// The twelve edges of a box of halfExtents around center, rotated by rotation, hidden behind geometry.
-        /// Silent no-op in Distribution and without a renderer.
+        /// The twelve edges of a box around center with the given halfExtents, hidden behind geometry. Both
+        /// vectors must be finite. As for Transform, a rotation with non-finite components or length at most
+        /// 0.000001 throws ArgumentException. A usable rotation outside unit tolerance is normalised before
+        /// drawing. Use Quaternion.Identity for an axis-aligned box. Silent no-op in Distribution and without
+        /// a renderer.
         /// </summary>
         public static void Box(Vector3 center, Vector3 halfExtents, Quaternion rotation, Color color, float seconds = 0.0f)
         {
@@ -182,8 +185,8 @@ public static unsafe class Diagnostics
         }
 
         /// <summary>
-        /// Three great circles of a sphere (radius finite and at least 0), hidden behind geometry. Silent no-op in
-        /// Distribution and without a renderer.
+        /// Three great circles of a sphere, hidden behind geometry. The center and radius must be finite and the
+        /// radius at least zero. Silent no-op in Distribution and without a renderer.
         /// </summary>
         public static void Sphere(Vector3 center, float radius, Color color, float seconds = 0.0f)
         {
@@ -195,7 +198,7 @@ public static unsafe class Diagnostics
         }
 
         /// <summary>
-        /// Debug text drawn as lines of a small built-in stroke font, facing the main camera and drawn on top of
+        /// Debug text at a finite position, drawn in a small stroke font facing the main camera on top of
         /// the scene: each line centred horizontally on position with the first baseline through it, a new line
         /// below for each '\n'. It is 14 pixels high times the monitor's UI scale (21 at 150 %) at any distance,
         /// measured against the window's height: a picture smaller than the window, such as the editor's Game
@@ -221,16 +224,23 @@ public static unsafe class Diagnostics
 
         // The packing marshal::rgba_to_color reads.
         /// <summary>
-        /// RGBA8 with red in the top byte.
+        /// Packs color as RGBA8 with red in the top byte. Each channel is clamped to the range 0 to 1.
+        /// A non-finite channel throws ArgumentException.
         /// </summary>
         public static uint Pack(Color color)
         {
-            return ((uint)Channel(color.R) << 24) | ((uint)Channel(color.G) << 16) | ((uint)Channel(color.B) << 8) | Channel(color.A);
+            if (!float.IsFinite(color.R) || !float.IsFinite(color.G)
+                || !float.IsFinite(color.B) || !float.IsFinite(color.A))
+            {
+                throw new ArgumentException($"RGBA channels {color} must be finite.", nameof(color));
+            }
+            return ((uint)Channel(color.R) << 24) | ((uint)Channel(color.G) << 16)
+                | ((uint)Channel(color.B) << 8) | Channel(color.A);
         }
 
         private static byte Channel(float value)
         {
-            if (!(value > 0.0f))
+            if (value <= 0.0f)
             {
                 return 0;
             }

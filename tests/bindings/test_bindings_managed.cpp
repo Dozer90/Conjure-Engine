@@ -1662,6 +1662,20 @@ TEST_SUITE("bindings/bindings_managed") {
         CHECK(logs.count(core::log_level::ERR) == 0);
     }
 
+    TEST_CASE("regression - #367 managed Draw checks colours before packing [dotnet]" * doctest::timeout(120)) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        managed_app fixture = {};
+        const auto probe = fixture.attach(fixture.create("probe"), "Conjure.TestScripts.DrawValidationProbe");
+        CHECK(fixture.field_string(probe, "Line") == "color");
+        CHECK(fixture.field_string(probe, "Box") == "color");
+        CHECK(fixture.field_string(probe, "Sphere") == "color");
+        CHECK(fixture.field_string(probe, "Text") == "color");
+        const std::string rotation = fixture.field_string(probe, "Rotation");
+        CHECK(rotation == "diagnostics_draw_box: rotation (0, 0, 0, 0) is not a rotation");
+        CHECK(fixture.field_i64(probe, "Clamped") == 0x0080FFFF);
+        CHECK(fixture.field_i64(probe, "AllocatedBytes") == 0);
+    }
+
     TEST_CASE(
       "regression - code sweep F591 managed pose errors identify the call and a reserved entity [dotnet]" *
       doctest::timeout(120)

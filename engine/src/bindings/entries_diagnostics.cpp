@@ -6,6 +6,7 @@
 #include "conjure/engine/diagnostics/check_registry.h"
 #include "conjure/engine/engine_time.h"
 #include "conjure/engine/frame_stats.h"
+#include "conjure/scene/components.h"
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
     #include "conjure/renderer/debug_draw.h"
@@ -94,6 +95,12 @@ int32_t conjure::bindings::entries::diagnostics_draw_line(
     if (a == nullptr || b == nullptr) {
         return fail_entry(ID, bindings_error::INVALID_ARGUMENT, "a / b");
     }
+    if (!finite_vec3(*a)) {
+        return refuse_vector(ID, "a", *a);
+    }
+    if (!finite_vec3(*b)) {
+        return refuse_vector(ID, "b", *b);
+    }
     int32_t status = 0;
     if (!finite_seconds(ID, seconds, status)) {
         return status;
@@ -120,6 +127,20 @@ int32_t conjure::bindings::entries::diagnostics_draw_box(
     if (center == nullptr || halfExtents == nullptr) {
         return fail_entry(ID, bindings_error::INVALID_ARGUMENT, "center / halfExtents");
     }
+    if (!finite_vec3(*center)) {
+        return refuse_vector(ID, "center", *center);
+    }
+    if (!finite_vec3(*halfExtents)) {
+        return refuse_vector(ID, "halfExtents", *halfExtents);
+    }
+    math::quat orientation(1.0f, 0.0f, 0.0f, 0.0f);
+    if (rotation != nullptr) {
+        const auto checked = scene::storable_rotation(marshal::to_quat(*rotation));
+        if (!checked.has_value()) {
+            return refuse_rotation(ID, *rotation);
+        }
+        orientation = *checked;
+    }
     int32_t status = 0;
     if (!finite_seconds(ID, seconds, status)) {
         return status;
@@ -131,8 +152,6 @@ int32_t conjure::bindings::entries::diagnostics_draw_box(
     // Twelve edges of the oriented box: the renderer's aabb box has no rotation, so the corners are rotated here.
     const math::vec3 origin = marshal::to_vec3(*center);
     const math::vec3 extents = marshal::to_vec3(*halfExtents);
-    const math::quat orientation =
-      rotation == nullptr ? math::quat(1.0f, 0.0f, 0.0f, 0.0f) : marshal::to_quat(*rotation);
     std::array<math::vec3, 8> corners = {};
     for (usize index = 0; index < corners.size(); ++index) {
         const math::vec3 sign(
@@ -157,7 +176,7 @@ int32_t conjure::bindings::entries::diagnostics_draw_box(
     }
     drawer()->submit(sBoxScratch, seconds);
 #else
-    CONJURE_UNUSED(rotation);
+    CONJURE_UNUSED(orientation);
     CONJURE_UNUSED(rgba);
 #endif
     return 0;
@@ -173,6 +192,9 @@ int32_t conjure::bindings::entries::diagnostics_draw_sphere(
     CONJURE_BINDINGS_GUARD_STATUS(ID);
     if (center == nullptr) {
         return fail_entry(ID, bindings_error::INVALID_ARGUMENT, "center");
+    }
+    if (!finite_vec3(*center)) {
+        return refuse_vector(ID, "center", *center);
     }
     if (!std::isfinite(radius) || radius < 0.0f) {
         return fail_entry(ID, bindings_error::INVALID_ARGUMENT, "radius must be finite and >= 0");
@@ -202,6 +224,9 @@ int32_t conjure::bindings::entries::diagnostics_draw_text(
     CONJURE_BINDINGS_GUARD_STATUS(ID);
     if (position == nullptr) {
         return fail_entry(ID, bindings_error::INVALID_ARGUMENT, "position");
+    }
+    if (!finite_vec3(*position)) {
+        return refuse_vector(ID, "position", *position);
     }
     const core::result<std::string_view> text = marshal::read_utf8(utf8, length);
     if (!text.has_value()) {

@@ -71,6 +71,15 @@ namespace conjure::bindings::detail {
     ) noexcept;
 
     /// <summary>
+    /// Reports a quaternion refused by scene::storable_rotation, including the values the script passed.
+    /// </summary>
+    [[nodiscard]] int32_t refuse_rotation(
+      native_function_id id,
+      const conjure_quat_xyzw &value,
+      int32_t componentIndex = -1
+    ) noexcept;
+
+    /// <summary>
     /// The usual pose can be stored as supplied. The sum of six finite floats always fits in a double.
     /// Use the same precision and order as scene::storable_rotation for the tolerance boundary.
     /// </summary>

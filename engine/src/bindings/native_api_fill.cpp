@@ -587,6 +587,25 @@ int32_t conjure::bindings::detail::refuse_vector(
     return refuse_component(id, componentIndex, std::string_view(text.data(), length));
 }
 
+int32_t conjure::bindings::detail::refuse_rotation(
+  native_function_id id,
+  const conjure_quat_xyzw &value,
+  int32_t componentIndex
+) noexcept {
+    std::array<char, 128> text = {};
+    const auto written = std::format_to_n(
+      text.data(),
+      static_cast<isize>(text.size()),
+      "rotation ({}, {}, {}, {}) is not a rotation",
+      value.x,
+      value.y,
+      value.z,
+      value.w
+    );
+    const usize length = std::min(static_cast<usize>(written.size), text.size());
+    return refuse_component(id, componentIndex, std::string_view(text.data(), length));
+}
+
 const conjure_transform *conjure::bindings::detail::check_slow_pose(
   native_function_id id,
   const conjure_transform &value,
@@ -612,18 +631,7 @@ const conjure_transform *conjure::bindings::detail::check_slow_pose(
         if (live != nullptr && std::memcmp(&q, &live->rotation, sizeof(q)) == 0) {
             return &value;
         }
-        std::array<char, 128> text = {};
-        const auto written = std::format_to_n(
-          text.data(),
-          static_cast<isize>(text.size()),
-          "rotation ({}, {}, {}, {}) is not a rotation",
-          q.x,
-          q.y,
-          q.z,
-          q.w
-        );
-        const usize length = std::min(static_cast<usize>(written.size), text.size());
-        status = refuse_component(id, componentIndex, std::string_view(text.data(), length));
+        status = refuse_rotation(id, q, componentIndex);
         return nullptr;
     }
     scratch = value;

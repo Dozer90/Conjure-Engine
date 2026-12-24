@@ -28,7 +28,7 @@ public static class Diagnostics
 
 | Type | Description |
 |---|---|
-| [`Diagnostics.Draw`](Diagnostics.Draw.md) | Debug drawing in world space through the engine's debug lines; <code>seconds</code> of 0 means this frame only, a positive value keeps the shape for that long. |
+| [`Diagnostics.Draw`](Diagnostics.Draw.md) | Draws in world space for this frame when <code>seconds</code> is zero or for the given number of seconds when positive. |
 
 ## Properties
 

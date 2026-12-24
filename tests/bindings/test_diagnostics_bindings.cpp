@@ -1,6 +1,7 @@
 #include "conjure/testing/doctest.h"
 
 #include "conjure/testing/allocation_scope.h"
+#include "conjure/testing/approx.h"
 #include "conjure/testing/log_capture.h"
 #include "bindings_test_support.h"
 
@@ -17,6 +18,7 @@
 #include <array>
 #include <limits>
 #include <string>
+#include <string_view>
 #include <vector>
 
 // diagnostics_* (docs/design/15_bindings.md 10, B14): checks land in the registry with the frame index, the
@@ -107,7 +109,104 @@ TEST_SUITE("bindings/diagnostics_bindings") {
         CHECK(logs.count(core::log_level::WARN) == 0);
     }
 
+    TEST_CASE("regression - #367 drawing names bad arguments even without a drawer") {
+        bare_fixture fixture = {};
+        conjure_native_api &api = fixture.api();
+        const float infinite = std::numeric_limits<float>::infinity();
+        const float invalid = std::numeric_limits<float>::quiet_NaN();
+        const conjure_vec3 point = {1.0f, 2.0f, 3.0f};
+        const conjure_vec3 badStart = {invalid, 0.0f, 0.0f};
+        const conjure_vec3 badEnd = {0.0f, -infinite, 0.0f};
+        const conjure_vec3 badCenter = {0.0f, 0.0f, infinite};
+        const int32_t refused = to_status(bindings_error::INVALID_ARGUMENT);
+        CHECK(api.diagnostics_draw_line(&badStart, &point, 0, 0.0f) == refused);
+        CHECK(last_error_message().starts_with("diagnostics_draw_line: a ("));
+        CHECK(last_error_message().ends_with("must be finite"));
+        CHECK(api.diagnostics_draw_line(&point, &badEnd, 0, 0.0f) == refused);
+        CHECK(last_error_message().starts_with("diagnostics_draw_line: b ("));
+        CHECK(api.diagnostics_draw_line(&point, &point, 0, infinite) == refused);
+        CHECK(last_error_message().starts_with("diagnostics_draw_line: seconds "));
+        CHECK(api.diagnostics_draw_box(&badCenter, &point, nullptr, 0, 0.0f) == refused);
+        CHECK(last_error_message().starts_with("diagnostics_draw_box: center ("));
+        CHECK(api.diagnostics_draw_box(&point, &badStart, nullptr, 0, 0.0f) == refused);
+        CHECK(last_error_message().starts_with("diagnostics_draw_box: halfExtents ("));
+        const std::array<conjure_quat_xyzw, 4> unusable = {{
+          {}, {0.0f, 0.0f, 0.0f, 1.0e-7f}, {0.0f, invalid, 0.0f, 1.0f}, {infinite, 0.0f, 0.0f, 1.0f}
+        }};
+        for (const conjure_quat_xyzw &rotation : unusable) {
+            CHECK(api.diagnostics_draw_box(&point, &point, &rotation, 0, 0.0f) == refused);
+            CHECK(last_error_message().starts_with("diagnostics_draw_box: rotation ("));
+            CHECK(last_error_message().ends_with("is not a rotation"));
+        }
+        CHECK(api.diagnostics_draw_sphere(&badCenter, 1.0f, 0, 0.0f) == refused);
+        CHECK(last_error_message().starts_with("diagnostics_draw_sphere: center ("));
+        CHECK(api.diagnostics_draw_sphere(&point, invalid, 0, 0.0f) == refused);
+        CHECK(last_error_message().starts_with("diagnostics_draw_sphere: radius "));
+        CHECK(api.diagnostics_draw_text(&badStart, "X", 1, 0, 0.0f) == refused);
+        CHECK(last_error_message().starts_with("diagnostics_draw_text: position ("));
+    }
+
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("regression - #367 draw_box normalises the rotation before computing corners") {
+        bare_fixture fixture = {};
+        renderer::debug_draw drawer = {};
+        fixture.context.debugDraw = &drawer;
+        fixture.fill();
+        conjure_native_api &api = fixture.api();
+        const conjure_vec3 center = {};
+        const conjure_vec3 half = {1.0f, 2.0f, 3.0f};
+        const conjure_quat_xyzw zero = {};
+        const conjure_quat_xyzw quarterTurn = {0.0f, 0.0f, 2.0f, 2.0f};
+        const int32_t refused = to_status(bindings_error::INVALID_ARGUMENT);
+        CHECK(api.diagnostics_draw_box(&center, &half, &zero, 0, 1.0f) == refused);
+        CHECK(drawer.timed_entry_count() == 0);
+        REQUIRE(api.diagnostics_draw_box(&center, &half, &quarterTurn, 0xFFFFFFFFu, 0.0f) == 0);
+        renderer::debug_draw_buffer frame = {};
+        drawer.append_to(frame);
+        REQUIRE(frame.depth_tested().size() == 24);
+        // The first edge runs along +X before the quarter turn about +Z.
+        CONJURE_CHECK_APPROX(frame.depth_tested()[0].position, math::vec3(2.0f, -1.0f, -3.0f));
+        CONJURE_CHECK_APPROX(frame.depth_tested()[1].position, math::vec3(2.0f, 1.0f, -3.0f));
+        fixture.context.debugDraw = nullptr;
+        fixture.fill();
+    }
+
+    TEST_CASE("regression - #367 10k valid lines allocate nothing and a bad line adds no vertices") {
+        bare_fixture fixture = {};
+        renderer::debug_draw drawer = {};
+        fixture.context.debugDraw = &drawer;
+        fixture.fill();
+        conjure_native_api &api = fixture.api();
+        const conjure_vec3 start = {};
+        const conjure_vec3 end = {1.0f, 0.0f, 0.0f};
+        const auto drawLines = [&]() {
+            for (u32 index = 0; index < 10000; ++index) {
+                if (api.diagnostics_draw_line(&start, &end, 0xFFFFFFFFu, 0.0f) != 0) {
+                    return false;
+                }
+            }
+            return true;
+        };
+        REQUIRE(drawLines());
+        drawer.clear();
+        bool drawn = false;
+        u64 allocations = 0;
+        {
+            const allocation_scope scope = {};
+            drawn = drawLines();
+            allocations = scope.allocation_count();
+        }
+        CHECK(drawn);
+        CHECK(allocations == 0);
+        const conjure_vec3 bad = {std::numeric_limits<float>::infinity(), 0.0f, 0.0f};
+        CHECK(api.diagnostics_draw_line(&start, &bad, 0, 0.0f) == to_status(bindings_error::INVALID_ARGUMENT));
+        renderer::debug_draw_buffer frame = {};
+        drawer.append_to(frame);
+        CHECK(frame.depth_tested().size() == 20000);
+        fixture.context.debugDraw = nullptr;
+        fixture.fill();
+    }
+
     TEST_CASE("diagnostics - drawing with a drawer appends the expected vertex counts") {
         bare_fixture fixture = {};
         renderer::debug_draw drawer = {};

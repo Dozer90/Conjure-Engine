@@ -6617,7 +6617,7 @@
         "public static class Draw"
       ],
       "doc": {
-        "summary": "Debug drawing in world space through the engine's debug lines; 'seconds' of 0 means this frame only, a\npositive value keeps the shape for that long. Colours are packed RGBA8. Every call is validated (an\ninvalid argument throws) and then drawn in Debug and Development builds, the editor included, when a\nrenderer runs; it is a silent no-op in Distribution and without a renderer (rendering disabled or\ncompiled out).\nA timed shape that would exceed 1,048,576 queued vertices in its depth mode is dropped whole,\nwith one warning in the log when drops begin."
+        "summary": "Draws in world space for this frame when 'seconds' is zero or for the given number of seconds when positive.\nEvery number, including each colour channel, must be finite. A negative duration or another invalid\nargument throws ArgumentException naming the argument, even without a renderer. Valid calls draw in\nDebug and Development builds, including the editor, when a renderer runs.\nA timed shape that would exceed 1,048,576 queued vertices in its depth mode is dropped whole,\nwith one warning in the log when drops begin."
       },
       "members": [
         {
@@ -6645,7 +6645,7 @@
             " color,\n    float seconds = 0f)"
           ],
           "doc": {
-            "summary": "A line from a to b, hidden behind geometry. Silent no-op in Distribution and without a renderer."
+            "summary": "A line between finite endpoints a and b, hidden behind geometry. Silent no-op in Distribution and\nwithout a renderer."
           }
         },
         {
@@ -6678,7 +6678,7 @@
             " color,\n    float seconds = 0f)"
           ],
           "doc": {
-            "summary": "The twelve edges of a box of halfExtents around center, rotated by rotation, hidden behind geometry.\nSilent no-op in Distribution and without a renderer."
+            "summary": "The twelve edges of a box around center with the given halfExtents, hidden behind geometry. Both\nvectors must be finite. As for Transform, a rotation with non-finite components or length at most\n0.000001 throws ArgumentException. A usable rotation outside unit tolerance is normalised before\ndrawing. Use Quaternion.Identity for an axis-aligned box. Silent no-op in Distribution and without\na renderer."
           }
         },
         {
@@ -6701,7 +6701,7 @@
             " color,\n    float seconds = 0f)"
           ],
           "doc": {
-            "summary": "Three great circles of a sphere (radius finite and at least 0), hidden behind geometry. Silent no-op in\nDistribution and without a renderer."
+            "summary": "Three great circles of a sphere, hidden behind geometry. The center and radius must be finite and the\nradius at least zero. Silent no-op in Distribution and without a renderer."
           }
         },
         {
@@ -6724,7 +6724,7 @@
             " color,\n    float seconds = 0f)"
           ],
           "doc": {
-            "summary": "Debug text drawn as lines of a small built-in stroke font, facing the main camera and drawn on top of\nthe scene: each line centred horizontally on position with the first baseline through it, a new line\nbelow for each '\\n'. It is 14 pixels high times the monitor's UI scale (21 at 150 %) at any distance,\nmeasured against the window's height: a picture smaller than the window, such as the editor's Game\npanel, shows it smaller in proportion, and the editor's Scene view shows it facing the main camera, not\nthe Scene view's own. Printable ASCII only: lowercase is drawn as uppercase and any other character as\n'?'. Text over 1024 UTF-8 bytes is cut. Text at or behind the main camera is not drawn; this-frame text\nwhile no enabled camera exists, and text beyond 64 KiB of queued text, is dropped. Silent no-op in\nDistribution and without a renderer."
+            "summary": "Debug text at a finite position, drawn in a small stroke font facing the main camera on top of\nthe scene: each line centred horizontally on position with the first baseline through it, a new line\nbelow for each '\\n'. It is 14 pixels high times the monitor's UI scale (21 at 150 %) at any distance,\nmeasured against the window's height: a picture smaller than the window, such as the editor's Game\npanel, shows it smaller in proportion, and the editor's Scene view shows it facing the main camera, not\nthe Scene view's own. Printable ASCII only: lowercase is drawn as uppercase and any other character as\n'?'. Text over 1024 UTF-8 bytes is cut. Text at or behind the main camera is not drawn; this-frame text\nwhile no enabled camera exists, and text beyond 64 KiB of queued text, is dropped. Silent no-op in\nDistribution and without a renderer."
           }
         },
         {
@@ -6742,7 +6742,7 @@
             " color)"
           ],
           "doc": {
-            "summary": "RGBA8 with red in the top byte."
+            "summary": "Packs color as RGBA8 with red in the top byte. Each channel is clamped to the range 0 to 1.\nA non-finite channel throws ArgumentException."
           }
         }
       ]

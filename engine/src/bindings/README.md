@@ -161,7 +161,11 @@ non-finite vector, a full command queue, a body of a kind the request does not a
 `physics_error::WRONG_BODY_KIND` maps to `INVALID_ARGUMENT` (`ArgumentException` in C#, `14_physics.md` P18).
 `physics_character_move` writes `character_controller::velocity` under the same rule, since the step feeds that field to
 Jolt whenever no move is queued, plus the horizontal velocity of the ground that carries the character (`14_physics.md`
-P20). `diagnostics_draw_box` builds its twelve edges in one function-local scratch buffer that keeps its capacity
+P20).
+
+`Diagnostics.Draw` checks colour channels before packing them into RGBA8. The native entries check finite vectors,
+duration, radius and box rotation even when there is no drawer. A box shares `scene::storable_rotation` and
+`refuse_rotation` with transform writes and builds its twelve edges in one scratch buffer that keeps its capacity
 between calls.
 
 The read-only asset entries (`asset_ref_get`, `asset_type_of`, `asset_state_of`, the prefab and audio clip
@@ -183,7 +187,7 @@ A group whose service is missing from the context (physics disabled, no window, 
 compiled out gets `stubs::stub_thunk` in every slot: `NOT_SUPPORTED` with the entry name in the last-error
 buffer, so the table is never incomplete and the managed `NotSupportedException` names the entry. The
 diagnostics group is always real: checks, the last-error read and the counters need no service, and
-drawing without a `renderer::debug_draw` is a silent success.
+valid drawing calls without a `renderer::debug_draw` succeed silently.
 
 The time group (`entries_time.cpp`, native API version 5, `docs/design/19_ui_system.md` 4.6) needs
 `binding_context::app`, the running `engine::application`, which `binding_context::from` copies from
