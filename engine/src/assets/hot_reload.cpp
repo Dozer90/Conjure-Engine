@@ -96,7 +96,9 @@ namespace {
         if (!imported) {
             return true;
         }
-        return database.is_stale(owner);
+        // The scan of the editor's start writes the metas of new files, and the first look reports them all. Their
+        // imports are on the deferred list, which this meta gives no reason to overtake.
+        return database.is_stale(owner) && !database.is_import_deferred(owner);
     }
 
     /// <summary>

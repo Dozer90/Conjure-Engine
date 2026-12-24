@@ -429,6 +429,23 @@ next start's scan reconciles.
 `has_open_batch()` reports a snapshot hold or an import in progress. The editor checks it before
 collecting unused payloads so a multi-frame drop remains protected between imports.
 
+The editor opens a project before every stale source is imported (code sweep F732). `defer_stale_imports()` takes the
+place of the start's `import_stale()`: it lists the stale sources, the smallest file first, and they stay stale until
+their turn. `import_deferred()` imports the next batch, which `deferred_import_limits` keeps to a number of sources and
+an amount of source bytes, since a batch is held in memory at once. `import_deferred_for()` imports the listed ones
+among some ids now, for something that is about to load them, and `advance_deferred()` puts them at the head for
+something that can wait a moment. All of it runs on the main thread and ends inside the call, so an import never runs
+beside hot reload, a delete or a cook. Every import takes its sources off the list, whoever asked for it and whatever
+comes of it: a file that is saved while it waits is imported by hot reload, and one that fails waits for a change to its
+file as always. `delete_assets()` takes what it deletes off the list at once; it counts as done. Hot reload leaves a
+listed source alone when only the `.meta` that the scan wrote for it is reported; a changed importer or setting is
+imported at once. The import log is written once, at the end, with every failure since the list was made. The snapshot
+is saved at the end and every 25 imports, so a crash costs little, and `stop_deferring_imports()` does both when the
+editor closes early: the next start finds the rest stale. A source that a scan found it lost a sub-asset goes first, and
+until then no snapshot of the deferral is saved: the one from before the scan is what lets the next start find it. These
+saves go around no `hold_snapshot()`, and the deferral itself holds none, so `has_open_batch()` is false between two
+batches.
+
 ## Threading
 
 One rule (D13): every mutating call on `asset_manager`, `asset_database`, `hot_reload_controller`,
@@ -474,6 +491,6 @@ Everything runs headless over `core::vfs::memory_file_system` with a `job_system
 the deterministic `test_asset` type (`test_importer`, `test_loader`, dependency declarations through
 a tiny text format, a failing importer, a loader that can be told to fail or block) and the
 `pipeline_fixture` (file system, registries, database, cache, manager). One test file mirrors every
-public header; `test_asset_handle_lifetime`, `test_asset_manager_load`, `test_import_cache` and
+public header; `test_asset_handle_lifetime`, `test_asset_manager_load`, `test_deferred_imports`, `test_import_cache` and
 `test_export_roundtrip` cover the cross-cutting topics named in the design. `test_asset_cooker`
 proves that two cooks of the same content are byte-identical.

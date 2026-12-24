@@ -25,6 +25,8 @@ kind: header
 | [`asset_mount`](asset-database/asset-mount.md) | A root directory of sources, addressed as &quot;&lt;name&gt;://&lt;relative path&gt;&quot;. Its sources, metas and side files are read through its own file system; the cache and the snapshot stay in the database&#x27;s. The database never writes into a read-only mount: its metas are committed, and a missing or invalid one is an error naming the file. |
 | [`asset_path_parts`](asset-database/asset-path-parts.md) | The pieces of &quot;mount://relative/path#sub/path&quot;. |
 | [`asset_record`](asset-database/asset-record.md) | One asset or sub-asset known to the database. |
+| [`deferred_import_limits`](asset-database/deferred-import-limits.md) | How much one batch of deferred imports takes. A batch is imported side by side and each source is held in memory whole, with what it decodes to, so the bytes keep a batch of large files small. A batch has one source at least, whatever its size. The side files of a source are not counted. |
+| [`deferred_import_progress`](asset-database/deferred-import-progress.md) | How far the deferred imports are: the sources <code>asset_database::defer_stale_imports()</code> listed, and those of them that still wait. |
 | [`import_failure`](asset-database/import-failure.md) | One source that failed to import. |
 | [`import_report`](asset-database/import-report.md) | What <code>import()</code> did. |
 | [`scan_report`](asset-database/scan-report.md) | What <code>scan()</code> found. |

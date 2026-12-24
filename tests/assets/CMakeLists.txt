@@ -25,6 +25,7 @@ conjure_add_test_module(assets
         test_assets_native_fs.cpp
         test_binary_asset.cpp
         test_cooked_blob.cpp
+        test_deferred_imports.cpp
         test_durations.cpp
         test_export_roundtrip.cpp
         test_file_watcher.cpp

@@ -42,6 +42,9 @@ namespace {
     constexpr std::string_view DELETE_MARKER = ".tmp-delete-";
     constexpr usize MAX_TAKEN_PATHS = 8;   // of one uuid (asset_database::remember_taken_uuid)
     constexpr std::string_view IMPORT_LOG_FILE = "import_log.txt";
+    constexpr u32 DEFERRED_SAVE_INTERVAL = 25;   // sources imported between two saves of the snapshot
+    constexpr u64 BYTES_PER_MEGABYTE = u64{1024} * 1024;
+    constexpr u64 LARGE_SOURCE_BYTES = 16 * BYTES_PER_MEGABYTE;   // worth a line in the log before a wait
 
     std::vector<std::byte> to_bytes(std::string_view text) {
         std::vector<std::byte> bytes(text.size());
@@ -79,6 +82,18 @@ namespace {
     bool status_blocks_import(asset_record_status status) noexcept {
         return status == asset_record_status::META_INVALID || status == asset_record_status::DUPLICATE_UUID ||
           status == asset_record_status::MISSING_SOURCE;
+    }
+
+    /// <summary>
+    /// Adds the counts, failures and warnings of one import to those of several; not the changed ids.
+    /// </summary>
+    void add_to_report(import_report &total, const import_report &part) {
+        total.sourcesImported += part.sourcesImported;
+        total.assetsProduced += part.assetsProduced;
+        total.sourcesFailed += part.sourcesFailed;
+        total.sourcesSkipped += part.sourcesSkipped;
+        total.failures.insert(total.failures.end(), part.failures.begin(), part.failures.end());
+        total.warnings.insert(total.warnings.end(), part.warnings.begin(), part.warnings.end());
     }
 
     bool status_from_previous_import(asset_record_status status) noexcept {
@@ -1431,10 +1446,7 @@ core::result<scan_report> asset_database::scan() {
     // A source that has yet to be told that it lost a sub-asset is known by its mark alone, and the mark is not
     // saved. The snapshot from before this scan is what lets the next start find it again, should this one end
     // before its import; the import that tells the source writes the new snapshot.
-    const bool owesRefusal = std::any_of(mEntries.begin(), mEntries.end(), [](const entry &item) {
-        return item.lostSubAsset && item.stale;   // no importer now: nothing will import it, so nothing waits
-    });
-    core::result<void> saved = owesRefusal ? core::status::success() : persist_snapshot();
+    core::result<void> saved = owes_refusal() ? core::status::success() : persist_snapshot();
     if (!saved.has_value()) {
         CONJURE_LOG_WARN(LOG_ASSETS, "{}", saved.get_error().message());
     }
@@ -1481,14 +1493,36 @@ core::result<import_report> asset_database::import_stale(core::jobs::job_system 
 
 core::result<import_report> asset_database::import(std::span<const asset_id> ids, core::jobs::job_system &jobs) {
     CONJURE_ASSERT(core::jobs::is_main_thread(), "asset_database::import is main-thread only");
-    CONJURE_TRY(ensure_open());
+    return import_sources(ids, jobs, false);
+}
 
+core::result<import_report> asset_database::import_sources(
+  std::span<const asset_id> ids,
+  core::jobs::job_system &jobs,
+  bool deferred
+) {
+    CONJURE_TRY(ensure_open());
+    CONJURE_ASSERT(!mImporting, "an import was started from inside an import");
+    mImporting = true;
+    core::result<import_report> report = run_import(ids, jobs, deferred);
+    mImporting = false;
+    note_deferred(report.has_value() ? report.value() : import_report());   // an error took them off the list too
+    return report;
+}
+
+core::result<import_report> asset_database::run_import(
+  std::span<const asset_id> ids,
+  core::jobs::job_system &jobs,
+  bool deferred
+) {
     import_report report = {};
     std::vector<source_job> sourceJobs = {};
     {
         const std::shared_lock lock(mMutex);
         core::flat_hash_set<asset_id> seen = {};
         for (const asset_id &requested : ids) {
+            // Off the list whatever it is by now, a record or none, so that the list always ends.
+            mDeferred.erase(requested);
             const entry *found = find_entry_locked(requested);
             if (found == nullptr) {
                 ++report.sourcesSkipped;
@@ -1501,6 +1535,7 @@ core::result<import_report> asset_database::import(std::span<const asset_id> ids
                     continue;
                 }
             }
+            mDeferred.erase(found->record.id);   // tried now, whatever comes of it
             if (!seen.insert(found->record.id).second) {
                 continue;
             }
@@ -1849,6 +1884,9 @@ core::result<import_report> asset_database::import(std::span<const asset_id> ids
         }
     }
     refresh_stale(imported);
+    if (deferred) {
+        return report;   // note_deferred() writes both files, once for many imports
+    }
 
     core::result<void> logged = write_import_log(report);
     if (!logged.has_value()) {
@@ -1859,6 +1897,278 @@ core::result<import_report> asset_database::import(std::span<const asset_id> ids
         CONJURE_LOG_WARN(LOG_ASSETS, "{}", saved.get_error().message());
     }
     return report;
+}
+
+void asset_database::defer_stale_imports() {
+    CONJURE_ASSERT(core::jobs::is_main_thread(), "asset_database::defer_stale_imports is main-thread only");
+    struct waiting_source {
+        asset_id id = {};
+        u64 size = 0;
+        bool owesRefusal = false;
+    };
+    std::vector<waiting_source> waiting = {};
+    {
+        const std::shared_lock lock(mMutex);
+        for (const entry &item : mEntries) {
+            if (item.stale && !item.record.is_sub_asset()) {
+                waiting.push_back({item.record.id, item.record.sourceSize, item.lostSubAsset});
+            }
+        }
+    }
+    // Small files first, so that the count moves and most of the project is there soon.
+    std::sort(waiting.begin(), waiting.end(), [](const waiting_source &left, const waiting_source &right) {
+        if (left.owesRefusal != right.owesRefusal) {
+            return left.owesRefusal;
+        }
+        return left.size != right.size ? left.size < right.size : left.id < right.id;
+    });
+
+    mDeferredQueue.clear();
+    mDeferred.clear();
+    mDeferredReport = import_report();
+    mDeferredSinceSave = 0;
+    for (const waiting_source &source : waiting) {
+        mDeferredQueue.push_back(source.id);
+        mDeferred.insert(source.id);
+    }
+    mDeferredTotal = static_cast<u32>(waiting.size());
+    mDeferring = !waiting.empty();
+    judge_cycles();   // the scan judged them by dependency lists that the listed sources may replace
+}
+
+bool asset_database::is_import_deferred(const asset_id &id) const {
+    CONJURE_ASSERT(core::jobs::is_main_thread(), "asset_database::is_import_deferred is main-thread only");
+    return !deferred_among(std::span<const asset_id>(&id, 1)).empty();
+}
+
+std::vector<asset_id> asset_database::next_deferred(const deferred_import_limits &limits) const {
+    CONJURE_ASSERT(core::jobs::is_main_thread(), "asset_database::next_deferred is main-thread only");
+    std::vector<asset_id> batch = {};
+    u64 bytes = 0;
+    const std::shared_lock lock(mMutex);
+    for (const asset_id &id : mDeferredQueue) {
+        if (!mDeferred.contains(id)) {
+            continue;
+        }
+        const entry *found = find_entry_locked(id);
+        const u64 size = found != nullptr ? found->record.sourceSize : 0;
+        const bool full = batch.size() >= limits.sources || size > limits.sourceBytes - bytes;
+        if (!batch.empty() && full) {
+            break;
+        }
+        batch.push_back(id);
+        bytes += std::min(size, limits.sourceBytes);
+    }
+    return batch;
+}
+
+void asset_database::advance_deferred(std::span<const asset_id> ids) {
+    CONJURE_ASSERT(core::jobs::is_main_thread(), "asset_database::advance_deferred is main-thread only");
+    const std::vector<asset_id> wanted = deferred_among(ids);
+    if (wanted.empty()) {
+        return;
+    }
+    core::flat_hash_set<asset_id> first = {};
+    first.insert(wanted.begin(), wanted.end());
+    std::stable_partition(mDeferredQueue.begin(), mDeferredQueue.end(), [&first](const asset_id &id) {
+        return first.contains(id);
+    });
+}
+
+core::result<import_report> asset_database::import_deferred(
+  const deferred_import_limits &limits,
+  core::jobs::job_system &jobs
+) {
+    CONJURE_ASSERT(core::jobs::is_main_thread(), "asset_database::import_deferred is main-thread only");
+    return import_listed(next_deferred(limits), jobs);
+}
+
+core::result<import_report> asset_database::import_deferred_for(
+  std::span<const asset_id> ids,
+  core::jobs::job_system &jobs
+) {
+    CONJURE_ASSERT(core::jobs::is_main_thread(), "asset_database::import_deferred_for is main-thread only");
+    const std::vector<asset_id> needed = deferred_among(ids);
+    if (needed.empty()) {
+        return import_report();
+    }
+    for (const asset_id &id : needed) {
+        const std::optional<asset_record> record = find(id);
+        if (record.has_value() && record->sourceSize >= LARGE_SOURCE_BYTES) {
+            CONJURE_LOG_INFO(
+              LOG_ASSETS,
+              "importing '{}' ({} MB) before its turn, because something needs it now",
+              asset_path_of(id).value_or(id.to_string()),
+              record->sourceSize / BYTES_PER_MEGABYTE
+            );
+        }
+    }
+    return import_listed(needed, jobs);
+}
+
+core::result<import_report> asset_database::import_listed(
+  std::span<const asset_id> ids,
+  core::jobs::job_system &jobs
+) {
+    core::result<import_report> report = import_sources(ids, jobs, true);
+    if (report.has_value()) {
+        // Nobody else reads this report: the person sees its warnings here or not at all.
+        for (const std::string &warning : report.value().warnings) {
+            CONJURE_LOG_WARN(LOG_ASSETS, "{}", warning);
+        }
+    }
+    return report;
+}
+
+void asset_database::stop_deferring_imports() {
+    CONJURE_ASSERT(core::jobs::is_main_thread(), "asset_database::stop_deferring_imports is main-thread only");
+    if (!mDeferring) {
+        return;
+    }
+    const usize left = mDeferred.size();
+    const bool owesRefusal = listed_source_owes_refusal();
+    mDeferring = false;
+    mDeferredQueue.clear();
+    mDeferred.clear();
+    judge_cycles();
+    const import_report report = std::exchange(mDeferredReport, import_report());
+    core::result<void> logged = write_import_log(report);
+    if (!logged.has_value()) {
+        CONJURE_LOG_WARN(LOG_ASSETS, "{}", logged.get_error().message());
+    }
+    core::result<void> saved = owesRefusal ? core::status::success() : persist_snapshot();
+    if (!saved.has_value()) {
+        CONJURE_LOG_WARN(LOG_ASSETS, "{}", saved.get_error().message());
+    }
+    CONJURE_LOG_INFO(
+      LOG_ASSETS,
+      "deferred imports: {} source(s) imported, {} failed, {} left for the next start",
+      report.sourcesImported,
+      report.sourcesFailed,
+      left
+    );
+}
+
+void asset_database::note_deferred(const import_report &report) {
+    if (!mDeferring) {
+        return;
+    }
+    add_to_report(mDeferredReport, report);
+    if (mDeferred.empty()) {
+        stop_deferring_imports();
+        return;
+    }
+    // The queue lets go of what was imported at its head, which the next batch would walk past again.
+    const auto next = std::find_if(mDeferredQueue.begin(), mDeferredQueue.end(), [this](const asset_id &id) {
+        return mDeferred.contains(id);
+    });
+    mDeferredQueue.erase(mDeferredQueue.begin(), next);
+    mDeferredSinceSave += report.sourcesImported + report.sourcesFailed;
+    if (mDeferredSinceSave < DEFERRED_SAVE_INTERVAL || listed_source_owes_refusal()) {
+        return;
+    }
+    // A crash does not cost the whole catch-up.
+    mDeferredSinceSave = 0;
+    core::result<void> saved = persist_snapshot();
+    if (!saved.has_value()) {
+        CONJURE_LOG_WARN(LOG_ASSETS, "{}", saved.get_error().message());
+    }
+}
+
+std::vector<asset_id> asset_database::deferred_among(std::span<const asset_id> ids) const {
+    std::vector<asset_id> sources = {};
+    if (mDeferred.empty()) {
+        return sources;   // every load asks, long after the last one was imported
+    }
+    core::flat_hash_set<asset_id> seen = {};
+    const std::shared_lock lock(mMutex);
+    for (const asset_id &id : ids) {
+        const asset_id source = source_of_locked(id);
+        if (mDeferred.contains(source) && seen.insert(source).second) {
+            sources.push_back(source);
+        }
+    }
+    return sources;
+}
+
+void asset_database::take_off_deferred(std::span<const asset_id> ids) {
+    for (const asset_id &id : ids) {
+        mDeferred.erase(id);
+    }
+    if (mDeferred.empty()) {
+        stop_deferring_imports();
+    }
+}
+
+asset_id asset_database::source_of_locked(const asset_id &id) const {
+    const entry *found = find_entry_locked(id);
+    if (found != nullptr) {
+        return found->record.is_sub_asset() ? found->record.parentId : id;
+    }
+    // A sub-asset that the source's meta lists and its last import did not produce: a new version of the source,
+    // pulled with its meta, may well do.
+    const auto claim = mSubAssetClaims.find(id);
+    return claim != mSubAssetClaims.end() ? claim->second.source : id;
+}
+
+core::result<import_report> asset_database::import_deferred_closure(
+  const asset_id &root,
+  core::jobs::job_system &jobs
+) {
+    CONJURE_ASSERT(core::jobs::is_main_thread(), "asset_database::import_deferred_closure is main-thread only");
+    import_report total = {};
+    while (!mDeferred.empty()) {
+        // The dependency lists are walked by uuid, not through the graph, which leaves out what has no record.
+        std::vector<asset_id> used = {root};
+        core::flat_hash_set<asset_id> seen = {};
+        seen.insert(root);
+        {
+            const std::shared_lock lock(mMutex);
+            for (usize index = 0; index < used.size(); ++index) {
+                const entry *found = find_entry_locked(used[index]);
+                if (found == nullptr || mDeferred.contains(source_of_locked(used[index]))) {
+                    continue;   // what a listed source used before says nothing about what it uses now
+                }
+                for (const asset_id &dependency : found->dependencies) {
+                    if (seen.insert(dependency).second) {
+                        used.push_back(dependency);
+                    }
+                }
+            }
+        }
+        const std::vector<asset_id> needed = deferred_among(used);
+        if (needed.empty()) {
+            break;
+        }
+        CONJURE_TRY_ASSIGN(const import_report round, import_listed(needed, jobs));
+        add_to_report(total, round);
+        total.changed.insert(total.changed.end(), round.changed.begin(), round.changed.end());
+    }
+    return total;
+}
+
+bool asset_database::owes_refusal() const {
+    return std::any_of(mEntries.begin(), mEntries.end(), [](const entry &item) {
+        return item.lostSubAsset && item.stale;   // no importer now: nothing will import it, so nothing waits
+    });
+}
+
+bool asset_database::listed_source_owes_refusal() const {
+    // A scan in the middle of the list can mark a source whose turn is over, a failed one above all. Nothing here
+    // is about to clear that mark, and waiting for it would hold every save back.
+    return std::any_of(mEntries.begin(), mEntries.end(), [this](const entry &item) {
+        return item.lostSubAsset && item.stale && mDeferred.contains(item.record.id);
+    });
+}
+
+void asset_database::judge_cycles() {
+    if (mCycleHolds > 0) {
+        mCycleCheckDue = true;
+        return;
+    }
+    const std::unique_lock lock(mMutex);
+    detect_cycles_locked();
+    mRevision.fetch_add(1, std::memory_order_release);   // a cycle's members have a new status
 }
 
 core::result<void> asset_database::apply_import_results(std::vector<source_job> &sourceJobs, import_report &report) {
@@ -2967,6 +3277,7 @@ core::result<void> asset_database::delete_assets(std::span<const asset_id> ids) 
     if (!saved.has_value()) {
         CONJURE_LOG_WARN(LOG_ASSETS, "{}", saved.get_error().message());
     }
+    take_off_deferred(ids);
     return core::status::success();
 }
 
@@ -3017,12 +3328,15 @@ core::result<void> asset_database::write_meta(const asset_id &id, const asset_me
     CONJURE_TRY(write_asset_meta(file_system_of(record->mountIndex), meta_path_of(filePath), meta));
 
     const asset_importer *importer = meta.importerId.empty() ? nullptr : mImporters->find(meta.importerId);
+    bool importsAnew = false;
     {
         const std::unique_lock lock(mMutex);
         entry *primary = find_entry_locked(id);
         if (primary == nullptr) {
             return core::make_error(assets_error::NOT_FOUND, std::format("asset {} is unknown", id));
         }
+        importsAnew = primary->record.importerId != meta.importerId ||
+          primary->record.settingsHash != canonical_settings_hash(meta.settings.root());
         // A blob header names no importer, so the stale rule cannot see a switch between two
         // importers of the same version: the flag keeps the primary stale until it is imported.
         if (primary->record.type != asset_type_id::INVALID && primary->record.importerId != meta.importerId) {
@@ -3070,6 +3384,11 @@ core::result<void> asset_database::write_meta(const asset_id &id, const asset_me
     core::result<void> saved = persist_snapshot();
     if (!saved.has_value()) {
         CONJURE_LOG_WARN(LOG_ASSETS, "{}", saved.get_error().message());
+    }
+    // Whoever changes how a source is imported wants the result now: the caller or hot reload imports it, and hot
+    // reload leaves a listed source to its turn.
+    if (importsAnew && mDeferred.erase(id) && mDeferred.empty()) {
+        stop_deferring_imports();
     }
     return core::status::success();
 }
@@ -3393,6 +3712,11 @@ core::result<void> asset_database::save_snapshot() const {
             // copied from has moved meanwhile. load_snapshot() gives it a new transient id.
             detail::snapshot_record persisted = {};
             persisted.record = item.record;
+            if (item.importerSwitched) {
+                // The cached file came from another importer than the record names, and nothing else would tell the
+                // next start: the blob headers name none. An imported record without an importer says so.
+                persisted.record.importerId.clear();
+            }
             persisted.dependencies = item.dependencies;
             persisted.sideFiles = item.sideFiles;
             snapshot.records.push_back(std::move(persisted));
@@ -3482,6 +3806,8 @@ core::result<void> asset_database::load_snapshot() {
         if (is_transient(item.record.status)) {
             item.record.id = transient_id();   // transient ids do not outlive the process
         }
+        item.importerSwitched = !item.record.is_sub_asset() && item.record.type != asset_type_id::INVALID &&
+          item.record.importerId.empty();   // save_snapshot()
         item.dependencies = persisted.dependencies;
         item.sideFiles = persisted.sideFiles;
         entries.push_back(std::move(item));
@@ -4109,7 +4435,14 @@ void asset_database::detect_cycles_locked() {
                         break;
                     }
                 }
-                if (component.size() > 1 || has_self_edge(node)) {
+                // Which way a source that still waits for its import points is known only after it: two assets
+                // whose reference was turned round, one of them imported, look like a cycle until then.
+                const bool undecided = !mDeferred.empty() &&
+                  std::any_of(component.begin(), component.end(), [this](usize member) {
+                      const asset_record &record = mEntries[member].record;
+                      return mDeferred.contains(record.is_sub_asset() ? record.parentId : record.id);
+                  });
+                if (!undecided && (component.size() > 1 || has_self_edge(node))) {
                     for (const usize member : component) {
                         cyclic[member] = true;
                     }

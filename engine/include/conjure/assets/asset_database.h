@@ -150,6 +150,25 @@ namespace conjure::assets {
     };
 
     /// <summary>
+    /// How far the deferred imports are: the sources asset_database::defer_stale_imports() listed, and those of
+    /// them that still wait.
+    /// </summary>
+    struct deferred_import_progress {
+        u32 total = 0;
+        u32 remaining = 0;
+    };
+
+    /// <summary>
+    /// How much one batch of deferred imports takes. A batch is imported side by side and each source is held in
+    /// memory whole, with what it decodes to, so the bytes keep a batch of large files small. A batch has one
+    /// source at least, whatever its size. The side files of a source are not counted.
+    /// </summary>
+    struct deferred_import_limits {
+        usize sources = 1;
+        u64 sourceBytes = u64{128} * 1024 * 1024;
+    };
+
+    /// <summary>
     /// The project's sources, their identities and their cooked state.
     /// </summary>
     class CONJURE_API asset_database {
@@ -231,6 +250,16 @@ namespace conjure::assets {
             core::flat_hash_set<std::string> mSharedPaths = {};   // paths of two records or more; with mMutex
             u32 mCycleHolds = 0;         // open hold_cycle_check() calls; main thread
             bool mCycleCheckDue = false;   // a re-pointed source asked for the check while a hold was open
+
+            // The deferred imports; main thread. A source waits while it is in mDeferred: the queue gives the order
+            // and may still name sources that were imported some other way.
+            std::vector<asset_id> mDeferredQueue = {};
+            core::flat_hash_set<asset_id> mDeferred = {};
+            u32 mDeferredTotal = 0;
+            bool mDeferring = false;            // the log and the snapshot of the deferred imports are still owed
+            u32 mDeferredSinceSave = 0;         // sources imported since the snapshot was last saved
+            import_report mDeferredReport = {};     // of every import since the deferral began, without 'changed'
+            bool mImporting = false;            // inside import_sources()
 
         public:
             /// <summary>
@@ -377,6 +406,81 @@ namespace conjure::assets {
               std::span<const asset_id> ids,
               core::jobs::job_system &jobs
             );
+
+            /*---------------------------------------------------------------*/
+            // Deferred imports (main thread): the editor opens before every stale source is imported
+
+            /// <summary>
+            /// Lists every stale source for a later import, smallest file first, in place of an import_stale().
+            /// They stay stale until import_deferred() reaches them, import_deferred_for() is told that something
+            /// needs one now, or any import() names one. A source leaves the list when its import is tried,
+            /// also when it fails or cannot run because the file has gone, so the list always ends. A source
+            /// that a scan found it lost a sub-asset to another goes first: the snapshot waits for its import.
+            /// delete_assets() takes what it deletes off the list, and it counts as done.
+            /// A write_meta() that changes the importer or a setting takes the source off the list as well, for its
+            /// caller or hot reload to import. A dependency cycle with a listed source in it is not one yet:
+            /// CYCLIC_DEPENDENCY waits until the source is imported and its new dependencies are known.
+            /// The import log is written once, when the last one is done, with every failure since this call,
+            /// and so is the snapshot, which is also saved now and then on the way.
+            /// </summary>
+            void defer_stale_imports();
+
+            [[nodiscard]] deferred_import_progress deferred_imports() const noexcept {
+                return {mDeferredTotal, static_cast<u32>(mDeferred.size())};
+            }
+
+            /// <summary>
+            /// True while the import of the asset's source is deferred. A sub-asset answers for its source, also one
+            /// that only the source's meta lists, because the last import did not produce it.
+            /// </summary>
+            [[nodiscard]] bool is_import_deferred(const asset_id &id) const;
+
+            /// <summary>
+            /// The sources the next import_deferred() with these limits imports, in order, so that the largest
+            /// can be named to the person before the import holds up the frame. Empty when none waits.
+            /// </summary>
+            [[nodiscard]] std::vector<asset_id> next_deferred(const deferred_import_limits &limits) const;
+
+            /// <summary>
+            /// Puts the deferred sources among 'ids' (a sub-asset stands for its source) at the head of the list,
+            /// for something that needs them soon and can wait for its turn.
+            /// </summary>
+            void advance_deferred(std::span<const asset_id> ids);
+
+            /// <summary>
+            /// Imports the next batch of the list, all its sources side by side. An empty report when none waits.
+            /// Failures are logged as import() logs them, and the warnings are logged too. INVALID_STATE before
+            /// open().
+            /// </summary>
+            [[nodiscard]] core::result<import_report> import_deferred(
+              const deferred_import_limits &limits,
+              core::jobs::job_system &jobs
+            );
+
+            /// <summary>
+            /// Imports the deferred sources among 'ids' now, side by side, and nothing else; costs next to nothing
+            /// when there are none. The caller waits for it: large files are named in the log first. Otherwise
+            /// as import_deferred().
+            /// </summary>
+            [[nodiscard]] core::result<import_report> import_deferred_for(
+              std::span<const asset_id> ids,
+              core::jobs::job_system &jobs
+            );
+
+            /// <summary>
+            /// import_deferred_for() for an asset and everything it uses, directly or not. What a source depends on is
+            /// known once it is imported, so this goes round by round until nothing it uses waits any more.
+            /// </summary>
+            [[nodiscard]] core::result<import_report> import_deferred_closure(
+              const asset_id &root,
+              core::jobs::job_system &jobs
+            );
+
+            /// <summary>
+            /// Ends the deferral early: writes the import log and the snapshot for what was imported. What still
+            /// waited stays stale, for the next start to import. Nothing when no deferral is going on.
+            /// </summary>
+            void stop_deferring_imports();
 
             /*---------------------------------------------------------------*/
             // Editing (main thread)
@@ -707,6 +811,41 @@ namespace conjure::assets {
             void compute_stale(const std::vector<asset_id> *only);
             [[nodiscard]] u64 registration_fingerprint() const;
             [[nodiscard]] core::result<void> persist_snapshot();
+
+            /// <summary>
+            /// import(). 'deferred' leaves the import log and the snapshot to the end of the deferral.
+            /// </summary>
+            [[nodiscard]] core::result<import_report> import_sources(
+              std::span<const asset_id> ids,
+              core::jobs::job_system &jobs,
+              bool deferred
+            );
+            [[nodiscard]] core::result<import_report> run_import(
+              std::span<const asset_id> ids,
+              core::jobs::job_system &jobs,
+              bool deferred
+            );
+            // import_sources() for the list's own calls, whose warnings go to the log.
+            [[nodiscard]] core::result<import_report> import_listed(
+              std::span<const asset_id> ids,
+              core::jobs::job_system &jobs
+            );
+            // Adds an import that ran to the deferral's report, and ends the deferral when none waits any more.
+            void note_deferred(const import_report &report);
+            // The deferred ones among 'ids', each source once.
+            [[nodiscard]] std::vector<asset_id> deferred_among(std::span<const asset_id> ids) const;
+            // Takes the ids off the list without an import. The list ends when nothing is left of it.
+            void take_off_deferred(std::span<const asset_id> ids);
+            // Whether a source has yet to be told, by its import, that it lost a sub-asset. That mark is not saved: the
+            // snapshot from before the scan is what lets the next start find it again.
+            [[nodiscard]] bool owes_refusal() const;
+            // The same of the sources that are still listed, whose import is about to tell them.
+            [[nodiscard]] bool listed_source_owes_refusal() const;
+            // The source an asset comes from: its parent, or the source whose meta claims an id without a record; else
+            // the id itself.
+            [[nodiscard]] asset_id source_of_locked(const asset_id &id) const;
+            // detect_cycles_locked() after a change of the list, or once the open holds end.
+            void judge_cycles();
             // remember_taken_uuid() without saving.
             void note_taken_uuid(const asset_id &id, std::string_view originalPath);
             // What the file that has the uuid holds, 0 when it cannot be read there or does not carry the uuid.

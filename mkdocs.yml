@@ -318,6 +318,8 @@ nav:
                   - "asset_mount": handbook/engine/assets/asset-database/asset-mount.md
                   - "asset_path_parts": handbook/engine/assets/asset-database/asset-path-parts.md
                   - "asset_record": handbook/engine/assets/asset-database/asset-record.md
+                  - "deferred_import_limits": handbook/engine/assets/asset-database/deferred-import-limits.md
+                  - "deferred_import_progress": handbook/engine/assets/asset-database/deferred-import-progress.md
                   - "import_failure": handbook/engine/assets/asset-database/import-failure.md
                   - "import_report": handbook/engine/assets/asset-database/import-report.md
                   - "scan_report": handbook/engine/assets/asset-database/scan-report.md

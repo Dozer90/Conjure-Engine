@@ -56,10 +56,17 @@ class CONJURE_API asset_database
 <tr><td>private</td><td><code class="signature">mChildren</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr>std::<wbr>vector&lt;<wbr><a href="../../core/types.html#symbol-usize">usize</a>&gt;&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Cycle<wbr>Check<wbr>Due</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mCycleHolds</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mDeferred</code></td><td><code class="signature"><a href="../../core/containers/flat-hash-map/flat-hash-set.html">core::<wbr>flat_<wbr>hash_<wbr>set</a>&lt;<wbr><a href="../asset-types.html#symbol-asset-id">asset_<wbr>id</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Deferred<wbr>Queue</code></td><td><code class="signature">std::vector&lt;<a href="../asset-types.html#symbol-asset-id">asset_id</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Deferred<wbr>Report</code></td><td><code class="signature"><a href="import-report.html">import_report</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Deferred<wbr>Since<wbr>Save</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Deferred<wbr>Total</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mDeferring</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mEntries</code></td><td><code class="signature">std::vector&lt;<a href="asset-database-entry.html">entry</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFileSystem</code></td><td><code class="signature"><a href="../../core/vfs/file-system/vfs-file-system.html">core::vfs::file_system</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Forward<wbr>Edges</code></td><td><code class="signature">std::vector&lt;<a href="../../core/types.html#symbol-usize">usize</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mImporters</code></td><td><code class="signature"><a href="../asset-importer/importer-registry.html">importer_registry</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mImporting</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mIndexById</code></td><td><code class="signature"><a href="../../core/containers/flat-hash-map/flat-hash-map.html">core::<wbr>flat_<wbr>hash_<wbr>map</a>&lt;<wbr>asset_<wbr>id,<wbr> <a href="../../core/types.html#symbol-usize">usize</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mIndexByPath</code></td><td><code class="signature"><a href="../../core/containers/flat-hash-map/flat-hash-map.html">core::<wbr>flat_<wbr>hash_<wbr>map</a>&lt;<wbr>std::<wbr>string,<wbr> <a href="../../core/types.html#symbol-usize">usize</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mJobs</code></td><td><code class="signature"><a href="../../core/jobs/job-system/jobs-job-system.html">core::jobs::job_system</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
@@ -107,6 +114,13 @@ class CONJURE_API asset_database
 
 <p>Adds a mount over a directory of another file system, which must outlive the database: the engine&#x27;s content is mounted this way, read-only. A read-only mount is never written: a missing or unreadable meta leaves its record <code>META_INVALID</code>, a meta naming no registered importer leaves it <code>NO_IMPORTER</code>, each logged as an error naming the meta; <code>add_file</code> of a file without its meta is <code>META_INVALID</code>; every edit of its assets is refused with <code>PERMISSION_DENIED</code>. Its uuids are claimed before a writable mount&#x27;s, so a project copy of one of its files with the meta is the <code>DUPLICATE_UUID</code>. <code>move_asset</code> between mounts on different file systems is <code>INVALID_ARGUMENT</code>. Errors as the other form.</p>
 
+#### `advance_deferred` {#function-advance-deferred}
+
+<div class="function-declaration" id="function-advance-deferred-1"><pre><code><span class="k">void</span> advance_deferred(
+    std::span&lt;<span class="k">const</span> <a href="../asset-types.html#symbol-asset-id">asset_id</a>&gt; ids);</code></pre></div>
+
+<p>Puts the deferred sources among <code>ids</code> (a sub-asset stands for its source) at the head of the list, for something that needs them soon and can wait for its turn.</p>
+
 #### `asset_path_of` {#function-asset-path-of}
 
 <div class="function-declaration" id="function-asset-path-of-1"><pre><code>[[<span class="na">nodiscard</span>]] std::optional&lt;std::string&gt; asset_path_of(
@@ -150,6 +164,16 @@ class CONJURE_API asset_database
     std::span&lt;<span class="k">const</span> std::byte&gt; initialBytes);</code></pre></div>
 
 <p>Writes a new source and its .meta with the given importer, then registers it. The source is removed again when its .meta cannot be written; <code>INVALID_ARGUMENT</code> when the path leaves its mount or one of its names is not portable (<code>core::vfs::path_utils::is_portable_name</code>), before anything is written.</p>
+
+#### `defer_stale_imports` {#function-defer-stale-imports}
+
+<div class="function-declaration" id="function-defer-stale-imports-1"><pre><code><span class="k">void</span> defer_stale_imports();</code></pre></div>
+
+<p>Lists every stale source for a later import, smallest file first, in place of an <code><a href="#function-import-stale-1">import_stale</a>()</code>. They stay stale until <code><a href="#function-import-deferred-1">import_deferred</a>()</code> reaches them, <code><a href="#function-import-deferred-for-1">import_deferred_for</a>()</code> is told that something needs one now, or any <code><a href="#function-import-1">import</a>()</code> names one. A source leaves the list when its import is tried, also when it fails or cannot run because the file has gone, so the list always ends. A source that a scan found it lost a sub-asset to another goes first: the snapshot waits for its import. <code><a href="#function-delete-assets-1">delete_assets</a>()</code> takes what it deletes off the list, and it counts as done. A <code><a href="#function-write-meta-1">write_meta</a>()</code> that changes the importer or a setting takes the source off the list as well, for its caller or hot reload to import. A dependency cycle with a listed source in it is not one yet: <code>CYCLIC_DEPENDENCY</code> waits until the source is imported and its new dependencies are known. The import log is written once, when the last one is done, with every failure since this call, and so is the snapshot, which is also saved now and then on the way.</p>
+
+#### `deferred_imports` {#function-deferred-imports}
+
+<div class="function-declaration" id="function-deferred-imports-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="deferred-import-progress.html">deferred_import_progress</a> deferred_imports() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 #### `delete_asset` {#function-delete-asset}
 
@@ -239,6 +263,30 @@ class CONJURE_API asset_database
 
 <p>Imports the sources of the given ids (sub-asset ids import their primary), one job per source, writes blobs into the cache and merges the results. A failing source is recorded <code>IMPORT_FAILED</code> and keeps its previous blobs; the call itself fails only with <code>INVALID_STATE</code> before <code><a href="#function-open-1">open</a>()</code>. The cached files of a source are replaced only once all of them are written, so a write that fails replaces none. A source whose meta gives a sub-asset it produces the uuid of another asset, or one uuid twice, is refused with <code>DUPLICATE_UUID</code> and nothing of it is written. A call with nothing to import writes no import log and no snapshot.</p>
 
+#### `import_deferred` {#function-import-deferred}
+
+<div class="function-declaration" id="function-import-deferred-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<a href="import-report.html">import_report</a>&gt; import_deferred(
+    <span class="k">const</span> <a href="deferred-import-limits.html">deferred_import_limits</a> &amp;limits,
+    <a href="../../core/jobs/job-system/jobs-job-system.html">core::jobs::job_system</a> &amp;jobs);</code></pre></div>
+
+<p>Imports the next batch of the list, all its sources side by side. An empty report when none waits. Failures are logged as <code><a href="#function-import-1">import</a>()</code> logs them, and the warnings are logged too. <code>INVALID_STATE</code> before <code><a href="#function-open-1">open</a>()</code>.</p>
+
+#### `import_deferred_closure` {#function-import-deferred-closure}
+
+<div class="function-declaration" id="function-import-deferred-closure-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<a href="import-report.html">import_report</a>&gt; import_deferred_closure(
+    <span class="k">const</span> <a href="../asset-types.html#symbol-asset-id">asset_id</a> &amp;root,
+    <a href="../../core/jobs/job-system/jobs-job-system.html">core::jobs::job_system</a> &amp;jobs);</code></pre></div>
+
+<p><code><a href="#function-import-deferred-for-1">import_deferred_for</a>()</code> for an asset and everything it uses, directly or not. What a source depends on is known once it is imported, so this goes round by round until nothing it uses waits any more.</p>
+
+#### `import_deferred_for` {#function-import-deferred-for}
+
+<div class="function-declaration" id="function-import-deferred-for-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<a href="import-report.html">import_report</a>&gt; import_deferred_for(
+    std::span&lt;<span class="k">const</span> <a href="../asset-types.html#symbol-asset-id">asset_id</a>&gt; ids,
+    <a href="../../core/jobs/job-system/jobs-job-system.html">core::jobs::job_system</a> &amp;jobs);</code></pre></div>
+
+<p>Imports the deferred sources among <code>ids</code> now, side by side, and nothing else; costs next to nothing when there are none. The caller waits for it: large files are named in the log first. Otherwise as <code><a href="#function-import-deferred-1">import_deferred</a>()</code>.</p>
+
 #### `import_stale` {#function-import-stale}
 
 <div class="function-declaration" id="function-import-stale-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<a href="import-report.html">import_report</a>&gt; import_stale(
@@ -258,6 +306,13 @@ class CONJURE_API asset_database
     std::string_view filePath) <span class="k">const</span>;</code></pre></div>
 
 <p>True when <code>filePath</code>, a path of the database&#x27;s own file system, is the cache root given to <code><a href="#function-open-1">open</a>()</code> or lies inside it. The snapshot, the import log and the cooked blobs live there and are never sources, also when a mount&#x27;s root holds the cache (an assets folder outside the project is mounted as the whole file system, with the cache inside it): <code><a href="#function-scan-1">scan</a>()</code> and hot reload skip such a file, and <code><a href="#function-add-file-1">add_file</a>()</code>, <code><a href="#function-create-asset-1">create_asset</a>()</code> and <code><a href="#function-move-asset-1">move_asset</a>()</code> refuse it with <code>INVALID_ARGUMENT</code>. The path is compared exactly, letter case included. False before <code><a href="#function-open-1">open</a>()</code>, and always for a cache opened at the root of the file system. Main thread.</p>
+
+#### `is_import_deferred` {#function-is-import-deferred}
+
+<div class="function-declaration" id="function-is-import-deferred-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> is_import_deferred(
+    <span class="k">const</span> <a href="../asset-types.html#symbol-asset-id">asset_id</a> &amp;id) <span class="k">const</span>;</code></pre></div>
+
+<p>True while the import of the asset&#x27;s source is deferred. A sub-asset answers for its source, also one that only the source&#x27;s meta lists, because the last import did not produce it.</p>
 
 #### `is_open` {#function-is-open}
 
@@ -302,6 +357,13 @@ class CONJURE_API asset_database
     std::string_view newAssetPath);</code></pre></div>
 
 <p>Renames the source and its .meta; the uuid and every sub-asset uuid are kept. <code>INVALID_ARGUMENT</code> when the new path leaves its mount or one of its names is not portable (<code>core::vfs::path_utils::is_portable_name</code>), before anything is moved.</p>
+
+#### `next_deferred` {#function-next-deferred}
+
+<div class="function-declaration" id="function-next-deferred-1"><pre><code>[[<span class="na">nodiscard</span>]] std::vector&lt;<a href="../asset-types.html#symbol-asset-id">asset_id</a>&gt; next_deferred(
+    <span class="k">const</span> <a href="deferred-import-limits.html">deferred_import_limits</a> &amp;limits) <span class="k">const</span>;</code></pre></div>
+
+<p>The sources the next <code><a href="#function-import-deferred-1">import_deferred</a>()</code> with these limits imports, in order, so that the largest can be named to the person before the import holds up the frame. Empty when none waits.</p>
 
 #### `open` {#function-open}
 
@@ -408,6 +470,12 @@ class CONJURE_API asset_database
 <div class="function-declaration" id="function-status-of-1"><pre><code>[[<span class="na">nodiscard</span>]] std::optional&lt;<a href="../asset-database.html#symbol-asset-record-status">asset_record_status</a>&gt; status_of(
     <span class="k">const</span> <a href="../asset-types.html#symbol-asset-id">asset_id</a> &amp;id) <span class="k">const</span>;</code></pre></div>
 
+#### `stop_deferring_imports` {#function-stop-deferring-imports}
+
+<div class="function-declaration" id="function-stop-deferring-imports-1"><pre><code><span class="k">void</span> stop_deferring_imports();</code></pre></div>
+
+<p>Ends the deferral early: writes the import log and the snapshot for what was imported. What still waited stays stale, for the next start to import. Nothing when no deferral is going on.</p>
+
 #### `type_of` {#function-type-of}
 
 <div class="function-declaration" id="function-type-of-1"><pre><code>[[<span class="na">nodiscard</span>]] std::optional&lt;<a href="../asset-types.html#symbol-asset-type-id">asset_type_id</a>&gt; type_of(
@@ -451,6 +519,11 @@ class CONJURE_API asset_database
 
 <div class="function-declaration" id="function-compute-stale-1"><pre><code><span class="k">void</span> compute_stale(
     <span class="k">const</span> std::vector&lt;<a href="../asset-types.html#symbol-asset-id">asset_id</a>&gt; *only);</code></pre></div>
+
+#### `deferred_among` {#function-deferred-among}
+
+<div class="function-declaration" id="function-deferred-among-1"><pre><code>[[<span class="na">nodiscard</span>]] std::vector&lt;<a href="../asset-types.html#symbol-asset-id">asset_id</a>&gt; deferred_among(
+    std::span&lt;<span class="k">const</span> <a href="../asset-types.html#symbol-asset-id">asset_id</a>&gt; ids) <span class="k">const</span>;</code></pre></div>
 
 #### `detect_cycles_locked` {#function-detect-cycles-locked}
 
@@ -516,6 +589,21 @@ class CONJURE_API asset_database
     std::span&lt;<span class="k">const</span> std::byte&gt; primaryBytes,
     std::span&lt;<span class="k">const</span> std::string&gt; sideFiles) <span class="k">const</span>;</code></pre></div>
 
+#### `import_listed` {#function-import-listed}
+
+<div class="function-declaration" id="function-import-listed-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<a href="import-report.html">import_report</a>&gt; import_listed(
+    std::span&lt;<span class="k">const</span> <a href="../asset-types.html#symbol-asset-id">asset_id</a>&gt; ids,
+    <a href="../../core/jobs/job-system/jobs-job-system.html">core::jobs::job_system</a> &amp;jobs);</code></pre></div>
+
+#### `import_sources` {#function-import-sources}
+
+<div class="function-declaration" id="function-import-sources-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<a href="import-report.html">import_report</a>&gt; import_sources(
+    std::span&lt;<span class="k">const</span> <a href="../asset-types.html#symbol-asset-id">asset_id</a>&gt; ids,
+    <a href="../../core/jobs/job-system/jobs-job-system.html">core::jobs::job_system</a> &amp;jobs,
+    <span class="k">bool</span> deferred);</code></pre></div>
+
+<p><code><a href="#function-import-1">import</a>()</code>. <code>deferred</code> leaves the import log and the snapshot to the end of the deferral.</p>
+
 #### `is_cache_source` {#function-is-cache-source}
 
 <div class="function-declaration" id="function-is-cache-source-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> is_cache_source(
@@ -523,6 +611,14 @@ class CONJURE_API asset_database
     std::string_view relativePath) <span class="k">const</span>;</code></pre></div>
 
 <p>True when that source path of a mount lies inside the cache (<code>is_cache_path</code>), which only a mount on the database&#x27;s own file system can hold.</p>
+
+#### `judge_cycles` {#function-judge-cycles}
+
+<div class="function-declaration" id="function-judge-cycles-1"><pre><code><span class="k">void</span> judge_cycles();</code></pre></div>
+
+#### `listed_source_owes_refusal` {#function-listed-source-owes-refusal}
+
+<div class="function-declaration" id="function-listed-source-owes-refusal-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> listed_source_owes_refusal() <span class="k">const</span>;</code></pre></div>
 
 #### `load_snapshot` {#function-load-snapshot}
 
@@ -540,11 +636,20 @@ class CONJURE_API asset_database
 <div class="function-declaration" id="function-mount-index-1"><pre><code>[[<span class="na">nodiscard</span>]] std::optional&lt;<a href="../../core/types.html#symbol-u32">u32</a>&gt; mount_index(
     std::string_view mountName) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
+#### `note_deferred` {#function-note-deferred}
+
+<div class="function-declaration" id="function-note-deferred-1"><pre><code><span class="k">void</span> note_deferred(
+    <span class="k">const</span> <a href="import-report.html">import_report</a> &amp;report);</code></pre></div>
+
 #### `note_taken_uuid` {#function-note-taken-uuid}
 
 <div class="function-declaration" id="function-note-taken-uuid-1"><pre><code><span class="k">void</span> note_taken_uuid(
     <span class="k">const</span> <a href="../asset-types.html#symbol-asset-id">asset_id</a> &amp;id,
     std::string_view originalPath);</code></pre></div>
+
+#### `owes_refusal` {#function-owes-refusal}
+
+<div class="function-declaration" id="function-owes-refusal-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> owes_refusal() <span class="k">const</span>;</code></pre></div>
 
 #### `persist_snapshot` {#function-persist-snapshot}
 
@@ -595,6 +700,13 @@ class CONJURE_API asset_database
 
 <div class="function-declaration" id="function-registration-fingerprint-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/types.html#symbol-u64">u64</a> registration_fingerprint() <span class="k">const</span>;</code></pre></div>
 
+#### `run_import` {#function-run-import}
+
+<div class="function-declaration" id="function-run-import-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<a href="import-report.html">import_report</a>&gt; run_import(
+    std::span&lt;<span class="k">const</span> <a href="../asset-types.html#symbol-asset-id">asset_id</a>&gt; ids,
+    <a href="../../core/jobs/job-system/jobs-job-system.html">core::jobs::job_system</a> &amp;jobs,
+    <span class="k">bool</span> deferred);</code></pre></div>
+
 #### `set_source_status` {#function-set-source-status}
 
 <div class="function-declaration" id="function-set-source-status-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; set_source_status(
@@ -608,6 +720,11 @@ class CONJURE_API asset_database
 
 <p>Whether the record&#x27;s asset still has its own files: a source at the record&#x27;s path, and a .meta beside it that names the record&#x27;s uuid. Reads both, and takes no lock.</p>
 
+#### `source_of_locked` {#function-source-of-locked}
+
+<div class="function-declaration" id="function-source-of-locked-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../asset-types.html#symbol-asset-id">asset_id</a> source_of_locked(
+    <span class="k">const</span> <a href="../asset-types.html#symbol-asset-id">asset_id</a> &amp;id) <span class="k">const</span>;</code></pre></div>
+
 #### `stand_in_hash` {#function-stand-in-hash}
 
 <div class="function-declaration" id="function-stand-in-hash-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/types.html#symbol-u64">u64</a> stand_in_hash(
@@ -620,6 +737,11 @@ class CONJURE_API asset_database
     <span class="k">const</span> <a href="../asset-types.html#symbol-asset-id">asset_id</a> &amp;subAsset) <span class="k">const</span>;</code></pre></div>
 
 <p>Who else has the uuid <code>subAsset</code> that the meta of <code>source</code> gives to a sub-asset, or nullopt when <code>source</code> may use it: nothing has it, it is a sub-asset of <code>source</code> already, or it is the record of a sub-asset whose source is missing (which <code>source</code> takes over). Another asset has it through a record, or through its meta alone (<code>mSubAssetClaims</code>; the meta is read again, since a claim is as old as the last scan). Main thread, with <code>mMutex</code> held.</p>
+
+#### `take_off_deferred` {#function-take-off-deferred}
+
+<div class="function-declaration" id="function-take-off-deferred-1"><pre><code><span class="k">void</span> take_off_deferred(
+    std::span&lt;<span class="k">const</span> <a href="../asset-types.html#symbol-asset-id">asset_id</a>&gt; ids);</code></pre></div>
 
 #### `write_import_log` {#function-write-import-log}
 
