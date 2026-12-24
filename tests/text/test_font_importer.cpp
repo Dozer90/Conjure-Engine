@@ -16,8 +16,10 @@
 #include "conjure/assets/asset_manager.h"
 #include "conjure/assets/asset_ref.h"
 #include "conjure/assets/asset_source.h"
+#include "conjure/assets/asset_type_registry.h"
 #include "conjure/assets/asset_types.h"
 #include "conjure/assets/assets_error.h"
+#include "conjure/assets/cooked_blob.h"
 #include "conjure/assets/file_watcher.h"
 #include "conjure/assets/hot_reload.h"
 #include "conjure/core/jobs/job_system.h"
@@ -974,6 +976,65 @@ TEST_SUITE("text/font_importer") {
         REQUIRE(report.warnings.size() == 1);
         CHECK(contains(report.warnings.front(), "assets://gone.font.json"));
         CHECK(chain_names(project.load("a")) == "a,b");
+    }
+
+    TEST_CASE("font fallbacks - a document that appears where a list named none joins the chain, and the export is no "
+              "longer refused for it") {
+        font_project project = {};
+        project.write_font("a", u'\u0410', R"("licence": {"type": "CC0-1.0"}, )" + fallback_member({"late", "b"}));
+        project.write_font("b", u'\u0411');
+        CHECK(project.import_all().failures.empty());
+        const assets::asset_handle a = project.load("a");
+        REQUIRE(chain_names(a) == "a,b");
+        const auto refusal = [&project]() {
+            const assets::asset_type_desc &type =
+              CONJURE_REQUIRE_NOT_NULL(project.manager->types().find(FONT_TYPE_NAME));
+            const core::result<assets::cooked_blob> blob = project.database->cache()->read(project.id_of("a"));
+            CONJURE_REQUIRE_OK(blob);
+            return type.exportInspector(blob.value(), "assets://a.font.json").refusal;
+        };
+        CHECK(contains(refusal(), "assets://late.font.json"));
+
+        project.write_font("late", u'\u0412');
+        project.reload_changes();
+        CHECK(chain_names(a) == "a,late,b");
+        CHECK(CONJURE_REQUIRE_NOT_NULL(a.get<font_family>()).find_in_chain(U'\u0412').family == 1);
+        CHECK(refusal().empty());
+
+        // The document is a dependency from here on: an edit of it no longer imports the font.
+        project.write_document("late", R"("name": "Later")");
+        project.reload_changes();
+        CHECK(project.controller->last_report().sourcesReimported == 1);
+        CHECK(chain_names(a) == "a,Later,b");
+    }
+
+    TEST_CASE("font fallbacks - a start that puts its imports off loads a font with the fallback that appeared since") {
+        font_project project = {};
+        project.write_font("a", u'\u0410', fallback_member({"late", "b"}));
+        project.write_font("b", u'\u0411');
+        CHECK(project.import_all().failures.empty());
+        // A path with no document yet does not make every start import the font again.
+        CONJURE_REQUIRE_OK(project.database->scan());
+        CHECK(project.database->stale_ids().empty());
+
+        // The document is added while the project is closed, and the next start lists the imports for later.
+        project.write_font("late", u'\u0412');
+        CONJURE_REQUIRE_OK(project.database->scan());
+        project.database->defer_stale_imports();
+        CHECK(project.database->is_import_deferred(project.id_of("a")));
+        CHECK(project.database->is_import_deferred(project.id_of("late")));
+        CHECK_FALSE(project.database->is_import_deferred(project.id_of("b")));
+        project.manager->set_load_hook([&project](std::span<const assets::asset_id> ids) {
+            CHECK(project.database->import_deferred_for(ids, project.jobs).has_value());
+        });
+
+        const conjure::testing::log_capture logs = {};
+        const assets::asset_handle a = project.load("a");
+        REQUIRE(a.state() == assets::asset_state::LOADED);
+        CHECK(chain_names(a) == "a,late,b");
+        CHECK_FALSE(project.database->is_import_deferred(project.id_of("late")));
+        CHECK(logs.count(core::log_level::WARN) == 0);
+        CHECK(logs.count(core::log_level::ERR) == 0);
     }
 
     TEST_CASE("font_family loader - without a rasteriser a DYNAMIC family fails and a baked one loads") {

@@ -37,7 +37,7 @@
 // installed rasteriser is the one the DYNAMIC glyph pool uses (glyph_pool.h) and the import of a RASTER or SDF family
 // bakes with; without one, a DYNAMIC family does not load (FONT_RASTERISER_MISSING, one ERROR, and its text draws as
 // boxes) and a baked family does not import. A font whose 'fallback' names a document that is not in the project draws
-// without it, and its export is refused.
+// without it, and its export is refused, until the document is there: the font is then imported again.
 
 namespace conjure::assets {
     class asset_type_registry;

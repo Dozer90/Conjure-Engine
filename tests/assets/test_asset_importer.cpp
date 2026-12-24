@@ -267,6 +267,29 @@ TEST_SUITE("assets/asset_importer") {
         CHECK(context.side_files()[2] == "assets://models/robot.bin");
     }
 
+    TEST_CASE("import_context - a watched path is a side file without being read, however it is written") {
+        core::vfs::memory_file_system fileSystem = {};
+        const std::vector<std::byte> bytes = {};
+        sub_asset_table subAssets = {};
+        import_context context(
+          fileSystem,
+          "assets://fonts/body.font.json",
+          "assets/fonts/body.font.json",
+          bytes,
+          {},
+          "linux",
+          test_id(2),
+          subAssets,
+          {}
+        );
+        context.watch_path("engine://fonts/names.font.json");
+        context.watch_path("../shared/names.font.json");
+        context.watch_path("assets://shared/names.font.json");
+        REQUIRE(context.side_files().size() == 2);
+        CHECK(context.side_files()[0] == "assets://shared/names.font.json");
+        CHECK(context.side_files()[1] == "engine://fonts/names.font.json");
+    }
+
     TEST_CASE("import_context - sub-asset ids are stable and paths resolve through the resolver") {
         core::vfs::memory_file_system fileSystem = {};
         const std::vector<std::byte> bytes = {};

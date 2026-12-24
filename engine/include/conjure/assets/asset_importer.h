@@ -157,6 +157,13 @@ namespace conjure::assets {
             [[nodiscard]] std::optional<asset_id> find_asset_by_path(std::string_view path) const;
 
             /// <summary>
+            /// Records the file at a path as find_asset_by_path() takes it as a side file, without reading it: an
+            /// importer that did not find the asset it names there calls this, and the source is imported again when
+            /// the file appears.
+            /// </summary>
+            void watch_path(std::string_view path);
+
+            /// <summary>
             /// Records a non-fatal message that ends up in the import report and the import log.
             /// </summary>
             void add_warning(std::string message);
@@ -171,6 +178,11 @@ namespace conjure::assets {
             [[nodiscard]] std::span<const std::string> warnings() const noexcept {
                 return mWarnings;
             }
+
+        private:
+            // The asset path of a path relative to the source's directory; one with a mount as it is.
+            [[nodiscard]] std::optional<std::string> asset_path_of(std::string_view path) const;
+            void add_side_file(std::string assetPath);
     };
 
     /// <summary>

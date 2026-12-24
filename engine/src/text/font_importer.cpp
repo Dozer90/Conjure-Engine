@@ -11,6 +11,7 @@
 
 #include "conjure/assets/asset_types.h"
 #include "conjure/assets/assets_error.h"
+#include "conjure/core/containers/flat_hash_map.h"
 #include "conjure/core/error.h"
 #include "conjure/core/jobs/job_system.h"
 #include "conjure/core/log.h"
@@ -166,7 +167,8 @@ namespace conjure::text::detail {
         // The document's fallbacks (12.1.16)
 
         // The 'fallback' list's documents by id, each once. A path with no document is skipped with a warning, so the
-        // font still draws; the payload keeps the first, which the export refuses.
+        // font still draws, and watched, so the document's appearance imports the font again; the payload keeps the
+        // first, which the export refuses.
         [[nodiscard]] core::result<void> font_importer_resolve_fallbacks(
           assets::import_context &context,
           const font_document &document,
@@ -181,6 +183,7 @@ namespace conjure::text::detail {
                     context.add_warning(
                       std::format("fallback '{}' is not in the project, so no character is drawn with it", path)
                     );
+                    context.watch_path(path);
                     if (data.head.missingFallback.empty()) {
                         data.head.missingFallback = path;
                     }
@@ -871,9 +874,9 @@ namespace conjure::text::detail {
     ) const {
         // Depth first, keeping each document's first appearance: a fallback, then its own chain, then the next.
         std::vector<font_family> &chain = intermediate->chain;
-        const auto append = [&chain](const font_family &family) {
-            const auto same = [&family](const font_family &held) { return held.identity() == family.identity(); };
-            if (!family.is_tofu() && std::ranges::none_of(chain, same) && chain.size() < MAX_FONT_CHAIN) {
+        core::flat_hash_set<u64> held = {};
+        const auto append = [&chain, &held](const font_family &family) {
+            if (!family.is_tofu() && chain.size() < MAX_FONT_CHAIN && held.insert(family.identity()).second) {
                 chain.push_back(family);
             }
         };

@@ -92,18 +92,7 @@ core::result<std::vector<std::byte>> import_context::read_side_file(std::string_
 
     // Side files are recorded by asset path so the database can hash and watch them; a missing
     // one too, so that its appearance re-imports the source whose import failed for want of it.
-    const std::optional<asset_path_parts> parts = split_asset_path(mAssetPath);
-    std::string sidePath = filePath;
-    if (parts.has_value()) {
-        const std::string_view assetDirectory = core::vfs::path_utils::parent(parts->relativePath);
-        const std::string relative =
-          core::vfs::path_utils::normalize(core::vfs::path_utils::join(assetDirectory, relativePath));
-        sidePath = make_asset_path(parts->mount, relative);
-    }
-    if (std::find(mSideFiles.begin(), mSideFiles.end(), sidePath) == mSideFiles.end()) {
-        mSideFiles.push_back(sidePath);
-        std::sort(mSideFiles.begin(), mSideFiles.end());
-    }
+    add_side_file(asset_path_of(relativePath).value_or(filePath));
 
     core::result<std::vector<std::byte>> bytes = mFileSystem->read_file(filePath);
     if (!bytes.has_value()) {
@@ -128,20 +117,41 @@ std::optional<asset_id> import_context::find_asset_by_path(std::string_view path
     if (!mResolver) {
         return std::nullopt;
     }
+    const std::optional<std::string> assetPath = asset_path_of(path);
+    return assetPath.has_value() ? mResolver(*assetPath) : std::nullopt;
+}
+
+void import_context::watch_path(std::string_view path) {
+    std::optional<std::string> assetPath = asset_path_of(path);
+    if (assetPath.has_value()) {
+        add_side_file(std::move(*assetPath));
+    }
+}
+
+void import_context::add_warning(std::string message) {
+    mWarnings.push_back(std::move(message));
+}
+
+std::optional<std::string> import_context::asset_path_of(std::string_view path) const {
     if (path.find("://") != std::string_view::npos) {
-        return mResolver(path);
+        return std::string(path);
     }
     const std::optional<asset_path_parts> parts = split_asset_path(mAssetPath);
     if (!parts.has_value()) {
         return std::nullopt;
     }
     const std::string_view assetDirectory = core::vfs::path_utils::parent(parts->relativePath);
-    const std::string relative = core::vfs::path_utils::normalize(core::vfs::path_utils::join(assetDirectory, path));
-    return mResolver(make_asset_path(parts->mount, relative));
+    return make_asset_path(
+      parts->mount,
+      core::vfs::path_utils::normalize(core::vfs::path_utils::join(assetDirectory, path))
+    );
 }
 
-void import_context::add_warning(std::string message) {
-    mWarnings.push_back(std::move(message));
+void import_context::add_side_file(std::string assetPath) {
+    if (std::find(mSideFiles.begin(), mSideFiles.end(), assetPath) == mSideFiles.end()) {
+        mSideFiles.push_back(std::move(assetPath));
+        std::sort(mSideFiles.begin(), mSideFiles.end());
+    }
 }
 
 /*===========================================================================*/
