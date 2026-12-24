@@ -65,7 +65,7 @@ namespace {
         u32 height = 0;
     };
 
-    [[nodiscard]] u32 grow(u32 current, u32 needed) noexcept {
+    [[nodiscard]] u32 imgui_renderer_grow(u32 current, u32 needed) noexcept {
         u32 capacity = std::max<u32>(current, 1);
         while (capacity < needed) {
             capacity *= 2;
@@ -166,7 +166,7 @@ struct imgui_renderer::impl {
 
     [[nodiscard]] bool ensure_buffers(u32 vertexCount, u32 indexCount) {
         if (vertices == nullptr || vertexCount > vertexCapacity) {
-            const u32 capacity = grow(vertexCapacity, std::max(vertexCount, INITIAL_VERTEX_CAPACITY));
+            const u32 capacity = imgui_renderer_grow(vertexCapacity, std::max(vertexCount, INITIAL_VERTEX_CAPACITY));
             nvrhi::BufferDesc desc = {};
             desc.byteSize = u64{capacity} * sizeof(ImDrawVert);
             desc.isVertexBuffer = true;
@@ -180,7 +180,7 @@ struct imgui_renderer::impl {
             vertexCapacity = capacity;
         }
         if (indices == nullptr || indexCount > indexCapacity) {
-            const u32 capacity = grow(indexCapacity, std::max(indexCount, INITIAL_INDEX_CAPACITY));
+            const u32 capacity = imgui_renderer_grow(indexCapacity, std::max(indexCount, INITIAL_INDEX_CAPACITY));
             nvrhi::BufferDesc desc = {};
             desc.byteSize = u64{capacity} * sizeof(ImDrawIdx);
             desc.isIndexBuffer = true;

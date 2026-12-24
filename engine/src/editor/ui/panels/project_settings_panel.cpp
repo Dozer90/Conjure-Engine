@@ -65,7 +65,7 @@ namespace conjure::editor::ui {
 
         // A number field's drag: whole steps for an integer, hundredths for a float.
         constexpr f64 INTEGER_SPEED = 1.0;
-        constexpr f64 FLOAT_SPEED = 0.01;
+        constexpr f64 PROJECT_SETTINGS_PANEL_FLOAT_SPEED = 0.01;
 
         /// <summary>
         /// The spellings a string setting accepts, when it names one of the engine's choices, and the name each shows
@@ -828,7 +828,7 @@ namespace conjure::editor::ui {
         }
         if (current.is_number()) {
             f64 number = current.as_f64();
-            const kit::number_field_props props = {.speed = FLOAT_SPEED, .unit = unit};
+            const kit::number_field_props props = {.speed = PROJECT_SETTINGS_PANEL_FLOAT_SPEED, .unit = unit};
             const kit::edit_result edit = kit::number_field(VALUE_KEY, number, props, slot);
             const core::json::document edited = core::json::init_value(number).to_document();
             if (track_number_edit(edit, pointer, edited)) {
@@ -838,7 +838,7 @@ namespace conjure::editor::ui {
         }
         if (is_vector3(current)) {
             std::array<f32, 3> vector = {current[0].as_f32(), current[1].as_f32(), current[2].as_f32()};
-            const kit::vector_field_props props = {.number = {.speed = FLOAT_SPEED}};
+            const kit::vector_field_props props = {.number = {.speed = PROJECT_SETTINGS_PANEL_FLOAT_SPEED}};
             const kit::edit_result edit = kit::vector_field(VALUE_KEY, vector, props, slot);
             const core::json::document edited = core::json::array({vector[0], vector[1], vector[2]});
             if (track_number_edit(edit, pointer, edited)) {
@@ -1034,7 +1034,11 @@ namespace conjure::editor::ui {
         if (field.kind == core::reflect::field_kind::F32 && current.is_number()) {
             // Sent when the edit is committed, the drag shown live meanwhile, as the file's other numbers are.
             f32 number = current.as_f32();
-            const kit::number_field_props props = {.speed = FLOAT_SPEED, .minimum = minimum, .maximum = maximum};
+            const kit::number_field_props props = {
+              .speed = PROJECT_SETTINGS_PANEL_FLOAT_SPEED,
+              .minimum = minimum,
+              .maximum = maximum,
+            };
             const kit::edit_result edit = kit::number_field(VALUE_KEY, number, props, slot);
             const core::json::document edited = core::json::init_value(decimal_f64(number)).to_document();
             if (track_number_edit(edit, row.pointer, edited)) {

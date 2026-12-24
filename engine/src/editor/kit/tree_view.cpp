@@ -25,13 +25,13 @@
 namespace conjure::editor::kit {
 
     namespace {
-        constexpr std::string_view ROW_KEY = "row";
-        constexpr std::string_view END_KEY = "end";
+        constexpr std::string_view TREE_VIEW_ROW_KEY = "row";
+        constexpr std::string_view TREE_VIEW_END_KEY = "end";
         constexpr std::string_view RENAME_KEY = "rename";
-        constexpr std::string_view CURSOR_STATE = "cursor";
-        constexpr std::string_view CURSOR_ID_STATE = "cursor.id";
-        constexpr std::string_view NAV_STATE = "nav";
-        constexpr std::string_view NAV_SEEN_STATE = "nav.seen";
+        constexpr std::string_view TREE_VIEW_CURSOR_STATE = "cursor";
+        constexpr std::string_view TREE_VIEW_CURSOR_ID_STATE = "cursor.id";
+        constexpr std::string_view TREE_VIEW_NAV_STATE = "nav";
+        constexpr std::string_view TREE_VIEW_NAV_SEEN_STATE = "nav.seen";
         constexpr std::string_view CHEVRON_ICON = "chevron.down";
         constexpr const char *DRAG_PAYLOAD = "conjure.kit.tree_row";
 
@@ -67,7 +67,7 @@ namespace conjure::editor::kit {
             return data;
         }
 
-        [[nodiscard]] select_mode mode_of(const ImGuiIO &io, bool multiSelect) noexcept {
+        [[nodiscard]] select_mode tree_view_mode_of(const ImGuiIO &io, bool multiSelect) noexcept {
             if (!multiSelect) {
                 return select_mode::REPLACE;
             }
@@ -303,7 +303,7 @@ namespace conjure::editor::kit {
         // above it come or go; an index tree's row is its index.
         const u64 identity = mProps.keyed ? row.key : static_cast<u64>(index);
         const id_scope scope(identity);
-        const u32 rowId = widget_id(ROW_KEY);
+        const u32 rowId = widget_id(TREE_VIEW_ROW_KEY);
         const bool renaming = index == mRenameRow && mRenameText != nullptr;
 
         // What waits for this row: the keyboard's row drawn somewhere else than the last frame left it, the dragged
@@ -337,7 +337,7 @@ namespace conjure::editor::kit {
         options.interactive = !renaming;
         options.hoverable = !renaming;
         options.focusable = !renaming;
-        widget_scope item(ROW_KEY, bounds, options);
+        widget_scope item(TREE_VIEW_ROW_KEY, bounds, options);
         if (!renaming && item.id() != 0) {
             ImGuiContext &context = *ImGui::GetCurrentContext();
             // The keyboard's row follows ImGui's focus when it moves to a row (a click, Tab into the view), never when
@@ -518,15 +518,15 @@ namespace conjure::editor::kit {
 
         // The keyboard's row from the last frame, held to the rows there are now, and the id its row had there: a keyed
         // tree finds it by that id where it is drawn now.
-        const i64 stored = detail::read_state(*mFrame, CURSOR_STATE, -1);
+        const i64 stored = detail::read_state(*mFrame, TREE_VIEW_CURSOR_STATE, -1);
         if (stored >= 0 && rows > 0) {
             const usize row = static_cast<usize>(stored);
             mCursor = std::min(row, rows - 1);
-            mCursorStartId = row < rows ? detail::read_id_state(*mFrame, CURSOR_ID_STATE) : 0;
+            mCursorStartId = row < rows ? detail::read_id_state(*mFrame, TREE_VIEW_CURSOR_ID_STATE) : 0;
         }
         mCursorStart = mCursor;
-        mNavPending = detail::read_state(*mFrame, NAV_STATE, 0) != 0;
-        mNavSeen = detail::read_id_state(*mFrame, NAV_SEEN_STATE);
+        mNavPending = detail::read_state(*mFrame, TREE_VIEW_NAV_STATE, 0) != 0;
+        mNavSeen = detail::read_id_state(*mFrame, TREE_VIEW_NAV_SEEN_STATE);
 
         if (mRenameRow != NO_VIEW_ROW && mRenameRow >= rows) {
             // The row went away under the rename: it ends, as Escape would end it.
@@ -825,7 +825,7 @@ namespace conjure::editor::kit {
             if (onChevron) {
                 mEvents.toggle = tree_toggle{index, !row.expanded};
             } else {
-                mEvents.select = tree_select{index, mode_of(io, mProps.multiSelect)};
+                mEvents.select = tree_select{index, tree_view_mode_of(io, mProps.multiSelect)};
                 mCursor = index;
             }
         }
@@ -918,7 +918,7 @@ namespace conjure::editor::kit {
         options.kind = widget_kind::CUSTOM;
         options.focusable = false;
         {
-            const widget_scope below(END_KEY, area, options);
+            const widget_scope below(TREE_VIEW_END_KEY, area, options);
             if (!below.disabled() && below.id() != 0) {
                 const ImGuiContext &context = *ImGui::GetCurrentContext();
                 const ImVec2 rightDown = context.IO.MouseClickedPos[ImGuiMouseButton_Right];
@@ -960,10 +960,11 @@ namespace conjure::editor::kit {
         }
 
         if (mStepped) {
-            detail::write_state(*mFrame, CURSOR_STATE, mCursor == NO_VIEW_ROW ? -1 : static_cast<i64>(mCursor));
-            detail::write_id_state(*mFrame, CURSOR_ID_STATE, mCursorDrawn == mCursor ? mCursorDrawnId : 0);
-            detail::write_state(*mFrame, NAV_STATE, mNavPending ? 1 : 0);
-            detail::write_id_state(*mFrame, NAV_SEEN_STATE, ImGui::GetCurrentContext()->NavId);
+            const i64 cursor = mCursor == NO_VIEW_ROW ? -1 : static_cast<i64>(mCursor);
+            detail::write_state(*mFrame, TREE_VIEW_CURSOR_STATE, cursor);
+            detail::write_id_state(*mFrame, TREE_VIEW_CURSOR_ID_STATE, mCursorDrawn == mCursor ? mCursorDrawnId : 0);
+            detail::write_state(*mFrame, TREE_VIEW_NAV_STATE, mNavPending ? 1 : 0);
+            detail::write_id_state(*mFrame, TREE_VIEW_NAV_SEEN_STATE, ImGui::GetCurrentContext()->NavId);
         }
     }
 }

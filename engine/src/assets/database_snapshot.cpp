@@ -21,7 +21,7 @@ namespace {
     // write time and 3 hashes (40) + status (1) + 2 list counts (8).
     constexpr usize MIN_RECORD_BYTES = 113;
 
-    core::error corrupt(std::string message) {
+    core::error database_snapshot_corrupt(std::string message) {
         return core::make_error(assets_error::CACHE_CORRUPT, std::move(message));
     }
 }
@@ -78,11 +78,11 @@ core::result<database_snapshot> conjure::assets::detail::parse_database_snapshot
     byte_reader in(bytes);
     std::array<char, 4> magic = {};
     if (!in.chars(magic) || magic != MAGIC) {
-        return corrupt("snapshot magic is not CJDB");
+        return database_snapshot_corrupt("snapshot magic is not CJDB");
     }
     u32 version = 0;
     if (!in.u32_value(version) || version < FIRST_FORMAT_VERSION || version > FORMAT_VERSION) {
-        return corrupt(
+        return database_snapshot_corrupt(
           std::format("snapshot format version {} is not {} to {}", version, FIRST_FORMAT_VERSION, FORMAT_VERSION)
         );
     }
@@ -90,19 +90,19 @@ core::result<database_snapshot> conjure::assets::detail::parse_database_snapshot
     database_snapshot snapshot = {};
     u32 mountCount = 0;
     if (!in.u32_value(mountCount) || mountCount > MAX_COUNT) {
-        return corrupt("snapshot mount table is malformed");
+        return database_snapshot_corrupt("snapshot mount table is malformed");
     }
     for (u32 index = 0; index < mountCount; ++index) {
         std::string name = {};
         if (!in.string_value(name)) {
-            return corrupt("snapshot mount name is truncated");
+            return database_snapshot_corrupt("snapshot mount name is truncated");
         }
         snapshot.mountNames.push_back(std::move(name));
     }
 
     u32 recordCount = 0;
     if (!in.u32_value(recordCount) || recordCount > MAX_COUNT) {
-        return corrupt("snapshot record table is malformed");
+        return database_snapshot_corrupt("snapshot record table is malformed");
     }
     // The count is untrusted: a short file must not reserve for millions of records it cannot hold.
     snapshot.records.reserve(std::min<usize>(recordCount, in.remaining() / MIN_RECORD_BYTES));
@@ -127,37 +127,37 @@ core::result<database_snapshot> conjure::assets::detail::parse_database_snapshot
         ok = ok && in.u64_value(record.payloadHash);
         ok = ok && in.u8_value(status);
         if (!ok) {
-            return corrupt(std::format("snapshot record {} is truncated", index));
+            return database_snapshot_corrupt(std::format("snapshot record {} is truncated", index));
         }
         record.type = static_cast<asset_type_id>(type);
         if (status > static_cast<u8>(asset_record_status::CYCLIC_DEPENDENCY)) {
-            return corrupt(std::format("snapshot record {} has an unknown status", index));
+            return database_snapshot_corrupt(std::format("snapshot record {} has an unknown status", index));
         }
         record.status = static_cast<asset_record_status>(status);
         if (record.mountIndex >= mountCount) {
-            return corrupt(std::format("snapshot record {} names an unknown mount", index));
+            return database_snapshot_corrupt(std::format("snapshot record {} names an unknown mount", index));
         }
 
         u32 dependencyCount = 0;
         if (!in.u32_value(dependencyCount) || dependencyCount > MAX_COUNT) {
-            return corrupt(std::format("snapshot record {} dependency list is malformed", index));
+            return database_snapshot_corrupt(std::format("snapshot record {} dependency list is malformed", index));
         }
         for (u32 dependency = 0; dependency < dependencyCount; ++dependency) {
             asset_id id = {};
             if (!in.uuid_value(id)) {
-                return corrupt(std::format("snapshot record {} dependency list is truncated", index));
+                return database_snapshot_corrupt(std::format("snapshot record {} dependency list is truncated", index));
             }
             item.dependencies.push_back(id);
         }
 
         u32 sideFileCount = 0;
         if (!in.u32_value(sideFileCount) || sideFileCount > MAX_COUNT) {
-            return corrupt(std::format("snapshot record {} side file list is malformed", index));
+            return database_snapshot_corrupt(std::format("snapshot record {} side file list is malformed", index));
         }
         for (u32 sideFile = 0; sideFile < sideFileCount; ++sideFile) {
             std::string path = {};
             if (!in.string_value(path)) {
-                return corrupt(std::format("snapshot record {} side file list is truncated", index));
+                return database_snapshot_corrupt(std::format("snapshot record {} side file list is truncated", index));
             }
             item.sideFiles.push_back(std::move(path));
         }
@@ -166,18 +166,18 @@ core::result<database_snapshot> conjure::assets::detail::parse_database_snapshot
     if (version >= 2) {
         u32 takenCount = 0;
         if (!in.u32_value(takenCount) || takenCount > MAX_COUNT) {
-            return corrupt("snapshot list of taken uuids is malformed");
+            return database_snapshot_corrupt("snapshot list of taken uuids is malformed");
         }
         for (u32 index = 0; index < takenCount; ++index) {
             snapshot_taken_uuid item = {};
             if (!in.uuid_value(item.id) || !in.string_value(item.originalPath) || !in.u64_value(item.standInHash)) {
-                return corrupt("snapshot list of taken uuids is truncated");
+                return database_snapshot_corrupt("snapshot list of taken uuids is truncated");
             }
             snapshot.taken.push_back(std::move(item));
         }
     }
     if (in.remaining() != 0) {
-        return corrupt("snapshot has trailing bytes");
+        return database_snapshot_corrupt("snapshot has trailing bytes");
     }
     return snapshot;
 }

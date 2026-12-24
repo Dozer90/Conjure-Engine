@@ -43,7 +43,7 @@ namespace {
         return bounds.min.x <= bounds.max.x && bounds.min.y <= bounds.max.y && bounds.min.z <= bounds.max.z;
     }
 
-    [[nodiscard]] u8 to_unorm8(f32 value) noexcept {
+    [[nodiscard]] u8 mesh_asset_to_unorm8(f32 value) noexcept {
         return static_cast<u8>(std::lround(math::saturate(value) * 255.0f));
     }
 
@@ -165,8 +165,9 @@ f32 conjure::renderer::unpack_half(u16 value) noexcept {
 }
 
 u32 conjure::renderer::pack_rgba8(const math::vec4 &colour) noexcept {
-    return static_cast<u32>(to_unorm8(colour.x)) | (static_cast<u32>(to_unorm8(colour.y)) << 8) |
-      (static_cast<u32>(to_unorm8(colour.z)) << 16) | (static_cast<u32>(to_unorm8(colour.w)) << 24);
+    return static_cast<u32>(mesh_asset_to_unorm8(colour.x)) | (static_cast<u32>(mesh_asset_to_unorm8(colour.y)) << 8) |
+      (static_cast<u32>(mesh_asset_to_unorm8(colour.z)) << 16) |
+      (static_cast<u32>(mesh_asset_to_unorm8(colour.w)) << 24);
 }
 
 math::vec4 conjure::renderer::unpack_rgba8(u32 packed) noexcept {

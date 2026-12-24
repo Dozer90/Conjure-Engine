@@ -52,7 +52,7 @@
 namespace conjure::editor::ui {
 
     namespace {
-        constexpr std::string_view ASSETS_SCHEME = "assets://";
+        constexpr std::string_view EDITOR_WORKSPACE_MENUS_ASSETS_SCHEME = "assets://";
 
         // The kit keys of the dialogs' fields and of Open scene's list; a field's ImGui id is kit::field_id(key).
         constexpr std::string_view PATH_FIELD = "path";
@@ -217,8 +217,8 @@ namespace conjure::editor::ui {
         }
 
         [[nodiscard]] std::string_view without_assets_scheme(std::string_view path) noexcept {
-            if (core::str::starts_with(path, ASSETS_SCHEME)) {
-                path.remove_prefix(ASSETS_SCHEME.size());
+            if (core::str::starts_with(path, EDITOR_WORKSPACE_MENUS_ASSETS_SCHEME)) {
+                path.remove_prefix(EDITOR_WORKSPACE_MENUS_ASSETS_SCHEME.size());
             }
             return path;
         }

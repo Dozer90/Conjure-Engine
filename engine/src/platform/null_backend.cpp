@@ -28,7 +28,7 @@ namespace {
         return static_cast<u32>(scaled);
     }
 
-    void assert_main_thread(const char *what) noexcept {
+    void null_backend_assert_main_thread(const char *what) noexcept {
         CONJURE_ASSERT(core::jobs::is_main_thread(), "null_backend::{} must run on the main thread", what);
     }
 }
@@ -46,7 +46,7 @@ null_backend::null_backend(const window_desc &desc) :
     mVisible(has_flag(desc.flags, window_flags::VISIBLE)),
     mFullscreen(desc.fullscreen),
     mWindowedPositionKnown(desc.position.has_value() || !desc.fullscreen) {
-    assert_main_thread("null_backend");
+    null_backend_assert_main_thread("null_backend");
     CONJURE_ASSERT(validate_window_desc(desc).has_value(), "null_backend created from an invalid window_desc");
 
     for (u32 index = 0; index < MAX_GAMEPADS; ++index) {
@@ -112,7 +112,7 @@ backend_kind null_backend::backend() const noexcept {
 }
 
 std::span<const event> null_backend::pump_events() {
-    assert_main_thread("pump_events");
+    null_backend_assert_main_thread("pump_events");
 
     // The batch returned last frame dies here; its drop paths with it.
     mDelivered.clear();
@@ -197,7 +197,7 @@ bool null_backend::is_fullscreen() const noexcept {
 }
 
 void null_backend::set_title(std::string_view title) {
-    assert_main_thread("set_title");
+    null_backend_assert_main_thread("set_title");
     mTitle.assign(title);
 }
 
@@ -206,7 +206,7 @@ std::string_view null_backend::title() const noexcept {
 }
 
 core::result<void> null_backend::set_icon(std::span<const core::image> images) {
-    assert_main_thread("set_icon");
+    null_backend_assert_main_thread("set_icon");
     CONJURE_TRY(validate_window_icon(images));
     // Copy before replacing: the span may be icons() itself, and assign() must not read the vector it overwrites.
     std::vector<core::image> copies(images.begin(), images.end());
@@ -215,7 +215,7 @@ core::result<void> null_backend::set_icon(std::span<const core::image> images) {
 }
 
 void null_backend::set_size(math::uvec2 logicalSize) {
-    assert_main_thread("set_size");
+    null_backend_assert_main_thread("set_size");
     // As on glfw, a fullscreen window keeps covering its monitor and leaving fullscreen restores the size before.
     if (mFullscreen || logicalSize == mLogicalSize) {
         return;
@@ -226,7 +226,7 @@ void null_backend::set_size(math::uvec2 logicalSize) {
 }
 
 core::result<void> null_backend::set_position(math::ivec2 position) {
-    assert_main_thread("set_position");
+    null_backend_assert_main_thread("set_position");
     // As on glfw, a fullscreen window stays on its monitor and leaving fullscreen restores the position before.
     if (mFullscreen) {
         return core::result<void>::success();
@@ -242,17 +242,17 @@ math::ivec2 null_backend::position() const noexcept {
 }
 
 void null_backend::show() {
-    assert_main_thread("show");
+    null_backend_assert_main_thread("show");
     mVisible = true;
 }
 
 void null_backend::hide() {
-    assert_main_thread("hide");
+    null_backend_assert_main_thread("hide");
     mVisible = false;
 }
 
 core::result<void> null_backend::set_fullscreen(bool fullscreen, u32 monitorIndex) {
-    assert_main_thread("set_fullscreen");
+    null_backend_assert_main_thread("set_fullscreen");
     if (fullscreen && monitorIndex >= mMonitors.size()) {
         return core::make_error(
           platform_error::MONITOR_NOT_FOUND,
@@ -302,7 +302,7 @@ std::span<const video_mode> null_backend::video_modes(u32 monitorIndex) const no
 // window: cursor, gamepads, native access, clipboard
 
 core::result<void> null_backend::set_cursor_mode(cursor_mode mode) {
-    assert_main_thread("set_cursor_mode");
+    null_backend_assert_main_thread("set_cursor_mode");
     mCursorMode = mode;
     return core::result<void>::success();
 }
@@ -312,7 +312,7 @@ cursor_mode null_backend::current_cursor_mode() const noexcept {
 }
 
 void null_backend::set_cursor_shape(cursor_shape shape) {
-    assert_main_thread("set_cursor_shape");
+    null_backend_assert_main_thread("set_cursor_shape");
     mCursorShape = shape;
 }
 
@@ -321,13 +321,13 @@ cursor_shape null_backend::current_cursor_shape() const noexcept {
 }
 
 core::result<void> null_backend::set_raw_mouse_motion(bool enabled) {
-    assert_main_thread("set_raw_mouse_motion");
+    null_backend_assert_main_thread("set_raw_mouse_motion");
     mRawMouseMotion = enabled;
     return core::result<void>::success();
 }
 
 void null_backend::set_cursor_position(math::vec2 logicalPosition) {
-    assert_main_thread("set_cursor_position");
+    null_backend_assert_main_thread("set_cursor_position");
     mCursorPosition = logicalPosition;
 }
 
@@ -359,7 +359,7 @@ core::result<void> null_backend::create_vulkan_surface(void *instance, void **su
 }
 
 core::result<std::string> null_backend::clipboard_text() const {
-    assert_main_thread("clipboard_text");
+    null_backend_assert_main_thread("clipboard_text");
     if (!mClipboardHasText) {
         return core::make_error(platform_error::CLIPBOARD_UNAVAILABLE, "the clipboard holds no text");
     }
@@ -367,7 +367,7 @@ core::result<std::string> null_backend::clipboard_text() const {
 }
 
 core::result<void> null_backend::set_clipboard_text(std::string_view text) {
-    assert_main_thread("set_clipboard_text");
+    null_backend_assert_main_thread("set_clipboard_text");
     mClipboard.assign(text);
     mClipboardHasText = true;   // an empty copy is still text, as it is on the OS clipboards
     return core::result<void>::success();
@@ -382,7 +382,7 @@ null_backend *null_backend::as_null() noexcept {
 // Simulation controls
 
 void null_backend::push_event(const event &value) {
-    assert_main_thread("push_event");
+    null_backend_assert_main_thread("push_event");
 
     const drop_files_event *drop = std::get_if<drop_files_event>(&value);
     if (drop != nullptr) {
@@ -394,7 +394,7 @@ void null_backend::push_event(const event &value) {
 }
 
 void null_backend::simulate_resize(u32 width, u32 height) {
-    assert_main_thread("simulate_resize");
+    null_backend_assert_main_thread("simulate_resize");
     mLogicalSize = math::uvec2(width, height);
     if (!mFullscreen) {
         mWindowedSize = mLogicalSize;
@@ -403,7 +403,7 @@ void null_backend::simulate_resize(u32 width, u32 height) {
 }
 
 void null_backend::simulate_content_scale(math::vec2 scale) {
-    assert_main_thread("simulate_content_scale");
+    null_backend_assert_main_thread("simulate_content_scale");
     const math::uvec2 before = compute_framebuffer_size();
     mContentScale = scale;
     mMonitors.front().contentScale = scale;
@@ -418,12 +418,12 @@ void null_backend::simulate_content_scale(math::vec2 scale) {
 }
 
 void null_backend::simulate_monitor_scale(math::vec2 scale) {
-    assert_main_thread("simulate_monitor_scale");
+    null_backend_assert_main_thread("simulate_monitor_scale");
     mMonitors.front().contentScale = scale;
 }
 
 void null_backend::simulate_focus(bool focused) {
-    assert_main_thread("simulate_focus");
+    null_backend_assert_main_thread("simulate_focus");
     mFocused = focused;
     focus_event value = {};
     value.focused = focused;
@@ -431,7 +431,7 @@ void null_backend::simulate_focus(bool focused) {
 }
 
 void null_backend::simulate_minimise(bool minimised) {
-    assert_main_thread("simulate_minimise");
+    null_backend_assert_main_thread("simulate_minimise");
     if (minimised == mMinimised) {
         return;
     }
@@ -443,13 +443,13 @@ void null_backend::simulate_minimise(bool minimised) {
 }
 
 void null_backend::simulate_close() {
-    assert_main_thread("simulate_close");
+    null_backend_assert_main_thread("simulate_close");
     mShouldClose = true;
     mPending.push_back(event(close_event()));
 }
 
 void null_backend::simulate_drop_files(std::span<const std::string> paths) {
-    assert_main_thread("simulate_drop_files");
+    null_backend_assert_main_thread("simulate_drop_files");
 
     drop_range range = {};
     range.offset = mPendingDropPaths.size();

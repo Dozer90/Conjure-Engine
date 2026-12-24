@@ -89,7 +89,7 @@ namespace conjure::editor::ui {
           "Kept when play stops by a wider pin; unpin that one to change it.";
 
         // The key of a row's value in its id scope (the drawers' too).
-        constexpr std::string_view VALUE_KEY = "value";
+        constexpr std::string_view INSPECTOR_PANEL_VALUE_KEY = "value";
 
         // The axis names of a reflected vector's components in a property path ("position.y", item 14e).
         constexpr std::array<char, 4> AXIS_NAMES = {'x', 'y', 'z', 'w'};
@@ -1224,7 +1224,7 @@ namespace conjure::editor::ui {
             const kit::id_scope values(guid.to_string());
             std::string text = guid.to_string();
             const kit::text_field_props field = {.role = kit::type_role::MONO, .marks = row.field_marks()};
-            (void) kit::text_field(VALUE_KEY, text, field, row.line(0));
+            (void) kit::text_field(INSPECTOR_PANEL_VALUE_KEY, text, field, row.line(0));
         }
         for (const ecs::component_id id : {ids.parent, ids.prefabInstance, ids.prefabLink}) {
             if (scene.world().has_raw(entity, id)) {
@@ -1284,7 +1284,7 @@ namespace conjure::editor::ui {
         usize selected = current;
         const kit::id_scope values(guid.to_string());
         const kit::enum_field_props field = {.names = shown, .marks = row.field_marks()};
-        const kit::edit_result chosen = kit::enum_field(VALUE_KEY, selected, field, row.line(0));
+        const kit::edit_result chosen = kit::enum_field(INSPECTOR_PANEL_VALUE_KEY, selected, field, row.line(0));
         if (!chosen.committed || selected == current || entity.is_null() || selected >= shown.size()) {
             return;
         }

@@ -84,7 +84,7 @@ namespace conjure::editor::kit {
             return (look & flag) == flag;
         }
 
-        [[nodiscard]] ImGuiWindow *require_window() {
+        [[nodiscard]] ImGuiWindow *popups_require_window() {
             CONJURE_ASSERT(ImGui::GetCurrentContext() != nullptr, "kit popups are submitted inside an ImGui frame");
             // GetCurrentWindowRead: GetCurrentWindow marks the window written (widget.cpp has the reason).
             ImGuiWindow *window = ImGui::GetCurrentWindowRead();
@@ -117,7 +117,7 @@ namespace conjure::editor::kit {
         /// <summary>
         /// A square of 'size' centred in 'area', on whole pixels.
         /// </summary>
-        [[nodiscard]] math::vec2 centred_square(const rect &area, f32 size) noexcept {
+        [[nodiscard]] math::vec2 popups_centred_square(const rect &area, f32 size) noexcept {
             return math::vec2(centre_in(area.min.x, area.width(), size), centre_in(area.min.y, area.height(), size));
         }
 
@@ -131,7 +131,7 @@ namespace conjure::editor::kit {
         /// <summary>
         /// A text's advance width in a role; 0 for an empty text.
         /// </summary>
-        [[nodiscard]] f32 text_width(const text_metrics &metrics, type_role role, std::string_view text) {
+        [[nodiscard]] f32 popups_text_width(const text_metrics &metrics, type_role role, std::string_view text) {
             return text.empty() ? 0.0f : metrics.measure(role, text).x;
         }
 
@@ -554,7 +554,7 @@ namespace conjure::editor::kit {
         /// window's width follows.
         /// </summary>
         [[nodiscard]] f32 layout_reach() {
-            return require_window()->DC.CursorMaxPos.x;
+            return popups_require_window()->DC.CursorMaxPos.x;
         }
 
         /// <summary>
@@ -564,7 +564,7 @@ namespace conjure::editor::kit {
         /// The item's own box, its hover and its paint are unchanged.
         /// </summary>
         void keep_natural_reach(f32 before, f32 left, f32 naturalWidth) {
-            ImGuiWindow &window = *require_window();
+            ImGuiWindow &window = *popups_require_window();
             window.DC.CursorMaxPos.x = std::max(before, left + std::max(0.0f, naturalWidth));
         }
 
@@ -846,7 +846,7 @@ namespace conjure::editor::kit {
             paint.fill(bounds, colours.fill, tokens.px(metric::RADIUS_FIELD));
             const bool shortcut = !content.shortcut.empty();
             const std::string_view trailing = shortcut ? content.shortcut : content.detail;
-            const f32 trailingWidth = text_width(metrics, type_role::CONTROL, trailing);
+            const f32 trailingWidth = popups_text_width(metrics, type_role::CONTROL, trailing);
             const menu_row_parts parts = arrange_menu_row(bounds, trailingWidth, columns, tokens);
             if (!content.icon.empty() && !parts.icon.empty()) {
                 paint.icon(content.icon, parts.icon.min, tokens.px(metric::ICON), colours.text);
@@ -858,11 +858,11 @@ namespace conjure::editor::kit {
             }
             if (content.mark == row_mark::CHECK && !parts.mark.empty()) {
                 const f32 size = tokens.px(metric::ICON_SMALL);
-                paint.icon(CHECK_ICON, centred_square(parts.mark, size), size, colours.text);
+                paint.icon(CHECK_ICON, popups_centred_square(parts.mark, size), size, colours.text);
             }
             if (content.mark == row_mark::SUBMENU && !parts.mark.empty() && paint.draw_list() != nullptr) {
                 const f32 size = tokens.px(metric::ICON_TINY);
-                const math::vec2 corner = centred_square(parts.mark, size);
+                const math::vec2 corner = popups_centred_square(parts.mark, size);
                 ImDrawList &list = *paint.draw_list();
                 const int first = list.VtxBuffer.Size;
                 paint.icon(SUBMENU_ICON, corner, size, colours.chevron);
@@ -1061,7 +1061,7 @@ namespace conjure::editor::kit {
     menu::menu(std::string_view key, const menu_props &props) :
         mKit(&require_kit()) {
         ImGuiContext &context = *ImGui::GetCurrentContext();
-        ImGuiWindow *window = require_window();
+        ImGuiWindow *window = popups_require_window();
         CONJURE_ASSERT(!key.empty(), "a kit menu needs a key");
         if (window->SkipItems || key.empty()) {
             return;
@@ -1247,7 +1247,7 @@ namespace conjure::editor::kit {
     bool menu_item(std::string_view key, const menu_item_props &props) {
         kit_context &kit = require_kit();
         ImGuiContext &context = *ImGui::GetCurrentContext();
-        ImGuiWindow *window = require_window();
+        ImGuiWindow *window = popups_require_window();
         CONJURE_ASSERT(!key.empty(), "a kit menu item needs a key");
         CONJURE_ASSERT(props.shortcut.empty() || props.detail.empty(), "a kit menu item shows a shortcut or a detail");
         if (window->SkipItems || key.empty()) {
@@ -1275,7 +1275,7 @@ namespace conjure::editor::kit {
                 const menu_columns columns = shared_columns(menu_columns{!props.icon.empty(), props.checked});
                 const f32 label = metrics.measure(type_role::CONTROL, props.label).x;
                 const std::string_view trailing = props.shortcut.empty() ? props.detail : props.shortcut;
-                const f32 shortcut = text_width(metrics, type_role::CONTROL, trailing);
+                const f32 shortcut = popups_text_width(metrics, type_role::CONTROL, trailing);
                 const f32 width = menu_row_width(label, shortcut, columns, tokens);
                 row_scope row(key, row_rect(width, tokens.px(metric::CONTROL_TINY)), width, behaviour);
                 row_content content = {};
@@ -1300,7 +1300,7 @@ namespace conjure::editor::kit {
 
     void menu_separator() {
         kit_context &kit = require_kit();
-        const ImGuiWindow *window = require_window();
+        const ImGuiWindow *window = popups_require_window();
         if (window->SkipItems) {
             return;
         }
@@ -1378,7 +1378,7 @@ namespace conjure::editor::kit {
 
     popup_menu::popup_menu(std::string_view key, const popup_menu_props &props) :
         mKit(&require_kit()) {
-        const ImGuiWindow *window = require_window();
+        const ImGuiWindow *window = popups_require_window();
         const ImGuiID id = popup_id(key);
         if (window->SkipItems || id == 0 || !ImGui::IsPopupOpen(id, ImGuiPopupFlags_None)) {
             ImGui::GetCurrentContext()->NextWindowData.ClearFlags();
@@ -1410,7 +1410,7 @@ namespace conjure::editor::kit {
     context_menu::context_menu(std::string_view key, const context_menu_props &props) :
         mKit(&require_kit()) {
         const ImGuiContext &context = *ImGui::GetCurrentContext();
-        const ImGuiWindow *window = require_window();
+        const ImGuiWindow *window = popups_require_window();
         if (window->SkipItems) {
             return;
         }
@@ -1632,7 +1632,7 @@ namespace conjure::editor::kit {
     ) {
         kit_context &kit = require_kit();
         ImGuiContext &context = *ImGui::GetCurrentContext();
-        const ImGuiWindow *window = require_window();
+        const ImGuiWindow *window = popups_require_window();
         const ImGuiID id = popup_id(key);
         if (window->SkipItems || id == 0 || !ImGui::IsPopupOpen(id, ImGuiPopupFlags_None)) {
             context.NextWindowData.ClearFlags();
@@ -1786,7 +1786,7 @@ namespace conjure::editor::kit {
     modal_dialog::modal_dialog(std::string_view key, const dialog_props &props) :
         mKit(&require_kit()) {
         ImGuiContext &context = *ImGui::GetCurrentContext();
-        const ImGuiWindow *parent = require_window();
+        const ImGuiWindow *parent = popups_require_window();
         mId = popup_id(key);
         if (parent->SkipItems || mId == 0 || !ImGui::IsPopupOpen(mId, ImGuiPopupFlags_None)) {
             context.NextWindowData.ClearFlags();

@@ -438,7 +438,7 @@ namespace conjure::editor::ui {
 
         // The Persist table's columns (3.16.3, "150 170 1fr ... 26"): the "Changed by" column is a data gap until its
         // attribution exists (3.16.11), so the sample leaves it out as the panel will.
-        constexpr std::array<kit::table_column, 4> PIN_COLUMNS = {{
+        constexpr std::array<kit::table_column, 4> WIDGET_GALLERY_PANEL_PIN_COLUMNS = {{
             {.header = "Entity", .track = {kit::slot_kind::FIXED, 150.0f}, .sortable = true, .resizable = true},
             {.header = "Value", .track = {kit::slot_kind::FIXED, 170.0f}, .sortable = true, .resizable = true},
             {.header = "Edit, before to now", .track = {kit::slot_kind::FILL, 0.0f, 1.0f}},
@@ -1327,7 +1327,7 @@ namespace conjure::editor::ui {
         const kit::token_set &tokens = kit::require_kit().tokens();
         const f32 rowsHeight = tokens.px(kit::metric::TABLE_ROW) * static_cast<f32>(PIN_SAMPLES.size());
         const kit::table_view_props props = {
-          .columns = PIN_COLUMNS,
+          .columns = WIDGET_GALLERY_PANEL_PIN_COLUMNS,
           .rows = PIN_SAMPLES.size(),
           .sort = {0, kit::sort_direction::ASCENDING},
           .size = math::vec2(scaled(TABLE_WIDTH), tokens.px(kit::metric::TABLE_HEADER) + rowsHeight),

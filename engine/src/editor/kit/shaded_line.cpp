@@ -9,7 +9,7 @@
 namespace conjure::editor::kit {
 
     namespace {
-        [[nodiscard]] ImU32 to_imcolour(const theme_colour &colour) noexcept {
+        [[nodiscard]] ImU32 shaded_line_to_imcolour(const theme_colour &colour) noexcept {
             return IM_COL32(colour.r, colour.g, colour.b, colour.a);
         }
 
@@ -91,7 +91,7 @@ namespace conjure::editor::kit {
         const ImVec2 uv = drawList->_Data->TexUvWhitePixel;
         const ImDrawIdx base = static_cast<ImDrawIdx>(drawList->_VtxCurrentIdx);
         const std::array<math::vec2, 2> ends = {from, to};
-        const std::array<ImU32, 2> colours = {to_imcolour(fromColour), to_imcolour(toColour)};
+        const std::array<ImU32, 2> colours = {shaded_line_to_imcolour(fromColour), shaded_line_to_imcolour(toColour)};
         for (usize end = 0; end < ends.size(); ++end) {
             for (u32 index = 0; index < section.count; ++index) {
                 const math::vec2 position = ends[end] + normal * section.offsets[index];

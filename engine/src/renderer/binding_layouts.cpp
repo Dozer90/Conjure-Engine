@@ -36,7 +36,7 @@ namespace {
         return layout;
     }
 
-    void hash_u64(u64 &hash, u64 value) noexcept {
+    void binding_layouts_hash_u64(u64 &hash, u64 value) noexcept {
         for (u32 byteIndex = 0; byteIndex < 8; ++byteIndex) {
             hash = core::hash::fnv1a64_step(hash, static_cast<u8>(value >> (byteIndex * 8)));
         }
@@ -190,16 +190,16 @@ binding_set_cache::~binding_set_cache() {}
 
 u64 binding_set_cache::hash(nvrhi::IBindingLayout *layout, const nvrhi::BindingSetDesc &desc) noexcept {
     u64 value = core::hash::FNV1A64_OFFSET_BASIS;
-    hash_u64(value, reinterpret_cast<u64>(layout));
-    hash_u64(value, desc.bindings.size());
+    binding_layouts_hash_u64(value, reinterpret_cast<u64>(layout));
+    binding_layouts_hash_u64(value, desc.bindings.size());
     for (const nvrhi::BindingSetItem &item : desc.bindings) {
-        hash_u64(value, item.slot);
-        hash_u64(value, static_cast<u64>(item.type));
-        hash_u64(value, reinterpret_cast<u64>(item.resourceHandle));
-        hash_u64(value, static_cast<u64>(item.format));
-        hash_u64(value, static_cast<u64>(item.dimension));
-        hash_u64(value, item.rawData[0]);
-        hash_u64(value, item.rawData[1]);
+        binding_layouts_hash_u64(value, item.slot);
+        binding_layouts_hash_u64(value, static_cast<u64>(item.type));
+        binding_layouts_hash_u64(value, reinterpret_cast<u64>(item.resourceHandle));
+        binding_layouts_hash_u64(value, static_cast<u64>(item.format));
+        binding_layouts_hash_u64(value, static_cast<u64>(item.dimension));
+        binding_layouts_hash_u64(value, item.rawData[0]);
+        binding_layouts_hash_u64(value, item.rawData[1]);
     }
     return value;
 }

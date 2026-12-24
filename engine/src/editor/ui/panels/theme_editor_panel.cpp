@@ -26,8 +26,8 @@
 namespace conjure::editor::ui {
 
     namespace {
-        constexpr std::string_view STRIP_KEY = "tools";
-        constexpr std::string_view VALUE_KEY = "value";
+        constexpr std::string_view THEME_EDITOR_PANEL_STRIP_KEY = "tools";
+        constexpr std::string_view THEME_EDITOR_PANEL_VALUE_KEY = "value";
         constexpr std::string_view STOPS_KEY = "stops";
 
         // The grid's sections (their keys keep their open state).
@@ -83,7 +83,7 @@ namespace conjure::editor::ui {
 
         // The drag speeds of the number fields: a fill's angle in degrees, a radial centre in fractions of the area,
         // the rounding in pixels.
-        constexpr f64 ANGLE_SPEED = 1.0;
+        constexpr f64 THEME_EDITOR_PANEL_ANGLE_SPEED = 1.0;
         constexpr f64 CENTRE_SPEED = 0.005;
         constexpr f64 ROUNDING_SPEED = 0.1;
         constexpr f64 FONT_SIZE_SPEED = 0.1;
@@ -268,7 +268,8 @@ namespace conjure::editor::ui {
                 const kit::property_row row(section, "kind", {.label = KIND_LABEL});
                 usize selected = kind;
                 const kit::enum_field_props props = {.names = FILL_KINDS, .marks = marks_of(problems, path, false)};
-                const bool chosen = kit::enum_field(VALUE_KEY, selected, props, row.line(0)).committed;
+                const bool chosen =
+                  kit::enum_field(THEME_EDITOR_PANEL_VALUE_KEY, selected, props, row.line(0)).committed;
                 if (chosen && selected < FILL_KINDS.size()) {
                     theme_editor_panel::change_fill_kind(fill, static_cast<theme_fill_kind>(selected));
                     changed = true;
@@ -280,21 +281,24 @@ namespace conjure::editor::ui {
             const std::string form = std::format("{}.{}", path, kindName);
             if (fill.kind == theme_fill_kind::FLAT) {
                 const kit::field_mark_flags marks = marks_of(problems, form);
-                return colour_row(section, "colour", VALUE_KEY, COLOUR_LABEL, {}, fill.colour, alpha, marks) || changed;
+                const bool edited = colour_row(
+                  section, "colour", THEME_EDITOR_PANEL_VALUE_KEY, COLOUR_LABEL, {}, fill.colour, alpha, marks
+                );
+                return edited || changed;
             }
             // A number counts when its value changed: a drag writes it live, a typed edit only as it commits (the
             // field reports each keystroke of the text as a change), so typing alone makes no working copy.
             if (fill.kind == theme_fill_kind::LINEAR) {
                 const kit::property_row row(section, "angle", {.label = ANGLE_LABEL});
                 const kit::number_field_props props = {
-                  .speed = ANGLE_SPEED,
+                  .speed = THEME_EDITOR_PANEL_ANGLE_SPEED,
                   .minimum = 0.0,
                   .maximum = FULL_TURN,
                   .marks = marks_of(problems, form + ".angle"),
                   .unit = kit::ANGLE_UNIT,
                 };
                 const f32 before = fill.angle;
-                (void) kit::number_field(VALUE_KEY, fill.angle, props, row.line(0));
+                (void) kit::number_field(THEME_EDITOR_PANEL_VALUE_KEY, fill.angle, props, row.line(0));
                 changed = changed || differs(fill.angle, before);
             } else {
                 const kit::property_row row(section, "centre", {.label = CENTRE_LABEL});
@@ -303,7 +307,7 @@ namespace conjure::editor::ui {
                   .number = {.speed = CENTRE_SPEED, .minimum = 0.0, .maximum = 1.0},
                   .marks = marks_of(problems, form + ".centre"),
                 };
-                (void) kit::vector_field(VALUE_KEY, centre, props, row.line(0));
+                (void) kit::vector_field(THEME_EDITOR_PANEL_VALUE_KEY, centre, props, row.line(0));
                 if (differs(centre[0], fill.centre.x) || differs(centre[1], fill.centre.y)) {
                     fill.centre = math::vec2(centre[0], centre[1]);
                     changed = true;
@@ -912,7 +916,7 @@ namespace conjure::editor::ui {
     // Drawing
 
     void theme_editor_panel::draw_actions(editor_context &context) {
-        kit::toolbar_strip strip(STRIP_KEY, kit::strip_size::TOOL);
+        kit::toolbar_strip strip(THEME_EDITOR_PANEL_STRIP_KEY, kit::strip_size::TOOL);
         const theme_entry *entry = selected_entry(context);
         // Copied: an action may rescan the library, which owns the entry.
         const std::string name = entry != nullptr ? entry->name : std::string();
@@ -1243,7 +1247,7 @@ namespace conjure::editor::ui {
                         changed = colour_row(
                           section,
                           "status_text",
-                          VALUE_KEY,
+                          THEME_EDITOR_PANEL_VALUE_KEY,
                           text.label,
                           text.hint,
                           value.chrome.statusText,
@@ -1256,7 +1260,7 @@ namespace conjure::editor::ui {
                 changed = colour_row(
                   section,
                   "grid",
-                  VALUE_KEY,
+                  THEME_EDITOR_PANEL_VALUE_KEY,
                   gridNaming.label,
                   gridNaming.hint,
                   value.chrome.grid,
@@ -1267,7 +1271,7 @@ namespace conjure::editor::ui {
                 changed = colour_row(
                   section,
                   "grid_major",
-                  VALUE_KEY,
+                  THEME_EDITOR_PANEL_VALUE_KEY,
                   majorNaming.label,
                   majorNaming.hint,
                   value.chrome.gridMajor,
@@ -1287,7 +1291,7 @@ namespace conjure::editor::ui {
                         const kit::property_row row(section, "ui", {.label = "UI font"});
                         std::string family = value.fonts.ui;
                         const kit::text_field_props props = {.marks = marks_of(problems, "fonts.ui")};
-                        if (kit::text_field(VALUE_KEY, family, props, row.line(0)).committed) {
+                        if (kit::text_field(THEME_EDITOR_PANEL_VALUE_KEY, family, props, row.line(0)).committed) {
                             value.fonts.ui = std::move(family);
                             changed = true;
                         }
@@ -1296,7 +1300,7 @@ namespace conjure::editor::ui {
                         const kit::property_row row(section, "mono", {.label = "Code font"});
                         std::string family = value.fonts.mono;
                         const kit::text_field_props props = {.marks = marks_of(problems, "fonts.mono")};
-                        if (kit::text_field(VALUE_KEY, family, props, row.line(0)).committed) {
+                        if (kit::text_field(THEME_EDITOR_PANEL_VALUE_KEY, family, props, row.line(0)).committed) {
                             value.fonts.mono = std::move(family);
                             changed = true;
                         }
@@ -1310,7 +1314,7 @@ namespace conjure::editor::ui {
                           .marks = marks_of(problems, "fonts.size"),
                           .unit = "px",
                         };
-                        (void) kit::number_field(VALUE_KEY, size, props, row.line(0));
+                        (void) kit::number_field(THEME_EDITOR_PANEL_VALUE_KEY, size, props, row.line(0));
                         if (size != before) {
                             value.fonts.size = static_cast<f32>(size);
                             changed = true;
@@ -1342,7 +1346,7 @@ namespace conjure::editor::ui {
                     };
                     f32 &rounding = value.metrics.rounding;
                     const f32 before = rounding;
-                    (void) kit::number_field(VALUE_KEY, rounding, props, row.line(0));
+                    (void) kit::number_field(THEME_EDITOR_PANEL_VALUE_KEY, rounding, props, row.line(0));
                     changed = changed || differs(rounding, before);
                 }
                 {
@@ -1352,7 +1356,8 @@ namespace conjure::editor::ui {
                       .names = DENSITIES,
                       .marks = marks_of(problems, "metrics.density"),
                     };
-                    const bool chosen = kit::enum_field(VALUE_KEY, density, props, row.line(0)).committed;
+                    const bool chosen =
+                      kit::enum_field(THEME_EDITOR_PANEL_VALUE_KEY, density, props, row.line(0)).committed;
                     if (chosen && density < DENSITIES.size()) {
                         value.metrics.density = static_cast<theme_density>(density);
                         changed = true;

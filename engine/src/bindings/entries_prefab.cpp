@@ -27,7 +27,7 @@ using namespace conjure::bindings::detail;
 namespace {
 
     template <typename T>
-    [[nodiscard]] std::span<const std::byte> bytes_of(const T &value) noexcept {
+    [[nodiscard]] std::span<const std::byte> entries_prefab_bytes_of(const T &value) noexcept {
         return std::as_bytes(std::span<const T, 1>(&value, 1));
     }
 
@@ -128,11 +128,11 @@ namespace {
         if (local != nullptr) {
             const scene::local_transform transform =
               scene::local_transform::from_transform(marshal::to_transform(*local));
-            commands.set_raw(root, active.ids().localTransform, bytes_of(transform));
+            commands.set_raw(root, active.ids().localTransform, entries_prefab_bytes_of(transform));
         }
         scene::prefab_instance marker = {};
         marker.prefab = assets::asset_ref<scene::prefab_asset>(prefab.id, prefab.slot);
-        commands.add_raw(root, active.ids().prefabInstance, bytes_of(marker));
+        commands.add_raw(root, active.ids().prefabInstance, entries_prefab_bytes_of(marker));
         outRoot = root;
         return 0;
     }

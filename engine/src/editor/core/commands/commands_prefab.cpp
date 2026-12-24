@@ -125,7 +125,7 @@ namespace conjure::editor::support {
             return path;
         }
 
-        core::result<assets::asset_database *> require_database(editor_context &context) {
+        core::result<assets::asset_database *> commands_prefab_require_database(editor_context &context) {
             assets::asset_database *database = context.asset_database();
             if (database == nullptr || context.assets() == nullptr) {
                 return not_available("prefabs need the asset database (no project or a cooked project)");
@@ -824,7 +824,7 @@ namespace conjure::editor::support {
             if (instance == nullptr || instance->prefab.id() != id) {
                 return stale("prefab.apply", "the entity stopped being part of an instance of the prefab");
             }
-            CONJURE_TRY_ASSIGN(assets::asset_database *database, require_database(context));
+            CONJURE_TRY_ASSIGN(assets::asset_database *database, commands_prefab_require_database(context));
             // Until nested prefabs can keep both identities (#395), an enclosing prefab can own
             // this link. Applying through it would replace the entry ids of the inner prefab.
             const auto *link = scene.world().get<scene::prefab_link>(root);
@@ -970,7 +970,7 @@ namespace conjure::editor::support {
         core::result<command_outcome> prefab_create(command_invocation &invocation) {
             editor_context &context = invocation.context;
             scene::scene &scene = context.scene();
-            CONJURE_TRY_ASSIGN(assets::asset_database *database, require_database(context));
+            CONJURE_TRY_ASSIGN(assets::asset_database *database, commands_prefab_require_database(context));
             CONJURE_TRY_ASSIGN(const ecs::entity root, resolve_entity(invocation, invocation.args["entity"]));
             CONJURE_TRY_ASSIGN(const std::string_view pathText, require_string(invocation.args, "path"));
             std::string path = normalise_prefab_path(pathText);
@@ -1063,7 +1063,7 @@ namespace conjure::editor::support {
         core::result<command_outcome> prefab_instantiate(command_invocation &invocation) {
             editor_context &context = invocation.context;
             scene::scene &scene = context.scene();
-            CONJURE_TRY_ASSIGN(assets::asset_database *database, require_database(context));
+            CONJURE_TRY_ASSIGN(assets::asset_database *database, commands_prefab_require_database(context));
             CONJURE_TRY_ASSIGN(const std::string_view reference, require_string(invocation.args, "prefab"));
             CONJURE_TRY_ASSIGN(const assets::asset_id id, resolve_prefab(*database, reference));
             CONJURE_TRY_ASSIGN(const u32 count, u32_or(invocation.args, "count", 1));
@@ -1129,7 +1129,7 @@ namespace conjure::editor::support {
         core::result<command_outcome> prefab_apply(command_invocation &invocation) {
             editor_context &context = invocation.context;
             scene::scene &scene = context.scene();
-            CONJURE_TRY_ASSIGN(const assets::asset_database *database, require_database(context));
+            CONJURE_TRY_ASSIGN(const assets::asset_database *database, commands_prefab_require_database(context));
             CONJURE_TRY_ASSIGN(const ecs::entity entity, resolve_entity(invocation, invocation.args["entity"]));
             const ecs::entity root = scene::prefab::instance_root_of(scene, entity);
             if (root.is_null()) {
@@ -1166,7 +1166,7 @@ namespace conjure::editor::support {
         core::result<command_outcome> prefab_revert(command_invocation &invocation) {
             editor_context &context = invocation.context;
             scene::scene &scene = context.scene();
-            CONJURE_TRY(require_database(context));
+            CONJURE_TRY(commands_prefab_require_database(context));
             CONJURE_TRY_ASSIGN(const ecs::entity entity, resolve_entity(invocation, invocation.args["entity"]));
             const ecs::entity root = scene::prefab::instance_root_of(scene, entity);
             const scene::prefab_instance *instance =

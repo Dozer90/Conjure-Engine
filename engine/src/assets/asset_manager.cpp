@@ -126,7 +126,7 @@ namespace {
         asset_event_callback callback = {};
     };
 
-    bool is_in_flight(asset_state state) noexcept {
+    bool asset_manager_is_in_flight(asset_state state) noexcept {
         return state == asset_state::QUEUED || state == asset_state::LOADING || state == asset_state::FINALISING ||
           state == asset_state::RELOADING;
     }
@@ -320,7 +320,8 @@ struct asset_manager::state {
             return false;
         }
         const asset_type_id current = slot.type.load(std::memory_order_acquire);
-        if (current == asset_type_id::INVALID && is_in_flight(slot.state.load(std::memory_order_acquire))) {
+        const asset_state slotState = slot.state.load(std::memory_order_acquire);
+        if (current == asset_type_id::INVALID && asset_manager_is_in_flight(slotState)) {
             write_slot(slot, *known);
         } else if (*known == current && data.pendingType == asset_type_id::INVALID) {
             data.provisional = false;
@@ -1188,7 +1189,7 @@ struct asset_manager::state {
             if (!dependencyLoaded.has_value() &&
               (dependencyLoaded.get_error().is(assets_error::TIMEOUT) ||
                 (dependencyLoaded.get_error().is(assets_error::CYCLIC_DEPENDENCY) &&
-                  is_in_flight(dependency->state.load(std::memory_order_acquire))))) {
+                  asset_manager_is_in_flight(dependency->state.load(std::memory_order_acquire))))) {
                 // Still FINALISING/RELOADING: the async pipeline finalises it once the dependency lands.
                 const bool listed = std::find(finalising.begin(), finalising.end(), slot.index) != finalising.end();
                 if (data.awaitingFinalise && !listed) {
@@ -1239,7 +1240,7 @@ struct asset_manager::state {
 
     [[nodiscard]] bool has_pending() const noexcept {
         for (u32 index = 0; index < slots.size(); ++index) {
-            if (is_in_flight(slots.at(index).state.load(std::memory_order_acquire))) {
+            if (asset_manager_is_in_flight(slots.at(index).state.load(std::memory_order_acquire))) {
                 return true;
             }
         }
@@ -1286,7 +1287,7 @@ struct asset_manager::state {
         for (u32 index = 0; index < slots.size(); ++index) {
             asset_slot &slot = slots.at(index);
             slot_data &data = slots.data(slot);
-            if (is_in_flight(slot.state.load(std::memory_order_acquire))) {
+            if (asset_manager_is_in_flight(slot.state.load(std::memory_order_acquire))) {
                 discard_in_flight(slot, data);
             }
         }
@@ -1350,7 +1351,7 @@ struct asset_manager::state {
                 }
             }
             const asset_state current = slot.state.load(std::memory_order_acquire);
-            if (current != asset_state::LOADED && !is_in_flight(current)) {
+            if (current != asset_state::LOADED && !asset_manager_is_in_flight(current)) {
                 continue;
             }
             const asset_type_id slotType = slot.type.load(std::memory_order_acquire);
@@ -1371,7 +1372,7 @@ struct asset_manager::state {
                 ++result.loaded;
                 result.bytesResident += slots.data(slot).payloadBytes;
             }
-            if (is_in_flight(current)) {
+            if (asset_manager_is_in_flight(current)) {
                 ++result.pending;
             }
             if (current == asset_state::FAILED) {

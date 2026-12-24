@@ -145,7 +145,7 @@ namespace conjure::editor {
         /// <summary>
         /// The path as UTF-8 with forward slashes, for a sentence the user reads.
         /// </summary>
-        [[nodiscard]] std::string utf8_text(const std::filesystem::path &path) {
+        [[nodiscard]] std::string editor_application_utf8_text(const std::filesystem::path &path) {
             const std::u8string text = path.generic_u8string();
             return std::string(text.begin(), text.end());
         }
@@ -168,7 +168,7 @@ namespace conjure::editor {
               core::json::object({
                 {"code", "PROJECT_OPEN_FAILED"},
                 {"message", message},
-                {"project", utf8_text(projectPath)},
+                {"project", editor_application_utf8_text(projectPath)},
               })
             );
         }
@@ -570,7 +570,7 @@ namespace conjure::editor {
         // initialise() logs the ERROR once the run's log file is held, so the file says why there is no project.
         mStartupProblem = std::format(
           "The project '{}' could not be opened: {}",
-          utf8_text(options.projectPath),
+          editor_application_utf8_text(options.projectPath),
           projectAlone.get_error().message()
         );
         mOptions.projectPath.clear();
@@ -700,7 +700,7 @@ namespace conjure::editor {
                 : std::format(
                     "project.open failed: {}; the previous project '{}' is open again",
                     failure,
-                    utf8_text(fallback)
+                    editor_application_utf8_text(fallback)
                   )
             );
         } else {

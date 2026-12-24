@@ -19,7 +19,7 @@ using namespace conjure;
 using namespace conjure::assets;
 
 namespace {
-    constexpr std::string_view META_SUFFIX = ".meta";
+    constexpr std::string_view ASSET_META_SUFFIX = ".meta";
     constexpr std::string_view KEY_SCHEMA = "schema";
     constexpr std::string_view KEY_UUID = "uuid";
     constexpr std::string_view KEY_IMPORTER = "importer";
@@ -56,12 +56,12 @@ const sub_asset_entry *asset_meta::find_sub_asset(std::string_view subPath) cons
 
 std::string conjure::assets::meta_path_of(std::string_view sourcePath) {
     std::string path(sourcePath);
-    path.append(META_SUFFIX);
+    path.append(ASSET_META_SUFFIX);
     return path;
 }
 
 bool conjure::assets::is_meta_path(std::string_view path) noexcept {
-    return core::str::ends_with(path, META_SUFFIX);
+    return core::str::ends_with(path, ASSET_META_SUFFIX);
 }
 
 core::result<asset_meta> conjure::assets::parse_asset_meta(std::string_view text) {

@@ -27,7 +27,7 @@ using namespace conjure::bindings::detail;
 
 namespace {
 
-    constexpr std::string_view CAMERA = "camera";
+    constexpr std::string_view ENTRIES_CAMERA_NAME = "camera";
     constexpr std::string_view TRANSFORM = "transform";
     constexpr std::string_view NON_FINITE = "non-finite input";
     constexpr std::string_view INVALID_CAMERA =
@@ -84,7 +84,7 @@ namespace {
       int32_t &status
     ) {
         const renderer::camera_component *camera = named_component_for_read<renderer::camera_component>(
-          id, packed, renderer::CAMERA_COMPONENT_TYPE_NAME, CAMERA, status
+          id, packed, renderer::CAMERA_COMPONENT_TYPE_NAME, ENTRIES_CAMERA_NAME, status
         );
         if (camera == nullptr) {
             return false;

@@ -60,7 +60,7 @@ namespace conjure::editor {
         /// <summary>
         /// A path from UTF-8 text, through char8_t: a narrow string would be read in the ANSI code page on Windows.
         /// </summary>
-        [[nodiscard]] std::filesystem::path path_from_utf8(std::string_view text) {
+        [[nodiscard]] std::filesystem::path user_settings_path_from_utf8(std::string_view text) {
             return std::filesystem::path(std::u8string(text.begin(), text.end()));
         }
 
@@ -182,7 +182,7 @@ namespace conjure::editor {
                       std::format("recentProjects[{}]: expected an object with a string root and a string name", index)
                     );
                 }
-                std::filesystem::path projectRoot = path_from_utf8(rootText.as_string());
+                std::filesystem::path projectRoot = user_settings_path_from_utf8(rootText.as_string());
                 if (!projectRoot.is_absolute()) {
                     return invalid_settings(std::format("recentProjects[{}].root: expected an absolute folder", index));
                 }

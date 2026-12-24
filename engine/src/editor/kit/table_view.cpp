@@ -37,9 +37,9 @@ namespace conjure::editor::kit {
         constexpr std::string_view SORT_DIRECTION_STATE = "sort.direction";
         constexpr std::string_view SORT_CHANGED_STATE = "sort.changed";
         constexpr std::string_view WIDTH_STATE = "width";
-        constexpr std::string_view DRAG_STATE = "drag";
+        constexpr std::string_view TABLE_VIEW_DRAG_STATE = "drag";
         constexpr std::string_view DRAG_MOST_STATE = "drag.most";
-        constexpr std::string_view DRAG_MOVED_STATE = "drag.moved";
+        constexpr std::string_view TABLE_VIEW_DRAG_MOVED_STATE = "drag.moved";
 
         // The column an order names before the header was ever clicked (no state yet).
         constexpr int NEVER_SORTED = -2;
@@ -49,11 +49,11 @@ namespace conjure::editor::kit {
         constexpr f32 DRAG_RESET = -1.0f;
 
         // A text is cut when it is wider than its room by more than this (painter::text_in's own tolerance).
-        constexpr f32 CUT_TOLERANCE = 1.0f / 16.0f;
+        constexpr f32 TABLE_VIEW_CUT_TOLERANCE = 1.0f / 16.0f;
 
         // A dragged column shown narrower than its dragged width by more than this was narrowed by the layout (a panel
         // narrowed after the drag); less is the arithmetic of placing the row.
-        constexpr f32 NARROWED_TOLERANCE = 1.0f / 16.0f;
+        constexpr f32 TABLE_VIEW_NARROWED_TOLERANCE = 1.0f / 16.0f;
 
         [[nodiscard]] ImGuiID state_key(u32 view, std::string_view name) {
             return ImHashStr(name.data(), name.size(), view);
@@ -114,7 +114,7 @@ namespace conjure::editor::kit {
                     continue;
                 }
                 const f32 shown = placed.box(index).extent;
-                if (shown < view_px(std::max(dragged, TABLE_MIN_COLUMN), tokens) - NARROWED_TOLERANCE) {
+                if (shown < view_px(std::max(dragged, TABLE_MIN_COLUMN), tokens) - TABLE_VIEW_NARROWED_TOLERANCE) {
                     state.SetFloat(key, shown / scale);
                 }
             }
@@ -488,20 +488,20 @@ namespace conjure::editor::kit {
             const bool justPressed = context.ActiveIdIsJustActivated && context.ActiveId != 0 &&
               (context.ActiveId == item.id() || context.ActiveId == rows.id);
             const f32 scale = std::max(tokens.scale, MIN_KIT_SCALE);
-            const ImGuiID movedKey = state_key(mId, DRAG_MOVED_STATE);
+            const ImGuiID movedKey = state_key(mId, TABLE_VIEW_DRAG_MOVED_STATE);
             const bool reset = hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
             if (reset) {
                 state.SetFloat(state_key(mId, WIDTH_STATE, index), 0.0f);
-                state.SetFloat(state_key(mId, DRAG_STATE, index), DRAG_RESET);
+                state.SetFloat(state_key(mId, TABLE_VIEW_DRAG_STATE, index), DRAG_RESET);
             } else if (held) {
                 // The bounds are taken as the drag starts, from the columns the press saw.
                 const f32 widest = (box.extent + room) / scale;
                 if (justPressed) {
-                    state.SetFloat(state_key(mId, DRAG_STATE, index), box.extent / scale);
+                    state.SetFloat(state_key(mId, TABLE_VIEW_DRAG_STATE, index), box.extent / scale);
                     state.SetFloat(state_key(mId, DRAG_MOST_STATE, index), widest);
                     state.SetBool(movedKey, false);
                 }
-                const f32 start = state.GetFloat(state_key(mId, DRAG_STATE, index), box.extent / scale);
+                const f32 start = state.GetFloat(state_key(mId, TABLE_VIEW_DRAG_STATE, index), box.extent / scale);
                 const f32 moved =
                   (context.IO.MousePos.x - context.IO.MouseClickedPos[ImGuiMouseButton_Left].x) / scale;
                 // Nothing is written until the pointer moves past the drag threshold, so a click, and its wobble of a
@@ -697,7 +697,7 @@ namespace conjure::editor::kit {
             const rect room{math::vec2(left, area.min.y), area.max};
             paint.text_in(role, room, ink(run.colour), run.text);
             const f32 width = run.text.empty() ? 0.0f : metrics.measure(role, run.text).x;
-            if (width > room.width() + CUT_TOLERANCE) {
+            if (width > room.width() + TABLE_VIEW_CUT_TOLERANCE) {
                 break;
             }
             left += width;

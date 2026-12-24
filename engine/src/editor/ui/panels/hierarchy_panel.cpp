@@ -34,7 +34,7 @@ namespace conjure::editor::ui {
         constexpr core::string_id CAMERA_COMPONENT("conjure.renderer.camera");
         constexpr core::string_id HIERARCHY_PANEL_SCRIPT_COMPONENT("conjure.scripting.script_component");
 
-        constexpr std::string_view STRIP_KEY = "filter_strip";
+        constexpr std::string_view HIERARCHY_PANEL_STRIP_KEY = "filter_strip";
         constexpr std::string_view UNTITLED = "Untitled";
         constexpr std::string_view UNNAMED = "Entity";
 
@@ -43,7 +43,7 @@ namespace conjure::editor::ui {
         constexpr std::string_view DUPLICATE_ITEM = "duplicate";
         constexpr std::string_view RENAME_ITEM = "rename";
         constexpr std::string_view ENABLED_ITEM = "enabled";
-        constexpr std::string_view FOCUS_ITEM = "focus";
+        constexpr std::string_view HIERARCHY_PANEL_FOCUS_ITEM = "focus";
         constexpr std::string_view MOVE_TO_ROOT_ITEM = "move_to_root";
         constexpr std::string_view DELETE_ITEM = "delete";
 
@@ -84,7 +84,7 @@ namespace conjure::editor::ui {
             return guid.has_value() ? guid->to_string() : std::string("");
         }
 
-        void destroy_selection(editor_context &context) {
+        void hierarchy_panel_destroy_selection(editor_context &context) {
             core::json::document guids = core::json::document::array();
             for (const core::uuid &guid : context.selection().guids()) {
                 guids.push_back(guid.to_string());
@@ -293,7 +293,7 @@ namespace conjure::editor::ui {
             frame.interactive = false;
             frame.hoverable = false;
             frame.focusable = false;
-            kit::widget_scope scope(STRIP_KEY, band, frame);
+            kit::widget_scope scope(HIERARCHY_PANEL_STRIP_KEY, band, frame);
             scope.describe(
               kit::colour_token::CLEAR,
               kit::colour_token::CLEAR,
@@ -333,7 +333,7 @@ namespace conjure::editor::ui {
             begin_rename(context, scene.find_guid(context.selection().primary()));
         }
         if (keys && deletePressed && !context.selection().empty()) {
-            destroy_selection(context);
+            hierarchy_panel_destroy_selection(context);
         }
         if (events.select.has_value()) {
             apply_select(context, events.select->row, events.select->mode);
@@ -509,7 +509,7 @@ namespace conjure::editor::ui {
               core::json::object({{"entity", guid}, {"enabled", !enabled}})
             );
         }
-        if (kit::menu_item(FOCUS_ITEM, {.label = "Focus"})) {
+        if (kit::menu_item(HIERARCHY_PANEL_FOCUS_ITEM, {.label = "Focus"})) {
             support::fire_command(context, "view.focus", core::json::object({{"entity", guid}}));
         }
         if (!scene.tree().parent_of(entity).is_null() && kit::menu_item(MOVE_TO_ROOT_ITEM, {.label = "Move to root"})) {

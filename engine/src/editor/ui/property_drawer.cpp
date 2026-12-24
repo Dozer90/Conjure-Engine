@@ -64,7 +64,7 @@ namespace conjure::editor::ui {
         /// <summary>
         /// What an integer field drags by per pixel without a step attribute.
         /// </summary>
-        constexpr f64 INTEGER_SPEED = 1.0;
+        constexpr f64 PROPERTY_DRAWER_INTEGER_SPEED = 1.0;
 
         /// <summary>
         /// What an angle drags by per pixel, in degrees: a rotation's Euler angles, and a float field with a unit and
@@ -275,7 +275,7 @@ namespace conjure::editor::ui {
             current = std::clamp(current, lower, upper);
             const Integer before = current;
             kit::number_field_props props = {};
-            props.speed = drag_speed(context, INTEGER_SPEED);
+            props.speed = drag_speed(context, PROPERTY_DRAWER_INTEGER_SPEED);
             props.minimum = static_cast<f64>(lower);
             props.maximum = static_cast<f64>(upper);
             props.marks = context.marks;
