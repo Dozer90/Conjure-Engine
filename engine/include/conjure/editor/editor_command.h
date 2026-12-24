@@ -16,6 +16,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 // Commands are data (docs/design/04_editor.md D2, D3, 2.1). Every mutation of the editor, whether it comes from
 // a panel, a protocol client, an --exec file or the undo stack, is a command_request handed to the
@@ -27,6 +28,11 @@ namespace conjure::editor {
     class command_dispatcher;
     class editor_context;
 
+    /// <summary>
+    /// The place of a file that undo keeps on disk (editor/core/undo_payload_store.h).
+    /// </summary>
+    class undo_payload;
+
     /// <summary>File identity shared by both directions of a local history operation.</summary>
     struct asset_edit;
 
@@ -36,12 +42,14 @@ namespace conjure::editor {
         u32 clientId = 0;                                   // 0 = the local UI
         u64 coalesceKey = 0;                                // non-zero: merge with the previous entry of equal key
         std::shared_ptr<asset_edit> fileEdit = {};            // shared with the inverse, local to history
+        std::vector<std::shared_ptr<undo_payload>> payloads = {};   // keep the undo files the args name
     };
 
     struct command_inverse {
         std::string name = "";
         core::json::document args = core::json::document::object();
         std::shared_ptr<asset_edit> fileEdit = {};             // shared across copies when undo pops a step
+        std::vector<std::shared_ptr<undo_payload>> payloads = {};   // keep the undo files the args name
     };
 
     struct command_outcome {

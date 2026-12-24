@@ -108,6 +108,7 @@ class CONJURE_API editor_context
 <tr><td>private</td><td><code class="signature">mUiHost</code></td><td><code class="signature"><a href="../editor-ui-host/editor-ui-host.html">editor_ui_host</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mUnattended</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mUndo</code></td><td><code class="signature"><a href="../undo-stack/undo-stack.html">undo_stack</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Undo<wbr>Payloads</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../editor-context.html">undo_<wbr>payload_<wbr>store</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>User<wbr>Config<wbr>Directory</code></td><td><code class="signature">std::filesystem::path</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>User<wbr>Settings</code></td><td><code class="signature"><a href="../user-settings/editor-user-settings.html">editor_user_settings</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mViewMode</code></td><td><code class="signature"><a href="../editor-context.html#symbol-editor-context-view-mode">view_mode</a></code></td><td><code class="signature">view_<wbr>mode::<wbr>THREE_<wbr>D</code></td><td></td></tr>
@@ -747,6 +748,12 @@ class CONJURE_API editor_context
 #### `undo` {#function-undo}
 
 <div class="function-declaration" id="function-undo-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../undo-stack/undo-stack.html">undo_stack</a> &amp;undo() <span class="k">noexcept</span>;</code></pre></div>
+
+#### `undo_payloads` {#function-undo-payloads}
+
+<div class="function-declaration" id="function-undo-payloads-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../editor-context.html">undo_payload_store</a> &amp;undo_payloads() <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The files the undo history keeps on disk (editor/core/undo_payload_store.h). A new one is made for each project that is opened.</p>
 
 #### `unregister_response_sink` {#function-unregister-response-sink}
 

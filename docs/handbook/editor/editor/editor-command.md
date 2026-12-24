@@ -60,6 +60,14 @@ class command_dispatcher;
 class editor_context;
 ```
 
+### `undo_payload` {#symbol-undo-payload}
+
+```cpp
+class undo_payload;
+```
+
+The place of a file that undo keeps on disk (editor/core/undo_payload_store.h).
+
 ## Functions
 
 ### Public

@@ -20,7 +20,8 @@ and outside `kit/` only the files listed under `kit_only_exceptions` in `tools/s
 ## Layout
 
 ```
-core/                  editor_context, background_imports, command_dispatcher, command_registry, undo_stack, play_controller,
+core/                  editor_context, background_imports, command_dispatcher, command_registry, undo_stack,
+                       undo_payload_store (private), play_controller,
                        persist_list, play_edit_log, picker, screenshot_service, headless_runner, editor_application,
                        editor_module_consumer, user_settings, editor_ui_host, theme, theme_library,
                        theme_colour_math (private), scene_view, overlay_shapes and box_select (private), ...
@@ -241,10 +242,33 @@ with recording suppressed. Coalescing merges consecutive single-command entries 
 inspector's drags), and inside an open transaction merges consecutive records of equal key and command (the
 gizmo's drag session is one step however many frames it lasted). Inverses that restore several subtrees
 (`entity.destroy_many`) are one `editor.batch` whose children run forwards in ascending sibling order, so
-surviving siblings keep their places. Play mode freezes the stack (`D9`): `play.start` captures a
+surviving siblings keep their places. The stack keeps at most 1024 steps, about 256 MiB of arguments, and 4 GiB
+together with the files its steps keep on disk; the oldest steps go first. Play mode freezes the stack (`D9`): `play.start` captures a
 `scene_snapshot`, `play.stop` restores it byte for byte and remaps the selection by guid. Both call
 `application::restore_configured_time_scale()` (19_ui_system.md 4.6): `play.start` before the scripts' OnCreate,
 so a scale OnCreate sets wins, and `play.stop` after OnDestroy, so a game's `Time.TimeScale` ends with its session.
+
+Files undo keeps on disk (F756). `undo_payload_store` holds them in `<project>/.conjure/undo/s<process>-<random>/`,
+one folder per editor session, made when the first file comes, marked by a lock file and removed with the store; the
+folder of an editor that crashed goes when the project is opened next, with a line in the log. A file is **moved** in
+when a command takes it out of the project and moved back when a step brings it back, so neither direction takes time
+or a second copy; it is copied only when the assets are on another drive or their mount is no folder on disk. An
+`undo_payload` is the place of one such file, empty while the file is in the project. A request names it in its
+arguments and holds it in `command_request::payloads` / `command_inverse::payloads`; the arguments alone
+(`editor.batch`, `support::batch_args`) are not enough to carry one. Because steps move files, `history.undo` and
+`redo` count each step they applied anew (`undo_stack::settle_step`): over the limit the redo steps furthest away go
+first, then the oldest undo steps.
+
+**A file that was moved out of the project is never deleted because its last holder goes.** Deleting is an act of its
+own: a limit pushes the step out, the history is cleared, a new edit drops the redo steps, the editor
+closes (all through `undo_entry::expire_files`), or the project has the contents again (a restore that is done, a
+rollback carried out to its end). In every other case the payload's destructor moves the file to
+`<project>/.conjure/recovered/` under its own name, numbered if that is taken, and a WARN names it. No sweep touches
+that folder. While a file moves, a note in the session's folder names it, so the next start rescues it should the
+editor end right then. A file that cannot be reached (an unplugged drive) is not "gone": the step stays.
+
+`<project>/.conjure` holds what belongs to one machine: the undo files, the cache, the agents' tokens. The editor makes
+the folder with a `.gitignore` of `*` when a project opens (`make_state_folder`) and leaves one that is there alone.
 
 Edits while playing (`D21`, code sweep F089). The restore takes back the scene and nothing on disk, so the
 dispatcher sorts what a handler returned by the command's flags while the stack is frozen:

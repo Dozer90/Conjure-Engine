@@ -34,6 +34,7 @@ struct command_inverse
 <tr><td>public</td><td><code class="signature">args</code></td><td><code class="signature"><a href="../../../engine/core/json/document/json-document.html">core::json::document</a></code></td><td><code class="signature">core::<wbr>json::<wbr>document::<wbr>object()</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">fileEdit</code></td><td><code class="signature">std::<wbr>shared_<wbr>ptr&lt;<wbr><a href="../editor-command.html">asset_<wbr>edit</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">name</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">payloads</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr>std::<wbr>shared_<wbr>ptr&lt;<wbr><a href="../editor-command.html">undo_<wbr>payload</a>&gt;&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 </tbody>
 </table>
 

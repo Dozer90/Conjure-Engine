@@ -1,0 +1,937 @@
+#include "editor/core/undo_payload_store.h"
+
+#include "conjure/editor/editor_error.h"
+#include "conjure/editor/log_category.h"
+
+#include "conjure/core/error.h"
+#include "conjure/core/log.h"
+#include "conjure/core/native_path.h"
+#include "conjure/core/process.h"
+#include "conjure/core/string_utils.h"
+#include "conjure/core/uuid.h"
+#include "conjure/core/vfs/file_system.h"
+#include "conjure/core/vfs/path_utils.h"
+
+#include <algorithm>
+#include <format>
+#include <fstream>
+#include <ios>
+#include <optional>
+#include <system_error>
+#include <utility>
+
+namespace conjure::editor {
+
+    namespace {
+        /// <summary>
+        /// A file of the undo folder and the name to rescue it under: a line of the note.
+        /// </summary>
+        struct moved_file {
+            std::string file = "";      // "0000000000000001.tmp"
+            std::string name = "";      // "stone.png"
+        };
+    }
+
+    struct undo_session {
+        std::filesystem::path recovered = {};       // <project>/.conjure/recovered
+        std::filesystem::path folder = {};          // <project>/.conjure/undo/s...; empty until made and once closed
+        std::vector<moved_file> stuck = {};         // files a rescue could not move: closing tries again
+        std::vector<std::string> rescued = {};      // where files went that no WARN has named yet
+        u32 scopes = 0;                             // undo_move_scope
+        bool noted = false;                         // the folder has a note
+    };
+
+    namespace {
+        constexpr std::string_view STATE_FOLDER = ".conjure";
+        constexpr std::string_view UNDO_FOLDER = "undo";
+        constexpr std::string_view RECOVERED_FOLDER = "recovered";
+        constexpr std::string_view LOCK_FILE_NAME = "session.lock";
+        constexpr std::string_view NOTE_FILE_NAME = "moving.txt";
+        constexpr std::string_view PAYLOAD_EXTENSION = ".tmp";
+
+        [[nodiscard]] std::string utf8_of(const std::filesystem::path &path) {
+            const std::u8string text = path.generic_u8string();
+            return std::string(reinterpret_cast<const char *>(text.data()), text.size());
+        }
+
+        [[nodiscard]] std::filesystem::path path_of(std::string_view text) {
+            return std::filesystem::path(std::u8string(text.begin(), text.end()));
+        }
+
+        [[nodiscard]] core::error undo_io_error(const std::string &message) {
+            return core::make_error(protocol_error_code::IO_ERROR, message);
+        }
+
+        /// <summary>
+        /// Whether 'name' is a session folder's: "s", the decimal id of its process, "-" and 8 hex digits. 'outProcess'
+        /// gets the id's digits.
+        /// </summary>
+        [[nodiscard]] bool is_session_name(std::string_view name, std::string_view &outProcess) noexcept {
+            constexpr usize HEX_DIGITS = 8;
+            const auto isDigit = [](char character) {
+                return character >= '0' && character <= '9';
+            };
+            const auto isHex = [&isDigit](char character) {
+                return isDigit(character) || (character >= 'a' && character <= 'f');
+            };
+            if (name.size() < HEX_DIGITS + 3 || name.front() != 's' || name[name.size() - HEX_DIGITS - 1] != '-') {
+                return false;
+            }
+            outProcess = name.substr(1, name.size() - HEX_DIGITS - 2);
+            return std::ranges::all_of(outProcess, isDigit) &&
+              std::ranges::all_of(name.substr(name.size() - HEX_DIGITS), isHex);
+        }
+
+        /// <summary>
+        /// Whether 'name' is a payload's: 16 hex digits and ".tmp".
+        /// </summary>
+        [[nodiscard]] bool is_payload_name(std::string_view name) noexcept {
+            constexpr usize HEX_DIGITS = 16;
+            return name.size() == HEX_DIGITS + PAYLOAD_EXTENSION.size() && name.ends_with(PAYLOAD_EXTENSION) &&
+              name.find_first_not_of("0123456789abcdef") == HEX_DIGITS;
+        }
+
+        /// <summary>
+        /// The name a rescued file gets: the last part of 'text', or 'file' when that names no file. A note comes from
+        /// disk, so its names are not trusted to stay in a folder.
+        /// </summary>
+        [[nodiscard]] std::string rescue_name(std::string_view text, std::string_view file) {
+            const std::string_view name = text.substr(text.find_last_of("/\\") + 1);
+            return std::string(core::vfs::path_utils::is_portable_name(name) ? name : file);
+        }
+
+        /// <summary>
+        /// Where 'path' of 'files' is on disk; std::nullopt for a file system that is no folder on disk.
+        /// </summary>
+        [[nodiscard]] std::optional<std::filesystem::path> path_on_disk(
+          const core::vfs::file_system &files,
+          std::string_view path
+        ) {
+            const auto *native = dynamic_cast<const core::vfs::native_file_system *>(&files);
+            if (native == nullptr) {
+                return std::nullopt;
+            }
+            core::result<std::filesystem::path> mapped = native->to_native(path);
+            if (!mapped.has_value()) {
+                return std::nullopt;
+            }
+            return std::move(mapped).value();
+        }
+
+        [[nodiscard]] core::result<void> copy_on_disk(
+          const std::filesystem::path &from,
+          const std::filesystem::path &to
+        ) {
+            std::error_code error = {};
+            std::filesystem::copy_file(core::native_path(from), core::native_path(to), error);
+            if (error) {
+                std::error_code ignored = {};
+                std::filesystem::remove(core::native_path(to), ignored);    // a part of it
+                return undo_io_error(std::format(
+                  "cannot write '{}': {}",
+                  utf8_of(to),
+                  core::system_error_message(error)
+                ));
+            }
+            return core::result<void>::success();
+        }
+
+        [[nodiscard]] core::result<u64> size_on_disk(const std::filesystem::path &path) {
+            std::error_code error = {};
+            const std::uintmax_t size = std::filesystem::file_size(core::native_path(path), error);
+            if (error) {
+                return undo_io_error(std::format(
+                  "cannot read '{}': {}",
+                  utf8_of(path),
+                  core::system_error_message(error)
+                ));
+            }
+            return static_cast<u64>(size);
+        }
+
+        [[nodiscard]] bool is_missing(const std::filesystem::path &path) {
+            const core::result<core::vfs::native_entry_kind> kind = core::vfs::native_kind_of(path);
+            return !kind.has_value() && kind.get_error().generic_code() == core::error_code::NOT_FOUND;
+        }
+
+        [[nodiscard]] bool is_there(const std::filesystem::path &path) {
+            return core::vfs::native_kind_of(path).has_value();
+        }
+
+        /// <summary>
+        /// Moves 'file' into the folder 'recovered' as 'name', or as "name (2)" and so on when that is taken. Where it
+        /// lies then; the reason when it stays where it is.
+        /// </summary>
+        [[nodiscard]] core::result<std::filesystem::path> move_to_recovered(
+          const std::filesystem::path &recovered,
+          const std::filesystem::path &file,
+          const std::string &name
+        ) {
+            constexpr u32 ATTEMPTS = 1000;
+            // The move makes the folder first, also for a file that is not there.
+            CONJURE_TRY(core::vfs::native_kind_of(file));
+            const std::string stem(core::vfs::path_utils::stem(name));
+            const std::string extension = name.substr(stem.size());
+            for (u32 attempt = 1; attempt <= ATTEMPTS; ++attempt) {
+                const std::filesystem::path target =
+                  recovered / path_of(attempt == 1 ? name : std::format("{} ({}){}", stem, attempt, extension));
+                const core::result<void> moved = core::vfs::move_native_entry(file, target);
+                if (moved.has_value()) {
+                    return target;
+                }
+                if (moved.get_error().generic_code() != core::error_code::ALREADY_EXISTS) {
+                    return core::error(moved.get_error());
+                }
+            }
+            return undo_io_error(std::format("every name for '{}' is taken", name));
+        }
+
+        /// <summary>
+        /// A 'path' in the folder 'recovered' as the Console shows it, from the project's folder on.
+        /// </summary>
+        [[nodiscard]] std::string shown(const std::filesystem::path &path, const std::filesystem::path &recovered) {
+            return std::format("{}/{}/{}", STATE_FOLDER, RECOVERED_FOLDER, utf8_of(path.lexically_relative(recovered)));
+        }
+
+        /// <summary>
+        /// One WARN about every file rescued since the last one.
+        /// </summary>
+        void report_rescued(undo_session &session) {
+            if (session.rescued.empty()) {
+                return;
+            }
+            constexpr usize SHOWN = 5;
+            const usize count = session.rescued.size();
+            std::string list = "";
+            for (usize index = 0; index < std::min(count, SHOWN); ++index) {
+                list += std::format("{}'{}'", index == 0 ? "" : ", ", session.rescued[index]);
+            }
+            if (count > SHOWN) {
+                list += std::format(" and {} more", count - SHOWN);
+            }
+            CONJURE_LOG_WARN(
+              LOG_EDITOR,
+              "Undo cannot bring back {} it had taken out of the project. Kept for you: {}.",
+              count == 1 ? std::string("a file") : std::format("{} files", count),
+              list
+            );
+            session.rescued.clear();
+        }
+
+        /// <summary>
+        /// Adds a line to the note of 'folder'. A note that cannot be written does not stop the move: it only matters
+        /// should the editor end before the move does.
+        /// </summary>
+        void append_note(const std::filesystem::path &folder, const moved_file &moved) {
+            std::ofstream stream(core::native_path(folder / NOTE_FILE_NAME), std::ios::binary | std::ios::app);
+            stream << moved.file << '\t' << moved.name << '\n';
+        }
+
+        /// <summary>
+        /// The files the note of 'folder' names. The folder may come with a project from anywhere, so nothing but the
+        /// names of payloads is taken from it.
+        /// </summary>
+        [[nodiscard]] std::vector<moved_file> read_note(const std::filesystem::path &folder) {
+            std::vector<moved_file> files = {};
+            std::ifstream stream(core::native_path(folder / NOTE_FILE_NAME), std::ios::binary);
+            std::string line = "";
+            while (std::getline(stream, line)) {
+                const usize end = line.find('\t');
+                const std::string file = line.substr(0, end);
+                const bool isKnown = std::ranges::any_of(files, [&file](const moved_file &known) {
+                    return known.file == file;
+                });
+                if (end != std::string::npos && is_payload_name(file) && !isKnown) {
+                    files.push_back({file, rescue_name(std::string_view(line).substr(end + 1), file)});
+                }
+            }
+            return files;
+        }
+
+        /// <summary>
+        /// Writes the note of 'session' anew: the files that are stuck, or no note when there are none.
+        /// </summary>
+        void rewrite_note(undo_session &session) {
+            static_cast<void>(core::vfs::remove_native_entry(session.folder / NOTE_FILE_NAME));
+            for (const moved_file &moved : session.stuck) {
+                append_note(session.folder, moved);
+            }
+            session.noted = !session.stuck.empty();
+        }
+
+        /// <summary>
+        /// Moves the files of 'session' that are stuck to the recovered folder. Those that still cannot be moved stay
+        /// stuck; one that is gone is forgotten.
+        /// </summary>
+        void rescue_stuck(undo_session &session) {
+            std::erase_if(session.stuck, [&session](const moved_file &moved) {
+                const std::filesystem::path file = session.folder / path_of(moved.file);
+                const core::result<std::filesystem::path> placed =
+                  move_to_recovered(session.recovered, file, moved.name);
+                if (placed.has_value()) {
+                    session.rescued.push_back(shown(placed.value(), session.recovered));
+                    return true;
+                }
+                return is_missing(file) && is_there(session.folder);
+            });
+        }
+
+        /// <summary>
+        /// Removes the folder of 'session' with what is in it: the undo files first, the lock file last, so that a
+        /// folder whose removal is cut short is found again. Files that are stuck are rescued before; while one stays,
+        /// so does the folder, with a note. With 'logs' a line says what went.
+        /// </summary>
+        void remove_session(undo_session &session, core::file_lock &lock, bool logs) {
+            rescue_stuck(session);
+            report_rescued(session);
+            if (!session.stuck.empty()) {
+                rewrite_note(session);
+                CONJURE_LOG_WARN(
+                  LOG_EDITOR,
+                  "The file of '{}' cannot be moved out of '{}'. The project's next start tries again.",
+                  session.stuck.front().name,
+                  utf8_of(session.folder)
+                );
+                lock.release();
+                return;
+            }
+            const core::result<std::vector<core::vfs::native_entry>> entries =
+              core::vfs::list_native_directory(session.folder);
+            if (!entries.has_value()) {
+                lock.release();
+                return;
+            }
+            const std::filesystem::path lockFile = session.folder / LOCK_FILE_NAME;
+            usize files = 0;
+            u64 bytes = 0;
+            bool isEmpty = true;
+            for (const core::vfs::native_entry &entry : entries.value()) {
+                if (entry.path.filename() == lockFile.filename()) {
+                    continue;
+                }
+                const bool isPayload = is_payload_name(utf8_of(entry.path.filename()));
+                const core::result<u64> size = isPayload ? size_on_disk(entry.path) : core::result<u64>(u64{0});
+                if (!core::vfs::remove_native_entry(entry.path, core::vfs::read_only_files::REMOVE).has_value()) {
+                    isEmpty = false;
+                } else if (isPayload) {
+                    ++files;
+                    bytes += size.has_value() ? size.value() : 0;
+                }
+            }
+            if (logs && files != 0) {
+                CONJURE_LOG_INFO(
+                  LOG_EDITOR,
+                  "Removed {} undo {} ({}) of an editor that did not close: '{}'.",
+                  files,
+                  files == 1 ? "file" : "files",
+                  core::str::format_bytes(bytes),
+                  utf8_of(session.folder)
+                );
+            }
+            if (!isEmpty) {
+                lock.release();
+                return;
+            }
+            if (!lock.held() || !lock.release_and_remove().has_value()) {
+                static_cast<void>(core::vfs::remove_native_entry(lockFile));
+            }
+            static_cast<void>(core::vfs::remove_native_entry(session.folder));
+        }
+    }
+
+    core::result<void> make_state_folder(const std::filesystem::path &projectRoot) {
+        const std::filesystem::path folder = projectRoot / STATE_FOLDER;
+        std::error_code error = {};
+        std::filesystem::create_directories(core::native_path(folder), error);
+        if (error) {
+            return undo_io_error(std::format(
+              "cannot make the folder '{}': {}",
+              utf8_of(folder),
+              core::system_error_message(error)
+            ));
+        }
+        constexpr std::string_view IGNORE_FILE = ".gitignore";
+        if (!is_missing(folder / IGNORE_FILE)) {
+            return core::result<void>::success();
+        }
+        const core::result<void> written = core::vfs::native_file_system(folder).write_text_file(IGNORE_FILE, "*\n");
+        if (!written.has_value()) {
+            CONJURE_LOG_WARN(
+              LOG_EDITOR,
+              "Git may see the files in '{}', which belong to this machine alone: {}.",
+              utf8_of(folder),
+              written.get_error().message()
+            );
+        }
+        return core::result<void>::success();
+    }
+
+    std::string name_beside(std::string_view path) {
+        namespace path_utils = core::vfs::path_utils;
+        // write_file_atomic() may add such a suffix once more.
+        constexpr usize MAX_NAME_BYTES = 255;
+        const std::string suffix = std::format(".tmp-{}", core::uuid::generate().to_string());
+        const std::string_view name = path_utils::filename(path);
+        const bool fits = name.size() + 2 * suffix.size() <= MAX_NAME_BYTES;
+        const std::string beside = std::format("{}{}", fits ? name : std::string_view(), suffix);
+        const std::string_view folder = path.substr(0, path.size() - name.size());
+        return std::string(folder) + beside;
+    }
+
+    core::result<void> place_beside(
+      core::vfs::file_system &files,
+      std::string_view beside,
+      std::string_view path
+    ) {
+        const std::optional<std::filesystem::path> from = path_on_disk(files, beside);
+        const std::optional<std::filesystem::path> to = path_on_disk(files, path);
+        // Unlike a rename of the file system, the move never replaces a file that came there meanwhile.
+        const core::result<void> placed = from.has_value() && to.has_value()
+          ? core::vfs::move_native_entry(*from, *to)
+          : files.rename(beside, path);
+        if (!placed.has_value()) {
+            static_cast<void>(files.remove(beside));
+        }
+        return placed;
+    }
+
+    bool is_read_only_file(const core::vfs::file_system &files, std::string_view path) {
+        const std::optional<std::filesystem::path> file = path_on_disk(files, path);
+        if (!file.has_value()) {
+            return false;
+        }
+        std::error_code error = {};
+        const std::filesystem::file_status status = std::filesystem::status(core::native_path(*file), error);
+        constexpr std::filesystem::perms ANY_WRITE = std::filesystem::perms::owner_write |
+          std::filesystem::perms::group_write | std::filesystem::perms::others_write;
+        return !error && status.permissions() != std::filesystem::perms::unknown &&
+          (status.permissions() & ANY_WRITE) == std::filesystem::perms::none;
+    }
+
+    core::result<bool> is_placed_file(
+      const undo_payload &payload,
+      const core::vfs::file_system &files,
+      std::string_view path,
+      bool strict
+    ) {
+        const std::optional<std::filesystem::path> file = path_on_disk(files, path);
+        if (!payload.mPlaced.has_value() || !file.has_value()) {
+            return false;
+        }
+        const core::result<core::vfs::native_file_identity> now = core::vfs::identify_native_file(*file);
+        if (!now.has_value()) {
+            if (now.get_error().generic_code() == core::error_code::NOT_FOUND) {
+                return false;
+            }
+            return undo_io_error(now.get_error().message());
+        }
+        const core::vfs::native_file_identity &noted = *payload.mPlaced;
+        return now.value().same_file_and_time(noted) && (!strict || now.value().changeTime == noted.changeTime);
+    }
+
+    /*===========================================================================*/
+    /*===========================================================================*/
+    // undo_payload
+
+    undo_payload::undo_payload(
+      std::shared_ptr<undo_session> session,
+      std::string name,
+      std::string_view asset,
+      undo_payload_use use
+    ) :
+        mSession(std::move(session)),
+        mName(std::move(name)),
+        mAsset(asset),
+        mUse(use) {}
+
+    undo_payload::~undo_payload() {
+        if (mExpired) {
+            discard();
+        }
+        rescue();
+    }
+
+    void undo_payload::discard() noexcept {
+        if (!stored()) {
+            return;
+        }
+        // One that cannot be removed goes with the session's folder, now or when the project is opened next.
+        static_cast<void>(core::vfs::remove_native_entry(mFile, core::vfs::read_only_files::REMOVE));
+        mFile.clear();
+        mByteSize = 0;
+    }
+
+    void undo_payload::rescue() {
+        if (!stored()) {
+            return;
+        }
+        const std::filesystem::path file = std::exchange(mFile, {});
+        mByteSize = 0;
+        if (mSession->folder.empty()) {
+            return;     // the store has closed, and removed the files
+        }
+        const std::string name = rescue_name(mAsset, mName);
+        const core::result<std::filesystem::path> moved = move_to_recovered(mSession->recovered, file, name);
+        if (moved.has_value()) {
+            mSession->rescued.push_back(shown(moved.value(), mSession->recovered));
+            if (mSession->scopes == 0) {
+                report_rescued(*mSession);
+            }
+            return;
+        }
+        if (is_missing(file) && is_there(file.parent_path())) {
+            return;     // somebody deleted it
+        }
+        CONJURE_LOG_WARN(
+          LOG_EDITOR,
+          "Undo cannot bring back '{}' and could not move its file to '{}/{}': {}. It stays at '{}'; closing the "
+          "project tries again.",
+          mAsset,
+          STATE_FOLDER,
+          RECOVERED_FOLDER,
+          moved.get_error().message(),
+          utf8_of(file)
+        );
+        mSession->stuck.push_back({mName, name});
+        append_note(mSession->folder, mSession->stuck.back());
+        mSession->noted = true;
+    }
+
+    /*===========================================================================*/
+    /*===========================================================================*/
+    // undo_move_scope
+
+    undo_move_scope::undo_move_scope(const undo_payload_store &store) :
+        mSession(store.mSession) {
+        ++mSession->scopes;
+    }
+
+    undo_move_scope::~undo_move_scope() {
+        --mSession->scopes;
+        if (mSession->scopes != 0) {
+            return;
+        }
+        if (mSession->noted && !mSession->folder.empty()) {
+            rewrite_note(*mSession);
+        }
+        report_rescued(*mSession);
+    }
+
+    /*===========================================================================*/
+    /*===========================================================================*/
+    // undo_payload_store
+
+    undo_payload_store::undo_payload_store(const std::filesystem::path &projectRoot) :
+        mProject(projectRoot),
+        mSession(std::make_shared<undo_session>()) {
+        if (projectRoot.empty()) {
+            return;
+        }
+        mSession->recovered = projectRoot / STATE_FOLDER / RECOVERED_FOLDER;
+        remove_dead_sessions();
+    }
+
+    undo_payload_store::~undo_payload_store() {
+        if (mSession->folder.empty()) {
+            return;
+        }
+        remove_session(*mSession, mLock, false);
+        mSession->folder.clear();
+    }
+
+    core::result<void> undo_payload_store::prepare() {
+        if (!available()) {
+            return undo_io_error("no project is open to keep undo files in");
+        }
+        const std::filesystem::path &folder = mSession->folder;
+        if (folder.empty()) {
+            return make_session();
+        }
+        // A volume without locks has no lock file to miss (make_session).
+        const std::filesystem::path lockFile = folder / LOCK_FILE_NAME;
+        const core::result<core::vfs::native_entry_kind> seen =
+          core::vfs::native_kind_of(mLock.held() ? lockFile : folder);
+        if (seen.has_value()) {
+            return core::result<void>::success();
+        }
+        if (seen.get_error().generic_code() != core::error_code::NOT_FOUND) {
+            return undo_io_error(std::format("cannot reach '{}': {}", utf8_of(folder), seen.get_error().message()));
+        }
+        if (!is_there(folder)) {
+            return make_session();      // somebody deleted the folder, with the files that were in it
+        }
+        // Only the lock file is gone. Without a new one no later start would clean this folder up.
+        core::result<core::file_lock> lock = core::file_lock::try_acquire(lockFile, core::file_lock_open::CREATE);
+        if (!lock.has_value() || !lock.value().held()) {
+            return undo_io_error(std::format(
+              "cannot lock '{}': {}",
+              utf8_of(folder),
+              lock.has_value() ? "another program holds its lock file" : lock.get_error().message()
+            ));
+        }
+        mLock = std::move(lock).value();
+        return core::result<void>::success();
+    }
+
+    core::result<void> undo_payload_store::make_session() {
+        CONJURE_TRY(make_state_folder(mProject));
+        const std::filesystem::path root = mProject / STATE_FOLDER / UNDO_FOLDER;
+        std::error_code error = {};
+        std::filesystem::create_directories(core::native_path(root), error);
+        if (error) {
+            return undo_io_error(std::format(
+              "cannot make the folder '{}': {}",
+              utf8_of(root),
+              core::system_error_message(error)
+            ));
+        }
+        constexpr u32 ATTEMPTS = 4;
+        std::string failure = "every name tried is taken";
+        for (u32 attempt = 0; attempt < ATTEMPTS; ++attempt) {
+            const std::filesystem::path session = root / std::format(
+              "s{}-{:08x}",
+              core::current_process_id(),
+              static_cast<u32>(core::uuid::generate().high() >> 32)
+            );
+            const bool made = std::filesystem::create_directory(core::native_path(session), error);
+            if (error) {
+                return undo_io_error(std::format(
+                  "cannot make the folder '{}': {}",
+                  utf8_of(session),
+                  core::system_error_message(error)
+                ));
+            }
+            if (!made) {
+                continue;
+            }
+            core::result<core::file_lock> lock = core::file_lock::try_acquire(
+              session / LOCK_FILE_NAME,
+              core::file_lock_open::CREATE
+            );
+            // A volume without locks keeps the files all the same: nothing tells them from a live editor's later, so
+            // the folder of a crashed editor stays there.
+            const bool isHeld = lock.has_value() && lock.value().held();
+            if (isHeld || (!lock.has_value() && lock.get_error().generic_code() == core::error_code::UNSUPPORTED)) {
+                mLock = isHeld ? std::move(lock).value() : core::file_lock();
+                mSession->folder = session;
+                return core::result<void>::success();
+            }
+            // Another editor that starts now may have removed the folder while it was still empty.
+            failure = lock.has_value() ? "another program holds its lock file" : lock.get_error().message();
+            std::error_code ignored = {};
+            std::filesystem::remove(core::native_path(session), ignored);
+        }
+        return undo_io_error(std::format("cannot make a folder in '{}': {}", utf8_of(root), failure));
+    }
+
+    std::shared_ptr<undo_payload> undo_payload_store::reserve(undo_payload_use use, std::string_view asset) {
+        if (mLive.size() >= mPruneAt) {
+            std::erase_if(mLive, [](const auto &entry) {
+                return entry.second.expired();
+            });
+            mPruneAt = std::max<usize>(64, mLive.size() * 2);
+        }
+        const std::string name = std::format("{:016x}{}", mNextIndex, PAYLOAD_EXTENSION);
+        auto payload = std::make_shared<undo_payload>(mSession, name, asset, use);
+        ++mNextIndex;
+        mLive.emplace(name, payload);
+        return payload;
+    }
+
+    std::shared_ptr<undo_payload> undo_payload_store::find(std::string_view name) const {
+        const auto found = mLive.find(std::string(name));
+        return found != mLive.end() ? found->second.lock() : nullptr;
+    }
+
+    undo_file_state undo_payload_store::state_of(const undo_payload &payload) const {
+        if (payload.mMemory.has_value()) {
+            return undo_file_state::INTACT;
+        }
+        if (!payload.stored()) {
+            return undo_file_state::GONE;
+        }
+        const core::result<core::vfs::native_entry_kind> kind = core::vfs::native_kind_of(payload.mFile);
+        if (!kind.has_value()) {
+            // A drive that is unplugged says "not found" of everything on it, the folder included.
+            return is_missing(payload.mFile) && is_there(payload.mFile.parent_path())
+              ? undo_file_state::GONE
+              : undo_file_state::UNREACHABLE;
+        }
+        if (kind.value() != core::vfs::native_entry_kind::REGULAR_FILE) {
+            return undo_file_state::CHANGED;
+        }
+        const core::result<u64> size = size_on_disk(payload.mFile);
+        if (!size.has_value()) {
+            return undo_file_state::UNREACHABLE;
+        }
+        return size.value() == payload.mByteSize ? undo_file_state::INTACT : undo_file_state::CHANGED;
+    }
+
+    void undo_payload_store::remember(const std::shared_ptr<undo_payload> &payload, std::vector<std::byte> bytes) {
+        if (bytes.size() > REMEMBERED_FILE_LIMIT) {
+            return;
+        }
+        payload->mMemory = std::move(bytes);
+        std::erase_if(mRemembered, [&payload](const std::weak_ptr<undo_payload> &entry) {
+            const std::shared_ptr<undo_payload> other = entry.lock();
+            return other == nullptr || other == payload;
+        });
+        mRemembered.push_back(payload);
+        const auto size_of = [](const std::shared_ptr<undo_payload> &remembered) {
+            return remembered != nullptr && remembered->mMemory.has_value() ? remembered->mMemory->size() : usize{0};
+        };
+        usize total = 0;
+        for (const std::weak_ptr<undo_payload> &entry : mRemembered) {
+            total += size_of(entry.lock());
+        }
+        while (total > REMEMBERED_LIMIT || mRemembered.size() > REMEMBERED_COUNT) {
+            const std::shared_ptr<undo_payload> oldest = mRemembered.front().lock();
+            total -= size_of(oldest);
+            if (oldest != nullptr) {
+                oldest->mMemory.reset();
+            }
+            mRemembered.pop_front();
+        }
+    }
+
+    core::result<void> undo_payload_store::store(undo_payload &payload, std::span<const std::byte> bytes) {
+        CONJURE_TRY(prepare());
+        payload.rescue();
+        core::vfs::native_file_system folder(mSession->folder);
+        const core::result<void> written = folder.write_file(payload.name(), bytes);
+        if (!written.has_value()) {
+            static_cast<void>(folder.remove(payload.name()));
+            return undo_io_error(std::format(
+              "cannot keep a file in '{}': {}",
+              utf8_of(mSession->folder),
+              written.get_error().message()
+            ));
+        }
+        payload.mFile = file_of(payload);
+        payload.mByteSize = bytes.size();
+        return core::result<void>::success();
+    }
+
+    void undo_payload_store::note_move(const undo_payload &payload) const {
+        append_note(mSession->folder, {payload.mName, rescue_name(payload.mAsset, payload.mName)});
+        mSession->noted = true;
+    }
+
+    core::result<bool> undo_payload_store::take(
+      undo_payload &payload,
+      core::vfs::file_system &files,
+      std::string_view path
+    ) {
+        if (payload.use() == undo_payload_use::COPY && payload.stored()) {
+            return false;
+        }
+        CONJURE_TRY(prepare());
+        payload.rescue();
+        const std::optional<std::filesystem::path> source = path_on_disk(files, path);
+        if (!source.has_value()) {
+            const core::result<std::vector<std::byte>> bytes = files.read_file(path);
+            if (!bytes.has_value()) {
+                return undo_io_error(std::format("cannot read '{}': {}", path, bytes.get_error().message()));
+            }
+            CONJURE_TRY(store(payload, bytes.value()));
+            return false;
+        }
+        const undo_move_scope moving(*this);
+        CONJURE_TRY_ASSIGN(const u64 size, size_on_disk(*source));
+        const std::filesystem::path target = file_of(payload);
+        // A link stays where it is, its file is copied: moved, it would name another place.
+        const core::result<core::vfs::native_entry_kind> kind = core::vfs::native_kind_of(*source);
+        bool moved = false;
+        if (kind.has_value() && kind.value() == core::vfs::native_entry_kind::REGULAR_FILE) {
+            note_move(payload);
+            moved = core::vfs::move_native_entry(*source, target).has_value();
+        }
+        if (!moved) {
+            CONJURE_TRY(copy_on_disk(*source, target));
+        }
+        payload.mFile = target;
+        payload.mByteSize = size;
+        return moved;
+    }
+
+    core::result<void> undo_payload_store::give_back(
+      undo_payload &payload,
+      core::vfs::file_system &files,
+      std::string_view path
+    ) {
+        const undo_move_scope moving(*this);
+        const std::optional<std::filesystem::path> target = path_on_disk(files, path);
+        const bool mayMove = payload.stored() && payload.use() != undo_payload_use::COPY && target.has_value();
+        if (mayMove && file_is_intact(payload)) {
+            note_move(payload);
+            if (core::vfs::move_native_entry(payload.mFile, *target).has_value()) {
+                payload.mFile.clear();
+                payload.mByteSize = 0;
+                note_placed(payload, files, path);
+                return core::result<void>::success();
+            }
+        }
+        if (target.has_value() ? is_there(*target) : files.exists(path)) {
+            return undo_io_error(std::format("cannot write '{}': something is there already", path));
+        }
+        CONJURE_TRY_ASSIGN(const std::string beside, write_beside(payload, files, path));
+        return place_copy(payload, files, beside, path);
+    }
+
+    core::result<std::string> undo_payload_store::copy_beside(
+      const undo_payload &payload,
+      core::vfs::file_system &files,
+      std::string_view path
+    ) {
+        const std::optional<std::filesystem::path> target = path_on_disk(files, path);
+        if (payload.stored() && payload.use() != undo_payload_use::COPY && target.has_value()) {
+            const core::result<core::vfs::native_file_identity> kept = core::vfs::identify_native_file(payload.mFile);
+            const core::result<core::vfs::native_file_identity> there = core::vfs::identify_native_file(*target);
+            if (kept.has_value() && there.has_value() && kept.value().volume == there.value().volume) {
+                return std::string();
+            }
+        }
+        return write_beside(payload, files, path);
+    }
+
+    core::result<std::string> undo_payload_store::write_beside(
+      const undo_payload &payload,
+      core::vfs::file_system &files,
+      std::string_view path
+    ) {
+        switch (state_of(payload)) {
+            case undo_file_state::INTACT:
+                break;
+            case undo_file_state::GONE:
+                return undo_io_error(std::format("the copy undo kept of '{}' is gone", path));
+            case undo_file_state::CHANGED:
+                return undo_io_error(std::format("another program changed the copy undo kept of '{}'", path));
+            case undo_file_state::UNREACHABLE:
+                return undo_io_error(std::format("cannot reach the copy undo kept of '{}'", path));
+        }
+        const bool hasFile = file_is_intact(payload);
+        std::string beside = name_beside(path);
+        const std::optional<std::filesystem::path> target = path_on_disk(files, beside);
+        if (hasFile && target.has_value()) {
+            std::error_code ignored = {};
+            std::filesystem::create_directories(core::native_path(target->parent_path()), ignored);
+            CONJURE_TRY(copy_on_disk(payload.mFile, *target));
+            // The file in the undo folder may go once this copy is in place, so it has to be on the drive by then.
+            const core::result<void> flushed = core::vfs::flush_native_file(*target);
+            if (!flushed.has_value()) {
+                static_cast<void>(core::vfs::remove_native_entry(*target, core::vfs::read_only_files::REMOVE));
+                return undo_io_error(std::format("cannot write '{}': {}", path, flushed.get_error().message()));
+            }
+            return beside;
+        }
+        std::vector<std::byte> bytes = {};
+        if (hasFile) {
+            core::result<std::vector<std::byte>> read =
+              core::vfs::native_file_system(mSession->folder, true).read_file(payload.name());
+            if (!read.has_value()) {
+                return undo_io_error(std::format(
+                  "cannot read the copy undo kept of '{}': {}",
+                  path,
+                  read.get_error().message()
+                ));
+            }
+            bytes = std::move(read).value();
+        } else {
+            bytes = *payload.mMemory;
+        }
+        const core::result<void> written = files.write_file_atomic(beside, bytes);
+        if (!written.has_value()) {
+            return undo_io_error(std::format("cannot write '{}': {}", path, written.get_error().message()));
+        }
+        return beside;
+    }
+
+    core::result<void> undo_payload_store::place_copy(
+      undo_payload &payload,
+      core::vfs::file_system &files,
+      std::string_view beside,
+      std::string_view path
+    ) {
+        const core::result<void> placed = place_beside(files, beside, path);
+        if (!placed.has_value()) {
+            return undo_io_error(std::format("cannot write '{}': {}", path, placed.get_error().message()));
+        }
+        note_placed(payload, files, path);
+        if (payload.use() != undo_payload_use::COPY) {
+            payload.discard();      // the project has the file again
+        }
+        return core::result<void>::success();
+    }
+
+    void undo_payload_store::note_placed(
+      undo_payload &payload,
+      const core::vfs::file_system &files,
+      std::string_view path
+    ) const {
+        payload.mPlaced.reset();
+        const std::optional<std::filesystem::path> file = path_on_disk(files, path);
+        if (!file.has_value()) {
+            return;
+        }
+        const core::result<core::vfs::native_file_identity> identity = core::vfs::identify_native_file(*file);
+        if (identity.has_value()) {
+            payload.mPlaced = identity.value();
+        }
+    }
+
+    bool undo_payload_store::file_is_intact(const undo_payload &payload) const {
+        if (!payload.stored()) {
+            return false;
+        }
+        const core::result<u64> size = size_on_disk(payload.mFile);
+        return size.has_value() && size.value() == payload.mByteSize;
+    }
+
+    std::filesystem::path undo_payload_store::file_of(const undo_payload &payload) const {
+        return mSession->folder / payload.mName;
+    }
+
+    void undo_payload_store::remove_dead_sessions() const {
+        const core::result<std::vector<core::vfs::native_entry>> entries =
+          core::vfs::list_native_directory(mProject / STATE_FOLDER / UNDO_FOLDER);
+        if (!entries.has_value()) {
+            return;     // no undo folder yet
+        }
+        constexpr usize MOST_REMOVED = 8;       // a start must not wait for the leftovers of many crashes
+        const std::string self = std::to_string(core::current_process_id());
+        usize removed = 0;
+        for (const core::vfs::native_entry &entry : entries.value()) {
+            const std::string name = utf8_of(entry.path.filename());
+            std::string_view process = {};
+            // This process's own sessions are alive, and a network drive may give a process its own lock again.
+            if (entry.kind != core::vfs::native_entry_kind::DIRECTORY || !is_session_name(name, process) ||
+                process == self) {
+                continue;
+            }
+            core::result<core::file_lock> lock = core::file_lock::try_acquire(
+              entry.path / LOCK_FILE_NAME,
+              core::file_lock_open::EXISTING
+            );
+            if (!lock.has_value()) {
+                if (lock.get_error().generic_code() == core::error_code::NOT_FOUND) {
+                    // Without a lock file its editor may be about to make one: only an empty folder goes.
+                    std::error_code ignored = {};
+                    std::filesystem::remove(core::native_path(entry.path), ignored);
+                }
+                continue;
+            }
+            if (!lock.value().held()) {
+                continue;       // another editor has the project open
+            }
+            undo_session dead = {};
+            dead.recovered = mSession->recovered;
+            dead.folder = entry.path;
+            dead.stuck = read_note(entry.path);
+            remove_session(dead, lock.value(), true);
+            ++removed;
+            if (removed == MOST_REMOVED) {
+                return;
+            }
+        }
+    }
+}

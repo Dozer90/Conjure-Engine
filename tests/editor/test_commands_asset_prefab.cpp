@@ -49,6 +49,7 @@
 #include "conjure/scene/prefab.h"
 #include "conjure/scene/register.h"
 #include "editor/core/commands/command_support.h"
+#include "editor/core/undo_payload_store.h"
 
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     #include "conjure/scripting/script_class_registry.h"
@@ -9903,6 +9904,24 @@ TEST_SUITE("editor/commands_asset_prefab") {
         CHECK(model_prefab_ids(editor, {"Different", "Blade"}) == ids);
     }
 #endif
+
+    TEST_CASE("history.list - an entry reports the bytes it keeps on disk") {
+        editor_test::headless_editor editor = {};
+        undo_payload_store &store = editor.context().undo_payloads();
+        const std::shared_ptr<undo_payload> payload = store.reserve(undo_payload_use::UNDO, "assets://stone.bin");
+        CONJURE_REQUIRE_OK(store.store(*payload, std::vector<std::byte>(3000)));
+        undo_entry entry = {};
+        entry.label = "Keeps a file";
+        entry.undo.push_back({"editor.state", core::json::document::object()});
+        entry.undo.back().payloads.push_back(payload);
+        entry.redo.push_back({"editor.state", core::json::document::object()});
+        editor.context().undo().push(std::move(entry));
+        const core::json::document listed = editor.ok("history.list");
+        const core::json::value last = listed.root()["entries"][listed.root()["entries"].size() - 1];
+        CHECK(last["diskBytes"].as_u64() == 3000);
+        CHECK(last["bytes"].as_u64() > 0);
+        CHECK(last["bytes"].as_u64() < 3000);
+    }
 
     TEST_CASE("regression - #296 the undo of an asset.delete of a file no importer reads puts it back") {
         // A file no importer reads is restored without an import, so the undo keeps the file's only copy.

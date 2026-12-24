@@ -152,6 +152,20 @@ namespace conjure::editor::support {
                     );
                     CONJURE_LOG_INFO(LOG_EDITOR, "Undo: {}.", gone);
                     note(gone);
+                } else if (const usize trimmed = stack.settle_step(undo); trimmed != 0) {
+                    redoDropped += trimmed;
+                    const std::string gone = undo && !stack.can_redo()
+                      ? std::format(
+                          "'{}' cannot be redone: its files were too large to keep for redo, so redo starts again here",
+                          entry->label
+                        )
+                      : std::format(
+                          "The undo history needed room for the files of '{}', so its last {} can no longer be redone",
+                          entry->label,
+                          trimmed == 1 ? "step" : std::format("{} steps", trimmed)
+                        );
+                    CONJURE_LOG_INFO(LOG_EDITOR, "{}: {}.", verb, gone);
+                    note(gone);
                 }
                 // The dirty flag follows what the step changed: each inverse or replay marks the scene through the
                 // dispatcher unless it changes only the project's files (ON_DISK, code sweep F473).
@@ -202,6 +216,7 @@ namespace conjure::editor::support {
                   {"clientId", all[index]->clientId},
                   {"commands", all[index]->redo.size()},
                   {"bytes", all[index]->byteSize},
+                  {"diskBytes", all[index]->diskBytes},
                 }));
             }
             command_outcome outcome = {};
@@ -282,7 +297,8 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "history.list",
-            "The undo entries (newest last) and the cursor.",
+            "The undo entries (newest last) and the cursor. bytes is about what an entry takes in memory, diskBytes "
+            "what its files take in the project's undo folder.",
             R"({"type":"object","properties":{"limit":{"type":"integer","minimum":1}}})",
             R"({"type":"object","properties":{"entries":{"type":"array"},"cursor":{"type":"integer"}}})",
             command_flags::READ_ONLY,

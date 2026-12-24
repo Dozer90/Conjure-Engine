@@ -1892,6 +1892,7 @@ nav:
                   - handbook/editor/editor/undo-stack.md
                   - "transaction_scope": handbook/editor/editor/undo-stack/transaction-scope.md
                   - "undo_entry": handbook/editor/editor/undo-stack/undo-entry.md
+                  - "undo_size": handbook/editor/editor/undo-stack/undo-size.md
                   - "undo_stack": handbook/editor/editor/undo-stack/undo-stack.md
           - Protocol:
               - handbook/editor/protocol.md

@@ -146,6 +146,8 @@ set(CONJURE_EDITOR_CORE_SOURCES
     core/theme_colour_math.cpp
     core/theme_colour_math.h
     core/theme_library.cpp
+    core/undo_payload_store.cpp
+    core/undo_payload_store.h
     core/undo_stack.cpp
     core/user_paths.cpp
     core/user_paths.h

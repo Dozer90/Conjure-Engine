@@ -195,6 +195,7 @@ namespace conjure::editor::ui {
     std::string_view history_panel::entry_hint(const undo_entry &entry, bool frozen) {
         const usize undo = entry.undo.size();
         const usize redo = entry.redo.size();
+        const u64 bytes = entry.byteSize + entry.diskBytes;
         const std::format_to_n_result written = std::format_to_n(
           mHint.data(),
           static_cast<std::ptrdiff_t>(mHint.size()),
@@ -203,8 +204,8 @@ namespace conjure::editor::ui {
           display::noun_for(undo, "command", "commands"),
           redo,
           display::noun_for(redo, "command", "commands"),
-          entry.byteSize,
-          display::noun_for(entry.byteSize, "byte", "bytes"),
+          bytes,
+          display::noun_for(bytes, "byte", "bytes"),
           frozen ? "\n" : "",
           frozen ? FROZEN_HINT : std::string_view()
         );
@@ -221,6 +222,8 @@ namespace conjure::editor::ui {
             mFooterEnd.assign("Frozen while playing");
             return;
         }
-        mFooterEnd.assign(write_count(text, {}, stack.byte_size() / 1024, " KiB"));
+        const u64 bytes = stack.total_size();
+        const bool large = bytes >= 10 * MIB;
+        mFooterEnd.assign(write_count(text, {}, bytes / (large ? MIB : KIB), large ? " MiB" : " KiB"));
     }
 }

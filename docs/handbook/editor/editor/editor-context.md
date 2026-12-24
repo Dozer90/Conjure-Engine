@@ -120,6 +120,14 @@ class renderer;
 class script_runtime;
 ```
 
+### `undo_payload_store` {#symbol-undo-payload-store}
+
+```cpp
+class undo_payload_store;
+```
+
+The files undo keeps on disk (editor/core/undo_payload_store.h).
+
 ## Constants
 
 | Name | Type | Value | Description |

@@ -49,15 +49,18 @@ class CONJURE_API undo_stack
 <tbody>
 <tr><td>public</td><td><code class="signature">DEFAULT_<wbr>BYTE_<wbr>BUDGET</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> <a href="../../../engine/core/types.html#symbol-usize">usize</a></code></td><td><code class="signature"><span class="mi">256</span> * MIB</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">DEFAULT_<wbr>MAX_<wbr>DEPTH</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> <a href="../../../engine/core/types.html#symbol-usize">usize</a></code></td><td><code class="signature"><span class="mi">1024</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">DEFAULT_<wbr>SIZE_<wbr>LIMIT</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> <a href="../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">4</span> * <a href="../../../engine/core/types.html#symbol-u64">u64</a>{GIB}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mByteBudget</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-usize">usize</a></code></td><td><code class="signature">DEFAULT_<wbr>BYTE_<wbr>BUDGET</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mBytes</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-usize">usize</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mCursor</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-usize">usize</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mDiskBytes</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mEntries</code></td><td><code class="signature">std::deque&lt;<a href="undo-entry.html">undo_entry</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFrozen</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mMaxDepth</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-usize">usize</a></code></td><td><code class="signature">DEFAULT_<wbr>MAX_<wbr>DEPTH</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Retry<wbr>Revision</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mRetryUndo</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mRevision</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mSizeLimit</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature">DEFAULT_<wbr>SIZE_<wbr>LIMIT</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mSourceOf</code></td><td><code class="signature">std::<wbr>function&lt;<wbr><a href="../undo-stack.html#symbol-undo-source">undo_<wbr>source</a>(u32)&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Transactions</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr>std::<wbr>pair&lt;<wbr>u32,<wbr> <a href="undo-entry.html">undo_<wbr>entry</a>&gt;&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 </tbody>
@@ -83,7 +86,7 @@ class CONJURE_API undo_stack
 
 <div class="function-declaration" id="function-byte-size-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/types.html#symbol-usize">usize</a> byte_size() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Approximate bytes currently held.</p>
+<p>Approximate bytes currently held in memory.</p>
 
 #### `can_redo` {#function-can-redo}
 
@@ -97,7 +100,7 @@ class CONJURE_API undo_stack
 
 <div class="function-declaration" id="function-clear-1"><pre><code><span class="k">void</span> clear();</code></pre></div>
 
-<p>Forgets every entry and every open transaction.</p>
+<p>Forgets every entry and every open transaction, and deletes the files they keep.</p>
 
 #### `cursor` {#function-cursor}
 
@@ -109,6 +112,12 @@ class CONJURE_API undo_stack
     <span class="k">bool</span> afterUndo);</code></pre></div>
 
 <p>Removes the entry a failed undo or redo just popped (the one at the cursor for a failed undo, the one below it for a failed redo). False when there is no such entry.</p>
+
+#### `disk_size` {#function-disk-size}
+
+<div class="function-declaration" id="function-disk-size-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/types.html#symbol-u64">u64</a> disk_size() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Bytes of the files the entries keep in the session&#x27;s undo folder.</p>
 
 #### `drop_redo_tail` {#function-drop-redo-tail}
 
@@ -162,7 +171,7 @@ class CONJURE_API undo_stack
 <div class="function-declaration" id="function-measure-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <a href="../../../engine/core/types.html#symbol-usize">usize</a> measure(
     <span class="k">const</span> <a href="undo-entry.html">undo_entry</a> &amp;entry);</code></pre></div>
 
-<p>The size an entry accounts for: its label, its command names and about what their arguments would take as JSON text. Nothing is written out for it.</p>
+<p>The memory an entry accounts for: its label, its command names and about what their arguments would take as JSON text. Nothing is written out for it.</p>
 
 #### `pop_for_redo` {#function-pop-for-redo}
 
@@ -205,7 +214,7 @@ class CONJURE_API undo_stack
 <div class="function-declaration" id="function-set-byte-budget-1"><pre><code><span class="k">void</span> set_byte_budget(
     <a href="../../../engine/core/types.html#symbol-usize">usize</a> bytes) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Changes the budget and evicts the oldest entries until it holds.</p>
+<p>Changes the budget of the entries&#x27; memory and evicts the oldest entries until it holds.</p>
 
 #### `set_frozen` {#function-set-frozen}
 
@@ -219,6 +228,13 @@ class CONJURE_API undo_stack
 
 <p>Changes the depth cap and evicts the oldest entries until it holds (at least 1).</p>
 
+#### `set_size_limit` {#function-set-size-limit}
+
+<div class="function-declaration" id="function-set-size-limit-1"><pre><code><span class="k">void</span> set_size_limit(
+    <a href="../../../engine/core/types.html#symbol-u64">u64</a> bytes) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Changes the limit of what the entries hold in memory and on disk together, and evicts the oldest entries until it holds.</p>
+
 #### `set_source_resolver` {#function-set-source-resolver}
 
 <div class="function-declaration" id="function-set-source-resolver-1"><pre><code><span class="k">void</span> set_source_resolver(
@@ -226,11 +242,45 @@ class CONJURE_API undo_stack
 
 <p>How the stack tells who made an entry from its client id as the entry is pushed (<code>undo_entry::source</code>): the editor context asks its protocol server. Without one, client 0 is <code>EDITOR</code> and any other <code>CLIENT</code>.</p>
 
+#### `settle_step` {#function-settle-step}
+
+<div class="function-declaration" id="function-settle-step-1"><pre><code><a href="../../../engine/core/types.html#symbol-usize">usize</a> settle_step(
+    <span class="k">bool</span> afterUndo);</code></pre></div>
+
+<p>Counts the entry an undo or redo has just applied anew: an undone or redone step moves files into the undo folder or out of it. When it needs more room than before and the limits are passed, the redo steps furthest from the cursor go first (the undone entry itself can be the last of them), then the oldest undo steps. Returns how many redo steps were removed.</p>
+
 #### `size` {#function-size}
 
 <div class="function-declaration" id="function-size-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/types.html#symbol-usize">usize</a> size() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
+#### `size_limit` {#function-size-limit}
+
+<div class="function-declaration" id="function-size-limit-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/types.html#symbol-u64">u64</a> size_limit() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+#### `size_of` {#function-size-of}
+
+<div class="function-declaration" id="function-size-of-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <a href="undo-size.html">undo_size</a> size_of(
+    <span class="k">const</span> <a href="undo-entry.html">undo_entry</a> &amp;entry);</code></pre></div>
+
+<p><code><a href="#function-measure-1">measure</a>()</code>, and the bytes of the files the entry&#x27;s requests keep on disk now, each file once.</p>
+
+#### `total_size` {#function-total-size}
+
+<div class="function-declaration" id="function-total-size-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/types.html#symbol-u64">u64</a> total_size() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p><code><a href="#function-byte-size-1">byte_size</a>()</code> and <code><a href="#function-disk-size-1">disk_size</a>()</code> together: what <code><a href="#function-size-limit-1">size_limit</a>()</code> limits.</p>
+
 ### Private
+
+#### `add_size` {#function-add-size}
+
+<div class="function-declaration" id="function-add-size-1"><pre><code><span class="k">void</span> add_size(
+    <a href="undo-entry.html">undo_entry</a> &amp;entry);</code></pre></div>
+
+#### `drop_last_redo` {#function-drop-last-redo}
+
+<div class="function-declaration" id="function-drop-last-redo-1"><pre><code><span class="k">void</span> drop_last_redo(
+    <span class="k">bool</span> expires);</code></pre></div>
 
 #### `evict` {#function-evict}
 
@@ -241,10 +291,19 @@ class CONJURE_API undo_stack
 <div class="function-declaration" id="function-find-transaction-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="undo-entry.html">undo_entry</a> *find_transaction(
     <a href="../../../engine/core/types.html#symbol-u32">u32</a> clientId) <span class="k">noexcept</span>;</code></pre></div>
 
+#### `is_over_size` {#function-is-over-size}
+
+<div class="function-declaration" id="function-is-over-size-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> is_over_size() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
 #### `push_entry` {#function-push-entry}
 
 <div class="function-declaration" id="function-push-entry-1"><pre><code><span class="k">void</span> push_entry(
     <a href="undo-entry.html">undo_entry</a> entry);</code></pre></div>
+
+#### `subtract_size` {#function-subtract-size}
+
+<div class="function-declaration" id="function-subtract-size-1"><pre><code><span class="k">void</span> subtract_size(
+    <span class="k">const</span> <a href="undo-entry.html">undo_entry</a> &amp;entry);</code></pre></div>
 
 <!-- doc-content:notes:start -->
 

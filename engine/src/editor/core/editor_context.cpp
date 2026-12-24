@@ -5,6 +5,7 @@
 #include "conjure/editor/builtin_commands.h"
 #include "conjure/editor/log_category.h"
 #include "conjure/editor/protocol/protocol_server.h"
+#include "editor/core/undo_payload_store.h"
 
 #include "conjure/core/assert.h"
 #include "conjure/core/native_path.h"
@@ -162,6 +163,7 @@ namespace conjure::editor {
         mDispatcher->cancel_all(protocol_error_code::CANCELLED, "the editor is shutting down");
         mFrameTasks.clear();
         mScreenshots->cancel_pending();
+        mUndo.clear();      // and with it the files: closing the editor ends the history
         mConsole.remove_sink();
     }
 
@@ -950,6 +952,15 @@ namespace conjure::editor {
             mProject.reset();
             mOpenedRenderDefaults = core::json::document{};
         }
+        if (mProject.has_value()) {
+            // The engine's cache may have made the folder already. A project that cannot be written to has none.
+            static_cast<void>(make_state_folder(mProject->root_directory()));
+        }
+        // The old one goes first: made while it lives, a new store of the same project would find its folder in use.
+        mUndoPayloads.reset();
+        mUndoPayloads = std::make_unique<undo_payload_store>(
+          mProject.has_value() ? mProject->root_directory() : std::filesystem::path()
+        );
         // A startup scene the engine loaded counts as the open scene. It is the active scene, the first loaded one
         // (F438, as Scene.ActivePath): a scene loaded additively during startup must not become the save target.
         if (context.scenes != nullptr) {

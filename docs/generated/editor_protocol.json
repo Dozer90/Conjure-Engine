@@ -1948,7 +1948,7 @@
         },
         {
             "name": "history.list",
-            "summary": "The undo entries (newest last) and the cursor.",
+            "summary": "The undo entries (newest last) and the cursor. bytes is about what an entry takes in memory, diskBytes what its files take in the project's undo folder.",
             "flags": [
                 "read_only"
             ],
@@ -5458,5 +5458,5 @@
         "UI_CONTRACT_NAME_TAKEN",
         "INTERNAL"
     ],
-    "schemaHash": "3eb22c8255fc6392"
+    "schemaHash": "df904f93335532f4"
 }

@@ -1,0 +1,358 @@
+#pragma once
+
+#include "conjure/core/file_lock.h"
+#include "conjure/core/result.h"
+#include "conjure/core/types.h"
+#include "conjure/core/vfs/native_file_system.h"
+
+#include <cstddef>
+#include <deque>
+#include <filesystem>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <vector>
+
+// The files undo keeps on disk instead of in memory (docs/design/04_editor.md D3, F756). They lie in
+// <project>/.conjure/undo/s<process>-<8 hex digits>/, one folder per editor session, which a lock file marks as in use.
+// The folder goes when the store does; one a crashed editor left goes when the project is opened next.
+//
+// A file is moved in when a command takes it out of the project, and moved back when a step brings it back: the disk
+// holds it once, and on the project's own drive a move takes no time, whatever the size. A payload is therefore a place
+// for one file, empty while the file is in the project. The requests of the undo step that name it hold it.
+//
+// Deleting such a file is always an act of its own (undo_payload::expire, discard): the undo limits push its step
+// out, the history is cleared or starts anew, a new edit drops the redo steps, the editor closes, or the project has
+// the file again. A payload that goes in any other way, because a step failed for example, moves its file to
+// <project>/.conjure/recovered/ under its own name and says so in the Console. Nothing in the editor removes a file
+// from there.
+
+namespace conjure::editor {
+
+    /// <summary>
+    /// What an undo step needs the file of a payload for.
+    /// </summary>
+    enum class undo_payload_use : u8 {
+        UNDO,   // to be undone: the change and its redo move the file in, the undo moves it out
+        REDO,   // to be redone: the undo moves the file in, the redo moves it out
+        COPY    // to be undone, and the redo does not bring the file again: it stays in, the undo copies it out
+    };
+
+    /// <summary>
+    /// What became of a payload's file (undo_payload_store::state_of).
+    /// </summary>
+    enum class undo_file_state : u8 {
+        INTACT,         // it is there, in the size it was stored with, or its contents are in memory
+        GONE,           // the undo folder is there and the file is not
+        CHANGED,        // something else has the file's name, or another program wrote on it
+        UNREACHABLE     // nobody can tell: the drive or the share does not answer
+    };
+
+    /// <summary>
+    /// What a store and its payloads share, so that a payload can rescue its file.
+    /// </summary>
+    struct undo_session;
+
+    /// <summary>
+    /// The place of one file in the session's undo folder. Destroying the last handle moves a file it still has to the
+    /// project's .conjure/recovered folder, with a WARN, unless expire() was called. Main thread only, like the store
+    /// that makes and fills it.
+    /// </summary>
+    class undo_payload {
+        private:
+            std::shared_ptr<undo_session> mSession = {};
+            std::filesystem::path mFile = {};       // set while the file is stored
+            std::string mName = "";                 // "0000000000000001.tmp"
+            std::string mAsset = "";                // "assets://props/stone.png"
+            std::optional<std::vector<std::byte>> mMemory = std::nullopt;   // undo_payload_store::remember
+            std::optional<core::vfs::native_file_identity> mPlaced = std::nullopt;  // undo_payload_store::note_placed
+            u64 mByteSize = 0;
+            undo_payload_use mUse = undo_payload_use::UNDO;
+            bool mExpired = false;
+
+            friend class undo_payload_store;
+            friend core::result<bool> is_placed_file(
+              const undo_payload &payload,
+              const core::vfs::file_system &files,
+              std::string_view path,
+              bool strict
+            );
+
+        public:
+            undo_payload(
+              std::shared_ptr<undo_session> session,
+              std::string name,
+              std::string_view asset,
+              undo_payload_use use
+            );
+            ~undo_payload();
+
+            undo_payload(const undo_payload &) = delete;
+            undo_payload &operator=(const undo_payload &) = delete;
+
+        public:
+            /// <summary>
+            /// The name a request's arguments give (undo_payload_store::find).
+            /// </summary>
+            [[nodiscard]] std::string_view name() const noexcept {
+                return mName;
+            }
+
+            /// <summary>
+            /// The asset path of the file, for messages; a rescued file gets its last part as its name.
+            /// </summary>
+            [[nodiscard]] std::string_view asset() const noexcept {
+                return mAsset;
+            }
+
+            [[nodiscard]] undo_payload_use use() const noexcept {
+                return mUse;
+            }
+
+            /// <summary>
+            /// False while the file is in the project, and when it could not be kept.
+            /// </summary>
+            [[nodiscard]] bool stored() const noexcept {
+                return !mFile.empty();
+            }
+
+            /// <summary>
+            /// Whether undo_payload_store::give_back has something to give: the file, or its contents in memory.
+            /// </summary>
+            [[nodiscard]] bool holds_contents() const noexcept {
+                return stored() || mMemory.has_value();
+            }
+
+            /// <summary>
+            /// The bytes it takes in the undo folder: 0 while it is not stored.
+            /// </summary>
+            [[nodiscard]] u64 byte_size() const noexcept {
+                return mByteSize;
+            }
+
+            /// <summary>
+            /// The undo step is over by an act of its own: the last handle now deletes the file.
+            /// </summary>
+            void expire() noexcept {
+                mExpired = true;
+            }
+
+            /// <summary>
+            /// Deletes the file at once, if it has one: the project has the same contents.
+            /// </summary>
+            void discard() noexcept;
+
+            /// <summary>
+            /// Moves the file, if it has one, to the project's .conjure/recovered folder, as the last handle does.
+            /// </summary>
+            void rescue();
+    };
+
+    /// <summary>
+    /// Makes the project's .conjure folder, which holds what the editor keeps for this machine alone (undo files, the
+    /// import cache, the agents' tokens), with a .gitignore that keeps all of it out of the game's repository. A
+    /// .gitignore that is there stays as it is. IO_ERROR when the folder cannot be made.
+    /// </summary>
+    [[nodiscard]] core::result<void> make_state_folder(const std::filesystem::path &projectRoot);
+
+    /// <summary>
+    /// A free name beside 'path' for contents that take its place once they are complete. Every scan passes such a file
+    /// over.
+    /// </summary>
+    [[nodiscard]] std::string name_beside(std::string_view path);
+
+    /// <summary>
+    /// Renames the complete file at 'beside' to 'path' of 'files', where nothing may be, and removes it when that
+    /// fails.
+    /// </summary>
+    [[nodiscard]] core::result<void> place_beside(
+      core::vfs::file_system &files,
+      std::string_view beside,
+      std::string_view path
+    );
+
+    /// <summary>
+    /// Whether the file at 'path' of 'files' is one nobody may write. A replacement refuses such a file, which a
+    /// move would not. False for a file system that is no folder on disk.
+    /// </summary>
+    [[nodiscard]] bool is_read_only_file(const core::vfs::file_system &files, std::string_view path);
+
+    class undo_payload_store {
+        public:
+            static constexpr usize INLINE_LIMIT = 1 * MIB;      // of one request: more goes to files
+            static constexpr usize REMEMBERED_FILE_LIMIT = 16 * KIB;    // of one file (remember)
+            static constexpr usize REMEMBERED_LIMIT = 1 * MIB;          // of the session
+            static constexpr usize REMEMBERED_COUNT = 256;              // of the session
+
+        private:
+            std::filesystem::path mProject = {};    // empty without a project
+            std::shared_ptr<undo_session> mSession = {};
+            core::file_lock mLock = {};             // on the session folder's lock file
+            std::unordered_map<std::string, std::weak_ptr<undo_payload>> mLive = {};    // by name
+            usize mPruneAt = 64;                    // how many of them let reserve() drop those that are gone
+            std::deque<std::weak_ptr<undo_payload>> mRemembered = {};       // the oldest first
+            u64 mNextIndex = 1;
+
+        public:
+            /// <summary>
+            /// Removes the folders that editors which are gone left in the project's undo folder, with a line in the
+            /// log, and creates nothing. A file such an editor was moving when it ended is rescued. An empty
+            /// 'projectRoot' makes a store that is not available.
+            /// </summary>
+            explicit undo_payload_store(const std::filesystem::path &projectRoot);
+
+            /// <summary>
+            /// Removes the session's folder with the files in it.
+            /// </summary>
+            ~undo_payload_store();
+
+            undo_payload_store(const undo_payload_store &) = delete;
+            undo_payload_store &operator=(const undo_payload_store &) = delete;
+
+        public:
+            /// <summary>
+            /// False without a project: undo then keeps everything in memory.
+            /// </summary>
+            [[nodiscard]] bool available() const noexcept {
+                return !mProject.empty();
+            }
+
+            /// <summary>
+            /// Makes the session's folder unless it is there with its lock file. IO_ERROR naming it and the cause when
+            /// it cannot be made; the next call tries again.
+            /// </summary>
+            [[nodiscard]] core::result<void> prepare();
+
+            /// <summary>
+            /// A new, empty payload for the file of 'asset' (undo_payload::asset). Touches no file.
+            /// </summary>
+            [[nodiscard]] std::shared_ptr<undo_payload> reserve(undo_payload_use use, std::string_view asset);
+
+            /// <summary>
+            /// The payload of that name while a request holds it; null for any other name. The text is compared, never
+            /// made into a path.
+            /// </summary>
+            [[nodiscard]] std::shared_ptr<undo_payload> find(std::string_view name) const;
+
+            /// <summary>
+            /// Whether give_back() has something to give, and why not. A payload without a file is GONE.
+            /// </summary>
+            [[nodiscard]] undo_file_state state_of(const undo_payload &payload) const;
+
+            [[nodiscard]] bool is_intact(const undo_payload &payload) const {
+                return state_of(payload) == undo_file_state::INTACT;
+            }
+
+            /// <summary>
+            /// Keeps 'bytes', the contents of a small file that is in the project, in memory as well: the redo of an
+            /// import then works even if the file was deleted outside the editor, before the undo could keep it. Only
+            /// the files remembered last stay (the limits above); nothing for one above REMEMBERED_FILE_LIMIT.
+            /// </summary>
+            void remember(const std::shared_ptr<undo_payload> &payload, std::vector<std::byte> bytes);
+
+            /// <summary>
+            /// Writes 'bytes' as the payload's file; one it has is rescued. IO_ERROR, the payload then empty, when the
+            /// file cannot be written.
+            /// </summary>
+            [[nodiscard]] core::result<void> store(undo_payload &payload, std::span<const std::byte> bytes);
+
+            /// <summary>
+            /// Moves the file at 'path' of 'files' into the payload (one it has is rescued) and answers true. When it
+            /// cannot be moved (the assets are on another drive, or it is a link) it is copied, and the answer is
+            /// false: the caller removes the original. A COPY payload that has its file keeps it: false, with nothing
+            /// done. IO_ERROR, the original untouched and the payload empty, when it can neither be moved nor copied.
+            /// </summary>
+            [[nodiscard]] core::result<bool> take(
+              undo_payload &payload,
+              core::vfs::file_system &files,
+              std::string_view path
+            );
+
+            /// <summary>
+            /// Moves the payload's file to 'path' of 'files', where nothing may be. A COPY payload's file is copied, as
+            /// is one that belongs on another drive, which then goes from the undo folder: the copy has reached the
+            /// drive by then. IO_ERROR, the file still in the payload and nothing at 'path', when it cannot; also when
+            /// the payload has no intact file (state_of).
+            /// </summary>
+            [[nodiscard]] core::result<void> give_back(
+              undo_payload &payload,
+              core::vfs::file_system &files,
+              std::string_view path
+            );
+
+            /// <summary>
+            /// The slow part of a give_back() to a 'path' that still has a file, so that its place is empty only
+            /// between two renames: writes the copy beside 'path' and answers where it is, for place_copy(). "" when
+            /// give_back() will move the file.
+            /// </summary>
+            [[nodiscard]] core::result<std::string> copy_beside(
+              const undo_payload &payload,
+              core::vfs::file_system &files,
+              std::string_view path
+            );
+
+            /// <summary>
+            /// The end of a give_back() that copy_beside() began: renames the copy at 'beside' to 'path', where nothing
+            /// may be. IO_ERROR, the copy removed, when it cannot.
+            /// </summary>
+            [[nodiscard]] core::result<void> place_copy(
+              undo_payload &payload,
+              core::vfs::file_system &files,
+              std::string_view beside,
+              std::string_view path
+            );
+
+            /// <summary>
+            /// Has the payload know the file at 'path' of 'files' as the one it will take or has given back
+            /// (is_placed_file). give_back() does so itself.
+            /// </summary>
+            void note_placed(undo_payload &payload, const core::vfs::file_system &files, std::string_view path) const;
+
+        private:
+            [[nodiscard]] core::result<std::string> write_beside(
+              const undo_payload &payload,
+              core::vfs::file_system &files,
+              std::string_view path
+            );
+            [[nodiscard]] core::result<void> make_session();
+            void note_move(const undo_payload &payload) const;
+            [[nodiscard]] bool file_is_intact(const undo_payload &payload) const;
+            [[nodiscard]] std::filesystem::path file_of(const undo_payload &payload) const;
+            void remove_dead_sessions() const;
+
+            friend class undo_move_scope;
+    };
+
+    /// <summary>
+    /// Whether the file at 'path' of 'files' is the one 'payload' has seen there last, not written to since: told from
+    /// size, write time and file id, without reading it. 'strict' is for a caller that can compare the contents
+    /// otherwise: then any change of the file makes it false, so that a write whose time was set back is not missed.
+    /// False too when nothing was noted; an error when the file cannot be looked at.
+    /// </summary>
+    [[nodiscard]] core::result<bool> is_placed_file(
+      const undo_payload &payload,
+      const core::vfs::file_system &files,
+      std::string_view path,
+      bool strict
+    );
+
+    /// <summary>
+    /// While one lives, a note in the undo folder names the files that are moved in and out of it. Should the editor
+    /// end before it does, the next start rescues those files: the command that moved them did not get to its end. The
+    /// dispatcher holds one around each command; the store opens its own around a move outside of any.
+    /// </summary>
+    class undo_move_scope {
+        private:
+            std::shared_ptr<undo_session> mSession = {};
+
+        public:
+            explicit undo_move_scope(const undo_payload_store &store);
+            ~undo_move_scope();
+
+            undo_move_scope(const undo_move_scope &) = delete;
+            undo_move_scope &operator=(const undo_move_scope &) = delete;
+    };
+}

@@ -13,7 +13,7 @@ map's values `parent.<key>.child`; Required is relative to the parent. A note le
 about each element or value; `Notes:` before a table or list is about the arguments or the result as a whole.
 
 - protocolVersion: `1`
-- schemaHash: `3eb22c8255fc6392`
+- schemaHash: `df904f93335532f4`
 - commands: 130
 
 ## `asset.create_folder`
@@ -1007,7 +1007,8 @@ Result:
 
 Flags: `read_only`
 
-The undo entries (newest last) and the cursor.
+The undo entries (newest last) and the cursor. bytes is about what an entry takes in memory, diskBytes what its
+files take in the project's undo folder.
 
 Arguments:
 

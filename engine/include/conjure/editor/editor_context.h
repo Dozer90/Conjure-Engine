@@ -49,6 +49,14 @@
 // references into the running engine::application (taken from engine_context, rebound when the editor opens
 // another project). Handlers reach everything through it. Main thread only.
 
+namespace conjure::editor {
+
+    /// <summary>
+    /// The files undo keeps on disk (editor/core/undo_payload_store.h).
+    /// </summary>
+    class undo_payload_store;
+}
+
 namespace conjure::core::reflect {
     class type_registry;
 }
@@ -264,6 +272,8 @@ namespace conjure::editor {
             u64 mNotifiedThemeRevision = 0;                         // the library revision theme.changed last named
             u32 mTicksSinceThemeScan = 0;
             command_registry mRegistry = {};
+            // The files undo keeps on disk, for the open project. Above the stack, whose steps hold them.
+            std::unique_ptr<undo_payload_store> mUndoPayloads{};
             undo_stack mUndo = {};
             event_broadcaster mEvents = {};
             console_buffer mConsole{};
@@ -399,6 +409,14 @@ namespace conjure::editor {
 
             [[nodiscard]] undo_stack &undo() noexcept {
                 return mUndo;
+            }
+
+            /// <summary>
+            /// The files the undo history keeps on disk (editor/core/undo_payload_store.h). A new one is made for each
+            /// project that is opened.
+            /// </summary>
+            [[nodiscard]] undo_payload_store &undo_payloads() noexcept {
+                return *mUndoPayloads;
             }
 
             [[nodiscard]] event_broadcaster &events() noexcept {

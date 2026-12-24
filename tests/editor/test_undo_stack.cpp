@@ -1,5 +1,6 @@
 #include "conjure/testing/allocation_scope.h"
 #include "conjure/testing/doctest.h"
+#include "conjure/testing/temp_directory.h"
 
 #include "editor_test_support.h"
 
@@ -8,7 +9,13 @@
 #include "conjure/editor/command_dispatcher.h"
 #include "conjure/editor/editor_error.h"
 #include "conjure/editor/undo_stack.h"
+#include "editor/core/undo_payload_store.h"
 
+#include <cstddef>
+#include <filesystem>
+#include <iterator>
+#include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -36,6 +43,54 @@ namespace {
 
     void record_simple(undo_stack &stack, std::string_view label, u32 clientId = 1, u64 coalesceKey = 0) {
         stack.record(replay_of("test.set"), inverse_of("test.set"), label, clientId, coalesceKey);
+    }
+
+    /// <summary>
+    /// A payload of 'use' that holds a file of 'bytes' bytes.
+    /// </summary>
+    std::shared_ptr<undo_payload> stored_payload(undo_payload_store &store, usize bytes, undo_payload_use use) {
+        std::shared_ptr<undo_payload> payload = store.reserve(use, "assets://stone.bin");
+        const std::vector<std::byte> contents(bytes);
+        CONJURE_REQUIRE_OK(store.store(*payload, contents));
+        return payload;
+    }
+
+    /// <summary>
+    /// An entry of one command whose two directions hold 'payload', as those of a deleted file do.
+    /// </summary>
+    undo_entry entry_with(std::string_view label, std::shared_ptr<undo_payload> payload) {
+        undo_entry entry = {};
+        entry.label = std::string(label);
+        entry.undo.push_back(inverse_of("test.set"));
+        entry.undo.back().payloads.push_back(payload);
+        entry.redo.push_back(replay_of("test.set"));
+        entry.redo.back().payloads.push_back(std::move(payload));
+        return entry;
+    }
+
+    usize undo_file_count(const std::filesystem::path &project) {
+        usize count = 0;
+        const std::filesystem::path root = project / ".conjure" / "undo";
+        if (!std::filesystem::exists(root)) {
+            return 0;
+        }
+        for (const std::filesystem::directory_entry &file : std::filesystem::recursive_directory_iterator(root)) {
+            if (file.path().extension() == ".tmp") {
+                ++count;
+            }
+        }
+        return count;
+    }
+
+    usize recovered_file_count(const std::filesystem::path &project) {
+        const std::filesystem::path root = project / ".conjure" / "recovered";
+        if (!std::filesystem::exists(root)) {
+            return 0;
+        }
+        return static_cast<usize>(std::distance(
+          std::filesystem::directory_iterator(root),
+          std::filesystem::directory_iterator()
+        ));
     }
 }
 
@@ -242,6 +297,202 @@ TEST_SUITE("editor/undo_stack") {
         CHECK(stack.cursor() == 1);
         CHECK(stack.byte_size() == stack.entries().front()->byteSize);
         CHECK(undo_stack::measure(*stack.entries().front()) == stack.entries().front()->byteSize);
+    }
+
+    TEST_CASE("undo_stack - the size limit counts memory and disk together and evicts the oldest entries' files") {
+        const testing::temp_directory project("undo");
+        undo_payload_store store(project.path());
+        undo_stack stack = {};
+        stack.set_size_limit(10 * KIB);
+        stack.push(entry_with("a", stored_payload(store, 4 * KIB, undo_payload_use::UNDO)));
+        stack.push(entry_with("b", stored_payload(store, 4 * KIB, undo_payload_use::UNDO)));
+        CHECK(stack.size() == 2);
+        // Both directions hold the file: it counts once.
+        CHECK(stack.entries().front()->diskBytes == 4 * KIB);
+        CHECK(undo_stack::size_of(*stack.entries().front()).total() == 4 * KIB + stack.entries().front()->byteSize);
+        CHECK(stack.disk_size() == 8 * KIB);
+        CHECK(stack.total_size() == 8 * KIB + stack.byte_size());
+        CHECK(undo_file_count(project.path()) == 2);
+        stack.push(entry_with("c", stored_payload(store, 4 * KIB, undo_payload_use::UNDO)));
+        CHECK(stack.size() == 2);
+        CHECK(stack.entries().front()->label == "b");
+        CHECK(stack.disk_size() == 8 * KIB);
+        CHECK(undo_file_count(project.path()) == 2);
+        stack.set_size_limit(6 * KIB);
+        CHECK(stack.size() == 1);
+        CHECK(undo_file_count(project.path()) == 1);
+    }
+
+    TEST_CASE("undo_stack - clear, a dropped redo tail, a discarded entry and a new one remove the files they end") {
+        const testing::temp_directory project("undo");
+        undo_payload_store store(project.path());
+        undo_stack stack = {};
+        const auto push = [&] {
+            stack.push(entry_with("a", stored_payload(store, 100, undo_payload_use::UNDO)));
+        };
+        push();
+        push();
+        push();
+        REQUIRE(undo_file_count(project.path()) == 3);
+        (void) stack.pop_for_undo();
+        CHECK(stack.drop_redo_tail() == 1);
+        CHECK(undo_file_count(project.path()) == 2);
+        (void) stack.pop_for_undo();
+        CHECK(stack.discard_at_cursor(true));
+        CHECK(undo_file_count(project.path()) == 1);
+        CHECK(stack.disk_size() == 100);
+        (void) stack.pop_for_undo();
+        record_simple(stack, "new");
+        CHECK(undo_file_count(project.path()) == 0);
+        CHECK(stack.disk_size() == 0);
+        push();
+        stack.clear();
+        CHECK(undo_file_count(project.path()) == 0);
+        CHECK(stack.total_size() == 0);
+    }
+
+    TEST_CASE("undo_stack - an act that ends an entry deletes its files, any other way out rescues them") {
+        const testing::temp_directory project("undo");
+        undo_payload_store store(project.path());
+        undo_stack stack = {};
+        const auto push = [&](std::string_view label) {
+            stack.push(entry_with(label, stored_payload(store, 100, undo_payload_use::UNDO)));
+        };
+        push("a");
+        usize rescued = 0;
+        SUBCASE("a new edit drops the redo tail") {
+            (void) stack.pop_for_undo();
+            record_simple(stack, "new");
+        }
+        SUBCASE("the depth cap") {
+            stack.set_max_depth(1);
+            record_simple(stack, "new");
+        }
+        SUBCASE("clear") {
+            stack.clear();
+        }
+        SUBCASE("an undo that failed") {
+            (void) stack.pop_for_undo();
+            CHECK(stack.discard_at_cursor(true));
+            rescued = 1;
+        }
+        SUBCASE("a redo that failed") {
+            (void) stack.pop_for_undo();
+            (void) stack.pop_for_redo();
+            CHECK(stack.discard_at_cursor(false));
+            rescued = 1;
+        }
+        SUBCASE("a step that failed twice") {
+            (void) stack.pop_for_undo();
+            CHECK(stack.keep_failed_step(true));
+            (void) stack.pop_for_undo();
+            CHECK_FALSE(stack.keep_failed_step(true));
+            rescued = 1;
+        }
+        SUBCASE("a step that cannot be redone") {
+            (void) stack.pop_for_undo();
+            CHECK(stack.drop_redo_tail() == 1);
+            rescued = 1;
+        }
+        CHECK(stack.disk_size() == 0);
+        CHECK(undo_file_count(project.path()) == 0);
+        CHECK(recovered_file_count(project.path()) == rescued);
+    }
+
+    TEST_CASE("undo_stack - a popped copy keeps its file while the stack is cleared") {
+        const testing::temp_directory project("undo");
+        undo_payload_store store(project.path());
+        undo_stack stack = {};
+        stack.push(entry_with("a", stored_payload(store, 100, undo_payload_use::UNDO)));
+        std::optional<undo_entry> popped = stack.pop_for_undo();
+        REQUIRE(popped.has_value());
+        stack.clear();
+        CHECK(undo_file_count(project.path()) == 1);
+        popped.reset();
+        CHECK(undo_file_count(project.path()) == 0);
+        CHECK(recovered_file_count(project.path()) == 0);
+    }
+
+    TEST_CASE("undo_stack - a drag deletes the copies of the states between its ends") {
+        const testing::temp_directory project("undo");
+        undo_payload_store store(project.path());
+        undo_stack stack = {};
+        bool grouped = false;
+        SUBCASE("on its own") {
+        }
+        SUBCASE("in an open transaction") {
+            grouped = true;
+        }
+        if (grouped) {
+            CONJURE_REQUIRE_OK(stack.begin_transaction("Drag", 1));
+        }
+        for (u32 state = 0; state < 3; ++state) {
+            command_inverse inverse = inverse_of("test.set");
+            inverse.payloads.push_back(stored_payload(store, 100, undo_payload_use::COPY));
+            stack.record(replay_of("test.set"), std::move(inverse), "drag", 1, 7);
+        }
+        if (grouped) {
+            CONJURE_REQUIRE_OK(stack.end_transaction(1));
+        }
+        CHECK(stack.size() == 1);
+        CHECK(undo_file_count(project.path()) == 1);
+        CHECK(recovered_file_count(project.path()) == 0);
+    }
+
+    TEST_CASE("undo_stack - settle_step counts the files a step moved and lets the furthest redo steps go first") {
+        const testing::temp_directory project("undo");
+        undo_payload_store store(project.path());
+        undo_stack stack = {};
+        const std::vector<std::byte> contents(4 * KIB);
+        record_simple(stack, "oldest");
+        std::vector<std::shared_ptr<undo_payload>> payloads = {};
+        for (const std::string_view label : {"a", "b", "c"}) {
+            payloads.push_back(store.reserve(undo_payload_use::REDO, "assets://stone.bin"));
+            stack.push(entry_with(label, payloads.back()));
+        }
+        CHECK(stack.disk_size() == 0);
+        // Room for two of the files.
+        stack.set_size_limit(10 * KIB);
+        (void) stack.pop_for_undo();
+        CONJURE_REQUIRE_OK(store.store(*payloads[2], contents));
+        CHECK(stack.settle_step(true) == 0);
+        CHECK(stack.disk_size() == 4 * KIB);
+        (void) stack.pop_for_undo();
+        CONJURE_REQUIRE_OK(store.store(*payloads[1], contents));
+        CHECK(stack.settle_step(true) == 0);
+        CHECK(stack.disk_size() == 8 * KIB);
+        (void) stack.pop_for_undo();
+        CONJURE_REQUIRE_OK(store.store(*payloads[0], contents));
+        CHECK(stack.settle_step(true) == 1);
+        CHECK(stack.disk_size() == 8 * KIB);
+        REQUIRE(stack.size() == 3);
+        CHECK(stack.entries()[0]->label == "oldest");
+        CHECK(stack.entries()[2]->label == "b");
+        CHECK(stack.can_undo());
+        CHECK(stack.can_redo());
+        // A step that needs no more room than before lets nothing go.
+        (void) stack.pop_for_redo();
+        stack.set_size_limit(20 * KIB);
+        CHECK(stack.settle_step(false) == 0);
+        CHECK(stack.size() == 3);
+    }
+
+    TEST_CASE("undo_stack - settle_step lets an undone entry itself go when its files alone pass the limit") {
+        const testing::temp_directory project("undo");
+        undo_payload_store store(project.path());
+        undo_stack stack = {};
+        record_simple(stack, "before");
+        std::shared_ptr<undo_payload> payload = store.reserve(undo_payload_use::REDO, "assets://stone.bin");
+        stack.push(entry_with("import", payload));
+        stack.set_size_limit(4 * KIB);
+        (void) stack.pop_for_undo();
+        CONJURE_REQUIRE_OK(store.store(*payload, std::vector<std::byte>(5 * KIB)));
+        payload.reset();
+        CHECK(stack.settle_step(true) == 1);
+        CHECK(stack.size() == 1);
+        CHECK(stack.can_undo());
+        CHECK_FALSE(stack.can_redo());
+        CHECK(undo_file_count(project.path()) == 0);
     }
 
     TEST_CASE("undo_stack - the depth cap evicts the oldest entries") {

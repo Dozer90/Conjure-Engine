@@ -76,6 +76,7 @@ set(CONJURE_EDITOR_TEST_SOURCES
     test_theme.cpp
     test_theme_colour_math.cpp
     test_theme_library.cpp
+    test_undo_payload_store.cpp
     test_undo_stack.cpp
     test_user_settings.cpp
     game_ui/test_commands_game_ui.cpp

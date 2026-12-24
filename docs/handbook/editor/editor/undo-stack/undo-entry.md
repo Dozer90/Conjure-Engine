@@ -34,6 +34,7 @@ struct CONJURE_API undo_entry
 <tr><td>public</td><td><code class="signature">byteSize</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-usize">usize</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">clientId</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">coalesceKey</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">diskBytes</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">independent</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">label</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">redo</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="../editor-command/command-request.html">command_<wbr>request</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
@@ -46,6 +47,12 @@ struct CONJURE_API undo_entry
 ## Functions
 
 ### Public
+
+#### `expire_files` {#function-expire-files}
+
+<div class="function-declaration" id="function-expire-files-1"><pre><code><span class="k">void</span> expire_files() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Lets the files the entry keeps in the undo folder be deleted with it. Without this they are moved to the project&#x27;s .conjure/recovered folder: an entry that goes because something failed loses no file.</p>
 
 #### `single_command_name` {#function-single-command-name}
 

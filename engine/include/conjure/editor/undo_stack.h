@@ -18,7 +18,8 @@
 // Undo as inverse commands (docs/design/04_editor.md D3, 2.2). An entry holds the inverses (applied in reverse
 // by history.undo) and the replays (applied forwards by history.redo); the dispatcher records one entry per
 // mutating command, or appends to the client's open transaction / the running batch. Depth 1024, about 256 MiB of
-// arguments (oldest evicted first), coalescing of drag-style edits, frozen during play.
+// arguments and 4 GiB with the files kept in the project's undo folder (oldest evicted first), coalescing of
+// drag-style edits, frozen during play.
 
 namespace conjure::editor {
 
@@ -33,6 +34,18 @@ namespace conjure::editor {
         CLIENT
     };
 
+    /// <summary>
+    /// What an undo step holds.
+    /// </summary>
+    struct undo_size {
+        usize memory = 0;       // about what the label, the command names and the arguments take
+        u64 disk = 0;           // the files its requests keep in the session's undo folder, each one once
+
+        [[nodiscard]] u64 total() const noexcept {
+            return u64{memory} + disk;
+        }
+    };
+
     struct CONJURE_API undo_entry {
         std::string label = "";
         std::vector<command_inverse> undo = {};             // applied in reverse order
@@ -40,6 +53,7 @@ namespace conjure::editor {
         u64 coalesceKey = 0;
         u32 clientId = 0;
         usize byteSize = 0;                                 // approximate size of undo + redo (undo_stack::measure)
+        u64 diskBytes = 0;                                  // files it keeps on disk (undo_stack::size_of)
         undo_source source = undo_source::EDITOR;           // set by the stack as the entry is pushed
         // false for an entry pushed without its replays (too large to keep for redo): history.undo drops the redo
         // tail once it has applied it, wholly or in part (drop_redo_tail), so a later redo never replays steps that
@@ -54,12 +68,19 @@ namespace conjure::editor {
         /// The name of the only redo command, or "" when the entry holds several (coalescing needs one).
         /// </summary>
         [[nodiscard]] std::string_view single_command_name() const noexcept;
+
+        /// <summary>
+        /// Lets the files the entry keeps in the undo folder be deleted with it. Without this they are moved to the
+        /// project's .conjure/recovered folder: an entry that goes because something failed loses no file.
+        /// </summary>
+        void expire_files() const noexcept;
     };
 
     class CONJURE_API undo_stack {
         public:
             static constexpr usize DEFAULT_MAX_DEPTH = 1024;
-            static constexpr usize DEFAULT_BYTE_BUDGET = 256 * MIB;
+            static constexpr usize DEFAULT_BYTE_BUDGET = 256 * MIB;     // of memory
+            static constexpr u64 DEFAULT_SIZE_LIMIT = 4 * u64{GIB};     // of memory and disk together
 
         private:
             std::deque<undo_entry> mEntries = {};
@@ -68,7 +89,9 @@ namespace conjure::editor {
             usize mCursor = 0;                              // entries below the cursor can be undone
             usize mMaxDepth = DEFAULT_MAX_DEPTH;
             usize mByteBudget = DEFAULT_BYTE_BUDGET;
+            u64 mSizeLimit = DEFAULT_SIZE_LIMIT;
             usize mBytes = 0;
+            u64 mDiskBytes = 0;
             u64 mRevision = 0;                              // counts the changes of the entries and the cursor
             u64 mRetryRevision = 0;                         // revision of the next pop if nothing else changes
             bool mRetryUndo = false;
@@ -156,6 +179,14 @@ namespace conjure::editor {
             usize drop_redo_tail();
 
             /// <summary>
+            /// Counts the entry an undo or redo has just applied anew: an undone or redone step moves files into the
+            /// undo folder or out of it. When it needs more room than before and the limits are passed, the redo steps
+            /// furthest from the cursor go first (the undone entry itself can be the last of them), then the oldest
+            /// undo steps. Returns how many redo steps were removed.
+            /// </summary>
+            usize settle_step(bool afterUndo);
+
+            /// <summary>
             /// Immediately after a popped step failed without changing anything, put the cursor back and
             /// return true. A second consecutive failure in the same direction discards the step and returns
             /// false so history can continue. Any intervening change to the entries or cursor resets the retry.
@@ -179,9 +210,15 @@ namespace conjure::editor {
             }
 
             /// <summary>
-            /// Changes the budget and evicts the oldest entries until it holds.
+            /// Changes the budget of the entries' memory and evicts the oldest entries until it holds.
             /// </summary>
             void set_byte_budget(usize bytes) noexcept;
+
+            /// <summary>
+            /// Changes the limit of what the entries hold in memory and on disk together, and evicts the oldest
+            /// entries until it holds.
+            /// </summary>
+            void set_size_limit(u64 bytes) noexcept;
 
             /// <summary>
             /// Changes the depth cap and evicts the oldest entries until it holds (at least 1).
@@ -192,15 +229,33 @@ namespace conjure::editor {
                 return mByteBudget;
             }
 
+            [[nodiscard]] u64 size_limit() const noexcept {
+                return mSizeLimit;
+            }
+
             [[nodiscard]] usize max_depth() const noexcept {
                 return mMaxDepth;
             }
 
             /// <summary>
-            /// Approximate bytes currently held.
+            /// Approximate bytes currently held in memory.
             /// </summary>
             [[nodiscard]] usize byte_size() const noexcept {
                 return mBytes;
+            }
+
+            /// <summary>
+            /// Bytes of the files the entries keep in the session's undo folder.
+            /// </summary>
+            [[nodiscard]] u64 disk_size() const noexcept {
+                return mDiskBytes;
+            }
+
+            /// <summary>
+            /// byte_size() and disk_size() together: what size_limit() limits.
+            /// </summary>
+            [[nodiscard]] u64 total_size() const noexcept {
+                return u64{mBytes} + mDiskBytes;
             }
 
             /// <summary>
@@ -226,19 +281,28 @@ namespace conjure::editor {
             }
 
             /// <summary>
-            /// Forgets every entry and every open transaction.
+            /// Forgets every entry and every open transaction, and deletes the files they keep.
             /// </summary>
             void clear();
 
             /// <summary>
-            /// The size an entry accounts for: its label, its command names and about what their arguments would take
-            /// as JSON text. Nothing is written out for it.
+            /// The memory an entry accounts for: its label, its command names and about what their arguments would
+            /// take as JSON text. Nothing is written out for it.
             /// </summary>
             [[nodiscard]] static usize measure(const undo_entry &entry);
+
+            /// <summary>
+            /// measure(), and the bytes of the files the entry's requests keep on disk now, each file once.
+            /// </summary>
+            [[nodiscard]] static undo_size size_of(const undo_entry &entry);
 
         private:
             void push_entry(undo_entry entry);
             void evict();
+            void drop_last_redo(bool expires);
+            [[nodiscard]] bool is_over_size() const noexcept;
+            void add_size(undo_entry &entry);
+            void subtract_size(const undo_entry &entry);
             [[nodiscard]] undo_entry *find_transaction(u32 clientId) noexcept;
     };
 
