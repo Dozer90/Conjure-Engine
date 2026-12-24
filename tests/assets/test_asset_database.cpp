@@ -2971,25 +2971,28 @@ TEST_SUITE("assets/asset_database") {
         CHECK(metas_in_cache() == 0);
         CHECK(database.stale_ids().empty());
 
-        // A folder that only looks like the cache is an ordinary folder of sources.
+        // Nor is anything else in .conjure, which holds the editor's own files (F756).
         CONJURE_REQUIRE_OK(outside.write_file(".conjure/cachet/tile.ta", bytes_of("tile")));
         CONJURE_REQUIRE_OK(outside.write_file(".conjure/tree.ta", bytes_of("tree")));
         core::result<scan_report> third = database.scan();
         CONJURE_REQUIRE_OK(third);
-        CHECK(third.value().filesScanned == 3);
-        CHECK(database.find_by_path("assets://.conjure/cachet/tile.ta").has_value());
-        CHECK(database.find_by_path("assets://.conjure/tree.ta").has_value());
+        CHECK(third.value().filesScanned == 1);
+        CHECK(database.find_by_path("assets://.conjure/cachet/tile.ta") == std::nullopt);
+        CHECK(database.find_by_path("assets://.conjure/tree.ta") == std::nullopt);
         CHECK(database.find_by_path("assets://hero.ta") == hero);
     }
 
     TEST_CASE("regression - records of cache files that an older snapshot holds are dropped by the scan") {
-        // A project that ran before the fix has such records in its snapshot. They are built here by a database
-        // whose cache lies elsewhere, for which the files below are ordinary sources.
+        // A project that ran before the fix has such records in its snapshot. They are built here from the same files
+        // in a folder with a name of the same length, which the bytes of the snapshot then lose.
         pipeline_fixture fixture = {};
         core::vfs::memory_file_system outside = {};
         CONJURE_REQUIRE_OK(outside.write_file("hero.ta", bytes_of("hero")));
-        CONJURE_REQUIRE_OK(outside.write_file(".conjure/cache/test/blobs/ab/stray.ta", bytes_of("stray")));
-        CONJURE_REQUIRE_OK(outside.write_file(".conjure/cache/import_log.txt", bytes_of("a log")));
+        const auto write_cache_files = [&outside](const std::string &folder) {
+            CONJURE_REQUIRE_OK(outside.write_file(folder + "/cache/test/blobs/ab/stray.ta", bytes_of("stray")));
+            CONJURE_REQUIRE_OK(outside.write_file(folder + "/cache/import_log.txt", bytes_of("a log")));
+        };
+        write_cache_files("xconjure");
         asset_id hero = {};
         {
             asset_database before(outside, fixture.importers, fixture.manager->types(), &fixture.jobs);
@@ -3005,7 +3008,16 @@ TEST_SUITE("assets/asset_database") {
         core::result<std::vector<std::byte>> snapshot = outside.read_file(".conjure/elsewhere/db.bin");
         CONJURE_REQUIRE_OK(snapshot);
         CONJURE_REQUIRE_OK(outside.remove_all(".conjure/elsewhere"));
-        CONJURE_REQUIRE_OK(outside.write_file(".conjure/cache/db.bin", snapshot.value()));
+        CONJURE_REQUIRE_OK(outside.remove_all("xconjure"));
+        write_cache_files(".conjure");
+        std::string text = text_of(snapshot.value());
+        usize renamed = 0;
+        for (usize at = text.find("xconjure"); at != std::string::npos; at = text.find("xconjure", at)) {
+            text[at] = '.';
+            ++renamed;
+        }
+        REQUIRE(renamed == 2);
+        CONJURE_REQUIRE_OK(outside.write_file(".conjure/cache/db.bin", bytes_of(text)));
 
         asset_database database(outside, fixture.importers, fixture.manager->types(), &fixture.jobs);
         CONJURE_REQUIRE_OK(database.add_mount("assets", ""));
@@ -3135,16 +3147,16 @@ TEST_SUITE("assets/asset_database") {
         CHECK_FALSE(outside.exists(".conjure/cache/made.ta"));
         CHECK_FALSE(outside.exists(".conjure/cache/note.ta.meta"));
 
-        // The cache is on the database's own file system. The same path of a mount over another one is a
-        // source like any other.
+        // The folder .conjure at the root of a mount over another file system holds no sources either (F756).
         CONJURE_REQUIRE_OK(other.write_file(".conjure/cache/tile.ta", bytes_of("tile")));
-        core::result<asset_id> tile = database.add_file("extra://.conjure/cache/tile.ta");
-        CONJURE_REQUIRE_OK(tile);
+        CONJURE_CHECK_ERROR(
+          database.add_file("extra://.conjure/cache/tile.ta"),
+          core::error_code::INVALID_ARGUMENT
+        );
         core::result<scan_report> scanned = database.scan();
         CONJURE_REQUIRE_OK(scanned);
-        CHECK(scanned.value().filesScanned == 2);
-        CHECK(database.find_by_path("extra://.conjure/cache/tile.ta") == std::optional<asset_id>(tile.value()));
-        CHECK(database.status_of(tile.value()) != std::optional(asset_record_status::MISSING_SOURCE));
+        CHECK(scanned.value().filesScanned == 1);
+        CHECK(database.find_by_path("extra://.conjure/cache/tile.ta") == std::nullopt);
     }
 
     TEST_CASE("probe_file_system - a forwarded call reaches the inner file system and is counted once") {
