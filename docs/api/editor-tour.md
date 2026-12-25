@@ -763,6 +763,10 @@ over an icon to see its name.
 The **Shading** icon takes the accent colour while it shows Ambient occlusion, so you can tell the view is not lit
 normally.
 
+The Scene view takes its brightness from the project's **Post process** settings, or from a **Render settings** component
+in the scene. It never uses a camera's own **Post process** component, so it can look darker or brighter than the Game
+view.
+
 <!-- screenshot: editor-tour/shading-menu: the Shading menu open under its icon, Lit checked; feature_test sample project with scenes/feature_test.scene.json open, 3D view, editing; Midnight theme, 100 % scale -->
 ![The Shading menu, with Lit checked](images/editor-tour/shading-menu.jxl)
 

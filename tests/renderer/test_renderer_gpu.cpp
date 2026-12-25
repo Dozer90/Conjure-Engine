@@ -922,21 +922,23 @@ namespace {
         f32 minusOne = 0.0f;
     };
 
+    // The camera of the exposure cases, 1 m in front of the plane z = 0, and the luminance of their surface.
+    constexpr f32 EXPOSURE_VIEW_FOV = 0.8f;
+    constexpr f32 EXPOSURE_SURFACE_LUMINANCE = 0.25f;
+
+    // What the metered average shows as, whatever the scene's brightness: luminance 0.125 is EV100 0, and the
+    // exposure there is 1 / 1.2.
+    constexpr f32 METERED_BRIGHTNESS = 0.125f / 1.2f;
+
     /// <summary>
-    /// Renders a view an unlit surface of luminance 0.25 fills, without bloom or a tonemap curve, once for each
-    /// compensation: under MANUAL at EV100 0, under AUTOMATIC adapted at once (the fastest speed for a whole second).
+    /// The scene of the exposure cases without its meshes: one view of 'target' (TARGET_SIZE), no bloom and no
+    /// tonemap curve; MANUAL at EV100 0, AUTOMATIC adapted at once (the fastest speed for a whole second).
     /// </summary>
-    [[nodiscard]] compensated_brightness brightness_by_compensation(renderer_type &instance, exposure_mode mode) {
-        const render_target_id target = make_target(instance, TARGET_SIZE);
-        const mesh_asset quadMesh = mesh_asset::quad(2.0f);
-        const gpu_mesh_id quad = instance.upload_mesh(test_asset_id(1), quadMesh);
-        const gpu_material_id material = instance.upload_material(
-          test_asset_id(2),
-          unlit_emissive(math::vec3(1.0f), 0.25f)
-        );
+    [[nodiscard]] render_scene exposure_scene(render_target_id target, exposure_mode mode) {
         render_scene scene = {};
-        scene.views.push_back(look_at_view(math::vec3(0.0f, 0.0f, 1.0f), math::vec3(0.0f), target, 0.8f));
-        scene.meshes.push_back(instance_at(quad, material, math::vec3(0.0f), quadMesh.bounds()));
+        scene.views.push_back(
+          look_at_view(math::vec3(0.0f, 0.0f, 1.0f), math::vec3(0.0f), target, EXPOSURE_VIEW_FOV)
+        );
         scene.ssao.enabled = false;
         scene.shadows.enabled = false;
         scene.deltaSeconds = 1.0f;
@@ -946,6 +948,49 @@ namespace {
         scene.postProcess.adaptationSpeedDown = MAX_ADAPTATION_SPEED;
         scene.postProcess.bloomEnabled = false;
         scene.postProcess.tonemap = tonemap_operator::NONE;
+        return scene;
+    }
+
+    /// <summary>
+    /// 'quad' (a mesh_asset::quad(1.0f)) placed to cover the rectangle from 'first' to 'end', in pixels from the
+    /// top left of the exposure cases' view. Pixel centres lie at .5, so whole numbers cover whole pixels exactly.
+    /// </summary>
+    [[nodiscard]] mesh_instance quad_over_pixels(
+      gpu_mesh_id quad,
+      gpu_material_id material,
+      const math::vec2 &first,
+      const math::vec2 &end
+    ) {
+        const f32 halfPicture = std::tan(EXPOSURE_VIEW_FOV * 0.5f);   // of the square view's picture at z = 0
+        const auto place = [&](const math::vec2 &pixel) {
+            const math::vec2 fraction = pixel / math::vec2(TARGET_SIZE);
+            return math::vec2(2.0f * fraction.x - 1.0f, 1.0f - 2.0f * fraction.y) * halfPicture;
+        };
+        const math::vec2 topLeft = place(first);
+        const math::vec2 bottomRight = place(end);
+        const math::vec2 centre = (topLeft + bottomRight) * 0.5f;
+        const math::vec2 halfSize = math::vec2(bottomRight.x - topLeft.x, topLeft.y - bottomRight.y) * 0.5f;
+        mesh_instance instance = instance_at(quad, material, math::vec3(0.0f), mesh_asset::quad(1.0f).bounds());
+        const math::mat4 moved = glm::translate(math::mat4(1.0f), math::vec3(centre, 0.0f));
+        instance.worldFromLocal = glm::scale(moved, math::vec3(halfSize, 1.0f));
+        instance.worldBounds.min = math::vec3(centre - halfSize, -0.01f);
+        instance.worldBounds.max = math::vec3(centre + halfSize, 0.01f);
+        return instance;
+    }
+
+    /// <summary>
+    /// Renders a view an unlit surface of luminance 0.25 fills, without bloom or a tonemap curve, once for each
+    /// compensation: under MANUAL at EV100 0, under AUTOMATIC adapted at once.
+    /// </summary>
+    [[nodiscard]] compensated_brightness brightness_by_compensation(renderer_type &instance, exposure_mode mode) {
+        const render_target_id target = make_target(instance, TARGET_SIZE);
+        const gpu_mesh_id quad = instance.upload_mesh(test_asset_id(1), mesh_asset::quad(1.0f));
+        const gpu_material_id material = instance.upload_material(
+          test_asset_id(2),
+          unlit_emissive(math::vec3(1.0f), EXPOSURE_SURFACE_LUMINANCE)
+        );
+        render_scene scene = exposure_scene(target, mode);
+        scene.meshes.push_back(quad_over_pixels(quad, material, math::vec2(0.0f), math::vec2(TARGET_SIZE)));
         const auto brightness = [&](f32 compensation) {
             scene.postProcess.exposureCompensation = compensation;
             const core::image image = render_and_read(instance, scene, target);
@@ -2102,10 +2147,161 @@ TEST_SUITE("renderer/gpu") {
         CAPTURE(brightness.plusOne);
         CAPTURE(brightness.minusOne);
         CHECK(fixture->stats().executed("exposure_adapt"));
-        // The metered average shows at 0.125 / 1.2 whatever the scene's brightness.
-        CHECK(brightness.none / (0.125f / 1.2f) == doctest::Approx(1.0f).epsilon(0.05));
+        CHECK(brightness.none / METERED_BRIGHTNESS == doctest::Approx(1.0f).epsilon(0.05));
         CHECK(brightness.plusOne / brightness.none == doctest::Approx(2.0f).epsilon(0.03));
         CHECK(brightness.minusOne / brightness.none == doctest::Approx(0.5f).epsilon(0.03));
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("regression - #416 [gpu] automatic exposure shows a surface equally bright however little of the view "
+              "it covers") {
+        // Pixels nothing drew into used to be metered as black: at 70 % of them the surface was already white. With
+        // 1 or 2 pixels drawn the metered band must still hold one of them.
+        CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
+        log_capture logs = {};
+        headless_renderer fixture = make_headless_renderer(true);
+        const render_target_id target = make_target(*fixture, TARGET_SIZE);
+        render_scene scene = exposure_scene(target, exposure_mode::AUTOMATIC);
+        SUBCASE("over a black background") {}
+        SUBCASE("over a grey background, which is never metered") {
+            scene.views[0].background = core::rgba8{30, 31, 36, 255};
+        }
+        SUBCASE("with the coverage kept as alpha, as the editor's Scene view draws") {
+            scene.views[0].background = core::rgba8{30, 31, 36, 255};
+            scene.views[0].flags = view_flags::KEEP_COVERAGE_ALPHA;
+        }
+        SUBCASE("under MSAA 4x") {
+            fixture->set_anti_aliasing(anti_aliasing_settings{.msaaSampleCount = 4});
+        }
+        const gpu_mesh_id quad = fixture->upload_mesh(test_asset_id(1), mesh_asset::quad(1.0f));
+        const gpu_material_id material = fixture->upload_material(
+          test_asset_id(2),
+          unlit_emissive(math::vec3(1.0f), EXPOSURE_SURFACE_LUMINANCE)
+        );
+        // The covered pixels, all of them around or beside pixel (64, 64): 100 %, 30 %, 10 % and 1 % of the view,
+        // then exactly 2 pixels and exactly 1.
+        const std::array<math::uvec2, 6> sizes = {{{128, 128}, {70, 70}, {40, 40}, {13, 13}, {2, 1}, {1, 1}}};
+        scene.meshes.resize(1);
+        for (const math::uvec2 &size : sizes) {
+            CAPTURE(size.x);
+            CAPTURE(size.y);
+            const math::vec2 first = math::vec2((TARGET_SIZE - size) / 2u + (size & 1u));
+            scene.meshes[0] = quad_over_pixels(quad, material, first, first + math::vec2(size));
+            const core::image image = render_and_read(*fixture, scene, target);
+            CHECK(fixture->stats().executed("exposure_adapt"));
+            const f32 brightness = linear_luminance(image.pixel(TARGET_SIZE.x / 2, TARGET_SIZE.y / 2));
+            CHECK(brightness / METERED_BRIGHTNESS == doctest::Approx(1.0f).epsilon(0.05));
+        }
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("regression - #416 [gpu] automatic exposure holds while nothing is drawn, so what returns is not white") {
+        CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
+        log_capture logs = {};
+        headless_renderer fixture = make_headless_renderer(true);
+        const render_target_id target = make_target(*fixture, TARGET_SIZE);
+        const gpu_mesh_id quad = fixture->upload_mesh(test_asset_id(1), mesh_asset::quad(1.0f));
+        const gpu_material_id material = fixture->upload_material(
+          test_asset_id(2),
+          unlit_emissive(math::vec3(1.0f), EXPOSURE_SURFACE_LUMINANCE)
+        );
+        const math::uvec2 centre = TARGET_SIZE / 2u;
+        render_scene scene = exposure_scene(target, exposure_mode::AUTOMATIC);
+        const mesh_instance surface = quad_over_pixels(quad, material, math::vec2(0.0f), math::vec2(TARGET_SIZE));
+        scene.meshes.push_back(surface);
+        const core::image before = render_and_read(*fixture, scene, target);
+        CHECK(linear_luminance(before.pixel(centre.x, centre.y)) / METERED_BRIGHTNESS ==
+              doctest::Approx(1.0f).epsilon(0.05));
+
+        // In the view, so the exposure passes run, but between four pixel centres: no pixel is drawn.
+        scene.meshes[0] = quad_over_pixels(
+          quad,
+          material,
+          math::vec2(centre) - math::vec2(0.1f),
+          math::vec2(centre) + math::vec2(0.1f)
+        );
+        const core::image empty = render_and_read(*fixture, scene, target);
+        CHECK(fixture->stats().instancesDrawn >= 1);   // the prepass and the forward pass both reference it
+        CHECK(fixture->stats().executed("exposure_adapt"));
+        CHECK(empty.pixel(centre.x, centre.y) == core::rgba8{});
+
+        // One frame in which no time passes shows the exposure that was stored while nothing was drawn.
+        scene.meshes[0] = surface;
+        scene.deltaSeconds = 0.0f;
+        CONJURE_REQUIRE_OK(fixture->render(scene));
+        core::result<core::image> returned = fixture->read_back(target);
+        CONJURE_REQUIRE_OK(returned);
+        CHECK(linear_luminance(returned.value().pixel(centre.x, centre.y)) / METERED_BRIGHTNESS ==
+              doctest::Approx(1.0f).epsilon(0.05));
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("regression - #416 [gpu] automatic exposure meters a see-through surface over nothing by its own "
+              "colour") {
+        // The HDR colour of a surface of alpha 1/8 is an eighth of the surface's, which metered 3 EV too dark. A
+        // compensation of 3 EV brings the eighth back to the brightness a solid surface shows without one.
+        CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
+        log_capture logs = {};
+        headless_renderer fixture = make_headless_renderer(true);
+        const render_target_id target = make_target(*fixture, TARGET_SIZE);
+        material_asset glass = unlit_emissive(math::vec3(1.0f), EXPOSURE_SURFACE_LUMINANCE);
+        glass.desc().alphaMode = alpha_mode::BLEND;
+        glass.desc().baseColourFactor.a = 0.125f;
+        const gpu_mesh_id quad = fixture->upload_mesh(test_asset_id(1), mesh_asset::quad(1.0f));
+        const gpu_material_id material = fixture->upload_material(test_asset_id(2), glass);
+        render_scene scene = exposure_scene(target, exposure_mode::AUTOMATIC);
+        scene.postProcess.exposureCompensation = 3.0f;
+        scene.meshes.push_back(quad_over_pixels(quad, material, math::vec2(0.0f), math::vec2(TARGET_SIZE)));
+        const core::image image = render_and_read(*fixture, scene, target);
+        CHECK(fixture->stats().executed("forward_blend"));
+        CHECK(fixture->stats().executed("exposure_adapt"));
+        const f32 brightness = linear_luminance(image.pixel(TARGET_SIZE.x / 2, TARGET_SIZE.y / 2));
+        CHECK(brightness / METERED_BRIGHTNESS == doctest::Approx(1.0f).epsilon(0.05));
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("gpu - automatic exposure meters the sky and black surfaces, which are drawn [gpu]") {
+        CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
+        log_capture logs = {};
+        headless_renderer fixture = make_headless_renderer(true);
+        const render_target_id target = make_target(*fixture, TARGET_SIZE);
+        const gpu_mesh_id quad = fixture->upload_mesh(test_asset_id(1), mesh_asset::quad(1.0f));
+        const gpu_material_id material = fixture->upload_material(
+          test_asset_id(2),
+          unlit_emissive(math::vec3(1.0f), EXPOSURE_SURFACE_LUMINANCE)
+        );
+        const gpu_material_id black = fixture->upload_material(
+          test_asset_id(3),
+          unlit_emissive(math::vec3(0.0f), 1.0f)
+        );
+        render_scene scene = exposure_scene(target, exposure_mode::AUTOMATIC);
+        const f32 width = static_cast<f32>(TARGET_SIZE.x);
+        const f32 height = static_cast<f32>(TARGET_SIZE.y);
+        SUBCASE("a small surface under a sky four times as bright shows a quarter of the metered brightness") {
+            scene.environment.environment = fixture->upload_environment(
+              test_asset_id(4),
+              environment_asset::uniform(math::vec3(4.0f * EXPOSURE_SURFACE_LUMINANCE), 4)
+            );
+            scene.meshes.push_back(quad_over_pixels(quad, material, math::vec2(60.0f), math::vec2(68.0f)));
+            const core::image image = render_and_read(*fixture, scene, target);
+            const f32 sky = linear_luminance(image.pixel(4, 4));
+            const f32 surface = linear_luminance(image.pixel(64, 64));
+            CHECK(sky / METERED_BRIGHTNESS == doctest::Approx(1.0f).epsilon(0.05));
+            CHECK(surface / sky == doctest::Approx(0.25f).epsilon(0.06));
+        }
+        SUBCASE("a black surface over most of the view brightens the rest") {
+            const f32 split = height * 0.625f;
+            scene.meshes.push_back(quad_over_pixels(quad, black, math::vec2(0.0f), math::vec2(width, split)));
+            scene.meshes.push_back(
+              quad_over_pixels(quad, material, math::vec2(0.0f, split), math::vec2(width, height))
+            );
+            // The band from 50 % to 90 % is 12.5 parts black, at the range's lower end, and 27.5 parts surface.
+            const core::image image = render_and_read(*fixture, scene, target);
+            const f32 surface = linear_luminance(image.pixel(64, 120));
+            CAPTURE(surface);
+            CHECK(surface > 4.0f * METERED_BRIGHTNESS);
+            CHECK(surface < 0.9f);
+        }
         CHECK(logs.count(core::log_level::ERR) == 0);
     }
 

@@ -410,7 +410,8 @@ holding the id follows the resize.
   target places the result (`pass_shared::placed_viewport_state`). So shaders address `gView.viewportSize`, never the
   target, and such a view shows exactly what it shows alone in a target of its size (code sweep F047). Its depth is
   its own too: the target's depth then reads the far plane (`render_target.h`).
-- The rectangle the exposure histogram meters (the whole view) travels in the draw push constants.
+- The rectangle the exposure histogram meters (the whole view) travels in the draw push constants. Pixels nothing drew
+  into (HDR alpha 0) do not count, and with none drawn into the last exposure holds.
 
 ## Image decoding and JPEG XL
 

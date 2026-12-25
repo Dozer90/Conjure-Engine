@@ -382,7 +382,7 @@ so casters behind the camera still cast. Layer masks are tested first.
 | `forward_blend` | GFX | as opaque, list B | `hdr` | back-to-front, depth test on, write off |
 | `world_sprites` | GFX | sprite vertices | `hdr` | premultiplied alpha, depth test on |
 | `debug_draw` | GFX | debug vertices | `hdr` | depth-tested lines then overlay lines |
-| `exposure_histogram` | COMP | `hdr` | `histogram` 256 uint | culled when manual exposure or `NO_POST_PROCESS` |
+| `exposure_histogram` | COMP | `hdr` | `histogram` 256 uint | pixels something drew into only (3.8); culled when manual exposure or `NO_POST_PROCESS`, or without a mesh in the view |
 | `exposure_adapt` | COMP | `histogram`, `exposure_state` (imported, persistent) | `exposure_state` | one frame of latency, accepted |
 | `bloom_down[0..5]` | COMP | `hdr` / previous mip | `bloom_mip[N]` | 13-tap, Karis on mip 0, starts at half res |
 | `bloom_up[4..0]` | COMP | mip N+1, mip N | mip N | 3x3 tent, additive |
@@ -522,10 +522,13 @@ receding steeply weigh alike. `ssao_blur_h` keeps the unclamped mean in `R16_FLO
 applies `pow(ao, ssao.intensity)` (intensity 0 turns the term off) and writes `R8_UNORM`.
 
 ### 3.8 Exposure, bloom, tonemap
-Histogram over log2 luminance in `[-10, +16]` EV, 16x16 groups with groupshared atomics.
-`exposure_adapt`: mean of the 50th-90th percentile -> `EV100 = log2(L * 100 / 12.5)` -
+Histogram over log2 luminance in `[-10, +16]` EV, 16x16 groups with groupshared atomics. Only pixels something drew
+into count, those with an HDR alpha above 0, and each counts once: empty pixels used to be metered as black, so a scene
+without a sky turned white as the camera moved away from it (#416). The HDR colour is premultiplied by its coverage, so
+a pixel's luminance is that of `rgb / alpha`, the see-through surface's own colour. `exposure_adapt`: mean of the
+50th-90th percentile, a band at least one pixel wide -> `EV100 = log2(L * 100 / 12.5)` -
 `exposureCompensation`, clamped to `[minEv100, maxEv100]`; adaptation
-`lerp(prev, target, 1 - exp(-dt * speed))` with separate
+`lerp(prev, target, 1 - exp(-dt * speed))`, or no change when no pixel was drawn into, with separate
 `adaptationSpeedUp` (3/s) and `adaptationSpeedDown` (1/s); `exposure = 1 / (1.2 * 2^EV100)`. Manual
 mode writes `exposure` on the CPU, from `manualEv100 - exposureCompensation`, and culls both passes. A compensation
 above 0 brightens in both modes, as on a camera: 1 doubles the brightness and -1 halves it (until #402 it was added to

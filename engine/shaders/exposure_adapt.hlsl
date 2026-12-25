@@ -34,12 +34,13 @@ void cs_main(uint groupIndex : SV_GroupIndex) {
     float maxEv = gView.exposureParams2.x;
     gpu_exposure_state state = gExposure[0];
     if (total == 0) {
-        // Nothing rendered: keep the previous exposure.
+        // No pixel of the view was drawn into: keep the previous exposure, so what comes back has it at once.
         gExposure[0] = state;
         return;
     }
     uint lowCount = total / 2;
-    uint highCount = (total * 9) / 10;
+    // At least one pixel wide: with 1 or 2 pixels drawn the two percentiles round to the same count (#416).
+    uint highCount = max((total * 9) / 10, lowCount + 1);
     float weightedSum = 0.0;
     float weightSum = 0.0;
     uint runningBefore = 0;

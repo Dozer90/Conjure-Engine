@@ -33,7 +33,8 @@ feature_test sample's sky gives its ground more light than its Sun does, and its
 
 **Automatic**, the default, measures how bright the picture is on average and adjusts to it. It matches **Manual** at
 EV100 0 only for a picture of about middle brightness. A brighter picture shows darker than at **Manual** EV100 0,
-and a darker one brighter.
+and a darker one brighter. Empty space, where nothing is drawn, does not count: a scene without a sky keeps its
+brightness when the camera moves away from it.
 
 A physically scaled scene, lit like the outdoors with a sun of about 100000 lux, needs **Automatic** exposure or
 **Manual** exposure with **Manual EV100** around 12. At the default of 0 it shows white.
