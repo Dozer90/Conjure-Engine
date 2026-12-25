@@ -319,8 +319,8 @@ namespace conjure::editor::help {
           "Each step up halves the brightness of the picture. It is an exposure value (EV100) from -16 to 24. Only "
           "for manual exposure."},
         {"conjure.renderer.post_process_settings", "exposureCompensation",
-          "Makes the picture darker (above 0) or brighter (below 0), from -10 to 10. Each step (1 EV) halves or "
-          "doubles the brightness."},
+          "Makes the picture brighter (above 0) or darker (below 0), from -10 to 10. Each step up (1 EV) doubles the "
+          "brightness."},
         {"conjure.renderer.post_process_settings", "adaptationSpeedUp",
           "How fast automatic exposure adjusts when the scene gets brighter, from 0 (never) to 100."},
         {"conjure.renderer.post_process_settings", "adaptationSpeedDown",
