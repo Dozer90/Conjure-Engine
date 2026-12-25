@@ -311,6 +311,9 @@ namespace conjure::ui::detail {
                 continue;
             }
             for (const text::positioned_glyph &glyph : laid.value().glyphs) {
+                if (glyph.glyph == 0) {
+                    continue;       // the label draws the tofu box in its place
+                }
                 const text::font_family &from = services.layouts->family_at(family, glyph.family);
                 const text::glyph_key key = {
                   .family = from.identity(),

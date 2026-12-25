@@ -414,6 +414,25 @@ TEST_SUITE("ui/label_text") {
         CHECK(rig.quads_of(draw_material::SOLID) == 8);
     }
 
+    TEST_CASE("label - prewarming a hidden label asks the pool for no image of a character its fonts lack") {
+        // The glyphs a label of 'text' has rasterised ahead of its first paint.
+        const auto prewarmed = [](std::string_view text) -> u64 {
+            paint_rig rig = {};
+            const detail::element_tree &tree = rig.show(screen_json(label_test_node(2, text, 20.0f)));
+            const detail::paint_services services = {.layouts = &rig.layouts, .pool = &rig.pool, .fonts = &rig.fonts};
+            std::vector<text::font_family> families = {};
+            rig.pool.begin_frame();
+            detail::prewarm_labels(tree, false, 1.0f, services, families);
+            rig.pool.start_prewarm(nullptr);
+            rig.pool.begin_frame();
+            return rig.pool.stats().glyphsPrewarmed;
+        };
+        const u64 known = prewarmed("a");
+        CHECK(known > 0);
+        CHECK(prewarmed("Z") == 0);
+        CHECK(prewarmed("aZ") == known);
+    }
+
     TEST_CASE("label - a run of an SDF font and a DYNAMIC fallback paints in text order, a command for each stretch") {
         paint_rig rig = {};
         label_test_family(rig, LABEL_TEST_SDF);
