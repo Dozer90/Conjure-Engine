@@ -157,7 +157,10 @@ also answers `""`. Any other clipboard error fails, and without a window the ent
 
 The ray and shape casts refuse a non-finite or negative `max_distance` with `INVALID_ARGUMENT` (it scales the unit
 direction, so an infinity would produce NaN components; zero is a valid miss). An unknown layer index is `NOT_FOUND` in
-`physics_layer_name` and `physics_layers_collide` alike (`15_bindings.md` 2.2). The velocity setters write the
+`physics_layer_name` and `physics_layers_collide` alike (`15_bindings.md` 2.2). A command on a component or object
+that is off does nothing and warns once until it is on again. A velocity set meanwhile stays in the component.
+For a prefab child with no live body yet, the entries follow parent links in case the scene has yet to add
+`inactive`. On a body that is on, the velocity setters write the
 `rigid_body` mirror only once `physics_world` queued the command: the push diffs the mirror, so a refused request (a
 non-finite vector, a full command queue, a body of a kind the request does not apply to) must leave it untouched.
 `physics_error::WRONG_BODY_KIND` maps to `INVALID_ARGUMENT` (`ArgumentException` in C#, `14_physics.md` P18).
