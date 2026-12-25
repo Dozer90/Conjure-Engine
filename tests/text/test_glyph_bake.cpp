@@ -661,6 +661,39 @@ TEST_SUITE("text/glyph_bake") {
         jobs.stop();
     }
 
+    TEST_CASE("glyph_bake - 21,000 characters, each as heavy as the engine font's heaviest glyph, may be baked at any "
+              "size their pages have room for") {
+        const scoped_freetype_component component = {};
+        const std::vector<std::byte> program = engine_font_regular();
+        const raster_face inter(program);
+        const core::result<opentype_font> parsed = opentype_font::parse(program);
+        CONJURE_REQUIRE_OK(parsed);
+        // The engine has no Chinese font. The heaviest glyph of its own, of over a hundred points and wider than an em,
+        // stands for every character of one.
+        constexpr u64 CHARACTERS = 21000;
+        const auto share_of = [&inter, &parsed](f32 emPx) {
+            detail::glyph_sdf_request request = {};
+            request.emPx = emPx;
+            request.spreadPx = DEFAULT_SDF_SPREAD_PX;
+            u64 heaviest = 0;
+            for (u32 glyph = 0; glyph < parsed.value().glyph_count(); ++glyph) {
+                request.glyph = static_cast<u16>(glyph);
+                const core::result<detail::glyph_image_info> image = inter.face->measure_sdf(request);
+                CONJURE_REQUIRE_OK(image);
+                heaviest = std::max(heaviest, image.value().work);
+            }
+            return static_cast<f64>(heaviest * CHARACTERS) / static_cast<f64>(detail::GLYPH_BAKE_MAX_WORK);
+        };
+        const f64 standard = share_of(static_cast<f32>(DEFAULT_SDF_BAKE_EM_PX));
+        CAPTURE(standard);
+        CHECK(standard > 0.1);
+        CHECK(standard < 0.2);
+        // Above this em, 21,000 images as wide and high as it do not fit into the 1 GiB of pages a bake may have.
+        const f64 largest = share_of(214.0f);
+        CAPTURE(largest);
+        CHECK(largest < 0.75);
+    }
+
     TEST_CASE("glyph_bake - a small font of many composites of one heavy glyph is refused, and a few of them bake "
               "[slow]") {
         const scoped_freetype_component component = {};

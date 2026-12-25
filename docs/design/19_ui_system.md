@@ -6377,8 +6377,11 @@ and only then rendered on the importing worker's job system, so the bytes do not
   where one lies in a hole of another. Each field is checked against the glyph's coverage and the better one kept; a
   glyph neither shows right is a warning.
 - A bake fails with `FONT_BAKE_FAILED` past `maxPages`, 1 GiB of pages or a million images, for a glyph larger than a
-  page, and when its images take more than 2^35 distances together (about four minutes of one core), each time saying
-  what to change. One field takes at most 2^27 distances and 64 MiB.
+  page, and when its images take more than 2^35 distances together, each time saying what to change. That is up to
+  some 35 minutes of one core (measured on Windows in a Development build), shared by the import's workers.
+  21,000 characters as heavy as the heaviest glyph of the engine's font take a sixth of it at the default em. One
+  field takes at most 2^27 distances, up to some 8 seconds, and 64 MiB. A coverage image counts in the same
+  unit: its points, its pixels, the cells its edges cross and the search for each in its pixel row.
 - A glyph the rasteriser refuses (one of more than 16 em, for example) is left out with a warning that names its
   character, and leaves the family's characters, so a fallback draws it (12.1.16).
 

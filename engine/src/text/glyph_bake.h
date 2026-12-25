@@ -77,8 +77,9 @@ namespace conjure::text::detail {
     };
 
     /// <summary>
-    /// The most work of all images of one bake together, in distances of a field (glyph_image_info::work): some four
-    /// minutes of one processor core. 21,000 Chinese characters at the default em take a sixteenth of it.
+    /// The most work of all images of one bake together, in distances of a field (glyph_image_info::work): up to some
+    /// 35 minutes of one processor core (Windows, Development build). 21,000 characters as heavy as the engine
+    /// font's heaviest glyph take a sixth of it at the default em.
     /// </summary>
     inline constexpr u64 GLYPH_BAKE_MAX_WORK = u64{1} << 35;
 

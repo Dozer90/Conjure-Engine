@@ -609,7 +609,8 @@ TEST_SUITE("text/freetype_component") {
             plain.hinting = CONJURE_FREETYPE_HINTING_NONE;
             conjure_freetype_glyph_image inked = {};
             REQUIRE(api->measure_glyph(face, &plain, &inked) == 0);
-            CHECK(inked.work > u64{14000} * 700);
+            // 14,000 lines cross 700 rows each, and every crossing is searched for in a row 700 pixels wide.
+            CHECK(inked.work > u64{14000} * 700 * 10);
             request.glyph = plain.glyph;
             request.overlaps = 0;
             REQUIRE(api->measure_sdf(face, &request, &image) == 0);

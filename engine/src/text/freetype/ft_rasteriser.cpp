@@ -111,6 +111,10 @@ namespace conjure::text::detail {
         // What a point counts besides the cells its edge crosses: it is loaded, scaled and hinted.
         constexpr double FT_COVERAGE_POINT_WORK = 16.0;
 
+        // What finding a cell counts for each pixel of the image's width: the rasteriser keeps the cells of a pixel row
+        // in one sorted list and searches it from the left for every cell an edge crosses (gray_set_cell, ftgrays.c).
+        constexpr double FT_COVERAGE_SEARCH_WORK = 1.0 / 48.0;
+
         struct edge_box {
             double width = 0.0;
             double height = 0.0;
@@ -135,7 +139,8 @@ namespace conjure::text::detail {
 
         struct coverage_walk {
             FT_Vector at = {};
-            double work = 0.0;
+            double cells = 0.0;
+            double points = 0.0;
         };
 
         // An edge crosses about as many cells as its box is wide and high together.
@@ -149,14 +154,15 @@ namespace conjure::text::detail {
             coverage_walk &walk = *static_cast<coverage_walk *>(user);
             const edge_box box = box_of_edge(walk.at, a, b, to);
             walk.at = to;
-            walk.work += box.width + box.height + points * FT_COVERAGE_POINT_WORK;
+            walk.cells += box.width + box.height;
+            walk.points += points;
             return 0;
         }
 
         int cover_move(const FT_Vector *to, void *user) {
             coverage_walk &walk = *static_cast<coverage_walk *>(user);
             walk.at = *to;
-            walk.work += FT_COVERAGE_POINT_WORK;
+            walk.points += 1.0;
             return 0;
         }
 
@@ -181,8 +187,10 @@ namespace conjure::text::detail {
             functions.conic_to = cover_conic;
             functions.cubic_to = cover_cubic;
             static_cast<void>(FT_Outline_Decompose(&slot->outline, &functions, &walk));
-            const double pixels = static_cast<double>(slot->bitmap.width) * static_cast<double>(slot->bitmap.rows);
-            return static_cast<std::uint64_t>(walk.work + pixels);
+            const double width = static_cast<double>(slot->bitmap.width);
+            const double pixels = width * static_cast<double>(slot->bitmap.rows);
+            const double search = walk.cells * width * FT_COVERAGE_SEARCH_WORK;
+            return static_cast<std::uint64_t>(walk.cells + search + walk.points * FT_COVERAGE_POINT_WORK + pixels);
         }
 
         // Loads the request's outline into the face's slot, scaled, hinted and shifted, with its bitmap metrics
@@ -274,8 +282,8 @@ namespace conjure::text::detail {
         // contours it also keeps an image of the glyph's size for each of them. The font decides how much that is, and
         // nothing in the module stops it, so the sum is made here first.
 
-        // The most distances of one field: about a second's work. A Chinese character of 100 lines at an em of 48 px
-        // takes some 100,000.
+        // The most distances of one field: up to some 8 seconds' work (Windows, Development build). A Chinese
+        // character of 100 lines at an em of 48 px takes some 100,000.
         constexpr double FT_SDF_MAX_DISTANCES = 134217728.0;
 
         // What a line counts besides its distances: the module allocates it, so this bounds the lines it keeps too.
