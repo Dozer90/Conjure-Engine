@@ -201,13 +201,26 @@ entity `Entity.Create` reserved there; the message then adds that the entity wil
 a valid pose.
 
 > [!CAUTION]
-> `WorldTransform`, `InterpolatedTransform` and the `[runtime]` fields of `RigidBodyData` (velocities,
-> `IsSleeping`) are written by the engine every frame. Writing the poses or `IsSleeping` back with `SetComponent` is
-> overwritten at the next step. A velocity written into `RigidBodyData` is given to the body at the next step
-> (dropped on a Static body) and then replaced by the one the body has; use `Transform`, `Rigidbody` and the facades
-> to change state.
+> The engine updates `WorldTransform`, `InterpolatedTransform`, and the runtime fields of `RigidBodyData`.
+> Writing a pose or `IsSleeping` back with `SetComponent` risks losing the change on the next update. A moving
+> body takes a velocity written into `RigidBodyData` at its next active step. A static body drops it.
+> Use `Transform` and `Rigidbody` to change state.
 
 ## Physics, audio, input
+
+**When the object or any ancestor is off**, another script can still read the components. `Rigidbody.IsSleeping`
+and `CharacterController.IsGrounded` both return false. To change where the object comes back, edit its
+transform. To change its speed or spin, set `Rigidbody.LinearVelocity` or `Rigidbody.AngularVelocity` to a
+finite value. The component keeps the change for the
+[next active step](../../physics/guides/bodies-and-colliders.md#switching-an-object-off-and-on).
+
+`AddForce`, `AddForceAtPosition`, `AddTorque`, `MoveKinematic`, `Teleport`, `WakeUp`, and `CharacterController.Move`
+have no effect while off. They never run later. Pose validation still applies. The first ignored call
+warns with the entry, the object's name and ID, and the reason. The object warns once until it is on again.
+[Ray hits](../../physics/guides/physics-world-and-queries.md#queries) stop immediately and return on the first
+physics push after you enable the object.
+
+**Physics on active objects**
 
 `Rigidbody` (over `RigidBodyData`): `LinearVelocity`, `AngularVelocity`, `AddForce(force, ForceMode)`,
 `AddForceAtPosition`, `AddTorque`, `MoveKinematic(in TransformData)`, `Teleport`, `IsSleeping`, `WakeUp`. `ForceMode` is

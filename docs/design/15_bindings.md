@@ -552,6 +552,20 @@ stays reserved in `bindings_error.inl`, since removing it would renumber the cod
 phase guard (a "managed callback in progress" depth on `script_runtime`) is the follow-up if a main-thread
 `SynchronizationContext` is ever installed.
 
+**Physics on a switched-off object.** Once the entity and component are resolved, the bindings check
+`scene::disabled` and `scene::inactive`. For an object with no live body they also follow the parent links,
+which can precede the inactive tag on a prefab spawned inside a query. While off, `AddForce`,
+`AddForceAtPosition`, `AddTorque`, `MoveKinematic`, `Teleport`, `WakeUp`, and `CharacterController.Move` return
+success for valid arguments without queuing a command or changing the stored motion. The switch check
+precedes the body kind check. A finite linear or angular velocity setter writes the corresponding field on
+the component. With the entity off, `physics_is_sleeping` and `physics_character_is_grounded` both return zero
+when the respective components are present.
+
+The first ignored command warns with the native entry, the object's name and ID, and the reason.
+The name read uses the const world and leaves the column's change version alone. The physics world tracks
+warnings separately for the entity, rigid body, and character. A switch back on rearms the warning for
+that part even if no command arrived while it was on.
+
 Every entry that takes a pose checks it after its existing lookups and before it writes, queues a physics operation or
 instantiates: `transform_set_local`, `transform_set_world`, `physics_teleport`, `physics_move_kinematic`, and the local
 transform of `prefab_instantiate`, before both its immediate and its deferred path (amended 2026-12-23, #105, #110, code
@@ -567,8 +581,8 @@ match: `Position`, `Scale` and `Translate` write the whole pose back, so they st
 needs repair, and a refused write leaves the column unstamped. `transform_set_world` lets the scene report a missing
 transform before it judges the pose. `physics_raycast` and `physics_raycast_all` refuse a non-finite origin; shape
 queries still require a rotation within the same tolerance. The check allocates nothing, and the 10,000-write allocation
-test of `transform_set_local` is unchanged. The velocity, force, torque, gravity and character entries leave the check
-to the physics world, whose command queue refuses a non-finite value with `INVALID_ARGUMENT` (14 P18), and the
+test of `transform_set_local` is unchanged. For commands that reach it, the physics queue checks velocities,
+forces, torques, and gravity and refuses non-finite values with `INVALID_ARGUMENT` (14 P18). The
 shape-cast and overlap entries check their own floats and rotation; only writes through a `ComponentQuery` span bypass
 every check.
 
