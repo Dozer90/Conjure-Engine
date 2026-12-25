@@ -53,6 +53,17 @@ TEST_SUITE("engine/imgui_layer") {
         app.shutdown();
     }
 
+    TEST_CASE("regression - #415 only a Debug build shows ImGui's programmer error for two widgets of one id") {
+        application app(engine_test::make_desc(engine_test::inline_config()));
+        CONJURE_REQUIRE_OK(app.initialise());
+        imgui_layer layer = {};
+        CONJURE_REQUIRE_OK(layer.on_attach(app.context()));
+        ImGui::SetCurrentContext(layer.context());
+        CHECK(ImGui::GetIO().ConfigDebugHighlightIdConflicts == (CONJURE_DEBUG != 0));
+        layer.on_detach(app.context());
+        app.shutdown();
+    }
+
     TEST_CASE("imgui_layer - a frame opens at frame begin and closes at imgui_end") {
         application app(engine_test::make_desc(engine_test::inline_config()));
         imgui_layer *layer = static_cast<imgui_layer *>(app.layers().push_overlay(std::make_unique<imgui_layer>()));

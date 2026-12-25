@@ -40,6 +40,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -624,6 +625,7 @@ namespace conjure::editor::ui {
         const std::span<const assets::asset_mount> mounts = database.mounts();
         const std::vector<assets::asset_record> records = database.records();
         std::vector<listed_asset> listed = {};
+        std::unordered_set<std::string_view> there = {};        // the paths of the assets whose files are there
         for (usize index = 0; index < records.size(); ++index) {
             const assets::asset_record &record = records[index];
             if (record.is_sub_asset()) {
@@ -634,12 +636,17 @@ namespace conjure::editor::ui {
             if (record.mountIndex >= mounts.size() || mounts[record.mountIndex].name != "assets") {
                 continue;
             }
-            listed.push_back({
-              .path = record.relativePath,
-              .record = index,
-              .missing = record.status == assets::asset_record_status::MISSING_SOURCE,
-            });
+            const bool missing = record.status == assets::asset_record_status::MISSING_SOURCE;
+            if (!missing) {
+                there.insert(record.relativePath);
+            }
+            listed.push_back({.path = record.relativePath, .record = index, .missing = missing});
         }
+        // A file that was replaced leaves its record behind the new one's. Whoever looks for the file finds the new
+        // one, so the old record has no row of its own.
+        std::erase_if(listed, [&there](const listed_asset &asset) {
+            return asset.missing && there.contains(asset.path);
+        });
         collect_folders(listed);
         mBuiltFolder = mFolder;
         // The rows, in the vector of the last build (its strings' memory reused where it suffices). The open folder's
@@ -663,6 +670,7 @@ namespace conjure::editor::ui {
                 row.type = "Folder";
                 row.status.clear();
                 row.uuid.clear();
+                row.key = core::hash::fnv1a64(row.path);
                 row.hint = row.path;
                 row.folder = true;
                 row.model = false;
@@ -717,6 +725,7 @@ namespace conjure::editor::ui {
             row.waiting = record.status == assets::asset_record_status::OK && database.is_import_deferred(record.id);
             row.status.assign(row.waiting ? WAITING_TITLE : title_of_status(assets::to_string(record.status)));
             row.uuid = record.id.to_string();
+            row.key = core::hash::fnv1a64(row.uuid);
             row.hint = std::format("{}\n{}", row.path, row.uuid);
         }
         mRows.resize(count);
@@ -724,9 +733,23 @@ namespace conjure::editor::ui {
           mRows.begin() + static_cast<std::ptrdiff_t>(folderCount),
           mRows.end(),
           [](const asset_row &left, const asset_row &right) {
-              return left.path < right.path;
+              return left.path != right.path ? left.path < right.path : left.uuid < right.uuid;
           }
         );
+        for (const asset_row &row : mRows) {
+            if (is_selected(row)) {
+                mSelectedPath = row.path;       // where the selected asset is now
+            }
+        }
+    }
+
+    void asset_browser_panel::select(const asset_row *row) {
+        mSelectedKey = row != nullptr ? row->key : 0;
+        mSelectedPath = row != nullptr ? row->path : std::string();
+    }
+
+    bool asset_browser_panel::is_selected(const asset_row &row) const noexcept {
+        return !mSelectedPath.empty() && row.key == mSelectedKey;
     }
 
     void asset_browser_panel::collect_folders(std::span<const listed_asset> listed) {
@@ -918,7 +941,7 @@ namespace conjure::editor::ui {
             return std::nullopt;
         }
         const auto row = std::find_if(mRows.begin(), mRows.end(), [this](const asset_row &entry) {
-            return entry.path == mSelectedPath;
+            return is_selected(entry);
         });
         return row == mRows.end() ? std::nullopt : std::optional<usize>(static_cast<usize>(row - mRows.begin()));
     }
@@ -945,7 +968,7 @@ namespace conjure::editor::ui {
             for (usize index = table.first(); index < table.last(); ++index) {
                 const asset_row &entry = mRows[index];
                 const kit::table_row_props rowProps = {
-                  .selected = entry.path == mSelectedPath,
+                  .selected = is_selected(entry),
                   .payload = entry.uuid,
                   .dragLabel = entry.name,
                 };
@@ -960,7 +983,7 @@ namespace conjure::editor::ui {
                 }
                 (void) kit::tooltip(entry.hint);
                 if (row.pressed()) {
-                    mSelectedPath = entry.path;
+                    select(&entry);
                 }
                 // File names in the code font (3.16.2: MONO for values and paths); the rest in the UI font.
                 if (entry.folder) {
@@ -1022,10 +1045,10 @@ namespace conjure::editor::ui {
                       .payload = entry.uuid,
                       .thumbnail = entry.picture.is_null() ? 0 :
                         mPictures->show(context, entry.picture, entry.payloadHash),
-                      .key = core::hash::fnv1a64(entry.path),
+                      .key = entry.key,
                       .band = entry.tileBand,
                       .mark = entry.problem ? PROBLEM_ICON : std::string_view(),
-                      .selected = entry.path == mSelectedPath,
+                      .selected = is_selected(entry),
                       .dimmed = isNoted,
                     });
                     ++mRowsDrawn;
@@ -1037,12 +1060,12 @@ namespace conjure::editor::ui {
         mClipKinds->end(context);
         if (events.select.has_value()) {
             const usize row = events.select->row;
-            mSelectedPath = row < mRows.size() ? mRows[row].path : std::string();
+            select(row < mRows.size() ? &mRows[row] : nullptr);
         }
         if (events.context.has_value() && *events.context < mRows.size()) {
             // The menu acts on its tile, which it selects. A folder has none, as in the list.
             const asset_row &entry = mRows[*events.context];
-            mSelectedPath = entry.path;
+            select(&entry);
             if (!entry.folder) {
                 mMenuUuid = entry.uuid;
                 mTileMenuAt = events.contextAt;
@@ -1075,7 +1098,7 @@ namespace conjure::editor::ui {
             return;
         }
         const asset_row &entry = mRows[index];
-        mSelectedPath = entry.path;
+        select(&entry);
         if (entry.folder) {
             open_folder(entry.path.substr(ASSET_PATH_SCHEME.size()), true);
         } else {
@@ -1128,7 +1151,7 @@ namespace conjure::editor::ui {
         mMenuRow = index;
         mMenuDrawn = true;
         // The menu acts on its row, which it selects.
-        mSelectedPath = row.path;
+        select(&row);
         draw_menu_items(context, row);
     }
 

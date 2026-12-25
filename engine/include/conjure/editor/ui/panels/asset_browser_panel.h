@@ -46,6 +46,8 @@
 // - What is imported from here, by the field, by a drop or by Assets > Import..., lands in the open folder
 //   (import_folder), also while a filter is typed. The import field takes a file (absolute, or relative to assets://);
 //   Enter in it, or Import, sends asset.import and clears it. Import is disabled while the field is empty.
+// - An asset whose file is gone keeps its row (Missing source), unless another asset has its path now: that one's row
+//   stands there alone. Rows, tiles and the selection go by the asset's uuid, never by its path.
 // - The rows are kept between draws and built again only when the database's records (asset_database::revision),
 //   the registered asset types (a module loaded or unloaded), the open folder or the filter change (code sweep F530).
 // - A click selects a row (the selection is the panel's); the pointer resting on a row shows its whole path and, for
@@ -174,6 +176,7 @@ namespace conjure::editor::ui {
                 std::string type = "";
                 std::string status = "";
                 std::string uuid = "";                  // "" for a folder
+                u64 key = 0;                            // what a view knows it by: its uuid's hash, a folder's path's
                 std::string hint = "";                  // the row's tooltip
                 std::string_view tileIcon = {};         // the tile's icon and band, by the type (asset_tile.h)
                 kit::colour_token tileBand = kit::colour_token::CLEAR;
@@ -256,6 +259,8 @@ namespace conjure::editor::ui {
             std::string mFilter = "";
             std::string mImportPath = "";
             std::string mSelectedPath = "";
+            u64 mSelectedKey = 0;                       // the selected row's asset_row::key: two assets may have one
+                                                        // path (both files gone), and an asset may move
             std::unique_ptr<missing_delete> mPendingMissing{};  // an asset whose file is gone and that is still used
             bool mAskMissingRequested = false;          // its question opens at the panel's own level on the next draw
             std::string mPendingDeleteUuid = "";        // the open scene's asset, waiting for the confirmation
@@ -484,6 +489,12 @@ namespace conjure::editor::ui {
             /// The title of a record's status ("Missing source" of MISSING_SOURCE), worded once as a type's is.
             /// </summary>
             [[nodiscard]] std::string_view title_of_status(std::string_view name);
+
+            /// <summary>
+            /// Selects a row; nullptr clears the selection.
+            /// </summary>
+            void select(const asset_row *row);
+            [[nodiscard]] bool is_selected(const asset_row &row) const noexcept;
 
             /// <summary>
             /// The selected row's index once after the view was switched, for the new view to scroll to.

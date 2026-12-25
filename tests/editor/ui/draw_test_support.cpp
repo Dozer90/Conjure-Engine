@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <array>
+#include <format>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -268,6 +269,63 @@ namespace editor_test {
         mKit.set_metrics(nullptr);
     }
 
+    namespace {
+
+        /// <summary>
+        /// The first two widgets id_conflict() reports; two nullptr when there are none. It allocates nothing in a
+        /// steady frame: no string is made here (an empty one allocates with MSVC's debug iterators), and the list's
+        /// memory is kept.
+        /// </summary>
+        [[nodiscard]] std::pair<const editor::kit::record_item *, const editor::kit::record_item *> find_id_conflict(
+          const editor::kit::frame_record &record
+        ) {
+            using editor::kit::item_state_flags;
+            using editor::kit::widget_kind;
+            static std::vector<const editor::kit::record_item *> sShown = {};
+            sShown.clear();
+            for (const editor::kit::record_item &item : record.items()) {
+                const bool field = item.kind == widget_kind::TEXT_FIELD || item.kind == widget_kind::SEARCH_FIELD ||
+                  item.kind == widget_kind::NUMBER_FIELD;
+                if (item.id != 0 && item.has(item_state_flags::VISIBLE) &&
+                    (field || item.has(item_state_flags::INTERACTIVE))) {
+                    sShown.push_back(&item);
+                }
+            }
+            std::ranges::sort(sShown, {}, [](const editor::kit::record_item *item) { return item->id; });
+            for (usize index = 0; index < sShown.size(); ++index) {
+                const editor::kit::rect &first = sShown[index]->bounds;
+                // Every later one of its id: the two apart may have one between them that touches both.
+                for (usize other = index + 1; other < sShown.size(); ++other) {
+                    if (sShown[other]->id != sShown[index]->id) {
+                        break;
+                    }
+                    const editor::kit::rect &second = sShown[other]->bounds;
+                    const bool apart = first.max.x <= second.min.x || second.max.x <= first.min.x ||
+                      first.max.y <= second.min.y || second.max.y <= first.min.y;
+                    if (apart) {
+                        return {sShown[index], sShown[other]};
+                    }
+                }
+            }
+            return {nullptr, nullptr};
+        }
+    }
+
+    std::string id_conflict(const editor::kit::frame_record &record) {
+        const auto [first, second] = find_id_conflict(record);
+        if (first == nullptr || second == nullptr) {
+            return {};
+        }
+        return std::format(
+          "two widgets have the id {:#x}: {} '{}' and {} '{}'",
+          first->id,
+          editor::kit::to_string(first->kind),
+          record.text_of(*first),
+          editor::kit::to_string(second->kind),
+          record.text_of(*second)
+        );
+    }
+
     kit_frame::kit_frame(const editor::editor_context &context) :
         mKit(editor::kit::current()) {
         if (mKit == nullptr) {
@@ -283,6 +341,10 @@ namespace editor_test {
     kit_frame::~kit_frame() {
         if (mKit != nullptr) {
             (void) mKit->end_frame();
+            // The text is made for a conflict alone: a steady frame allocates nothing.
+            if (find_id_conflict(mKit->record()).first != nullptr) {
+                FAIL_CHECK(id_conflict(mKit->record()));
+            }
         }
     }
 }

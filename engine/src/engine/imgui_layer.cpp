@@ -288,6 +288,9 @@ core::result<void> imgui_layer::on_attach(engine_context &context) {
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
     io.DisplaySize = ImVec2(1.0f, 1.0f);
     io.DeltaTime = 1.0f / 60.0f;
+    // ImGui's message for two widgets of one id ("Programmer error") is for whoever works on the engine: a Debug build
+    // shows it, the editor people install never does. The editor's tests look for such ids in every frame they draw.
+    io.ConfigDebugHighlightIdConflicts = CONJURE_DEBUG != 0;
     if (mWindow != nullptr) {
         io.BackendFlags |= ImGuiBackendFlags_HasMouseCursors;
         const math::uvec2 size = mWindow->window_size();

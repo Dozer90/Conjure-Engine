@@ -1542,7 +1542,9 @@ As built (2026-12-09, editor UX round 2, #249), the shell and the Scene view now
   A tile shows its file type by a filled icon and a colour band (`look_of_asset`, `panels/asset_tile.h`) and its name
   without the ending; a file with the general icon keeps it. A folder has no band. In the tree, the list and the tiles
   its icon is filled when an asset lies in it or below it, and an outline otherwise. An asset whose file is gone does
-  not count: its row stays, and its folder shows as empty (amended 2026-12-24, #382). An asset with a problem (any status
+  not count: its row stays, and its folder shows as empty (amended 2026-12-24, #382). It has no row while another asset
+  has its path and its file is there; rows, tiles and the selection go by the asset's uuid, since two assets whose files
+  are gone may have one path (amended 2026-12-26, #415). An asset with a problem (any status
   but `OK` and `NO_IMPORTER`) is dimmed and marked with `asset.problem`, and its tooltip begins with the status. While a
   filter is typed, a second line names the folder below the open one. The filter's field narrows from 200 px to 100 px
   before Import leaves a narrow strip. The Scene and Game tabs show no icon, as no other tab does (#350).

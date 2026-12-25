@@ -1453,6 +1453,47 @@ namespace {
 }
 
 TEST_SUITE("editor/kit/containers") {
+    TEST_CASE("id_conflict - two buttons of one id apart from each other are one, a field and its edit are not") {
+        kit_test::kit_test_frame frame(math::vec2(300.0f, 200.0f));
+        const fixed_text_metrics metrics;       // without a font a label has no width, and is not drawn
+        frame.kit().set_metrics(&metrics);
+        const auto at = [](f32 y) {
+            return rect{math::vec2(10.0f, y), math::vec2(110.0f, y + 22.0f)};
+        };
+        std::string text = "cell";
+        const auto conflict_with = [&](std::string_view second) {
+            const std::function<void()> body = [&] {
+                (void) button("first", {.label = "First"}, at(10.0f));
+                (void) button(second, {.label = "Second"}, at(40.0f));
+                (void) text_field("text", text, {}, at(70.0f));
+            };
+            (void) frame.frame(body);
+            (void) frame.frame(body);
+            return editor_test::id_conflict(frame.kit().record());
+        };
+        CHECK(conflict_with("second").empty());
+        const std::string found = conflict_with("first");
+        CAPTURE(found);
+        CHECK(found.find("button 'First' and button 'Second'") != std::string::npos);
+        // Two apart are found also when a third of their id lies between them and touches both.
+        const std::function<void()> chain = [&] {
+            for (const f32 y : {10.0f, 25.0f, 40.0f}) {
+                (void) button("first", {.label = "First"}, at(y));
+            }
+        };
+        (void) frame.frame(chain);
+        (void) frame.frame(chain);
+        CHECK_FALSE(editor_test::id_conflict(frame.kit().record()).empty());
+        // Typed in, the field stays one widget.
+        CHECK(conflict_with("second").empty());
+        const u32 field = recorded(frame, "##text").id;
+        ImGui::ActivateItemByID(field);
+        ImGui::GetCurrentContext()->NavNextActivateFlags = ImGuiActivateFlags_PreferInput;
+        CHECK(conflict_with("second").empty());
+        CHECK(ImGui::TempInputIsActive(field));
+        frame.kit().set_metrics(nullptr);
+    }
+
     TEST_CASE("arrange_property_row - the inspector's row at 340 px is 11 | 78 | 211 at x 10, 27 and 119") {
         kit_test::kit_test_frame frame;
         const token_set &tokens = frame.kit().tokens();

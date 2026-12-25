@@ -107,6 +107,7 @@ class CONJURE_API asset_browser_panel final : public editor_panel
 <tr><td>private</td><td><code class="signature">mRows</code></td><td><code class="signature">std::vector&lt;<a href="ui-asset-browser-panel-asset-row.html">asset_row</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mRowsBuilt</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mRowsDrawn</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mSelectedKey</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Selected<wbr>Path</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Shown<wbr>Folders</code></td><td><code class="signature">std::vector&lt;<a href="../../../../../engine/core/types.html#symbol-usize">usize</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Status<wbr>Titles</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="ui-asset-browser-panel-worded-title.html">worded_<wbr>title</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
@@ -377,6 +378,11 @@ class CONJURE_API asset_browser_panel final : public editor_panel
 
 <p>The open folder as tiles (#183): the rows of <code>draw_table</code>, with its selection, opening and menu.</p>
 
+#### `is_selected` {#function-is-selected}
+
+<div class="function-declaration" id="function-is-selected-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> is_selected(
+    <span class="k">const</span> <a href="ui-asset-browser-panel-asset-row.html">asset_row</a> &amp;row) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
 #### `kind_of` {#function-kind-of}
 
 <div class="function-declaration" id="function-kind-of-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../asset-browser-panel.html#symbol-ui-clip-kind-shown">clip_kind_shown</a> kind_of(
@@ -427,6 +433,13 @@ class CONJURE_API asset_browser_panel final : public editor_panel
 <div class="function-declaration" id="function-row-to-reveal-1"><pre><code>[[<span class="na">nodiscard</span>]] std::optional&lt;<a href="../../../../../engine/core/types.html#symbol-usize">usize</a>&gt; row_to_reveal();</code></pre></div>
 
 <p>The selected row&#x27;s index once after the view was switched, for the new view to scroll to.</p>
+
+#### `select` {#function-select}
+
+<div class="function-declaration" id="function-select-1"><pre><code><span class="k">void</span> select(
+    <span class="k">const</span> <a href="ui-asset-browser-panel-asset-row.html">asset_row</a> *row);</code></pre></div>
+
+<p>Selects a row; <code>nullptr</code> clears the selection.</p>
 
 #### `send_delete` {#function-send-delete}
 

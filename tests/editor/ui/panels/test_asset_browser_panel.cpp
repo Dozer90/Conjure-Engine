@@ -2677,6 +2677,89 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         }));
     }
 
+    TEST_CASE("regression - #415 two records of one path are two rows, each selected and deleted alone") {
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path file = editor.project_directory() / "assets" / "twice.png";
+        const std::filesystem::path meta = assets::meta_path_of(file.generic_string());
+        (void) editor_test::write_tiny_png(file);
+        (void) editor.ok("asset.import", core::json::object({{"source", "twice.png"}}));
+        assets::asset_database &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        const std::string first = uuid_of(editor, "twice.png");
+        std::error_code error = {};
+        REQUIRE(std::filesystem::remove(meta, error));
+        CONJURE_REQUIRE_OK(database.scan());
+        const std::string second = uuid_of(editor, "twice.png");
+        REQUIRE(second != first);
+        const std::optional<assets::asset_id> lost = core::uuid::parse(first);
+        REQUIRE(lost.has_value());
+        REQUIRE(database.is_shadowed(*lost));
+
+        assets_view view = assets_view::LIST;
+        kit::widget_kind kind = kit::widget_kind::TABLE_ROW;
+        std::string_view shown = "twice.png";
+        SUBCASE("as a list") {}
+        SUBCASE("as tiles") {
+            view = assets_view::TILES;
+            kind = kit::widget_kind::GRID_TILE;
+            shown = "twice";
+        }
+        editor.context().user_settings().assetsView = view;
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        const auto rows = [&] {
+            std::vector<kit::record_item> found = {};
+            for (const kit::record_item &item : items_of(kind)) {
+                if (record().text_of(item).starts_with(shown)) {
+                    found.push_back(item);
+                }
+            }
+            return found;
+        };
+        const auto selected = [&] {
+            // Selected, a row's text is accentText and a tile's fill accentSoft.
+            const std::vector<kit::record_item> found = rows();
+            return std::count_if(found.begin(), found.end(), [](const kit::record_item &item) {
+                return item.text == kit::colour_token::ACCENT_TEXT || item.fill == kit::colour_token::ACCENT_SOFT;
+            });
+        };
+        frames(scope, panel, editor, 3);
+        // The file is there: it alone is listed, not the record it left behind.
+        REQUIRE(rows().size() == 1);
+        right_click_at(editor, panel, scope, rows()[0].bounds.centre());
+        ImGui::ActivateItemByID(record().find(asset_browser_panel::COPY_UUID_ITEM)->id);
+        frames(scope, panel, editor, 2);
+        CHECK(std::string_view(ImGui::GetClipboardText()) == second);
+
+        // Gone as well, both wait for their files, with one path.
+        REQUIRE(std::filesystem::remove(file, error));
+        REQUIRE(std::filesystem::remove(meta, error));
+        CONJURE_REQUIRE_OK(database.scan());
+        frames(scope, panel, editor, 3);
+        REQUIRE(rows().size() == 2);
+        CHECK(rows()[0].id != rows()[1].id);
+        for (usize index = 0; index < 2; ++index) {
+            CAPTURE(index);
+            click_at(editor, panel, scope, rows()[index].bounds.centre());
+            scope.set_mouse(math::vec2(1200.0f, 700.0f), false);
+            frames(scope, panel, editor, 2);
+            CHECK(selected() == 1);
+            CHECK(panel.selected_path() == "assets://twice.png");
+        }
+        // Delete in one's menu takes that one off the list and leaves the other.
+        right_click_at(editor, panel, scope, rows()[0].bounds.centre());
+        ImGui::ActivateItemByID(record().find(asset_browser_panel::COPY_UUID_ITEM)->id);
+        frames(scope, panel, editor, 2);
+        const std::string copied = ImGui::GetClipboardText();
+        CHECK((copied == first || copied == second));
+        right_click_at(editor, panel, scope, rows()[0].bounds.centre());
+        ImGui::ActivateItemByID(record().find(asset_browser_panel::DELETE_ITEM)->id);
+        frames(scope, panel, editor, 3);
+        CHECK(rows().size() == 1);
+        CHECK_FALSE(database.contains(*core::uuid::parse(copied)));
+        CHECK(database.contains(*core::uuid::parse(copied == first ? second : first)));
+    }
+
     TEST_CASE("asset_browser_panel - an audio clip's menu changes its kind, music or sound, as one undo step") {
         editor_test::headless_editor editor = {};
         (void) editor_test::write_silent_wav(editor.project_directory() / "assets" / "clip.wav", 0.1);

@@ -503,7 +503,7 @@ along. The editor follows within a moment, or at its next start, and your scenes
   place takes over again from a copy that stood in for it, and a warning names both files.
 - **A file you delete outside the editor** stays in the list with the status **Missing source**, also after a restart.
   If the file comes back, so does the asset. Until then its folder stays in the list too, with an outlined icon when it
-  holds nothing else.
+  holds nothing else. Once a new file has the same name and folder, only the new one is listed.
 - **To take a missing file off the list,** right-click it and choose **Delete**. When no scene or prefab uses it, it
   goes at once. Otherwise a **Remove missing asset** dialog names the first eight that do and says how many more there
   are: press **Remove** to take it off all the same, or **Cancel** to keep it. If you may put the file back, keep it:

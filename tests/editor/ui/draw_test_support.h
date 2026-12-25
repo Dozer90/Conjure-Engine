@@ -5,11 +5,13 @@
 #include "conjure/editor/kit/kit_context.h"
 #include "conjure/editor/kit/layout.h"
 #include "conjure/editor/kit/paint.h"
+#include "conjure/editor/kit/record.h"
 #include "conjure/editor/theme.h"
 
 #include <imgui.h>
 
 #include <filesystem>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -153,9 +155,18 @@ namespace editor_test {
     };
 
     /// <summary>
+    /// What two widgets of a frame that a person can press or type in share when they have one ImGui id and do not
+    /// overlap: both answer to a click on either, and ImGui calls it a programmer error. "" when every one has its own.
+    /// (A field and the edit over it share an id and a place.) What it does not see: two of one id that overlap, and
+    /// widgets the frame records as neither interactive nor a field, such as a panel's tab, a bar's item, and a
+    /// property row that holds no value to edit.
+    /// </summary>
+    [[nodiscard]] std::string id_conflict(const conjure::editor::kit::frame_record &record);
+
+    /// <summary>
     /// One kit frame of the current kit context, inside an ImGui frame: the theme the editor shows applied when it
     /// differs from the kit's, begin_frame when made and end_frame when it ends, as editor_layer brackets the
-    /// workspace. Nothing without a current kit context.
+    /// workspace. The test fails when the frame has an id_conflict (#415). Nothing without a current kit context.
     /// </summary>
     class kit_frame final {
         private:
