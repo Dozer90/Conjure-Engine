@@ -175,10 +175,12 @@ namespace {
         kit_test::kit_test_frame frame;
         ValueType value = start;
         edit_log log = {};
+        u64 dragNumber = 0;
         const rect bounds = rect::at(math::vec2(20.0f, 100.0f), math::vec2(200.0f, 22.0f));
         const std::function<void()> draw = [&] {
             (void) frame.frame([&] {
                 log.add(number_field("value", value, {.speed = 1.0}, bounds));
+                dragNumber = drag_of_frame();
             });
         };
         press(frame, math::vec2(120.0f, 111.0f), draw);
@@ -186,8 +188,11 @@ namespace {
         draw();
         CHECK(log.started == 1);
         CHECK(value != start);
+        CHECK(dragNumber != 0);
+        const u64 dragged = dragNumber;
         kit_test::key(ImGuiKey_Escape, true);
         draw();
+        CHECK(dragNumber == dragged);       // the start value goes back as part of the same edit
         kit_test::key(ImGuiKey_Escape, false);
         release(frame, math::vec2(120.0f + distance, 111.0f), draw);
         CHECK(log.cancelled == 1);
@@ -914,6 +919,59 @@ TEST_SUITE("editor/kit/fields") {
         CHECK_FALSE(frame.kit().edits().dragging(recorded(frame, "##speed").id));
         draw();
         CHECK(log == edit_log{1, 2, 1, 0});
+    }
+
+    TEST_CASE("drag_of_frame - one number for all of a drag, another for the next, none for a typed value") {
+        kit_test::kit_test_frame frame;
+        f32 first = 1.0f;
+        f32 second = 1.0f;
+        std::vector<u64> numbers = {};      // of the frames in which a value changed
+        const std::function<void()> draw = [&] {
+            (void) frame.frame([&] {
+                const math::vec2 before(first, second);
+                const math::vec2 size(100.0f, 22.0f);
+                (void) number_field("first", first, {}, rect::at(math::vec2(20.0f, 100.0f), size));
+                (void) number_field("second", second, {}, rect::at(math::vec2(20.0f, 130.0f), size));
+                if (before != math::vec2(first, second)) {
+                    numbers.push_back(drag_of_frame());
+                } else {
+                    CHECK(drag_of_frame() == 0);
+                }
+            });
+        };
+        const auto drag = [&](f32 x0, f32 y) {
+            press(frame, math::vec2(x0, y), draw);
+            for (const f32 x : {90.0f, 100.0f, 110.0f}) {
+                frame.set_mouse(math::vec2(x, y), true);
+                draw();
+            }
+            release(frame, math::vec2(110.0f, y), draw);
+        };
+        drag(40.0f, 111.0f);
+        drag(60.0f, 111.0f);        // away from the first press, so it is no double click
+        drag(40.0f, 141.0f);
+        REQUIRE(numbers.size() == 9);
+        CHECK(numbers[0] != 0);
+        for (usize index = 0; index < numbers.size(); ++index) {
+            CAPTURE(index);
+            CHECK(numbers[index] == numbers[index / 3 * 3]);
+        }
+        CHECK(numbers[3] != numbers[0]);
+        CHECK(numbers[6] != numbers[3]);
+
+        numbers.clear();
+        ImGui::ActivateItemByID(recorded(frame, "##first").id);
+        ImGui::GetCurrentContext()->NavNextActivateFlags = ImGuiActivateFlags_PreferInput;
+        draw();
+        draw();
+        kit_test::type_text("7");
+        draw();
+        kit_test::key(ImGuiKey_Enter, true);
+        draw();
+        kit_test::key(ImGuiKey_Enter, false);
+        draw();
+        CHECK(first == 7.0f);
+        CHECK(numbers == std::vector<u64>{0});
     }
 
     TEST_CASE("regression - a number field shows the scrub arrows at rest and through a drag, the I-beam in its edit") {

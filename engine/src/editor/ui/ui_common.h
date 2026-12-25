@@ -141,7 +141,9 @@ namespace conjure::editor::ui::support {
     };
 
     /// <summary>
-    /// A stable coalesce key for a widget: FNV-1a of the path and the entity guid, never zero.
+    /// The coalesce key of a value a panel writes in this frame: one drag's writes of a component share a key (a hash
+    /// of the entity guid, the path and kit::drag_of_frame()), so they are one undo step. 0, a step of its own, for
+    /// every other edit: a typed value, a choice, a box, a drop.
     /// </summary>
     [[nodiscard]] u64 coalesce_key(std::string_view guid, std::string_view path);
 

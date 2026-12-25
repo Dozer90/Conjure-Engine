@@ -73,6 +73,8 @@ namespace conjure::editor::kit {
             u32 mOwner = 0;
             u32 mPendingOwner = 0;
             u32 mDragOwner = 0;
+            u64 mDrags = 0;                     // how many drags reported a change since the session was made
+            i32 mDragFrame = -1;                // the ImGui frame in which the last of them reported one
             i32 mEscapedUnchangedFrame = -1;    // the ImGui frame in which Escape ended an edit with nothing to revert
             f64 mDragStart = 0.0;
             i64 mIntegerDragStart = 0;
@@ -238,6 +240,18 @@ namespace conjure::editor::kit {
             /// Ends the current drag.
             /// </summary>
             void end_drag() noexcept;
+
+            /// <summary>
+            /// Notes that a drag writes a value in this frame, 'started' with its first: a number field's, or one of a
+            /// surface that keeps its drag itself (the colour picker's, a gradient's handle, a module's
+            /// through kit::report_drag).
+            /// </summary>
+            void report_drag(bool started) noexcept;
+
+            /// <summary>
+            /// The number of the drag that wrote a value in this frame; 0 when none did (kit::drag_of_frame).
+            /// </summary>
+            [[nodiscard]] u64 drag_of_frame() const noexcept;
 
             /// <summary>
             /// Forgets the session, the pending slot and the drag; it still follows the same ImGui context. The session

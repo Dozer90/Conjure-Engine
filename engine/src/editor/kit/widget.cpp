@@ -1,5 +1,7 @@
 #include "conjure/editor/kit/widget.h"
 
+#include "conjure/editor/kit/kit_context.h"
+#include "editor/kit/edit_session.h"
 #include "editor/kit/item_probe.h"
 #include "editor/kit/widget_look.h"
 
@@ -79,6 +81,18 @@ namespace conjure::editor::kit {
             return 0;
         }
         return ImGui::GetID(key.data(), key.data() + key.size());
+    }
+
+    u64 drag_of_frame() noexcept {
+        kit_context *kit = current();
+        return kit != nullptr && ImGui::GetCurrentContext() != nullptr ? kit->edits().drag_of_frame() : 0;
+    }
+
+    void report_drag(bool starts) noexcept {
+        kit_context *kit = current();
+        if (kit != nullptr && ImGui::GetCurrentContext() != nullptr) {
+            kit->edits().report_drag(starts);
+        }
     }
 
     u32 field_id(std::string_view key) {

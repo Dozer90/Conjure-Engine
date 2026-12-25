@@ -29,7 +29,7 @@ kind: header
 using kit_drawer_draw_fn = bool (*)(kit::property_row *row, core::json::document *value, void *userData);
 ```
 
-Draws one value of a drawer&#x27;s type with the kit in the property row the inspector opened for it (its values slot is the layout host while the row lives, <code>property_row::line</code> gives its value lines). <code>value</code> holds the value as reflection JSON; the callback edits it in place and returns <code>true</code> when it changed (a commit, or each frame of a drag), and the inspector writes it back through <code>component.set</code>. Main thread, inside an ImGui frame.
+Draws one value of a drawer&#x27;s type with the kit in the property row the inspector opened for it (its values slot is the layout host while the row lives, <code>property_row::line</code> gives its value lines). <code>value</code> holds the value as reflection JSON; the callback edits it in place and returns <code>true</code> when it changed (a commit, or each frame of a drag), and the inspector writes it back through <code>component.set</code>. Each write is an undo step of its own, but for those of one drag: the kit&#x27;s fields report theirs, and a drawer that writes in several frames of a drag of its own calls <code>kit::report_drag</code> (kit/widget.h) in each of them. A text field writes on <code>committed</code>, never on <code>changed</code>. Main thread, inside an ImGui frame.
 
 ### `kit_panel_draw_fn` {#symbol-kit-panel-draw-fn}
 

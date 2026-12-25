@@ -73,7 +73,10 @@ namespace conjure::editor {
     /// Draws one value of a drawer's type with the kit in the property row the inspector opened for it (its values slot
     /// is the layout host while the row lives, property_row::line gives its value lines). 'value' holds the value as
     /// reflection JSON; the callback edits it in place and returns true when it changed (a commit, or each frame of a
-    /// drag), and the inspector writes it back through component.set. Main thread, inside an ImGui frame.
+    /// drag), and the inspector writes it back through component.set. Each write is an undo step of its own, but for
+    /// those of one drag: the kit's fields report theirs, and a drawer that writes in several frames of a drag of its
+    /// own calls kit::report_drag (kit/widget.h) in each of them. A text field writes on 'committed', never on
+    /// 'changed'. Main thread, inside an ImGui frame.
     /// </summary>
     using kit_drawer_draw_fn = bool (*)(kit::property_row *row, core::json::document *value, void *userData);
 

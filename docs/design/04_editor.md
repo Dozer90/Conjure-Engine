@@ -208,8 +208,13 @@ redo entries furthest away go first, then the oldest undo entries. A redone entr
 hold the only copy of a file, and goes with the next eviction. Coalescing: when the top entry has the same non-zero
 `coalesceKey` and the same single command name, the new `redo` replaces the old one and the old
 `undo` is kept (first state wins). Two entries that changed files merge only when the same command changed the same
-file and nobody changed it in between (amended 2026-12-24, #379). The UI computes `coalesceKey = hash(commandName, guid,
-path, dragSessionId)`; the protocol exposes it as an optional `coalesceKey` request field.
+file and nobody changed it in between (amended 2026-12-24, #379). The UI computes `coalesceKey = hash(guid, path,
+drag)`, where `kit::drag_of_frame()` numbers the drag of a field that writes in this frame; an edit that is no drag
+(a typed value, a choice, a box) sends 0 and is a step of its own (amended 2026-12-26, #423). A widget outside the kit,
+such as a module's drawer, numbers its own drag with `kit::report_drag`. Escape in a colour's picker puts the opening
+colour back under the number of the picker's last drag, so after one drag the two are one step; after several edits it
+ends the last drag's step, or is one step of its own when the last edit was no drag. The protocol exposes it as an
+optional `coalesceKey` request field.
 
 ### 2.3 Protocol messages
 

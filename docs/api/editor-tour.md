@@ -240,8 +240,9 @@ Each value has a field that suits it:
 | an asset, such as a material or a mesh | a slot that shows the asset's file name; click it and paste the asset's UUID (**Copy UUID** in the [Assets](#assets) panel copies one) |
 | another entity | a field that shows the entity's name; click it and paste that entity's guid (shown with **Advanced** on) |
 
-A number is kept within the limits its component allows. A whole drag of a field is one step to undo. An edit the
-entity cannot take changes nothing: the [Console](#console) says why, and the field shows the value it had.
+A number is kept within the limits its component allows. A whole drag of a field is one step to undo, and
+so is each value you type or choose. An edit the entity cannot take changes nothing: the [Console](#console) says why,
+and the field shows the value it had.
 
 Two components follow rules worth knowing before you set them:
 

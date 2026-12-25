@@ -949,6 +949,55 @@ TEST_SUITE("editor/kit/colour_picker") {
         CHECK(stops[1].colour == theme_colour{0, 0, 255, 255});
     }
 
+    TEST_CASE("gradient_stops - #423 an arrow key held on a handle is one drag, the next press another") {
+        kit_test::kit_test_frame frame;
+        enable_keyboard();
+        std::vector<theme_gradient_stop> stops = {
+          {theme_colour{255, 0, 0, 255}, 0.0f},
+          {theme_colour{0, 255, 0, 255}, 0.5f},
+          {theme_colour{0, 0, 255, 255}, 1.0f},
+        };
+        std::vector<u64> drags = {};
+        const rect bounds = rect::at(math::vec2(10.0f, 20.0f), math::vec2(340.0f, 61.0f));
+        const std::function<void()> draw = [&] {
+            (void) frame.frame([&] {
+                if (gradient_stops("gradient", stops, {}, bounds).changed) {
+                    drags.push_back(drag_of_frame());
+                }
+            });
+        };
+        draw();
+        const gradient_stops_parts parts = arrange_gradient_stops(bounds, frame.kit().tokens());
+        const rect middle = gradient_handle(parts.bar, parts.handles, 0.5f, frame.kit().tokens());
+        click(frame, middle.centre(), draw);
+        const record_item *item = nullptr;
+        for (const record_item &candidate : frame.kit().record().items()) {
+            if (candidate.kind == widget_kind::GRADIENT_STOP && candidate.bounds == middle) {
+                item = &candidate;
+            }
+        }
+        REQUIRE(item != nullptr);
+        ImGui::SetFocusID(item->id, ImGui::GetCurrentContext()->NavWindow);
+        ImGui::GetCurrentContext()->NavCursorVisible = true;
+        draw();
+        drags.clear();
+        kit_test::key(ImGuiKey_RightArrow, true);
+        for (int index = 0; index < 60; ++index) {
+            draw();
+        }
+        kit_test::key(ImGuiKey_RightArrow, false);
+        draw();
+        REQUIRE(drags.size() > 2);
+        CHECK(drags.front() != 0);
+        CHECK(std::ranges::count(drags, drags.front()) == std::ssize(drags));
+        const u64 held = drags.front();
+        drags.clear();
+        tap(ImGuiKey_LeftArrow, draw);
+        REQUIRE(drags.size() == 1);
+        CHECK(drags[0] != 0);
+        CHECK(drags[0] != held);
+    }
+
     TEST_CASE("gradient_stops - the position field keeps a stop between its neighbours, the swatch edits its colour") {
         kit_test::kit_test_frame frame;
         std::vector<theme_gradient_stop> stops = {

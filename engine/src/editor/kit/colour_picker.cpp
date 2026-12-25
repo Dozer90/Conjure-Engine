@@ -3,6 +3,7 @@
 #include "conjure/editor/kit/controls.h"
 #include "conjure/editor/kit/kit_context.h"
 #include "conjure/editor/kit/popups.h"
+#include "editor/kit/edit_session.h"
 #include "editor/kit/widget_look.h"
 
 #include "conjure/core/assert.h"
@@ -383,6 +384,7 @@ namespace conjure::editor::kit {
                         result.started = true;
                         store_bool(MOVED_STATE, true);
                     }
+                    item.kit().edits().report_drag(result.started);
                 }
                 return result;
             }
@@ -408,6 +410,7 @@ namespace conjure::editor::kit {
                 };
                 state.intensity = stored_f32(DRAG_INTENSITY_STATE, 1.0f);
                 state.seen = {model.value[0], model.value[1], model.value[2]};
+                item.kit().edits().report_drag(false);
                 result.changed = true;
                 result.cancelled = true;
                 return result;

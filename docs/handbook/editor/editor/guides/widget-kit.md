@@ -267,8 +267,25 @@ Escape cancels, and a click elsewhere commits. A field's id is its hidden label'
 
 Every field returns an `edit_result`. `started` comes in the frame the edit begins, `changed` in each frame its text
 or value changes, then `committed` (the value was written) or `cancelled` (Escape, the same text, or a number that
-does not parse) in the frame it ends. The editor's undo stack coalesces on these: one entry from `started` to
-`committed`.
+does not parse) in the frame it ends. An undo step is one edit, from `started` to `committed`. Only a drag writes its
+value more than once: `kit::drag_of_frame()` gives the same number in each frame one drag writes, another for the next
+drag, and 0 for every other edit. A panel that records each write uses it as the key that joins them (the Inspector's
+`support::coalesce_key`).
+
+A drag of your own, in a widget or a module's drawer, needs the same number. Call `kit::report_drag(starts)` in each
+frame it writes, with `true` for the first write only:
+
+```cpp
+if (held && next != value) {
+    value = next;
+    kit::report_drag(!moved);
+    moved = true;
+    changed = true;
+}
+```
+
+Without the call every frame of the drag becomes an undo step. A text field writes on `committed`, never on
+`changed`, also when it is `live`: otherwise every letter becomes one.
 
 | Field | Notes |
 |---|---|
@@ -532,7 +549,7 @@ are trivially copyable extension records: register them with `context.registrar(
 |---|---|
 | `kit_panel_desc { name, title, icon, draw, userData, openByDefault }` | a panel registered as `"<module>.<name>"`; the Window menu lists it by its title. `draw(panel_shell *, userData)` draws its body with the kit every frame its window shows; the shell has begun the window, so it may add header actions, call `begin_content()`, and show a footer |
 | `kit_icon_desc { name, svg }` | an icon in the kit's registry while the module is loaded, for its panels' tabs and its widgets. An SVG the kit refuses, or a built-in icon's name, is left out with a warning, and a widget drawing it shows the crossed box |
-| `kit_drawer_desc { typeName, draw, userData }` | a property drawer for one reflected type. `draw(property_row *, json::document *value, userData)` edits the value in place and returns true when it changed; the inspector writes it back through `component.set` |
+| `kit_drawer_desc { typeName, draw, userData }` | a property drawer for one reflected type. `draw(property_row *, json::document *value, userData)` edits the value in place and returns true when it changed; the inspector writes it back through `component.set`. A drag that writes in several frames calls [`kit::report_drag`](#fields) |
 
 The editor copies each record when the module attaches, removes it when the module detaches, and makes it again
 after a reload. A module whose records are malformed or clash fails to attach with `REGISTRATION_CONFLICT`: a panel

@@ -8,6 +8,7 @@
 
 #include "kit/support/kit_test_support.h"
 #include "ui/draw_test_support.h"
+#include "ui/module_test_support.h"
 #include "ui/panel_test_support.h"
 
 #include "editor/core/component_access.h"
@@ -33,6 +34,7 @@
 #include "conjure/editor/ui/panels/inspector_panel.h"
 #include "conjure/editor/ui/property_drawer.h"
 #include "conjure/engine/engine_context.h"
+#include "conjure/modules/module_manager.h"
 #include "conjure/scene/components.h"
 #include "conjure/scene/scene_manager.h"
 #include "conjure/scripting/native_api.h"
@@ -76,6 +78,21 @@ namespace inspector_test {
         std::array<band, 2> stages = {};
         std::array<conjure::f32, 3> weights = {};
     };
+
+    /// <summary>
+    /// The type the test plugin's drawer draws (editor_test::UI_PLUGIN_DRAWER_TYPE).
+    /// </summary>
+    struct spline_settings {
+        conjure::f32 tension = 0.5f;
+    };
+
+    /// <summary>
+    /// A component with a colour and a value a module's drawer draws.
+    /// </summary>
+    struct lamp {
+        conjure::math::vec3 colour = conjure::math::vec3(0.25f, 0.5f, 0.75f);
+        spline_settings path = {};
+    };
 }
 
 CONJURE_REFLECT_STRUCT(inspector_test::band, "test.inspector_band", CONJURE_FIELD(low), CONJURE_FIELD(high));
@@ -85,6 +102,9 @@ CONJURE_REFLECT_STRUCT(inspector_test::mixer, "test.inspector_mixer",
     CONJURE_FIELD(stages),
     CONJURE_FIELD(weights));
 CONJURE_COMPONENT(inspector_test::mixer, "test.inspector_mixer");
+CONJURE_REFLECT_STRUCT(inspector_test::spline_settings, "test::spline_settings", CONJURE_FIELD(tension));
+CONJURE_REFLECT_STRUCT(inspector_test::lamp, "test.inspector_lamp", CONJURE_FIELD(colour), CONJURE_FIELD(path));
+CONJURE_COMPONENT(inspector_test::lamp, "test.inspector_lamp");
 
 using namespace conjure;
 using namespace conjure::editor;
@@ -97,6 +117,7 @@ namespace {
     constexpr std::string_view LAYER = "conjure.scene.layer";
     constexpr std::string_view ENTITY_SECTION = inspector_panel::ENTITY_SECTION_KEY;
     constexpr std::string_view MIXER = "test.inspector_mixer";
+    constexpr std::string_view LAMP = "test.inspector_lamp";
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     constexpr std::string_view SCRIPT = "conjure.scripting.script_component";
     constexpr std::string_view SCRIPT_SECTION = "conjure.scripting.script_component[0]";
@@ -358,6 +379,19 @@ namespace {
         CONJURE_REQUIRE_OK(components->register_component<inspector_test::mixer>());
     }
 
+    /// <summary>
+    /// An entity with a lamp, selected.
+    /// </summary>
+    [[nodiscard]] std::string select_lamp(editor_test::headless_editor &editor) {
+        ecs::component_registry *components = editor.context().engine_context().components;
+        REQUIRE(components != nullptr);
+        CONJURE_REQUIRE_OK(components->register_component<inspector_test::lamp>());
+        const std::string guid = editor.create_entity("Lamp");
+        (void) editor.ok("component.add", core::json::object({{"entity", guid}, {"type", LAMP}}));
+        select(editor, guid);
+        return guid;
+    }
+
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     /// <summary>
     /// Makes a script class with integer fields known to the runtime, so play mode runs live instances of it.
@@ -429,6 +463,33 @@ namespace {
         kit_test::key(ImGuiKey_Enter, true);
         draw(editor, panel, scope);
         kit_test::key(ImGuiKey_Enter, false);
+        draw(editor, panel, scope);
+    }
+
+    /// <summary>
+    /// Drags a number field by 60 px in three steps, a frame each, from the press to the frame after the release. The
+    /// press is 'offset' px right of its middle: a second one at the same place would be a double click.
+    /// </summary>
+    void drag_number(
+      editor_test::headless_editor &editor,
+      inspector_panel &panel,
+      imgui_frame_scope &scope,
+      const kit::record_item &field,
+      f32 offset = 0.0f
+    ) {
+        const math::vec2 from = centre_of(field) + math::vec2(offset, 0.0f);
+        ImGuiIO &io = ImGui::GetIO();
+        io.AddMousePosEvent(from.x, from.y);
+        draw(editor, panel, scope);
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+        draw(editor, panel, scope);
+        for (const f32 moved : {20.0f, 40.0f, 60.0f}) {
+            io.AddMousePosEvent(from.x + moved, from.y);
+            draw(editor, panel, scope);
+        }
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+        draw(editor, panel, scope);
+        io.AddMousePosEvent(-1000.0f, -1000.0f);
         draw(editor, panel, scope);
     }
 
@@ -3192,6 +3253,189 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         (void) editor.ok("history.undo");
         CHECK(position_of(editor, guid).root()[0].as_f32() == doctest::Approx(0.0f));
     }
+
+    TEST_CASE("inspector_panel - #423 a module's drawer that reports its drag leaves one undo step") {
+        editor_test::headless_editor editor = {};
+        CONJURE_REQUIRE_OK(editor.context().modules()->load(editor_test::add_ui_plugin(editor)));
+        const std::string guid = select_lamp(editor);
+        property_drawer_registry drawers = {};
+        drawers.set_module_drawers(&editor.context().module_consumer());
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        editor_test::ui_plugin_probe &probe = editor_test::ui_plugin();
+        REQUIRE(probe.drawerDraws > 0);
+        const auto tension = [&] {
+            const core::json::document got =
+              editor.ok("component.get", core::json::object({{"entity", guid}, {"path", LAMP}}));
+            return got.root()["value"]["path"]["tension"].as_f64();
+        };
+        const usize entries = editor.context().undo().size();
+        // Two drags of three frames each.
+        probe.drawerEdits = true;
+        for (const f64 first : {0.625, 0.125}) {
+            for (int frame = 0; frame < 3; ++frame) {
+                probe.drawerDrag = frame == 0;
+                probe.drawerTension = first + 0.0625 * frame;
+                draw(editor, panel, scope);
+            }
+        }
+        probe.drawerEdits = false;
+        CHECK(tension() == 0.25);
+        CHECK(editor.context().undo().size() == entries + 2);
+        (void) editor.ok("history.undo");
+        CHECK(tension() == 0.75);
+        (void) editor.ok("history.undo");
+        CHECK(tension() == 0.5);
+    }
+
+    TEST_CASE("inspector_panel - #423 a drag in a colour's picker and the Escape after it are one undo step") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = select_lamp(editor);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;       // Escape closes a popup only with it
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        const auto red = [&] {
+            const core::json::document got =
+              editor.ok("component.get", core::json::object({{"entity", guid}, {"path", LAMP}}));
+            return got.root()["value"]["colour"][0].as_f32();
+        };
+        const usize entries = editor.context().undo().size();
+        const kit::record_item *row = row_in(LAMP, "/colour");
+        REQUIRE(row != nullptr);
+        const kit::record_item *swatch = inside(kit::widget_kind::COLOUR_SWATCH, row->bounds);
+        REQUIRE(swatch != nullptr);
+        activate(editor, panel, scope, swatch->id);
+        draw(editor, panel, scope);
+        const kit::record_item *area = record().find("area");
+        REQUIRE(area != nullptr);
+        REQUIRE(area->kind == kit::widget_kind::COLOUR_SLIDER);
+        drag_number(editor, panel, scope, *area);
+        REQUIRE(record().find("area") != nullptr);
+        CHECK(red() != 0.25f);
+        CHECK(editor.context().undo().size() == entries + 1);
+        kit_test::key(ImGuiKey_Escape, true);
+        draw(editor, panel, scope);
+        kit_test::key(ImGuiKey_Escape, false);
+        draw(editor, panel, scope);
+        CHECK(record().find("area") == nullptr);
+        CHECK(red() == 0.25f);
+        CHECK(editor.context().undo().size() == entries + 1);
+        (void) editor.ok("history.undo");
+        CHECK(red() == 0.25f);
+    }
+
+    TEST_CASE("regression - #423 a drag or a typed value is one undo step, the component's next edit another") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Edited");
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        const auto value_of = [&](std::string_view field) {
+            const std::string path = "transform." + std::string(field);
+            const core::json::document got =
+              editor.ok("component.get", core::json::object({{"entity", guid}, {"path", path}}));
+            return got.root()["value"][0].as_f32();
+        };
+        const auto drag = [&](std::string_view row, f32 offset = 0.0f) {
+            drag_number(editor, panel, scope, number_in(TRANSFORM, row, 0), offset);
+        };
+        const auto type = [&](std::string_view row, const char *text) {
+            type_into(editor, panel, scope, number_in(TRANSFORM, row, 0).id, text);
+        };
+        const undo_stack &undo = editor.context().undo();
+        const usize entries = undo.size();
+        f32 first = 0.0f;
+
+        SUBCASE("two fields dragged") {
+            drag("/position");
+            first = value_of("position");
+            drag("/scale");
+            CHECK(value_of("scale") != 1.0f);
+            CHECK(undo.size() == entries + 2);
+            (void) editor.ok("history.undo");
+            CHECK(value_of("scale") == 1.0f);
+        }
+        SUBCASE("one field dragged twice") {
+            drag("/position");
+            first = value_of("position");
+            drag("/position", 12.0f);
+            CHECK(value_of("position") != first);
+            CHECK(undo.size() == entries + 2);
+            (void) editor.ok("history.undo");
+        }
+        SUBCASE("two values typed") {
+            type("/position", "4");
+            first = 4.0f;
+            type("/scale", "3");
+            CHECK(value_of("scale") == 3.0f);
+            CHECK(undo.size() == entries + 2);
+            (void) editor.ok("history.undo");
+            CHECK(value_of("scale") == 1.0f);
+        }
+        SUBCASE("dragged, then typed") {
+            drag("/position");
+            first = value_of("position");
+            type("/position", "4");
+            CHECK(undo.size() == entries + 2);
+            (void) editor.ok("history.undo");
+        }
+        CHECK(first != 0.0f);
+        CHECK(value_of("position") == first);
+        (void) editor.ok("history.undo");
+        CHECK(value_of("position") == 0.0f);
+        CHECK(undo.size() == entries + 2);      // undone, and still there to redo
+    }
+
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    TEST_CASE("regression - #423 two fields of a script dragged one after the other are two undo steps") {
+        editor_test::headless_editor editor = {};
+        register_script_class(editor, "Game.Tuned", {"speed", "count"});
+        const std::string guid = editor.create_entity("Scripted");
+        (void) editor.ok(
+          "script.attach",
+          core::json::object({
+            {"entity", guid},
+            {"className", "Game.Tuned"},
+            {"fields", core::json::object({{"speed", 1}, {"count", 2}})},
+          })
+        );
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        const auto field = [&](std::string_view name) {
+            const core::json::document got =
+              editor.ok("component.get", core::json::object({{"entity", guid}, {"path", "script"}}));
+            return got.root()["value"]["scripts"][0]["fields"][name].as_i64();
+        };
+        const usize entries = editor.context().undo().size();
+        drag_number(editor, panel, scope, number_in(SCRIPT_SECTION, "/scripts/0/fields/speed", 0));
+        const i64 speed = field("speed");
+        CHECK(speed != 1);
+        drag_number(editor, panel, scope, number_in(SCRIPT_SECTION, "/scripts/0/fields/count", 0));
+        CHECK(field("count") != 2);
+        CHECK(editor.context().undo().size() == entries + 2);
+        (void) editor.ok("history.undo");
+        CHECK(field("count") == 2);
+        CHECK(field("speed") == speed);
+        (void) editor.ok("history.undo");
+        CHECK(field("speed") == 1);
+    }
+#endif
 
     TEST_CASE("inspector_panel - a value's unfinished edit never writes into the entity selected next") {
         // The fields of one component are the same rows for every entity: their ids are the entity's own, so an edit

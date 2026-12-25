@@ -112,7 +112,10 @@ namespace {
         if (!probe.drawerEdits || value == nullptr) {
             return false;
         }
-        value->set("tension", editor_test::UI_PLUGIN_DRAWER_TENSION);
+        value->set("tension", probe.drawerTension);
+        if (probe.drawerDrag.has_value()) {
+            kit::report_drag(*probe.drawerDrag);
+        }
         return true;
     }
 

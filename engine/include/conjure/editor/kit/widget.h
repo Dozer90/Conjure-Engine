@@ -107,6 +107,24 @@ namespace conjure::editor::kit {
     };
 
     /// <summary>
+    /// Which drag wrote a value in this frame: the same number, never 0, in each frame of one drag of a number, a
+    /// vector's component, a colour picker's surface, a gradient's handle (a keyboard tweak, a held arrow key and the
+    /// Escape that puts the start back included) or a caller's own (report_drag), another for the next drag. 0 when
+    /// none did: every other edit is written once, in the frame it ends. A caller that records each write joins those
+    /// of one number into one undo step. 0 without a current kit context.
+    /// </summary>
+    [[nodiscard]] CONJURE_API u64 drag_of_frame() noexcept;
+
+    /// <summary>
+    /// Says that a drag of the caller's own writes a value in this frame, as the kit's fields do for theirs: 'starts'
+    /// with its first write, which gives it a number of its own (drag_of_frame), and false with each later one, the
+    /// Escape that puts the start back included. A widget or a module's drawer that writes while the pointer or a key
+    /// is held calls it in each frame it writes, so the whole drag is one undo step. Nothing without a current kit
+    /// context.
+    /// </summary>
+    CONJURE_API void report_drag(bool starts) noexcept;
+
+    /// <summary>
     /// The id a widget of this key gets in the current window and id stack (the id ImGui would give a label); 0 for an
     /// empty key, as a widget_scope of an empty key has no id.
     /// </summary>

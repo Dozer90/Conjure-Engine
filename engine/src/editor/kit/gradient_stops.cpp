@@ -3,6 +3,7 @@
 #include "conjure/editor/kit/controls.h"
 #include "conjure/editor/kit/kit_context.h"
 #include "conjure/editor/kit/popups.h"
+#include "editor/kit/edit_session.h"
 #include "editor/kit/widget_look.h"
 
 #include <imgui.h>
@@ -430,6 +431,9 @@ namespace conjure::editor::kit {
                         stop.position = nudged;
                         selected = index;
                         detail::join_results(result, one_edit());
+                        // A held arrow is one drag: only its first press, or one of a gamepad, begins another.
+                        const ImGuiKey arrow = direction < 0 ? ImGuiKey_LeftArrow : ImGuiKey_RightArrow;
+                        kit.edits().report_drag(!ImGui::IsKeyDown(arrow) || ImGui::IsKeyPressed(arrow, false));
                     }
                     if (keyboard_on(handle.id())) {
                         if (ImGui::IsKeyPressed(ImGuiKey_Delete, false) && count > props.minStops) {
@@ -490,6 +494,7 @@ namespace conjure::editor::kit {
                     stop.position = position;
                     result.changed = true;
                     result.started = result.started || !moved;
+                    kit.edits().report_drag(!moved);
                     moved = true;
                 }
             }
@@ -509,6 +514,7 @@ namespace conjure::editor::kit {
                 if (moved && dragIndex.has_value() && *dragIndex < stops.size()) {
                     if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
                         stops[*dragIndex].position = dragStart;
+                        kit.edits().report_drag(false);
                         result.changed = true;
                         result.cancelled = true;
                     } else {

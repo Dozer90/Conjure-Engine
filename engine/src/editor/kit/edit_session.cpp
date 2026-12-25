@@ -397,6 +397,15 @@ namespace conjure::editor::kit {
         mIntegerDragStart = 0;
     }
 
+    void edit_session::report_drag(bool started) noexcept {
+        mDrags += started ? 1 : 0;
+        mDragFrame = ImGui::GetFrameCount();
+    }
+
+    u64 edit_session::drag_of_frame() const noexcept {
+        return mDragFrame == ImGui::GetFrameCount() ? mDrags : 0;
+    }
+
     void edit_session::reset() noexcept {
         mOwner = 0;
         mPendingOwner = 0;
@@ -408,6 +417,7 @@ namespace conjure::editor::kit {
         mPendingCut = false;
         mUnbounded = false;
         mEscapedUnchangedFrame = -1;
+        mDragFrame = -1;        // the count goes on: another drag never takes an earlier one's number
         end_drag();
     }
 

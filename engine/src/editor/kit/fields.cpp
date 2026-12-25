@@ -714,6 +714,7 @@ namespace conjure::editor::kit {
             }
             const ValueType start = drag_start_of<ValueType>(session);
             session.end_drag();
+            session.report_drag(false);     // the text is the end of the tweak's own edit
             if (!written && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
                 value = start;
                 result.changed = true;
@@ -866,10 +867,12 @@ namespace conjure::editor::kit {
                   ImGuiSliderFlags_None
                 );
                 if (changed && !same_value(dragged, value)) {
-                    if (!session.dragging(id)) {
+                    const bool starts = !session.dragging(id);
+                    if (starts) {
                         start_drag(session, id, value);
                         result.started = true;
                     }
+                    session.report_drag(starts);
                     value = dragged;
                     result.changed = true;
                 }
@@ -879,6 +882,7 @@ namespace conjure::editor::kit {
                         const ValueType start = drag_start_of<ValueType>(session);
                         session.end_drag();
                         if (escape) {
+                            session.report_drag(false);
                             value = start;
                             result.changed = true;
                             result.cancelled = true;
@@ -1750,6 +1754,9 @@ namespace conjure::editor::kit {
                 result.started = true;
                 result.changed = true;
                 result.committed = true;
+                // The end of the last drag in the picker, so the two are one undo step. After an edit that was none
+                // (a typed hex) nothing joins, and putting the colour back is a step of its own.
+                scope.kit().edits().report_drag(false);
             }
             return result;
         }

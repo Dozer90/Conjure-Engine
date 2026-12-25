@@ -2,6 +2,7 @@
 
 #include "conjure/editor/command_dispatcher.h"
 #include "conjure/editor/kit/input.h"
+#include "conjure/editor/kit/widget.h"
 #include "conjure/editor/log_category.h"
 #include "conjure/editor/theme_library.h"
 #include "conjure/editor/ui/editor_layer.h"
@@ -146,8 +147,11 @@ namespace conjure::editor::ui::support {
     }
 
     u64 coalesce_key(std::string_view guid, std::string_view path) {
-        u64 hash = core::hash::fnv1a64(guid);
-        hash = core::hash::fnv1a64(path, hash);
+        const u64 drag = kit::drag_of_frame();
+        if (drag == 0) {
+            return 0;
+        }
+        const u64 hash = core::hash::combine(core::hash::fnv1a64(path, core::hash::fnv1a64(guid)), drag);
         return hash == 0 ? 1 : hash;
     }
 

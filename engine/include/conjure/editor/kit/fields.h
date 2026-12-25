@@ -29,8 +29,9 @@
 // (Escape, the same text, or a number that does not parse) in the frame it ends. Enter commits, Escape cancels, a click
 // elsewhere commits, and so does the field losing its text area. A field that another one drawn earlier in the frame
 // takes the edit from collects its final text the next time it is drawn (the one-slot pending commit, phase 0 memo),
-// compared with the text its edit started from. The undo stack coalesces on these: one entry from 'started' to
-// 'committed'. A field narrower than its padding shows no text and starts no text edit.
+// compared with the text its edit started from. An undo step is one edit, from 'started' to 'committed': only a drag
+// writes its value more than once, and drag_of_frame() (widget.h) names it. A field narrower than its padding shows no
+// text and starts no text edit.
 //
 // A field's ImGui id is its hidden label's, "##<key>" (field_id(key)): InputTextEx rehashes the label it is given, so
 // the field and its edit share that id, and the frame record keeps the field under that label. The value is written

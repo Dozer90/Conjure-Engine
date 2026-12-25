@@ -103,6 +103,12 @@ CONJURE_ENUM_FLAGS(mouse_button_flags)
 
 <p>The width left on the current line of the window&#x27;s layout, in pixels.</p>
 
+#### `kit::drag_of_frame` {#function-kit-drag-of-frame}
+
+<div class="function-declaration" id="function-kit-drag-of-frame-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../../../engine/core/types.html#symbol-u64">u64</a> drag_of_frame() <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Which drag wrote a value in this frame: the same number, never 0, in each frame of one drag of a number, a vector&#x27;s component, a colour picker&#x27;s surface, a gradient&#x27;s handle (a keyboard tweak, a held arrow key and the Escape that puts the start back included) or a caller&#x27;s own (<code>report_drag</code>), another for the next drag. 0 when none did: every other edit is written once, in the frame it ends. A caller that records each write joins those of one number into one undo step. 0 without a current kit context.</p>
+
 #### `kit::field_id` {#function-kit-field-id}
 
 <div class="function-declaration" id="function-kit-field-id-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../../../engine/core/types.html#symbol-u32">u32</a> field_id(std::string_view key);</code></pre></div>
@@ -120,6 +126,12 @@ CONJURE_ENUM_FLAGS(mouse_button_flags)
 <div class="function-declaration" id="function-kit-layout-cursor-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../../../engine/core/math/glm-types.html#symbol-vec2">math::vec2</a> layout_cursor();</code></pre></div>
 
 <p>The current layout position in screen pixels (ImGui&#x27;s cursor).</p>
+
+#### `kit::report_drag` {#function-kit-report-drag}
+
+<div class="function-declaration" id="function-kit-report-drag-1"><pre><code><span class="na">CONJURE_API</span> <span class="k">void</span> report_drag(<span class="k">bool</span> starts) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Says that a drag of the caller&#x27;s own writes a value in this frame, as the kit&#x27;s fields do for theirs: <code>starts</code> with its first write, which gives it a number of its own (<code>drag_of_frame</code>), and <code>false</code> with each later one, the Escape that puts the start back included. A widget or a module&#x27;s drawer that writes while the pointer or a key is held calls it in each frame it writes, so the whole drag is one undo step. Nothing without a current kit context.</p>
 
 #### `kit::require_kit` {#function-kit-require-kit}
 

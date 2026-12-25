@@ -509,14 +509,14 @@ keyboard focused.
   keyed by index. The checkbox's tick is the icon `check.tick`.
 - **Fields** (`conjure/editor/kit/fields.h`, `fields.cpp`): text, search, number, vector, and angle fields, the enum
   and reference fields, the colour swatch, the asset slot, and the path field. Fields are passive scopes that test the
-  click and the navigation activation themselves, because `ButtonBehavior` would clear the active id on release and end
-  the edit it started. The value is written only on a commit, and the undo stack coalesces from `started` to
-  `committed`. Number fields edit the shortest text that reads back exactly and parse with `std::from_chars`, never
-  ImGui's `TempInputScalar`; integer fields keep 64-bit integers throughout, and infinities and NaN are spelt `inf`,
-  `-inf` and `nan`. A keyboard tweak (Space, then the arrows) is a
+  click and the navigation activation themselves, because `ButtonBehavior` would clear the active id on release and
+  end the edit it started. The value is written only on a commit, and a drag's writes share the number
+  `kit::drag_of_frame()` gives, so they are one undo step. Number fields edit the shortest text that reads back
+  exactly and parse with `std::from_chars`, never ImGui's `TempInputScalar`; integer fields keep 64-bit integers
+  throughout, and infinities and NaN are spelt `inf`, `-inf` and `nan`. A keyboard tweak (Space, then the arrows) is a
   drag, and Enter during it opens the text edit as the same transaction. A number field with `joinedLeft` paints its
-  frame inside `shared_edge_clip`, so the control on its left (the toolbar's Snap button) keeps their shared column.
-  A vector field's components abut (`GAP_VECTOR` is 0), each a number field joined to its 15 px axis tag
+  frame inside `shared_edge_clip`, so the control on its left (the toolbar's Snap button) keeps their shared column. A
+  vector field's components abut (`GAP_VECTOR` is 0), each a number field joined to its 15 px axis tag
   (`AXIS_TAG_WIDTH`), so an inspector's 219 px values slot gives three 58 px fields; `vector_field_props::persisted`
   marks the components a pin keeps one by one. An asset slot's field shows `asset_slot_props::display` at rest (the
   inspector passes the asset's file name), or the value itself when the display is empty, as a reference field does,

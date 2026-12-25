@@ -19,9 +19,9 @@
 
 // The inspector (docs/design/04_editor.md D11, 3.5), drawn with the widget kit alone (04b_editor_widget_kit.md 3.16.3,
 // 3.16.5, 3.16.11): one component.get document per component of the primary selection per frame, drawn through the
-// property drawers in a kit::property_grid; edits go back through component.set with a coalesce key per component,
-// so a drag is one undo entry. It shows the entity block, the Entity section, a section per component and Add
-// component.
+// property drawers in a kit::property_grid; edits go back through component.set with a coalesce key per drag, so a
+// drag is one undo entry, and every other edit is one of its own. It shows the entity block, the Entity section, a
+// section per component and Add component.
 //
 // Top to bottom:
 //

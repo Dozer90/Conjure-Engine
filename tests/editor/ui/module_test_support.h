@@ -7,6 +7,7 @@
 #include "conjure/editor/kit_panel_desc.h"
 #include "conjure/modules/module_types.h"
 
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -64,7 +65,10 @@ namespace editor_test {
         std::string drawerValue = "";                               // the value it received, as JSON text
         bool drawerRowReadOnly = false;                             // that row's fields were READ_ONLY
         bool drawerEdits = false;                                   // the drawer sets the value's "tension" to
-                                                                    // UI_PLUGIN_DRAWER_TENSION and returns true
+                                                                    // drawerTension and returns true
+        conjure::f64 drawerTension = 0.75;                          // UI_PLUGIN_DRAWER_TENSION until a test sets it
+        std::optional<bool> drawerDrag = std::nullopt;              // it reports the write as a drag's: whether as
+                                                                    // its first (kit::report_drag)
     };
 
     /// <summary>
