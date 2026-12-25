@@ -65,6 +65,13 @@ namespace {
         }
         return named->value.to_string();
     }
+
+    /// <summary>
+    /// True for a chunk whose entities are switched off, themselves or by a parent.
+    /// </summary>
+    [[nodiscard]] bool holds_entities_off(const ecs::chunk_view &chunk, const ecs::component_registry &registry) {
+        return chunk.has(registry.id_of<scene::disabled>()) || chunk.has(registry.id_of<scene::inactive>());
+    }
 }
 
 /*===========================================================================*/
@@ -151,7 +158,9 @@ core::result<void> audio_subsystem::register_systems(ecs::scheduler &scheduler, 
               mStolenOneShots.erase(target);
               this->release_voice_of(target);
               if (!mToldOff.empty()) {
-                  mToldOff.erase(target);
+                  if (const auto told = mToldOff.find(target); told != mToldOff.end()) {
+                      told->second.source = false;
+                  }
               }
               if (audio::audio_source *source = world.get<audio::audio_source>(target); source != nullptr) {
                   source->handle = {};
@@ -251,16 +260,22 @@ void audio_subsystem::sync(ecs::system_context &context) {
     context.view<audio::audio_source, ecs::maybe<const scene::world_transform>>()
       .including_off()
       .for_each_chunk([&](ecs::chunk_view &chunk) {
-          const bool counts = chunk.is_enabled(sourceId);
+          const bool entitiesOff = holds_entities_off(chunk, *mServices->components);
+          const bool counts = chunk.is_enabled(sourceId) && !entitiesOff;
           const std::span<const ecs::entity> entities = chunk.entities();
           const std::span<audio::audio_source> sources = chunk.get<audio::audio_source>();
           const std::span<const scene::world_transform> transforms =
             chunk.get_optional<const scene::world_transform>();
           for (usize row = 0; row < sources.size(); ++row) {
+              if (!entitiesOff && !mToldOff.empty()) {
+                  if (const auto told = mToldOff.find(entities[row]); told != mToldOff.end()) {
+                      told->second.entity = false;
+                  }
+              }
               if (counts) {
                   sync_source(entities[row], sources[row], transforms.empty() ? nullptr : &transforms[row], held);
               } else {
-                  rest_source(entities[row], sources[row]);
+                  rest_source(entities[row], sources[row], entitiesOff);
               }
           }
       });
@@ -280,7 +295,8 @@ void audio_subsystem::sync_listener(ecs::system_context &context, bool held) {
       .for_each_chunk([&](ecs::chunk_view &chunk) {
           const std::span<const audio::audio_listener> listeners = chunk.get<const audio::audio_listener>();
           anyHeld = anyHeld || !listeners.empty();
-          if (mStats.listenerSeen || !chunk.is_enabled(listenerId)) {
+          const bool counts = chunk.is_enabled(listenerId) && !holds_entities_off(chunk, *mServices->components);
+          if (mStats.listenerSeen || !counts) {
               return;
           }
           const std::span<const scene::world_transform> transforms =
@@ -327,7 +343,8 @@ void audio_subsystem::sync_listener(ecs::system_context &context, bool held) {
     if (!mSilenceTold) {
         CONJURE_LOG_WARN(
           LOG_ENGINE,
-          "audio: the scene has an audio_listener but none is switched on, so nothing is heard until one is"
+          "audio: every audio_listener of the scene is switched off or on an entity that is off, so nothing is heard "
+          "until one is on"
         );
         mSilenceTold = true;
     }
@@ -412,15 +429,21 @@ void audio_subsystem::sync_source(
     source.isPlaying = valid && engine.is_playing(source.handle.voice);
 }
 
-void audio_subsystem::rest_source(ecs::entity entity, audio::audio_source &source) {
+void audio_subsystem::rest_source(ecs::entity entity, audio::audio_source &source, bool entityOff) {
     mStolenOneShots.erase(entity);
-    // Said once: a script may ask in every frame.
-    if (source.playbackRequest == audio::audio_playback_request::PLAY && mToldOff.insert(entity).second) {
-        CONJURE_LOG_WARN(
-          LOG_ENGINE,
-          "audio: '{}' is asked to play, but its audio_source is switched off. This is said once until it is on again.",
-          name_of(*mServices->world, entity)
-        );
+    if (source.playbackRequest == audio::audio_playback_request::PLAY) {
+        // Said once: a script may ask in every frame.
+        told_off &told = mToldOff[entity];
+        bool &said = entityOff ? told.entity : told.source;
+        if (!said) {
+            said = true;
+            CONJURE_LOG_WARN(
+              LOG_ENGINE,
+              "audio: '{}' is asked to play, but {} is switched off. This is said once until it is on again.",
+              name_of(*mServices->world, entity),
+              entityOff ? "its entity or a parent of it" : "its audio_source"
+            );
+        }
     }
     release_voice_of(entity);
     source.handle = {};
