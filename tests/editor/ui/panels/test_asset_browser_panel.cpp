@@ -124,11 +124,14 @@ namespace {
     }
 
     /// <summary>
-    /// True once the panel lists the folders on the disk, which a job lists: every project here has assets/prefabs,
-    /// with no asset in it unless the case made one. True as well where the panel draws no tree.
+    /// True once the panel lists the folders on the disk, which a job lists: the fixture's project has assets/prefabs,
+    /// with no asset in it unless the case made one. It looks at the project that is open now, which need not be that
+    /// one: without such a folder there is no row to wait for. True as well where the panel draws no tree.
     /// </summary>
     [[nodiscard]] bool lists_disk_folders(editor_test::headless_editor &editor) {
-        if (kit::current() == nullptr || !std::filesystem::exists(editor.project_directory() / "assets" / "prefabs")) {
+        const engine::project *project = editor.context().project();
+        if (kit::current() == nullptr || project == nullptr ||
+            !std::filesystem::exists(project->assets_directory() / "prefabs")) {
             return true;
         }
         const kit::frame_record &drawn = kit::current()->record();
