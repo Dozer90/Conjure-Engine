@@ -37,6 +37,7 @@ conjure_add_module(audio
         audio_backend.cpp
         audio_device.cpp
         audio_engine.cpp
+        audio_engine_factory.h
         audio_error.cpp
         audio_types.cpp
         clip.cpp

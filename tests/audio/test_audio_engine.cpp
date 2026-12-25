@@ -3,10 +3,13 @@
 #include "conjure/testing/assert_capture.h"
 #include "conjure/testing/log_capture.h"
 #include "conjure/testing/memory_guard.h"
+#include "conjure/testing/spin.h"
 
 #include "audio_test_support.h"
 #include "wav_builder.h"
 
+#include "audio/audio_engine_factory.h"
+#include "conjure/audio/audio_backend.h"
 #include "conjure/audio/audio_engine.h"
 #include "conjure/audio/audio_error.h"
 #include "conjure/audio/clip_asset.h"
@@ -30,6 +33,7 @@
 #include <stop_token>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 using namespace conjure;
@@ -60,6 +64,142 @@ namespace {
         REQUIRE(clip.has_value());
         return clip.value();
     }
+
+    // Each poll runs a whole callback or game frame. Bound each wait for progress in a direct
+    // run as well as the CTest timeout on the whole case. A busy device may pull empty blocks.
+    constexpr u32 LIVE_PROGRESS_POLLS = 2'000'000;
+
+    // A device that only pulls on request. The engine uses its normal live mixer gate and refill
+    // thread. There is no hardware access, including when it retries after a refused start.
+    class silent_live_output final : public audio_backend {
+        private:
+            backend_desc mDesc = {};
+            std::atomic<device_state> mState = device_state::STOPPED;
+            bool mRefuseFirst = false;
+
+        public:
+            explicit silent_live_output(bool refuseFirst) :
+                mRefuseFirst(refuseFirst) {}
+
+        public:
+            [[nodiscard]] audio_backend_kind kind() const noexcept override {
+                return audio_backend_kind::MINIAUDIO;
+            }
+
+            [[nodiscard]] core::result<void> start(const backend_desc &desc) override {
+                stop();
+                if (std::exchange(mRefuseFirst, false)) {
+                    return core::make_error(audio_error::DEVICE_START_FAILED, "the output is unavailable");
+                }
+                if (desc.callback == nullptr) {
+                    return core::make_error(audio_error::INVALID_SETTINGS, "missing callback");
+                }
+                mDesc = desc;
+                mState.store(device_state::RUNNING);
+                return {};
+            }
+
+            void stop() noexcept override {
+                mState.store(device_state::STOPPED);
+            }
+
+            [[nodiscard]] device_state state() const noexcept override {
+                return mState.load();
+            }
+
+            [[nodiscard]] audio_format output_format() const noexcept override {
+                return mDesc.format;
+            }
+
+            [[nodiscard]] core::result<std::vector<audio_device_info>> enumerate_devices() const override {
+                return std::vector<audio_device_info>{};
+            }
+
+            void update(f32) override {}
+
+            void pull() {
+                std::array<f32, MIX_BLOCK_FRAMES * MIX_CHANNELS> samples = {};
+                mDesc.callback(mDesc.user, samples.data(), MIX_BLOCK_FRAMES);
+            }
+    };
+
+    class live_stream_player {
+        private:
+            silent_live_output *mDevice = nullptr;
+
+        public:
+            audio_engine engine;
+
+        public:
+            explicit live_stream_player(bool refuseFirst = false) :
+                engine(open(mDevice, refuseFirst)) {}
+
+        private:
+            static audio_engine open(silent_live_output *&selected, bool refuseFirst) {
+                audio_settings settings = {};
+                settings.backend = audio_backend_kind::MINIAUDIO;
+                settings.periodFrames = MIX_BLOCK_FRAMES;
+                const auto create = [&selected, refuseFirst](audio_backend_kind kind) {
+                    REQUIRE(kind == audio_backend_kind::MINIAUDIO);
+                    auto chosen = std::make_unique<silent_live_output>(refuseFirst);
+                    selected = chosen.get();
+                    return core::result<std::unique_ptr<audio_backend>>(std::move(chosen));
+                };
+                return audio::detail::audio_engine_factory::make(std::move(settings), create);
+            }
+
+        public:
+            [[nodiscard]] silent_live_output &output() {
+                silent_live_output &device = CONJURE_REQUIRE_NOT_NULL(mDevice);
+                REQUIRE(device.state() == device_state::RUNNING);
+                return device;
+            }
+
+            [[nodiscard]] voice_info info(voice_id id) const {
+                const auto current = engine.voice(id);
+                REQUIRE(current.has_value());
+                return *current;
+            }
+
+            [[nodiscard]] voice_id start(const audio_clip &clip) {
+                const auto played = engine.play(clip);
+                CONJURE_REQUIRE_OK(played);
+                // With inline priming one update suffices even for a pending start.
+                testing::step_frames(engine, 1);
+                const voice_info current = info(played.value());
+                REQUIRE(current.streamed);
+                REQUIRE(current.state == voice_state::PLAYING);
+                return played.value();
+            }
+
+            void advance_without_updates(voice_id id) {
+                REQUIRE(engine.backend_kind() == audio_backend_kind::MINIAUDIO);
+                silent_live_output &device = output();
+                const u64 initial = info(id).cursorFrames;
+                const u64 target = initial + 3 * STREAM_RING_FRAMES;
+                REQUIRE(target < info(id).clipFrames);
+                // No update or end_frame. Empty pulls hold the cursor. Yield until the producer
+                // supplies samples again. Each successful pull must advance the same voice.
+                u64 cursor = initial;
+                while (cursor <= target) {
+                    const auto advanced = [&]() {
+                        device.pull();
+                        const auto current = engine.voice(id);
+                        return !current || current->cursorFrames != cursor;
+                    };
+                    const bool moved = testing::spin_until_polls(advanced, LIVE_PROGRESS_POLLS);
+                    CAPTURE(initial);
+                    CAPTURE(target);
+                    CAPTURE(cursor);
+                    REQUIRE(moved);
+                    const u64 next = info(id).cursorFrames;
+                    REQUIRE(next > cursor);
+                    cursor = next;
+                }
+                CHECK(info(id).state == voice_state::PLAYING);
+                CHECK(cursor > target);
+            }
+    };
 
     audio_clip pcm_clip_of(const audio_clip &streamed) {
         const core::result<pcm_buffer> decoded = decode_to_pcm(*streamed.encoded, decode_options{});
@@ -1226,6 +1366,85 @@ TEST_SUITE("audio/audio_engine") {
 
     /*-----------------------------------------------------------------------*/
     // Streaming
+
+    TEST_CASE("regression - #368 live engine refills after play without updates" * doctest::timeout(30)) {
+        live_stream_player player{};
+        const voice_id voice = player.start(streamed_clip(3.0));
+        player.advance_without_updates(voice);
+    }
+
+    TEST_CASE("regression - #368 live engine refills after a streamed seek" * doctest::timeout(30)) {
+        live_stream_player player{};
+        const voice_id voice = player.start(streamed_clip(3.0));
+        player.output().pull();
+        REQUIRE(player.info(voice).cursorFrames == MIX_BLOCK_FRAMES);
+        player.engine.seek(voice, 1.0);
+        player.output().pull();   // acknowledge the pause
+        const auto landed = [&]() {
+            testing::step_frames(player.engine, 1);
+            return player.info(voice).cursorFrames == 48000;
+        };
+        const bool resumed = testing::spin_until_polls(landed, LIVE_PROGRESS_POLLS);
+        const u64 seekCursor = player.info(voice).cursorFrames;
+        CAPTURE(seekCursor);
+        REQUIRE(resumed);
+        REQUIRE(player.info(voice).state == voice_state::PLAYING);
+        player.output().pull();
+        REQUIRE(player.info(voice).cursorFrames == 48000 + MIX_BLOCK_FRAMES);
+        player.advance_without_updates(voice);
+    }
+
+    TEST_CASE("regression - #368 live engine refills a reused stream slot" * doctest::timeout(30)) {
+        live_stream_player player{};
+        const audio_clip first = streamed_clip(3.0);
+        const voice_id ended = player.start(first);
+        // Leave only the stopped stream's slot available for the new stereo decoder.
+        play_params paused = {};
+        paused.startPaused = true;
+        for (u32 index = 1; index < MAX_STREAMING_VOICES; ++index) {
+            CONJURE_REQUIRE_OK(player.engine.play(first, paused));
+        }
+        REQUIRE(player.engine.stats().streamingVoices == MAX_STREAMING_VOICES);
+        player.output().pull();
+        REQUIRE(player.info(ended).cursorFrames == MIX_BLOCK_FRAMES);
+        player.engine.stop(ended, 0.0f);
+        player.output().pull();
+        const u64 stoppedAt = player.info(ended).cursorFrames;
+        const auto released = [&]() {
+            testing::step_frames(player.engine, 1);
+            return player.engine.stats().streamingVoices < MAX_STREAMING_VOICES;
+        };
+        const bool retired = testing::spin_until_polls(released, LIVE_PROGRESS_POLLS);
+        CAPTURE(stoppedAt);
+        CAPTURE(player.engine.stats().streamingVoices);
+        REQUIRE(retired);
+        REQUIRE_FALSE(player.engine.is_valid(ended));
+        REQUIRE(player.engine.stats().streamingVoices == MAX_STREAMING_VOICES - 1);
+        const voice_id replacement = player.start(streamed_clip(3.0, 2));
+        REQUIRE(replacement != ended);
+        REQUIRE(player.engine.stats().streamingVoices == MAX_STREAMING_VOICES);
+        player.advance_without_updates(replacement);
+    }
+
+    TEST_CASE("regression - #368 live engine takes a stream over from the stand-in" * doctest::timeout(30)) {
+        testing::log_capture logs = {};
+        live_stream_player player(true);
+        REQUIRE(player.engine.backend_kind() == audio_backend_kind::NULL_BACKEND);
+        REQUIRE(player.engine.stats().fellBackToNull);
+        const voice_id voice = player.start(streamed_clip(3.0));
+        const u64 before = player.info(voice).cursorFrames;
+        REQUIRE(before > 0);
+        const u64 sent = player.engine.stats().commandsSent;
+        player.engine.update(5.0f);   // trigger the automatic search, with the restart job inline
+        player.engine.end_frame();
+        REQUIRE_FALSE(player.engine.stats().fellBackToNull);
+        REQUIRE(player.engine.last_backend_error() == nullptr);
+        REQUIRE(player.engine.stats().commandsSent == sent);
+        REQUIRE(player.info(voice).cursorFrames == before);
+        player.output().pull();
+        REQUIRE(player.info(voice).cursorFrames == before + MIX_BLOCK_FRAMES);
+        player.advance_without_updates(voice);
+    }
 
     TEST_CASE("audio_engine - a streamed clip with jobs == nullptr matches the PCM render sample for sample") {
         testing::log_capture logs = {};

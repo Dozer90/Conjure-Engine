@@ -27,6 +27,12 @@ class CONJURE_API audio_engine
 <table class="member-table">
 <thead><tr><th>Access</th><th>Signature</th><th>Description</th></tr></thead>
 <tbody>
+<tr><td>private</td><td><code class="signature">audio_engine(
+    <a href="audio-engine.html">audio_engine</a> &amp;&amp;) <span class="k">noexcept</span>;</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">audio_engine(
+    <a href="audio-settings.html">audio_settings</a> settings,
+    std::unique_ptr&lt;<a href="../audio-backend/audio-backend.html">audio_backend</a>&gt; device,
+    std::optional&lt;<a href="../../core/error/error.html">core::error</a>&gt; failure);</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature"><span class="k">explicit</span> audio_engine(
     <a href="audio-settings.html">audio_settings</a> settings);</code></td><td>Never fails: an invalid setting or a backend that cannot start leaves the engine on the <code>null</code> backend with <code>last_backend_error()</code> set. A backend that is only without a device is tried again every few seconds of <code>update()</code> time and takes over once one opens.</td></tr>
 </tbody>
