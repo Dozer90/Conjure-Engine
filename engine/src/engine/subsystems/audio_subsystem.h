@@ -44,12 +44,15 @@
 // component starts over as a fresh one (its own voice, playOnStart applies) and never touches the
 // original's voice.
 //
-// Switched off (component_flags::SWITCHABLE). A source that is off makes no sound and holds no voice, and
-// a request to play it is dropped, with one WARN until it is on again. Switched on it is a fresh component:
-// playOnStart applies again, from the beginning of the clip. The first listener that is on hears. When the
-// world has listeners and none of them is on, nothing is heard, whatever plays: the listener's gain, which
-// every voice is multiplied by, is 0 until one is on or the last one is gone. A world without a listener
-// keeps the state that was set last, as audio_engine does.
+// Switched off. A source or a listener is on when its component is (component_flags::SWITCHABLE) and its
+// entity too (neither scene.disabled nor scene.inactive). A source that is off makes no sound and holds no
+// voice, and a request to play it is dropped, with one WARN until it is on again. Switched on it is a fresh
+// component: playOnStart applies again, from the beginning of the clip. A component that is switched takes
+// effect at once, an entity at the next sync, which sees only what is off by then: one that went off and on
+// in between plays on. The first listener that is on hears. When the world has listeners and none of them is
+// on, nothing is heard, whatever plays: the listener's gain, which every voice is multiplied by, is 0 until
+// one is on or the last one is gone. A world without a listener keeps the state that was set last, as
+// audio_engine does.
 
 namespace conjure::scene {
     struct world_transform;
@@ -71,14 +74,21 @@ namespace conjure::engine {
             static constexpr std::string_view SYSTEM_FINISH_ONE_SHOTS = "engine.audio_finish_one_shots";
 
         private:
+            /// <summary>
+            /// Which WARN about a dropped PLAY is out for an entity: each until what it names is on again.
+            /// </summary>
+            struct told_off {
+                bool source = false;
+                bool entity = false;      // itself, or a parent of it
+            };
+
             engine_services *mServices = nullptr;
             const engine_context *mContext = nullptr;       // from startup to shutdown: audioStartsHeld
             audio_sync_stats mStats = {};
             std::vector<audio::voice_transform> mPositions = {};
             core::flat_hash_map<ecs::entity, audio::voice_id> mVoices = {};    // the voice each source entity owns
             core::flat_hash_set<ecs::entity> mStolenOneShots = {};             // until the next running FRAME_END
-            // The sources whose WARN about a dropped PLAY is out, until they are on again or gone.
-            core::flat_hash_set<ecs::entity> mToldOff = {};
+            core::flat_hash_map<ecs::entity, told_off> mToldOff = {};          // has the entities something is told of
             std::vector<ecs::observer_id> mObservers = {};                     // on the world, until shutdown
             // The engine's listener from before the silence, while there are listeners and none of them is on.
             std::optional<audio::listener_state> mBeforeSilence = {};
@@ -145,10 +155,11 @@ namespace conjure::engine {
             );
 
             /// <summary>
-            /// One source that is off: gives back its voice, drops its request (WARN for the first dropped PLAY) and
-            /// leaves it as a component that has never played.
+            /// One source that is off: gives back its voice, drops its request (WARN for the first dropped PLAY,
+            /// which says whether the component or 'entityOff' the entity is) and leaves it as a component that
+            /// has never played.
             /// </summary>
-            void rest_source(ecs::entity entity, audio::audio_source &source);
+            void rest_source(ecs::entity entity, audio::audio_source &source, bool entityOff);
             void finish_one_shots(ecs::system_context &context);
             void start_voice(ecs::entity entity, audio::audio_source &source);
 
