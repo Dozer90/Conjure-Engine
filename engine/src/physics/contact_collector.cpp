@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <bit>
 #include <tuple>
+#include <utility>
 
 namespace conjure::physics {
 
@@ -96,8 +97,12 @@ contact_collector::contact_collector() {}
 
 contact_collector::~contact_collector() {}
 
-void contact_collector::init(u32 slotCount, u32 capacity, bool estimateImpulses) {
+void contact_collector::init(u32 slotCount, u32 capacity, bool estimateImpulses, u32 removalCapacity) {
     mCapacity = capacity;
+    mRemovalCapacity = removalCapacity;
+    mRemovedPairs.clear();
+    mRemovedPairs.reserve(mRemovalCapacity);
+    mRemovalWarnings = {};
     mEstimateImpulses = estimateImpulses;
     mBuffers.clear();
     ensure_slots(slotCount);
@@ -108,6 +113,7 @@ void contact_collector::ensure_slots(u32 slotCount) {
     while (mBuffers.size() < slotCount) {
         slot_buffer buffer = {};
         buffer.records.reserve(mCapacity);
+        buffer.removedPairs.reserve(mRemovalCapacity);
         mBuffers.push_back(std::move(buffer));
     }
     mMergeCursors.resize(mBuffers.size(), 0);
@@ -180,6 +186,44 @@ void contact_collector::merge_into(std::vector<raw_contact> &merged) {
             count_drop(records[left].rank);
         }
     }
+}
+
+std::span<const u64> contact_collector::take_removed_pairs() {
+    if (mRemovalCapacity == 0) {
+        return {};
+    }
+    usize count = 0;
+    for (const slot_buffer &slot : mBuffers) {
+        count += slot.removedPairs.size() + slot.removedOverflow;
+    }
+    if (count == 0) {
+        return {};
+    }
+    // A slot can receive every removal. Apply the same bound to the whole step even when
+    // several slots shared the work, so a different job order never chooses whom to wake.
+    const bool complete = count <= mRemovalCapacity && slot_drop_count() == 0;
+    mRemovedPairs.clear();
+    for (slot_buffer &slot : mBuffers) {
+        if (complete) {
+            mRemovedPairs.insert(mRemovedPairs.end(), slot.removedPairs.begin(), slot.removedPairs.end());
+        }
+        slot.removedPairs.clear();
+        slot.removedOverflow = 0;
+    }
+    if (!complete) {
+        if (count > mRemovalCapacity && mRemovalWarnings.should_log()) {
+            CONJURE_LOG_WARN(
+              LOG_PHYSICS,
+              "{} ended contacts exceed maxContactConstraints ({}), skipping dynamic support wakes this step",
+              count,
+              mRemovalCapacity
+            );
+        }
+        return {};
+    }
+    std::sort(mRemovedPairs.begin(), mRemovedPairs.end());
+    mRemovedPairs.erase(std::unique(mRemovedPairs.begin(), mRemovedPairs.end()), mRemovedPairs.end());
+    return mRemovedPairs;
 }
 
 void contact_collector::clear() noexcept {
@@ -329,6 +373,18 @@ void contact_collector::OnContactRemoved(const JPH::SubShapeIDPair &subShapePair
     contact.subShapeA = subShapePair.GetSubShapeID1().GetValue();
     contact.subShapeB = subShapePair.GetSubShapeID2().GetValue();
     contact.kind = raw_contact_kind::REMOVED;
+    if (mRemovalCapacity != 0) {
+        const u32 index = core::jobs::job_system::current_parallel_slot();
+        // record() below handles an invalid slot, including the diagnostic after the join.
+        if (index < mBuffers.size()) {
+            slot_buffer &slot = mBuffers[index];
+            if (slot.removedPairs.size() < mRemovalCapacity) {
+                slot.removedPairs.push_back(body_pair_key(contact));
+            } else {
+                ++slot.removedOverflow;
+            }
+        }
+    }
     record(contact);
 }
 
