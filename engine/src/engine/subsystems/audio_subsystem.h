@@ -13,11 +13,13 @@
 
 #include "conjure/audio/audio_engine.h"
 #include "conjure/audio/components.h"
+#include "conjure/audio/spatialisation.h"
 #include "conjure/core/containers/flat_hash_map.h"
 #include "conjure/ecs/entity.h"
 #include "conjure/ecs/observer.h"
 #include "conjure/ecs/system.h"
 
+#include <optional>
 #include <string_view>
 #include <vector>
 
@@ -41,6 +43,17 @@
 // carries along, and a component whose handle names a voice its entity does not own is a copy. Such a
 // component starts over as a fresh one (its own voice, playOnStart applies) and never touches the
 // original's voice.
+//
+// Switched off (component_flags::SWITCHABLE). A source that is off makes no sound and holds no voice, and
+// a request to play it is dropped, with one WARN until it is on again. Switched on it is a fresh component:
+// playOnStart applies again, from the beginning of the clip. The first listener that is on hears. When the
+// world has listeners and none of them is on, nothing is heard, whatever plays: the listener's gain, which
+// every voice is multiplied by, is 0 until one is on or the last one is gone. A world without a listener
+// keeps the state that was set last, as audio_engine does.
+
+namespace conjure::scene {
+    struct world_transform;
+}
 
 namespace conjure::engine {
 
@@ -49,7 +62,7 @@ namespace conjure::engine {
         u32 requestsHandled = 0;
         u32 oneShotsFinished = 0;
         u32 positionsPushed = 0;
-        bool listenerSeen = false;
+        bool listenerSeen = false;          // a listener that is on set the state of the engine's one
     };
 
     class audio_subsystem final : public engine_subsystem {
@@ -64,7 +77,12 @@ namespace conjure::engine {
             std::vector<audio::voice_transform> mPositions = {};
             core::flat_hash_map<ecs::entity, audio::voice_id> mVoices = {};    // the voice each source entity owns
             core::flat_hash_set<ecs::entity> mStolenOneShots = {};             // until the next running FRAME_END
+            // The sources whose WARN about a dropped PLAY is out, until they are on again or gone.
+            core::flat_hash_set<ecs::entity> mToldOff = {};
             std::vector<ecs::observer_id> mObservers = {};                     // on the world, until shutdown
+            // The engine's listener from before the silence, while there are listeners and none of them is on.
+            std::optional<audio::listener_state> mBeforeSilence = {};
+            bool mSilenceTold = false;                      // the WARN about it is out
             bool mEnabled = false;
 
         public:
@@ -108,6 +126,29 @@ namespace conjure::engine {
 
         private:
             void sync(ecs::system_context &context);
+
+            /// <summary>
+            /// Gives the engine's listener the state of the first listener component that is on, or silences it
+            /// (see the note on switched off components above). 'held' is engine_context::audioStartsHeld.
+            /// </summary>
+            void sync_listener(ecs::system_context &context, bool held);
+
+            /// <summary>
+            /// One source that is on: takes its request, starts it and mirrors its fields and position into its
+            /// voice.
+            /// </summary>
+            void sync_source(
+              ecs::entity entity,
+              audio::audio_source &source,
+              const scene::world_transform *transform,
+              bool held
+            );
+
+            /// <summary>
+            /// One source that is off: gives back its voice, drops its request (WARN for the first dropped PLAY) and
+            /// leaves it as a component that has never played.
+            /// </summary>
+            void rest_source(ecs::entity entity, audio::audio_source &source);
             void finish_one_shots(ecs::system_context &context);
             void start_voice(ecs::entity entity, audio::audio_source &source);
 
