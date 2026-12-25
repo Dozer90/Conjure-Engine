@@ -51,6 +51,7 @@ class CONJURE_API property_group final
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
 <tr><td>private</td><td><code class="signature">mAltPinAt</code></td><td><code class="signature">std::<wbr>optional&lt;<wbr><a href="../../../../engine/core/math/glm-types.html#symbol-vec2">math::<wbr>vec2</a>&gt;</code></td><td><code class="signature">std::nullopt</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Menu<wbr>Requested</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mOpen</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mPinPressed</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mSection</code></td><td><code class="signature"><a href="kit-property-section.html">property_section</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
@@ -66,6 +67,12 @@ class CONJURE_API property_group final
 <div class="function-declaration" id="function-alt-pin-at-1"><pre><code>[[<span class="na">nodiscard</span>]] std::optional&lt;<a href="../../../../engine/core/math/glm-types.html#symbol-vec2">math::vec2</a>&gt; alt_pin_at() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 <p>Where the Alt + left click that pinned the group landed this frame, in screen pixels; nullopt in every other frame, and for a press of the status pin.</p>
+
+#### `menu_requested` {#function-menu-requested}
+
+<div class="function-declaration" id="function-menu-requested-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> menu_requested() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>True in the frame the right button is released over the group&#x27;s row after it went down there too, with no item active: open the group&#x27;s context menu, as a <code><a href="kit-property-row.html">property_row</a></code>&#x27;s.</p>
 
 #### `open` {#function-open}
 

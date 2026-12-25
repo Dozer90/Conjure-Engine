@@ -19,6 +19,7 @@
 #include "conjure/editor/kit/fields.h"
 #include "conjure/editor/kit/kit_context.h"
 #include "conjure/editor/kit/layout.h"
+#include "conjure/editor/kit/popups.h"
 #include "conjure/editor/kit/record.h"
 #include "conjure/editor/kit/tokens.h"
 #include "conjure/editor/kit/widget.h"
@@ -1697,6 +1698,74 @@ TEST_SUITE("editor/kit/containers") {
         right_click(frame, recorded(frame, "position").bounds.centre(), body);
         click(frame, math::vec2(120.0f, header.centre().y), body);
         CHECK_FALSE(requested);
+    }
+
+    TEST_CASE("property_row - the right button released over its label or its values asks for its menu, once") {
+        kit_test::kit_test_frame frame(math::vec2(INSPECTOR, 400.0f));
+        u32 rowAsked = 0;
+        u32 groupAsked = 0;
+        rect label = {};
+        rect status = {};
+        std::string value = "8";
+        const std::function<void()> body = [&] {
+            property_grid grid("inspector");
+            property_section section(grid, "transform", {.title = "Transform"});
+            {
+                property_row row(section, "position", {.label = "Position"});
+                label = row.slots().label;
+                status = row.slots().status;
+                (void) text_field("value", value);
+                rowAsked += row.menu_requested() ? 1u : 0u;
+            }
+            const property_group group(section, "group", {.label = "Group"});
+            groupAsked += group.menu_requested() ? 1u : 0u;
+        };
+        (void) frame.frame(body);
+        right_click(frame, label.centre(), body);
+        CHECK(rowAsked == 1);
+        right_click(frame, recorded(frame, "value").bounds.centre(), body);
+        CHECK(rowAsked == 2);
+        CHECK(groupAsked == 0);
+        right_click(frame, recorded(frame, "group").bounds.centre(), body);
+        CHECK(groupAsked == 1);
+        // A left click asks for nothing, nor does the status column, whose pin has its own use.
+        click(frame, label.centre(), body);
+        right_click(frame, status.centre(), body);
+        CHECK(rowAsked == 2);
+        // Pressed on one row and released on another: neither was clicked.
+        frame.set_mouse(label.centre(), false);
+        (void) frame.frame(body);
+        ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, true);
+        (void) frame.frame(body);
+        frame.set_mouse(recorded(frame, "group").bounds.centre(), false);
+        (void) frame.frame(body);
+        ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, false);
+        (void) frame.frame(body);
+        CHECK(rowAsked == 2);
+        CHECK(groupAsked == 1);
+    }
+
+    TEST_CASE("property_row - a value with a menu of its own keeps the right click, the row's menu stays closed") {
+        kit_test::kit_test_frame frame(math::vec2(INSPECTOR, 400.0f));
+        bool asked = false;
+        rect label = {};
+        theme_colour colour = {0x10, 0x20, 0x30, 0xff};
+        const std::function<void()> body = [&] {
+            property_grid grid("inspector");
+            property_section section(grid, "light", {.title = "Light"});
+            property_row row(section, "colour", {.label = "Colour"});
+            label = row.slots().label;
+            (void) colour_swatch("value", colour, {}, row.line(0));
+            asked = asked || row.menu_requested();
+        };
+        (void) frame.frame(body);
+        right_click(frame, recorded(frame, "value").bounds.centre(), body);
+        CHECK(any_popup_open());
+        CHECK_FALSE(asked);
+        ImGui::ClosePopupToLevel(0, false);
+        (void) frame.frame(body);
+        right_click(frame, label.centre(), body);
+        CHECK(asked);
     }
 
     TEST_CASE("property_section - the trailing checkbox, tag and change dot, each only when given, report presses") {
@@ -4650,6 +4719,25 @@ TEST_SUITE("editor/kit/containers") {
         bench.rest(divider);
         bench.rest(divider, 1, true);
         bench.rest(divider + math::vec2(30.0f, 0.0f), 2, true);
+        bench.rest(divider + math::vec2(30.0f, 0.0f), 2);
+        CHECK(bench.labelSlot.width() == doctest::Approx(before + 30.0f));
+    }
+
+    TEST_CASE("property_row - a row's help on the screen does not stop the divider beside its label from dragging") {
+        label_bench bench;
+        bench.hint = "How many fixed steps a slow frame may catch up, 8 by default. The time beyond is dropped, so the "
+                     "game runs slower instead of freezing.";
+        const f32 before = bench.labelSlot.width();
+        const math::vec2 divider(bench.labelSlot.max.x + 3.0f, bench.labelSlot.centre().y);
+        // The help shows, and lies beside the divider or over it.
+        bench.rest(math::vec2(bench.labelSlot.max.x - 4.0f, bench.labelSlot.centre().y), 60);
+        REQUIRE(bench.tooltip_shows(bench.hint));
+        bench.rest(divider, 1);
+        bench.rest(divider, 1, true);
+        bench.rest(divider + math::vec2(30.0f, 0.0f), 2, true);
+        // None shows while the divider is held, wherever the pointer rests.
+        bench.rest(divider + math::vec2(30.0f, 0.0f), 60, true);
+        CHECK_FALSE(bench.tooltip_shows(bench.hint));
         bench.rest(divider + math::vec2(30.0f, 0.0f), 2);
         CHECK(bench.labelSlot.width() == doctest::Approx(before + 30.0f));
     }

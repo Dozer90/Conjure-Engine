@@ -2126,6 +2126,21 @@ namespace conjure::editor::kit {
         }
 
         /// <summary>
+        /// True in the frame the right button is released over 'area' after it went down there too, with no item active
+        /// (a drag that began elsewhere asks for nothing): a header, a row or a group asks for its menu then. Whether
+        /// something lies over the area is the caller's to ask.
+        /// </summary>
+        [[nodiscard]] bool menu_clicked(const rect &area) {
+            if (!ImGui::IsMouseReleased(ImGuiMouseButton_Right) || ImGui::GetCurrentContext()->ActiveId != 0) {
+                return false;
+            }
+            const ImGuiIO &io = ImGui::GetIO();
+            const ImVec2 pressedAt = io.MouseClickedPos[ImGuiMouseButton_Right];
+            return area.contains(math::vec2(io.MousePos.x, io.MousePos.y)) &&
+              area.contains(math::vec2(pressedAt.x, pressedAt.y));
+        }
+
+        /// <summary>
         /// The Alt + left click of a row or group row (editor UX round 2 item 14d), in its constructor before anything
         /// of the row is submitted. A 'pinnable' row's click is hit-tested against the row's rectangle of the frame
         /// before (every value line; 'first', the row's first line, in a frame that follows none of the row's), and
@@ -2500,12 +2515,10 @@ namespace conjure::editor::kit {
                 mOpen = !mOpen;
                 store_open(mId, mOpen);
             }
-            const ImGuiIO &io = ImGui::GetIO();
-            const ImVec2 pressedAt = io.MouseClickedPos[ImGuiMouseButton_Right];
-            mMenuRequested = scope.hovered() && ImGui::IsMouseReleased(ImGuiMouseButton_Right) &&
-              ImGui::GetCurrentContext()->ActiveId == 0 && mHeader.contains(math::vec2(pressedAt.x, pressedAt.y));
+            mMenuRequested = scope.hovered() && menu_clicked(mHeader);
             if (mMenuRequested) {
-                mMenuAt = math::vec2(io.MousePos.x, io.MousePos.y);
+                const ImVec2 pointer = ImGui::GetIO().MousePos;
+                mMenuAt = math::vec2(pointer.x, pointer.y);
             }
             const bool disabled = scope.disabled();
             const colour_token fill = disabled ? colour_token::HEAD : header_fill(colour_token::HEAD, scope.look());
@@ -2939,6 +2952,18 @@ namespace conjure::editor::kit {
         return rect{math::vec2(start, top), math::vec2(start + width, top + size.y)};
     }
 
+    bool property_row::menu_requested() const {
+        const math::vec2 end(mSlots.values.max.x, mBounds.max.y);
+        if (!menu_clicked(rect{mSlots.label.min, end}) || !ImGui::IsWindowHovered()) {
+            return false;
+        }
+        // A popup a value of the row opened in this frame, at this window's level, is the menu this click asked for.
+        const ImGuiContext &context = *ImGui::GetCurrentContext();
+        const i32 level = context.BeginPopupStack.Size;
+        const bool deeper = context.OpenPopupStack.Size > level;
+        return !deeper || context.OpenPopupStack[level].OpenFrameCount != context.FrameCount;
+    }
+
     void property_row::note(std::string_view text, colour_token colour) {
         const f32 height = mSection->mKit->metrics().measure(type_role::CAPTION, text).y;
         label({text, type_role::CAPTION, colour}, place(math::vec2(0.0f, height)));
@@ -2999,6 +3024,7 @@ namespace conjure::editor::kit {
                 mOpen = !mOpen;
                 store_open(id, mOpen);
             }
+            mMenuRequested = scope.hovered() && menu_clicked(area);
             const bool disabled = scope.disabled();
             const colour_token fill = disabled ? colour_token::CLEAR : header_fill(colour_token::CLEAR, scope.look());
             const colour_token rest = lit ? colour_token::BODY_TEXT : colour_token::MUTED;

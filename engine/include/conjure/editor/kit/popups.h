@@ -477,11 +477,12 @@ namespace conjure::editor::kit {
     /// </summary>
     enum class context_target : u8 {
         ITEM = 0,           // the item submitted last (ImGui's BeginPopupContextItem)
-        WINDOW              // the current window (ImGui's BeginPopupContextWindow)
+        WINDOW,             // the current window (ImGui's BeginPopupContextWindow)
+        NONE                // nothing: open_popup() with the menu's key opens it (a property row's menu_requested())
     };
 
     /// <summary>
-    /// "item", "window"; "" outside the enumeration.
+    /// "item", "window", "none"; "" outside the enumeration.
     /// </summary>
     [[nodiscard]] CONJURE_API std::string_view to_string(context_target target) noexcept;
 
@@ -498,6 +499,7 @@ namespace conjure::editor::kit {
     /// A context menu: opened by the right mouse button released over its target, at the pointer, in the menu look
     /// with menu items inside; it closes on a press of one of its items, Escape or a click outside. Its key names its
     /// popup; an empty key takes the id of the item submitted last (ITEM) or "window_context" (WINDOW), as ImGui does.
+    /// Without a target (NONE) it looks for no click: whoever saw one opens it with open_popup(key).
     /// Cannot be copied or moved.
     /// </summary>
     class CONJURE_API context_menu final {

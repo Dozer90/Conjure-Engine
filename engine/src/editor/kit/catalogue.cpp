@@ -44,7 +44,7 @@ namespace conjure::editor::kit {
         };
         constexpr std::array<std::string_view, 4> FIELD_MARK_BITS = {"persisted", "invalid", "read_only", "mixed"};
         constexpr std::array<std::string_view, 3> TREE_DROP_BITS = {"before", "after", "inside"};
-        constexpr std::array<std::string_view, 2> CONTEXT_TARGETS = {"item", "window"};
+        constexpr std::array<std::string_view, 3> CONTEXT_TARGETS = {"item", "window", "none"};
         constexpr std::array<std::string_view, 2> LIST_LOOKS = {"log", "history"};
         constexpr std::array<std::string_view, 7> LOG_LEVELS = {
             "trace", "debug", "info", "warn", "err", "fatal", "off",
@@ -360,7 +360,7 @@ namespace conjure::editor::kit {
         }};
 
         constexpr std::array<prop_desc, 2> CONTEXT_MENU_PROPS = {{
-            {"target", ENUM, "item", CONTEXT_TARGETS, FIXED, "Opens over the item submitted last, or the window."},
+            {"target", ENUM, "item", CONTEXT_TARGETS, FIXED, "Opens over the last item, the window, or by its key."},
             {"overItems", BOOL, "false", {}, FIXED, "A window's menu opens over its items as well."},
         }};
 

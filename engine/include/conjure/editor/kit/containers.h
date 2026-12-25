@@ -1593,6 +1593,9 @@ namespace conjure::editor::kit {
     /// the first line in a row's first frame). The Alt press and release around it do not move the keyboard to a menu
     /// bar. Without marks.pinnable an Alt + left click is an ordinary click.
     ///
+    /// A right click on the row's label or values asks for the row's own menu (menu_requested()), unless the value
+    /// under the pointer opened one (a colour swatch's Copy and Paste).
+    ///
     /// The ids of what is submitted inside are scoped under the row's key, so a row's own value may be keyed "value".
     /// A pending reveal of this row, or of a part of its value (a key that extends the row's as a path does:
     /// "/position/0" of the row "/position"; a row draws its value whole), scrolls it into view and starts its
@@ -1678,6 +1681,14 @@ namespace conjure::editor::kit {
             }
 
             /// <summary>
+            /// True in the frame the right button is released over the row's label or values after it went down there
+            /// too, with no item active and nothing opened over the row by a value of it: open the row's context menu
+            /// (open_popup() and a context_menu of the same key whose target is NONE). Ask after the row's values are
+            /// submitted, so a value with a menu of its own keeps the click.
+            /// </summary>
+            [[nodiscard]] bool menu_requested() const;
+
+            /// <summary>
             /// The next value's rectangle on the first value line: after GAP_ROW (from the second value on), 'size.x'
             /// wide (0: the rest of the line), 'size.y' tall centred on the line.
             /// </summary>
@@ -1709,9 +1720,9 @@ namespace conjure::editor::kit {
     /// open, the rows submitted after it (until it closes) one depth further in, their labels indented by the chevron
     /// and its gap so they line up with the group's label. Its status column shows the pin or the change dot as a
     /// property_row's does (the label in persist while the pin shows), and an Alt + left click on it while
-    /// marks.pinnable pins the whole (pin_pressed(), alt_pin_at())
-    /// without toggling it, as on a row. A click, Enter or Space toggles it, Left closes and Right opens it; its open
-    /// state is kept per id. A pending reveal of a row inside opens it. Its key scopes the ids of what is inside.
+    /// marks.pinnable pins the whole (pin_pressed(), alt_pin_at()) without toggling it, as on a row. A right click on
+    /// it asks for its menu (menu_requested()). A click, Enter or Space toggles it, Left closes and Right opens it; its
+    /// open state is kept per id. A pending reveal of a row inside opens it. Its key scopes the ids of what is inside.
     /// Recorded as a PROPERTY_GROUP (interactive) keyed by 'key', its label as text. Cannot be copied or moved.
     /// </summary>
     class CONJURE_API property_group final {
@@ -1720,6 +1731,7 @@ namespace conjure::editor::kit {
             std::optional<math::vec2> mAltPinAt = std::nullopt;
             bool mOpen = false;
             bool mPinPressed = false;
+            bool mMenuRequested = false;
 
         public:
             /// <summary>
@@ -1759,6 +1771,14 @@ namespace conjure::editor::kit {
             /// </summary>
             [[nodiscard]] std::optional<math::vec2> alt_pin_at() const noexcept {
                 return mAltPinAt;
+            }
+
+            /// <summary>
+            /// True in the frame the right button is released over the group's row after it went down there too, with
+            /// no item active: open the group's context menu, as a property_row's.
+            /// </summary>
+            [[nodiscard]] bool menu_requested() const noexcept {
+                return mMenuRequested;
             }
     };
 

@@ -34,7 +34,7 @@ kind: header
 
 | File | Description |
 |---|---|
-| [`kit::context_menu`](popups/kit-context-menu.md) | A context menu: opened by the right mouse button released over its target, at the pointer, in the menu look with menu items inside; it closes on a press of one of its items, Escape or a click outside. Its key names its popup; an empty key takes the id of the item submitted last (<code>ITEM</code>) or &quot;<code>window_context</code>&quot; (<code>WINDOW</code>), as ImGui does. Cannot be copied or moved. |
+| [`kit::context_menu`](popups/kit-context-menu.md) | A context menu: opened by the right mouse button released over its target, at the pointer, in the menu look with menu items inside; it closes on a press of one of its items, Escape or a click outside. Its key names its popup; an empty key takes the id of the item submitted last (<code>ITEM</code>) or &quot;<code>window_context</code>&quot; (<code>WINDOW</code>), as ImGui does. Without a target (<code>NONE</code>) it looks for no click: whoever saw one opens it with <code>open_popup(key)</code>. Cannot be copied or moved. |
 | [`kit::menu`](popups/kit-menu.md) | A menu, ImGui&#x27;s BeginMenu drawn by the kit. In a menu bar its title is a ghost button that opens the menu below it on a click (or Enter, or Down while the keyboard is on the title), and, once one menu of the bar is open, whenever the pointer moves onto it. In a menu its row opens the submenu beside it when the pointer rests on it (ImGui&#x27;s aim triangle keeps the submenu open while the pointer moves towards it), on a click, Enter or Right; Left closes it again. Its key hashes as a label in the current id stack and is the id of both the title and the popup (as ImGui&#x27;s BeginMenu gives a label). A menu submitted twice in a frame with one key appends to the first. The title or row is recorded as a <code>MENU</code> with its key and label. Cannot be copied or moved. |
 | [`kit::menu_bar`](popups/kit-menu-bar.md) | The main menu bar: ImGui&#x27;s main menu bar window (&quot;##MainMenuBar&quot;) across the top of the main viewport, its menus on ImGui&#x27;s menu layer, so Left and Right in an open menu close it and move the keyboard to the title beside (Down opens that one), as ImGui&#x27;s own menu bar does. It is <code>menu_bar_height()</code> tall, the title chrome fill (<code>fill_token::TITLE</code>) over <code>MENU_BAR</code> with a line2 edge below, and records itself as a <code>CONTAINER</code> keyed &quot;<code><a href="popups/kit-menu-bar.html">menu_bar</a></code>&quot;. Submit it before the bars that go under it (<code><a href="containers/kit-viewport-bar.html">viewport_bar</a></code> <code>TOP</code>). Cannot be copied or moved. |
 | [`kit::modal_dialog`](popups/kit-modal-dialog.md) | A modal dialog on ImGui&#x27;s popup stack: <code>open_popup(key)</code>, then this scope each frame. It dims what is behind it (ImGui&#x27;s modal dim, the <code>PRIMITIVE</code> ModalWindowDimBg, in <code>SHADE</code>), opens centred on the main viewport and sizes itself from its content, at least <code>props.minWidth</code> wide; it narrows again when its content does. The kit draws all of it: the <code>panel</code> surface with a <code>POPUP_LINE</code> edge and the shadow, the title row (<code>HEADER</code> tall, <code>head</code>, the title in <code>HEADING</code> strong, a line2 below; it is ImGui&#x27;s title bar, in which ImGui draws nothing and has no button; recorded as a <code>DIALOG</code> under the dialog&#x27;s key with its title), <code>DIALOG_PADDING</code> around the body, which the caller submits at the cursor, and the button row (<code>buttons()</code>). A dialog taller than ImGui lets a popup grow (the main viewport&#x27;s work area) scrolls its body and button row under the title row, with the wheel, the keyboard or its scrollbar. Nothing but the dialog takes the pointer or the keyboard while it is open. The caller closes it (<code>close()</code>); the focus then goes back to the window that had it. Cannot be copied or moved. |
@@ -47,7 +47,8 @@ kind: header
 ```cpp
 enum class context_target : u8 {
     ITEM = 0,           // the item submitted last (ImGui's BeginPopupContextItem)
-    WINDOW              // the current window (ImGui's BeginPopupContextWindow)
+    WINDOW,             // the current window (ImGui's BeginPopupContextWindow)
+    NONE                // nothing: open_popup() with the menu's key opens it (a property row's menu_requested())
 };
 ```
 
@@ -238,7 +239,7 @@ class layout_host;
 
 <div class="function-declaration" id="function-kit-to-string-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::string_view to_string(<a href="popups.html#symbol-kit-context-target">context_target</a> target) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>&quot;item&quot;, &quot;window&quot;; &quot;&quot; outside the enumeration.</p>
+<p>&quot;item&quot;, &quot;window&quot;, &quot;none&quot;; &quot;&quot; outside the enumeration.</p>
 
 <div class="function-declaration" id="function-kit-to-string-2"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::string_view to_string(<a href="popups.html#symbol-kit-dialog-choice">dialog_choice</a> choice) <span class="k">noexcept</span>;</code></pre></div>
 

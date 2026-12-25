@@ -93,6 +93,12 @@ class CONJURE_API property_row final : public layout_host
 
 <p>The values&#x27; slot of value line <code>index</code> (<code>ROW</code> tall); the last line for an index past the end.</p>
 
+#### `menu_requested` {#function-menu-requested}
+
+<div class="function-declaration" id="function-menu-requested-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> menu_requested() <span class="k">const</span>;</code></pre></div>
+
+<p>True in the frame the right button is released over the row&#x27;s label or values after it went down there too, with no item active and nothing opened over the row by a value of it: open the row&#x27;s context menu (<code>open_popup()</code> and a <code><a href="../popups/kit-context-menu.html">context_menu</a></code> of the same key whose target is <code>NONE</code>). Ask after the row&#x27;s values are submitted, so a value with a menu of its own keeps the click.</p>
+
 #### `note` {#function-note}
 
 <div class="function-declaration" id="function-note-1"><pre><code><span class="k">void</span> note(

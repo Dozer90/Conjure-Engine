@@ -639,6 +639,7 @@ TEST_SUITE("editor/kit/popups") {
     TEST_CASE("to_string - context targets and dialog choices") {
         CHECK(to_string(context_target::ITEM) == "item");
         CHECK(to_string(context_target::WINDOW) == "window");
+        CHECK(to_string(context_target::NONE) == "none");
         CHECK(to_string(static_cast<context_target>(9)).empty());
         CHECK(to_string(dialog_choice::NONE) == "none");
         CHECK(to_string(dialog_choice::CONFIRM) == "confirm");
@@ -1533,6 +1534,42 @@ TEST_SUITE("editor/kit/popups") {
         overItems = true;
         right_click(frame, area.centre(), body);
         frames(frame, body);
+        CHECK(open);
+    }
+
+    TEST_CASE("context_menu - one without a target opens by its key alone, no click opens it") {
+        kit_test::kit_test_frame frame(math::vec2(400.0f, 300.0f));
+        bool ask = false;
+        bool open = false;
+        rect item = {};
+        const std::function<void()> body = [&] {
+            (void) button("target", {.label = "Target"});
+            item = frame.kit().record().find("target")->bounds;
+            if (ask) {
+                open_popup("asked");
+                ask = false;
+            }
+            const context_menu menu("asked", {.target = context_target::NONE});
+            open = menu.open();
+            if (open) {
+                (void) menu_item("Entry", {.label = "Entry"});
+            }
+        };
+        (void) frame.frame(body);
+        // Over the item submitted last, and over the window beside it.
+        for (const math::vec2 &at : {item.centre(), math::vec2(300.0f, 250.0f)}) {
+            frame.set_mouse(at, false);
+            (void) frame.frame(body);
+            ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, true);
+            (void) frame.frame(body);
+            ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, false);
+            (void) frame.frame(body);
+            (void) frame.frame(body);
+            CHECK_FALSE(open);
+        }
+        ask = true;
+        (void) frame.frame(body);
+        (void) frame.frame(body);
         CHECK(open);
     }
 

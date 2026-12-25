@@ -1412,6 +1412,8 @@ namespace conjure::editor::kit {
                 return "item";
             case context_target::WINDOW:
                 return "window";
+            case context_target::NONE:
+                return "none";
             default:
                 return {};
         }
@@ -1425,6 +1427,7 @@ namespace conjure::editor::kit {
             return;
         }
         const bool item = props.target == context_target::ITEM;
+        const bool inWindow = props.target == context_target::WINDOW;
         ImGuiID id = 0;
         if (!key.empty()) {
             id = popup_id(key);
@@ -1440,7 +1443,7 @@ namespace conjure::editor::kit {
         // ImGui's BeginPopupContextItem and BeginPopupContextWindow: the right button released over the target.
         if (ImGui::IsMouseReleased(ImGuiMouseButton_Right)) {
             const bool overItem = item && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByPopup);
-            const bool overWindow = !item && ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByPopup) &&
+            const bool overWindow = inWindow && ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByPopup) &&
               (props.overItems || !ImGui::IsAnyItemHovered());
             if (overItem || overWindow) {
                 ImGui::OpenPopupEx(id);
