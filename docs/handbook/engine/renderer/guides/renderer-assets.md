@@ -227,22 +227,35 @@ as a sun of about 100000 lux, needs automatic exposure or a manual EV100 of abou
 
 ### Material slots past the eighth part
 
-A mesh has `MAX_MATERIAL_SLOTS` (8) material slots, and each part of a glTF mesh (a primitive) draws with one of them.
-Parts 0 to 7 take slots 0 to 7 in order, even when two of them share a material, because each slot can carry an override
-of its own in the scene. A later part takes:
+Each mesh renderer has `MAX_MATERIAL_SLOTS` (8) slots. The first eight glTF primitives keep a slot each,
+even for repeated materials, so a scene can override them independently. A later primitive reuses slot 7
+if its source material matches, then tries the first matching slot. Two missing materials match.
 
-1. the last slot, when the part in it has the same glTF material;
-2. else the first slot whose part has that material (a part without a material matches one without);
-3. else the last slot.
+When a primitive has no match, the model uses numbered meshes. For example, 20 primitives with distinct
+materials on a node called `Rig` give three renderers.
 
-The first part of a mesh that falls through to the last case adds one entry to `warnings`. It names the mesh, the part,
-the part's material, the one it draws with and its slot as the Inspector shows it (`Materials [7]`), and asks to reorder
-the parts so each material appears among the first eight, or to split the mesh. The tangent warning names the material a
-part draws with. An override set on a slot applies to every part that shares it. A mesh with more than eight different
-materials still draws the extra ones with the last slot's material, so split it.
+| Node | Mesh subpath for the first mesh | Source materials in file order |
+| --- | --- | --- |
+| `Rig` | `mesh/0/part/1` | 1–8 |
+| `Rig part 2` | `mesh/0/part/2` | 9–16 |
+| `Rig part 3` | `mesh/0/part/3` | 17–20 |
 
-`GLTF_IMPORTER_VERSION` is 4 since this rule, so a model cached by an older build is imported once more. Its sub-asset
-paths and node layout stay the same, so the scenes that use it keep their references.
+Part 1 includes every later primitive that matched one of the original slots. The remaining materials
+take slots in order of first use, eight per part. Repeats share a slot, and an absent material can take
+one. An override affects every primitive sharing that slot. Each triangle belongs to one part.
+Additional parts are identity children of the original node. Occurrences share meshes, with a separate
+set of children per occurrence. Lights and cameras stay on the original nodes.
+
+The whole mesh in this example keeps its id at `mesh/0` and the slot 7 fallback for unmatched materials.
+Saved scenes that reference it keep their appearance. If one mesh would need more than 32 parts, the
+model uses the whole mesh too. The first substitution on that mesh adds one warning giving the primitive,
+both materials, and the Inspector slot (`Materials [7]`). Split the mesh in the source file to avoid it.
+
+`GLTF_IMPORTER_VERSION` is 5. Older cached models are imported once more. The importer appends parts
+after all whole meshes and children after all authored nodes. `gltf_import_result::meshSubPaths` follows
+the mesh table. Part ids follow the compact mesh index and one-based part number across exports. The
+sidecar reserves ids for removed parts. Reordering the source meshes can change which mesh occupies an
+index. Update older sidecars on a writable copy before shipping content on a read-only mount.
 
 ### Tangents and `generateTangents`
 
@@ -274,20 +287,19 @@ are those of the primitives without it; the others keep the file's tangents and 
 > are not used.
 
 > [!NOTE]
-> The check reads the materials the file gives the mesh. A primitive after the first `MAX_MATERIAL_SLOTS` draws
-> with the material of the last slot, so that is the one checked for it. An unlit material is skipped, since it
-> never samples its normal texture, and a material you assign to the mesh after the import is not checked. The
-> warning belongs to the option: with `generateTangents = true`, a primitive without `TEXCOORD_0` also ends up
-> with tangents from the normal alone and is not reported.
+> The check follows the material each primitive draws with in the imported model. On a split mesh it
+> checks the primitive's own material. Above the part limit it checks slot 7 for an unmatched primitive.
+> It skips unlit materials, which never sample the normal texture, and later scene overrides.
+> With `generateTangents = true`, a primitive without `TEXCOORD_0` also gets tangents from the normal
+> alone and is not reported.
 
 Changing the setting in a model's `.meta` makes the model stale, like any change to an importer's settings (see
-[Database, importers and hot reload](../../assets/guides/database-and-import.md)). `GLTF_IMPORTER_VERSION` became 3 when
-the option took effect, so models cached by an older build are imported again.
+[Database, importers and hot reload](../../assets/guides/database-and-import.md)).
 
-`gltf_asset_importer` is the pipeline adapter: the model is the primary asset, meshes, materials and textures are
-sub-assets with stable uuids (`mesh/<i>`, `material/<i>`, `texture/<i>`), and the model depends on them so a
-load brings everything. Its settings JSON mirrors the options (`gltf_import_options_from_json`,
-`gltf_import_options_to_document`).
+`gltf_asset_importer` makes the model the primary asset. Its sub-assets have stable uuids under
+`mesh/<i>`, `mesh/<i>/part/<n>`, `material/<i>`, and `texture/<i>`. Loading the model brings in the
+meshes and materials, and each material brings in its textures. The settings JSON mirrors the options
+(`gltf_import_options_from_json`, `gltf_import_options_to_document`).
 
 ## Shader programs
 
@@ -338,6 +350,7 @@ custom shader programs will enter later.
 | `result<environment_asset> bake_environment(const equirect_image &, const environment_bake_options &, job_system *)`, `static environment_asset environment_asset::uniform(const vec3 &, u32 size = 8)` | environments |
 | `MAX_ENVIRONMENT_RADIANCE`, `ENVIRONMENT_IMPORTER_VERSION` (3), `FALLBACK_ENVIRONMENT_RADIANCE` | the brightest radiance the bake integrates, the importer's cache version, the fallback grey |
 | `result<gltf_import_result> gltf_importer::import(const path &, const gltf_import_options &) const`, `import_bytes(span<const byte>, const gltf_import_options &, const gltf_file_reader &) const` | glTF |
+| `vector<string> gltf_mesh_sub_paths(span<const u8> partCounts)` | ordered mesh subpaths for import and prefab validation, with zero for each unsplit mesh |
 | `static span<const shader_program_desc> shader_asset::built_in_programs()`, `static result<shader_asset> find_built_in(string_view name, string_view pixelDefines = {}, string_view vertexDefines = {})`, `result<void> validate(rhi::shader_library &) const` | the list of shaders the renderer loads, lookup, check against a library |
 | `static result<void> renderer::register_asset_types(asset_type_registry &, importer_registry &, job_system * = nullptr)` | registration |
 <!-- doc-content:functions:end -->

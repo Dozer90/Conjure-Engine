@@ -610,12 +610,16 @@ As built (2026-12-25, code sweep F142 and F465), the public entry is `engine::co
   the prefab's canonical JSON, the hash of the cooked model it came from and what kind of root it has. A sibling without
   a matching stamp, or whose content no longer matches the signature, is left alone with a WARN. Line endings and member
   order are not an edit, and moving both files together is not one either.
-- **Ids on renewal.** The root keeps its uuid, whatever its name. Below it a node keeps its uuid when its name is unique
-  among its siblings, before and after, under a parent that matched. Nothing else counts, not the mesh either: a mesh's
-  uuid follows its place in the file (`mesh/<index>`), so a new part can have the one a removed part had. A wrong match
-  would put a placed instance's overrides on another part, a missed one only gives that part a new id. The WARN counts
-  the old nodes without a match, removed ones included. A change between one root and several is not renewed: the file
-  stays as it was, with a WARN.
+- **Mesh and material ids.** During conversion the editor counts the live parts of each whole mesh in the cooked
+  model. It calls the importer's `gltf_mesh_sub_paths` to put the whole meshes first and then the numbered parts
+  (02_renderer.md 4.2). It checks each mesh and material id against its expected path in the source sidecar.
+  Swapping two part ids on disk requires a reimport even when the set of ids is unchanged.
+- **Ids on renewal.** The root keeps its uuid, whatever its name. Under a matched parent a child's name must
+  be unique among siblings of its kind in both revisions. A generated child has a mesh id reserved in the
+  model's sidecar as `mesh/<i>/part/<n>` with `n >= 2`. That includes parts dropped by this export. Part 1 and
+  unknown ids count as authored. Thus an authored and a generated `Rig part 2` can each keep their own overrides.
+  If one replaces the other, the newcomer gets a fresh uuid. The WARN counts unmatched old nodes, including
+  removed ones. A change between one root and several leaves the prefab as it was, with a WARN.
 - **Failure and undo.** A prefab that cannot be written leaves the imported model in place and says why. The model and
   its prefab are one undo step, guarded together: when either was changed outside, both stay.
 

@@ -1226,19 +1226,30 @@ fixed at import, so a later intensity change does not move it; directional light
 F392); base colour and emissive textures import as `SRGB`, all others `LINEAR`; samplers map to
 `LINEAR`/`POINT` + wrap mode on the texture asset (`wrapS`; a sampler whose `wrapT` differs warns, since
 `.ctex` holds one wrap mode); skins, animations, `KHR_texture_transform` warn and skip. Any change to the
-importer's output bumps `GLTF_IMPORTER_VERSION` (2 since the derived range, 3 since `generateTangents = false`
-builds tangents from the normal alone and, with it, a primitive keeps its TANGENT when others of its mesh have
-none, R20; 4 since later primitives reuse a matching material slot, below).
+importer's output bumps `GLTF_IMPORTER_VERSION`. Version 2 introduced the derived light range. Since version 3,
+`generateTangents = false` builds tangents from the normal alone and lets a primitive keep its TANGENT when
+others of its mesh have none (R20). Version 4 added material slot matching and version 5 adds numbered parts.
 
-Material slots (amended 2026-12-23, code sweep F051). Primitive `i` below `MAX_MATERIAL_SLOTS` takes slot `i`, repeated
-materials included, since each slot can carry a scene override of its own. A later primitive takes the last slot when
-that slot's primitive has the same source material, else the first slot that has it (a primitive without a material
-matches one without), else the last slot. The first primitive of a mesh that draws with another material than its own
-adds one warning, naming the mesh, the part, both materials and the slot as the Inspector does (`Materials [7]`), and
-suggesting to reorder the parts so each material appears among the first eight or to split the mesh. The tangent warning
-(R20) names the material a primitive draws with. Version 4 imports a cached model once more; sub-asset paths and the
-node layout stay, and a later primitive that now shares a slot follows any override on that slot. A material that no
-primitive among the first eight uses still draws with the last slot's (#373).
+**Whole meshes and material slots.** The importer keeps the version 4 whole mesh at `mesh/<i>` for saved
+references. Primitive `p` below `MAX_MATERIAL_SLOTS` takes slot `p`, even for a repeated material, so each slot
+can carry its own override. A later primitive first tries the last slot, then the first matching slot.
+Two absent materials match. With no match the whole mesh uses slot 7.
+
+**Model parts.** Version 5 splits a mesh when the whole mesh would substitute a material. Part 1 stays on the
+authored node with the first eight slots and all later matches. The other primitives share slots by source
+material in first-use order, eight slots per part. A missing material can have its own slot. Each extra part
+gets an identity child named after the node with ` part 2`, ` part 3`, and so on. Lights and cameras stay on
+the authored node. All occurrences share one set of part meshes. Each triangle appears in one part. The
+mesh-wide choices for missing attributes and tangents apply before splitting, and each part gets its own bounds.
+
+Append the meshes after all whole meshes, in compact mesh index and then part number order. Append children
+after all authored nodes. The key `mesh/<i>/part/<n>` starts at part 1. A re-export keeps each id by that key,
+including a retired part's reservation. Reordering source meshes can change which mesh occupies an index.
+The editor checks the same ordered paths when creating a prefab (13_scene.md 3.13).
+
+The limit is 32 parts per mesh, including part 1. If the mesh needs more, emit only the whole mesh and warn
+once about the first substitution, naming both materials and the slot (`Materials [7]`). The tangent warning
+(R20) follows the material the model actually draws. Version 5 invalidates older cached imports.
 
 `components.h` holds plain structs registered with `core::reflect` through
 `register_components()`; the renderer does not depend on `ecs`. The engine's `renderer_subsystem` registers them
