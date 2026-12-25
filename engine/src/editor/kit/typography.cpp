@@ -267,6 +267,12 @@ namespace conjure::editor::kit {
                 return regular;
             }
         };
+
+        /// <summary>
+        /// How far a letter may reach past 'x', in line heights, before an accent placed by hand makes way for it: the
+        /// round of an 'e' does not move it, a capital or the accent below it does.
+        /// </summary>
+        constexpr f32 ACCENT_TOLERANCE = 0.08f;
     }
 
     /*===========================================================================*/
@@ -489,6 +495,7 @@ namespace conjure::editor::kit {
         // The atlas, at the display's raster density unless the GPU's texture limit makes the type give way (see the
         // header comment). A size that is not a positive finite number would trip ImGui's own check when the font is
         // added.
+        mAdded.reset();
         const u32 limit = maxTextureSize > 0 ? maxTextureSize : DEFAULT_MAX_TEXTURE_SIZE;
         const f32 themeSize = kit_font_size(value.fonts.size);
         const bool ligaturesActive = mLigatures != nullptr && mLigatures->active();
@@ -599,6 +606,7 @@ namespace conjure::editor::kit {
         bool withAlternates = ligaturesActive;
         bool built = false;
         bool tooLarge = false;
+        i32 usedRows = 0;               // of the built texture; 0: built by a builder predict_packing does not know
         texture_need needAtRequested = {};
         texture_need needAtOne = {};
         texture_need needAtCoarsest = {};
@@ -611,6 +619,7 @@ namespace conjure::editor::kit {
             texture_need need = {packing.width, packing.textureHeight, packing.placed};
             if (!packing.known || packing.fits(limit)) {
                 built = atlas->Build();
+                usedRows = packing.known ? packing.height : 0;
                 need = texture_need{atlas->TexWidth, atlas->TexHeight, true};
                 if (!built || need.within(limit)) {
                     break;
@@ -734,6 +743,58 @@ namespace conjure::editor::kit {
             report.chromeFont = ensure_chrome_glyphs(*chrome);
         }
 
+        // The faces a role's font takes its other characters from (see the header comment): its own file, Inter in its
+        // weight, Fira Code. Each file is handed over once, and read when a character first needs it.
+        if (built && usedRows > 0) {
+            mAdded.begin(*atlas, usedRows, limit);
+            const text::font_file *interFile = find_family(DEFAULT_UI_FONT);
+            face_files ownInter = {};
+            ownInter.regular = interFile;
+            if (interFile != nullptr && interFile != uiFile) {
+                const std::filesystem::path folder = interFile->path.parent_path();
+                ownInter.medium = text::usable_weight_file(folder, interFile->family, text::font_weight::MEDIUM);
+                ownInter.semiBold = text::usable_weight_file(folder, interFile->family, text::font_weight::SEMI_BOLD);
+            }
+            const face_files &inter = interFile == uiFile ? uiFace : ownInter;
+            std::vector<std::pair<const text::font_file *, usize>> handed = {};
+            const auto add_font = [&](ImFont *font, const text::font_file *own, u16 weight, type_face face) {
+                if (font == nullptr || own == nullptr) {
+                    return;
+                }
+                std::vector<usize> faces = {};
+                for (const text::font_file *file : {own, inter.weight(weight), find_family(DEFAULT_MONO_FONT)}) {
+                    if (file == nullptr) {
+                        continue;
+                    }
+                    auto found = std::find_if(handed.begin(), handed.end(), [file](const auto &entry) {
+                        return entry.first == file;
+                    });
+                    if (found == handed.end()) {
+                        const usize added = mAdded.add_face(file->path.filename().string(), file->data);
+                        found = handed.emplace(handed.end(), file, added);
+                    }
+                    if (std::find(faces.begin(), faces.end(), found->second) == faces.end()) {
+                        faces.push_back(found->second);
+                    }
+                }
+                const bool mono = face == type_face::MONO;
+                mAdded.add_font(*font, faces, mono ? text::glyph_cells::FIXED : text::glyph_cells::PROPORTIONAL);
+            };
+            constexpr u16 REGULAR = static_cast<u16>(text::font_weight::REGULAR);
+            if (uiFile != nullptr) {
+                add_font(atlas->Fonts[0], uiFile, REGULAR, type_face::UI);
+            }
+            if (monoFile != nullptr) {
+                add_font(atlas->Fonts[1], monoFile, REGULAR, type_face::MONO);
+            }
+            for (usize index = 0; index < TYPE_ROLE_COUNT; ++index) {
+                const type_spec spec = spec_of(static_cast<type_role>(index));
+                const face_files &face = spec.face == type_face::UI ? uiFace : monoFace;
+                add_font(roles[index].font, face.weight(spec.weight), spec.weight, spec.face);
+            }
+            (void) mAdded.make_room();
+        }
+
         // Fonts[0] is the UI font; a FontDefault left from before would point into the cleared atlas.
         context->IO.FontDefault = nullptr;
         mRoles = roles;
@@ -768,6 +829,12 @@ namespace conjure::editor::kit {
         return std::all_of(mRoles.begin(), mRoles.end(), [](const role_font &role) { return role.font != nullptr; });
     }
 
+    void typography::prepare(type_role role, std::string_view text) const {
+        if (ImFont *roleFont = font(role); roleFont != nullptr) {
+            mAdded.prepare(*roleFont, text);
+        }
+    }
+
     math::vec2 typography::measure(type_role role, std::string_view text) const {
         ImFont *roleFont = font(role);
         if (roleFont == nullptr) {
@@ -777,8 +844,9 @@ namespace conjure::editor::kit {
         if (text.empty()) {
             return math::vec2(0.0f, lineHeight);
         }
-        const char *end = text.data() + text.size();
-        const ImVec2 size = roleFont->CalcTextSizeA(roleFont->FontSize, FLT_MAX, 0.0f, text.data(), end);
+        const std::string_view shown = readied(*roleFont, text);
+        const char *end = shown.data() + shown.size();
+        const ImVec2 size = roleFont->CalcTextSizeA(roleFont->FontSize, FLT_MAX, 0.0f, shown.data(), end);
         const f32 lines = roleFont->FontSize > 0.0f ? std::max(1.0f, std::round(size.y / roleFont->FontSize)) : 1.0f;
         return math::vec2(size.x, lines * lineHeight);
     }
@@ -803,6 +871,33 @@ namespace conjure::editor::kit {
         }
         // ImGui's own decoder, so the characters are the ones it draws; a small tolerance absorbs float sums.
         constexpr f32 TOLERANCE = 0.001f;
+        if (text::holds_accents(text)) {
+            // A letter and its accents fit or do not fit together, as wide as they are drawn.
+            const auto drawable = [this, roleFont](char32_t character) { return mAdded.ready(*roleFont, character); };
+            const auto advance_of = [this, roleFont](char32_t character) {
+                (void) mAdded.ready(*roleFont, character);
+                return roleFont->GetCharAdvance(static_cast<ImWchar>(character));
+            };
+            text::accent_cluster cluster = {};
+            usize fitted = 0;
+            f32 taken = 0.0f;
+            while (fitted < text.size()) {
+                const usize length = text::next_cluster(text.substr(fitted), drawable, cluster);
+                if (cluster.letter == U'\n') {
+                    break;
+                }
+                taken += advance_of(cluster.letter);
+                for (usize index = 0; index < cluster.missing; ++index) {
+                    taken += advance_of(cluster.unknown[index]);
+                }
+                if (taken > width + TOLERANCE) {
+                    break;
+                }
+                fitted += length;
+            }
+            return fitted;
+        }
+        mAdded.prepare(*roleFont, text);
         const char *start = text.data();
         const char *end = text.data() + text.size();
         const char *cursor = start;
@@ -898,9 +993,7 @@ namespace conjure::editor::kit {
         std::string_view drawn = text;
         std::string_view ellipsis = {};
         if (clipWidth > 0.0f && measure(role, text).x > clipWidth) {
-            ellipsis = roleFont->FindGlyphNoFallback(static_cast<ImWchar>(text::ELLIPSIS_CHARACTER)) != nullptr
-              ? ELLIPSIS_TEXT
-              : THREE_DOTS;
+            ellipsis = mAdded.ready(*roleFont, text::ELLIPSIS_CHARACTER) ? ELLIPSIS_TEXT : THREE_DOTS;
             const f32 ellipsisWidth = measure(role, ellipsis).x;
             if (ellipsisWidth <= clipWidth) {
                 const usize fitting = fitting_length(role, text, clipWidth - ellipsisWidth);
@@ -911,8 +1004,10 @@ namespace conjure::editor::kit {
             }
         }
         if (!drawn.empty()) {
-            const std::string_view shown = cells(role, drawn);
+            const std::string_view composed = readied(*roleFont, drawn);
+            const std::string_view shown = cells(role, composed);
             drawList->AddText(roleFont, size, origin, colour, shown.data(), shown.data() + shown.size());
+            draw_accents(*drawList, *roleFont, math::vec2(origin.x, origin.y), colour, composed);
         }
         if (!ellipsis.empty()) {
             const f32 offset = drawn.empty() ? 0.0f : measure(role, drawn).x;
@@ -1034,7 +1129,8 @@ namespace conjure::editor::kit {
         if (drawList == nullptr || roleFont == nullptr || text.empty()) {
             return;
         }
-        const std::string_view shown = edit_cells(role, text, caret);
+        const std::string_view composed = readied(*roleFont, text, &caret);
+        const std::string_view shown = edit_cells(role, composed, caret);
         const ImVec4 fine(clip.min.x, clip.min.y, clip.max.x, clip.max.y);
         drawList->AddText(
           roleFont,
@@ -1046,6 +1142,39 @@ namespace conjure::editor::kit {
           0.0f,
           &fine
         );
+        draw_accents(*drawList, *roleFont, origin, colour, composed);
+    }
+
+    /*===========================================================================*/
+    /*===========================================================================*/
+    // Added glyphs
+
+    bool typography::make_room() {
+        const ImGuiContext *context = ImGui::GetCurrentContext();
+        if (!atlas_current() || mAtlas->Locked || context->WithinFrameScope) {
+            return false;
+        }
+        const bool grown = mAdded.make_room();
+        if (mAdded.full()) {
+            std::string message = std::format(
+              "the font texture is full at {} x {}, the most the GPU takes: characters not shown so far draw as '?'",
+              mAtlas->TexWidth,
+              mAtlas->TexHeight
+            );
+            log_once(true, std::move(message), "font texture limit: added characters");
+        }
+        return grown;
+    }
+
+    void typography::add_stock_characters() {
+        const ImGuiContext *context = ImGui::GetCurrentContext();
+        if (!atlas_current() || mAtlas->Locked || context->WithinFrameScope) {
+            return;
+        }
+        // The stock widgets' fonts are the ones before the roles'.
+        for (i32 index = 0; index < mRoles.front().atlasIndex; ++index) {
+            mAdded.add_all(*mAtlas->Fonts[index]);
+        }
     }
 
     /*===========================================================================*/
@@ -1058,7 +1187,93 @@ namespace conjure::editor::kit {
         mAtlasFonts = 0;
         mAtlasStamp = 0;
         mLigatures.reset();
+        mAdded.reset();
         mRuns.clear();
+    }
+
+    std::string_view typography::readied(ImFont &font, std::string_view text, usize *caret) const {
+        mAccented.accents.clear();
+        if (!text::holds_non_ascii(text)) {
+            return text;
+        }
+        if (!text::holds_accents(text)) {
+            mAdded.prepare(font, text);
+            return text;
+        }
+        const auto drawable = [this, &font](char32_t character) { return mAdded.ready(font, character); };
+        text::compose_accents(text, drawable, mAccented, caret != nullptr ? *caret : 0);
+        if (caret != nullptr) {
+            *caret = mAccented.caret;
+        }
+        mAdded.prepare(font, mAccented.text);
+        return mAccented.text;
+    }
+
+    void typography::draw_accents(
+      ImDrawList &drawList,
+      ImFont &font,
+      math::vec2 origin,
+      u32 colour,
+      std::string_view shown
+    ) const {
+        const ImFontGlyph *plain = font.FindGlyph(static_cast<ImWchar>('x'));
+        if (mAccented.accents.empty() || plain == nullptr || (colour & IM_COL32_A_MASK) == 0) {
+            return;
+        }
+        const f32 tolerance = font.FontSize * ACCENT_TOLERANCE;
+        const ImVec4 clip = drawList._CmdHeader.ClipRect;
+        // The pen as ImFont::RenderText moves it: from the origin in whole pixels, by each character's advance.
+        const f32 start = IM_TRUNC(origin.x);
+        ImVec2 pen(start, IM_TRUNC(origin.y));
+        usize next = 0;
+        const char *cursor = shown.data();
+        const char *const end = shown.data() + shown.size();
+        while (cursor < end && next < mAccented.accents.size()) {
+            const usize offset = static_cast<usize>(cursor - shown.data());
+            unsigned int character = 0;
+            cursor += std::max(ImTextCharFromUtf8(&character, cursor, end), 1);
+            if (character == '\n') {
+                pen = ImVec2(start, pen.y + font.FontSize);
+                continue;
+            }
+            if (character == '\r') {
+                continue;
+            }
+            const ImFontGlyph *letter = font.FindGlyph(static_cast<ImWchar>(character));
+            if (letter == nullptr) {
+                continue;
+            }
+            // The accents are drawn for a small letter: a taller one, or an accent already there, lifts them by whole
+            // pixels, so they stay sharp; one that reaches below the line lowers those below it.
+            const bool inked = letter->Visible;
+            const f32 centre = inked ? (letter->X0 + letter->X1) * 0.5f : letter->AdvanceX * 0.5f;
+            f32 top = inked ? letter->Y0 : plain->Y0;
+            f32 bottom = inked ? letter->Y1 : plain->Y1;
+            for (; next < mAccented.accents.size() && mAccented.accents[next].letter == offset; ++next) {
+                const text::placed_accent &placed = mAccented.accents[next];
+                const ImFontGlyph *accent = font.FindGlyphNoFallback(static_cast<ImWchar>(placed.accent));
+                if (accent == nullptr || !accent->Visible) {
+                    continue;
+                }
+                f32 rise = 0.0f;
+                if (placed.place == text::accent_place::ABOVE) {
+                    rise = top < plain->Y0 - tolerance ? std::round(top - plain->Y0) : 0.0f;
+                    top = accent->Y0 + rise;
+                } else if (placed.place == text::accent_place::BELOW) {
+                    rise = bottom > plain->Y1 + tolerance ? std::round(bottom - plain->Y1) : 0.0f;
+                    bottom = accent->Y1 + rise;
+                }
+                const f32 left = pen.x + centre - (accent->X0 + accent->X1) * 0.5f;
+                const ImVec2 from(left + accent->X0, pen.y + accent->Y0 + rise);
+                const ImVec2 to(left + accent->X1, pen.y + accent->Y1 + rise);
+                if (from.x > clip.z || to.x < clip.x || from.y > clip.w || to.y < clip.y) {
+                    continue;
+                }
+                drawList.PrimReserve(6, 4);
+                drawList.PrimRectUV(from, to, ImVec2(accent->U0, accent->V0), ImVec2(accent->U1, accent->V1), colour);
+            }
+            pen.x += letter->AdvanceX;
+        }
     }
 
     bool typography::atlas_current() const {

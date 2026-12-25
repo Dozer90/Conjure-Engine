@@ -580,7 +580,11 @@ namespace conjure::text {
     /*===========================================================================*/
     // Parsing
 
-    core::result<opentype_font> opentype_font::parse(std::vector<std::byte> data, character_map_rule rule) {
+    core::result<opentype_font> opentype_font::parse(
+      std::vector<std::byte> data,
+      character_map_rule rule,
+      kerning_tables kerning
+    ) {
         opentype_font font = {};
         font.mData = std::move(data);
         font.mCharacterMapRule = rule;
@@ -687,9 +691,11 @@ namespace conjure::text {
         font.mCharacterMap = static_cast<u32>(subtable);
         font.mCharacterMapFormat = format;
 
-        CONJURE_TRY(font.parse_gpos_kerning());
-        if (!font.mGposKerning) {
-            CONJURE_TRY(font.parse_kern_table());
+        if (kerning == kerning_tables::READ) {
+            CONJURE_TRY(font.parse_gpos_kerning());
+            if (!font.mGposKerning) {
+                CONJURE_TRY(font.parse_kern_table());
+            }
         }
         return font;
     }

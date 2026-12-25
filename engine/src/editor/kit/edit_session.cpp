@@ -1,6 +1,7 @@
 #include "editor/kit/edit_session.h"
 
 #include "editor/kit/item_probe.h"
+#include "editor/kit/text/accents.h"
 #include "editor/kit/typography.h"
 
 #include "conjure/editor/log_category.h"
@@ -50,19 +51,41 @@ namespace conjure::editor::kit {
         }
 
         /// <summary>
-        /// ImGui's resize callback over the session's buffer: it grows to the size ImGui asks (the text and its
-        /// terminating zero), never shrinks, and hands its memory back to ImGui.
+        /// What ImGui's callback needs of the edit that runs.
         /// </summary>
-        int resize_buffer(ImGuiInputTextCallbackData *data) {
-            if (data->EventFlag != ImGuiInputTextFlags_CallbackResize) {
+        struct edit_callback_data {
+            std::vector<char> *buffer = nullptr;
+            const typography *shaper = nullptr;
+            type_role role = type_role::BODY;
+            bool drawn = false;                 // the session draws the text itself this frame
+        };
+
+        /// <summary>
+        /// ImGui's callback over the session's buffer. A resize: the buffer grows to the size ImGui asks (the text
+        /// and its terminating zero), never shrinks, and hands its memory back to ImGui. An edit: the new text's
+        /// glyphs are added before ImGui measures it, and when it now holds accents apart from their letters, ImGui's
+        /// text and caret turn transparent for the rest of the frame (edit_style_scope puts the colour back), since
+        /// the session draws them.
+        /// </summary>
+        int edit_callback(ImGuiInputTextCallbackData *data) {
+            edit_callback_data &edit = *static_cast<edit_callback_data *>(data->UserData);
+            if (data->EventFlag == ImGuiInputTextFlags_CallbackResize) {
+                std::vector<char> &buffer = *edit.buffer;
+                if (static_cast<usize>(data->BufSize) > buffer.size()) {
+                    buffer.resize(static_cast<usize>(data->BufSize), '\0');
+                }
+                data->Buf = buffer.data();
+                data->BufSize = static_cast<int>(buffer.size());
                 return 0;
             }
-            std::vector<char> &buffer = *static_cast<std::vector<char> *>(data->UserData);
-            if (static_cast<usize>(data->BufSize) > buffer.size()) {
-                buffer.resize(static_cast<usize>(data->BufSize), '\0');
+            if (data->EventFlag == ImGuiInputTextFlags_CallbackEdit && edit.shaper != nullptr) {
+                const std::string_view text(data->Buf, static_cast<usize>(std::max(0, data->BufTextLen)));
+                edit.shaper->prepare(edit.role, text);
+                if (!edit.drawn && text::holds_accents(text)) {
+                    ImGui::GetStyle().Colors[ImGuiCol_Text].w = 0.0f;
+                    edit.drawn = true;
+                }
             }
-            data->Buf = buffer.data();
-            data->BufSize = static_cast<int>(buffer.size());
             return 0;
         }
 
@@ -245,11 +268,17 @@ namespace conjure::editor::kit {
         if (mCut) {
             flags |= ImGuiInputTextFlags_ReadOnly;
         }
-        // The code ligatures in the edit (3.16.2): ImGui edits with its text transparent, the session draws it shaped.
-        const bool shaped = shaper != nullptr && font != nullptr && shaper->shapes(role) && textColour != 0;
+        // The code ligatures and the accents stored apart (3.16.2): ImGui edits with its text transparent, the session
+        // draws it. The starting text counts too: Escape brings it back.
+        const typography *drawer = font != nullptr && textColour != 0 ? shaper : nullptr;
+        bool drawn = false;
+        if (drawer != nullptr) {
+            const std::string_view text(mBuffer.data());
+            drawer->prepare(role, text);
+            drawn = drawer->shapes(role) || text::holds_accents(text) || text::holds_accents(mInitialText);
+        }
         {
-            const edit_style_scope style(padding, font, textColour, shaped);
-            const ImRect bounds(ImVec2(frame.min.x, frame.min.y), ImVec2(frame.max.x, frame.max.y));
+            const edit_style_scope style(padding, font, textColour, drawn);
             const rect shown = clip.value_or(frame);
             // Only the draw list is clipped: the window's clip rectangle, which ImGui's hover test reads, stays as it
             // is, so the click area remains the whole frame.
@@ -257,22 +286,11 @@ namespace conjure::editor::kit {
             drawList.PushClipRect(ImVec2(shown.min.x, shown.min.y), ImVec2(shown.max.x, shown.max.y), true);
             // The edit is the kit field's own item: the stock-item counter must not count ImGui's report of it.
             detail::enter_kit_submission();
-            if (mUnbounded) {
-                result.changed = grow_input(frame, id, hiddenLabel, flags);
-            } else {
-                result.changed = ImGui::TempInputText(
-                  bounds,
-                  id,
-                  hiddenLabel,
-                  mBuffer.data(),
-                  static_cast<int>(EDIT_BUFFER_SIZE),
-                  static_cast<ImGuiInputTextFlags>(flags)
-                );
-            }
+            result.changed = input(frame, id, hiddenLabel, flags, drawer, role, drawn);
             detail::leave_kit_submission();
-            if (shaped) {
+            if (drawn) {
                 // ImGui's text origin: the frame's corner plus its padding (the style pushed above).
-                draw_shaped(*shaper, role, id, frame.min + padding, textColour, frame);
+                draw_shaped(*drawer, role, id, frame.min + padding, textColour, frame);
             }
             drawList.PopClipRect();
         }
@@ -427,9 +445,17 @@ namespace conjure::editor::kit {
         mContext = current;
     }
 
-    bool edit_session::grow_input(const rect &frame, u32 id, const char *hiddenLabel, i32 flags) {
-        // TempInputText's steps (imgui_widgets.cpp, 1.91.9b), with the resize callback it does not pass: on the first
-        // frame the active id is cleared so InputTextEx takes it back, and the temporary input is marked as this id's.
+    bool edit_session::input(
+      const rect &frame,
+      u32 id,
+      const char *hiddenLabel,
+      i32 flags,
+      const typography *drawer,
+      type_role role,
+      bool &drawn
+    ) {
+        // TempInputText's steps (imgui_widgets.cpp, 1.91.9b), with the callback it does not pass: on the first frame
+        // the active id is cleared so InputTextEx takes it back, and the temporary input is marked as this id's.
         ImGuiContext &context = *ImGui::GetCurrentContext();
         const bool init = context.TempInputId != id;
         if (init) {
@@ -437,20 +463,27 @@ namespace conjure::editor::kit {
         }
         context.CurrentWindow->DC.CursorPos = ImVec2(frame.min.x, frame.min.y);
         context.LastItemData.ItemFlags |= ImGuiItemFlags_AllowDuplicateId;
-        const ImGuiInputTextFlags grown = static_cast<ImGuiInputTextFlags>(flags) | ImGuiInputTextFlags_MergedItem |
-          ImGuiInputTextFlags_CallbackResize;
+        ImGuiInputTextFlags wanted = static_cast<ImGuiInputTextFlags>(flags) | ImGuiInputTextFlags_MergedItem;
+        if (mUnbounded) {
+            wanted |= ImGuiInputTextFlags_CallbackResize;
+        }
+        if (drawer != nullptr) {
+            wanted |= ImGuiInputTextFlags_CallbackEdit;
+        }
+        edit_callback_data edit = {&mBuffer, drawer, role, drawn};
         const bool changed = ImGui::InputTextEx(
           hiddenLabel,
           nullptr,
           mBuffer.data(),
-          static_cast<int>(mBuffer.size()),
+          static_cast<int>(mUnbounded ? mBuffer.size() : EDIT_BUFFER_SIZE),
           ImVec2(frame.width(), frame.height()),
-          grown,
-          &resize_buffer,
-          &mBuffer
+          wanted,
+          &edit_callback,
+          &edit
         );
+        drawn = edit.drawn;
         if (init) {
-            CONJURE_ASSERT(context.ActiveId == id, "an unbounded edit's InputTextEx took the active id");
+            CONJURE_ASSERT(context.ActiveId == id, "an edit's InputTextEx took the active id");
             context.TempInputId = context.ActiveId;
         }
         return changed;

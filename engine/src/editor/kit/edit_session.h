@@ -31,6 +31,12 @@
 // is drawn as plain characters, so typing "!", "=", "=" shows each step before it joins. The selection stays ImGui's,
 // and the caret is drawn where and when ImGui would draw it (its blink), in the edit's text colour.
 //
+// Characters no text has used yet (typography::prepare). ImGui measures an edited text itself, for its caret, selection
+// and scroll, so their glyphs are added before it does: the buffer's before the edit runs, and what is typed or pasted
+// in ImGui's edit callback, which runs before it draws. A text with accents stored apart from their letters is drawn
+// by the session in every role, as the code ligatures are: ImGui would draw such an accent on the next letter. The
+// caret still stops between a letter and its accent, and Backspace takes the accent first.
+//
 // The session belongs to the ImGui context it began in: the ids it holds mean nothing in another one. It follows that
 // context through its shutdown hook, as theme_applier does: a context destroyed while an edit is open forgets the edit
 // (reset()), so a context made later, even at the same address, never receives it. The first begin(), begin_drag(),
@@ -40,6 +46,7 @@
 struct ImFont;
 struct ImGuiContext;
 struct ImGuiContextHook;
+struct ImGuiInputTextCallbackData;
 
 namespace conjure::editor::kit {
 
@@ -122,8 +129,9 @@ namespace conjure::editor::kit {
             /// size its item from the window). When the edit ends this frame, 'text' receives the final text on a
             /// commit and the session is released. Returns started false (begin() reports nothing), changed when the
             /// buffer changed this frame, committed or cancelled when the edit ended, and submitted when Enter (or the
-            /// keypad's) ended it. With 'shaper' and a 'role' it shapes (typography::shapes), the session draws the
-            /// text itself with the code ligatures (see the header comment).
+            /// keypad's) ended it. With 'shaper', the typography 'font' belongs to as the font of 'role', the session
+            /// adds the glyphs the text needs, and draws the text itself when the role shapes (typography::shapes) or
+            /// the text holds accents stored apart from their letters (see the header comment).
             /// </summary>
             edit_result edit(
               const rect &frame,
@@ -239,10 +247,11 @@ namespace conjure::editor::kit {
 
         private:
             /// <summary>
-            /// Draws the edit's text with the code ligatures over the edit ImGui ran (transparent) this frame: at
-            /// ImGui's text origin ('origin', the frame's corner plus the padding) less its scroll, the run that holds
-            /// the caret plain, and the caret where ImGui places it, while it blinks on. An edit that ended this frame
-            /// draws its text unscrolled and without a caret, as ImGui's own last frame of it does.
+            /// Draws the edit's text with the code ligatures and the accents stored apart on their letters over the
+            /// edit ImGui ran (transparent) this frame: at ImGui's text origin ('origin', the frame's corner plus the
+            /// padding) less its scroll, the run that holds the caret plain, and the caret where ImGui places it,
+            /// while it blinks on. An edit that ended this frame draws its text unscrolled and without a caret, as
+            /// ImGui's own last frame of it does.
             /// </summary>
             void draw_shaped(
               const typography &shaper,
@@ -272,9 +281,19 @@ namespace conjure::editor::kit {
             static void context_shutdown(ImGuiContext *context, ImGuiContextHook *hook);
 
             /// <summary>
-            /// ImGui's TempInputText over the buffer with its resize callback, which ImGui's own does not take: the
-            /// edit of an unbounded field. Returns whether the text changed this frame.
+            /// ImGui's TempInputText over the buffer with a callback, which ImGui's own does not take: it grows the
+            /// buffer of an unbounded edit and, with a 'drawer', adds the glyphs of a changed text. 'drawn' says
+            /// whether the session draws the text instead of ImGui; it turns true when the changed text needs that.
+            /// Returns whether the text changed this frame.
             /// </summary>
-            bool grow_input(const rect &frame, u32 id, const char *hiddenLabel, i32 flags);
+            bool input(
+              const rect &frame,
+              u32 id,
+              const char *hiddenLabel,
+              i32 flags,
+              const typography *drawer,
+              type_role role,
+              bool &drawn
+            );
     };
 }

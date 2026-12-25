@@ -116,15 +116,16 @@ namespace {
 
     /// <summary>
     /// The prediction over a built atlas is that build: the same texture width, rows and custom rectangle places.
+    /// 'builtHeight' is the texture's height when it was built, which the typography may have doubled since.
     /// </summary>
-    void check_foreseen(const atlas_packing &packing, const ImFontAtlas &atlas) {
+    void check_foreseen(const atlas_packing &packing, const ImFontAtlas &atlas, int builtHeight) {
         CHECK(packing.known);
         CHECK(packing.placed);
         CHECK(packing.width == atlas.TexWidth);
         const bool rounded = (atlas.Flags & ImFontAtlasFlags_NoPowerOfTwoHeight) == 0;
-        CHECK((rounded ? static_cast<int>(ImUpperPowerOfTwo(packing.height)) : packing.height + 1) == atlas.TexHeight);
+        CHECK((rounded ? static_cast<int>(ImUpperPowerOfTwo(packing.height)) : packing.height + 1) == builtHeight);
         // The texture ImGui allocates, which the GPU's limit is checked against.
-        CHECK(packing.textureHeight == atlas.TexHeight);
+        CHECK(packing.textureHeight == builtHeight);
         CHECK(packing.fits(static_cast<u32>(std::max(atlas.TexWidth, atlas.TexHeight))));
         REQUIRE(packing.rectangles.size() == static_cast<usize>(atlas.CustomRects.Size));
         for (usize index = 0; index < packing.rectangles.size(); ++index) {
@@ -466,10 +467,10 @@ TEST_SUITE("editor/kit/text/ligature_atlas") {
             baked_test_font baked(entry.size, 1.0f, entry.many ? many : testing::make_ligature_font());
             REQUIRE(baked.reserved);
             REQUIRE(baked.built);
-            check_foreseen(predict_packing(baked.atlas, {}), baked.atlas);
+            check_foreseen(predict_packing(baked.atlas, {}), baked.atlas, baked.atlas.TexHeight);
             baked.atlas.Flags |= ImFontAtlasFlags_NoPowerOfTwoHeight;
             REQUIRE(baked.atlas.Build());
-            check_foreseen(predict_packing(baked.atlas, {}), baked.atlas);
+            check_foreseen(predict_packing(baked.atlas, {}), baked.atlas, baked.atlas.TexHeight);
         }
 
         // Extra rectangles foreseen before they are added land where the build puts them.
@@ -487,7 +488,7 @@ TEST_SUITE("editor/kit/text/ligature_atlas") {
             (void) atlas.AddCustomRectRegular(size.width, size.height);
         }
         REQUIRE(atlas.Build());
-        check_foreseen(foreseen, atlas);
+        check_foreseen(foreseen, atlas, atlas.TexHeight);
     }
 
     TEST_CASE("predict_packing - foresees the build of the bundled fonts up to the largest scale and density") {
@@ -513,7 +514,9 @@ TEST_SUITE("editor/kit/text/ligature_atlas") {
             // A texture as tall as ImGui packs into, so the alternates are in every atlas foreseen.
             CONJURE_REQUIRE_OK(type.try_rebuild(value, entry.uiScale, folders, entry.density, NO_LIMIT));
             REQUIRE(type.shapes(conjure::editor::kit::type_role::LOG));
-            check_foreseen(predict_packing(atlas, {}), atlas);
+            const int builtHeight = static_cast<int>(type.report().textureSize.y);
+            CHECK(atlas.TexHeight % builtHeight == 0);
+            check_foreseen(predict_packing(atlas, {}), atlas, builtHeight);
         }
     }
 

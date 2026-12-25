@@ -1682,6 +1682,147 @@ TEST_SUITE("editor/kit/typography") {
 // Phase 4: the code ligatures in the active edit field
 
 TEST_SUITE("editor/kit/typography") {
+    TEST_CASE("typography - a letter and its accent stored apart draw and measure as the one character they are") {
+        const std::array<std::filesystem::path, 1> folders = {editor_test::bundled_font_folder()};
+        imgui_frame_scope scope{};
+        typography type = {};
+        CONJURE_REQUIRE_OK(type.try_rebuild(midnight(), 1.0f, folders));
+        constexpr std::string_view APART = "Vie\u0323\u0302t cafe\u0301 A\u030A";
+        constexpr std::string_view TOGETHER = "Vi\u1EC7t caf\u00E9 \u00C5";
+        for (usize index = 0; index < TYPE_ROLE_COUNT; ++index) {
+            const type_role role = static_cast<type_role>(index);
+            CAPTURE(to_string(role));
+            CHECK(type.measure(role, APART).x == type.measure(role, TOGETHER).x);
+            const std::vector<drawn_quad> apart = draw_quads(scope, type, role, APART);
+            const std::vector<drawn_quad> together = draw_quads(scope, type, role, TOGETHER);
+            REQUIRE(apart.size() == together.size());
+            for (usize quad = 0; quad < apart.size(); ++quad) {
+                CHECK(apart[quad].left == together[quad].left);
+                CHECK(apart[quad].uv.x == together[quad].uv.x);
+                CHECK(apart[quad].uv.y == together[quad].uv.y);
+            }
+        }
+    }
+
+    TEST_CASE("typography - an accent no character joins to its letter sits over it and moves no other letter") {
+        const std::array<std::filesystem::path, 1> folders = {editor_test::bundled_font_folder()};
+        imgui_frame_scope scope{};
+        typography type = {};
+        CONJURE_REQUIRE_OK(type.try_rebuild(midnight(), 2.0f, folders));
+        const auto bounds = [&](type_role role, std::string_view text) {
+            scope.begin_frame();
+            ImDrawList *list = ImGui::GetForegroundDrawList();
+            const int first = list->VtxBuffer.Size;
+            type.draw(list, role, math::vec2(40.0f, 60.0f), INK, text);
+            std::vector<ImVec4> quads = {};
+            for (int index = first; index + 3 < list->VtxBuffer.Size; index += 4) {
+                const ImVec2 low = list->VtxBuffer[index].pos;
+                const ImVec2 high = list->VtxBuffer[index + 2].pos;
+                quads.push_back(ImVec4(low.x, low.y, high.x, high.y));
+            }
+            scope.end_frame();
+            return quads;
+        };
+        for (const type_role role : {type_role::BODY, type_role::MONO}) {
+            CAPTURE(to_string(role));
+            const std::vector<ImVec4> plain = bounds(role, "nvx");
+            const std::vector<ImVec4> small = bounds(role, "nv\u0301x");
+            const std::vector<ImVec4> below = bounds(role, "nx\u0323x");
+            const std::vector<ImVec4> capital = bounds(role, "nV\u0301x");
+            REQUIRE(plain.size() == 3);
+            // The letters first, where they stand without the accent; then the accent.
+            REQUIRE(small.size() == 4);
+            for (usize index = 0; index < plain.size(); ++index) {
+                CHECK(small[index].x == plain[index].x);
+                CHECK(small[index].z == plain[index].z);
+            }
+            CHECK(type.measure(role, "nv\u0301x").x == type.measure(role, "nvx").x);
+            // Centred on the v, over it.
+            const ImVec4 &letter = small[1];
+            const ImVec4 &accent = small[3];
+            CHECK(std::abs((accent.x + accent.z) - (letter.x + letter.z)) < 0.1f);
+            CHECK(accent.y < letter.y);
+            CHECK((accent.y + accent.w) * 0.5f < letter.y + 1.0f);
+            // Higher over a capital, by whole pixels.
+            REQUIRE(capital.size() == 4);
+            const f32 rise = accent.y - capital[3].y;
+            CHECK(rise >= 1.0f);
+            CHECK(rise == doctest::Approx(std::round(rise)));
+            CHECK((capital[3].y + capital[3].w) * 0.5f < capital[1].y + 1.0f);
+            // A dot below, under the x.
+            REQUIRE(below.size() == 4);
+            CHECK((below[3].y + below[3].w) * 0.5f > below[1].w - 1.0f);
+        }
+    }
+
+    TEST_CASE("typography - a cut never parts an accent from its letter") {
+        const std::array<std::filesystem::path, 1> folders = {editor_test::bundled_font_folder()};
+        imgui_frame_scope scope{};
+        typography type = {};
+        CONJURE_REQUIRE_OK(type.try_rebuild(midnight(), 1.0f, folders));
+        // Three letters of three bytes each, whose accents stand over and under them and take no room.
+        for (const std::string_view sample : {"x\u0301x\u0301x\u0301", "x\u0323x\u0323x\u0323"}) {
+            CAPTURE(sample);
+            const f32 one = type.measure(type_role::BODY, "x").x;
+            CHECK(type.fitting_length(type_role::BODY, sample, one * 0.9f) == 0);
+            CHECK(type.fitting_length(type_role::BODY, sample, one) == 3);
+            CHECK(type.fitting_length(type_role::BODY, sample, one * 1.9f) == 3);
+            CHECK(type.fitting_length(type_role::BODY, sample, one * 2.0f) == 6);
+            CHECK(type.fitting_length(type_role::BODY, sample, one * 9.0f) == sample.size());
+            // The ellipsis follows the last whole letter, whose accent is drawn.
+            const f32 clip = one * 1.2f + type.measure(type_role::BODY, "\u2026").x;
+            CHECK(draw_quads(scope, type, type_role::BODY, sample, clip).size() == 3);
+        }
+        // A letter that becomes one character with its accent takes that one's room: a u with a horn is wider.
+        constexpr std::string_view HORNED = "u\u031Bu\u031B";
+        const f32 plain = type.measure(type_role::BODY, "u").x;
+        const f32 horned = type.measure(type_role::BODY, "\u01B0").x;
+        REQUIRE(horned > plain + 0.1f);
+        CHECK(type.fitting_length(type_role::BODY, HORNED, plain) == 0);
+        CHECK(type.fitting_length(type_role::BODY, HORNED, horned) == 3);
+        CHECK(type.fitting_length(type_role::BODY, HORNED, horned + plain) == 3);
+        CHECK(type.fitting_length(type_role::BODY, HORNED, horned * 2.0f) == HORNED.size());
+    }
+
+    TEST_CASE("typography - a text is measured, cut and drawn with its new characters from the first frame on") {
+        const std::array<std::filesystem::path, 1> folders = {editor_test::bundled_font_folder()};
+        imgui_frame_scope scope{};
+        constexpr std::string_view SAMPLE = "\u0141\u00F3d\u017A Ti\u1EBFng Vi\u1EC7t \u20BF";
+        typography type = {};
+        CONJURE_REQUIRE_OK(type.try_rebuild(midnight(), 1.0f, folders));
+        // Each role's first question about the text is another one; its answer never changes afterwards.
+        const f32 width = type.measure(type_role::BODY, SAMPLE).x;
+        const auto cuts = [&] {
+            std::vector<usize> lengths = {};
+            for (f32 room = 1.0f; room < 160.0f; room += 0.5f) {
+                lengths.push_back(type.fitting_length(type_role::CONTROL, SAMPLE, room));
+            }
+            return lengths;
+        };
+        const std::vector<usize> fitting = cuts();
+        const std::vector<drawn_quad> first = draw_quads(scope, type, type_role::CAPTION, SAMPLE, 70.0f);
+        const usize added = type.added().size();
+        CHECK(added > 0);
+        type.prepare(type_role::BODY, SAMPLE);
+        type.prepare(type_role::CONTROL, SAMPLE);
+        CHECK(type.measure(type_role::BODY, SAMPLE).x == width);
+        CHECK(cuts() == fitting);
+        const std::vector<drawn_quad> second = draw_quads(scope, type, type_role::CAPTION, SAMPLE, 70.0f);
+        CHECK(type.added().size() == added);
+        REQUIRE(second.size() == first.size());
+        for (usize index = 0; index < first.size(); ++index) {
+            CHECK(second[index].left == first[index].left);
+            CHECK(second[index].uv.x == first[index].uv.x);
+            CHECK(second[index].uv.y == first[index].uv.y);
+        }
+        // Nothing drew the glyph of a missing character.
+        const ImFontGlyph *missing = type.font(type_role::CAPTION)->FallbackGlyph;
+        REQUIRE(missing != nullptr);
+        for (const drawn_quad &quad : first) {
+            CHECK((quad.uv.x != missing->U0 || quad.uv.y != missing->V0));
+        }
+    }
+
     TEST_CASE("typography - edit_cells draws the run that holds the caret plain, every other ligature joined") {
         const std::filesystem::path folder = editor_test::bundled_font_folder();
         const std::array<std::filesystem::path, 1> folders = {folder};

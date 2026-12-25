@@ -1,5 +1,7 @@
 #pragma once
 
+#include "editor/kit/text/accents.h"
+#include "editor/kit/text/added_glyphs.h"
 #include "editor/kit/text/code_ligatures.h"
 #include "editor/kit/text/shaped_run_cache.h"
 
@@ -44,6 +46,17 @@
 // - Glyphs: U+0020 to U+00FF, U+2026 and U+2192 (text/baked_characters.h); the mono roles are baked with OversampleH 1
 //   and PixelSnapH, so every cell is a whole number of pixels wide, plus the private glyphs of the code ligatures.
 // - ImGui's built-in ProggyClean is added only for a face without any usable file.
+//
+// Characters past the baked ones (text/added_glyphs.h). A role's font gets the other characters of Latin script, the
+// everyday signs and the shapes of text/latin_characters.h when a text first uses them: measure(), fitting_length(),
+// draw() and draw_edit() add what their text needs before they read an advance, so a width is never measured without
+// the glyph that is drawn. They come from the role's own file, else from Inter in the role's weight, else from Fira
+// Code; a character none of them has draws as '?'. A letter and the accents stored after it are drawn as the composed
+// character, and an accent without one is placed on its letter (text/accents.h). A rebuild drops the added glyphs; the
+// texts add them again. The font texture changes between two uploads, so its owner compares texture_revision(), and
+// calls make_room() between frames, which keeps room for what the next frame may bring. The two fonts of the stock
+// widgets draw through ImGui alone, so nothing adds their characters: add_stock_characters() does, for an editor with
+// a legacy module panel.
 //
 // Ligatures. When the mono roles have a font file of their own and its calt feature passes code_ligatures' checks,
 // draw() replays it for MONO, MONO_SMALL and LOG (while code_ligatures() is on, the codeLigatures user setting) through
@@ -175,7 +188,8 @@ namespace conjure::editor::kit {
         f32 rasterizerDensity = 1.0f;                                   // the roles' raster: below the requested one
                                                                         // (below 1 too) only for the texture limit
         u32 maxTextureSize = DEFAULT_MAX_TEXTURE_SIZE;                  // the limit the atlas was fitted to
-        math::uvec2 textureSize = math::uvec2(0);                       // the built texture (TexWidth, TexHeight)
+        math::uvec2 textureSize = math::uvec2(0);                       // the texture as it was built; it may grow
+                                                                        // taller for added glyphs (make_room)
         bool monoTagged = false;                                        // a font tagged MONO_FONT_TAG is in the atlas
         bool chromeFont = false;                                        // the dock chrome's font is in the atlas
         bool fellBack = false;                                          // the atlas did not build or fit: built-in font
@@ -201,6 +215,8 @@ namespace conjure::editor::kit {
             mutable text::shaped_run_cache mRuns;
             mutable text::shape_scratch mScratch = {};
             mutable std::string mEditCells = {};                // edit_cells()'s result, its memory kept
+            mutable text::added_glyphs mAdded;                  // the glyphs added since the last rebuild
+            mutable text::accented_text mAccented = {};         // the last text with accents apart, as it is drawn
             typography_report mReport = {};
             std::vector<std::string> mLogged = {};              // keys of the messages already logged once
             f32 mScale = 1.0f;
@@ -254,6 +270,12 @@ namespace conjure::editor::kit {
             [[nodiscard]] ImFont *font(type_role role) const;
 
             /// <summary>
+            /// Adds the glyphs a text needs to a role's font, as measuring or drawing it does: for a text someone else
+            /// measures, ImGui's text edit. Nothing without fonts.
+            /// </summary>
+            void prepare(type_role role, std::string_view text) const;
+
+            /// <summary>
             /// The size of a text in a role, in pixels: the advance width of its characters and the role's line
             /// height. Ligatures never change it (every replacement glyph keeps its cell). Zero without fonts.
             /// </summary>
@@ -288,15 +310,17 @@ namespace conjure::editor::kit {
             [[nodiscard]] f32 cell_width(type_role role) const;
 
             /// <summary>
-            /// The byte length of the longest start of 'text', in whole characters, whose advance fits 'width'.
+            /// The byte length of the longest start of 'text', in whole characters, whose advance fits 'width'. A
+            /// letter and its accents count as one character.
             /// </summary>
             [[nodiscard]] usize fitting_length(type_role role, std::string_view text, f32 width) const;
 
             /// <summary>
-            /// The cells draw() hands ImGui for a text in a role: the shaped run when the role shapes and the rules
-            /// change the text; for a role whose font holds the alternates, with code_ligatures() off, the text with
-            /// every private-use character an alternate is baked under (code_ligatures::masked) as U+FFFD; the text
-            /// itself otherwise. Valid until the next draw() or cells().
+            /// The cells draw() hands ImGui for a text in a role (one without accents stored apart: draw() composes
+            /// them first): the shaped run when the role shapes and the rules change the text; for a role whose font
+            /// holds the alternates, with code_ligatures() off, the text with every private-use character an alternate
+            /// is baked under (code_ligatures::masked) as U+FFFD; the text itself otherwise. Valid until the next
+            /// draw() or cells().
             /// </summary>
             [[nodiscard]] std::string_view cells(type_role role, std::string_view text) const;
 
@@ -330,6 +354,35 @@ namespace conjure::editor::kit {
               usize caret,
               const rect &clip
             ) const;
+
+            /// <summary>
+            /// Makes the font texture taller when little of it is free for added glyphs, up to the texture limit of
+            /// the last rebuild (text::added_glyphs::make_room); true when it did. Between two frames; nothing inside
+            /// one, or without fonts. One WARN when a character found no room in a texture at the limit.
+            /// </summary>
+            bool make_room();
+
+            /// <summary>
+            /// Gives the two fonts of ImGui's stock widgets every character the kit adds on demand, once per rebuild,
+            /// growing the texture as they need. For an editor with a legacy module panel, whose texts nothing
+            /// prepares. Between two frames; nothing inside one, or without fonts.
+            /// </summary>
+            void add_stock_characters();
+
+            /// <summary>
+            /// Counts the changes to the font texture after its build (glyphs added, the texture grown): when it
+            /// moved since the last upload, the renderer's copy is out of date. It never goes back.
+            /// </summary>
+            [[nodiscard]] u64 texture_revision() const noexcept {
+                return mAdded.revision();
+            }
+
+            /// <summary>
+            /// The glyphs added since the last rebuild.
+            /// </summary>
+            [[nodiscard]] const text::added_glyphs &added() const noexcept {
+                return mAdded;
+            }
 
             /// <summary>
             /// The codeLigatures user setting (on by default): off draws the plain glyphs. Nothing is rebaked.
@@ -386,6 +439,24 @@ namespace conjure::editor::kit {
 
         private:
             [[nodiscard]] bool atlas_current() const;
+
+            /// <summary>
+            /// A text as it is drawn, its glyphs added: the text itself, or mAccented.text when it holds accents
+            /// stored apart, whose left-over accents mAccented then holds. 'caret' is moved along with the text.
+            /// Valid until the next call.
+            /// </summary>
+            [[nodiscard]] std::string_view readied(ImFont &font, std::string_view text, usize *caret = nullptr) const;
+
+            /// <summary>
+            /// Draws mAccented's accents over 'shown', the text readied() gave, from ImGui's text origin.
+            /// </summary>
+            void draw_accents(
+              ImDrawList &drawList,
+              ImFont &font,
+              math::vec2 origin,
+              u32 colour,
+              std::string_view shown
+            ) const;
 
             /// <summary>
             /// Logs 'message' (a WARN or an INFO) unless one with the same key was logged before; the key is the

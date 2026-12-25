@@ -127,9 +127,10 @@ class CONJURE_API opentype_font
 
 <div class="function-declaration" id="function-parse-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <a href="../../core/result/result.html">core::result</a>&lt;<a href="opentype-font.html">opentype_font</a>&gt; parse(
     std::vector&lt;std::byte&gt; data,
-    <a href="../opentype-font.html#symbol-character-map-rule">character_map_rule</a> rule = character_map_rule::STB_TRUETYPE);</code></pre></div>
+    <a href="../opentype-font.html#symbol-character-map-rule">character_map_rule</a> rule = character_map_rule::STB_TRUETYPE,
+    <a href="../opentype-font.html#symbol-kerning-tables">kerning_tables</a> kerning = kerning_tables::READ);</code></pre></div>
 
-<p>Parses font data: <code>INVALID_ARGUMENT</code> with a sentence saying what is wrong when it is not a single sfnt font (collections are refused), its directory or a table lies outside it, head, hhea, hmtx, maxp or cmap is missing or short, or it has no Unicode character map of format 4 or 12 that fits. <code>rule</code> is how <code><a href="#function-glyph-for-1">glyph_for</a>()</code> and <code><a href="#function-characters-1">characters</a>()</code> read a format 4 map.</p>
+<p>Parses font data: <code>INVALID_ARGUMENT</code> with a sentence saying what is wrong when it is not a single sfnt font (collections are refused), its directory or a table lies outside it, head, hhea, hmtx, maxp or cmap is missing or short, or it has no Unicode character map of format 4 or 12 that fits. <code>rule</code> is how <code><a href="#function-glyph-for-1">glyph_for</a>()</code> and <code><a href="#function-characters-1">characters</a>()</code> read a format 4 map. With <code>kerning</code> <code>READ</code>, damaged kerning is refused too.</p>
 
 #### `table` {#function-table}
 

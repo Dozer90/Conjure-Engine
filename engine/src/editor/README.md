@@ -49,8 +49,9 @@ kit/                   the widget kit: tokens, layout, record, paint, widget, in
                        generated builtin_icon_data.cpp)
 kit/text/              the typography's font files (font_loader: conjure_text's check_font_data plus the
                        BAKED_CHARACTERS rule), the GSUB replay (glyph_substitution), code_ligatures, ligature_atlas,
-                       shaped_run_cache, baked_characters; the sfnt reader (opentype_font, byte_reader) and the
-                       font check now live in conjure_text (conjure/text/)
+                       shaped_run_cache, baked_characters, the characters added when a text first uses them
+                       (latin_characters, added_glyphs), accents stored apart from their letter (accents); the sfnt
+                       reader (opentype_font, byte_reader) and the font check now live in conjure_text (conjure/text/)
 kit/icons/             the built-in icons (*.svg) and embed_builtin_icons.cmake, which embeds them at build time
 ui/                    editor_layer, editor_workspace (+ editor_workspace_layout.cpp: the layout file and the
                        default layout; editor_workspace_menus.cpp: menus, shortcuts, dialogs, the unsaved-changes
@@ -552,16 +553,19 @@ engine library. `editor_layer` owns its `kit_context`, attaches it to the theme 
 workspace draws (`begin_frame` / `end_frame`: the frame record and the canary count). ImGui is built with
 `IMGUI_ENABLE_TEST_ENGINE`, so the four test-engine hooks live in `conjure_editor_kit_hooks`, which the ImGui target
 links as an interface dependency; every link that holds ImGui resolves them, the engine and renderer tests included, and
-they forward to the probe a test installs (`kit/item_probe.h`). `kit/text/ligature_atlas.cpp` compiles stb's rect packer
-and TrueType rasteriser as ImGui does and silences GCC's `-Wold-style-cast` around that block (stb's C casts are
-reported at this file's macro definitions). Icons honour `fill-rule` (`icon_fill_rule`, NONZERO or EVENODD, inherited as
-SVG inherits it): an element with one ring, or with several rings and no hole, is drawn through ImGui's concave fill as
-before; rings with holes are bridged and ear-clipped by the private `kit/icon_fill`, under one work budget per icon mesh
-(`ICON_FILL_WORK_BUDGET`), and crossing rings fall back to the per-subpath union. A property row's or group's label is
-one line: its slot cuts it after a whole word (`text_cut::WORDS`), and `detail::reveal_label` (`kit/popups.cpp`) shows it
-whole in place while the pointer rests on it. The kit's tests are
-`tests/editor/kit/` (goldens labelled `kit_visual`, the conformance suite `kit_conformance`). Handbook:
-`docs/handbook/editor/widget-kit.md` ("Typography", "Icons").
+they forward to the probe a test installs (`kit/item_probe.h`). `kit/text/imgui_stb.h`, which only `ligature_atlas.cpp`
+and `added_glyphs.cpp` include, compiles stb's rect packer and TrueType rasteriser as ImGui does and silences GCC's
+`-Wold-style-cast` around that block (stb's C casts are reported at this file's macro definitions). Every role bakes
+`baked_characters.h`; the other Latin letters, signs and shapes of `latin_characters.h` are added to the atlas when a
+text first uses them, before it is measured (`added_glyphs`). `theme_applier::upload_glyphs` sends the changed texture to
+the renderer at the end of the frame, and `ready_glyphs` keeps room for the next one between frames. Icons honour
+`fill-rule` (`icon_fill_rule`, NONZERO or EVENODD, inherited as SVG inherits it): an element with one ring, or with
+several rings and no hole, is drawn through ImGui's concave fill as before; rings with holes are bridged and ear-clipped
+by the private `kit/icon_fill`, under one work budget per icon mesh (`ICON_FILL_WORK_BUDGET`), and crossing rings fall
+back to the per-subpath union. A property row's or group's label is one line: its slot cuts it after a whole word
+(`text_cut::WORDS`), and `detail::reveal_label` (`kit/popups.cpp`) shows it whole in place while the pointer rests on
+it. The kit's tests are `tests/editor/kit/` (goldens labelled `kit_visual`, the conformance suite `kit_conformance`).
+Handbook: `docs/handbook/editor/widget-kit.md` ("Typography", "Icons").
 
 ## Imports the start puts off
 

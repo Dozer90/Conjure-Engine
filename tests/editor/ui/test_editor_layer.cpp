@@ -5,7 +5,11 @@
 
 #include "editor_test_support.h"
 
+#include "kit/text/bundled_font_support.h"
 #include "ui/module_test_support.h"
+
+#include "editor/kit/text/baked_characters.h"
+#include "editor/kit/typography.h"
 
 #include "conjure/core/log.h"
 #include "conjure/core/math.h"
@@ -971,6 +975,61 @@ TEST_SUITE("editor/ui/editor_layer") {
         CHECK(workspace.find_panel(editor_test::UI_PLUGIN_LEGACY_PANEL) == nullptr);
         CHECK(layer.kit().icons().missing_warnings() == missing);
         layer.on_detach(editor.context().engine_context());
+    }
+
+    TEST_CASE("editor_layer - the stock widgets' fonts get every added character only while a legacy panel is loaded") {
+        // This starts an editor of its own, so it comes before the one below.
+        const std::filesystem::path fonts = editor_test::bundled_font_folder();
+        editor_test::headless_editor editor = {};
+        editor_layer layer(editor.context());
+        imgui_frame_scope scope{};
+        layer.themes().set_font_folders({fonts});
+        CONJURE_REQUIRE_OK(layer.on_attach(editor.context().engine_context()));
+        engine::engine_context &engine = editor.context().engine_context();
+        layer.on_update(engine);
+        // Without one the atlas holds what the build baked and nothing else: the baked characters, ImGui's tab and
+        // the code ligatures' own characters.
+        const ImFontAtlas &atlas = *ImGui::GetIO().Fonts;
+        REQUIRE(atlas.Fonts.Size > 2);
+        CHECK(layer.kit().type().added().size() == 0);
+        for (const ImFont *font : atlas.Fonts) {
+            for (const ImFontGlyph &glyph : font->Glyphs) {
+                const char32_t character = glyph.Codepoint;
+                const u32 number = static_cast<u32>(character);
+                CAPTURE(number);
+                const bool baked = kit::text::baked_character_slot(character) < kit::text::BAKED_CHARACTER_COUNT;
+                CHECK((baked || character == U'\t' || (character >= 0xE000 && character <= 0xF8FF)));
+            }
+        }
+        const auto stock_has = [&atlas](char32_t character) {
+            const ImWchar wanted = static_cast<ImWchar>(character);
+            return atlas.Fonts[0]->FindGlyphNoFallback(wanted) != nullptr &&
+              atlas.Fonts[1]->FindGlyphNoFallback(wanted) != nullptr;
+        };
+        CHECK_FALSE(stock_has(0x0141));
+
+        modules::module_manager &manager = *editor.context().modules();
+        CONJURE_REQUIRE_OK(manager.load(editor_test::add_ui_plugin(editor)));
+        const u32 loads = layer.themes().font_loads();
+        // As the engine runs a frame: the update inside it, the fonts after it. Nothing asks for a rebuild.
+        scope.begin_frame();
+        layer.on_update(engine);
+        scope.end_frame();
+        layer.on_frame_end(engine);
+        CHECK(layer.themes().font_loads() == loads);
+        CHECK(stock_has(0x0141));
+        CHECK(stock_has(0x1EC7));
+        CHECK(stock_has(0x2713));
+        // The next build keeps them while the panel is there.
+        layer.themes().reload_fonts();
+        layer.on_frame_end(engine);
+        CHECK(stock_has(0x0141));
+        // Without it the next build is the plain one again.
+        CONJURE_REQUIRE_OK(manager.unload(editor_test::ui_plugin_id(editor)));
+        layer.themes().reload_fonts();
+        layer.on_frame_end(engine);
+        CHECK_FALSE(stock_has(0x0141));
+        layer.on_detach(engine);
     }
 
     TEST_CASE("editor_layer - a module icon the registry refuses is left out with a WARN, a built-in it hit stays") {

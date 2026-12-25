@@ -28,6 +28,7 @@
 #include <imgui.h>
 #include <imgui_internal.h>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdlib>
@@ -4077,6 +4078,96 @@ TEST_SUITE("editor/kit/fields") {
           "a !== b")));
         tap(ImGuiKey_Escape, draw);
         CHECK(value == "a != b");
+    }
+
+    TEST_CASE("text_field - an edited text shows new characters, and accents on their letters, in the same frame") {
+        kit_test::kit_test_frame frame;
+        ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+        const theme &midnight = kit_test::builtin("Midnight");
+        const std::array<std::filesystem::path, 1> folders = {editor_test::bundled_font_folder()};
+        CONJURE_REQUIRE_OK(frame.kit().type().try_rebuild(midnight, 1.0f, folders));
+        const typography &type = frame.kit().type();
+        std::string value = "start";
+        type_role role = type_role::BODY;
+        SUBCASE("a role ImGui draws the edit of") {
+            role = type_role::BODY;
+        }
+        SUBCASE("a code role") {
+            role = type_role::MONO;
+        }
+        REQUIRE(type.shapes(role) == (role == type_role::MONO));
+        const rect bounds = rect::at(math::vec2(100.0f, 60.0f), math::vec2(300.0f, 22.0f));
+        const ImGuiWindow *window = nullptr;
+        const std::function<void()> draw = [&] {
+            window = frame.frame([&] { (void) text_field("name", value, {.role = role}, bounds); });
+        };
+        draw();
+        const theme_colour strong = colour_of(frame, colour_token::STRONG);
+        const auto glyph_uvs = [&] {
+            std::vector<ImVec2> uvs = {};
+            const ImDrawList &list = kit_test::window_draw_list(window);
+            for (int index = 0; index + 3 < list.VtxBuffer.Size; ++index) {
+                const ImDrawVert &corner = list.VtxBuffer[index];
+                if (corner.col == IM_COL32(strong.r, strong.g, strong.b, strong.a) &&
+                    list.VtxBuffer[index + 2].uv.x != corner.uv.x) {
+                    // The far corner: the field cuts the empty edge of its first letter off at the near one.
+                    uvs.push_back(list.VtxBuffer[index + 2].uv);
+                    index += 3;
+                }
+            }
+            return uvs;
+        };
+        const auto shows = [&](const std::vector<ImVec2> &uvs, char32_t character) {
+            const ImFontGlyph *glyph = type.font(role)->FindGlyphNoFallback(static_cast<ImWchar>(character));
+            return glyph != nullptr && std::any_of(uvs.begin(), uvs.end(), [glyph](const ImVec2 &uv) {
+                return uv.x == glyph->U1 && uv.y == glyph->V1;
+            });
+        };
+        const auto shows_missing = [&](const std::vector<ImVec2> &uvs) {
+            const ImFontGlyph *missing = type.font(role)->FallbackGlyph;
+            return std::any_of(uvs.begin(), uvs.end(), [missing](const ImVec2 &uv) {
+                return uv.x == missing->U1 && uv.y == missing->V1;
+            });
+        };
+        enter_on(recorded(frame, "##name").id);
+        draw();
+        draw();
+        REQUIRE(frame.kit().edits().owner() == recorded(frame, "##name").id);
+
+        // Typed over the selection: the very frame that takes the characters shows them.
+        kit_test::type_text("\u0141\u1EBF");
+        draw();
+        REQUIRE(frame.kit().edits().buffer() == "\u0141\u1EBF");
+        std::vector<ImVec2> uvs = glyph_uvs();
+        CHECK(uvs.size() == 2);
+        CHECK(shows(uvs, 0x0141));
+        CHECK(shows(uvs, 0x1EBF));
+        CHECK_FALSE(shows_missing(uvs));
+
+        // An accent apart from its letter: the composed letter, in that frame and in the next ones.
+        kit_test::type_text("e\u0301x");
+        for (i32 index = 0; index < 2; ++index) {
+            CAPTURE(index);
+            draw();
+            uvs = glyph_uvs();
+            CHECK(uvs.size() == 4);
+            CHECK(shows(uvs, 0x00E9));
+            CHECK(shows(uvs, U'x'));
+            CHECK_FALSE(shows(uvs, U'e'));
+            CHECK_FALSE(shows_missing(uvs));
+        }
+        // The text keeps its own characters, and Backspace takes the accent alone.
+        CHECK(frame.kit().edits().buffer() == "\u0141\u1EBFe\u0301x");
+        tap(ImGuiKey_LeftArrow, draw);
+        tap(ImGuiKey_Backspace, draw);
+        CHECK(frame.kit().edits().buffer() == "\u0141\u1EBFex");
+        uvs = glyph_uvs();
+        CHECK(shows(uvs, U'e'));
+        CHECK_FALSE(shows(uvs, 0x00E9));
+        // The style is as before: the next text field's colour is not the transparent one.
+        CHECK(ImGui::GetStyle().Colors[ImGuiCol_Text].w > 0.0f);
+        tap(ImGuiKey_Escape, draw);
+        CHECK(value == "start");
     }
 
     TEST_CASE("regression - phase4a widgets-3 a swatch's colour drags onto another, its menu copies and pastes hex") {

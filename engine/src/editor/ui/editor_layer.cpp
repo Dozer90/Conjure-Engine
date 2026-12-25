@@ -169,6 +169,8 @@ namespace conjure::editor::ui {
         mKit.begin_frame();
         mWorkspace->draw(*mContext);
         (void) mKit.end_frame();
+        // The glyphs this frame's texts added are in the texture before the renderer draws them.
+        (void) mThemes.upload_glyphs(*mContext);
         ++mFramesDrawn;
     }
 

@@ -58,7 +58,7 @@ Where the software ends up decides who has to pass its notice on:
 | [skcms](#notice-skcms) | `96d9171c94b937a1b5f0293de7309ac16311b722` | BSD-3-Clause | Runtime |
 | [stb](#notice-stb) | `d14d46f6b44456eb88beac58cba833a4135d4c89` | MIT OR Unlicense | Runtime |
 | [tslib](#notice-tslib) |  | 0BSD | Build |
-| [Unicode Character Database (case folding)](#notice-unicode_case_folding) | `16.0.0` | Unicode-3.0 | Runtime |
+| [Unicode Character Database (case folding, accents)](#notice-unicode_character_database) | `16.0.0` | Unicode-3.0 | Runtime |
 | [Vulkan-Headers](#notice-vulkan_headers) | `v1.4.352` | Apache-2.0 OR MIT | Runtime |
 | [yyjson](#notice-yyjson) | `0.10.0` | MIT | Runtime |
 
@@ -3621,17 +3621,17 @@ OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
 PERFORMANCE OF THIS SOFTWARE.
 ```
 
-<!-- notice: {"hostProvided": false, "id": "unicode_case_folding", "license": "Unicode-3.0", "name": "Unicode Character Database (case folding)", "note": "core::str::icontains_unicode folds letter case with a table derived from CaseFolding.txt's simple (C and S) entries, as Python's unicodedata gives them.", "scope": "runtime", "url": "https://www.unicode.org/Public/16.0.0/ucd/CaseFolding.txt", "version": "16.0.0"} -->
-<a id="notice-unicode_case_folding"></a>
+<!-- notice: {"hostProvided": false, "id": "unicode_character_database", "license": "Unicode-3.0", "name": "Unicode Character Database (case folding, accents)", "note": "core::str::icontains_unicode folds letter case with a table derived from CaseFolding.txt's simple (C and S) entries, as Python's unicodedata gives them. The editor draws a letter and its accents as one character with tables derived from UnicodeData.txt.", "scope": "runtime", "url": "https://www.unicode.org/Public/16.0.0/ucd/", "version": "16.0.0"} -->
+<a id="notice-unicode_character_database"></a>
 
-## Unicode Character Database (case folding)
+## Unicode Character Database (case folding, accents)
 
 - Version: `16.0.0`
 - Licence: Unicode-3.0
-- Source: <https://www.unicode.org/Public/16.0.0/ucd/CaseFolding.txt>
+- Source: <https://www.unicode.org/Public/16.0.0/ucd/>
 - Ends up in: Runtime
 
-core::str::icontains\_unicode folds letter case with a table derived from CaseFolding.txt's simple (C and S) entries, as Python's unicodedata gives them.
+core::str::icontains\_unicode folds letter case with a table derived from CaseFolding.txt's simple (C and S) entries, as Python's unicodedata gives them. The editor draws a letter and its accents as one character with tables derived from UnicodeData.txt.
 
 `licenses/unicode.txt`:
 

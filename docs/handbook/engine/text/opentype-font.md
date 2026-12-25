@@ -40,6 +40,17 @@ enum class character_map_rule : u8 {
 
 How a format 4 character map is read. The two agree on a map whose search fields are right and whose glyphIdArray segments have an idDelta of 0, as most fonts&#x27; are.
 
+### `kerning_tables` {#symbol-kerning-tables}
+
+```cpp
+enum class kerning_tables : u8 {
+    READ = 0,           // and refuses a font whose kerning is damaged
+    SKIP                // for text drawn without kerning: kerning() is 0, whatever the tables hold
+};
+```
+
+Whether <code>parse()</code> reads a font&#x27;s kerning.
+
 ## Constants
 
 | Name | Type | Value | Description |

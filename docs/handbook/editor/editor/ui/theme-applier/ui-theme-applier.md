@@ -70,6 +70,7 @@ class CONJURE_API theme_applier final
 <tr><td>private</td><td><code class="signature">m<wbr>Style<wbr>Applications</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mStyleDue</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">true</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mTypography</code></td><td><code class="signature"><a href="../theme-applier.html">kit::typography</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Uploaded<wbr>Glyphs</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 </tbody>
 </table>
 
@@ -137,7 +138,7 @@ class CONJURE_API theme_applier final
 <div class="function-declaration" id="function-load-fonts-1"><pre><code><span class="k">bool</span> load_fonts(
     <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
 
-<p>When <code><a href="#function-fonts-due-1">fonts_due</a>()</code>, rebuilds the current context&#x27;s font atlas for the shown theme from the font folders (see <code>font_folders</code>) through the typography (<code>kit::typography::try_rebuild</code> at <code>editor_ui_scale()</code>, <code>editor_rasterizer_density()</code> and <code><a href="#function-font-texture-limit-1">font_texture_limit</a>()</code>) and tells the renderer&#x27;s ImGui backend to upload it. A family that has no usable file falls back as <code>resolve_theme_fonts</code> says (one <code>WARN</code> naming the replacements); with no usable file at all the atlas holds ImGui&#x27;s built-in font, so the UI never goes blank; an atlas past the texture limit gives way (the code ligatures, then the raster density) until it fits. True when it rebuilt the atlas.</p>
+<p>When <code><a href="#function-fonts-due-1">fonts_due</a>()</code>, rebuilds the current context&#x27;s font atlas for the shown theme from the font folders (see <code>font_folders</code>) through the typography (<code>kit::typography::try_rebuild</code> at <code>editor_ui_scale()</code>, <code>editor_rasterizer_density()</code> and <code><a href="#function-font-texture-limit-1">font_texture_limit</a>()</code>) and tells the renderer&#x27;s ImGui backend to upload it. A family that has no usable file falls back as <code>resolve_theme_fonts</code> says (one <code>WARN</code> naming the replacements); with no usable file at all the atlas holds ImGui&#x27;s built-in font, so the UI never goes blank; an atlas past the texture limit gives way (the code ligatures, then the raster density) until it fits. True when it rebuilt the atlas. It also calls <code><a href="#function-ready-glyphs-1">ready_glyphs</a>()</code>, whether or not it did.</p>
 
 #### `loaded_fonts` {#function-loaded-fonts}
 
@@ -152,6 +153,13 @@ class CONJURE_API theme_applier final
 #### `previewing` {#function-previewing}
 
 <div class="function-declaration" id="function-previewing-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> previewing() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+#### `ready_glyphs` {#function-ready-glyphs}
+
+<div class="function-declaration" id="function-ready-glyphs-1"><pre><code><span class="k">void</span> ready_glyphs(
+    <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
+<p>Between two frames, readies the font texture for the characters the next frame may show for the first time (<code>kit::typography::make_room</code>), and gives the stock widgets&#x27; fonts theirs while a legacy module panel is registered, whose texts the kit does not draw (<code>kit::typography::add_stock_characters</code>). Cheap when there is nothing to do; nothing inside a frame or before the first <code><a href="#function-load-fonts-1">load_fonts</a>()</code>.</p>
 
 #### `release` {#function-release}
 
@@ -215,6 +223,13 @@ class CONJURE_API theme_applier final
 <div class="function-declaration" id="function-typography-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../theme-applier.html">kit::typography</a> &amp;typography();</code></pre></div>
 
 <p>The typography in use: <code>set_typography</code>&#x27;s, else the attached kit context&#x27;s, else the applier&#x27;s own.</p>
+
+#### `upload_glyphs` {#function-upload-glyphs}
+
+<div class="function-declaration" id="function-upload-glyphs-1"><pre><code><span class="k">bool</span> upload_glyphs(
+    <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
+<p>Tells the renderer&#x27;s ImGui backend to upload the font texture when the texts of this frame added glyphs to it: after the last text of the frame is drawn, before the renderer draws it (<code>editor_layer::on_imgui</code>), so a character shows in the frame that first uses it. True when it changed since the last upload.</p>
 
 ### Private
 

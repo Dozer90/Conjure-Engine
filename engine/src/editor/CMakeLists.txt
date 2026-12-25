@@ -436,6 +436,10 @@ set(CONJURE_EDITOR_KIT_SOURCES
 # The typography of the ten type roles and the code ligatures (3.16.2); typography.h is its contract with the core.
 # The OpenType reader and the font check they use are conjure_text's (docs/design/19_ui_system.md 3.1).
 set(CONJURE_EDITOR_KIT_TEXT_SOURCES
+    kit/text/accents.cpp
+    kit/text/accents.h
+    kit/text/added_glyphs.cpp
+    kit/text/added_glyphs.h
     kit/text/baked_characters.h
     kit/text/code_ligatures.cpp
     kit/text/code_ligatures.h
@@ -443,6 +447,8 @@ set(CONJURE_EDITOR_KIT_TEXT_SOURCES
     kit/text/font_loader.h
     kit/text/glyph_substitution.cpp
     kit/text/glyph_substitution.h
+    kit/text/imgui_stb.h
+    kit/text/latin_characters.h
     kit/text/ligature_atlas.cpp
     kit/text/ligature_atlas.h
     kit/text/shaped_run_cache.cpp
@@ -464,11 +470,14 @@ conjure_add_module(editor_kit
         conjure::editor_kit_hooks
 )
 
-# With GCC a unity build compiles kit/icons.cpp alone: it defines a class with a member whose type is in the file's
+# With GCC a unity build compiles these sources alone: each defines a class with a member whose type is in the file's
 # anonymous namespace, which GCC reports (-Wsubobject-linkage) once the source is part of a unity source (see
 # conjure_apply_build_speed_options).
 if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
-    set_source_files_properties(kit/icons.cpp PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
+    set_source_files_properties(
+        kit/icons.cpp kit/text/added_glyphs.cpp
+        PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON
+    )
 endif()
 
 # The built-in icons (3.16.6) are SVG files in kit/icons/, the one copy of them: kit/icons/embed_builtin_icons.cmake

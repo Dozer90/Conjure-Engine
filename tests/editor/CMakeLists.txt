@@ -194,6 +194,8 @@ if(TARGET conjure::editor_kit)
         kit/test_widget.cpp
         kit/text/bundled_font_support.cpp
         kit/text/bundled_font_support.h
+        kit/text/test_accents.cpp
+        kit/text/test_added_glyphs.cpp
         kit/text/test_code_ligatures.cpp
         kit/text/test_font_loader.cpp
         kit/text/test_glyph_substitution.cpp

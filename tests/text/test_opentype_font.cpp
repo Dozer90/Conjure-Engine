@@ -555,6 +555,14 @@ TEST_SUITE("text/opentype_font") {
         const usize kern = read_u32(font, table_record(font, "kern") + 8);
         write_u16(font, kern + 10, 4);  // one pair more than the table holds
         CHECK(refusal(font).find("'kern'") != std::string::npos);
+
+        // Who draws without kerning takes the font all the same.
+        const core::result<opentype_font> skipped =
+          opentype_font::parse(font, character_map_rule::STB_TRUETYPE, kerning_tables::SKIP);
+        CONJURE_REQUIRE_OK(skipped);
+        CHECK_FALSE(skipped.value().has_kerning());
+        CHECK(skipped.value().kerning(GLYPH_A, GLYPH_X) == 0);
+        CHECK(skipped.value().glyph_for(U'-') == glyph_id(ligature_glyph::HYPHEN));
     }
 
     TEST_CASE("opentype_font - kerns through GPOS pair adjustment format 1, reading the first record's XAdvance") {

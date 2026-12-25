@@ -157,6 +157,8 @@ namespace conjure::editor::ui {
             u32 mContextHook = 0;                                       // the shutdown hook on mContext
             u32 mStyleApplications = 0;
             u32 mFontLoads = 0;
+            u64 mUploadedGlyphs = 0;                                    // typography::texture_revision() at the last
+                                                                        // upload the renderer was told of
             bool mStyleDue = true;
             bool mFontsLoaded = false;                                  // mLoadedFonts is in mContext's atlas
             bool mFontsRequested = false;                               // reload_fonts(): load the fonts again
@@ -250,9 +252,24 @@ namespace conjure::editor::ui {
             /// it. A family that has no usable file falls back as resolve_theme_fonts says (one WARN naming the
             /// replacements); with no usable file at all the atlas holds ImGui's built-in font, so the UI never goes
             /// blank; an atlas past the texture limit gives way (the code ligatures, then the raster density) until it
-            /// fits. True when it rebuilt the atlas.
+            /// fits. True when it rebuilt the atlas. It also calls ready_glyphs(), whether or not it did.
             /// </summary>
             bool load_fonts(editor_context &context);
+
+            /// <summary>
+            /// Between two frames, readies the font texture for the characters the next frame may show for the first
+            /// time (kit::typography::make_room), and gives the stock widgets' fonts theirs while a legacy module
+            /// panel is registered, whose texts the kit does not draw (kit::typography::add_stock_characters). Cheap
+            /// when there is nothing to do; nothing inside a frame or before the first load_fonts().
+            /// </summary>
+            void ready_glyphs(editor_context &context);
+
+            /// <summary>
+            /// Tells the renderer's ImGui backend to upload the font texture when the texts of this frame added glyphs
+            /// to it: after the last text of the frame is drawn, before the renderer draws it (editor_layer::on_imgui),
+            /// so a character shows in the frame that first uses it. True when it changed since the last upload.
+            /// </summary>
+            bool upload_glyphs(editor_context &context);
 
             /// <summary>
             /// The largest side the font atlas's texture may have: editor_max_texture_size(), lowered to the cap when

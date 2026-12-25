@@ -6,6 +6,7 @@
 #include "editor/kit/text/font_loader.h"
 #include "editor/kit/typography.h"
 
+#include "conjure/editor/editor_module_consumer.h"
 #include "conjure/editor/theme_library.h"
 #include "conjure/editor/user_settings.h"
 
@@ -28,6 +29,7 @@
 #include <array>
 #include <cmath>
 #include <memory>
+#include <span>
 #include <utility>
 
 namespace conjure::editor::ui {
@@ -62,6 +64,21 @@ namespace conjure::editor::ui {
 
         [[nodiscard]] ImVec4 gizmo_colour(const theme_colour &colour, f32 alpha = 1.0f) noexcept {
             return to_imvec4(scaled_alpha(colour, alpha));
+        }
+
+        /// <summary>
+        /// Tells the renderer's ImGui backend, if there is one, that the font atlas's pixels changed. ImGui 1.91 has no
+        /// texture protocol: a changed atlas of the same size may lie at the same address.
+        /// </summary>
+        void invalidate_font_texture(editor_context &context) {
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+            renderer::renderer *instance = context.renderer();
+            if (instance != nullptr && instance->imgui() != nullptr) {
+                instance->imgui()->invalidate_font_atlas();
+            }
+#else
+            (void) context;
+#endif
         }
     }
 
@@ -291,6 +308,7 @@ namespace conjure::editor::ui {
 
     bool theme_applier::load_fonts(editor_context &context) {
         if (!fonts_due(context)) {
+            ready_glyphs(context);
             return false;
         }
         track_current_context();
@@ -314,13 +332,35 @@ namespace conjure::editor::ui {
         mFontsLoaded = true;
         mFontsRequested = false;
         ++mFontLoads;
-#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
-        // ImGui 1.91 has no texture protocol: a rebuilt atlas of the same size may land at the same address, so the
-        // backend is told to upload it again.
-        if (renderer::renderer *instance = context.renderer(); instance != nullptr && instance->imgui() != nullptr) {
-            instance->imgui()->invalidate_font_atlas();
+        ready_glyphs(context);
+        mUploadedGlyphs = type.texture_revision();
+        invalidate_font_texture(context);
+        return true;
+    }
+
+    void theme_applier::ready_glyphs(editor_context &context) {
+        const ImGuiContext *current = ImGui::GetCurrentContext();
+        if (current == nullptr || current->WithinFrameScope || current != mContext || !mFontsLoaded) {
+            return;
         }
-#endif
+        kit::typography &type = typography();
+        const std::span<const module_panel_entry> panels = context.module_consumer().panels();
+        const bool legacy = std::any_of(panels.begin(), panels.end(), [](const module_panel_entry &panel) {
+            return panel.record == module_panel_record::LEGACY;
+        });
+        if (legacy) {
+            type.add_stock_characters();
+        }
+        (void) type.make_room();
+    }
+
+    bool theme_applier::upload_glyphs(editor_context &context) {
+        const u64 revision = typography().texture_revision();
+        if (revision == mUploadedGlyphs) {
+            return false;
+        }
+        mUploadedGlyphs = revision;
+        invalidate_font_texture(context);
         return true;
     }
 

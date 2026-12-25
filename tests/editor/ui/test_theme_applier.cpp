@@ -473,6 +473,40 @@ TEST_SUITE("editor/ui/theme_applier") {
         CHECK(backend->font_atlas_invalidations() == before + 3);
     }
 
+    TEST_CASE("theme_applier - upload_glyphs tells the renderer when texts added glyphs, once for each change") {
+        // This starts an editor of its own, so it comes before the one below.
+        const std::filesystem::path fonts = editor_test::bundled_font_folder();
+        editor_test::picture_editor editor = {};
+        editor.use_window_renderer(true);
+        imgui_frame_scope scope{};
+        kit::kit_context kit = {};
+        theme_applier applier = {};
+        applier.set_font_folders({fonts});
+        applier.attach_kit(&kit);
+        renderer::imgui_renderer *backend = editor.window_renderer().imgui();
+        REQUIRE(backend != nullptr);
+        // Before the fonts are loaded there is nothing to do.
+        applier.ready_glyphs(editor.context());
+        CHECK_FALSE(applier.upload_glyphs(editor.context()));
+        CHECK(applier.load_fonts(editor.context()));
+        const u64 before = backend->font_atlas_invalidations();
+        CHECK_FALSE(applier.upload_glyphs(editor.context()));
+        (void) kit.type().measure(kit::type_role::BODY, "plain \u00E9 text");
+        CHECK_FALSE(applier.upload_glyphs(editor.context()));
+        CHECK(backend->font_atlas_invalidations() == before);
+        (void) kit.type().measure(kit::type_role::BODY, "\u0141\u00F3d\u017A");
+        CHECK(applier.upload_glyphs(editor.context()));
+        CHECK(backend->font_atlas_invalidations() == before + 1);
+        (void) kit.type().measure(kit::type_role::BODY, "\u0141\u00F3d\u017A");
+        CHECK_FALSE(applier.upload_glyphs(editor.context()));
+        CHECK(backend->font_atlas_invalidations() == before + 1);
+        // A rebuild tells it itself.
+        applier.reload_fonts();
+        CHECK(applier.load_fonts(editor.context()));
+        CHECK(backend->font_atlas_invalidations() == before + 2);
+        CHECK_FALSE(applier.upload_glyphs(editor.context()));
+    }
+
     TEST_CASE("editor_max_texture_size - the largest texture the renderer's device takes") {
         editor_test::picture_editor editor = {};
         const rhi::device *device = editor.context().engine_context().device;

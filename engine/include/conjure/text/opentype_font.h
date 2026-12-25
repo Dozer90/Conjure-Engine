@@ -59,6 +59,14 @@ namespace conjure::text {
     };
 
     /// <summary>
+    /// Whether parse() reads a font's kerning.
+    /// </summary>
+    enum class kerning_tables : u8 {
+        READ = 0,           // and refuses a font whose kerning is damaged
+        SKIP                // for text drawn without kerning: kerning() is 0, whatever the tables hold
+    };
+
+    /// <summary>
     /// The glyph a format 4 character map subtable (at 'subtable' inside 'table', the cmap table) gives a character.
     /// STB_TRUETYPE computes it the way stb_truetype's stbtt_FindGlyphIndex does: a binary search driven by the
     /// header's searchRange, entrySelector and rangeShift, whatever their values, then the segment it lands on, and a
@@ -178,11 +186,12 @@ namespace conjure::text {
             /// Parses font data: INVALID_ARGUMENT with a sentence saying what is wrong when it is not a single sfnt
             /// font (collections are refused), its directory or a table lies outside it, head, hhea, hmtx, maxp or
             /// cmap is missing or short, or it has no Unicode character map of format 4 or 12 that fits. 'rule' is how
-            /// glyph_for() and characters() read a format 4 map.
+            /// glyph_for() and characters() read a format 4 map. With 'kerning' READ, damaged kerning is refused too.
             /// </summary>
             [[nodiscard]] static core::result<opentype_font> parse(
               std::vector<std::byte> data,
-              character_map_rule rule = character_map_rule::STB_TRUETYPE
+              character_map_rule rule = character_map_rule::STB_TRUETYPE,
+              kerning_tables kerning = kerning_tables::READ
             );
 
             [[nodiscard]] std::span<const std::byte> data() const noexcept {
