@@ -17,6 +17,7 @@
 #include <format>
 #include <optional>
 #include <span>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -138,8 +139,13 @@ core::result<void> assets_subsystem::startup(engine_context &context) {
         // Always the last mount: a snapshot written before this mount existed still fits the ones ahead of it.
         if (context.project != nullptr) {
             mServices->moduleSources = std::make_shared<module_content_file_system>();
-            const core::result<void> modulesMounted =
-              mServices->assetDatabase->add_mount("modules", "", *mServices->moduleSources, false);
+            const core::result<void> modulesMounted = mServices->assetDatabase->add_mount(
+              "modules",
+              "",
+              *mServices->moduleSources,
+              false,
+              [sources = mServices->moduleSources.get()](std::string_view path) { return sources->access_for(path); }
+            );
             if (!modulesMounted.has_value()) {
                 return database_error("mounting the module content", modulesMounted.get_error());
             }

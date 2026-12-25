@@ -22,7 +22,7 @@ go through `application::step_frame()`.
 `application::initialise()` runs the twenty steps of 06 3.4: log sinks, `validate()`, the job system, frame
 memory, the vfs mounts (`project://`, `assets://`, `engine://`, `cooked://`; `modules://` joins at step 15, and the
 content folder of each loaded module is also in the asset database's `modules` mount, `engine_services::moduleSources`,
-which writes `.meta` files only for a module inside the project),
+which writes `.meta` files only for a module inside the project, including a plugin linked into it),
 then the adapters in the order platform, rhi, assets, ecs, scene, audio, physics, renderer, ui, scripting,
 modules (step 15; a module that hands the engine a subsystem through the `application` service fails to load, since
 the engine cannot yet destroy it before the module's library unloads, issue #351), the user-added subsystems (step
@@ -82,6 +82,11 @@ inside such a root, or the undo history of a project whose assets folder is the 
 For a project without hot reload the asset manager asks the database to save a reimport request when a cache read
 finds a damaged payload. This includes blocking startup loads. The next start can then repair the source through
 the ordinary eager or deferred import pass. A cooked game has no such hook.
+
+Module discovery keeps the path of the plugin in the project. The asset consumer checks the resolved paths too.
+A linked plugin can create missing sidecars in its own content folder and add part ids on the first import.
+It cannot redirect writes back into the project or into another plugin. The module's own view stays read-only.
+An external plugin found through a search path supplies its own sidecars, and its ids are reserved at scan time.
 
 `--scene` / `startupSceneOverride` is relative to the assets root unless it is already scheme-qualified
 (`assets://scenes/x.scene.json`), which is used as given.

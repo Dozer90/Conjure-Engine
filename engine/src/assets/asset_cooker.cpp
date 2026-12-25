@@ -133,7 +133,7 @@ namespace {
     /// Why a record the pack needs can never import, and what to do about it. An export shows this to the maker of
     /// the game, who knows no status names.
     /// </summary>
-    std::string failure_text(const asset_database &database, const asset_record &record) {
+    std::string failure_text(const asset_database &database, const asset_record &record, const scan_report &scan) {
         switch (record.status) {
             case asset_record_status::MISSING_SOURCE: {
                 const std::string outdated = outdated_meta_text(database, record);
@@ -160,7 +160,20 @@ namespace {
                 return "its .meta file is missing or damaged, as the log says: put the right one back, or delete it "
                        "for a new one, whose new id nothing names yet";
             case asset_record_status::DUPLICATE_UUID: {
+                for (const auto &[id, warning] : scan.copyWarnings) {
+                    if (id == record.id) {
+                        return warning;
+                    }
+                }
                 const core::result<asset_meta> meta = database.read_meta(record.id);
+                const auto mounts = database.mounts();
+                if (record.mountIndex < mounts.size() && mounts[record.mountIndex].name == "modules" &&
+                    mounts[record.mountIndex].access_for(record.relativePath) == meta_access::READ_ONLY) {
+                    return std::format(
+                      "its .meta file has the id of {}. Ask the plugin author for a version with a different id",
+                      meta.has_value() ? quoted_path(database, meta.value().id) : std::string("another asset")
+                    );
+                }
                 return std::format(
                   "its .meta file has the id of {}: delete the .meta to give this file an id of its own",
                   meta.has_value() ? quoted_path(database, meta.value().id) : std::string("another asset")
@@ -231,6 +244,10 @@ core::result<cook_report> asset_cooker::cook(const cook_settings &settings) {
     core::result<scan_report> scanned = mDatabase->scan();
     if (!scanned.has_value()) {
         return std::move(scanned).get_error();
+    }
+    // An excluded project copy can change what a scene shows even when the copy itself is outside the pack.
+    for (const auto &copy : scanned->copyWarnings) {
+        report.warnings.push_back(copy.second);
     }
 
     // Roots: the requested ones, the always-included ones and built-ins except the starting library, or everything but
@@ -419,7 +436,7 @@ core::result<cook_report> asset_cooker::cook(const cook_settings &settings) {
             if (!can_cook(record->status)) {
                 const std::optional<std::string> path = mDatabase->asset_path_of(id);
                 memberFailures.push_back(
-                  cook_failure{id, path.value_or(std::string()), failure_text(*mDatabase, *record)}
+                  cook_failure{id, path.value_or(std::string()), failure_text(*mDatabase, *record, *scanned)}
                 );
                 continue;
             }
