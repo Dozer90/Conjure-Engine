@@ -636,8 +636,10 @@ void physics_world::state::teleport_row(body_record &row, const math::transform 
             // Turned on the spot, which is how gameplay turns a character (the engine never does): it stands
             // where it stood, so its ground state still holds and the ground goes on carrying it.
             const JPH::Quat rotation = jolt::to_jolt(pose.rotation);
-            if (row.character->GetRotation().RotateAxisY() != rotation.RotateAxisY()) {
-                // Tilting can take the head out from under something. Yaw around the capsule cannot.
+            // A tilt can take the head out from under a crate. Allow about a quarter of a degree per step
+            // so rounding in RotateAxisY during pure yaw never starts a support query. A slower tilt keeps
+            // the contact, and the inner capsule keeps the crate awake while it rests there.
+            if (row.character->GetRotation().RotateAxisY().Dot(rotation.RotateAxisY()) < 0.99999f) {
                 note_support_gone(support_state_of(row));
             }
             row.character->SetRotation(rotation);
