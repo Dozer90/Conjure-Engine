@@ -505,37 +505,52 @@ TEST_SUITE("engine/module_consumers") {
         CHECK(fixture.consumer->content().roots().empty());
     }
 
-    TEST_CASE("regression - #389 linking a plugin cannot grant writes back into the project or another plugin") {
+    TEST_CASE("regression - #389 module content stays indexed and only a linked plugin can create outside metas") {
         testing::log_capture logs = {};
         content_fixture fixture = {};
         CONJURE_REQUIRE_OK(fixture.directory.write_text("project/modules/README", "plugins"));
-        CONJURE_REQUIRE_OK(fixture.directory.write_text("outside/pack/module.json", "{}"));
         const auto link = [&](std::string_view target, std::string_view where) {
             const std::string failure =
               testing::link_folder(fixture.directory.file(target), fixture.directory.file(where));
             REQUIRE_MESSAGE(failure.empty(), "cannot link a folder: " << failure);
         };
-        std::string target = "project/other";
-        bool redirectContent = false;
-        SUBCASE("the linked plugin folder itself points back into the project") {}
-        SUBCASE("the linked plugin redirects its content back to the project") {
-            redirectContent = true;
+        std::string_view root = "project/modules/pack";
+        std::string target = "outside/pack";
+        assets::meta_access expected = assets::meta_access::WRITABLE;
+        SUBCASE("a linked plugin can create its own missing sidecar") {
+            expected = assets::meta_access::CREATE_MISSING;
         }
-        SUBCASE("the linked plugin redirects its content to a different plugin") {
-            redirectContent = true;
+        SUBCASE("a linked plugin's content leads to another outside folder") {
             target = "outside/other";
+            expected = assets::meta_access::READ_ONLY;
         }
+        SUBCASE("a plugin links to another folder inside the project") {
+            target = "project/other";
+        }
+#if CONJURE_PLATFORM_WINDOWS
+        SUBCASE("the module search path spells modules as Modules") {
+            target = "project/modules/pack";
+            root = "project/Modules/pack";
+        }
+#endif
         CONJURE_REQUIRE_OK(fixture.directory.write_text(target + "/content/wall.bytes", "wall"));
-        if (redirectContent) {
+        if (target == "outside/other") {
+            CONJURE_REQUIRE_OK(fixture.directory.write_text("outside/pack/module.json", "{}"));
             link(target + "/content", "outside/pack/content");
-            link("outside/pack", "project/modules/pack");
-        } else {
-            link(target, "project/modules/pack");
+            link("outside/pack", root);
+        } else if (target != "project/modules/pack") {
+            link(target, root);
         }
-        fixture.attach("project/modules/pack", "content");
-        CHECK(fixture.sources->roots().empty());
-        CHECK_FALSE(fixture.sources->write_text_file("pack/wall.bytes.meta", "{}").has_value());
-        CHECK_FALSE(std::filesystem::exists(fixture.directory.file(target + "/content/wall.bytes.meta")));
+        fixture.attach(root, "content");
+        CHECK(fixture.sources->roots() == std::vector<std::string>{"pack"});
+        CHECK(fixture.sources->access_for("pack/wall.bytes") == expected);
+        const auto text = fixture.sources->read_text_file("pack/wall.bytes");
+        CONJURE_REQUIRE_OK(text);
+        CHECK(*text == "wall");
+        const bool writable = expected != assets::meta_access::READ_ONLY;
+        CHECK(fixture.sources->write_text_file("pack/wall.bytes.meta", "{}").has_value() == writable);
+        CHECK(std::filesystem::exists(fixture.directory.file(target + "/content/wall.bytes.meta")) == writable);
+        CHECK(logs.count(core::log_level::WARN) == 0);
         fixture.consumer->detach(fixture.id, nullptr);
     }
 
