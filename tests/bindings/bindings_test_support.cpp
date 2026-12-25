@@ -303,8 +303,8 @@ namespace {
         CONJURE_UNUSED(options);
 #endif
 #if defined(CONJURE_WITH_AUDIO) && CONJURE_WITH_AUDIO
-        CONJURE_REQUIRE_OK(registry.register_component<audio::audio_source>());
-        CONJURE_REQUIRE_OK(registry.register_component<audio::audio_listener>());
+        CONJURE_REQUIRE_OK(registry.register_component<audio::audio_source>(ecs::component_flags::SWITCHABLE));
+        CONJURE_REQUIRE_OK(registry.register_component<audio::audio_listener>(ecs::component_flags::SWITCHABLE));
 #endif
         if (options.scripting) {
             CONJURE_REQUIRE_OK(scripting::register_script_component(registry));

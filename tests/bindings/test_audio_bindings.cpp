@@ -217,6 +217,23 @@ TEST_SUITE("bindings/audio_bindings") {
         CHECK(api.audio_stop(0) == to_status(bindings_error::ENTITY_NOT_ALIVE));
     }
 
+    TEST_CASE("audio - a source that is switched off takes every request, and the engine's sync decides") {
+        audio_fixture fixture = {};
+        conjure_native_api &api = fixture.base.api();
+        const ecs::entity speaker = fixture.spawn_source();
+        const ecs::component_id sourceId = fixture.base.registry.id_of<audio::audio_source>();
+        CONJURE_REQUIRE_OK(fixture.base.world.set_component_enabled(speaker, sourceId, false));
+        CHECK(api.audio_is_playing(speaker.to_u64()) == 0);
+        CHECK(api.audio_play(speaker.to_u64()) == 0);
+        CHECK(api.audio_stop(speaker.to_u64()) == 0);
+        CHECK(api.audio_play(speaker.to_u64()) == 0);
+        // Switched on before the next sync, the request is still there.
+        CONJURE_REQUIRE_OK(fixture.base.world.set_component_enabled(speaker, sourceId, true));
+        const audio::audio_source *source = fixture.base.world.get<audio::audio_source>(speaker);
+        REQUIRE(source != nullptr);
+        CHECK(source->playbackRequest == audio::audio_playback_request::PLAY);
+    }
+
     TEST_CASE("audio - is_playing reflects the previous sync") {
         audio_fixture fixture = {};
         conjure_native_api &api = fixture.base.api();
