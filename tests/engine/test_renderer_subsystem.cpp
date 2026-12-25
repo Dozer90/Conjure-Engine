@@ -1375,113 +1375,118 @@ TEST_SUITE("engine/renderer_subsystem") {
     }
 
     TEST_CASE("renderer_subsystem - local_bounds follows the mesh reference, a hot reload and the mesh renderer") {
-        bool nullRendering = false;
+        // Each mutation needs a separate pass in each mode. Sibling SUBCASEs never combine their setups.
+        const auto checkBounds = [](bool nullRendering) {
+            CAPTURE(nullRendering);
+            log_capture logs = {};
+            bounds_fixture fixture(nullRendering);
+            ecs::world &world = *fixture.app.context().world;
+            const ecs::entity cube = fixture.create_mesh_entity("cube", fixture.cubeId);
+            CONJURE_REQUIRE_OK(fixture.app.step_frame());
+            REQUIRE(fixture.bounds_of(cube).has_value());
+            const math::aabb sphereBounds = fixture.asset_bounds(fixture.sphereId);
+            REQUIRE(sphereBounds != fixture.asset_bounds(fixture.cubeId));
+
+            SUBCASE("a new mesh reference rewrites the bounds in place") {
+                renderer::mesh_renderer_component *meshRenderer = world.get<renderer::mesh_renderer_component>(cube);
+                REQUIRE(meshRenderer != nullptr);
+                meshRenderer->mesh = fixture.app.context().assets->bind<renderer::mesh_asset>(fixture.sphereId);
+                CONJURE_REQUIRE_OK(fixture.app.step_frame());
+                REQUIRE(fixture.bounds_of(cube).has_value());
+                CHECK(*fixture.bounds_of(cube) == sphereBounds);
+            }
+
+            SUBCASE("a hot reload of the mesh asset rewrites the bounds") {
+                fixture.source->add(mesh_blob(fixture.cubeId, renderer::mesh_asset::uv_sphere(3.0f)));
+                fixture.app.context().assets->reload(fixture.cubeId);
+                CONJURE_REQUIRE_OK(engine_test::step_until(fixture.app, [&fixture, cube] {
+                    return fixture.cube.state() == assets::asset_state::LOADED
+                      && fixture.bounds_of(cube) == fixture.asset_bounds(fixture.cubeId);
+                }));
+                const std::optional<math::aabb> reloaded = fixture.bounds_of(cube);
+                REQUIRE(reloaded.has_value());
+                CHECK(reloaded->max.y > 2.5f);                          // the radius-3 sphere, not the unit cube
+            }
+
+            SUBCASE("a null mesh reference removes the bounds") {
+                renderer::mesh_renderer_component *meshRenderer = world.get<renderer::mesh_renderer_component>(cube);
+                REQUIRE(meshRenderer != nullptr);
+                meshRenderer->mesh = {};
+                CONJURE_REQUIRE_OK(fixture.app.step_frame());
+                CHECK_FALSE(fixture.bounds_of(cube).has_value());
+                CHECK_FALSE(fixture.app.context().scenes->active().world_bounds(cube).has_value());
+            }
+
+            SUBCASE("removing the mesh renderer removes the bounds") {
+                CONJURE_REQUIRE_OK(world.remove<renderer::mesh_renderer_component>(cube));
+                CONJURE_REQUIRE_OK(fixture.app.step_frame());
+                CHECK_FALSE(fixture.bounds_of(cube).has_value());
+            }
+
+            SUBCASE("a reference to a mesh not loaded yet has no bounds until the mesh loads") {
+                const assets::asset_id lateId = core::uuid::generate();
+                fixture.source->add(
+                  mesh_blob(lateId, renderer::mesh_asset::uv_sphere(4.0f)), "assets://meshes/late.mesh"
+                );
+                renderer::mesh_renderer_component *meshRenderer = world.get<renderer::mesh_renderer_component>(cube);
+                REQUIRE(meshRenderer != nullptr);
+                meshRenderer->mesh = fixture.app.context().assets->bind<renderer::mesh_asset>(lateId);
+                REQUIRE(meshRenderer->mesh.state() != assets::asset_state::LOADED);
+                CONJURE_REQUIRE_OK(fixture.app.step_frame());
+                CHECK_FALSE(fixture.bounds_of(cube).has_value());
+                assets::asset_handle late = fixture.app.context().assets->load(lateId);
+                CONJURE_REQUIRE_OK(engine_test::step_until(fixture.app, [&fixture, &late, cube] {
+                    return late.is_terminal() && fixture.bounds_of(cube).has_value();
+                }));
+                REQUIRE(late.state() == assets::asset_state::LOADED);
+                CHECK(*fixture.bounds_of(cube) == fixture.asset_bounds(lateId));
+                late = assets::asset_handle{};
+            }
+
+            SUBCASE("a mesh unloaded under its reference removes the bounds") {
+                fixture.cube = assets::asset_handle{};
+                static_cast<void>(fixture.app.context().assets->collect());
+                REQUIRE(fixture.app.context().assets->state_of(fixture.cubeId) != assets::asset_state::LOADED);
+                REQUIRE(world.get<renderer::mesh_renderer_component>(cube) != nullptr);
+                CONJURE_REQUIRE_OK(fixture.app.step_frame());
+                CHECK_FALSE(fixture.bounds_of(cube).has_value());
+                CHECK_FALSE(fixture.app.context().scenes->active().world_bounds(cube).has_value());
+            }
+
+            SUBCASE("bounds another writer put on an entity without a mesh renderer stay") {
+                // Only the bounds the system wrote leave with the mesh renderer: a script's component_add, an editor
+                // command or another subsystem may give any entity local_bounds.
+                const core::result<ecs::entity> plain =
+                  fixture.app.context().scenes->active().create_entity(core::string_id("plain"));
+                CONJURE_REQUIRE_OK(plain);
+                scene::local_bounds manual = {};
+                manual.box = math::aabb{math::vec3(-1.0f), math::vec3(1.0f)};
+                CONJURE_REQUIRE_OK(world.add<scene::local_bounds>(plain.value(), manual));
+                CONJURE_REQUIRE_OK(fixture.app.step_frame());
+                CONJURE_REQUIRE_OK(fixture.app.step_frame());
+                REQUIRE(fixture.bounds_of(plain.value()).has_value());
+                CHECK(*fixture.bounds_of(plain.value()) == manual.box);
+                CHECK(fixture.bounds_of(cube).has_value());
+            }
+
+            SUBCASE("the system's bounds leave with the mesh renderer, another writer's on the same entity "
+                    "later stay") {
+                CONJURE_REQUIRE_OK(world.remove<renderer::mesh_renderer_component>(cube));
+                CONJURE_REQUIRE_OK(fixture.app.step_frame());
+                REQUIRE_FALSE(fixture.bounds_of(cube).has_value());
+                scene::local_bounds manual = {};
+                manual.box = math::aabb{math::vec3(-3.0f), math::vec3(3.0f)};
+                CONJURE_REQUIRE_OK(world.add<scene::local_bounds>(cube, manual));
+                CONJURE_REQUIRE_OK(fixture.app.step_frame());
+                REQUIRE(fixture.bounds_of(cube).has_value());
+                CHECK(*fixture.bounds_of(cube) == manual.box);
+            }
+        };
         SUBCASE("rendering on the null device") {
-            nullRendering = true;
+            checkBounds(true);
         }
         SUBCASE("rendering disabled") {
-            nullRendering = false;
-        }
-        CAPTURE(nullRendering);
-        log_capture logs = {};
-        bounds_fixture fixture(nullRendering);
-        ecs::world &world = *fixture.app.context().world;
-        const ecs::entity cube = fixture.create_mesh_entity("cube", fixture.cubeId);
-        CONJURE_REQUIRE_OK(fixture.app.step_frame());
-        REQUIRE(fixture.bounds_of(cube).has_value());
-        const math::aabb sphereBounds = fixture.asset_bounds(fixture.sphereId);
-        REQUIRE(sphereBounds != fixture.asset_bounds(fixture.cubeId));
-
-        SUBCASE("a new mesh reference rewrites the bounds in place") {
-            renderer::mesh_renderer_component *meshRenderer = world.get<renderer::mesh_renderer_component>(cube);
-            REQUIRE(meshRenderer != nullptr);
-            meshRenderer->mesh = fixture.app.context().assets->bind<renderer::mesh_asset>(fixture.sphereId);
-            CONJURE_REQUIRE_OK(fixture.app.step_frame());
-            REQUIRE(fixture.bounds_of(cube).has_value());
-            CHECK(*fixture.bounds_of(cube) == sphereBounds);
-        }
-
-        SUBCASE("a hot reload of the mesh asset rewrites the bounds") {
-            fixture.source->add(mesh_blob(fixture.cubeId, renderer::mesh_asset::uv_sphere(3.0f)));
-            fixture.app.context().assets->reload(fixture.cubeId);
-            CONJURE_REQUIRE_OK(engine_test::step_until(fixture.app, [&fixture, cube] {
-                return fixture.cube.state() == assets::asset_state::LOADED
-                  && fixture.bounds_of(cube) == fixture.asset_bounds(fixture.cubeId);
-            }));
-            const std::optional<math::aabb> reloaded = fixture.bounds_of(cube);
-            REQUIRE(reloaded.has_value());
-            CHECK(reloaded->max.y > 2.5f);                          // the radius-3 sphere, not the unit cube
-        }
-
-        SUBCASE("a null mesh reference removes the bounds") {
-            renderer::mesh_renderer_component *meshRenderer = world.get<renderer::mesh_renderer_component>(cube);
-            REQUIRE(meshRenderer != nullptr);
-            meshRenderer->mesh = {};
-            CONJURE_REQUIRE_OK(fixture.app.step_frame());
-            CHECK_FALSE(fixture.bounds_of(cube).has_value());
-            CHECK_FALSE(fixture.app.context().scenes->active().world_bounds(cube).has_value());
-        }
-
-        SUBCASE("removing the mesh renderer removes the bounds") {
-            CONJURE_REQUIRE_OK(world.remove<renderer::mesh_renderer_component>(cube));
-            CONJURE_REQUIRE_OK(fixture.app.step_frame());
-            CHECK_FALSE(fixture.bounds_of(cube).has_value());
-        }
-
-        SUBCASE("a reference to a mesh not loaded yet has no bounds until the mesh loads") {
-            const assets::asset_id lateId = core::uuid::generate();
-            fixture.source->add(mesh_blob(lateId, renderer::mesh_asset::uv_sphere(4.0f)), "assets://meshes/late.mesh");
-            renderer::mesh_renderer_component *meshRenderer = world.get<renderer::mesh_renderer_component>(cube);
-            REQUIRE(meshRenderer != nullptr);
-            meshRenderer->mesh = fixture.app.context().assets->bind<renderer::mesh_asset>(lateId);
-            REQUIRE(meshRenderer->mesh.state() != assets::asset_state::LOADED);
-            CONJURE_REQUIRE_OK(fixture.app.step_frame());
-            CHECK_FALSE(fixture.bounds_of(cube).has_value());
-            assets::asset_handle late = fixture.app.context().assets->load(lateId);
-            CONJURE_REQUIRE_OK(engine_test::step_until(fixture.app, [&fixture, &late, cube] {
-                return late.is_terminal() && fixture.bounds_of(cube).has_value();
-            }));
-            REQUIRE(late.state() == assets::asset_state::LOADED);
-            CHECK(*fixture.bounds_of(cube) == fixture.asset_bounds(lateId));
-            late = assets::asset_handle{};
-        }
-
-        SUBCASE("a mesh unloaded under its reference removes the bounds") {
-            fixture.cube = assets::asset_handle{};
-            static_cast<void>(fixture.app.context().assets->collect());
-            REQUIRE(fixture.app.context().assets->state_of(fixture.cubeId) != assets::asset_state::LOADED);
-            REQUIRE(world.get<renderer::mesh_renderer_component>(cube) != nullptr);
-            CONJURE_REQUIRE_OK(fixture.app.step_frame());
-            CHECK_FALSE(fixture.bounds_of(cube).has_value());
-            CHECK_FALSE(fixture.app.context().scenes->active().world_bounds(cube).has_value());
-        }
-
-        SUBCASE("bounds another writer put on an entity without a mesh renderer stay") {
-            // Only the bounds the system wrote leave with the mesh renderer: a script's component_add, an editor
-            // command or another subsystem may give any entity local_bounds.
-            const core::result<ecs::entity> plain =
-              fixture.app.context().scenes->active().create_entity(core::string_id("plain"));
-            CONJURE_REQUIRE_OK(plain);
-            scene::local_bounds manual = {};
-            manual.box = math::aabb{math::vec3(-1.0f), math::vec3(1.0f)};
-            CONJURE_REQUIRE_OK(world.add<scene::local_bounds>(plain.value(), manual));
-            CONJURE_REQUIRE_OK(fixture.app.step_frame());
-            CONJURE_REQUIRE_OK(fixture.app.step_frame());
-            REQUIRE(fixture.bounds_of(plain.value()).has_value());
-            CHECK(*fixture.bounds_of(plain.value()) == manual.box);
-            CHECK(fixture.bounds_of(cube).has_value());
-        }
-
-        SUBCASE("the system's bounds leave with the mesh renderer, another writer's on the same entity later stay") {
-            CONJURE_REQUIRE_OK(world.remove<renderer::mesh_renderer_component>(cube));
-            CONJURE_REQUIRE_OK(fixture.app.step_frame());
-            REQUIRE_FALSE(fixture.bounds_of(cube).has_value());
-            scene::local_bounds manual = {};
-            manual.box = math::aabb{math::vec3(-3.0f), math::vec3(3.0f)};
-            CONJURE_REQUIRE_OK(world.add<scene::local_bounds>(cube, manual));
-            CONJURE_REQUIRE_OK(fixture.app.step_frame());
-            REQUIRE(fixture.bounds_of(cube).has_value());
-            CHECK(*fixture.bounds_of(cube) == manual.box);
+            checkBounds(false);
         }
     }
 
