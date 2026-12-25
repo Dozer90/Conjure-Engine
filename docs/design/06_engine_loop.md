@@ -456,7 +456,9 @@ struct engine_context {
     renderer::renderer *renderer = nullptr;     // nullptr when rendering disabled or compiled out.
     physics::physics_world *physics = nullptr;
     audio::audio_engine *audio = nullptr;
-    scripting::script_runtime *scripting = nullptr;    // nullptr when disabled or the runtime is unavailable (R27).
+    // nullptr when disabled, or unavailable outside an editor (R27). An editor without .NET has one that runs
+    // nothing and keeps the scripts of the scenes.
+    scripting::script_runtime *scripting = nullptr;
     modules::module_manager *modules = nullptr;        // registry() for reads; request_* for the editor (R19).
     diagnostics::check_registry *checks = nullptr;     // Self-verifying samples (area H 2.5).
     const frame_stats *stats = nullptr;                // Read by diagnostics_frame_stats (15_bindings.md) and the editor profiler (R51).
@@ -1372,7 +1374,7 @@ Rules enforced or documented by the engine:
 | Spiral of death | leftover dropped, `droppedFixedTime` set, counter incremented, `WARN` at most once per second |
 | Frame arena overflow | heap fallback, `overflowCount++`, `WARN` once per second with high-water mark; never fatal |
 | Script exception in a frame | caught on the managed side, surfaced as `scripting::script_error` ECS event; loop continues |
-| Missing .NET runtime | `SCRIPT_RUNTIME_NOT_FOUND` when `scripting.required` (runtime), else `WARN` and disabled (editor). A headless `conjure_runtime` reaches the check only with `--scripting` (D12) |
+| Missing .NET runtime | `SCRIPT_RUNTIME_NOT_FOUND` when `scripting.required` (runtime), else `WARN` and disabled. The editor warns and keeps a runtime that runs nothing (the null host, or the disabled one when .NET is there but does not start), so the script components of a scene it saves stay whole. A headless `conjure_runtime` reaches the check only with `--scripting` (D12) |
 | Required module missing | fatal (`MODULE_LOAD_FAILED`); optional module: `WARN` and continue |
 | Audio device failure | fall back to `null`, `WARN`, until a device opens (`12_audio.md` 3.8) |
 | Startup scene missing | fatal in runtime, `WARN` + empty world in editor |

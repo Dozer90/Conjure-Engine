@@ -157,6 +157,7 @@ namespace conjure::editor {
         });
         bind_engine(engine);
         report_modules_failed_before();
+        report_scripts_unavailable_before();
     }
 
     editor_context::~editor_context() {
@@ -225,6 +226,21 @@ namespace conjure::editor {
 
     scripting::script_runtime *editor_context::scripting() noexcept {
         return mEngine->context().scripting;
+    }
+
+    bool editor_context::can_run_scripts() noexcept {
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+        const scripting::script_runtime *runtime = scripting();
+        if (runtime == nullptr || runtime->status() != scripting::script_host_status::READY) {
+            return false;
+        }
+        // A null host nobody asked for stands in for the missing .NET (scripting_subsystem::startup).
+        const engine::engine_config *config = mEngine->context().config;
+        return runtime->backend() == scripting::script_backend::DOTNET
+          || (config != nullptr && config->scripting.useNullHost);
+#else
+        return false;
+#endif
     }
 
     modules::module_manager *editor_context::modules() noexcept {
@@ -1172,6 +1188,13 @@ namespace conjure::editor {
                   registry.last_error(id).message()
                 );
             }
+        }
+    }
+
+    void editor_context::report_scripts_unavailable_before() {
+        // Without a project there is no script to miss, and the engine that opens one later says it itself.
+        if (project() != nullptr && scripting() != nullptr && !can_run_scripts()) {
+            CONJURE_LOG_WARN(LOG_EDITOR, "scripts can't run: the .NET runtime is missing or did not start");
         }
     }
 

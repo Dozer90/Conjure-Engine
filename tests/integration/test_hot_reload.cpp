@@ -139,7 +139,10 @@ TEST_SUITE("integration/hot_reload") {
         CHECK(vanished->has_flag(scripting::script_entry_flags::CLASS_MISSING));
         CHECK(vanished->fields.root()["Updates"].as_i64() == FRAMES_BEFORE_RELOAD);
         CHECK(engine.logs().count(core::log_level::WARN) == 1);
-        CHECK(engine.logs().contains(core::log_level::WARN, "is not in the loaded assembly"));
+        CHECK(engine.logs().contains(
+          core::log_level::WARN,
+          "script class 'Conjure.TestScripts.Vanishing' is not in the loaded assembly"
+        ));
 
         // The frame loop keeps running the survivors: three more frames, three more updates, the vanished one still.
         engine.step_frames(FRAMES_SURVIVING);

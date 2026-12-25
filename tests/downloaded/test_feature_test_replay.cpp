@@ -39,7 +39,7 @@
 // differs means an id changed (an engine finding) and is never copied back. Last, the committed and the replayed
 // feature_test scene are each loaded into a fresh headless_engine and their world hashes compared: the editor's live
 // world reuses entity slots, so only fresh loads are comparable (conjure/ecs/world_hash.h). The editor runs the null
-// script host (no Game.dll is staged), so script classes are written by hash; the sample plugin is staged so
+// script host (no Game.dll is staged), so script classes keep the name the command gave; the sample plugin is staged so
 // integration.plugin_counter resolves. The executable links conjure_shared (tests/downloaded/CMakeLists.txt): no leak
 // gate, and the headless_engine memory check is off.
 

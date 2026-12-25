@@ -30,6 +30,7 @@
 #include "conjure/scene/scene_snapshot.h"
 
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    #include "conjure/scripting/script_class_registry.h"
     #include "conjure/scripting/script_component.h"
     #include "conjure/scripting/script_fields.h"
     #include "conjure/scripting/script_runtime.h"
@@ -1807,12 +1808,16 @@ namespace conjure::editor::ui {
         const asset_name_fn assetName = asset_names(context);
         const asset_kind_fn assetKind = asset_kinds(context, *mClipKinds);
         const scripting::script_runtime *runtime = context.scripting();
+        const bool canRunScripts = context.can_run_scripts();
 
         bool changed = false;
         const usize count = live.root()["scripts"].size();
         for (usize index = 0; index < count; ++index) {
             const core::json::value entry = live.root()["scripts"][index];
-            const std::string className = std::string(entry["class"].as_string(""));
+            // The entry keeps its class's name while the class is not loaded. The section says "Script" then.
+            const scripting::script_class_info *type =
+              runtime != nullptr ? runtime->classes().find(entry["hash"].as_u64(0)) : nullptr;
+            const std::string className = type != nullptr ? std::string(entry["class"].as_string("")) : std::string();
             const std::string title = className.empty() ? display::component_title(typeName) :
               display::script_title(className);
             const std::string key = section_key(typeName, std::format("/scripts/{}", index));
@@ -1857,10 +1862,8 @@ namespace conjure::editor::ui {
             if (!section.open()) {
                 continue;
             }
-            const scripting::script_class_info *type =
-              runtime != nullptr ? runtime->classes().find(entry["hash"].as_u64(0)) : nullptr;
             const script_rows rows = script_rows_of(type, entry["fields"], !playing);
-            if (runtime == nullptr || runtime->status() != scripting::script_host_status::READY) {
+            if (!canRunScripts) {
                 note_lines(section, SCRIPTING_UNAVAILABLE_NOTE);
             } else if (type == nullptr) {
                 note_lines(section, CLASS_NOT_LOADED_NOTE);

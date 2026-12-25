@@ -27,10 +27,11 @@
 // Startup steps 14 and 17 (docs/design/06_engine_loop.md 3.4, R27/R29/R36): step 14 constructs the
 // script_runtime over the .NET host (or the null host for tests and tools) and registers script_component;
 // the bindings subsystem fills the native table at step 16; step 17 runs initialise (handshake) and
-// load_game_assembly. A missing runtime is SCRIPT_RUNTIME_NOT_FOUND when scripting.required, otherwise a WARN
-// and a null context pointer. With scripting.enabled == false nothing is constructed and one INFO line says so;
-// when it is the headless default that holds back a project with a game assembly, the line names --scripting
-// (D12).
+// load_game_assembly. A missing runtime is SCRIPT_RUNTIME_NOT_FOUND when scripting.required, otherwise a WARN and a
+// null context pointer. An editor keeps a script_runtime then, so that scenes keep their scripts: over the null host
+// when there is no .NET, the DISABLED one when .NET is there and does not start.
+// With scripting.enabled == false nothing is constructed and one INFO line says so; when it is the headless default
+// that holds back a project with a game assembly, the line names --scripting (D12).
 // Every frame (step 5) the subsystem writes the conjure_frame_block from engine_time, the input snapshot and the
 // game's screen (application::current_game_screen).
 // Before a scene unloads it destroys the script instances of the unloading entities, every instance when

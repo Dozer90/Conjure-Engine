@@ -24,7 +24,7 @@ R36, R39, R54, R61, R64.
 | `dotnet_script_host.h` | `dotnet_script_host` (the real CLR) |
 | `null_script_host.h` | `null_script_host`, `null_host_recorder` (fake classes, slots and a call log for tests and headless tools) |
 | `script_class_registry.h` | `script_field_info`, `script_class_info`, `script_class_registry` (staged then committed tables), `script_name_hash()` |
-| `script_fields.h` | the field blob: `field_blob_writer`, `field_blob_reader`, `field_blob_field`, `write_field_value` / `read_field_value`, `is_value_compatible`, `json_to_blob` / `blob_to_json`, `remap_entity_fields_json`, `remap_marked_entity_fields_json`, `entity_from_json` |
+| `script_fields.h` | the field blob: `field_blob_writer`, `field_blob_reader`, `field_blob_field`, `write_field_value` / `read_field_value`, `is_value_compatible`, `json_to_blob` / `blob_to_json`, `remap_entity_fields_json`, `remap_marked_entity_fields_json`, `find_archive_references`, `entity_from_json` |
 | `script_component.h` | `script_component` (4 bytes), `script_entry`, `script_entry_flags`, `script_entry_id`, `script_set`, `script_store`, `script_component_ops()`, `script_component_serializer()`, `register_script_component()` |
 | `script_runtime.h` | `script_runtime`, `script_runtime_config`, `script_runtime_stats`, `script_mode`, `collision_event`, `entity_name_source`, `ui_event_source`, `ui_event_batch`, `managed_memory_delta` |
 | `script_system.h` | `SYSTEM_*` names, `register_script_systems()` |
@@ -184,25 +184,36 @@ A mutex protects the slots and free list. A reader keeps the data alive after un
 keeps its 12 generation bits. Bit 19 selects the table and the low 19 bits address up to 524,288 sets per
 table. Releasing a slot advances its generation.
 
-A main-thread read uses the ordinary store, even when `wait()` or `parallel_for` takes a queued load.
-Only replacement of live instances needs to dispatch pending activity. Parsing a fresh set leaves that
-work for the normal flush. Play snapshots and other main-thread copies count towards the 524,288 sets.
-The first failed allocation at capacity logs the limit. Freeing a set allows a later limit error to be reported.
-Clearing the ordinary store, reloading an assembly and shutting down the host leave worker archives
-alone. Writing one uses the current class names. Importers also write on workers, but the main thread joins
-the import before it can reload or tear down the class registry. Spawning copies the fields into a fresh ordinary
-set before remapping entity references. Neither the archive nor an earlier spawn shares the new set.
+A main-thread read uses the ordinary store, even when `wait()` or `parallel_for` takes a queued load. Only replacement
+of live instances needs to dispatch pending activity. Parsing a fresh set leaves that work for the normal flush. Play
+snapshots and other main-thread copies count towards the 524,288 sets. The first failed allocation at capacity logs the
+limit. Freeing a set allows a later limit error to be reported. Clearing the ordinary store, reloading an assembly and
+shutting down the host leave worker archives alone. Writing one uses the current class names, and the name an entry
+keeps for a class that is not loaded. Importers also write on workers, but the main thread joins the import before it
+can reload or tear down the class registry. Spawning copies the fields into a fresh ordinary set before remapping entity
+references. Neither the archive nor an earlier spawn shares the new set.
 
-A saved script entry may carry `"entityFields"`, the key of `script_entry::entityFields` (`add_script`'s
-`entityFields` argument): the sorted names of the top-level fields that hold packed entity ids, written only when
-there is at least one. It keeps those references right while the class's metadata is not loaded (the null host, a
-class missing from the assembly): `remap_marked_entity_fields_json` rewrites each marked field the class schema does
-not describe, a number as one packed id and an array element by element (an element that is not a number becomes
-the null entity), and leaves any other value alone; a field the loaded class describes follows its schema instead.
-On read a missing key marks nothing, an empty array marks nothing and is not written back, repeats are dropped and
-the names sorted; `null`, any other non-array, or an array holding a non-string or an empty name is
-`INVALID_ARGUMENT` and leaves the set untouched (`test_script_component.cpp`, "the serializer keeps entityFields
-sorted and once and refuses a malformed list").
+An entry keeps its class's full name in `script_entry::className`: from the JSON's `"class"` when it fits the `"hash"`,
+or from `add_script`'s form that takes a name. `"class"` is written from it while the class is not loaded, and the
+missing-class warning names it.
+
+A saved script entry may carry `"entityFields"`: the sorted names of the top-level fields that hold packed entity ids
+and that no loaded class describes (`script_entry::entityFields`), or that hold a real id, neither null nor
+archive-local (`listed_entity_fields`), so that undo and copies stay right when the class goes. It is written only when
+there is at least one name.
+
+`add_script`'s `entityFields` argument marks a field, and so do `remap_set_entities`, for the archive-local references
+of a loaded file (`find_archive_references`: one in a list proves the list), and `reload_internal`, for the references
+of a class or a field the new assembly no longer has. The marks keep those references right while the class's metadata
+is not loaded (the null host, a class missing from the assembly): `remap_marked_entity_fields_json` rewrites each marked
+field the class schema does not describe, a number as one packed id and an array element by element (an element that is
+not a number becomes the null entity), and leaves any other value alone; a field the loaded class describes follows its
+schema instead.
+
+On read a missing key marks nothing, an empty array marks nothing and is not written back, repeats are dropped and the
+names sorted; `null`, any other non-array, or an array holding a non-string or an empty name is `INVALID_ARGUMENT` and
+leaves the set untouched (`test_script_component.cpp`, "the serializer keeps entityFields sorted and once and refuses a
+malformed list").
 
 ## Re-entrancy and sessions
 

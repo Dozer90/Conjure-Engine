@@ -382,6 +382,44 @@ TEST_SUITE("scripting/script_fields") {
         CHECK(notObject.root().is_object());
     }
 
+    TEST_CASE("find_archive_references - only whole archive-local ids the class does not describe are references") {
+        const u64 local = ecs::entity::archive_local(3).to_u64();
+        core::json::document input = core::json::document::object();
+        input.set("link", local);
+        input.set("links", core::json::array({local, 0, ecs::entity::archive_local(0).to_u64()}));
+
+        SUBCASE("a number and a list, with or without null references in it") {
+            CHECK(find_archive_references(nullptr, input.root()) == std::vector<std::string>{"link", "links"});
+        }
+        SUBCASE("a field the class describes follows the class") {
+            const script_class_info info = make_class("Game.Marked", {}, {
+              make_field("link", script_field_kind::ENTITY, "0"),
+            });
+            CHECK(find_archive_references(&info, input.root()) == std::vector<std::string>{"links"});
+        }
+        SUBCASE("everything else a script field can hold stays a value") {
+            // 1.8446744069414584e19 is the number of archive-local reference 0, written as a double.
+            const core::json::document values = json(R"({
+              "minusOne": -1, "smallest": -9223372036854775808, "largest": 9223372036854775807,
+              "zero": 0, "wholeDouble": 1.8446744069414584e19, "live": 4294967297, "text": "18446744069414584320",
+              "longs": [-1, 1, 0], "doubles": [1.8446744069414584e19], "zeros": [0, 0], "empty": [], "nothing": null
+            })");
+            CHECK(find_archive_references(nullptr, values.root()).empty());
+        }
+        SUBCASE("one archive-local reference proves a list, whatever stands beside it") {
+            // The id of an entity that is deleted, or outside the archive, stays the real one it was.
+            const u64 deleted = ecs::entity{3, 1}.to_u64();
+            core::json::document lists = core::json::document::object();
+            lists.set("behind", core::json::array({deleted, local}));
+            lists.set("before", core::json::array({local, deleted}));
+            lists.set("realOnly", core::json::array({deleted, 0}));
+            CHECK(find_archive_references(nullptr, lists.root()) == std::vector<std::string>{"behind", "before"});
+        }
+        SUBCASE("input that is not an object") {
+            CHECK(find_archive_references(nullptr, core::json::value()).empty());
+        }
+    }
+
     TEST_CASE("remap_marked_entity_fields_json - rewrites the marked fields the class does not describe") {
         const auto shift = [](ecs::entity value) {
             return value.is_null() ? value : ecs::entity{value.index + 10, value.generation};

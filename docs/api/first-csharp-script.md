@@ -23,9 +23,9 @@ Conjure builds your scripts with the .NET SDK and runs them on the .NET runtime 
 3. If the editor was open while you installed, close it and start it again.
 
 Without the SDK, building your scripts stops with a message that starts `no usable .NET SDK` and names the version
-you need and the download page. Without the .NET runtime, the editor starts with scripting switched off: the Console
-shows a warning that starts `scripting: runtime unavailable, scripting disabled`, and **Attach script...** stays
-greyed.
+you need and the download page. Without the .NET runtime, the editor starts but can't run scripts: the Console shows a
+warning that says `scripts can't run`, and **Attach script...** stays greyed. You can still open and save your scenes.
+Their scripts and the values you set on them stay as they are.
 
 ### Where your scripts live
 
@@ -652,7 +652,7 @@ Fix the code and compile again, or stop and press Play again: both start the scr
 
 | What you see | Why | What to do |
 |---|---|---|
-| Nothing moves, and the Console warns that a `script class ... is not in the loaded assembly` | The script was not built, or its class was renamed. | Choose **Assets** > **Compile scripts**. After a rename, remove the script and attach the new name. |
+| Nothing moves, and the Console warns that `script class 'Game.Mover' is not in the loaded assembly`, with your class's name | The script was not built, or its class was renamed. | Choose **Assets** > **Compile scripts**. After a rename, remove the script and attach the new name. |
 | The script's section is titled **Script**, not **Mover**, and says **Not in the loaded build.** | No build holding the class is loaded. | Compile your scripts. |
 | The script's section says **Scripting is unavailable.** | Scripting could not start. | Check the Console for a scripting warning, and the .NET SDK. |
 | The script's section says **Not running.** while the game plays | The script has no running copy, so only this entity's own values are listed. | Check the Console, then stop and press Play again. |

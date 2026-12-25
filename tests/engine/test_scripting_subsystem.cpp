@@ -353,6 +353,43 @@ TEST_SUITE("engine/scripting_subsystem") {
         app.shutdown();
     }
 
+    TEST_CASE("regression - #424 an editor whose .NET does not start keeps the scripts of a scene it saves") {
+        // An empty managed folder starts no .NET, whether this machine has a runtime or not.
+        temp_directory directory("engine_editor_without_dotnet");
+        log_capture logs = {};
+        engine_config config = null_host_config();
+        config.editor = true;
+        config.scripting.required = false;
+        config.scripting.useNullHost = false;
+        config.scripting.managedDirectory = directory.path();
+        config.scripting.gameAssembly = directory.path() / "Game.dll";
+        application app(engine_test::make_desc(config));
+        CONJURE_REQUIRE_OK(app.initialise());
+        REQUIRE(app.context().scripting != nullptr);
+        CHECK(logs.contains(core::log_level::WARN, "scripts can't run"));
+        CHECK_FALSE(logs.contains(core::log_level::WARN, "Game.dll"));
+        CHECK_FALSE(app.context().scripting->is_assembly_loaded());
+
+        scene::scene_manager &scenes = *app.context().scenes;
+        core::vfs::memory_file_system files = {};
+        CONJURE_REQUIRE_OK(files.write_text_file("scenes/kept.scene.json", scripted_scene_text("Kept", 10)));
+        const core::result<scene::scene_id> kept =
+          scenes.load_file(files, "scenes/kept.scene.json", scene::load_mode::ADDITIVE);
+        CONJURE_REQUIRE_OK(kept);
+        CONJURE_REQUIRE_OK(app.step_frame());
+        const std::string saved = saved_scene(scenes.active());
+        CHECK(saved.find(std::format("\"class\":\"{}\"", SLEEPER)) != std::string::npos);
+        app.shutdown();
+        CHECK(app.context().scripting == nullptr);
+
+        // The game runs without its scripts, as before.
+        config.editor = false;
+        application game(engine_test::make_desc(config));
+        CONJURE_REQUIRE_OK(game.initialise());
+        CHECK(game.context().scripting == nullptr);
+        game.shutdown();
+    }
+
     TEST_CASE("scripting_subsystem - a missing game assembly is fatal when required and a warning otherwise") {
         log_capture logs = {};
         logs.allow_errors();

@@ -308,7 +308,7 @@ namespace conjure::editor::ui {
         const bool hasPrimary = context.has_scene() && !context.selection().primary().is_null();
         if constexpr (SCRIPTING_BUILT) {
             // script.attach is a scene edit allowed while playing (the play-edit log keeps it); it needs a runtime.
-            const bool canAttach = hasPrimary && context.scripting() != nullptr;
+            const bool canAttach = hasPrimary && context.can_run_scripts();
             if (kit::menu_item("Attach script...", {.label = "Attach script...", .enabled = canAttach})) {
                 open_dialog(context, dialog_kind::ATTACH_SCRIPT);
             }
@@ -449,7 +449,7 @@ namespace conjure::editor::ui {
             // Without a scripting runtime (a build without the module, an editor that started none) there is nothing
             // to reload.
             std::string loaded = "";
-            if (context.scripting() != nullptr) {
+            if (context.can_run_scripts()) {
                 const core::result<core::json::document> reloaded = support::run_command(
                   context,
                   "script.reload",

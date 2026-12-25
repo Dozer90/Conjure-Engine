@@ -20,6 +20,7 @@
 #include <array>
 #include <atomic>
 #include <cstring>
+#include <format>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -99,6 +100,79 @@ namespace {
         std::sort(sorted.begin(), sorted.end());
         sorted.erase(std::unique(sorted.begin(), sorted.end()), sorted.end());
         return sorted;
+    }
+
+    /// <summary>
+    /// Adds 'names' to the marked entity fields of an entry, which stay sorted and unique.
+    /// </summary>
+    void mark_entity_fields(script_entry &entryValue, const std::vector<std::string> &names) {
+        if (names.empty()) {
+            return;
+        }
+        entryValue.entityFields.insert(entryValue.entityFields.end(), names.begin(), names.end());
+        entryValue.entityFields = normalised_entity_fields(entryValue.entityFields);
+    }
+
+    [[nodiscard]] script_entry make_entry(
+      u64 classHash,
+      std::string_view className,
+      const core::json::value &fields,
+      std::span<const std::string> entityFields
+    ) {
+        script_entry entryValue = {};
+        entryValue.classHash = classHash;
+        entryValue.className = std::string(className);
+        entryValue.fields =
+          fields.is_object() ? core::json::document::from_value(fields) : core::json::document::object();
+        entryValue.entityFields = normalised_entity_fields(entityFields);
+        return entryValue;
+    }
+
+    [[nodiscard]] bool is_entity_field(const script_field_info &field) noexcept {
+        return field.kind == script_field_kind::ENTITY
+          || (field.kind == script_field_kind::LIST && field.elementKind == script_field_kind::ENTITY);
+    }
+
+    /// <summary>
+    /// True when 'value', which an entity field holds, has an entity id that 'wanted' accepts: itself or an element.
+    /// </summary>
+    [[nodiscard]] bool holds_entity(const core::json::value &value, bool (*wanted)(ecs::entity)) {
+        const auto accepted = [wanted](const core::json::value &item) {
+            return wanted(entity_from_json(item));
+        };
+        return value.is_array() ? std::any_of(value.begin(), value.end(), accepted) : accepted(value);
+    }
+
+    /// <summary>
+    /// The names "entityFields" lists for an entry: every reference that nothing else in the text tells from a number
+    /// once the class is not loaded. Those are the ones no loaded class describes, and of the described ones those
+    /// that hold a real id: undo, a copy or a restore may read the text back after a reload took the class away. A
+    /// file's archive-local ids need no name while the class is loaded. A set still in archive form lists its
+    /// undescribed ones as the live set made from it does, so prefab::diff, which compares the two texts, sees no
+    /// change where nobody made one.
+    /// </summary>
+    [[nodiscard]] std::vector<std::string> listed_entity_fields(
+      const script_class_info *info,
+      const script_entry &entryValue
+    ) {
+        const core::json::value fields = entryValue.fields.root();
+        std::vector<std::string> names = find_archive_references(info, fields);
+        for (const std::string &name : entryValue.entityFields) {
+            if (info == nullptr || info->find_field(std::string_view(name)) == nullptr) {
+                names.push_back(name);
+            }
+        }
+        if (info != nullptr) {
+            const auto isReal = [](ecs::entity value) {
+                return !value.is_null() && !value.is_archive_local();
+            };
+            for (const script_field_info &field : info->fields) {
+                if (is_entity_field(field) && holds_entity(fields[field.name], isReal)) {
+                    names.push_back(field.name);
+                }
+            }
+        }
+        return normalised_entity_fields(names);
     }
 
     // An archive owns its handle until destruction, even on a failed startup where assets can outlive
@@ -755,13 +829,22 @@ script_entry_id script_runtime::add_script(
   const core::json::value &fields,
   std::span<const std::string> entityFields
 ) {
+    return add_entry(entity, make_entry(classHash, {}, fields, entityFields));
+}
+
+script_entry_id script_runtime::add_script(
+  ecs::entity entity,
+  std::string_view className,
+  const core::json::value &fields,
+  std::span<const std::string> entityFields
+) {
+    return add_entry(entity, make_entry(script_name_hash(className), className, fields, entityFields));
+}
+
+script_entry_id script_runtime::add_entry(ecs::entity entity, script_entry entryValue) {
     if (mWorld == nullptr) {
         return {};
     }
-    script_entry entryValue = {};
-    entryValue.classHash = classHash;
-    entryValue.fields = fields.is_object() ? core::json::document::from_value(fields) : core::json::document::object();
-    entryValue.entityFields = normalised_entity_fields(entityFields);
     deferred_reservation *reservation = find_reservation(entity);
     if (reservation != nullptr) {
         return stage_reserved_script(entity, *reservation, std::move(entryValue));
@@ -1571,6 +1654,7 @@ core::result<void> script_runtime::reload_internal(const std::filesystem::path &
                 refresh_live_fields(entryValue);
                 slots.push_back(entryValue.managedSlot);
             }
+            keep_what_the_reload_drops(entryValue);
         }
     });
     mPendingCreates.clear();
@@ -1751,7 +1835,11 @@ void script_runtime::process_pending_creates() {
         const script_class_info *info = mClasses.find(entryValue->classHash);
         if (info == nullptr) {
             entryValue->flags |= script_entry_flags::CLASS_MISSING;
-            warn_missing_class_once(entryValue->classHash);
+            // A null host without an assembly stands in for a missing .NET, which start-up warned about once: no
+            // assembly can bring the class here.
+            if (mAssemblyLoaded || mHost->backend() != script_backend::NULL_HOST) {
+                warn_missing_class_once(*entryValue);
+            }
             continue;
         }
         entryValue->flags &= ~script_entry_flags::CLASS_MISSING;
@@ -2218,16 +2306,53 @@ script_entry_id script_runtime::stage_reserved_script(
     return id;
 }
 
-void script_runtime::warn_missing_class_once(u64 classHash) {
-    const auto warned = std::find(mWarnedMissingClasses.begin(), mWarnedMissingClasses.end(), classHash);
+void script_runtime::keep_what_the_reload_drops(script_entry &entryValue) const {
+    const script_class_info *before = mClasses.find(entryValue.classHash);
+    if (before == nullptr) {
+        return;
+    }
+    const script_class_info *after = mClasses.find_staged(entryValue.classHash);
+    if (after == nullptr) {
+        entryValue.className = before->fullName;
+    }
+    // The staged fields are sorted by commit_staging alone, so find_field cannot search them yet.
+    const auto staysDescribed = [after](const script_field_info &field) {
+        return after != nullptr
+          && std::any_of(after->fields.begin(), after->fields.end(), [&field](const script_field_info &candidate) {
+                 return candidate.hash == field.hash;
+             });
+    };
+    // A null reference needs no mark: it is 0 in every form. Marked, it would tell a prefab instance from its asset.
+    // So the marks of the fields the class describes, which may be older than their values, are made anew.
+    const auto refers = [](ecs::entity value) {
+        return !value.is_null();
+    };
+    std::erase_if(entryValue.entityFields, [before](const std::string &name) {
+        const script_field_info *field = before->find_field(std::string_view(name));
+        return field != nullptr && is_entity_field(*field);
+    });
+    std::vector<std::string> references = {};
+    for (const script_field_info &field : before->fields) {
+        if (is_entity_field(field) && !staysDescribed(field)
+            && holds_entity(entryValue.fields.root()[field.name], refers)) {
+            references.push_back(field.name);
+        }
+    }
+    mark_entity_fields(entryValue, references);
+}
+
+void script_runtime::warn_missing_class_once(const script_entry &entryValue) {
+    const auto warned =
+      std::find(mWarnedMissingClasses.begin(), mWarnedMissingClasses.end(), entryValue.classHash);
     if (warned != mWarnedMissingClasses.end()) {
         return;
     }
-    mWarnedMissingClasses.push_back(classHash);
+    mWarnedMissingClasses.push_back(entryValue.classHash);
     CONJURE_LOG_WARN(
       LOG_SCRIPTING,
-      "script class {:#018x} is not in the loaded assembly; its entries keep their fields until it returns",
-      classHash
+      "script class {} is not in the loaded assembly; its entries keep their fields until it returns",
+      entryValue.className.empty() ? std::format("{:#018x}", entryValue.classHash)
+                                   : std::format("'{}'", entryValue.className)
     );
 }
 
@@ -2260,6 +2385,9 @@ bool script_runtime::remap_entry_entities(
   const std::function<ecs::entity(ecs::entity)> &remap
 ) {
     const script_class_info *info = mClasses.find(entryValue.classHash);
+    // Only an archive marks its references. Once they are real ids nothing tells them from other numbers, so the
+    // fields are remembered here, before the first rewrite.
+    mark_entity_fields(entryValue, find_archive_references(info, entryValue.fields.root()));
     if (info == nullptr && entryValue.entityFields.empty()) {
         return false;
     }
@@ -2278,7 +2406,7 @@ void script_runtime::write_set_entries_json(const script_set &set, core::json::w
         const script_class_info *info = mClasses.find(entryValue.classHash);
         out.begin_object();
         out.key("class");
-        out.value(info == nullptr ? std::string_view() : std::string_view(info->fullName));
+        out.value(std::string_view(info == nullptr ? entryValue.className : info->fullName));
         out.key("hash");
         out.value(entryValue.classHash);
         if (entryValue.has_flag(script_entry_flags::STARTED)) {
@@ -2291,10 +2419,11 @@ void script_runtime::write_set_entries_json(const script_set &set, core::json::w
             out.key("created");
             out.value(true);
         }
-        if (!entryValue.entityFields.empty()) {
+        const std::vector<std::string> entityFields = listed_entity_fields(info, entryValue);
+        if (!entityFields.empty()) {
             out.key("entityFields");
             out.begin_array();
-            for (const std::string &name : entryValue.entityFields) {
+            for (const std::string &name : entityFields) {
                 out.value(std::string_view(name));
             }
             out.end_array();
@@ -2343,12 +2472,9 @@ namespace {
             if (!item.is_object()) {
                 return core::error(core::error_code::INVALID_ARGUMENT, "every script entry must be an object");
             }
-            u64 classHash = 0;
-            if (item["hash"].is_number()) {
-                classHash = item["hash"].as_u64();
-            } else if (item["class"].is_string() && !item["class"].as_string().empty()) {
-                classHash = script_name_hash(item["class"].as_string());
-            }
+            const std::string_view className = item["class"].as_string();
+            const u64 nameHash = className.empty() ? 0 : script_name_hash(className);
+            const u64 classHash = item["hash"].is_number() ? item["hash"].as_u64() : nameHash;
             if (classHash == 0) {
                 return core::error(
                   core::error_code::INVALID_ARGUMENT,
@@ -2363,6 +2489,9 @@ namespace {
             }
             script_entry entryValue = {};
             entryValue.classHash = classHash;
+            if (nameHash == classHash) {
+                entryValue.className = std::string(className);
+            }
             const core::json::value fieldsValue = item["fields"];
             entryValue.fields =
               fieldsValue.is_object() ? core::json::document::from_value(fieldsValue) : core::json::document::object();

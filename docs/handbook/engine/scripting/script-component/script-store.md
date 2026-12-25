@@ -85,7 +85,7 @@ class CONJURE_API script_store
     <a href="../../core/types.html#symbol-u32">u32</a> handle,
     <a href="../../ecs/entity/entity.html">ecs::entity</a> owner = {});</code></pre></div>
 
-<p>Deep-copies a stored or parsed set: same class hashes, JSON and marked entity fields, no managed slots, flags reset to <code>CLASS_MISSING</code> where it was set. <code>INVALID_SET_HANDLE</code> for an invalid source.</p>
+<p>Deep-copies a stored or parsed set: same class hashes and names, JSON and marked entity fields, no managed slots, flags reset to <code>CLASS_MISSING</code> where it was set. <code>INVALID_SET_HANDLE</code> for an invalid source.</p>
 
 #### `contains` {#function-contains}
 

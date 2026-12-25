@@ -107,7 +107,9 @@ namespace conjure::engine {
         conjure::renderer::renderer *renderer = nullptr;  // nullptr when rendering disabled or compiled out
         conjure::physics::physics_world *physics = nullptr;
         conjure::audio::audio_engine *audio = nullptr;
-        conjure::scripting::script_runtime *scripting = nullptr;    // nullptr when disabled or unavailable (R27)
+        // nullptr when disabled, or unavailable outside an editor (R27). An editor without .NET has one that runs
+        // nothing and keeps the scripts of the scenes.
+        conjure::scripting::script_runtime *scripting = nullptr;
         conjure::modules::module_manager *modules = nullptr;        // registry() for reads; request_* for the editor
         diagnostics::check_registry *checks = nullptr;    // self-verifying samples (08_testing.md 2.5)
         const frame_stats *stats = nullptr;               // read by the editor profiler and diagnostics_frame_stats

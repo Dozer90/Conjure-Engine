@@ -77,6 +77,7 @@ u32 script_store::clone_set(u32 handle, ecs::entity owner) {
     for (const script_entry &entryValue : source->entries) {
         script_entry cloned = {};
         cloned.classHash = entryValue.classHash;
+        cloned.className = entryValue.className;
         cloned.managedSlot = INVALID_SLOT;
         cloned.fields = entryValue.fields;
         cloned.entityFields = entryValue.entityFields;

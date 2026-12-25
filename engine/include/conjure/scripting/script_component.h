@@ -74,12 +74,17 @@ namespace conjure::scripting {
 
     struct script_entry {
         u64 classHash = 0;
+        // The C# class's full name, or "" when only the hash is known. It keeps the name in the JSON form while the
+        // class is not loaded; the name of a loaded class comes from the class registry.
+        std::string className = {};
         i32 managedSlot = INVALID_SLOT;
         core::json::document fields = core::json::document::object();
-        // The top-level fields the authoring data marked as entity references (sorted, unique; "entityFields" in
-        // the JSON form): a number, or each element of an array, under such a name is a packed entity id that
-        // save, load, prefabs, snapshots and duplicates rewrite even while the class's metadata is not loaded (the
-        // null script host). A field the loaded class describes follows the class instead.
+        // The top-level fields known to hold entity references although no loaded class describes them (sorted,
+        // unique): a number, or each element of an array, under such a name is a packed entity id that save, load,
+        // prefabs, snapshots and duplicates rewrite. The names come from the authoring data (add_script), from the
+        // archive-local references of loaded JSON (find_archive_references) and from a class the last assembly load
+        // took away. A field the loaded class describes follows the class instead. "entityFields" in the JSON form
+        // lists these, and the described fields that hold a real id (script_runtime::serialize_entity_scripts).
         std::vector<std::string> entityFields = {};
         script_entry_flags flags = script_entry_flags::NONE;
 
@@ -156,8 +161,8 @@ namespace conjure::scripting {
             [[nodiscard]] u32 create_set(ecs::entity owner);
 
             /// <summary>
-            /// Deep-copies a stored or parsed set: same class hashes, JSON and marked entity fields, no managed
-            /// slots, flags reset to CLASS_MISSING where it was set. INVALID_SET_HANDLE for an invalid source.
+            /// Deep-copies a stored or parsed set: same class hashes and names, JSON and marked entity fields, no
+            /// managed slots, flags reset to CLASS_MISSING where it was set. INVALID_SET_HANDLE for an invalid source.
             /// </summary>
             [[nodiscard]] u32 clone_set(u32 handle, ecs::entity owner = {});
 
@@ -253,10 +258,10 @@ namespace conjure::scripting {
 
     /// <summary>
     /// The serializer hooks of the component: {"scripts":[{"class","hash","fields"}]} (plus "entityFields" for an
-    /// entry with marked entity fields). Loader threads parse into independent archive sets. On the main
-    /// thread, remapEntities rewrites the ENTITY fields of
-    /// every entry with the class schema and the marked fields the schema does not describe. Without a live
-    /// runtime writeJson writes {"scripts":[]} for a component without a set and fails with INVALID_STATE for
+    /// entry with entity references its class does not describe or that hold real ids). Loader threads parse into
+    /// independent archive sets. On the main thread, remapEntities rewrites the ENTITY fields of every entry with the
+    /// class schema, and the marked and archive-local references the schema does not describe. Without a live runtime
+    /// writeJson writes {"scripts":[]} for a component without a set and fails with INVALID_STATE for
     /// one with a set (its scripts would be lost), readJson fails with INVALID_STATE, remapEntities does nothing.
     /// </summary>
     [[nodiscard]] CONJURE_API ecs::component_serializer script_component_serializer() noexcept;

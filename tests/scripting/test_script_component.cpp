@@ -19,6 +19,7 @@
 #include <array>
 #include <format>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -37,6 +38,51 @@ namespace {
         entry.classHash = classHash;
         entry.fields = json(fieldsJson);
         return entry;
+    }
+
+    /// <summary>
+    /// Game.Linked: target is an entity, links a list of entities, count a whole number.
+    /// </summary>
+    [[nodiscard]] script_class_info linked_class() {
+        return make_class("Game.Linked", {}, {
+          make_field("target", script_field_kind::ENTITY, "0"),
+          make_field("links", script_field_kind::LIST, "[]", script_field_kind::ENTITY),
+          make_field("count", script_field_kind::INT64, "0"),
+        });
+    }
+
+    /// <summary>
+    /// The text a scene file or a prefab holds of these entities.
+    /// </summary>
+    [[nodiscard]] std::string captured(scripting_fixture &fixture, std::span<const ecs::entity> entities) {
+        core::result<ecs::entity_archive> archive = ecs::entity_archive::capture(fixture.world, entities);
+        CONJURE_REQUIRE_OK(archive);
+        core::json::writer out = {};
+        CONJURE_REQUIRE_OK(ecs::write_archive_json(archive.value(), out));
+        return out.finish();
+    }
+
+    /// <summary>
+    /// Loads such a text into the fixture's world: the new entities, in the order of the text.
+    /// </summary>
+    [[nodiscard]] std::vector<ecs::entity> loaded(scripting_fixture &fixture, const std::string &text) {
+        core::result<ecs::entity_archive> parsed = ecs::read_archive_json(json(text).root(), fixture.registry);
+        CONJURE_REQUIRE_OK(parsed);
+        const std::shared_ptr<const ecs::entity_archive> shared =
+          std::make_shared<const ecs::entity_archive>(std::move(parsed).value());
+        std::vector<ecs::entity> roots(1);
+        std::vector<ecs::entity> created = {};
+        CONJURE_REQUIRE_OK(fixture.world.instantiate_batch(shared, roots, nullptr, &created));
+        return created;
+    }
+
+    /// <summary>
+    /// The fields of an entity's only script.
+    /// </summary>
+    [[nodiscard]] core::json::document script_fields_of(scripting_fixture &fixture, ecs::entity entity) {
+        const std::vector<script_entry_id> scripts = fixture.runtime.scripts_of(entity);
+        REQUIRE(scripts.size() == 1);
+        return core::json::document::from_value(fixture.runtime.entry(scripts[0])->fields.root());
     }
 }
 
@@ -483,6 +529,147 @@ TEST_SUITE("scripting/script_component") {
             }
         }
         script_component_ops().destruct(&component, 1);
+    }
+
+    TEST_CASE("regression - #424 a script whose class is not loaded keeps the class's name") {
+        scripting_fixture fixture = {};
+        const u64 gone = hash_of("Game.Gone");
+        const auto rewritten = [](std::string_view text) {
+            script_component component = {};
+            CONJURE_REQUIRE_OK(script_component_serializer().readJson(&component, json(text).root()));
+            // Through a copy, as a scene's archive reaches the world.
+            script_component copy = {};
+            script_component_ops().copy(&copy, &component, 1);
+            core::json::writer out = {};
+            CONJURE_REQUIRE_OK(script_component_serializer().writeJson(&copy, out));
+            script_component_ops().destruct(&component, 1);
+            script_component_ops().destruct(&copy, 1);
+            return json(out.finish());
+        };
+        SUBCASE("beside its hash") {
+            const core::json::document written =
+              rewritten(std::format(R"({{"scripts":[{{"class":"Game.Gone","hash":{},"fields":{{}}}}]}})", gone));
+            CHECK(written.root()["scripts"][0]["class"].as_string() == "Game.Gone");
+            CHECK(written.root()["scripts"][0]["hash"].as_u64() == gone);
+        }
+        SUBCASE("alone") {
+            const core::json::document written = rewritten(R"({"scripts":[{"class":"Game.Gone","fields":{}}]})");
+            CHECK(written.root()["scripts"][0]["class"].as_string() == "Game.Gone");
+            CHECK(written.root()["scripts"][0]["hash"].as_u64() == gone);
+        }
+        SUBCASE("a name that does not fit the hash is dropped, the hash stays") {
+            const core::json::document written =
+              rewritten(std::format(R"({{"scripts":[{{"class":"Game.Other","hash":{},"fields":{{}}}}]}})", gone));
+            CHECK(written.root()["scripts"][0]["class"].as_string().empty());
+            CHECK(written.root()["scripts"][0]["hash"].as_u64() == gone);
+        }
+        SUBCASE("a loaded class gives its name to an entry that has only the hash") {
+            fixture.load_fake_classes({make_class("Game.Gone", {}, {})});
+            const core::json::document written =
+              rewritten(std::format(R"({{"scripts":[{{"class":"","hash":{},"fields":{{}}}}]}})", gone));
+            CHECK(written.root()["scripts"][0]["class"].as_string() == "Game.Gone");
+        }
+    }
+
+    TEST_CASE("regression - #424 entity references stay right through a load and a save without the class") {
+        const script_class_info linked = linked_class();
+        // Saved with the class: the class says which fields are references, so the file lists none.
+        std::string text = {};
+        {
+            scripting_fixture fixture = {};
+            fixture.load_fake_classes({linked});
+            const ecs::entity holder = fixture.create_entity();
+            const ecs::entity target = fixture.create_entity();
+            core::json::document fields = core::json::document::object();
+            fields.set("target", target.to_u64());
+            fields.set("links", core::json::array({target.to_u64(), 0, holder.to_u64()}));
+            fields.set("count", -1);
+            REQUIRE(fixture.runtime.add_script(holder, linked.hash, fields.root()).is_valid());
+            text = captured(fixture, std::array<ecs::entity, 2>{holder, target});
+            CHECK(text.find("entityFields") == std::string::npos);
+        }
+
+        // Opened without it. A new entity goes before the others, so every archive index moves with the save.
+        std::string moved = {};
+        {
+            scripting_fixture fixture = {};
+            const std::vector<ecs::entity> created = loaded(fixture, text);
+            REQUIRE(created.size() == 2);
+            const core::json::document script = script_fields_of(fixture, created[0]);
+            const core::json::value fields = script.root();
+            CHECK(entity_from_json(fields["target"]) == created[1]);
+            CHECK(entity_from_json(fields["links"][0]) == created[1]);
+            CHECK(entity_from_json(fields["links"][1]).is_null());
+            CHECK(entity_from_json(fields["links"][2]) == created[0]);
+            CHECK(fields["count"].as_i64() == -1);
+            const ecs::entity added = fixture.create_entity();
+            moved = captured(fixture, std::array<ecs::entity, 3>{added, created[0], created[1]});
+        }
+
+        // Opened with the class again: the same entities, and nothing of the detour is left in the next save.
+        scripting_fixture fixture = {};
+        fixture.load_fake_classes({linked});
+        const std::vector<ecs::entity> created = loaded(fixture, moved);
+        REQUIRE(created.size() == 3);
+        const core::json::document script = script_fields_of(fixture, created[1]);
+        const core::json::value fields = script.root();
+        CHECK(entity_from_json(fields["target"]) == created[2]);
+        CHECK(entity_from_json(fields["links"][0]) == created[2]);
+        CHECK(entity_from_json(fields["links"][1]).is_null());
+        CHECK(entity_from_json(fields["links"][2]) == created[1]);
+        CHECK(fields["count"].as_i64() == -1);
+        CHECK(captured(fixture, std::array<ecs::entity, 2>{created[1], created[2]}) == text);
+    }
+
+    TEST_CASE("regression - #424 a list of references with a deleted or outside entity in it stays right without the "
+              "class") {
+        // An entity that is not saved with the list, deleted or outside the prefab, keeps the real id it had. That one
+        // element hid the references beside it.
+        std::string text = {};
+        ecs::entity gone = {};
+        {
+            scripting_fixture fixture = {};
+            fixture.load_fake_classes({linked_class()});
+            const ecs::entity holder = fixture.create_entity();
+            const ecs::entity target = fixture.create_entity();
+            for (int count = 0; count < 5; ++count) {
+                gone = fixture.create_entity();
+            }
+            core::json::document fields = core::json::document::object();
+            fields.set("links", core::json::array({gone.to_u64(), target.to_u64()}));
+            REQUIRE(fixture.runtime.add_script(holder, hash_of("Game.Linked"), fields.root()).is_valid());
+            text = captured(fixture, std::array<ecs::entity, 2>{holder, target});
+        }
+        constexpr std::string_view MARK = R"("entityFields":["links"],)";
+        const usize mark = text.find(MARK);
+        SUBCASE("a file that marks the list") {
+            CHECK(mark != std::string::npos);
+        }
+        SUBCASE("a file written before lists were marked") {
+            if (mark != std::string::npos) {
+                text.erase(mark, MARK.size());
+            }
+        }
+
+        std::string moved = {};
+        {
+            scripting_fixture fixture = {};
+            const std::vector<ecs::entity> created = loaded(fixture, text);
+            REQUIRE(created.size() == 2);
+            const core::json::document fields = script_fields_of(fixture, created[0]);
+            CHECK(entity_from_json(fields.root()["links"][0]) == gone);
+            CHECK(entity_from_json(fields.root()["links"][1]) == created[1]);
+            const ecs::entity added = fixture.create_entity();
+            moved = captured(fixture, std::array<ecs::entity, 3>{added, created[0], created[1]});
+        }
+
+        scripting_fixture fixture = {};
+        fixture.load_fake_classes({linked_class()});
+        const std::vector<ecs::entity> created = loaded(fixture, moved);
+        REQUIRE(created.size() == 3);
+        const core::json::document fields = script_fields_of(fixture, created[1]);
+        CHECK(entity_from_json(fields.root()["links"][0]) == gone);
+        CHECK(entity_from_json(fields.root()["links"][1]) == created[2]);
     }
 
     TEST_CASE("regression - F759 saving typed fields keeps repeated names and unknown values intact") {

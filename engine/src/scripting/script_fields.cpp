@@ -924,6 +924,30 @@ core::json::document conjure::scripting::remap_marked_entity_fields_json(
     return result;
 }
 
+std::vector<std::string> conjure::scripting::find_archive_references(
+  const script_class_info *classInfo,
+  const core::json::value &fields
+) {
+    // Written with a fraction or an exponent, a number is a double, however large: is_integer() leaves it alone.
+    // A negative number has no unsigned form, so -1 is no reference either.
+    const auto isLocal = [](const core::json::value &value) {
+        return value.is_integer() && entity_from_json(value).is_archive_local();
+    };
+    std::vector<std::string> names = {};
+    if (!fields.is_object()) {
+        return names;
+    }
+    for (const core::json::member member : fields.members()) {
+        // One such id proves a list. An entity that is deleted, or outside the archive, stands in it as a real id.
+        const bool found = isLocal(member.item)
+          || (member.item.is_array() && std::any_of(member.item.begin(), member.item.end(), isLocal));
+        if (found && (classInfo == nullptr || classInfo->find_field(member.key) == nullptr)) {
+            names.emplace_back(member.key);
+        }
+    }
+    return names;
+}
+
 ecs::entity conjure::scripting::entity_from_json(const core::json::value &value) noexcept {
     if (!value.is_number()) {
         return ecs::NULL_ENTITY;

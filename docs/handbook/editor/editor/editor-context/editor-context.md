@@ -175,6 +175,12 @@ class CONJURE_API editor_context
 
 <div class="function-declaration" id="function-camera-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../editor-camera/editor-camera.html">editor_camera</a> &amp;camera() <span class="k">noexcept</span>;</code></pre></div>
 
+#### `can_run_scripts` {#function-can-run-scripts}
+
+<div class="function-declaration" id="function-can-run-scripts-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> can_run_scripts() <span class="k">noexcept</span>;</code></pre></div>
+
+<p>True when <code><a href="#function-scripting-1">scripting</a>()</code> can run the project&#x27;s scripts. False without one, and in an editor whose .NET is missing or did not start: its runtime only keeps the script components of the scenes it opens.</p>
+
 #### `cancel_held_export` {#function-cancel-held-export}
 
 <div class="function-declaration" id="function-cancel-held-export-1"><pre><code><span class="k">bool</span> cancel_held_export(
@@ -942,6 +948,12 @@ class CONJURE_API editor_context
 <div class="function-declaration" id="function-report-modules-failed-before-1"><pre><code><span class="k">void</span> report_modules_failed_before();</code></pre></div>
 
 <p>Logs an ERROR for each module that failed to load before this context existed. The first engine of an editor loads its modules before the Console listens to the log, which replays nothing, so without it the Console says nothing of a plugin that is missing, one that is not built yet for example. A later engine (rebind) starts with the Console listening.</p>
+
+#### `report_scripts_unavailable_before` {#function-report-scripts-unavailable-before}
+
+<div class="function-declaration" id="function-report-scripts-unavailable-before-1"><pre><code><span class="k">void</span> report_scripts_unavailable_before();</code></pre></div>
+
+<p>Logs one <code>WARN</code> when the open project&#x27;s scripts can&#x27;t run (<code>can_run_scripts</code>), for the same reason: the engine&#x27;s own warning of a missing .NET runtime came before the Console listened.</p>
 
 #### `requests_go_first` {#function-requests-go-first}
 

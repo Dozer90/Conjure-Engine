@@ -89,13 +89,20 @@ core::result<void> scripting_subsystem::startup(engine_context &context) {
 
     // Probed for the directory the host starts from: a self-contained export carries its own hostfxr there and
     // runs where no .NET is installed (code sweep A10-1).
-    const bool useNullHost = config.scripting.useNullHost;
+    bool useNullHost = config.scripting.useNullHost;
     if (!useNullHost && !scripting::is_runtime_available(scripting_subsystem_managed_directory(context, *mServices))) {
         if (config.scripting.required) {
             return core::make_error(engine_error::SCRIPT_RUNTIME_NOT_FOUND, "no .NET runtime was found (hostfxr)");
         }
-        CONJURE_LOG_WARN(LOG_ENGINE, "scripting: no .NET runtime found; scripting disabled");
-        return core::result<void>::success();
+        if (!config.editor) {
+            CONJURE_LOG_WARN(LOG_ENGINE, "scripting: no .NET runtime found; scripting disabled");
+            return core::result<void>::success();
+        }
+        // The editor saves what it opened. Only a script runtime knows the script component, so without one a scene's
+        // scripts would be raw text whose entity references go wrong with the next save. The null host runs no
+        // script, but the component and its data stay right.
+        CONJURE_LOG_WARN(LOG_ENGINE, "scripting: no .NET runtime found: scripts can't run");
+        useNullHost = true;
     }
 
     const scripting::script_backend backend =
@@ -176,8 +183,7 @@ core::result<void> scripting_subsystem::post_startup(engine_context &context) {
     const engine_config &config = *context.config;
 
     scripting::script_runtime_config runtimeConfig = {};
-    runtimeConfig.host.backend =
-      config.scripting.useNullHost ? scripting::script_backend::NULL_HOST : scripting::script_backend::DOTNET;
+    runtimeConfig.host.backend = mServices->scripting->backend();
     runtimeConfig.host.managedDirectory = scripting_subsystem_managed_directory(context, *mServices);
     runtimeConfig.initialMode = config.editor ? scripting::script_mode::EDIT : scripting::script_mode::PLAY;
 
@@ -201,13 +207,22 @@ core::result<void> scripting_subsystem::post_startup(engine_context &context) {
               : engine_error::SCRIPT_RUNTIME_INIT_FAILED;
             return core::make_error(code, "script runtime initialisation failed: {}", error.to_string());
         }
+        if (config.editor) {
+            // The disabled runtime runs nothing and keeps every script component with its data, as the null host does
+            // for an editor that found no .NET at all (startup).
+            CONJURE_LOG_WARN(LOG_ENGINE, "scripting: runtime unavailable, scripts can't run: {}", error.to_string());
+            return core::result<void>::success();
+        }
         CONJURE_LOG_WARN(LOG_ENGINE, "scripting: runtime unavailable, scripting disabled: {}", error.to_string());
         disable(context);
         return core::result<void>::success();
     }
     mInitialised = true;
 
-    if (!assemblyPath.empty()) {
+    // The null host that stands in for a missing .NET loads no game assembly: it could only pretend to.
+    const bool standsIn =
+      mServices->scripting->backend() == scripting::script_backend::NULL_HOST && !config.scripting.useNullHost;
+    if (!assemblyPath.empty() && !standsIn) {
         const core::result<void> loaded = mServices->scripting->load_game_assembly(assemblyPath);
         if (!loaded.has_value()) {
             if (config.scripting.required) {

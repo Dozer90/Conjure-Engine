@@ -354,11 +354,12 @@ namespace conjure::editor::ui {
             if (!scripts.has_value()) {
                 return std::nullopt;
             }
-            const std::string_view className = scripts.value().root()["scripts"][index]["class"].as_string();
-            if (className.empty()) {
+            const scripting::script_class_info *type =
+              script_class(context, scripts.value().root()["scripts"][index]["hash"].as_u64());
+            if (type == nullptr) {
                 return std::nullopt;
             }
-            return display::script_title(className);
+            return display::script_title(type->fullName);
         }
 #endif
 

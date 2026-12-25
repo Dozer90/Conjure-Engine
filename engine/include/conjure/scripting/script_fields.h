@@ -15,6 +15,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 // The field blob (docs/design/03_scripting.md 2.2, D7): the single wire format of apply_fields and
 // collect_fields.
@@ -280,6 +281,18 @@ namespace conjure::scripting {
       std::span<const std::string> entityFields,
       const core::json::value &fields,
       const std::function<ecs::entity(ecs::entity)> &remap
+    );
+
+    /// <summary>
+    /// The names of the top-level members of 'fields' that hold archive-local entity references and that 'classInfo'
+    /// does not describe (a null 'classInfo' describes none), in the order of the members. An archive marks its
+    /// references: such a member is an integer ecs::entity::is_archive_local() accepts, or an array with at least one
+    /// such integer. No script field type but Entity writes that number, so one proves the list; beside it may stand
+    /// null references (0) and the real ids of entities that are not in the archive.
+    /// </summary>
+    [[nodiscard]] CONJURE_API std::vector<std::string> find_archive_references(
+      const script_class_info *classInfo,
+      const core::json::value &fields
     );
 
     /// <summary>

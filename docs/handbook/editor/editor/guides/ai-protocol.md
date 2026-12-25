@@ -531,11 +531,11 @@ by guid instead, with `entityRefs`: an array of `{pointer, guid}`.
 - `guid` is the entity's guid, or `null` for no entity.
 - When a pointer names an element of an array field, every element of that array needs an entry of its own.
 
-The command looks the guids up each time it runs, so a redo lands on the entities that exist then. The fields it
-names are saved and loaded as entity references, even while the script class is not loaded: each saved script
-entry lists them under `"entityFields"`. A pointer that names nothing in `fields`, an element of a field that is
-not an array, an element left out or a malformed guid answers `INVALID_ARGS`, and a guid no entity carries
-answers `ENTITY_NOT_FOUND`. Nothing is attached then.
+The command looks the guids up each time it runs, so a redo lands on the entities that exist then. The fields it names
+are saved and loaded as entity references, even while the script class is not loaded: a saved script entry then lists
+them under `"entityFields"`. An entry read from the running editor lists every reference to an entity there. A
+pointer that names nothing in `fields`, an element of a field that is not an array, an element left out or a malformed
+guid answers `INVALID_ARGS`, and a guid no entity carries answers `ENTITY_NOT_FOUND`. Nothing is attached then.
 
 ```
 -> {"id":31,"cmd":"script.attach","args":{"entity":"FieldZoo","className":"Game.FieldZoo","fields":{"Link":0,"Links":[0,0]},"entityRefs":[{"pointer":"/Link","guid":"5b0f7a52-3c1e-4d7a-9f20-6a8e1c2d3b4f"},{"pointer":"/Links/0","guid":"5b0f7a52-3c1e-4d7a-9f20-6a8e1c2d3b4f"},{"pointer":"/Links/1","guid":null}]}}

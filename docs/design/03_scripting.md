@@ -487,17 +487,41 @@ same `field_value`. An `AssetRef` field, or a list of them, is drawn as asset sl
 (#417). `commit_staging` stores the numbers of a DOUBLE default as reals (`field_numbers`), as it did those
 of the single-precision kinds.
 
-Marked entity fields (`script_entry::entityFields`, `add_script`'s `entityFields` argument) keep references right
-while the class's metadata is not loaded (the null host, a class missing from the assembly). A saved script entry
-(the `{"scripts":[...]}` form `serialize_entity_scripts` and the serializer's `writeJson` write) carries them as
-`"entityFields"`: the sorted names of the top-level fields that hold packed entity ids, written only when there is
-at least one. `remap_entity_fields`, the serializer's `remapEntities` and the archive paths rewrite such a field
-through `remap_marked_entity_fields_json` when the class schema does not describe it: a number is one packed id, an
-array is remapped element by element (an element that is not a number becomes the null entity), any other value is
-left alone; a field the loaded class describes follows its schema instead. On read (`deserialize_entity_scripts`,
-`readJson`) a missing key marks nothing, an empty array marks nothing and is not written back, repeats are dropped
-and the names sorted; `null`, any other non-array, or an array holding a non-string or an empty name is
-`INVALID_ARGUMENT`, and the set is left untouched.
+An entry keeps its class's name (`script_entry::className`) while the class is not loaded: read from `"class"` when it
+fits the `"hash"` beside it (a name that does not is dropped, the hash decides), given by `add_script`'s form that takes
+a name, and written back as `"class"`. A loaded class always writes its own name.
+
+Marked entity fields (`script_entry::entityFields`) keep references right while the class's metadata is not loaded (the
+null host, a class missing from the assembly). Three things mark a field: `add_script`'s `entityFields` argument; the
+first remap of an archive, whose references are archive-local ids no other field kind writes (`find_archive_references`:
+a whole number, or a list with at least one such number, whatever stands beside it: the real id of a deleted entity, or
+of one outside the prefab, does not hide the others); and an assembly load that takes away the class or the field that
+described a reference.
+
+A saved script entry (the `{"scripts":[...]}` form `serialize_entity_scripts` and the serializer's `writeJson` write)
+names fields as `"entityFields"`, sorted and only when there is at least one. A field with entity references is named
+when no loaded class describes it, or when it holds at least one real id (not null, not archive-local). The second half
+is for the live form: undo, a restore or a copy may read it back after a reload took the class away, and then nothing
+else tells a real id from a number. A scene file written with its classes loaded names no field, unless one refers to an
+entity that is not in the file. An archive's own form lists its undescribed references the same way, so a prefab
+instance and its asset give the same text.
+
+`remap_entity_fields`, the serializer's `remapEntities` and the archive paths rewrite such a field through
+`remap_marked_entity_fields_json` when the class schema does not describe it: a number is one packed id, an array is
+remapped element by element (an element that is not a number becomes the null entity), any other value is left alone; a
+field the loaded class describes follows its schema instead. On read (`deserialize_entity_scripts`, `readJson`) a
+missing key marks nothing, an empty array marks nothing and is not written back, repeats are dropped and the names
+sorted; `null`, any other non-array, or an array holding a non-string or an empty name is `INVALID_ARGUMENT`, and the
+set is left untouched.
+
+Two limits:
+
+- A field whose type changed in the code follows its new type. When it was an `Entity` and is a `long` now, the file's
+  number is no reference any more, and a save does not renumber it. Changed back later, the field may name another
+  entity.
+- A file written before entries kept their class's name can hold an empty `"class"`. While the class is not loaded, a
+  prefab instance and its asset can then differ in that name, and the instance shows an override. It goes when the class
+  is loaded and the file is saved again.
 
 ### 3.7 Field discovery (managed reflection, per assembly load)
 
@@ -1002,10 +1026,11 @@ per frame. Vectors and quaternions are `System.Numerics`.
 
 | Failure | Behaviour |
 |---|---|
-| .NET runtime not installed / hostfxr missing | `initialise` fails with `RUNTIME_NOT_FOUND`; `script_runtime` stays `DISABLED`; entries keep JSON with slot -1; editor shows a "Scripting unavailable" banner and uses the null host; exported runtime shows message box and exits 3. |
+| .NET runtime not installed / hostfxr missing | The editor puts the null host in its place: the runtime is `READY`, runs nothing, and every entry keeps its JSON with slot -1. One WARN says that scripts can't run, again in the Console once a project is open; no class is reported as missing. `script.reload` and `script.gc` answer `NOT_AVAILABLE`. With `scripting.required`, as an exported game has it, the start fails with `SCRIPT_RUNTIME_NOT_FOUND`. |
+| .NET runtime found, but it does not start | `initialise` fails; the editor keeps the `script_runtime`, which stays `DISABLED`, and entries keep their JSON with slot -1. One WARN with the error, again in the Console without it. With `scripting.required` the start fails with `SCRIPT_RUNTIME_INIT_FAILED`. |
 | ABI size/version/hash mismatch (stale `Conjure.Managed.dll`) | `ABI_MISMATCH` logged with both hashes; runtime `DISABLED`. |
 | Game assembly missing or fails to load | `ASSEMBLY_LOAD_FAILED`; previous assembly (if any) keeps running; scenes load; inspector lists the entry's own fields under "Not in the loaded build." |
-| Class in scene not in assembly | `ENTRY_CLASS_MISSING`, warning once per class, JSON preserved; restored when the class returns. |
+| Class in scene not in assembly | `ENTRY_CLASS_MISSING`, warning once per class (none while the null host stands in for a missing .NET), JSON preserved; restored when the class returns. |
 | Field JSON unknown / type mismatch / blob corrupt | Default value, WARN naming entity, class, field; `FIELD_BLOB_INVALID` creates the instance with defaults. |
 | Exception in a callback | Logged with stack via `log_write(ERROR)`; third consecutive fault of that callback disables it (`script_mark_faulted` -> `ENTRY_FAULTED`, inspector badge). A success resets the counter. |
 | Exception in `OnCreate` | Instance kept (so `OnDestroy` symmetry holds) and all callbacks disabled. |

@@ -234,12 +234,30 @@ fields the class does not describe and every field of a class that is not loaded
 the class not loaded, an instance saved lately can therefore show an override against an older prefab although the
 values are the same; it goes when the class loads or the prefab is saved.
 
-When a class's description is not loaded (the null host, a class missing from the assembly), `add_script`'s
-`entityFields` argument marks which top-level fields hold entity ids. The entry saves them as `"entityFields"`, the
-sorted field names, written only when there is at least one, and `remap_marked_entity_fields_json` rewrites each one
-the class does not describe: a number as one entity, an array element by element (an element that is not a number
-becomes the null entity). On read an empty array marks nothing; `null`, any other non-array, or a name that is not a
-string or is empty fails with `INVALID_ARGUMENT` and leaves the marks as they were.
+An entry whose class is not loaded (the null host, a class missing from the assembly) keeps the class's name in
+`script_entry::className` and saves it as `"class"`. `"hash"` decides which class it is: a name that does not fit it is
+dropped when the entry is read.
+
+Without the class's description, marks say which top-level fields hold entity ids. Loading a scene or a prefab sets
+them: a file writes each reference as an archive-local id, a number no other field kind writes, and
+`find_archive_references` finds those before they become live ids. One in a list proves the list, whatever stands beside
+it: a deleted entity, or one outside the prefab, keeps the real id it had. An assembly load that takes a class or a
+field away sets them too, and `add_script`'s `entityFields` argument sets them by hand.
+
+The JSON form names fields as `"entityFields"`, sorted, only when there is at least one: a field with references that no
+loaded class describes, and a described one that holds a real id (not null, not archive-local). Undo, a restore or a
+copy may read a live entry's text back after a reload took the class away, and then nothing else tells such an id from a
+number. A scene file written with its classes loaded names no field, unless one refers to an entity that is not in the
+file. `remap_marked_entity_fields_json` rewrites each one the class does not describe: a number as one entity, an array
+element by element (an element that is not a number becomes the null entity). On read an empty array marks nothing;
+`null`, any other non-array, or a name that is not a string or is empty fails with `INVALID_ARGUMENT` and leaves the
+marks as they were.
+
+Two limits remain. A field whose type changed in the code follows its new type: when an `Entity` became a `long`, a save
+does not renumber the file's number, and changed back later, the field may name another entity. And a file written
+before entries kept their class's name can hold an empty `"class"`: while the class is not loaded, a prefab instance and
+its asset can differ in that name, and the instance shows an override until the class is loaded and the file is saved
+again.
 
 ## The class registry
 
@@ -281,14 +299,14 @@ buffer the bindings route structural requests into while the world is locked. A 
 | `void run_phase(script_phase, f32 deltaTime)`, `void flush_pending()`, `void dispatch_collision_events(span<const collision_event>)`, `void destroy_all(bool callOnDestroy)`, `void destroy_entities(span<const entity>, bool callOnDestroy)` | the frame |
 | `void set_ui_event_source(ui_event_source *)`, `void dispatch_ui_events()`; `ui_event_source::take_ui_events()`, `ui_events_dispatched(span<const conjure_ui_event_record>, i32 result)`; `ui_event_batch {records, payload}` | game UI events |
 | `void set_time_scale_source(function<f32()>)` | the pending time scale |
-| `script_entry_id add_script(entity, u64 classHash, const json::value &fields, span<const string> entityFields = {})`, `void remove_script(entity, script_entry_id)` | scripts |
+| `script_entry_id add_script(entity, u64 classHash, const json::value &fields, span<const string> entityFields = {})`, the same with `string_view className`, `void remove_script(entity, script_entry_id)` | scripts |
 | `void set_entity_name(entity, string_view)`, `string_view entity_name(entity) const`, `entity find_entity_by_name(string_view) const`, `void set_entity_name_source(entity_name_source *)` | names |
 | `result<void> set_field(script_entry_id, u64 fieldHash, const json::value &)`, `result<json::document> collect_entry_fields(script_entry_id)` | fields |
 | `result<json::document> serialize_entity_scripts(entity)`, `result<void> deserialize_entity_scripts(entity, const json::value &)`, `void remap_entity_fields(entity, const function<entity(entity)> &)` | JSON |
 | `vector<script_entry_id> scripts_of(entity) const`, `const script_entry *entry(script_entry_id) const`, `script_entry_id entry_of_slot(i32) const` | lookups |
 | `void request_entity_destroy(entity)` | `Entity.Destroy()` |
 | `result<u32> begin_query_scope(span<const u32> typeIds, conjure_query_scope &out)`, `void end_query_scope(u32)` | DOD scopes |
-| `const script_class_registry &classes() const`, `script_store &store()`, `script_host_status status() const`, `script_runtime_stats stats() const` | introspection |
+| `const script_class_registry &classes() const`, `script_store &store()`, `script_host_status status() const`, `script_backend backend() const`, `script_runtime_stats stats() const` | introspection |
 | `static script_runtime *active()` | the one live runtime |
 | `result<void> register_script_systems(ecs::scheduler &, script_runtime &, hot_reload_controller * = nullptr)` | `script_system.h` |
 | `u64 script_name_hash(string_view)` | `script_class_registry.h` |

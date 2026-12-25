@@ -140,20 +140,21 @@ alone.
 ### The component registration
 
 `register_script_component` registers `script_component` through `component_registry::register_described` with
-`component_type_desc {ops = script_component_ops(), serializer = script_component_serializer(), reflection =
-nullptr}`: the copy hook deep-copies the set, destruct frees it, `writeJson` / `readJson` carry
+`component_type_desc {ops = script_component_ops(), serializer = script_component_serializer(), reflection = nullptr}`:
+the copy hook deep-copies the set, destruct frees it, `writeJson` / `readJson` carry
 `{"scripts":[{"class","hash","fields"}]}` and `remapEntities` rewrites `ENTITY` fields through the class schema.
-An entry may also carry `"entityFields"`, the sorted names of the top-level fields that hold packed entity ids
-(`script_entry::entityFields`): `remap_marked_entity_fields_json` rewrites each one the class schema does not
-describe (a number as one id, an array element by element), so references survive save, load, prefabs and
-duplicates while the class's metadata is not loaded. On read, an empty array marks nothing and is not written back;
-`null`, any other non-array, or an array holding a non-string or an empty name is `INVALID_ARGUMENT` and leaves the
-set untouched.
-The ECS consults the hooks for every archive, scene file, prefab, snapshot and `component_to_json` path, which
-is how scripts cross the scene module without a dependency (`tests/integration/test_scripting_scene.cpp`).
-All hooks resolve the runtime through `script_runtime::active()`. Without a live runtime, the copy hook drops
-the set (WARN), destruct and `remapEntities` do nothing, and `readJson` as well as a `writeJson` of a component
-that has a set fail with `INVALID_STATE`, so a save never silently writes an empty script list.
+`"class"` keeps the class's name while the class is not loaded (`script_entry::className`). An entry may also carry
+`"entityFields"`, the sorted names of the top-level fields that hold packed entity ids and that no loaded class
+describes (`script_entry::entityFields`), or that hold a real id, neither null nor archive-local:
+`remap_marked_entity_fields_json` rewrites each one the class schema does not describe (a number as one id, an array
+element by element), so references survive save, load, prefabs, duplicates and undo while the class's metadata is not
+loaded. On read, an empty array marks nothing and is not written back; `null`, any
+other non-array, or an array holding a non-string or an empty name is `INVALID_ARGUMENT` and leaves the set untouched.
+The ECS consults the hooks for every archive, scene file, prefab, snapshot and `component_to_json` path, which is how
+scripts cross the scene module without a dependency (`tests/integration/test_scripting_scene.cpp`). All hooks resolve
+the runtime through `script_runtime::active()`. Without a live runtime, the copy hook drops the set (WARN), destruct and
+`remapEntities` do nothing, and `readJson` as well as a `writeJson` of a component that has a set fail with
+`INVALID_STATE`, so a save never silently writes an empty script list.
 
 ### Hot reload
 

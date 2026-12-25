@@ -398,6 +398,13 @@ namespace conjure::editor {
             [[nodiscard]] renderer::renderer *renderer() noexcept;
             [[nodiscard]] physics::physics_world *physics() noexcept;
             [[nodiscard]] scripting::script_runtime *scripting() noexcept;
+
+            /// <summary>
+            /// True when scripting() can run the project's scripts. False without one, and in an editor whose .NET is
+            /// missing or did not start: its runtime only keeps the script components of the scenes it opens.
+            /// </summary>
+            [[nodiscard]] bool can_run_scripts() noexcept;
+
             [[nodiscard]] modules::module_manager *modules() noexcept;
             [[nodiscard]] u64 frame_index() const noexcept;
 
@@ -1250,6 +1257,12 @@ namespace conjure::editor {
             /// later engine (rebind) starts with the Console listening.
             /// </summary>
             void report_modules_failed_before();
+
+            /// <summary>
+            /// Logs one WARN when the open project's scripts can't run (can_run_scripts), for the same reason: the
+            /// engine's own warning of a missing .NET runtime came before the Console listened.
+            /// </summary>
+            void report_scripts_unavailable_before();
             void forward_log_events();
 
             /// <summary>

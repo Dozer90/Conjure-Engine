@@ -70,6 +70,14 @@ kind: header
 
 <p>The value a script reads from this field when it starts: <code>own</code>, what the entity holds for it, where that fits the field (<code>is_value_compatible</code>), else the class default. An invalid <code>own</code> stands for a field the entity has no value for. The default is answered as it is registered: <code>null</code> where the class could not be created to read it.</p>
 
+#### `find_archive_references` {#function-find-archive-references}
+
+<div class="function-declaration" id="function-find-archive-references-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::vector&lt;std::string&gt; find_archive_references(
+    <span class="k">const</span> <a href="script-class-registry/script-class-info.html">script_class_info</a> *classInfo,
+    <span class="k">const</span> <a href="../core/json/value/json-value.html">core::json::value</a> &amp;fields);</code></pre></div>
+
+<p>The names of the top-level members of <code>fields</code> that hold archive-local entity references and that <code>classInfo</code> does not describe (a <code>null</code> <code>classInfo</code> describes none), in the order of the members. An archive marks its references: such a member is an integer <code>ecs::entity::is_archive_local()</code> accepts, or an array with at least one such integer. No script field type but Entity writes that number, so one proves the list; beside it may stand <code>null</code> references (0) and the real ids of entities that are not in the archive.</p>
+
 #### `is_value_compatible` {#function-is-value-compatible}
 
 <div class="function-declaration" id="function-is-value-compatible-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <span class="k">bool</span> is_value_compatible(

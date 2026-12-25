@@ -1088,7 +1088,7 @@ namespace conjure::editor::support {
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
             editor_context &context = invocation.context;
             scripting::script_runtime *runtime = context.scripting();
-            if (runtime == nullptr) {
+            if (runtime == nullptr || !context.can_run_scripts()) {
                 return not_available("the scripting runtime is not running");
             }
             // An explicit assembly wins. Otherwise a script.compile that succeeded makes its output the default
@@ -1152,7 +1152,7 @@ namespace conjure::editor::support {
         core::result<command_outcome> script_gc(command_invocation &invocation) {
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
             scripting::script_runtime *runtime = invocation.context.scripting();
-            if (runtime == nullptr) {
+            if (runtime == nullptr || !invocation.context.can_run_scripts()) {
                 return not_available("the scripting runtime is not running");
             }
             const conjure_managed_api &api = runtime->host().managed_api();
@@ -1360,7 +1360,7 @@ namespace conjure::editor::support {
             CONJURE_TRY_ASSIGN(const attach_fields attached, attach_fields_of(invocation, invocation.args["fields"]));
             const scripting::script_entry_id entry = runtime->add_script(
               entity,
-              scripting::script_name_hash(className),
+              className,
               attached.fields.root(),
               attached.entityFields
             );

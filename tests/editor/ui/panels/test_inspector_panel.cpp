@@ -37,6 +37,7 @@
 #include "conjure/editor/ui/imgui_frame_scope.h"
 #include "conjure/editor/ui/panels/inspector_panel.h"
 #include "conjure/editor/ui/property_drawer.h"
+#include "conjure/engine/engine_config.h"
 #include "conjure/engine/engine_context.h"
 #include "conjure/modules/module_manager.h"
 #include "conjure/scene/components.h"
@@ -706,7 +707,7 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         REQUIRE(section_of(SPRITE) != nullptr);
         CHECK(text_of(*section_of(SPRITE)) == "Sprite");
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
-        // A class the runtime does not know has no name in the component (its hash alone): the component's title.
+        // A class the runtime does not know gives no title: the component's own.
         REQUIRE(section_of(SCRIPT_SECTION) != nullptr);
         CHECK(text_of(*section_of(SCRIPT_SECTION)) == "Script");
         CHECK(inside(kit::widget_kind::LABEL, section_of(SCRIPT_SECTION)->bounds) == nullptr);
@@ -2415,6 +2416,37 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         CHECK(label_shown("Scripting is unavailable."));
         CHECK_FALSE(label_shown("Not in the loaded build."));
         CHECK_FALSE(label_shown("Choose Assets > Compile scripts."));
+    }
+
+    TEST_CASE("regression - #424 an editor without .NET says that scripting is unavailable, not to compile") {
+        engine::engine_config config = {};
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Scripted");
+        (void) editor.ok("script.attach", core::json::object({
+          {"entity", guid},
+          {"className", "Game.Mover"},
+          {"fields", core::json::object({{"speed", 2}})},
+        }));
+        select(editor, guid);
+        // The null host nobody asked for is what an editor has that found no .NET. It is READY all the same.
+        engine::engine_context &services = editor.context().engine().context();
+        REQUIRE(services.config != nullptr);
+        config = *services.config;
+        config.scripting.useNullHost = false;
+        services.config = &config;
+        REQUIRE(editor.context().scripting()->status() == scripting::script_host_status::READY);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        CHECK(label_shown("Scripting is unavailable."));
+        CHECK_FALSE(label_shown("Not in the loaded build."));
+        CHECK_FALSE(label_shown("Choose Assets > Compile scripts."));
+        CHECK(script_row_names(SCRIPT_SECTION) == std::vector<std::string>{"speed"});
+        REQUIRE(section_of(SCRIPT_SECTION) != nullptr);
+        CHECK(text_of(*section_of(SCRIPT_SECTION)) == "Script");
     }
 
     TEST_CASE("inspector_panel - No fields. is what a script without a field to list says") {

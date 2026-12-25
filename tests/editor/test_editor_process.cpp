@@ -12,6 +12,7 @@
 #include "conjure/core/process.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/core/vfs/native_file_system.h"
+#include "conjure/ecs/entity.h"
 #include "conjure/editor/headless_runner.h"
 #include "conjure/editor/protocol/protocol_message.h"
 #include "conjure/engine/exit_code.h"
@@ -25,6 +26,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 // The real executable (docs/design/08_testing.md 6.3 item 8, label process): conjure_editor --headless --exec runs
@@ -72,7 +74,8 @@ namespace {
       const std::string &executable,
       const std::vector<std::string> &arguments,
       f64 timeoutSeconds = 600.0,
-      const std::filesystem::path &workingDirectory = {}
+      const std::filesystem::path &workingDirectory = {},
+      std::vector<std::pair<std::string, std::string>> environment = {}
     ) {
         const testing::temp_directory trustStore = {};
         const testing::temp_directory userConfig = {};
@@ -87,6 +90,7 @@ namespace {
         desc.arguments.push_back(path_argument(userConfig.path()));
         desc.timeoutSeconds = timeoutSeconds;
         desc.workingDirectory = workingDirectory;
+        desc.environment = std::move(environment);
         core::result<core::process_result> result = core::process::run(desc);
         REQUIRE_MESSAGE(result.has_value(), testing::describe_error(result));
         return std::move(result).value();
@@ -205,6 +209,90 @@ namespace {
 TEST_SUITE("editor/editor_process") {
 
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    TEST_CASE("regression - #424 editor_process an editor without a .NET runtime keeps a script's entity reference "
+      "[process]") {
+        const std::string executable = CONJURE_EDITOR_EXECUTABLE;
+        REQUIRE_MESSAGE(!executable.empty(), "the conjure_editor executable path was not configured");
+        testing::temp_directory directory = {};
+        const std::filesystem::path project = directory.path() / "project";
+        // The project names a game assembly, as every one with scripts does.
+        editor_test::write_project(
+          project,
+          "process_test",
+          R"("scripting": {"assembly": "scripts/bin/Debug/Game.dll"})"
+        );
+        // Holder's script refers to Target, the archive's entity 2. Without Spare it is entity 1.
+        const std::filesystem::path scene = project / "assets" / "scenes" / "kept.scene.json";
+        std::filesystem::create_directories(scene.parent_path());
+        write_text(scene, std::format(
+          R"({{"format":"conjure.scene","version":1,"name":"kept","settings":{{}},"roots":[)"
+          R"("00000000-0000-4000-8000-000000000001","00000000-0000-4000-8000-000000000002",)"
+          R"("00000000-0000-4000-8000-000000000003"],"archive":{{"entities":[)"
+          R"({{"components":{{"conjure.scene.name":{{"value":"Spare"}},)"
+          R"("conjure.scene.guid":{{"value":"00000000-0000-4000-8000-000000000001"}}}}}},)"
+          R"({{"components":{{"conjure.scene.name":{{"value":"Holder"}},)"
+          R"("conjure.scene.guid":{{"value":"00000000-0000-4000-8000-000000000002"}},)"
+          R"("conjure.scripting.script_component":{{"scripts":[{{"class":"Game.Follower","fields":{{"Target":{}}}}}]}})"
+          R"(}}}},)"
+          R"({{"components":{{"conjure.scene.name":{{"value":"Target"}},)"
+          R"("conjure.scene.guid":{{"value":"00000000-0000-4000-8000-000000000003"}}}}}}]}}}})",
+          ecs::entity::archive_local(2).to_u64()
+        ));
+        const std::filesystem::path commands = directory.path() / "keep.json";
+        write_text(commands, R"([{"cmd":"scene.open","args":{"path":"scenes/kept"}},)"
+          R"({"cmd":"entity.destroy","args":{"entity":"00000000-0000-4000-8000-000000000001"}},)"
+          R"({"cmd":"play.start"},{"cmd":"play.stop"},{"cmd":"scene.save"}])");
+        // The .NET host is pointed at an empty directory, which is all a machine without .NET is to it.
+        const std::filesystem::path emptyRoot = directory.path() / "no_dotnet";
+        std::filesystem::create_directories(emptyRoot);
+        const std::u8string native = emptyRoot.u8string();
+        const std::string root(native.begin(), native.end());
+        const auto run_commands = [&](const std::filesystem::path &file) {
+            return run_editor_at(
+              executable,
+              {
+                "--headless", "--dotnet", "--project", path_argument(project), "--trust-project",
+                "--exec", path_argument(file), "--ai-port", "0",
+              },
+              600.0,
+              {},
+              {{"DOTNET_ROOT", root}, {"DOTNET_ROOT_X64", root}, {"DOTNET_ROOT_ARM64", root}}
+            );
+        };
+        const core::process_result result = run_commands(commands);
+        REQUIRE_MESSAGE(result.exitCode == 0, result.standardOutput << result.standardError);
+        if (result.standardError.find("no .NET runtime found: scripts can't run") != std::string::npos) {
+            // What stands in for .NET loads no game assembly and never claims to have.
+            CHECK_MESSAGE(result.standardError.find("Game.dll") == std::string::npos, result.standardError);
+            // Play does not ask, class by class, for an assembly that can't be loaded here.
+            CHECK_MESSAGE(
+              result.standardError.find("is not in the loaded assembly") == std::string::npos,
+              result.standardError
+            );
+            const std::filesystem::path reload = directory.path() / "reload.json";
+            write_text(reload, R"([{"cmd":"script.reload"}])");
+            const core::process_result refused = run_commands(reload);
+            CHECK(refused.exitCode != 0);
+            CHECK(refused.standardOutput.find("the scripting runtime is not running") != std::string::npos);
+        } else {
+            MESSAGE(
+              "the .NET host of this machine found a runtime although DOTNET_ROOT names an empty directory; "
+              "the editor without a runtime could not be exercised here"
+            );
+        }
+
+        const core::json::document saved =
+          core::json::document::parse(editor_test::read_text_file(scene)).value();
+        const core::json::value entities = saved.root()["archive"]["entities"];
+        REQUIRE(entities.size() == 2);
+        const core::json::value holder = entities[0]["components"];
+        REQUIRE(holder["conjure.scene.name"]["value"].as_string() == "Holder");
+        REQUIRE(entities[1]["components"]["conjure.scene.name"]["value"].as_string() == "Target");
+        const core::json::value script = holder["conjure.scripting.script_component"]["scripts"][0];
+        CHECK(script["class"].as_string() == "Game.Follower");
+        CHECK(script["fields"]["Target"].as_u64() == ecs::entity::archive_local(1).to_u64());
+    }
+
     TEST_CASE("editor_process - conjure_editor builds Grid Sweeper headless and saves the same scene as the in-process "
       "run [process]") {
         const std::string executable = CONJURE_EDITOR_EXECUTABLE;

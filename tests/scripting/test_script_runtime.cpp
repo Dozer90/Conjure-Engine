@@ -27,6 +27,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <format>
 #include <memory>
 #include <span>
 #include <string>
@@ -751,7 +752,7 @@ TEST_SUITE("scripting/script_runtime") {
             CONJURE_REQUIRE_OK(fixture.runtime.reload_game_assembly({}));
             CHECK_FALSE(fixture.runtime.entry(created)->is_live());
             CHECK(fixture.runtime.entry(created)->has_flag(script_entry_flags::CREATED));
-            CHECK(logs.contains(core::log_level::WARN, "is not in the loaded assembly"));
+            CHECK(logs.contains(core::log_level::WARN, "script class 'Game.Player' is not in the loaded assembly"));
 
             fixture.null_host().add_fake_class(player_class());
             CONJURE_REQUIRE_OK(fixture.runtime.reload_game_assembly({}));
@@ -1580,6 +1581,106 @@ TEST_SUITE("scripting/script_runtime") {
             const script_entry_id id = fixture.runtime.add_script(entity, hash_of("Game.Unloaded"), fields.root());
             fixture.runtime.remap_entity_fields(entity, swap);
             CHECK(fixture.runtime.entry(id)->fields.root()["link"].as_u64() == before.to_u64());
+        }
+    }
+
+    TEST_CASE("script_runtime - add_script by name keeps the name, and the missing-class warning says it") {
+        log_capture logs = {};
+        scripting_fixture fixture = {};
+        fixture.load_fake_classes({});
+        fixture.runtime.set_mode(script_mode::PLAY);
+        const ecs::entity entity = fixture.create_entity();
+        const script_entry_id named = fixture.runtime.add_script(entity, "Game.Gone", {});
+        REQUIRE(fixture.runtime.entry(named) != nullptr);
+        CHECK(fixture.runtime.entry(named)->classHash == hash_of("Game.Gone"));
+        CHECK(fixture.runtime.entry(named)->className == "Game.Gone");
+        static_cast<void>(fixture.runtime.add_script(entity, hash_of("Game.Nameless"), {}));
+        fixture.runtime.flush_pending();
+        CHECK(logs.contains(core::log_level::WARN, "script class 'Game.Gone' is not in the loaded assembly"));
+        CHECK(logs.contains(
+          core::log_level::WARN,
+          std::format("script class {:#018x} is not in the loaded assembly", hash_of("Game.Nameless"))
+        ));
+    }
+
+    TEST_CASE("regression - #424 a null host without an assembly marks a missing class and does not warn about it") {
+        // An editor without .NET plays on a null host that never loads an assembly. Its start-up said that scripts
+        // can't run, and compiling them, which is what the warning asks for, would not help.
+        log_capture logs = {};
+        scripting_fixture fixture = {};
+        fixture.runtime.set_mode(script_mode::PLAY);
+        const script_entry_id id = fixture.runtime.add_script(fixture.create_entity(), "Game.Gone", {});
+        fixture.runtime.flush_pending();
+        REQUIRE(fixture.runtime.entry(id) != nullptr);
+        CHECK(fixture.runtime.entry(id)->has_flag(script_entry_flags::CLASS_MISSING));
+        CHECK_FALSE(logs.contains(core::log_level::WARN, "is not in the loaded assembly"));
+    }
+
+    TEST_CASE("regression - #424 a reload that drops a class or a field keeps the name and the references") {
+        const auto linked = [](std::vector<script_field_info> fields) {
+            return make_class("Game.Linked", {}, std::move(fields));
+        };
+        scripting_fixture fixture = {};
+        fixture.load_fake_classes({linked({
+          make_field("target", script_field_kind::ENTITY, "0"),
+          make_field("links", script_field_kind::LIST, "[]", script_field_kind::ENTITY),
+          make_field("empty", script_field_kind::ENTITY, "0"),
+          make_field("count", script_field_kind::INT64, "0"),
+        })});
+        const ecs::entity entity = fixture.create_entity();
+        const ecs::entity buddy = fixture.create_entity();
+        core::json::document fields = core::json::document::object();
+        fields.set("target", buddy.to_u64());
+        fields.set("links", core::json::array({0, buddy.to_u64()}));
+        fields.set("empty", 0);
+        fields.set("count", buddy.to_u64());
+        // As the managed side adds it: by hash alone.
+        const script_entry_id id = fixture.runtime.add_script(entity, hash_of("Game.Linked"), fields.root());
+        REQUIRE(id.is_valid());
+        const auto saved = [&fixture, entity]() {
+            core::result<core::json::document> scripts = fixture.runtime.serialize_entity_scripts(entity);
+            CONJURE_REQUIRE_OK(scripts);
+            return core::json::document::from_value(scripts->root()["scripts"][0]);
+        };
+        const auto names = [](const core::json::document &script) {
+            std::vector<std::string> result = {};
+            for (const core::json::value name : script.root()["entityFields"]) {
+                result.emplace_back(name.as_string());
+            }
+            return result;
+        };
+        // Live ids look like any other number, so the live form names its references even while the class says which
+        // they are: undo may bring this text back after the class is gone. A null reference needs no name.
+        const std::vector<std::string> both = {"links", "target"};
+        CHECK(names(saved()) == both);
+        CHECK(fixture.runtime.entry(id)->entityFields.empty());
+
+        SUBCASE("the class is gone") {
+            REQUIRE(fixture.null_host().remove_fake_class(hash_of("Game.Linked")));
+            CONJURE_REQUIRE_OK(fixture.runtime.reload_game_assembly({}));
+            const core::json::document script = saved();
+            CHECK(script.root()["class"].as_string() == "Game.Linked");
+            CHECK(names(script) == both);
+        }
+        SUBCASE("the class stays and one of its fields is gone") {
+            REQUIRE(fixture.null_host().remove_fake_class(hash_of("Game.Linked")));
+            fixture.load_fake_classes({linked({make_field("target", script_field_kind::ENTITY, "0")})});
+            CHECK(fixture.runtime.entry(id)->entityFields == std::vector<std::string>{"links"});
+            CHECK(names(saved()) == both);
+        }
+        SUBCASE("a reference that was set to null since is forgotten") {
+            core::json::document cleared = core::json::document::object();
+            cleared.set("hash", hash_of("Game.Linked"));
+            cleared.set("entityFields", core::json::array({"links", "target"}));
+            cleared.set("fields", core::json::object({
+              {"target", 0},
+              {"links", core::json::array({buddy.to_u64()})},
+            }));
+            const core::json::document scripts = core::json::object({{"scripts", core::json::array({cleared})}});
+            CONJURE_REQUIRE_OK(fixture.runtime.deserialize_entity_scripts(entity, scripts.root()));
+            REQUIRE(fixture.null_host().remove_fake_class(hash_of("Game.Linked")));
+            CONJURE_REQUIRE_OK(fixture.runtime.reload_game_assembly({}));
+            CHECK(names(saved()) == std::vector<std::string>{"links"});
         }
     }
 

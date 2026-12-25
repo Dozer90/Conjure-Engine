@@ -467,7 +467,7 @@ TEST_SUITE("editor/ui/panels/persist_panel") {
         CHECK(summary_of(editor, 5) == "0.20000000298023224");
         CHECK(summary_of(editor, 6) == "0.2");
         // Named as people see them: a script's field under its class's own name, "Script" for a class the runtime
-        // does not know (its JSON names no class).
+        // does not know.
         CHECK(persist_panel::target_title(editor.context(), pins(editor)[0]) == "Tint > Alpha");
         CHECK(persist_panel::target_title(editor.context(), pins(editor)[2]) == "Tint > Tint");
         CHECK(persist_panel::target_title(editor.context(), pins(editor)[4]) == "Script > Aim");

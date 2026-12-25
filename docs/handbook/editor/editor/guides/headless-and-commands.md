@@ -661,7 +661,7 @@ for a prefab instance the pinned root guid also decides the guids of its other e
 `script.attach`, `component.set` and `component.add` take `entityRefs`, an array of `{pointer, guid}` whose pointers
 are relative to the value they write (`fields` for `script.attach`, `value` for the other two), and look the guids up
 each time they run, so a redo lands on the entities that exist then. `script.attach` also marks the fields it names
-as entity references, which each saved script entry lists under `"entityFields"`
+as entity references, which a saved script entry lists under `"entityFields"` while its class is not loaded
 ([Attaching scripts](ai-protocol.md#attaching-scripts)).
 
 `reflection_path::parse("transform.position.x")` splits a component (an alias, a unique registered-name suffix or

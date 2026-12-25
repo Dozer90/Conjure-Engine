@@ -26,6 +26,10 @@
 #include "conjure/engine/engine_context.h"
 #include "conjure/engine/export.h"
 #include "conjure/engine/project.h"
+#include "conjure/scene/hierarchy.h"
+#include "conjure/scene/prefab.h"
+#include "conjure/scene/scene.h"
+
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     #include "conjure/scripting/null_script_host.h"
     #include "conjure/scripting/script_class_registry.h"
@@ -41,6 +45,7 @@
 #include <fstream>
 #include <iterator>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -64,6 +69,45 @@ namespace {
     }
 
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    /// <summary>
+    /// Makes these script classes, and only these, known to the editor's runtime, as an assembly load does.
+    /// </summary>
+    void set_known_script_classes(
+      editor_test::headless_editor &editor,
+      std::vector<scripting::script_class_info> types
+    ) {
+        scripting::script_class_registry &classes =
+          CONJURE_REQUIRE_NOT_NULL(editor.context().scripting()).classes_mutable();
+        classes.begin_staging();
+        for (scripting::script_class_info &type : types) {
+            CONJURE_REQUIRE_OK(classes.stage_class(std::move(type)));
+        }
+        classes.commit_staging();
+    }
+
+    /// <summary>
+    /// Game.Follower: Target is an entity, Others a list of entities.
+    /// </summary>
+    [[nodiscard]] scripting::script_class_info follower_class() {
+        scripting::script_class_info type = {};
+        type.fullName = "Game.Follower";
+        type.hash = scripting::script_name_hash(type.fullName);
+        scripting::script_field_info target = {};
+        target.name = "Target";
+        target.hash = scripting::script_name_hash(target.name);
+        target.kind = scripting::script_field_kind::ENTITY;
+        target.defaultValue = core::json::document::parse("0").value();
+        scripting::script_field_info others = {};
+        others.name = "Others";
+        others.hash = scripting::script_name_hash(others.name);
+        others.kind = scripting::script_field_kind::LIST;
+        others.elementKind = scripting::script_field_kind::ENTITY;
+        others.defaultValue = core::json::document::array();
+        type.fields.push_back(std::move(target));
+        type.fields.push_back(std::move(others));
+        return type;
+    }
+
     /// <summary>
     /// dotnet build of the generated project against the SDK built with this tree (the way script.compile
     /// runs it, without going through the editor).
@@ -1340,6 +1384,191 @@ TEST_SUITE("editor/commands_script") {
             const core::json::document fields = zoo_fields();
             CHECK(fields.root()["Link"].as_u64() == restored);
         }
+    }
+
+    TEST_CASE("regression - #424 a scene opened and saved without its script's class keeps the class's name and the "
+              "script's references") {
+        editor_test::headless_editor editor = {};
+        const std::string spare = editor.create_entity("Spare");
+        const std::string holder = editor.create_entity("Holder");
+        const std::string target = editor.create_entity("Target");
+        const auto packed_id = [&editor](const std::string &guid) {
+            return editor.scene().find_guid(core::uuid::parse(guid).value()).to_u64();
+        };
+        const auto script_of = [&editor](const std::string &guid) {
+            const core::json::document value =
+              editor.ok("component.get", core::json::object({{"entity", guid}, {"path", "script"}}));
+            return core::json::document::from_value(value.root()["value"]["scripts"][0]);
+        };
+        set_known_script_classes(editor, {follower_class()});
+        (void) editor.ok("script.attach", core::json::object({
+          {"entity", holder},
+          {"className", "Game.Follower"},
+          {"fields", core::json::object({
+            {"Target", packed_id(target)},
+            {"Others", core::json::array({packed_id(target), packed_id(holder)})},
+          })},
+        }));
+        (void) editor.ok("scene.save");
+
+        // The script does not compile today: the scene is opened, an entity before the others goes, and it is saved.
+        set_known_script_classes(editor, {});
+        (void) editor.ok("scene.open", core::json::object({{"path", "scenes/test"}}));
+        CHECK(script_of(holder).root()["class"].as_string() == "Game.Follower");
+        CHECK(script_of(holder).root()["fields"]["Target"].as_u64() == packed_id(target));
+        // A class nobody has loaded yet can be attached, and keeps its name too.
+        (void) editor.ok("script.attach", core::json::object({{"entity", target}, {"className", "Game.Later"}}));
+        CHECK(script_of(target).root()["class"].as_string() == "Game.Later");
+        (void) editor.ok("entity.destroy", core::json::object({{"entity", spare}}));
+        (void) editor.ok("scene.save");
+        const std::string saved = editor_test::read_text_file(editor_test::test_scene_file(editor));
+        CHECK(saved.find(R"("class":"Game.Follower")") != std::string::npos);
+
+        set_known_script_classes(editor, {follower_class()});
+        (void) editor.ok("scene.open", core::json::object({{"path", "scenes/test"}}));
+        const core::json::document script = script_of(holder);
+        CHECK(script.root()["fields"]["Target"].as_u64() == packed_id(target));
+        CHECK(script.root()["fields"]["Others"][0].as_u64() == packed_id(target));
+        CHECK(script.root()["fields"]["Others"][1].as_u64() == packed_id(holder));
+    }
+
+    TEST_CASE("regression - #424 undo after a reload without the script's class keeps the script's references") {
+        // What undo brings back was written while the class was loaded, and the class was all that told a reference
+        // from a number. The next save then wrote the ids of this session.
+        editor_test::headless_editor editor = {};
+        const std::string spare = editor.create_entity("Spare");
+        const std::string holder = editor.create_entity("Holder");
+        const std::string target = editor.create_entity("Target");
+        const auto packed_id = [&editor](const std::string &guid) {
+            return editor.scene().find_guid(core::uuid::parse(guid).value()).to_u64();
+        };
+        scripting::script_runtime &runtime = CONJURE_REQUIRE_NOT_NULL(editor.context().scripting());
+        REQUIRE(runtime.backend() == scripting::script_backend::NULL_HOST);
+        scripting::null_script_host &host = static_cast<scripting::null_script_host &>(runtime.host());
+        host.add_fake_class(follower_class());
+        CONJURE_REQUIRE_OK(runtime.load_game_assembly({}));
+        (void) editor.ok("script.attach", core::json::object({
+          {"entity", holder},
+          {"className", "Game.Follower"},
+          {"fields", core::json::object({
+            {"Target", packed_id(target)},
+            {"Others", core::json::array({packed_id(target), packed_id(holder)})},
+          })},
+        }));
+
+        SUBCASE("of an edit of the component") {
+            const core::json::document cleared = core::json::object({
+              {"class", "Game.Follower"},
+              {"fields", core::json::object({{"Target", 0}, {"Others", core::json::array({})}})},
+            });
+            (void) editor.ok("component.set", core::json::object({
+              {"entity", holder},
+              {"path", "script"},
+              {"value", core::json::object({{"scripts", core::json::array({cleared})}})},
+            }));
+        }
+        SUBCASE("of a removed component") {
+            (void) editor.ok("component.remove", core::json::object({{"entity", holder}, {"type", "script"}}));
+        }
+        SUBCASE("of a deleted entity whose script refers outside it") {
+            (void) editor.ok("entity.destroy", core::json::object({{"entity", holder}}));
+        }
+        REQUIRE(host.remove_fake_class(scripting::script_name_hash("Game.Follower")));
+        CONJURE_REQUIRE_OK(runtime.reload_game_assembly({}));
+        (void) editor.ok("history.undo");
+        // An entity saved before the others goes, so every reference in the file has to move.
+        (void) editor.ok("entity.destroy", core::json::object({{"entity", spare}}));
+        (void) editor.ok("scene.save");
+
+        host.add_fake_class(follower_class());
+        CONJURE_REQUIRE_OK(runtime.reload_game_assembly({}));
+        (void) editor.ok("scene.open", core::json::object({{"path", "scenes/test"}}));
+        const core::json::document value =
+          editor.ok("component.get", core::json::object({{"entity", holder}, {"path", "script"}}));
+        const core::json::value fields = value.root()["value"]["scripts"][0]["fields"];
+        CHECK(fields["Target"].as_u64() == packed_id(target));
+        CHECK(fields["Others"][0].as_u64() == packed_id(target));
+        CHECK(fields["Others"][1].as_u64() == packed_id(holder));
+    }
+
+    TEST_CASE("regression - #424 a prefab whose list names an entity outside it is placed right without the class") {
+        editor_test::headless_editor editor = {};
+        const std::string outside = editor.create_entity("Outside");
+        const std::string holder = editor.create_entity("Holder");
+        const std::string target = editor.create_entity("Target", holder);
+        const auto entity_of = [&editor](const std::string &guid) {
+            return editor.scene().find_guid(core::uuid::parse(guid).value());
+        };
+        set_known_script_classes(editor, {follower_class()});
+        (void) editor.ok("script.attach", core::json::object({
+          {"entity", holder},
+          {"className", "Game.Follower"},
+          {"fields", core::json::object({
+            {"Others", core::json::array({entity_of(outside).to_u64(), entity_of(target).to_u64()})},
+          })},
+        }));
+        const core::json::document created =
+          editor.ok("prefab.create", core::json::object({{"entity", holder}, {"path", "holder"}}));
+        const std::string prefab = std::string(created.root()["uuid"].as_string());
+
+        set_known_script_classes(editor, {});
+        const core::json::document placed =
+          editor.ok("prefab.instantiate", core::json::object({{"prefab", prefab}}));
+        const std::string copy = std::string(placed.root()["guids"][0].as_string());
+        const std::span<const ecs::entity> children = editor.scene().tree().children_of(entity_of(copy));
+        REQUIRE(children.size() == 1);
+        const core::json::document value =
+          editor.ok("component.get", core::json::object({{"entity", copy}, {"path", "script"}}));
+        const core::json::value others = value.root()["value"]["scripts"][0]["fields"]["Others"];
+        CHECK(others[0].as_u64() == entity_of(outside).to_u64());
+        CHECK(others[1].as_u64() == children.front().to_u64());
+    }
+
+    TEST_CASE("regression - #424 a prefab instance whose script's class is not loaded is no changed one") {
+        editor_test::headless_editor editor = {};
+        const std::string holder = editor.create_entity("Holder");
+        const std::string target = editor.create_entity("Target", holder);
+        const auto entity_of = [&editor](const std::string &guid) {
+            return editor.scene().find_guid(core::uuid::parse(guid).value());
+        };
+        const auto reference_of = [&editor](const std::string &guid) {
+            const core::json::document value =
+              editor.ok("component.get", core::json::object({{"entity", guid}, {"path", "script"}}));
+            return ecs::entity::from_u64(value.root()["value"]["scripts"][0]["fields"]["Target"].as_u64());
+        };
+        const auto changes = [&editor, &entity_of, &holder]() {
+            const core::result<scene::prefab_diff> result = scene::prefab::diff(editor.scene(), entity_of(holder));
+            CONJURE_REQUIRE_OK(result);
+            return result->entries.size();
+        };
+        set_known_script_classes(editor, {follower_class()});
+        (void) editor.ok("script.attach", core::json::object({
+          {"entity", holder},
+          {"className", "Game.Follower"},
+          {"fields", core::json::object({{"Target", entity_of(target).to_u64()}})},
+        }));
+        const core::json::document created =
+          editor.ok("prefab.create", core::json::object({{"entity", holder}, {"path", "holder"}}));
+        const std::string prefab = std::string(created.root()["uuid"].as_string());
+        REQUIRE(changes() == 0);
+        (void) editor.ok("scene.save");
+
+        set_known_script_classes(editor, {});
+        (void) editor.ok("scene.open", core::json::object({{"path", "scenes/test"}}));
+        CHECK(reference_of(holder) == entity_of(target));
+        CHECK(changes() == 0);
+        // A copy placed now refers to its own child.
+        const core::json::document placed =
+          editor.ok("prefab.instantiate", core::json::object({{"prefab", prefab}}));
+        const std::string copy = std::string(placed.root()["guids"][0].as_string());
+        const std::span<const ecs::entity> children = editor.scene().tree().children_of(entity_of(copy));
+        REQUIRE(children.size() == 1);
+        CHECK(reference_of(copy) == children.front());
+
+        // The class loads after the scene, as it does when the editor compiles in the background.
+        set_known_script_classes(editor, {follower_class()});
+        CHECK(changes() == 0);
+        CHECK(reference_of(holder) == entity_of(target));
     }
 
     TEST_CASE("script.attach - entityRefs refuse a pointer that names no field or element, an unnamed element and a "

@@ -12,6 +12,7 @@
 #include "conjure/editor/builtin_commands.h"
 #include "conjure/editor/command_dispatcher.h"
 #include "conjure/editor/command_registry.h"
+#include "conjure/editor/console_buffer.h"
 #include "conjure/editor/editor_application.h"
 #include "conjure/editor/editor_command.h"
 #include "conjure/editor/editor_context.h"
@@ -272,6 +273,75 @@ TEST_SUITE("editor/editor_context") {
             CHECK(response->errorCode == protocol_error_code::NOT_AVAILABLE);
         }
     }
+
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    TEST_CASE("regression - #424 an editor that can't run scripts says so in its Console and keeps the scripts") {
+        // An empty managed folder starts no .NET, whether this machine has a runtime or not.
+        testing::log_capture logs = {};
+        const testing::temp_directory directory("editor_without_dotnet");
+        editor_test::write_project(directory.path() / "project", "without_dotnet");
+        core::result<engine::project> project = engine::project::load(directory.path() / "project");
+        CONJURE_REQUIRE_OK(project);
+        const std::filesystem::path managed = directory.path() / "managed";
+        std::filesystem::create_directories(managed);
+        engine::application_desc desc = {};
+        desc.config = engine::engine_config::headless_defaults();
+        desc.config.editor = true;
+        desc.config.scripting.enabled = true;
+        desc.config.scripting.required = false;
+        desc.config.scripting.useNullHost = false;
+        desc.config.scripting.managedDirectory = managed;
+        desc.project = std::move(project).value();
+        engine::application application(std::move(desc));
+        CONJURE_REQUIRE_OK(application.initialise());
+
+        // Declared after the application so it is destroyed first; the engine shuts down while the context's module
+        // consumer is still alive, as editor_application::shutdown does it.
+        editor_context context(application, nullptr, editor_display_mode::HEADLESS);
+        REQUIRE(context.scripting() != nullptr);
+        CHECK_FALSE(context.can_run_scripts());
+        // The engine said it before there was a Console to record it.
+        console_query warnings = {};
+        warnings.minLevel = core::log_level::WARN;
+        const std::vector<console_record> said = context.console().read(warnings);
+        CHECK(std::count_if(said.begin(), said.end(), [](const console_record &record) {
+            return record.text.find("scripts can't run") != std::string::npos;
+        }) == 1);
+
+        i64 lastId = 0;
+        const auto send = [&context, &lastId](std::string_view command, core::json::document args) {
+            protocol_request request = {};
+            request.id = make_id(++lastId);
+            request.command = std::string(command);
+            request.args = std::move(args);
+            const std::optional<protocol_response> response = context.dispatcher().dispatch(request);
+            REQUIRE(response.has_value());
+            return *response;
+        };
+        const protocol_response collected = send("script.gc", core::json::document::object());
+        CHECK_FALSE(collected.ok);
+        CHECK(collected.errorCode == protocol_error_code::NOT_AVAILABLE);
+
+        REQUIRE(send("scene.new", core::json::object({{"name", "kept"}})).ok);
+        const protocol_response made = send("entity.create", core::json::object({{"name", "Holder"}}));
+        REQUIRE(made.ok);
+        const std::string holder = std::string(made.result.root()["guid"].as_string());
+        REQUIRE(send("script.attach", core::json::object({
+          {"entity", holder},
+          {"className", "Game.Follower"},
+          {"fields", core::json::object({{"speed", 3}})},
+        })).ok);
+        const core::json::document script = core::json::object({{"entity", holder}, {"path", "script"}});
+        const core::json::document before = send("component.get", script).result;
+        CHECK(send("play.start", core::json::document::object()).ok);
+        CONJURE_CHECK_OK(application.step_frame());
+        CHECK(send("play.stop", core::json::document::object()).ok);
+        CHECK(send("component.get", script).result == before);
+        CHECK(before.root()["value"]["scripts"][0]["class"].as_string() == "Game.Follower");
+        CHECK_FALSE(logs.contains(core::log_level::WARN, "is not in the loaded assembly"));
+        application.shutdown();
+    }
+#endif
 
     TEST_CASE("regression - code sweep F634 the editor_context constructor takes a display mode, not two bools") {
         // (engine, host, true, true) and (engine, host, false, true) both compiled: the second asked for an

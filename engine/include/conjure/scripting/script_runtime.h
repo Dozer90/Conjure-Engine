@@ -551,6 +551,17 @@ namespace conjure::scripting {
             );
 
             /// <summary>
+            /// The same by the class's full C# name, which the entry keeps (script_entry::className): its JSON form
+            /// then names the class even while it is not loaded.
+            /// </summary>
+            [[nodiscard]] script_entry_id add_script(
+              ecs::entity entity,
+              std::string_view className,
+              const core::json::value &fields,
+              std::span<const std::string> entityFields = {}
+            );
+
+            /// <summary>
             /// Destroys the entry's instance now (OnDisable when it is active, then OnDestroy, entity alive) and
             /// removes the entry. Ignored (DEBUG log) when the id does not belong to the entity's script set or no
             /// world is attached.
@@ -576,7 +587,10 @@ namespace conjure::scripting {
             /// <summary>
             /// {"scripts":[{"class","hash","fields"}]} of the entity's set (live fields refreshed first), each
             /// entry with "started": true and "created": true when its STARTED and CREATED flags are set and with
-            /// "entityFields" (the sorted names) when it has marked entity fields;
+            /// "entityFields", the sorted names of the top-level fields with entity references that its loaded class
+            /// does not describe or that hold a real id (not null, not archive-local), when there are any: such a
+            /// text stays right when it is read back after a reload took the class away.
+            /// "class" is the loaded class's name, else the one the entry keeps, "" when neither is known;
             /// {"scripts":[]} for an entity without scripts. ENTITY_NOT_ALIVE through the ecs category.
             /// </summary>
             [[nodiscard]] core::result<core::json::document> serialize_entity_scripts(ecs::entity entity);
@@ -589,7 +603,8 @@ namespace conjure::scripting {
             /// hot reload; every other live instance gets them (OnDisable when active). The activity changes still
             /// pending take effect first, on the live instances. INVALID_ARGUMENT for malformed JSON, among it an
             /// "entityFields" that is present but not an array of non-empty strings (null included; an empty array
-            /// marks nothing and is not written back).
+            /// marks nothing and is not written back). A "class" that does not fit the "hash" beside it is dropped:
+            /// the hash decides.
             /// </summary>
             [[nodiscard]] core::result<void> deserialize_entity_scripts(
               ecs::entity entity,
@@ -897,6 +912,14 @@ namespace conjure::scripting {
                 return *mHost;
             }
 
+            /// <summary>
+            /// The backend of the host: NULL_HOST also in an editor that found no .NET runtime, where scripts cannot
+            /// run and only their components are kept.
+            /// </summary>
+            [[nodiscard]] script_backend backend() const noexcept {
+                return mHost->backend();
+            }
+
             [[nodiscard]] ecs::component_id script_component_id() const noexcept {
                 return mScriptComponentId;
             }
@@ -979,8 +1002,9 @@ namespace conjure::scripting {
             /// <summary>
             /// serializer.remapEntities: archive-local references become real through 'map'; real references
             /// that are targets of 'map' become archive-local (so the same hook serves capture and
-            /// instantiation). The references are the ENTITY fields of the class schema and the marked entity
-            /// fields it does not describe (all of them while the class is not loaded, as under the null host).
+            /// instantiation). The references are the ENTITY fields of the class schema, and among the fields it
+            /// does not describe (all of them while the class is not loaded) the marked ones and those that hold
+            /// archive-local references (find_archive_references), which are marked from then on.
             /// </summary>
             void remap_set_entities(u32 handle, const ecs::entity_remap &map);
 
@@ -1031,7 +1055,9 @@ namespace conjure::scripting {
               script_entry &entryValue,
               const std::function<ecs::entity(ecs::entity)> &remap
             );
-            void warn_missing_class_once(u64 classHash);
+            void keep_what_the_reload_drops(script_entry &entryValue) const;
+            [[nodiscard]] script_entry_id add_entry(ecs::entity entity, script_entry entryValue);
+            void warn_missing_class_once(const script_entry &entryValue);
             void log_faulted(i32 slot, script_callback callback, const script_entry &entryValue) const;
             void write_set_entries_json(const script_set &set, core::json::writer &out);
             [[nodiscard]] core::result<void> replace_set_entries(u32 handle, const core::json::value &in);

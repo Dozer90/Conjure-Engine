@@ -225,9 +225,9 @@ namespace conjure::editor::ui {
                 ));
             }
         }
-        // Only an editor with a script runtime has managed figures to show (not --no-scripting, not a build without
-        // scripting). The rows read 0 while no script host is ready, as the debug overlay's do.
-        if (context.scripting() == nullptr) {
+        // Only an editor that can run scripts has managed figures to show: not one with --no-scripting, not one without
+        // .NET, not a build without scripting.
+        if (!context.can_run_scripts()) {
             return;
         }
         kit::property_section section(grid, SCRIPTS_SECTION, {.title = "Scripts"});
