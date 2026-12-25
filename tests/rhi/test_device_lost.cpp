@@ -4,6 +4,7 @@
 #include "rhi_test_support.h"
 
 #include "rhi/backends/null/null_device.h"
+#include "rhi/message_callback.h"
 
 #include "conjure/rhi/device.h"
 #include "conjure/rhi/rhi_error.h"
@@ -16,6 +17,7 @@
 #include <vulkan/vulkan-backend.h>
 #endif
 
+#include <array>
 #include <memory>
 
 // Device loss (docs/design/02_renderer.md 6, 10 "test_device_lost"). NVRHI reports removal as an
@@ -39,6 +41,10 @@ namespace {
         VkResult waitResult = VK_SUCCESS;
         VkResult sparseResult = VK_SUCCESS;
         u64 completed = 1;
+        std::array<u64, 2> timelines = {};
+        u32 createdTimelines = 0;
+        VkSemaphore firstRead = VK_NULL_HANDLE;
+        VkSemaphore lastRead = VK_NULL_HANDLE;
         u32 counterReads = 0;
         u32 waits = 0;
         u32 sparseBinds = 0;
@@ -59,7 +65,16 @@ namespace {
 
         queue_driver() {
             auto &driver = VULKAN_HPP_DEFAULT_DISPATCHER;
-            driver.vkCreateSemaphore = &create_object;
+            driver.vkCreateSemaphore = [](
+              VkDevice device, const VkSemaphoreCreateInfo *, const VkAllocationCallbacks *, VkSemaphore *handle
+            ) {
+                auto &probe = *reinterpret_cast<queue_driver *>(device);
+                if (probe.createdTimelines >= probe.timelines.size()) {
+                    return VK_ERROR_INITIALIZATION_FAILED;
+                }
+                *handle = reinterpret_cast<VkSemaphore>(&probe.timelines[probe.createdTimelines++]);
+                return VK_SUCCESS;
+            };
             driver.vkCreatePipelineCache = &create_object;
             driver.vkCreateDescriptorSetLayout = &create_object;
             driver.vkDestroySemaphore = &destroy_object;
@@ -67,8 +82,12 @@ namespace {
             driver.vkDestroyDescriptorSetLayout = &destroy_object;
             driver.vkGetPhysicalDeviceProperties2 = [](VkPhysicalDevice, VkPhysicalDeviceProperties2 *) {};
             driver.vkQueueSubmit = [](VkQueue, u32, const VkSubmitInfo *, VkFence) { return VK_SUCCESS; };
-            driver.vkGetSemaphoreCounterValue = [](VkDevice device, VkSemaphore, u64 *value) {
+            driver.vkGetSemaphoreCounterValue = [](VkDevice device, VkSemaphore timeline, u64 *value) {
                 auto &probe = *reinterpret_cast<queue_driver *>(device);
+                if (probe.counterReads == 0) {
+                    probe.firstRead = timeline;
+                }
+                probe.lastRead = timeline;
                 ++probe.counterReads;
                 *value = probe.counterResult == VK_SUCCESS ? probe.completed : UINT64_MAX;
                 return probe.counterResult;
@@ -100,13 +119,17 @@ namespace {
         queue_driver(queue_driver &&) = delete;
         queue_driver &operator=(queue_driver &&) = delete;
 
-        nvrhi::vulkan::DeviceHandle open(nvrhi::IMessageCallback *callback) {
+        nvrhi::vulkan::DeviceHandle open(nvrhi::IMessageCallback *callback, bool withCompute = false) {
             nvrhi::vulkan::DeviceDesc desc = {};
             desc.errorCB = callback;
             desc.physicalDevice = reinterpret_cast<VkPhysicalDevice>(this);
             desc.device = reinterpret_cast<VkDevice>(this);
             desc.graphicsQueue = reinterpret_cast<VkQueue>(this);
             desc.graphicsQueueIndex = 0;
+            if (withCompute) {
+                desc.computeQueue = reinterpret_cast<VkQueue>(&timelines[1]);
+                desc.computeQueueIndex = 1;
+            }
             return nvrhi::vulkan::createDevice(desc);
         }
     };
@@ -127,6 +150,29 @@ namespace {
 TEST_SUITE("rhi/device_lost") {
 
 #if defined(CONJURE_RHI_VULKAN)
+    TEST_CASE("device_lost - two Vulkan queue failures during collection report one removal") {
+        log_capture logs = {};
+        logs.allow_errors();
+        const std::unique_ptr<device> owner = make_null_device();
+        queue_driver driver = {};
+        {
+            const auto native = driver.open(owner->native_device()->getMessageCallback(), true);
+            REQUIRE(native != nullptr);
+            REQUIRE(driver.createdTimelines == 2);
+            REQUIRE_FALSE(owner->is_lost());
+            driver.counterResult = VK_ERROR_DEVICE_LOST;
+
+            native->runGarbageCollection();
+
+            CHECK(driver.counterReads == 2);
+            CHECK(driver.firstRead != driver.lastRead);
+            CHECK(owner->is_lost());
+        }
+        CHECK(driver.destroyed == 4);
+        CHECK(logs.contains(core::log_level::ERR, "nvrhi: Device Removed! (device lost)"));
+        CHECK(logs.count(core::log_level::ERR) == 1);
+    }
+
     TEST_CASE("device_lost - Vulkan queue reports a mid-frame loss and keeps the last completion") {
         log_capture logs = {};
         logs.allow_errors();
@@ -214,6 +260,25 @@ TEST_SUITE("rhi/device_lost") {
         CHECK(driver.destroyed == 3);
     }
 #endif
+
+    TEST_CASE("device_lost - a silent mark preserves the first removal report on each device") {
+        log_capture logs = {};
+        logs.allow_errors();
+        for (u32 index = 0; index < 2; ++index) {
+            const std::unique_ptr<device> owner = make_null_device();
+            auto *callback = dynamic_cast<message_callback *>(owner->native_device()->getMessageCallback());
+            REQUIRE(callback != nullptr);
+            callback->mark_lost();
+            REQUIRE(owner->is_lost());
+            CHECK(logs.count(core::log_level::ERR) == index);
+
+            owner->simulate_device_loss();
+            CHECK(logs.contains(core::log_level::ERR, "nvrhi: Device Removed! (device lost)"));
+            CHECK(logs.count(core::log_level::ERR) == index + 1);
+            owner->simulate_device_loss();
+            CHECK(logs.count(core::log_level::ERR) == index + 1);
+        }
+    }
 
     TEST_CASE("device_lost - an injected Fatal message sets is_lost") {
         log_capture logs = {};
@@ -355,7 +420,7 @@ TEST_SUITE("rhi/device_lost") {
         created->simulate_device_loss();
         created->reset_null_stats();
 
-        // On Vulkan NVRHI's collection queries a timeline semaphore and throws vk::DeviceLostError on a lost device.
+        // A known loss must skip collection entirely, including the Vulkan timeline reads.
         created->run_garbage_collection();
 
         CHECK(created->null_stats().value().garbageCollections == 0);
@@ -423,9 +488,8 @@ TEST_SUITE("rhi/device_lost") {
     }
 
     TEST_CASE("regression - code sweep A6-2 a loss during wait_for_submission fails with DEVICE_LOST") {
-        // On Vulkan the renderer's frames-in-flight wait went through NVRHI's event-query wait, which throws
-        // vk::DeviceLostError when the GPU is lost while the CPU waits; nothing catches it. The rhi wait reports the
-        // loss instead, and SUBMISSION_WAIT stands in for it on the null device.
+        // On Vulkan the RHI wait reports a device lost during the timeline semaphore wait.
+        // SUBMISSION_WAIT stands in for it on the null device.
         log_capture logs = {};
         logs.allow_errors();
         const std::unique_ptr<device> created = make_null_device();
