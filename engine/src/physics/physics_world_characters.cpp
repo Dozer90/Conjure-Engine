@@ -186,7 +186,7 @@ void physics_world::state::step_characters(f32 fixedDeltaTime) {
         if (row.is_free() || row.kind != record_kind::CHARACTER || row.character == nullptr) {
             continue;
         }
-        const character_controller *controller = read<character_controller>(row.entity);
+        const character_controller *controller = read_counting<character_controller>(row.entity);
         if (controller == nullptr) {
             continue;
         }
@@ -267,7 +267,7 @@ void physics_world::state::pull_characters() {
         if (row.is_free() || row.kind != record_kind::CHARACTER || row.character == nullptr) {
             continue;
         }
-        character_controller *controller = write<character_controller>(row.entity);
+        character_controller *controller = write_counting<character_controller>(row.entity);
         if (controller == nullptr) {
             continue;
         }
