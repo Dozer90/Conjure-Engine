@@ -133,7 +133,9 @@ The download installs nothing, so the .NET 10 SDK comes from your distribution o
 ## The .NET 10 SDK
 
 Conjure builds your C# scripts with the .NET 10 SDK, which comes from Microsoft. The editor itself starts and works
-without it: you can make scenes, import assets and play them. You need the SDK once you write your first script.
+without it: you can make scenes, import assets and play them. You need the SDK once your project has scripts, and so
+does everyone who opens the project in the editor to run them: each computer compiles the scripts for itself. The first
+build on a computer can need the internet, to fetch what the SDK does not bring along.
 
 - **The Windows installer** looks for it after installing Conjure. When it is missing, it asks whether to install it
   now. It is about a 200 MB download, and Windows may ask for administrator rights. **Yes** installs it with `winget`,

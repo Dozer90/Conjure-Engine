@@ -19,8 +19,8 @@ Your project needs four things before a script can show a screen:
 2. A [UI registry](ui-registry.md) that lists it, with the name your scripts will use, such as `Hud`.
 3. The [generated UI code](generated-ui-code.md) for your documents and registry: generate it again whenever you
    change a contract or the registry.
-4. Your scripts compiled: **Assets** > **Compile scripts**. [Your first C# script](first-csharp-script.md) explains
-   scripts, compiling and attaching.
+4. Your scripts compiled, which the editor does by itself after you save one or generate the UI code. [Your first C#
+   script](first-csharp-script.md) explains scripts, compiling and attaching.
 
 ## A script that shows a screen
 

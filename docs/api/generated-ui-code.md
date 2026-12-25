@@ -14,8 +14,8 @@ for each event, and each registry entry becomes a property of `UI.Instances`: th
 
 The editor command `ui.generate` writes the code. This version of the editor has no menu item for it: type
 `ui.generate` in the **AI session** panel (**Window** > **AI session**) and press Enter, or have an agent send it
-([Authoring UI with an agent](authoring-ui-with-an-agent.md)). Then compile your scripts: **Assets** >
-**Compile scripts**.
+([Authoring UI with an agent](authoring-ui-with-an-agent.md)). The editor then compiles the new code by itself, as after
+every change to your scripts ([Your first C# script](first-csharp-script.md#compile-your-scripts)).
 
 Generate the code again after you:
 
@@ -34,28 +34,30 @@ no step.
 
 > [!WARNING]
 > The game uses the document as it is when you press Play. If the contract changed since the code was generated, a
-> call through the old code throws `UiContractMismatchException`. Generate the code again and compile.
+> call through the old code throws `UiContractMismatchException`. Generate the code again.
 
 ## The files it writes
 
-The code goes into `scripts/Generated/UI/` in your project. Your scripts' build compiles every `.cs` file under
-`scripts/`, so the code is part of your game.
+The code goes into `assets/scripts/Generated/UI/` in your project. The editor compiles every `.cs` file under
+`assets/`, so the code is part of your game. You can move the whole folder to another place under `assets/`: the next
+generation writes into it there. Move all its files together, and keep only one such folder. Otherwise `ui.generate`
+writes nothing and says which folders or files are in the way.
 
 | File | What it holds |
 |---|---|
 | `<Contract>.g.cs` | The type of one contract, such as `ScoreHud.g.cs`. |
 | `UiInstances.g.cs` | One property of `UI.Instances` for each registry entry. |
 | `GlobalUsings.g.cs` | A `global using` line for your scripts' namespace, so every script sees the generated types. |
-| `ui_contracts.json` | The list of contracts the code was made from, for the editor. |
+| `ui.contracts.json` | The list of contracts the code was made from, for the editor. |
 
 > [!CAUTION]
 > Do not edit these files. The next generation writes them again, and your changes are lost. Change the document or
 > the registry, then generate again. The editor owns only these files in the folder: it leaves your other files there
 > alone.
 
-The code is in your scripts' namespace, the `RootNamespace` of `scripts/Game.csproj`: `Game` in a new project.
+The code is in your scripts' namespace, the `RootNamespace` of `Game.csproj`: `Game` in a new project.
 
-Only documents in your project's `assets` folder get code. When `scripts/Game.csproj` exists but does not yet
+Only documents in your project's `assets` folder get code. When `Game.csproj` exists but does not yet
 reference the UI types, `ui.generate` adds the reference.
 
 ## What the code holds
@@ -157,7 +159,7 @@ refuses them and names the file and the place:
 |---|---|
 | `UI_CONTRACT_NAME_TAKEN` | Two documents have one contract name (names that differ only in upper and lower case count as one), and both files are named. Or a contract is named `UiLibrary`, `UiInstances`, `GlobalUsings`, `UiProfiles` or `GeneratedUiInstances`, which the generated code uses, or a name Windows keeps for devices, such as `CON`, `PRN`, `AUX`, `NUL`, `COM1` or `LPT1`. Or a contract is named `Conjure` or `System`, or takes the name of a Conjure type your scripts use, such as `Log`, `Time` or `Light`: the generated class would hide that type from your scripts. The name of a generic type, such as `AssetRef`, is allowed, and so is a name that differs in upper and lower case, such as `log`. Change the document's `contract.name` to another name. |
 | `UI_MEMBER_RESERVED_NAME` | A member is named `ContractHash`, `Instance`, `IsValid`, `_instance`, `Equals`, `GetHashCode`, `GetType`, `ToString` or `MemberwiseClone`, which every contract type has. Or a member has the name of an event's `Args` type, such as `PauseClickedArgs`, or an event's `Args` type has the contract's name. Or a registry entry is named `Get`, `Equals`, `GetHashCode`, `GetType` or `ToString`, which `UI.Instances` already has. |
-| `UI_ROOT_NAMESPACE_INVALID` | The `RootNamespace` of `scripts/Game.csproj` is not a C# namespace. |
+| `UI_ROOT_NAMESPACE_INVALID` | The `RootNamespace` of `Game.csproj` is not a C# namespace. |
 | `UI_ASSET_NOT_FOUND` | A registry entry names a file that is not a UI document of the project, or `ui.registry` in `project.json` names a file the project does not hold. |
 
 The problems a document or the registry has on its own are listed too, with the codes of

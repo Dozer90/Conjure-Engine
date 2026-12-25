@@ -63,7 +63,7 @@ and save it. Have one picture file of your own ready: a PNG, JPEG, TGA, BMP or J
 3. Select **Create**.
 
 The editor makes the project's folder and opens it. The folder holds `project.json`, the project's own settings, an
-`assets` folder for your scenes, pictures, models and other assets, and a `scripts` folder for your C# code.
+`assets` folder for your scenes, pictures, models, C# scripts and other assets.
 
 A project that the editor has just made in a new folder is trusted at once, so nothing is asked. When you open a
 project that came from somewhere else, or create one in a folder that already existed, the editor first asks **Trust

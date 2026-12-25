@@ -22,48 +22,45 @@ Conjure builds your scripts with the .NET SDK and runs them on the .NET runtime 
 2. Open a terminal and run `dotnet --version`. It should print `10.0.100` or a later version.
 3. If the editor was open while you installed, close it and start it again.
 
-Without the SDK, building your scripts stops with a message that starts `no usable .NET SDK` and names the version
-you need and the download page. Without the .NET runtime, the editor starts but can't run scripts: the Console shows a
+Without the SDK, your scripts can't be compiled, and a message with `no usable .NET SDK` names the version you need and
+the download page. As long as no earlier build of them is loaded, Play then runs your scene without the scripts, and
+the Console says so. Without the .NET runtime, the editor starts but can't run scripts: the Console shows a
 warning that says `scripts can't run`, and **Attach script...** stays greyed. You can still open and save your scenes.
 Their scripts and the values you set on them stay as they are.
 
 ### Where your scripts live
 
-Scripts live in the `scripts` folder of your project, beside `assets` and `project.json`. A new project starts with
-that folder empty.
+Every `.cs` file in your project's `assets` folder is a script, in whichever folder you put it. The **Assets** panel
+shows it as a **Script**. Only these files are compiled into your game.
 
 | What | Where |
 |---|---|
-| your scripts | every `.cs` file under `scripts/`, sub-folders included |
-| the C# project the editor builds | `scripts/Game.csproj`, written by the editor with your first script |
+| your scripts | anywhere under `assets/`; **Create** > **Script...** puts new ones into `assets/scripts/` |
+| the C# project the editor builds | `Game.csproj` in the project's folder, beside `project.json`; the editor writes it when it is missing |
 | Conjure's C# libraries | `Conjure.Managed.dll` and `Conjure.Ui.dll`, in the `managed` folder beside the Conjure editor; `Game.csproj` references both |
-| what a build writes | `scripts/bin/` and `scripts/obj/`; your compiled scripts are `scripts/bin/Debug/Game.dll` |
+| what a build writes | `.conjure/scripts/`, which you can leave alone: the editor makes it again |
 
-Leave `Game.csproj` as the editor wrote it, except to add the NuGet packages your scripts use (a `PackageReference`
-each): a build copies their assemblies beside `Game.dll`, where your scripts load them. Files under `scripts/bin/` and
-`scripts/obj/` are never part of your code.
-
-`Conjure.Ui.dll` holds the types that your scripts and your game's UI share, such as `Color`. A `Game.csproj` that an
-older editor wrote references only `Conjure.Managed.dll`. **Compile scripts** and an export add the `Conjure.Ui.dll`
-reference to such a file before they build, and change nothing else in it. The Console says so once:
+You can move a script to another folder under `assets/`, or rename its file: your entities keep it, because they know
+it by the name of its class. Moving it out of `assets/` takes it out of your game. The Console names a `.cs` file that
+lies directly in the project's folder, or in a `scripts` folder beside `assets`:
 
 ```text
-script.compile added the Conjure.Ui reference to scripts/Game.csproj, which this version of Conjure's scripts need
+Door.cs is outside assets, so it isn't compiled.
 ```
 
-> [!NOTE]
-> If you build your scripts outside the Conjure editor, add the reference yourself. The editor also leaves a
-> `Game.csproj` as it is when the file is a link to a file elsewhere, when it cannot make sense of the file, or when it
-> cannot write it, which the Console shows as a warning. Without the reference, scripts that use `Color`, or catch
-> `EntityNotAliveException` or `AssetNotLoadedException`, fail to build. Add it beside the `Conjure.Managed` reference,
-> as a new `Game.csproj` has it:
->
-> ```xml
-> <Reference Include="Conjure.Ui">
->   <HintPath>$(ConjureManagedDir)/Conjure.Ui.dll</HintPath>
->   <Private>false</Private>
-> </Reference>
-> ```
+A project from an older version of Conjure keeps its scripts in such a `scripts` folder. [Moving an older
+project](#moving-an-older-project) says how they get into `assets`.
+
+Leave `Game.csproj` as the editor wrote it, except to add what your scripts use:
+
+- **A NuGet library** is fine, as a `PackageReference`. A build copies its assemblies beside your compiled scripts,
+  where they load them.
+- **A DLL** is fine too, as a `Reference`.
+- **Another C# project** is refused. Put its scripts into `assets/`, or reference its DLL.
+- **A `.cs` file from outside `assets/`** is refused, also when a package brings it. The message names the file and what
+  adds it.
+
+After a refused build your scripts stay as they were at the last build that worked.
 
 ### A code editor
 
@@ -74,9 +71,10 @@ menu, shows where the file is. Before that, open the file from your project's `a
 program is set, Windows asks you to choose one; on Linux and macOS, set one in your system.
 
 > [!NOTE]
-> Your code editor may mark the `Conjure` names as unknown, or report that `ConjureManagedDir` must name the directory
-> holding `Conjure.Managed.dll` and `Conjure.Ui.dll`. The project learns where Conjure's C# libraries are only when the
-> Conjure editor builds it, so trust **Compile scripts** in the editor over your code editor's own build.
+> Your code editor learns where Conjure's C# libraries are when the Conjure editor compiles the project for the first
+> time on this computer. Until then it may mark the `Conjure` names as unknown, or say **Open the project in the Conjure
+> editor once**. Do that after you copied a project from somewhere else, too. A build in your code editor writes its own
+> `bin` and `obj` folders beside `Game.csproj`. Conjure doesn't use them.
 
 ## Create a script
 
@@ -92,8 +90,8 @@ program is set, Windows asks you to choose one; on Linux and macOS, set one in y
 <!-- screenshot: first-csharp-script/new-script-dialog: the New script dialog with Mover typed in Name and Template set to Behaviour; a new project whose open scene holds an entity named Player with a Sprite component and an entity named Camera with a Camera component, nothing selected, Assets > Create > Script... clicked and Mover typed; Midnight theme, 100 % scale -->
 ![The New script dialog with Mover typed in Name](images/first-csharp-script/new-script-dialog.jxl)
 
-The editor writes `scripts/Mover.cs`. With your first script it also writes `scripts/Game.csproj`. If the name is
-not a class name, or `scripts/Mover.cs` exists already, the dialog says so and stays open. Ctrl+Z straight after
+The editor writes `assets/scripts/Mover.cs`. With your first script it also writes `Game.csproj`. If the name is
+not a class name, or `assets/scripts/Mover.cs` exists already, the dialog says so and stays open. Ctrl+Z straight after
 **Create** deletes the new file again.
 
 ### What the file holds
@@ -139,8 +137,7 @@ public sealed class Mover : ScriptBehaviour
   ([Make it move](#make-it-move)).
 
 Keep one script class in each file, with the file named after the class. To add a script without the dialog, save a
-new `.cs` file anywhere under `scripts/` from your code editor. Make your first script with **Create** > **Script...**,
-though: it writes `scripts/Game.csproj`, which building needs.
+new `.cs` file anywhere under `assets/` from your code editor, or drop one on the Assets panel.
 
 ### What the project expects
 
@@ -240,7 +237,7 @@ accepted, and Conjure scales it back to length 1 for you when its length is off 
 `Input.MousePosition`, `Input.MouseDelta` and `Input.IsMouseButtonDown(MouseButton.Left)`. For gamepads there are
 `Input.GamepadAxis(0, GamepadAxis.LeftX)` and `Input.IsGamepadButtonDown(0, ...)`.
 
-Replace the contents of `scripts/Mover.cs` with this script. W and S move the entity forwards and backwards, and A
+Replace the contents of `assets/scripts/Mover.cs` with this script. W and S move the entity forwards and backwards, and A
 and D turn it left and right:
 
 ```csharp
@@ -445,10 +442,10 @@ tagged with its namespace, **Game**.
   value written in the code, such as `5.0f` for `Speed`.
 
 A script without any field to list says **No fields.** When no build holding the class is loaded, the section lists only
-the values this entity has of its own, under the note **Not in the loaded build.** [Compile your
-scripts](#compile-your-scripts), and every field is there.
+the values this entity has of its own, under the note **Not in the loaded build.** Once [your scripts
+compile](#compile-your-scripts), every field is there.
 
-<!-- screenshot: first-csharp-script/inspector-script-fields: the Inspector's Mover section alone, Player selected, listing Speed, Can move, Title, Start offset and Turn speed with their values; scripts/Mover.cs holding the field example of this page, compiled and attached to Player, F5 pressed, then Pause clicked; Midnight theme, 100 % scale -->
+<!-- screenshot: first-csharp-script/inspector-script-fields: the Inspector's Mover section alone, Player selected, listing Speed, Can move, Title, Start offset and Turn speed with their values; assets/scripts/Mover.cs holding the field example of this page, compiled and attached to Player, F5 pressed, then Pause clicked; Midnight theme, 100 % scale -->
 ![The Inspector's Mover section listing the script's fields](images/first-csharp-script/inspector-script-fields.jxl)
 
 ### Changing a value
@@ -470,25 +467,28 @@ An `Entity` field that still has the code's value takes no edit while you edit t
 
 ### Compile your scripts
 
-Conjure runs the last build of your scripts, so build them each time you change them.
-
-1. Save your `.cs` files in your code editor.
-2. Choose **Assets** > **Compile scripts**. It is greyed until `scripts/Game.csproj` exists, and while a build is
-   running.
-3. The build runs while you keep working, and takes a few seconds.
-
-When the build succeeds, the editor loads it straight away, and the Console shows two lines like these:
+The editor compiles your scripts by itself while you edit: about a second after you save a `.cs` file, and when you open
+a project whose scripts changed since their last build. It runs while you keep working and usually takes a few seconds.
+The Console names what changed, and what came of it:
 
 ```text
-game assembly '.../scripts/bin/Debug/Game.dll' loaded: 1 class(es)
-Scripts compiled: 0 error(s), 0 warning(s) in 2.4 s
+Compiling 1 script in assets/. Changed: Mover.cs.
+Scripts compiled in 2.4 s: 1 class loaded.
 ```
 
-<!-- screenshot: first-csharp-script/console-compile-success: the Console panel after a build that succeeded, its last two lines the scripting line game assembly ... loaded: 1 class(es) and the editor line Scripts compiled: 0 error(s), 0 warning(s) in ... s; scripts/Mover.cs holding the steering example of this page, the Console cleared, Assets > Compile scripts clicked and the build finished; level Info, no category filter, Auto-scroll on; Midnight theme, 100 % scale -->
-![The Console after a successful build, ending with Scripts compiled: 0 error(s), 0 warning(s)](images/first-csharp-script/console-compile-success.jxl)
+Now the Inspector shows the fields as they are in your code. When nothing changed since the last build, opening the
+project only loads it: `Scripts loaded: 1 class from 1 script in assets/.`
 
-When the build fails, the **Script errors** dialog opens with the errors, and the Console shows a warning that the
-build failed. [Compile errors](#compile-errors) explains them.
+- **While the game plays,** nothing is compiled by itself. Choose **Assets** > **Compile scripts** to give the running
+  game your new code ([Change it while it runs](#change-it-while-it-runs)). Otherwise what you saved is compiled after
+  you stop.
+- **When a script has an error,** the Console lists the errors, and the scripts of your last good build stay loaded. The
+  editor tries again after your next save.
+- **To see the errors as a list,** choose **Assets** > **Compile scripts**. The **Script errors** dialog opens
+  ([Compile errors](#compile-errors)).
+
+<!-- screenshot: first-csharp-script/console-compile-success: the Console panel after a build that succeeded, its lines Compiling 1 script in assets/., then the scripting line game assembly ... loaded: 1 class(es), then Scripts compiled in ... s: 1 class loaded.; assets/scripts/Mover.cs holding the steering example of this page, the Console cleared, Assets > Compile scripts clicked and the build finished; level Info, no category filter, Auto-scroll on; Midnight theme, 100 % scale -->
+![The Console after a successful build, saying how long it took and that 1 class is loaded](images/first-csharp-script/console-compile-success.jxl)
 
 ### Attach the script
 
@@ -497,7 +497,7 @@ build failed. [Compile errors](#compile-errors) explains them.
 3. In **Script**, choose `Game.Mover`. The list holds every script class of your project, by its full name.
 4. Choose **Attach**.
 
-<!-- screenshot: first-csharp-script/attach-script-dialog: the Attach script dialog saying Adds the script to 'Player'., with Script set to Game.Mover; scripts/Mover.cs holding the steering example of this page and compiled, Player selected in the Hierarchy, Entity > Attach script... clicked; Midnight theme, 100 % scale -->
+<!-- screenshot: first-csharp-script/attach-script-dialog: the Attach script dialog saying Adds the script to 'Player'., with Script set to Game.Mover; assets/scripts/Mover.cs holding the steering example of this page and compiled, Player selected in the Hierarchy, Entity > Attach script... clicked; Midnight theme, 100 % scale -->
 ![The Attach script dialog with Script set to Game.Mover](images/first-csharp-script/attach-script-dialog.jxl)
 
 The Inspector now shows a **Mover** section on the entity. Save the scene with Ctrl+S: the script is saved with it.
@@ -505,13 +505,15 @@ To take the script off again, right-click the section's header and choose **Remo
 
 - Attach scripts while you edit. A script attached while the game plays is gone again when you stop.
 - An entity can hold up to eight scripts, each in its own section.
-- You can attach a script you have not built yet, but it runs only once a build holds it.
+- You can attach a script that is not compiled yet, but it runs only once a build holds it.
 
 ### Press Play
 
 1. Make sure the scene has a camera. When the **Game** panel says **No camera shows the game: give an enabled entity
    a camera component**, select an entity and add a **Camera** with **Add component** in the Inspector.
-2. Press F5, or click **Play (F5)** on the toolbar.
+2. Press F5, or click **Play (F5)** on the toolbar. If a script changed since the last build, the editor compiles first
+   and then starts the game. When that takes longer than half a second, **Compiling scripts before Play** shows, and
+   **Cancel** in it drops Play.
 3. Click the **Game** tab, then click inside the Game panel. The game gets the keyboard only while the Game panel has
    the focus.
 4. Hold W to drive forwards, S to back up, and A or D to turn. The Console shows `Mover started on Player`, with your
@@ -519,8 +521,11 @@ To take the script off again, right-click the section's header and choose **Remo
 5. Press Shift+F5, or click **Stop (Shift+F5)** on the toolbar, to stop. Your scene goes back to how it was before
    you pressed Play.
 
-<!-- screenshot: first-csharp-script/game-running: the whole editor window while playing, the Game tab in front showing Player moved forward and turned left from its start, the Console showing the line Mover started on Player; scripts/Mover.cs holding the steering example of this page, compiled and attached to Player, the scene saved, the Console cleared, F5 pressed, the Game panel clicked, W held for one second and A for a quarter of a second; Midnight theme, 100 % scale, window 1920x1080 -->
+<!-- screenshot: first-csharp-script/game-running: the whole editor window while playing, the Game tab in front showing Player moved forward and turned left from its start, the Console showing the line Mover started on Player; assets/scripts/Mover.cs holding the steering example of this page, compiled and attached to Player, the scene saved, the Console cleared, F5 pressed, the Game panel clicked, W held for one second and A for a quarter of a second; Midnight theme, 100 % scale, window 1920x1080 -->
 ![The editor while playing, with Player moved and turned in the Game panel and Mover started on Player in the Console](images/first-csharp-script/game-running.jxl)
+
+Play never starts with older code than your files hold. While a script has an error, the game does not start, and the
+**Script errors** dialog shows why.
 
 [The editor tour](editor-tour.md) explains the Game panel and the play controls in more detail.
 
@@ -530,9 +535,9 @@ To take the script off again, right-click the section's header and choose **Remo
 
 You can change your code without stopping the game:
 
-1. While the game plays, change `scripts/Mover.cs` in your code editor and save it. For example, set
+1. While the game plays, change `assets/scripts/Mover.cs` in your code editor and save it. For example, set
    `TurnSpeed = 240.0f`.
-2. Choose **Assets** > **Compile scripts**. The **Assets** menu works while the game plays.
+2. Choose **Assets** > **Compile scripts**. While the game plays, the editor does not do this by itself.
 3. When the build succeeds, every script switches to the new code. The game keeps running.
 
 What a reload keeps and what it starts again:
@@ -605,10 +610,12 @@ pinned becomes this entity's own value. [The editor tour](editor-tour.md) covers
 
 When a build fails, the **Script errors** dialog says how many errors and warnings the build found, such as **The
 build found 1 error(s) and 0 warning(s).**, and lists them. Each row shows the error code, the file with the line and
-column, and the message, for example `CS1002` and `Mover.cs(19,40): ; expected`. Click a row to open its file, fix the
-line in your code editor, save, choose **Close** and compile again. The file opens at its top, not at the line.
+column, and the message, for example `CS1002` and `assets/scripts/Mover.cs(19,40): ; expected`. Click a row to open its
+file, choose **Close**, fix the line in your code editor and save: the editor compiles again. The file opens at its top,
+not at the line. The dialog opens after **Compile scripts** and when Play finds an error. After a build that the editor
+started by itself, the same errors are in the Console.
 
-<!-- screenshot: first-csharp-script/script-errors: the Script errors dialog listing one error, CS1002 with Mover.cs(19,40): ; expected; scripts/Mover.cs holding the steering example of this page with the semicolon removed from the end of its line float move = Axis(Key.W, Key.S);, Assets > Compile scripts clicked and the build finished; Midnight theme, 100 % scale -->
+<!-- screenshot: first-csharp-script/script-errors: the Script errors dialog listing one error, CS1002 with assets/scripts/Mover.cs(19,40): ; expected; assets/scripts/Mover.cs holding the steering example of this page with the semicolon removed from the end of its line float move = Axis(Key.W, Key.S);, Assets > Compile scripts clicked and the build finished; Midnight theme, 100 % scale -->
 ![The Script errors dialog listing error CS1002, ; expected, in Mover.cs](images/first-csharp-script/script-errors.jxl)
 
 The errors you will meet most often:
@@ -649,27 +656,57 @@ Some exceptions mean Conjure refused a value your script gave it. The message na
 Writes through the spans of a `ComponentQuery` are not checked, so start the `LocalTransform` values you write there
 from `LocalTransform.Identity`.
 
-Fix the code and compile again, or stop and press Play again: both start the script afresh.
+Fix the code and choose **Compile scripts**, or stop and press Play again: both start the script afresh.
 
 ### The usual mistakes
 
 | What you see | Why | What to do |
 |---|---|---|
-| Nothing moves, and the Console warns that `script class 'Game.Mover' is not in the loaded assembly`, with your class's name | The script was not built, or its class was renamed. | Choose **Assets** > **Compile scripts**. After a rename, remove the script and attach the new name. |
-| The script's section is titled **Script**, not **Mover**, and says **Not in the loaded build.** | No build holding the class is loaded. | Compile your scripts. |
+| Nothing moves, and the Console warns that `script class 'Game.Mover' is not in the loaded assembly`, with your class's name | No file under `assets/` holds the class any more, or it was renamed. | Put the file back into `assets/`. After a rename, remove the script and attach the new name. |
+| The script's section is titled **Script**, not **Mover**, and says **Not in the loaded build.** | No build holding the class is loaded. | Look for errors in the Console, and check that the class still has its name and its file is under `assets/`. |
 | The script's section says **Scripting is unavailable.** | Scripting could not start. | Check the Console for a scripting warning, and the .NET SDK. |
 | The script's section says **Not running.** while the game plays | The script has no running copy, so only this entity's own values are listed. | Check the Console, then stop and press Play again. |
-| Your scripts stopped running after you reopened the project | The editor does not load your last build when it opens a project. | Compile your scripts once after the project opens. |
-| Your change to the code makes no difference | The game runs the last build. | Save the file, then compile again. |
+| Your change to the code makes no difference | The file is not saved, it has an error, or the game was already playing when you saved. | Save the file and look for errors in the Console. While the game plays, choose **Assets** > **Compile scripts**. |
+| Pressing Play opens **Script errors** | A script does not compile, and Play never starts with older code. | Fix the errors in the list, then press Play again. |
+| The Console says a file `is outside assets, so it isn't compiled` | Only the scripts under `assets/` are part of your game. | Move the file into `assets/`. |
+| The Console says `Not compiled:` and names a script | The brackets say why: the script lies in a folder named `bin` or `obj`, `Game.csproj` leaves it out, or, on Linux, its name ends in `.CS` instead of `.cs`. | Move or rename the file, or take that line out of `Game.csproj`. |
+| The Console says that two files `both declare` a class | You copied a script, and the copy still has the old class name. | Rename the class in the copy, or delete the copy. |
+| The Console says a script is behind a link, or has a name the project can't use | Scripts in a linked folder are refused, and so are names that not every system allows, such as one with a `#`. | Put the files themselves into `assets/`, or rename what the message names. |
+| The Console says to `Open the scene again to load its C# components` | The scene was opened before the C# component types it uses were compiled. | Open the scene again. Its data is kept. |
 | The keys do nothing | The Game panel does not have the focus. | Click inside the Game panel. |
 | The Game panel says **No camera shows the game** | No enabled entity has a camera, and no game UI screen is showing (while the game runs, a screen shows over black instead: [UI without a camera](ui-without-a-camera.md)). | Add a **Camera** component to an entity. |
 | A method named `Update` or `Start` never runs | Conjure calls only the lifecycle methods. | Override `OnUpdate`, `OnStart` and the others. |
 | Values you set while playing are gone after Stop | Stop puts back the scene as it was before Play. | Pin the values before you stop. |
 | A script you attached while playing is gone after Stop | Attaching during play changes the running game only. | Attach scripts while you edit. |
-| **Compile scripts** is greyed | The project has no `scripts/Game.csproj` yet, or a build is running. | Make your first script with **Assets** > **Create** > **Script...**, or wait for the build. |
+| **Compile scripts** is greyed | There is no script under `assets/` yet, or a build is running. | Make your first script with **Assets** > **Create** > **Script...**, or wait for the build. |
 | **Attach script...** is greyed | No entity is selected, or scripting could not start. | Select an entity. Check the Console for a scripting warning, and the .NET SDK. |
 | The Console says a class `has no public parameterless constructor; skipped` | Conjure cannot create the class. | Remove the constructor's parameters, or add a public constructor without any. |
 | An entity's name or tag shows as `#` and 16 letters and digits | The script wrote a `StringId` to the `Name` or `Tag` component, and a `StringId` keeps only a number made from the text. | Copy the entity first, then set its name or tag, which keep the text: `Entity self = Entity;` then `self.Name = "Door";`. |
+
+## Moving an older project
+
+Older versions of Conjure kept the scripts in a `scripts` folder beside `assets`. When you open such a project, the
+editor asks **Move the scripts into assets?** and lists the files.
+
+- **Move to assets/scripts** moves every script into `assets/scripts`, with its subfolders, and compiles them.
+  `Game.csproj` moves to the project's folder, with your packages and settings. **Undo** takes the move back.
+- **Not now** changes nothing, and the editor asks again the next time you open the project. Until then those scripts
+  are not part of your game.
+
+Your scenes and prefabs stay as they are, and your entities keep their scripts and values. Look at the Console after
+the move:
+
+- **Relative paths** in `Game.csproj`, such as the one to a DLL, now start one folder higher. The Console names them, so
+  that you can correct them.
+- **Files that are not scripts** stay in the old folder, and the Console names them. The old `bin` and `obj` folders are
+  not used any more, so you can delete them.
+
+Sometimes the editor moves nothing, and the dialog says why. For example, a file of the same name with other content is
+already in `assets/scripts`: rename or delete one of the two. Or your `Game.csproj` has `Compile` lines of its own:
+remove them. Then press **Move to assets/scripts** again.
+
+If you dragged the whole `scripts` folder into `assets` yourself, the editor asks only to move `Game.csproj` to the
+project's folder.
 
 If you want to know how scripts run inside the engine, [Scripting in Learn the Source](../handbook/engine/scripting.md)
 explains it.

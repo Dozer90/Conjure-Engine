@@ -169,13 +169,18 @@ The answer's `contractChanged` is `true` when the edit changed the contract. The
 ui.generate {}
 ```
 
-`ui.generate` writes the C# code for every document and the registry into `scripts/Generated/UI/`. Its answer lists
-the files it wrote in `written` and the files it removed in `removed`, and `referenceAdded` says whether it added the
-UI reference to `scripts/Game.csproj`. [Generated UI code](generated-ui-code.md) explains the code and its name
-errors. Compile your scripts afterwards.
+`ui.generate` writes the C# code for every document and the registry into `assets/scripts/Generated/UI/`, or into the
+folder [you moved it to](generated-ui-code.md#the-files-it-writes). Its answer lists the files it wrote in `written` and
+the files it removed in `removed`, and `referenceAdded` says whether it added the UI reference to `Game.csproj`.
+[Generated UI code](generated-ui-code.md) explains the code and its name errors.
+
+An open editor window compiles the new code by itself about a second later. An agent that wants to play at once sends
+`script.compile` and then `script.reload`. In an editor without a window it always has to, because that one compiles
+nothing by itself. `play.start` does not wait: it answers `BUSY` while the scripts are being compiled, and `STALE_STATE`
+when they changed since the last build.
 
 **Undo** and **Redo** of this step do not look for changes made outside the editor: they write over the generated files
-it changed, and over `scripts/Game.csproj` when it added the UI reference.
+it changed, and over `Game.csproj` when it added the UI reference.
 
 ## Engine content is read-only
 

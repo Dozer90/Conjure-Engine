@@ -76,18 +76,32 @@ The export works in six steps. The Export panel describes them, and the Console 
 
 ### Scripts from an older editor
 
-A `scripts/Game.csproj` that an older editor wrote lacks the `Conjure.Ui.dll` reference that this version's scripts
-need ([Your first C# script](first-csharp-script.md#where-your-scripts-live)). `publish_managed` adds it before it
-builds your scripts, changes nothing else in the file, and says so in the Console:
+An export stops when the project still has C# files in the `scripts` folder of an older editor, because the game would
+miss them:
 
 ```text
-export: the scripts project '.../scripts/Game.csproj' gained the Conjure.Ui reference that this version's scripts need
+2 scripts are outside assets and would be missing from the game: scripts/Door.cs, scripts/Swing.cs. Open the project in the editor and move them, or run project.move_scripts.
 ```
 
-If it cannot update the file, it builds the file as it is, and the Export panel shows a warning:
+Open the project again and choose **Move to assets/scripts** when the editor asks ([Moving an older
+project](first-csharp-script.md#moving-an-older-project)). Then export again.
+
+A `Game.csproj` that an older editor wrote may lack the reference to `Conjure.Ui.dll` that this version's scripts need.
+`publish_managed` adds it before it builds your scripts and says so in the Console. If it cannot update the file, it
+builds the file as it is, and the Export panel shows a warning:
 
 ```text
 the Conjure.Ui reference could not be added to the scripts project: ...
+```
+
+### Scripts that are not in the game
+
+The export builds the same scripts as the editor: every `.cs` file under `assets/`. A warning names each one that the
+build leaves out, with the reason in brackets, and a `.cs` file that lies directly in the project's folder:
+
+```text
+Not in the game: assets://tools/obj/Door.cs (in a folder named bin or obj, where builds write their output).
+Swing.cs is outside assets, so it isn't compiled.
 ```
 
 ## What the folder holds
@@ -151,7 +165,7 @@ always_include 'assets://scenes/bonus.scene.json' is not a known asset
 ```
 
 To include a font, list its `.font.json`. A font file such as a `.ttf` is not packed by itself, and a warning says so.
-Leave your scripts out of the list: the export builds them into `Game.dll`.
+Leave your scripts out of the list: the export compiles them into `Game.dll`, and a warning says so when you list one.
 
 Every asset in the content folder of a plugin or module your game uses is packed too, even when nothing in your scenes
 uses it. A warning names each file that is left out:
@@ -320,6 +334,7 @@ mistakes.
 | `module '...' is not loaded, and the project requires it; ...` | reopen the project, which loads the module, then export again |
 | `module '...' is faulted: ...; restart the editor; ...` | something still used the module when it was unloaded. Restart the editor, then export again |
 | `module '...' requires '...', which is editor-only and stays out of the game; ...` | ask the module's author: a module your game uses cannot need one made for the editor |
+| `... outside assets and would be missing from the game: ...` | move the named scripts into `assets/` ([Scripts from an older editor](#scripts-from-an-older-editor)) |
 | `The project's folder is ... characters long. Windows starts no build tool in a folder longer than 258. ...` | your project has scripts or a native game module, and its folder lies too deep inside other folders for Windows to build them there. Move the project to a shorter path |
 | `'.../shaders/index.json' does not exist, so the exported game could not draw; ...` | the folder an agent's `project.export` named as `distributionDirectory` lacks the engine's shaders. Name the editor's `player` folder, or that of a complete Distribution build |
 | `the runtime component 'freetype' needs '...' from the distribution directory '...', which does not hold it; ...` | the folder an agent's `project.export` named as `distributionDirectory` lacks the FreeType library or its notice. Copy `conjure_freetype.dll` (`libconjure_freetype.so` on Linux) and `THIRD_PARTY_NOTICES.freetype.txt` into it from the editor's `player` folder |

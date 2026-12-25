@@ -383,7 +383,8 @@ scene, and Undo cannot bring it back.
 ![The Assets panel's row menu open over a prefab, with Instantiate highlighted](images/editor-tour/assets-menu.jxl)
 
 To make folders, materials and scripts, use **Assets > Create** ([The menus](#the-menus)). New folders and materials
-start in the open folder.
+start in the open folder. A new script goes into `assets/scripts`, and you can move it to any other folder under
+`assets`.
 
 #### Placing prefabs and models
 
@@ -452,6 +453,7 @@ lighter so that it stands out, and a light theme of your own can make some much 
 | music and sounds, each with its own icon | purple |
 | fonts | brown |
 | UI documents and UI registries | pale pink |
+| scripts | pale green |
 | all other files | grey |
 
 - **Folders** have no band. A filled folder has an asset in it or below it, an outlined one has none, or only ones whose
@@ -844,7 +846,9 @@ Your game's sound follows these controls:
 
 ### What Play and Stop do to your scene
 
-Play keeps a copy of your scene as it is, then runs it: your scripts start and the game's time moves.
+Play keeps a copy of your scene as it is, then runs it: your scripts start and the game's time moves. If a script
+changed since it was last compiled, Play compiles your scripts first, and it does not start while one has an error
+([Your first C# script](first-csharp-script.md#press-play)).
 
 While the game plays, you can still select entities, move them with the gizmo and change values in the Inspector.
 Those changes go into the running game only:
@@ -1007,7 +1011,7 @@ holds for assets, prefabs, scripts and UI documents.
   already. Press Ctrl+Z to try the step again; when it fails a second time, Undo skips it. Without those words the step
   has left the history, and Ctrl+Z goes on to the one before it.
 - **Generated UI code is an exception.** Undoing or redoing **Generate UI code** writes the files of that step without
-  looking at what you changed in them, `scripts/Game.csproj` included when the step added the UI reference to it.
+  looking at what you changed in them, `Game.csproj` included when the step added the UI reference to it.
 - **Settings are the other exception.** Undoing a change in [Project settings](project-settings.md#how-the-panel-works)
   writes the whole of `project.json` back, and undoing **Change to music** or **Change to sound** puts the file's old
   import settings back, whatever you changed in them since.
@@ -1065,10 +1069,11 @@ Everything you save goes into your project's folder:
 | scenes | `assets/scenes/`, as `.scene.json` files |
 | prefabs | `assets/prefabs/`, as `.prefab.json` files |
 | other assets: models, textures, materials, sounds | under `assets/`, in the folders you choose |
-| C# scripts | `scripts/` |
-| what belongs to this computer: the editor's panel layout for this project, the files Undo keeps, and [files the editor kept for you](#files-the-editor-kept-for-you) | `.conjure/` |
+| C# scripts | anywhere under `assets/`; new ones go into `assets/scripts/` |
+| the C# project your scripts are compiled with | `Game.csproj` |
+| what belongs to this computer: the editor's panel layout for this project, your compiled scripts, the files Undo keeps, and [files the editor kept for you](#files-the-editor-kept-for-you) | `.conjure/` |
 
-A new project starts with the `assets/scenes`, `assets/prefabs` and `scripts` folders, and no scene. To have your
+A new project starts with the `assets/scenes`, `assets/prefabs` and `assets/scripts` folders, and no scene. To have your
 scene open each time the project opens, set **Startup scene** in [Project settings](#project-settings) to its path
 under the assets folder, such as `scenes/main.scene.json`.
 
