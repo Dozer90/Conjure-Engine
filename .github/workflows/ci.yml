@@ -200,6 +200,18 @@ jobs:
       # made with MSVC, so they gate the Windows legs. A failure leaves actual.png and diff.png under
       # test_output/conjure_editor_tests/kit_golden or test_output/conjure_ui_visual_tests/ui_golden, uploaded with
       # the reports.
+      # A missing UI executable would otherwise go unnoticed while the kit cases still match the combined run.
+      - name: Check UI golden registration
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $listed = ctest --test-dir build/${{ matrix.preset }} -N -L '^ui_visual$'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not ($listed -match '^Total Tests: [1-9][0-9]*\s*$')) {
+            $listed
+            throw 'No ui_visual tests were registered'
+          }
+
       - name: Kit and UI goldens
         if: runner.os == 'Windows'
         run: >

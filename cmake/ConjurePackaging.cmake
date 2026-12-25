@@ -108,6 +108,16 @@ function(conjure_package_install_crt component)
     )
 endfunction()
 
+# Use the same targets for install, runtime dependency inspection and debug symbols. build.package_tool
+# compares this list with the engine's RUNTIME_COMPONENT_TABLE and the package layout check.
+set(conjurePackageRuntimeComponents conjure_freetype)
+set(conjurePackageBuiltComponents "")
+foreach(library IN LISTS conjurePackageRuntimeComponents)
+    if(TARGET ${library})
+        list(APPEND conjurePackageBuiltComponents "${library}")
+    endif()
+endforeach()
+
 # conjure_package_install_engine_files(<component>)
 # What the editor and the player share: conjure_shared, the runtime components, nethost.dll, shaders/, the
 # third-party notices and each component's notices.
@@ -118,8 +128,8 @@ function(conjure_package_install_engine_files component)
         ARCHIVE DESTINATION lib COMPONENT sdk EXCLUDE_FROM_ALL
     )
     # Nothing links a runtime component, so its import library has no reader in a package.
-    if(TARGET conjure_freetype)
-        install(TARGETS conjure_freetype
+    if(conjurePackageBuiltComponents)
+        install(TARGETS ${conjurePackageBuiltComponents}
             RUNTIME DESTINATION . COMPONENT ${component}
             LIBRARY DESTINATION . COMPONENT ${component}
             ARCHIVE DESTINATION lib COMPONENT sdk EXCLUDE_FROM_ALL
@@ -155,9 +165,9 @@ function(conjure_package_binaries outVariable)
         list(APPEND binaries "${executable}${CMAKE_EXECUTABLE_SUFFIX}")
     endforeach()
     list(APPEND binaries "${CMAKE_SHARED_LIBRARY_PREFIX}conjure_shared${CMAKE_SHARED_LIBRARY_SUFFIX}")
-    if(TARGET conjure_freetype)
-        list(APPEND binaries "${CMAKE_SHARED_LIBRARY_PREFIX}conjure_freetype${CMAKE_SHARED_LIBRARY_SUFFIX}")
-    endif()
+    foreach(library IN LISTS conjurePackageBuiltComponents)
+        list(APPEND binaries "${CMAKE_SHARED_LIBRARY_PREFIX}${library}${CMAKE_SHARED_LIBRARY_SUFFIX}")
+    endforeach()
     set(${outVariable} "${binaries}" PARENT_SCOPE)
 endfunction()
 
@@ -223,9 +233,9 @@ set(conjurePackageEditorPdbs "")
 foreach(conjurePackageEditorTarget IN LISTS conjurePackageEditorTargets ITEMS conjure_shared)
     list(APPEND conjurePackageEditorPdbs "$<TARGET_PDB_FILE:${conjurePackageEditorTarget}>")
 endforeach()
-if(TARGET conjure_freetype)
-    list(APPEND conjurePackageEditorPdbs "$<TARGET_PDB_FILE:conjure_freetype>")
-endif()
+foreach(library IN LISTS conjurePackageBuiltComponents)
+    list(APPEND conjurePackageEditorPdbs "$<TARGET_PDB_FILE:${library}>")
+endforeach()
 
 if(MSVC)
     install(FILES ${conjurePackageEditorPdbs} DESTINATION . COMPONENT symbols EXCLUDE_FROM_ALL)

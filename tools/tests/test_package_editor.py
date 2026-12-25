@@ -682,6 +682,23 @@ def response_read(tool) -> None:
     expect_error(tool, lambda: tool.response_result(lines, 4), "no response to request 4")
 
 
+def runtime_components_match(tool) -> None:
+    """Compare each packaged library and its notice id with the rows the engine actually loads."""
+    root = HERE.parent.parent
+    header = (root / "engine/src/engine/runtime_components.h").read_text(encoding="utf-8")
+    rows = re.findall(r'\{\s*core::runtime_component::(\w+)\s*,\s*"([^"]+)"\s*\}', header)
+    count = re.search(r'std::array<runtime_component_row,\s*(\d+)>\s+RUNTIME_COMPONENT_TABLE', header)
+    assert count and rows and len(rows) == int(count[1]), "could not read every RUNTIME_COMPONENT_TABLE row"
+    expected = sorted((component.lower(), library) for component, library in rows)
+    assert sorted(tool.RUNTIME_COMPONENTS) == expected, (tool.RUNTIME_COMPONENTS, expected)
+
+    cmake = (root / "cmake/ConjurePackaging.cmake").read_text(encoding="utf-8")
+    targets = re.search(r'set\(conjurePackageRuntimeComponents\s+([^)]+)\)', cmake)
+    assert targets, "missing CMake runtime component list"
+    libraries = sorted(library for _, library in rows)
+    assert sorted(targets[1].split()) == libraries, (targets[1], libraries)
+
+
 def dynamic_text_checked(tool) -> None:
     # The component's files on each system, and what an export holds wrongly of them in each direction.
     assert tool.component_files("freetype", True) == ["conjure_freetype.dll", "THIRD_PARTY_NOTICES.freetype.txt"]
@@ -803,6 +820,7 @@ def main() -> int:
         ("package_editor - the account name in a tar stream is a finding, in a header or a member's content",
          account_names_in_tar_streams),
         ("package_editor - the result of one --exec response is read past events", response_read),
+        ("package_editor - the runtime components match the engine and CMake", runtime_components_match),
         ("package_editor - only the smoke export with DYNAMIC text needs the freetype component",
          dynamic_text_checked),
         ("package_editor - release.yml deletes the release folder of its copy step, never RELEASE_ROOT's",
