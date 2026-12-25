@@ -54,6 +54,7 @@ class CONJURE_API null_backend final : public audio_backend
 <tr><td>private</td><td><code class="signature">m<wbr>Failing<wbr>Starts</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Fractional<wbr>Frames</code></td><td><code class="signature"><a href="../../core/types.html#symbol-f64">f64</a></code></td><td><code class="signature"><span class="mi">0.0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Render<wbr>Buffer</code></td><td><code class="signature">std::vector&lt;<a href="../../core/types.html#symbol-f32">f32</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Start<wbr>Counter</code></td><td><code class="signature">std::atomic&lt;<a href="../../core/types.html#symbol-u32">u32</a>&gt; *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mState</code></td><td><code class="signature">std::<wbr>atomic&lt;<wbr><a href="../audio-types.html#symbol-device-state">device_<wbr>state</a>&gt;</code></td><td><code class="signature">device_<wbr>state::<wbr>STOPPED</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mStats</code></td><td><code class="signature"><a href="null-backend-stats.html">null_backend_stats</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 </tbody>
@@ -68,6 +69,13 @@ class CONJURE_API null_backend final : public audio_backend
 <div class="function-declaration" id="function-captured-1"><pre><code>[[<span class="na">nodiscard</span>]] std::span&lt;<span class="k">const</span> <a href="../../core/types.html#symbol-f32">f32</a>&gt; captured() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 <p>The captured frames, oldest first, interleaved stereo.</p>
+
+#### `count_starts_in` {#function-count-starts-in}
+
+<div class="function-declaration" id="function-count-starts-in-1"><pre><code><span class="k">void</span> count_starts_in(
+    std::atomic&lt;<a href="../../core/types.html#symbol-u32">u32</a>&gt; &amp;counter) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Tests: every <code><a href="#function-start-1">start</a>()</code> from now on adds one to <code>counter</code>, whether it succeeds or not. The counter outlives the backend, so a test can tell whether an engine opened a device while it was destroyed.</p>
 
 #### `enumerate_devices` {#function-enumerate-devices}
 

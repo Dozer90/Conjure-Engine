@@ -5,10 +5,12 @@
 
 #include "conjure/core/com_scope.h"
 #include "conjure/core/error.h"
+#include "conjure/core/platform_detect.h"
 
 #include <miniaudio.h>
 
 #include <algorithm>
+#include <array>
 #include <optional>
 #include <string>
 
@@ -66,6 +68,20 @@ struct conjure::audio::miniaudio_callbacks {
 };
 
 namespace {
+    // miniaudio's own order without its null backend, which it otherwise takes when the system has no audio library:
+    // that one reads as a device that runs, so the engine would neither report the missing sound nor look for a
+    // device (#414). The null backend that stands in then is the engine's own. miniaudio skips what the platform
+    // does not have.
+    constexpr std::array<ma_backend, 13> DEVICE_BACKENDS = {
+      ma_backend_wasapi, ma_backend_dsound,     ma_backend_winmm, ma_backend_coreaudio, ma_backend_sndio,
+      ma_backend_audio4, ma_backend_oss,        ma_backend_pulseaudio, ma_backend_alsa, ma_backend_jack,
+      ma_backend_aaudio, ma_backend_opensl,     ma_backend_webaudio,
+    };
+    static_assert(
+      DEVICE_BACKENDS.size() == static_cast<usize>(ma_backend_custom),
+      "every backend of miniaudio before the custom and the null one is listed"
+    );
+
     [[nodiscard]] core::error backend_error(audio_error code, const char *what, ma_result result) {
         return core::make_error(code, "{}: {}", what, ma_result_description(result));
     }
@@ -102,10 +118,7 @@ miniaudio_backend::miniaudio_backend() :
 
 miniaudio_backend::~miniaudio_backend() {
     stop();
-    if (mImpl->contextInitialised) {
-        ma_context_uninit(&mImpl->context);
-        mImpl->contextInitialised = false;
-    }
+    drop_context();
 }
 
 
@@ -140,71 +153,15 @@ core::result<void> miniaudio_backend::start(const backend_desc &desc) {
     // COM there. The engine reopens a lost device on a job worker, which has no COM of its own, and whether
     // another thread keeps the multithreaded apartment alive at that moment is not ours to know (#118).
     const core::com_scope comForThisThread;
-    CONJURE_TRY(ensure_context());
-
-    mDesc = desc;
-    mDesc.format.channels = static_cast<u16>(MIX_CHANNELS);
-    mDesc.format.format = sample_format::F32;
-
-    // Resolve the requested device by name; an unknown name falls back to the default with a WARN.
-    mImpl->hasSelectedId = false;
-    if (!desc.deviceName.empty()) {
-        ma_device_info *playbackInfos = nullptr;
-        ma_uint32 playbackCount = 0;
-        const ma_result enumerated =
-          ma_context_get_devices(&mImpl->context, &playbackInfos, &playbackCount, nullptr, nullptr);
-        if (enumerated == MA_SUCCESS) {
-            for (ma_uint32 index = 0; index < playbackCount; ++index) {
-                if (desc.deviceName == playbackInfos[index].name) {
-                    mImpl->selectedId = playbackInfos[index].id;
-                    mImpl->hasSelectedId = true;
-                    break;
-                }
-            }
-        }
-        if (!mImpl->hasSelectedId) {
-            CONJURE_LOG_WARN(LOG_AUDIO, "audio device '{}' not found; using the default device", desc.deviceName);
-        }
+    const core::result<void> opened = open_device(desc);
+    if (!opened.has_value() && mImpl->context.backend != ma_backend_wasapi) {
+        // The next start gets a context of its own. PulseAudio's holds a connection to the sound server, which
+        // stays dead once the server has gone, and a context made while the server was away uses another library
+        // (#414). WASAPI's needs neither, and it has to go on the thread that made it, which it set COM up for: a
+        // search runs on a job worker, so the context of the first start, made on the main thread, stays.
+        drop_context();
     }
-
-    ma_device_config config = ma_device_config_init(ma_device_type_playback);
-    config.playback.format = ma_format_f32;
-    config.playback.channels = MIX_CHANNELS;
-    config.playback.pDeviceID = mImpl->hasSelectedId ? &mImpl->selectedId : nullptr;
-    config.sampleRate = mDesc.format.sampleRate;
-    config.periodSizeInFrames = mDesc.periodFrames;
-    config.dataCallback = &miniaudio_callbacks::data;
-    config.notificationCallback = &miniaudio_callbacks::notification;
-    config.pUserData = this;
-
-    mDeviceState.store(device_state::STARTING, std::memory_order_release);
-    const ma_result initialised = ma_device_init(&mImpl->context, &config, &mImpl->device);
-    if (initialised != MA_SUCCESS) {
-        mDeviceState.store(device_state::STOPPED, std::memory_order_release);
-        return backend_error(audio_error::BACKEND_INIT_FAILED, "ma_device_init", initialised);
-    }
-    mDeviceInitialised = true;
-
-    const ma_result started = ma_device_start(&mImpl->device);
-    if (started != MA_SUCCESS) {
-        uninit_device();
-        mDeviceState.store(device_state::STOPPED, std::memory_order_release);
-        return backend_error(audio_error::DEVICE_START_FAILED, "ma_device_start", started);
-    }
-
-    // The device thread may already have reported LOST (stopped, interruption) or RUNNING (started).
-    // Only a state still STARTING becomes RUNNING here, so a loss in this window reaches recover_device.
-    device_state expected = device_state::STARTING;
-    static_cast<void>(mDeviceState.compare_exchange_strong(expected, device_state::RUNNING, std::memory_order_acq_rel));
-    CONJURE_LOG_INFO(
-      LOG_AUDIO,
-      "audio device '{}' started at {} Hz, {} channels, period {} frames",
-      mImpl->device.playback.name,
-      mDesc.format.sampleRate,
-      MIX_CHANNELS,
-      mImpl->device.playback.internalPeriodSizeInFrames
-    );
-    return {};
+    return opened;
 }
 
 void miniaudio_backend::stop() noexcept {
@@ -254,12 +211,102 @@ core::result<void> miniaudio_backend::ensure_context() const {
         return {};
     }
     ma_context_config config = ma_context_config_init();
-    const ma_result initialised = ma_context_init(nullptr, 0, &config, &mImpl->context);
+    const ma_result initialised = ma_context_init(
+      DEVICE_BACKENDS.data(),
+      static_cast<ma_uint32>(DEVICE_BACKENDS.size()),
+      &config,
+      &mImpl->context
+    );
     if (initialised != MA_SUCCESS) {
         return backend_error(audio_error::BACKEND_INIT_FAILED, "ma_context_init", initialised);
     }
     mImpl->contextInitialised = true;
     return {};
+}
+
+core::result<void> miniaudio_backend::open_device(const backend_desc &desc) {
+    CONJURE_TRY(ensure_context());
+
+    mDesc = desc;
+    mDesc.format.channels = static_cast<u16>(MIX_CHANNELS);
+    mDesc.format.format = sample_format::F32;
+
+    // Resolve the requested device by name; an unknown name falls back to the default. The WARN about that waits
+    // until a device runs: with none at all there is no default either, and the engine tries again and again.
+    mImpl->hasSelectedId = false;
+    if (!desc.deviceName.empty()) {
+        ma_device_info *playbackInfos = nullptr;
+        ma_uint32 playbackCount = 0;
+        const ma_result enumerated =
+          ma_context_get_devices(&mImpl->context, &playbackInfos, &playbackCount, nullptr, nullptr);
+        if (enumerated == MA_SUCCESS) {
+            for (ma_uint32 index = 0; index < playbackCount; ++index) {
+                if (desc.deviceName == playbackInfos[index].name) {
+                    mImpl->selectedId = playbackInfos[index].id;
+                    mImpl->hasSelectedId = true;
+                    break;
+                }
+            }
+        }
+    }
+
+    ma_device_config config = ma_device_config_init(ma_device_type_playback);
+    config.playback.format = ma_format_f32;
+    config.playback.channels = MIX_CHANNELS;
+    config.playback.pDeviceID = mImpl->hasSelectedId ? &mImpl->selectedId : nullptr;
+    config.sampleRate = mDesc.format.sampleRate;
+    config.periodSizeInFrames = mDesc.periodFrames;
+    config.dataCallback = &miniaudio_callbacks::data;
+    config.notificationCallback = &miniaudio_callbacks::notification;
+    config.pUserData = this;
+
+    mDeviceState.store(device_state::STARTING, std::memory_order_release);
+    const ma_result initialised = ma_device_init(&mImpl->context, &config, &mImpl->device);
+    if (initialised != MA_SUCCESS) {
+#if CONJURE_PLATFORM_WINDOWS
+        // miniaudio 0.11.26 closes the other events of a device that does not open and forgets this one: a handle
+        // lost with every try, and the search for a device goes on for as long as the engine lives (#414). It is
+        // null when the failure came before it was made. Remove this once miniaudio closes it itself.
+        if (mImpl->device.stopEvent != nullptr) {
+            ma_event_uninit(&mImpl->device.stopEvent);
+            mImpl->device.stopEvent = nullptr;
+        }
+#endif
+        mDeviceState.store(device_state::STOPPED, std::memory_order_release);
+        return backend_error(audio_error::BACKEND_INIT_FAILED, "ma_device_init", initialised);
+    }
+    mDeviceInitialised = true;
+
+    const ma_result started = ma_device_start(&mImpl->device);
+    if (started != MA_SUCCESS) {
+        uninit_device();
+        mDeviceState.store(device_state::STOPPED, std::memory_order_release);
+        return backend_error(audio_error::DEVICE_START_FAILED, "ma_device_start", started);
+    }
+
+    // The device thread may already have reported LOST (stopped, interruption) or RUNNING (started).
+    // Only a state still STARTING becomes RUNNING here, so a loss in this window reaches recover_device.
+    device_state expected = device_state::STARTING;
+    static_cast<void>(mDeviceState.compare_exchange_strong(expected, device_state::RUNNING, std::memory_order_acq_rel));
+    CONJURE_LOG_INFO(
+      LOG_AUDIO,
+      "audio device '{}' started at {} Hz, {} channels, period {} frames",
+      mImpl->device.playback.name,
+      mDesc.format.sampleRate,
+      MIX_CHANNELS,
+      mImpl->device.playback.internalPeriodSizeInFrames
+    );
+    if (!desc.deviceName.empty() && !mImpl->hasSelectedId) {
+        CONJURE_LOG_WARN(LOG_AUDIO, "audio device '{}' not found; using the default device", desc.deviceName);
+    }
+    return {};
+}
+
+void miniaudio_backend::drop_context() noexcept {
+    if (mImpl->contextInitialised) {
+        ma_context_uninit(&mImpl->context);
+        mImpl->contextInitialised = false;
+    }
 }
 
 void miniaudio_backend::uninit_device() noexcept {

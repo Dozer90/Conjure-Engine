@@ -194,7 +194,8 @@ edit.
 While your game runs, a change of the master volume or of a group's volume glides over 5 milliseconds, so moving a
 volume slider does not click. Pausing a sound fades it out over 5 milliseconds and resuming fades it back in. A
 sound that has not played yet starts at full level. With **Device** empty, the sound moves along when the player's
-default output changes, such as when they plug in headphones, and the game keeps running meanwhile.
+default output changes, such as when they plug in headphones, and the game keeps running meanwhile. With no output
+left, the game goes on without sound, and the sound returns within a few seconds of one appearing.
 
 ## Assets
 

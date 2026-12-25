@@ -1374,7 +1374,7 @@ Rules enforced or documented by the engine:
 | Script exception in a frame | caught on the managed side, surfaced as `scripting::script_error` ECS event; loop continues |
 | Missing .NET runtime | `SCRIPT_RUNTIME_NOT_FOUND` when `scripting.required` (runtime), else `WARN` and disabled (editor). A headless `conjure_runtime` reaches the check only with `--scripting` (D12) |
 | Required module missing | fatal (`MODULE_LOAD_FAILED`); optional module: `WARN` and continue |
-| Audio device failure | fall back to `null`, `WARN`; Development builds also show it in the debug overlay |
+| Audio device failure | fall back to `null`, `WARN`, until a device opens (`12_audio.md` 3.8) |
 | Startup scene missing | fatal in runtime, `WARN` + empty world in editor |
 | `post_to_main_thread` during drain | task deferred to the next frame (no re-entrancy) |
 | Main-thread task still queued at shutdown or in a failed start | destroyed without running, from both queues, while the modules are still loaded (3.5; amended 2026-12-22, code sweep F582) |

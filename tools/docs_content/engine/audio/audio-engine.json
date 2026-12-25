@@ -36,8 +36,8 @@
         "audio_engine_stats::framesRendered": "Total sample frames rendered by the mixer.",
         "audio_engine_stats::underruns": "Streaming underruns observed during rendering.",
         "audio_engine_stats::loops": "Loop completions recorded by the mixer.",
-        "audio_engine_stats::deviceRestarts": "Successful device restarts during recovery.",
-        "audio_engine_stats::fellBackToNull": "Whether backend recovery switched playback to the null backend.",
+        "audio_engine_stats::deviceRestarts": "Times a device was opened again: after a loss, by the search for a device, or by select_device().",
+        "audio_engine_stats::fellBackToNull": "Whether the null backend renders because the requested one does not open. False again once a device opens.",
         "audio_engine_stats::outputFormat": "The mix output format negotiated at construction.",
         "audio_engine_stats::deviceState": "Mirrored device state used for diagnostics, including LOST during recovery.",
         "audio_engine::mState": "Private implementation state owning the mixer, command/event rings, voice and group tables, and backend."

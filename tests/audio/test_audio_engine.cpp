@@ -182,6 +182,52 @@ namespace {
     }
 
     /// <summary>
+    /// The frames of a minute, and more than the frames between two tries to open a device while a null backend
+    /// stands in (5 s): the search must have run once by then.
+    /// </summary>
+    constexpr u32 MINUTE_FRAMES = 3600;
+    constexpr u32 SEARCH_FRAMES = 310;
+
+    /// <summary>
+    /// Null settings under which one failed restart, in the frame that sees the loss, is the last.
+    /// </summary>
+    audio_settings give_up_at_once_settings() {
+        audio_settings settings = testing::null_settings();
+        settings.recoveryBackoffSeconds = 0.0f;
+        settings.maxRecoveryAttempts = 1;
+        return settings;
+    }
+
+    /// <summary>
+    /// Loses 'device' for good and steps until a null backend stands in for it. Every later start of the device
+    /// fails too, until device.fail_next_starts(0). An engine with a job system needs a worker that is free.
+    /// </summary>
+    void lose_device(audio_engine &engine, null_backend &device) {
+        device.fail_next_starts(std::numeric_limits<u32>::max());
+        device.simulate_device_loss();
+        testing::step_frames(engine, 1);
+        if (engine.settings().jobs != nullptr) {
+            engine.settings().jobs->wait_idle();
+            testing::step_frames(engine, 1);
+        }
+        REQUIRE(engine.stats().fellBackToNull);
+        REQUIRE(engine.null_backend_instance() != nullptr);
+        REQUIRE(engine.null_backend_instance() != &device);
+    }
+
+    /// <summary>
+    /// Runs frames until the device has taken over from the stand-in, or 'maxFrames' passed; returns the count.
+    /// </summary>
+    u32 step_until_device_returns(audio_engine &engine, u32 maxFrames) {
+        u32 frames = 0;
+        while (frames < maxFrames && engine.stats().fellBackToNull) {
+            testing::step_frames(engine, 1);
+            ++frames;
+        }
+        return frames;
+    }
+
+    /// <summary>
     /// Occupies the only worker of a running one-worker job system from construction until release(), so every job
     /// scheduled meanwhile stays queued: the late worker a loaded machine produces now and then, made certain. The
     /// destructor lets the worker go and then drains the whole queue, so no queued job outlives the object.
@@ -1446,7 +1492,7 @@ TEST_SUITE("audio/audio_engine") {
         CHECK(engine.stats().deviceState == device_state::LOST);
         CHECK(engine.is_playing(voice.value()));
         CHECK(engine.voice(voice.value())->cursorFrames == frozenCursor);
-        CHECK(logs.contains(core::log_level::WARN, "audio device lost"));
+        CHECK(logs.count(core::log_level::WARN) == 0);   // the device may still come back by itself (#414)
 
         u32 frames = 1;
         while (engine.stats().deviceRestarts == 0 && frames < 20) {
@@ -1463,6 +1509,7 @@ TEST_SUITE("audio/audio_engine") {
         CHECK(engine.backend_kind() == audio_backend_kind::NULL_BACKEND);
         CHECK(engine.null_backend_instance() == &backend);
         CHECK(engine.stats().deviceState == device_state::RUNNING);
+        CHECK(logs.contains(core::log_level::WARN, "audio device lost"));
         CHECK(logs.contains(core::log_level::INFO, "recovered after 3 attempt"));
 
         testing::step_frames(engine, 2);
@@ -1488,12 +1535,12 @@ TEST_SUITE("audio/audio_engine") {
         testing::step_frames(engine, 1);
         CHECK(engine.stats().deviceState == device_state::LOST);
         CHECK(engine.voice(voice.value())->cursorFrames == frozenCursor);
-        CHECK(logs.contains(core::log_level::WARN, "audio device lost"));
         backend.simulate_device_return();
         testing::step_frames(engine, 1);
         CHECK(engine.stats().deviceState == device_state::RUNNING);
         CHECK(engine.voice(voice.value())->cursorFrames == frozenCursor + testing::FRAME_FRAMES);
-        CHECK(logs.contains(core::log_level::INFO, "runs again without a restart"));
+        CHECK(logs.contains(core::log_level::INFO, "audio output changed or came back; sound goes on"));
+        CHECK(logs.count(core::log_level::WARN) == 0);
 
         // Long past the backoff nothing has reopened the device, and the voice played on.
         testing::step_frames(engine, 10);
@@ -1548,7 +1595,7 @@ TEST_SUITE("audio/audio_engine") {
         CHECK(engine.stats().deviceState == device_state::LOST);
         CHECK(engine.stats().deviceRestarts == 0);
         CHECK(engine.voice(voice.value())->cursorFrames == frozenCursor);
-        CHECK_FALSE(logs.contains(core::log_level::INFO, "runs again without a restart"));
+        CHECK_FALSE(logs.contains(core::log_level::INFO, "sound goes on"));
 
         testing::step_frames(engine, 1);   // the backoff has passed
         CHECK(engine.stats().deviceRestarts == 1);
@@ -1711,22 +1758,25 @@ TEST_SUITE("audio/audio_engine") {
         CONJURE_REQUIRE_OK(jobs.start(desc));
         {
             // The worker stays held until after the engine has gone, so nothing but the engine can run the job.
+            std::atomic<u32> starts = 0;
             held_worker worker(jobs);
             {
                 audio_settings settings = testing::null_settings();
                 settings.jobs = &jobs;
                 settings.recoveryBackoffSeconds = 2.0f * testing::FRAME_SECONDS;
                 audio_engine engine(settings);
+                engine.null_backend_instance()->count_starts_in(starts);
                 engine.null_backend_instance()->simulate_device_loss();
                 testing::step_frames(engine, 3);
                 REQUIRE(jobs.stats().queuedNow == 1);
             }
             CHECK(jobs.stats().queuedNow == 0);   // a job left behind would use the engine after it is gone
+            CHECK(starts.load() == 0);            // and closing the engine opens no device
         }
         jobs.stop();
     }
 
-    TEST_CASE("regression - #118 select_device and enumerate_devices let a queued restart finish first") {
+    TEST_CASE("regression - #118 enumerate_devices lets a queued restart finish, select_device cancels it") {
         testing::log_capture logs = {};
         core::jobs::job_system jobs = {};
         core::jobs::job_system_desc desc = {};
@@ -1757,7 +1807,8 @@ TEST_SUITE("audio/audio_engine") {
                 CONJURE_REQUIRE_OK(engine.select_device("Null Output"));
                 CHECK(jobs.stats().queuedNow == 0);
                 CHECK(backend.state() == device_state::RUNNING);
-                CHECK(engine.stats().deviceRestarts == 1);   // the selection's own start; the ended restart adds none
+                // The selection's own start; the cancelled restart opened none.
+                CHECK(engine.stats().deviceRestarts == 1);
                 testing::step_frames(engine, 4);
                 CHECK(engine.stats().deviceRestarts == 1);
                 CHECK(engine.stats().deviceState == device_state::RUNNING);
@@ -1801,6 +1852,449 @@ TEST_SUITE("audio/audio_engine") {
         CHECK_FALSE(engine.is_playing(voice.value()));
         CHECK(engine.voice(voice.value())->state == voice_state::FINISHED);
         CHECK(engine.stats().deviceRestarts == 0);
+    }
+
+    /*-----------------------------------------------------------------------*/
+    // Regressions: a changed or missing output (#414)
+
+    TEST_CASE("regression - #414 an output that changes is one INFO and no warning") {
+        // Windows stops and starts the device more than once while it changes the default output. Each time was a
+        // WARN about a lost device, though the sound had gone on by the next frame.
+        testing::log_capture logs = {};
+        audio_settings settings = testing::null_settings();
+        settings.recoveryBackoffSeconds = 10.0f * testing::FRAME_SECONDS;
+        audio_engine engine(settings);
+        null_backend &device = *engine.null_backend_instance();
+        const auto change_output = [&engine, &device] {
+            device.simulate_device_loss();
+            testing::step_frames(engine, 1);
+            device.simulate_device_return();
+            testing::step_frames(engine, 1);
+            REQUIRE(engine.stats().deviceState == device_state::RUNNING);
+        };
+        const auto change_lines = [&logs] {
+            const std::vector<std::string> lines = logs.messages(core::log_level::INFO);
+            return std::count_if(lines.begin(), lines.end(), [](const std::string &line) {
+                return line.find("audio output changed or came back; sound goes on") != std::string::npos;
+            });
+        };
+
+        change_output();
+        change_output();
+        CHECK(change_lines() == 1);
+
+        SUBCASE("a change after the backoff has a line of its own") {
+            testing::step_frames(engine, 12);
+            change_output();
+            CHECK(change_lines() == 2);
+            CHECK(logs.count(core::log_level::WARN) == 0);
+        }
+        SUBCASE("a device that keeps stopping writes about one line per backoff") {
+            // 60 frames are six backoffs. Counted from the last return instead of the last line, the quiet time
+            // would never end, and the log would not show that anything is wrong.
+            for (u32 change = 0; change < 30; ++change) {
+                change_output();
+            }
+            CHECK(change_lines() >= 5);
+            CHECK(change_lines() <= 7);
+            CHECK(logs.count(core::log_level::WARN) == 0);
+        }
+        SUBCASE("a loss that stays is a warning after the change") {
+            device.simulate_device_loss();
+            testing::step_frames(engine, 14);
+            CHECK(engine.stats().deviceRestarts == 1);
+            CHECK(change_lines() == 1);
+            CHECK(logs.count(core::log_level::WARN) == 1);
+        }
+    }
+
+    TEST_CASE("regression - #414 a lost device is a warning once, when the first restart is due") {
+        testing::log_capture logs = {};
+        audio_settings settings = testing::null_settings();
+        settings.recoveryBackoffSeconds = 2.0f * testing::FRAME_SECONDS;
+        audio_engine engine(settings);
+        null_backend &device = *engine.null_backend_instance();
+        device.fail_next_starts(2);
+        device.simulate_device_loss();
+        testing::step_frames(engine, 1);
+        CHECK(logs.count(core::log_level::WARN) == 0);
+        testing::step_frames(engine, 1);
+        CHECK(logs.count(core::log_level::WARN) == 1);
+        CHECK(logs.contains(core::log_level::WARN, "audio device lost; opening it again every"));
+        testing::step_frames(engine, 4);
+        CHECK(engine.stats().deviceRestarts == 1);
+        CHECK(logs.count(core::log_level::WARN) == 1);
+        CHECK(logs.contains(core::log_level::INFO, "recovered after 3 attempt"));
+    }
+
+    TEST_CASE("regression - #414 the search for a device goes on for as long as it takes and writes nothing") {
+        testing::log_capture logs = {};
+        audio_engine engine(give_up_at_once_settings());
+        null_backend &device = *engine.null_backend_instance();
+        lose_device(engine, device);
+        CHECK(logs.count(core::log_level::WARN) == 2);   // lost, and given up
+        CHECK(logs.contains(core::log_level::WARN, "falling back to the null backend and looking for a device"));
+        const u32 lines = logs.count();
+        testing::step_frames(engine, MINUTE_FRAMES);
+        CHECK(logs.count() == lines);
+        CHECK(engine.stats().fellBackToNull);
+
+        device.fail_next_starts(0);
+        CHECK(step_until_device_returns(engine, SEARCH_FRAMES) < SEARCH_FRAMES);
+        CHECK(logs.count(core::log_level::WARN) == 2);
+        CHECK(logs.contains(core::log_level::INFO, "audio device found; sound plays again"));
+    }
+
+    TEST_CASE("regression - #414 a device that appears after the engine gave up plays again") {
+        // The null backend that took over was the end: the game stayed silent until it was started again.
+        testing::log_capture logs = {};
+        audio_engine engine(give_up_at_once_settings());
+        null_backend &device = *engine.null_backend_instance();
+        const core::result<voice_id> loop = engine.play(testing::make_sine_pcm(440.0, 1.0), retained(true));
+        CONJURE_REQUIRE_OK(loop);
+        testing::step_frames(engine, 2);
+        lose_device(engine, device);
+        REQUIRE(engine.last_backend_error() != nullptr);
+        CHECK(device.state() == device_state::STOPPED);
+        CHECK(engine.stats().deviceState == device_state::RUNNING);
+
+        device.fail_next_starts(0);
+        u64 cursor = engine.voice(loop.value())->cursorFrames;
+        u32 frames = 0;
+        while (engine.stats().fellBackToNull && frames < SEARCH_FRAMES) {
+            testing::step_frames(engine, 1);
+            ++frames;
+            const u64 next = engine.voice(loop.value())->cursorFrames;
+            CHECK(next == (cursor + testing::FRAME_FRAMES) % 48000);   // no frame is skipped or played twice
+            cursor = next;
+        }
+        CHECK(frames > 290);   // five seconds, not the next frame
+        CHECK(frames < SEARCH_FRAMES);
+        CHECK(engine.null_backend_instance() == &device);
+        CHECK(engine.stats().deviceRestarts == 1);
+        CHECK(engine.stats().deviceState == device_state::RUNNING);
+        CHECK(engine.last_backend_error() == nullptr);
+
+        // It is the device again in every way: its next loss is a loss like the first.
+        testing::step_frames(engine, 2);
+        device.simulate_device_loss();
+        testing::step_frames(engine, 1);
+        CHECK(engine.stats().deviceRestarts == 2);
+        CHECK_FALSE(engine.stats().fellBackToNull);
+    }
+
+    TEST_CASE("regression - #414 a sound that ends during the silence has ended when the device is back") {
+        testing::log_capture logs = {};
+        audio_engine engine(give_up_at_once_settings());
+        null_backend &device = *engine.null_backend_instance();
+        const core::result<voice_id> shot = engine.play(testing::make_sine_pcm(440.0, 0.2), retained());
+        CONJURE_REQUIRE_OK(shot);
+        testing::step_frames(engine, 2);
+        lose_device(engine, device);
+        device.fail_next_starts(0);
+        CHECK(testing::step_until_ended(engine, shot.value(), 30) < 30);
+        CHECK(engine.stats().fellBackToNull);
+        device.set_capture_frames(testing::FRAME_FRAMES);
+        REQUIRE(step_until_device_returns(engine, SEARCH_FRAMES) < SEARCH_FRAMES);
+        CHECK(engine.voice(shot.value())->state == voice_state::FINISHED);
+        REQUIRE_FALSE(device.captured().empty());
+        const stereo_peaks peaks = peaks_of(device.captured());
+        CHECK(peaks.left == 0.0f);
+        CHECK(peaks.right == 0.0f);
+    }
+
+    TEST_CASE("regression - #414 a streamed sound goes on on the returned device as a loaded one does") {
+        testing::log_capture logs = {};
+        const audio_clip streamed = streamed_clip(8.0);
+        const audio_clip loaded = pcm_clip_of(streamed);
+        const auto first_blocks = [](const audio_clip &clip) {
+            audio_engine engine(give_up_at_once_settings());
+            null_backend &device = *engine.null_backend_instance();
+            const core::result<voice_id> voice = engine.play(clip, retained());
+            CONJURE_REQUIRE_OK(voice);
+            // A streamed voice starts a frame later than a loaded one: go by the cursor, so both are lost at the
+            // same place of the clip.
+            u32 frames = 0;
+            while (engine.voice(voice.value())->cursorFrames < 4 * testing::FRAME_FRAMES && frames < 30) {
+                testing::step_frames(engine, 1);
+                ++frames;
+            }
+            REQUIRE(engine.voice(voice.value())->cursorFrames == 4 * testing::FRAME_FRAMES);
+            lose_device(engine, device);
+            device.fail_next_starts(0);
+            device.set_capture_frames(3 * testing::FRAME_FRAMES);
+            REQUIRE(step_until_device_returns(engine, SEARCH_FRAMES) < SEARCH_FRAMES);
+            testing::step_frames(engine, 2);
+            CHECK(engine.stats().underruns == 0);
+            return std::vector<f32>(device.captured().begin(), device.captured().end());
+        };
+        const std::vector<f32> fromStream = first_blocks(streamed);
+        const std::vector<f32> fromMemory = first_blocks(loaded);
+        REQUIRE(fromStream.size() == static_cast<usize>(3 * testing::FRAME_FRAMES) * MIX_CHANNELS);
+        REQUIRE(fromMemory.size() == fromStream.size());
+        f32 largestDifference = 0.0f;
+        for (usize sample = 0; sample < fromStream.size(); ++sample) {
+            largestDifference = std::max(largestDifference, std::abs(fromStream[sample] - fromMemory[sample]));
+        }
+        CHECK(largestDifference < 1e-4f);
+        CHECK(peaks_of(fromStream).left > 0.1f);
+    }
+
+    TEST_CASE("regression - #414 volumes and pauses set during the silence hold in the device's first block") {
+        testing::log_capture logs = {};
+        audio_settings settings = give_up_at_once_settings();
+        group_desc musicDesc = {};
+        musicDesc.name = core::string_id("Music");
+        settings.groups.push_back(musicDesc);
+        audio_engine engine(settings);
+        null_backend &device = *engine.null_backend_instance();
+        const group_id music = engine.find_group(core::string_id("Music"));
+        REQUIRE(music.is_valid());
+        play_params params = retained(true);
+        params.group = music;
+        const core::result<voice_id> voice = engine.play(testing::make_sine_pcm(440.0, 1.0), params);
+        CONJURE_REQUIRE_OK(voice);
+        testing::step_frames(engine, 2);
+        lose_device(engine, device);
+        device.fail_next_starts(0);
+
+        SUBCASE("a group's gain") {
+            engine.set_group_gain(music, 0.0f);
+        }
+        SUBCASE("a group's pause") {
+            engine.set_group_paused(music, true);
+        }
+        SUBCASE("the pause of everything") {
+            engine.set_paused(true);
+        }
+        testing::step_frames(engine, 10);
+        device.set_capture_frames(testing::FRAME_FRAMES);
+        REQUIRE(step_until_device_returns(engine, SEARCH_FRAMES) < SEARCH_FRAMES);
+        REQUIRE_FALSE(device.captured().empty());
+        CHECK(peaks_of(device.captured()).left == 0.0f);
+        CHECK(engine.is_playing(voice.value()));
+    }
+
+    TEST_CASE("regression - #414 a found device plays silence until the engine hands the mixer over") {
+        // A real device calls back on its own thread from the moment the search has opened it, while the null
+        // backend still runs the mixer on the main thread.
+        testing::log_capture logs = {};
+        core::jobs::job_system jobs = {};
+        core::jobs::job_system_desc desc = {};
+        desc.workerCount = 1;
+        CONJURE_REQUIRE_OK(jobs.start(desc));
+        {
+            audio_settings settings = give_up_at_once_settings();
+            settings.jobs = &jobs;
+            audio_engine engine(settings);
+            null_backend &device = *engine.null_backend_instance();
+            const core::result<voice_id> voice = engine.play(testing::make_sine_pcm(440.0, 1.0), retained(true));
+            CONJURE_REQUIRE_OK(voice);
+            testing::step_frames(engine, 2);
+            lose_device(engine, device);
+            device.fail_next_starts(0);
+
+            held_worker worker(jobs);
+            const u64 scheduled = jobs.stats().scheduled;
+            testing::step_frames(engine, 2 * SEARCH_FRAMES);   // two intervals, and still the one search
+            CHECK(jobs.stats().scheduled == scheduled + 1);
+            CHECK(jobs.stats().queuedNow == 1);
+            CHECK(device.state() == device_state::STOPPED);
+            worker.release();
+            jobs.wait_idle();
+            REQUIRE(device.state() == device_state::RUNNING);
+            CHECK(engine.stats().fellBackToNull);
+
+            const u64 rendered = engine.stats().framesRendered;
+            device.set_capture_frames(testing::FRAME_FRAMES);
+            device.render_frames(testing::FRAME_FRAMES);
+            CHECK(peaks_of(device.captured()).left == 0.0f);
+            testing::step_frames(engine, 1);
+            CHECK_FALSE(engine.stats().fellBackToNull);
+            CHECK(engine.null_backend_instance() == &device);
+            // Only the frame of the handover moved the mixer.
+            CHECK(engine.stats().framesRendered == rendered + testing::FRAME_FRAMES);
+            CHECK(peaks_of(device.captured()).left > 0.1f);
+        }
+        jobs.stop();
+    }
+
+    TEST_CASE("regression - #414 a found device may call back while the null backend mixes [parallel]") {
+        testing::log_capture logs = {};
+        core::jobs::job_system jobs = {};
+        core::jobs::job_system_desc desc = {};
+        desc.workerCount = 1;
+        CONJURE_REQUIRE_OK(jobs.start(desc));
+        {
+            audio_settings settings = give_up_at_once_settings();
+            settings.jobs = &jobs;
+            audio_engine engine(settings);
+            null_backend &device = *engine.null_backend_instance();
+            CONJURE_REQUIRE_OK(engine.play(testing::make_sine_pcm(440.0, 1.0), retained(true)));
+            testing::step_frames(engine, 2);
+            lose_device(engine, device);
+            device.fail_next_starts(0);
+            {
+                // The search runs only after the last update here, so its result is not taken yet.
+                held_worker worker(jobs);
+                testing::step_frames(engine, SEARCH_FRAMES);
+                REQUIRE(jobs.stats().queuedNow == 1);
+            }
+            REQUIRE(device.state() == device_state::RUNNING);
+            REQUIRE(engine.stats().fellBackToNull);   // the next update takes the result
+
+            device.set_capture_frames(64 * testing::FRAME_FRAMES);
+            null_backend &standIn = *engine.null_backend_instance();
+            {
+                core::jobs::dedicated_thread deviceThread("audio-device", [&device](std::stop_token) {
+                    for (u32 block = 0; block < 64; ++block) {
+                        device.render_frames(testing::FRAME_FRAMES);
+                    }
+                });
+                for (u32 block = 0; block < 64; ++block) {
+                    standIn.render_frames(testing::FRAME_FRAMES);
+                }
+                deviceThread.join();
+            }
+            CHECK(peaks_of(device.captured()).left == 0.0f);
+            testing::step_frames(engine, 1);
+            CHECK_FALSE(engine.stats().fellBackToNull);
+        }
+        jobs.stop();
+    }
+
+    TEST_CASE("regression - #414 select_device ends the silence when a device opens") {
+        testing::log_capture logs = {};
+        audio_engine engine(give_up_at_once_settings());
+        null_backend &device = *engine.null_backend_instance();
+        const core::result<voice_id> voice = engine.play(testing::make_sine_pcm(440.0, 1.0), retained(true));
+        CONJURE_REQUIRE_OK(voice);
+        testing::step_frames(engine, 2);
+        lose_device(engine, device);
+
+        SUBCASE("the named one") {
+            device.fail_next_starts(0);
+            CONJURE_REQUIRE_OK(engine.select_device("Headset"));
+            CHECK(engine.settings().deviceName == "Headset");
+            CHECK_FALSE(engine.stats().fellBackToNull);
+        }
+        SUBCASE("the one from before, when the named one fails") {
+            device.fail_next_starts(1);
+            CONJURE_CHECK_ERROR(engine.select_device("Headset"), audio_error::DEVICE_START_FAILED);
+            CHECK(engine.settings().deviceName.empty());
+            CHECK_FALSE(engine.stats().fellBackToNull);
+        }
+        SUBCASE("none, and the search goes on") {
+            const u32 warnings = logs.count(core::log_level::WARN);
+            CONJURE_CHECK_ERROR(engine.select_device("Headset"), audio_error::DEVICE_START_FAILED);
+            CHECK(engine.settings().deviceName.empty());
+            CHECK(engine.stats().fellBackToNull);
+            CHECK(engine.last_backend_error() != nullptr);
+            CHECK(logs.count(core::log_level::WARN) == warnings);
+            CHECK(engine.null_backend_instance() != &device);
+            device.fail_next_starts(0);
+            CHECK(step_until_device_returns(engine, SEARCH_FRAMES) < SEARCH_FRAMES);
+        }
+        CHECK(engine.null_backend_instance() == &device);
+        CHECK(engine.last_backend_error() == nullptr);
+        CHECK(engine.stats().deviceRestarts == 1);
+        const u64 cursor = engine.voice(voice.value())->cursorFrames;
+        testing::step_frames(engine, 1);
+        CHECK(engine.voice(voice.value())->cursorFrames == (cursor + testing::FRAME_FRAMES) % 48000);
+    }
+
+    TEST_CASE("regression - #414 a queued search opens nothing for select_device and runs for enumerate_devices") {
+        testing::log_capture logs = {};
+        core::jobs::job_system jobs = {};
+        core::jobs::job_system_desc desc = {};
+        desc.workerCount = 1;
+        CONJURE_REQUIRE_OK(jobs.start(desc));
+        {
+            audio_settings settings = give_up_at_once_settings();
+            settings.jobs = &jobs;
+            audio_engine engine(settings);
+            null_backend &device = *engine.null_backend_instance();
+            lose_device(engine, device);
+            held_worker worker(jobs);
+            testing::step_frames(engine, SEARCH_FRAMES);
+            REQUIRE(jobs.stats().queuedNow == 1);
+
+            SUBCASE("select_device") {
+                // The one start that fails is the named device's. A search that still ran would use it up, and the
+                // selection would succeed.
+                device.fail_next_starts(1);
+                CONJURE_CHECK_ERROR(engine.select_device("Headset"), audio_error::DEVICE_START_FAILED);
+                CHECK(engine.settings().deviceName.empty());
+                CHECK(engine.stats().deviceRestarts == 1);   // the old device, opened again
+                CHECK(jobs.stats().queuedNow == 0);
+            }
+            SUBCASE("enumerate_devices") {
+                device.fail_next_starts(0);
+                CONJURE_REQUIRE_OK(engine.enumerate_devices());
+                CHECK(jobs.stats().queuedNow == 0);
+                CHECK(device.state() == device_state::RUNNING);
+                CHECK(engine.stats().fellBackToNull);
+                testing::step_frames(engine, 1);
+                CHECK(engine.stats().deviceRestarts == 1);
+            }
+            CHECK_FALSE(engine.stats().fellBackToNull);
+            CHECK(engine.null_backend_instance() == &device);
+        }
+        jobs.stop();
+    }
+
+    TEST_CASE("regression - #414 a search that is still queued ends with the engine") {
+        testing::log_capture logs = {};
+        core::jobs::job_system jobs = {};
+        core::jobs::job_system_desc desc = {};
+        desc.workerCount = 1;
+        CONJURE_REQUIRE_OK(jobs.start(desc));
+        {
+            std::atomic<u32> starts = 0;
+            std::optional<held_worker> worker = std::nullopt;
+            {
+                audio_settings settings = give_up_at_once_settings();
+                settings.jobs = &jobs;
+                audio_engine engine(settings);
+                null_backend &device = *engine.null_backend_instance();
+                lose_device(engine, device);
+                worker.emplace(jobs);
+                device.count_starts_in(starts);
+                testing::step_frames(engine, SEARCH_FRAMES);
+                REQUIRE(jobs.stats().queuedNow == 1);
+            }
+            CHECK(jobs.stats().queuedNow == 0);
+            CHECK(starts.load() == 0);   // closing the game opens no device
+        }
+        jobs.stop();
+    }
+
+    TEST_CASE("audio_engine - an engine that asked for the null backend looks for no device") {
+        testing::log_capture logs = {};
+        core::jobs::job_system jobs = {};
+        core::jobs::job_system_desc desc = {};
+        desc.workerCount = 1;
+        CONJURE_REQUIRE_OK(jobs.start(desc));
+        {
+            audio_settings settings = testing::null_settings();
+            settings.jobs = &jobs;
+            SUBCASE("by its settings") {}
+            SUBCASE("by settings that are invalid") {
+                logs.allow_errors();
+                settings.backend = audio_backend_kind::AUTO;   // only the invalid setting leads to the null backend
+                settings.periodFrames = 0;
+            }
+            audio_engine engine(settings);
+            null_backend *const backend = engine.null_backend_instance();
+            REQUIRE(backend != nullptr);
+            const u64 scheduled = jobs.stats().scheduled;
+            testing::step_frames(engine, MINUTE_FRAMES);
+            CHECK(jobs.stats().scheduled == scheduled);
+            CHECK(engine.null_backend_instance() == backend);
+            CHECK_FALSE(engine.stats().fellBackToNull);
+            CHECK(engine.stats().deviceRestarts == 0);
+        }
+        jobs.stop();
     }
 
     TEST_CASE("regression - audio review 2 a streamed clip that fails to open releases its stream slot") {

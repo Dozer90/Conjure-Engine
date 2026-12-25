@@ -138,20 +138,36 @@ files that include `miniaudio.h`), one `.cpp` per public header.
   its own: miniaudio moves a device to the new default output and reports the stop and the start
   around it (#118). Otherwise the engine restarts the device every `recoveryBackoffSeconds` of frame
   time, with voices frozen and `stats().deviceState == LOST`, until a start succeeds
-  (`deviceRestarts`) or `maxRecoveryAttempts` failures swap in a `null_backend` (`fellBackToNull`,
-  WARN) so voices keep finishing (A14). A restart (stop and start) runs as a job when
+  (`deviceRestarts`) or after `maxRecoveryAttempts` failures a `null_backend` stands in
+  (`fellBackToNull`, WARN) so voices keep finishing (A14). The loss itself is a WARN only when the
+  first restart is due; a device that runs again before that is one INFO per backoff (#414). A restart (stop and start) runs as a job when
   `audio_settings::jobs` is set, because the operating system can take seconds to open a device:
   `update()` returns at once and takes the result in a later frame, no second restart begins while
   one is under way, and `select_device()`, `enumerate_devices()` and the destructor wait for it
   first. The job is `LOW`, so a main thread that waits for other jobs of the frame never picks it up.
-  Without a job system it runs inside `update()`. On Windows the miniaudio `start()` sets up
+  Without a job system, or with one that has no workers, it runs inside `update()`. On Windows the miniaudio `start()` sets up
   COM for its own thread (`core::com_scope`) while it opens the device, since a job worker has none.
   A move alone does not count as running (`device_notification.h`): WASAPI reports it before it
   starts the device again, and nothing more when that start fails, so the state stays LOST until the
   device really runs and the restart still follows.
   `null_backend::simulate_device_loss()` / `simulate_device_return()` /
-  `simulate_failed_device_move()` / `fail_next_starts()` exercise the path headlessly.
-  Construction never fails: invalid settings or a backend that cannot start fall back to null with
+  `simulate_failed_device_move()` / `fail_next_starts()` exercise the path headlessly, and `count_starts_in()`
+  counts the starts for a test that destroys the engine.
+- **Search for a device (#414).** `state.device` is the requested backend for the engine's whole life;
+  `state.standIn` is the null backend that renders while the device does not open, and
+  `state.nullBackend` points at the one of the two that renders, if it is a null one. While there is a
+  stand-in, and only then, `recover_device()` begins the restart job again every
+  `DEVICE_SEARCH_SECONDS` (5 s of frame time; the application cuts a longer frame to
+  `max_frame_delta_seconds`, 0.1 s by default) after the end of the last try. Failed tries are not logged. `hand_over_to_device()` ends it, from `update()` or
+  from `select_device()`. Between the moment the job has opened a real device and that handover two
+  threads would run the mixer, so the device's callback (`device_callback`) writes zeros until
+  `state.deviceMixes` is set. A queued job reads `state.restartCancelled` before it opens anything.
+  Without workers each try blocks `update()` for as long as the system takes to answer.
+  Known limits: a try that has begun holds one worker until the system answers, and quitting,
+  `select_device()` and `enumerate_devices()` wait for it. The application's shutdown runs every queued job
+  before it stops the subsystems (`jobs.wait_idle()`), so a search that is queued at that moment still runs
+  once; the destructor cancels it only for an engine that is destroyed without that.
+- **Fallback.** Construction never fails: invalid settings or a backend that cannot start fall back to null with
   `last_backend_error()` set; so does `select_device()` when neither the new nor the previous
   device starts. The miniaudio `start()` turns `STARTING` into `RUNNING` with a compare-exchange,
   so a LOST the notification callback stored meanwhile is not overwritten.

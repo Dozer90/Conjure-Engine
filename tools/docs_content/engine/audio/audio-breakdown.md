@@ -43,7 +43,9 @@ main thread reconciles terminal states from per-slot atomics. Both directions ca
 
 Device loss freezes progress while the engine retries the device using the configured backoff and attempt count. A
 device that returns by itself is not restarted, and with a job system each retry runs as a job, so `update()` never
-waits for the operating system to open a device. If recovery cannot restore it, playback continues on the null backend.
+waits for the operating system to open a device. If recovery cannot restore it, playback continues on the null backend,
+and the engine tries to open the device again every 5 seconds until it can. The same happens when a game starts without
+an output. Voices then go on on the device from where the null backend left them.
 Counters and the mirrored device state are available through
 [`audio_engine_stats`](audio/audio-engine/audio-engine-stats.md).
 

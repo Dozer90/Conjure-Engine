@@ -100,10 +100,11 @@ so a game only needs its own when it runs the module standalone or in a test.
 `validate()` tells you in advance what construction would reject (`INVALID_SETTINGS`).
 
 > [!IMPORTANT]
-> Construction **never fails**. If the settings are invalid or no device can be opened the engine runs on the
-> null backend and `last_backend_error()` says why; `stats().fellBackToNull` is true. A game therefore always
-> runs, silently at worst. Call `update(deltaSeconds)` once per frame and `end_frame()` at the end of it, from the
-> main thread, or nothing moves.
+> Construction **never fails**, so a game always runs, silently at worst. If no device can be opened, the engine runs
+> on the null backend, `last_backend_error()` says why and `stats().fellBackToNull` is true. It then tries the device
+> again every 5 seconds until it opens. Invalid settings give the null backend for good: `last_backend_error()` names
+> the setting, and `fellBackToNull` stays false. Call `update(deltaSeconds)` once per frame and `end_frame()` at the end
+> of it, from the main thread, or nothing moves.
 
 ## Playing a clip
 
@@ -370,8 +371,11 @@ maxChannels }` (`conjure/audio/audio_device.h`); `select_device(name)` restarts 
 freezing voices for the restart and continuing them afterwards (the previous device is kept on failure). An
 unknown non-empty name falls back to the default device with a WARN and counts as success. If neither the new
 nor the previous device starts, the engine continues on the null backend with `last_backend_error()` set and
-`stats().fellBackToNull` true, and `select_device()` returns the new device's error. The null backend reports
-one device, `NULL_DEVICE_NAME` (`"Null Output"`). `output_format()` is the mixer's format;
+`stats().fellBackToNull` true, and `select_device()` returns the new device's error. The engine then looks for a
+device by itself, and a later `select_device()` that opens one ends the search. `enumerate_devices()` keeps asking the
+backend the settings name during that time, so its list can be empty, or the call can return an error. The null backend's
+one device, `NULL_DEVICE_NAME` (`"Null Output"`), is listed only when the engine has no other backend to ask.
+`output_format()` is the mixer's format;
 `backend_kind()` the backend in use; `stats()` an `audio_engine_stats` with `activeVoices`, `peakVoices`,
 `streamingVoices`, `voicesDropped`, `underruns`, `loops`, `deviceRestarts`, `fellBackToNull`, `deviceState` and
 ring counters, readable from any thread.
@@ -380,8 +384,9 @@ ring counters, readable from any thread.
 > When the OS takes the device away (headphones unplugged), `stats().deviceState` becomes `LOST` and voices freeze. When
 > the device comes back by itself, as after a change of the default output, they go on without a restart. Otherwise the
 > engine reopens the device every `recoveryBackoffSeconds`, in a job when `audio_settings::jobs` is set, so the frame
-> does not wait for it. After `maxRecoveryAttempts` failures it swaps in the null backend so voices still finish and
-> `is_playing()` stays truthful. `select_device()` and `enumerate_devices()` wait for a restart that is under way.
+> does not wait for it. After `maxRecoveryAttempts` failures the null backend stands in so voices still finish and
+> `is_playing()` stays truthful, and the engine tries the device again every 5 seconds until it opens. Then
+> `fellBackToNull` is false again. `select_device()` and `enumerate_devices()` wait for a restart that is under way.
 <!-- doc-content:body:end -->
 
 ## Functions

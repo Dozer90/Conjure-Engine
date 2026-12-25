@@ -44,6 +44,7 @@
 #include <array>
 #include <filesystem>
 #include <format>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <string>
@@ -893,6 +894,50 @@ TEST_SUITE("editor/play_controller") {
         // The scene is as it was: its source starts with the next session.
         play();
         (void) session.ok("play.stop");
+    }
+
+    TEST_CASE("regression - #414 play.stop works while no device plays, and the next session has the device again") {
+        editor_test::headless_editor editor = {};
+        (void) add_looping_speaker(editor);
+        audio::audio_engine &sound = sound_of(editor);
+        audio::null_backend *const device = sound.null_backend_instance();
+        REQUIRE(device != nullptr);
+        const f32 volume = sound.group(audio::MASTER_GROUP)->gain;
+        (void) editor.ok("play.start");
+        REQUIRE(editor_test::pump_until(editor, [&] {
+            return sound.active_voice_count() == 1;
+        }));
+
+        // Every output goes away. The audio engine's time runs ahead of the frames here, so its restarts and its
+        // search do not take the case some hundred frames.
+        device->fail_next_starts(std::numeric_limits<u32>::max());
+        device->simulate_device_loss();
+        REQUIRE(editor_test::pump_until(editor, [&] {
+            sound.update(1.0f);
+            return sound.stats().fellBackToNull;
+        }));
+        sound.set_master_gain(0.25f);
+        editor.pump(2);
+        (void) editor.ok("play.stop");
+        REQUIRE(editor_test::pump_until(editor, [&] {
+            return sound.active_voice_count() == 0 && sound.group(audio::MASTER_GROUP)->gain == volume;
+        }));
+        CHECK(sound.stats().fellBackToNull);
+
+        // The output returns while the scene is edited: nothing plays by itself.
+        CONJURE_REQUIRE_OK(sound.enumerate_devices());   // no search is under way that still reads the device
+        device->fail_next_starts(0);
+        REQUIRE(editor_test::pump_until(editor, [&] {
+            sound.update(1.0f);
+            return !sound.stats().fellBackToNull;
+        }));
+        CHECK(sound.null_backend_instance() == device);
+        CHECK(sound.active_voice_count() == 0);
+        (void) editor.ok("play.start");
+        REQUIRE(editor_test::pump_until(editor, [&] {
+            return sound.active_voice_count() == 1;
+        }));
+        (void) editor.ok("play.stop");
     }
 
     TEST_CASE("play.pause - a pause of the mixer that the game holds itself outlasts resume and step") {

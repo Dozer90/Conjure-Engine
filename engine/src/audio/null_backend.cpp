@@ -32,6 +32,9 @@ audio_backend_kind null_backend::kind() const noexcept {
 }
 
 core::result<void> null_backend::start(const backend_desc &desc) {
+    if (mStartCounter != nullptr) {
+        mStartCounter->fetch_add(1, std::memory_order_relaxed);
+    }
     if (desc.callback == nullptr) {
         return core::make_error(audio_error::INVALID_SETTINGS, "null backend: the mix callback is null");
     }
@@ -156,4 +159,8 @@ void null_backend::simulate_failed_device_move() noexcept {
 
 void null_backend::fail_next_starts(u32 count) noexcept {
     mFailingStarts = count;
+}
+
+void null_backend::count_starts_in(std::atomic<u32> &counter) noexcept {
+    mStartCounter = &counter;
 }

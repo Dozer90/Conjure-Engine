@@ -59,6 +59,16 @@ namespace conjure::audio {
             // const: the context lives behind mImpl (a unique_ptr), so creating it lazily from
             // enumerate_devices() const mutates no member of this object.
             [[nodiscard]] core::result<void> ensure_context() const;
+
+            /// <summary>
+            /// Opens and starts the device of 'desc', which start() has checked. A failure leaves no device open.
+            /// </summary>
+            [[nodiscard]] core::result<void> open_device(const backend_desc &desc);
+
+            /// <summary>
+            /// Closes the context, if there is one; the device must be closed.
+            /// </summary>
+            void drop_context() noexcept;
             void uninit_device() noexcept;
     };
 }

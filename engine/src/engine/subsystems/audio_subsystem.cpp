@@ -88,13 +88,6 @@ core::result<void> audio_subsystem::startup(engine_context &context) {
     }
 
     mServices->audio = std::make_unique<audio::audio_engine>(make_audio_settings(config, &mServices->jobs));
-    if (const core::error *failure = mServices->audio->last_backend_error(); failure != nullptr) {
-        CONJURE_LOG_WARN(
-          LOG_ENGINE,
-          "audio: device unavailable, running on the null backend: {}",
-          failure->to_string()
-        );
-    }
     context.audio = mServices->audio.get();
     CONJURE_LOG_INFO(LOG_ENGINE, "audio: {} backend", audio::to_string(mServices->audio->backend_kind()));
     return core::result<void>::success();

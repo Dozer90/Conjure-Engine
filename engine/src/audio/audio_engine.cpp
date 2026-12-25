@@ -130,6 +130,10 @@ namespace conjure::audio::detail {
     constexpr usize MIRROR_WORDS = (sizeof(voice_mirror) + sizeof(u64) - 1) / sizeof(u64);
     using mirror_words = std::array<u64, MIRROR_WORDS>;
 
+    // While a null backend stands in, the device is tried this often: frame time from the end of the last try. No
+    // setting, because nothing a game could choose here would be better for the person who waits for the sound.
+    constexpr f32 DEVICE_SEARCH_SECONDS = 5.0f;
+
     // Reads that find the writer mid-publish spin this many times before they start yielding the thread.
     constexpr u32 MIRROR_SPIN_ATTEMPTS = 64;
 
@@ -156,10 +160,12 @@ using namespace conjure::audio::detail;
 
 struct audio_engine::state {
     audio_settings settings = {};
-    std::unique_ptr<audio_backend> backend = nullptr;
-    null_backend *nullBackend = nullptr;
+    std::unique_ptr<audio_backend> device = nullptr;      // the requested backend, kept for the engine's whole life
+    std::unique_ptr<null_backend> standIn = nullptr;      // renders in silence while the device does not open
+    null_backend *nullBackend = nullptr;                  // the one of the two that renders, when it is a null one
     std::optional<core::error> backendError = std::nullopt;
-    backend_desc desc = {};
+    backend_desc desc = {};                               // of 'device'; the stand-in gets the mixer itself
+    std::atomic<bool> deviceMixes = false;                // the device's callback runs the mixer (device_callback)
     mixer mix{48000};
     std::array<voice_entry, VOICE_TABLE_CAPACITY> voices = {};
     u32 freeHead = INVALID_INDEX;
@@ -178,10 +184,13 @@ struct audio_engine::state {
     bool recovering = false;                              // LOST observed; retries driven by the engine
     f32 recoveryTimer = 0.0f;
     u32 recoveryAttempts = 0;
+    f32 changeQuietSeconds = 0.0f;                        // until a changed output may be logged again
+    f32 searchTimer = 0.0f;                               // since the last try to open the device, with a stand-in
     bool restartPending = false;                          // a restart was begun; its result is not taken yet
     core::jobs::job_handle restartJob = {};
     std::optional<core::error> restartError = std::nullopt;   // its failure, set before restartInFlight clears
-    std::atomic<bool> restartInFlight = false;            // the restart runs, and it alone uses the backend
+    std::atomic<bool> restartInFlight = false;            // the restart runs, and it alone uses the device
+    std::atomic<bool> restartCancelled = false;           // a queued restart opens nothing: its result is not wanted
     u32 activeVoices = 0;                                 // live voices that have not ended
     std::atomic<u32> voicesDropped = 0;
     std::atomic<u32> peakVoices = 0;
@@ -1061,8 +1070,8 @@ struct conjure::audio::detail::audio_engine_helpers {
     }
 
     static void write_null_stats(engine_state &state) {
-        if (state.nullBackend == nullptr || state.restartPending) {
-            return;   // no null backend, or a restart that is under way has it
+        if (state.nullBackend == nullptr || (state.standIn == nullptr && state.restartPending)) {
+            return;   // no null backend renders, or a restart that is under way has it
         }
         null_backend_stats &stats = state.nullBackend->mutable_stats();
         stats.listener = state.listener;
@@ -1096,24 +1105,95 @@ struct conjure::audio::detail::audio_engine_helpers {
     /*-----------------------------------------------------------------------*/
     // Backend
 
-    static void adopt_null_backend(engine_state &state) {
-        std::unique_ptr<null_backend> fallback = std::make_unique<null_backend>();
-        state.nullBackend = fallback.get();
-        state.backend = std::move(fallback);
+    /// <summary>
+    /// The device's mix callback; 'user' is the engine's state. A real device calls back on a thread of its own
+    /// from the moment a search has opened it, while the stand-in still runs the mixer on the main thread. Until
+    /// update() has taken the search's result and opened the gate, the device gets zeros and the mixer is not
+    /// touched. The acquire pairs with the release in hand_over_to_device(): the callback then sees everything the
+    /// main thread did to the mixer before.
+    /// </summary>
+    static void device_callback(void *user, f32 *output, u32 frameCount) noexcept {
+        engine_state &state = *static_cast<engine_state *>(user);
+        if (!state.deviceMixes.load(std::memory_order_acquire)) {
+            std::fill_n(output, static_cast<usize>(frameCount) * MIX_CHANNELS, 0.0f);
+            return;
+        }
+        state.mix.render(output, frameCount);
+    }
+
+    /// <summary>
+    /// The backend that drives the mixer now: the stand-in while there is one, the device otherwise.
+    /// </summary>
+    [[nodiscard]] static audio_backend &rendering_backend(const engine_state &state) noexcept {
+        if (state.standIn != nullptr) {
+            return *state.standIn;
+        }
+        return *state.device;
+    }
+
+    /// <summary>
+    /// Points nullBackend at the backend that renders, or at nothing when that is a real device: write_null_stats()
+    /// reads mixer fields that only a callback on the main thread leaves alone. Every change of the rendering
+    /// backend calls this.
+    /// </summary>
+    static void update_null_backend(engine_state &state) noexcept {
+        audio_backend &rendering = rendering_backend(state);
+        state.nullBackend = rendering.kind() == audio_backend_kind::NULL_BACKEND
+          ? static_cast<null_backend *>(&rendering)
+          : nullptr;
+    }
+
+    /// <summary>
+    /// No device opens: a null backend renders from now on, so voices keep finishing, and recover_device() looks
+    /// for the device. The device is stopped at this point, so its callback does not run while the gate closes.
+    /// </summary>
+    static void adopt_stand_in(engine_state &state) {
+        state.deviceMixes.store(false, std::memory_order_release);
+        state.standIn = std::make_unique<null_backend>();
+        update_null_backend(state);
+        state.fellBackToNull.store(true, std::memory_order_relaxed);
+        state.recovering = false;
+        state.recoveryAttempts = 0;
+        state.recoveryTimer = 0.0f;
+        state.searchTimer = 0.0f;
+        backend_desc desc = state.desc;
+        desc.callback = &mixer::render_callback;
+        desc.user = &state.mix;
         // The null backend accepts any rate inside the supported range, which the desc already has.
-        const core::result<void> started = state.backend->start(state.desc);
+        const core::result<void> started = state.standIn->start(desc);
         CONJURE_ASSERT(started.has_value(), "the null backend cannot refuse a validated desc");
         static_cast<void>(started);
     }
 
     /// <summary>
-    /// Closes the lost device and opens it again: the body of one restart, on a job worker when the engine has
-    /// a job system and inline otherwise. Until it clears restartInFlight it alone uses the backend.
+    /// The device runs again after a stand-in rendered: it takes the mixer over where the stand-in left it. The
+    /// stand-in goes before the gate opens, so the two never mix at the same time.
+    /// </summary>
+    static void hand_over_to_device(engine_state &state) {
+        state.standIn.reset();
+        update_null_backend(state);
+        state.fellBackToNull.store(false, std::memory_order_relaxed);
+        state.backendError.reset();
+        state.mix.interrupt_output();
+        state.deviceMixes.store(true, std::memory_order_release);
+        CONJURE_LOG_INFO(LOG_AUDIO, "audio device found; sound plays again");
+    }
+
+    /// <summary>
+    /// Closes the device and opens it again: the body of one restart or search, on a job worker when the engine
+    /// has a job system and inline otherwise. Until it clears restartInFlight it alone uses the device. One that is
+    /// cancelled while it is still queued leaves the device as it is, so closing the engine opens none.
     /// </summary>
     static void restart_device(engine_state &state) {
-        state.backend->stop();
-        state.mix.interrupt_output();
-        const core::result<void> restarted = state.backend->start(state.desc);
+        if (state.restartCancelled.load(std::memory_order_acquire)) {
+            state.restartInFlight.store(false, std::memory_order_release);
+            return;
+        }
+        state.device->stop();
+        if (state.deviceMixes.load(std::memory_order_relaxed)) {
+            state.mix.interrupt_output();   // not while a stand-in renders on without a gap
+        }
+        const core::result<void> restarted = state.device->start(state.desc);
         if (restarted.has_value()) {
             state.restartError.reset();
         } else {
@@ -1144,8 +1224,8 @@ struct conjure::audio::detail::audio_engine_helpers {
     }
 
     /// <summary>
-    /// Waits for a restart that is under way, helping with the job meanwhile. Afterwards the backend is the main
-    /// thread's again, and the next recover_device() takes the result. Every use of the backend outside update()
+    /// Waits for a restart that is under way, helping with the job meanwhile. Afterwards the device is the main
+    /// thread's again, and the next recover_device() takes the result. Every use of the device outside update()
     /// calls this first, and so does the destructor: the job holds the engine's state.
     /// </summary>
     static void await_device_restart(engine_state &state) {
@@ -1155,12 +1235,37 @@ struct conjure::audio::detail::audio_engine_helpers {
     }
 
     /// <summary>
+    /// await_device_restart() for a caller that does not want the result: a restart that is still queued opens
+    /// nothing, one that has begun ends first. Without this the caller, which helps with the job, would open the
+    /// device itself.
+    /// </summary>
+    static void cancel_device_restart(engine_state &state) {
+        state.restartCancelled.store(true, std::memory_order_release);
+        await_device_restart(state);
+        state.restartCancelled.store(false, std::memory_order_release);
+        state.restartPending = false;
+        state.restartJob.reset();
+        state.restartError.reset();
+    }
+
+    /// <summary>
     /// Takes the result of a restart that has finished: the device runs again, the next attempt follows after
-    /// another backoff, or the attempts have run out and the null backend takes over so voices keep finishing.
+    /// another backoff, or the attempts have run out and a null backend stands in so voices keep finishing. While
+    /// one does, the result is a search's: the device takes over, or the next search follows without a word.
     /// </summary>
     static void finish_device_restart(engine_state &state) {
         state.restartPending = false;
         state.restartJob.reset();
+        if (state.standIn != nullptr) {
+            const bool found = !state.restartError.has_value();
+            state.restartError.reset();
+            state.searchTimer = 0.0f;
+            if (found) {
+                state.deviceRestarts.fetch_add(1, std::memory_order_relaxed);
+                hand_over_to_device(state);
+            }
+            return;
+        }
         if (!state.restartError.has_value()) {
             state.recovering = false;
             state.deviceRestarts.fetch_add(1, std::memory_order_relaxed);
@@ -1182,35 +1287,44 @@ struct conjure::audio::detail::audio_engine_helpers {
         }
         CONJURE_LOG_WARN(
           LOG_AUDIO,
-          "audio device could not be recovered after {} attempt(s) ({}); falling back to the null backend",
+          "audio device could not be recovered after {} attempt(s) ({}); falling back to the null backend and looking "
+          "for a device every {} s",
           state.recoveryAttempts,
-          failure
+          failure,
+          DEVICE_SEARCH_SECONDS
         );
         state.backendError = failure;
-        state.fellBackToNull.store(true, std::memory_order_relaxed);
-        state.recovering = false;
-        state.recoveryAttempts = 0;
-        adopt_null_backend(state);
+        adopt_stand_in(state);
     }
 
     /// <summary>
     /// Device loss (docs/design/12_audio.md 3.8, A14). The backend reports LOST once; from then on
     /// the engine owns the retry loop, whatever state the backend publishes after a failed
     /// restart (a failed start() leaves it STOPPED), until a start succeeds or the attempts run
-    /// out and the null backend takes over so voices keep finishing. A loss the backend ends by
+    /// out and a null backend stands in so voices keep finishing. A loss the backend ends by
     /// itself needs no restart: miniaudio moves a device to the new default output on its own and
-    /// reports the stop and the start around it. Each restart runs as a job (begin_device_restart),
-    /// and no second one begins while it is under way.
+    /// reports the stop and the start around it. So a loss is a WARN only once the first restart is
+    /// due (#414). While a null backend stands in, the device is tried every DEVICE_SEARCH_SECONDS
+    /// for as long as the engine lives. Each restart and each search runs as a job
+    /// (begin_device_restart), and no second one begins while it is under way.
     /// </summary>
     static void recover_device(engine_state &state, f32 deltaSeconds) {
+        state.changeQuietSeconds = std::max(state.changeQuietSeconds - deltaSeconds, 0.0f);
         if (state.restartPending) {
             if (state.restartInFlight.load(std::memory_order_acquire)) {
-                return;   // the job has the backend; a loss reported meanwhile is the one it is ending
+                return;   // the job has the device; a loss reported meanwhile is the one it is ending
             }
             finish_device_restart(state);
         }
+        if (state.standIn != nullptr) {
+            state.searchTimer += deltaSeconds;
+            if (state.searchTimer >= DEVICE_SEARCH_SECONDS) {
+                begin_and_maybe_finish_restart(state);
+            }
+            return;
+        }
         if (!state.recovering) {
-            if (state.backend->state() != device_state::LOST) {
+            if (state.device->state() != device_state::LOST) {
                 state.recoveryTimer = 0.0f;
                 return;
             }
@@ -1218,19 +1332,22 @@ struct conjure::audio::detail::audio_engine_helpers {
             state.recovering = true;
             state.recoveryAttempts = 0;
             state.recoveryTimer = 0.0f;
-            CONJURE_LOG_WARN(
+            CONJURE_LOG_DEBUG(
               LOG_AUDIO,
-              "audio device lost; retrying every {} s, up to {} time(s)",
-              state.settings.recoveryBackoffSeconds,
-              state.settings.maxRecoveryAttempts
+              "audio device stopped; waiting {} s for it to come back",
+              state.settings.recoveryBackoffSeconds
             );
-        } else if (state.backend->state() == device_state::RUNNING) {
+        } else if (state.device->state() == device_state::RUNNING) {
             // Reopening a device that runs would stall its sound for nothing, and the next loss gets a backoff
-            // of its own.
+            // of its own. One change of output can stop and start the device more than once, so the line is not
+            // written again for a while. That time counts from the line: a device that keeps stopping still shows.
             state.recovering = false;
             state.recoveryAttempts = 0;
             state.recoveryTimer = 0.0f;
-            CONJURE_LOG_INFO(LOG_AUDIO, "audio device runs again without a restart");
+            if (state.changeQuietSeconds <= 0.0f) {
+                state.changeQuietSeconds = state.settings.recoveryBackoffSeconds;
+                CONJURE_LOG_INFO(LOG_AUDIO, "audio output changed or came back; sound goes on");
+            }
             return;
         }
 
@@ -1239,7 +1356,22 @@ struct conjure::audio::detail::audio_engine_helpers {
             return;
         }
         state.recoveryTimer = 0.0f;
+        if (state.recoveryAttempts == 0) {
+            CONJURE_LOG_WARN(
+              LOG_AUDIO,
+              "audio device lost; opening it again every {} s, up to {} time(s)",
+              state.settings.recoveryBackoffSeconds,
+              state.settings.maxRecoveryAttempts
+            );
+        }
         ++state.recoveryAttempts;
+        begin_and_maybe_finish_restart(state);
+    }
+
+    /// <summary>
+    /// Begins a restart and takes its result at once when it is there already.
+    /// </summary>
+    static void begin_and_maybe_finish_restart(engine_state &state) {
         begin_device_restart(state);
         if (!state.restartInFlight.load(std::memory_order_acquire)) {
             finish_device_restart(state);   // it ran inline, or a worker was done before this line
@@ -1414,49 +1546,43 @@ audio_engine::audio_engine(audio_settings settings) :
     engine.desc.format.format = sample_format::F32;
     engine.desc.periodFrames = engine.settings.periodFrames;
     engine.desc.deviceName = engine.settings.deviceName;
-    engine.desc.callback = &mixer::render_callback;
-    engine.desc.user = &engine.mix;
+    engine.desc.callback = &helpers::device_callback;
+    engine.desc.user = &engine;
 
     const audio_backend_kind requested = settingsValid ? engine.settings.backend : audio_backend_kind::NULL_BACKEND;
-    bool started = false;
-    if (requested != audio_backend_kind::NULL_BACKEND) {
-        core::result<std::unique_ptr<audio_backend>> created = create_backend(requested);
-        if (created.has_value()) {
-            engine.backend = std::move(created).value();
-            if (engine.backend->kind() == audio_backend_kind::NULL_BACKEND) {
-                engine.nullBackend = static_cast<null_backend *>(engine.backend.get());
-            }
-            const core::result<void> startResult = engine.backend->start(engine.desc);
-            if (startResult.has_value()) {
-                started = true;
-            } else {
-                CONJURE_LOG_WARN(
-                  LOG_AUDIO,
-                  "audio backend {} failed to start, using the null backend: {}",
-                  requested,
-                  startResult.get_error()
-                );
-                engine.backendError = startResult.get_error();
-                engine.backend.reset();
-                engine.nullBackend = nullptr;
-            }
-        } else {
-            CONJURE_LOG_WARN(
-              LOG_AUDIO,
-              "audio backend {} unavailable, using the null backend: {}",
-              requested,
-              created.get_error()
-            );
-            engine.backendError = created.get_error();
-        }
-        if (!started) {
-            engine.fellBackToNull.store(true, std::memory_order_relaxed);
-        }
+    core::result<std::unique_ptr<audio_backend>> requestedBackend = create_backend(requested);
+    if (requestedBackend.has_value()) {
+        engine.device = std::move(requestedBackend).value();
+    } else {
+        // Nothing to look for: this program has no such backend, so the null one is the device for good.
+        CONJURE_LOG_WARN(
+          LOG_AUDIO,
+          "audio backend {} unavailable, using the null backend: {}",
+          requested,
+          requestedBackend.get_error()
+        );
+        engine.backendError = requestedBackend.get_error();
+        engine.fellBackToNull.store(true, std::memory_order_relaxed);
+        engine.device = std::make_unique<null_backend>();
     }
-    if (!started) {
-        helpers::adopt_null_backend(engine);
+    helpers::update_null_backend(engine);
+    engine.deviceMixes.store(true, std::memory_order_release);
+    const core::result<void> deviceStarted = engine.device->start(engine.desc);
+    if (!deviceStarted.has_value()) {
+        CONJURE_LOG_WARN(
+          LOG_AUDIO,
+          "audio backend {} failed to start, using the null backend and looking for a device every {} s: {}",
+          requested,
+          DEVICE_SEARCH_SECONDS,
+          deviceStarted.get_error()
+        );
+        engine.backendError = deviceStarted.get_error();
+        helpers::adopt_stand_in(engine);
     }
-    engine.deviceStateMirror.store(static_cast<u8>(engine.backend->state()), std::memory_order_relaxed);
+    engine.deviceStateMirror.store(
+      static_cast<u8>(helpers::rendering_backend(engine).state()),
+      std::memory_order_relaxed
+    );
 
     // Groups from settings: parents are named, so create them in dependency order.
     std::vector<bool> created(engine.settings.groups.size(), false);
@@ -1497,7 +1623,7 @@ audio_engine::audio_engine(audio_settings settings) :
     CONJURE_LOG_INFO(
       LOG_AUDIO,
       "audio engine ready on the {} backend at {} Hz ({} voices, {} groups)",
-      engine.backend->kind(),
+      helpers::rendering_backend(engine).kind(),
       engine.settings.sampleRate,
       MAX_VOICES,
       engine.groups.live_count()
@@ -1507,10 +1633,10 @@ audio_engine::audio_engine(audio_settings settings) :
 audio_engine::~audio_engine() {
     state &engine = *mState;
 
-    // A restart that is under way holds this state: it ends here. Then stop the device: afterwards the callback
-    // is not running and the rings are ours.
-    helpers::await_device_restart(engine);
-    engine.backend->stop();
+    // A restart that is under way holds this state: it ends here, and one that is still queued opens no device.
+    // Then stop the device: afterwards the callback is not running and the rings are ours.
+    helpers::cancel_device_restart(engine);
+    engine.device->stop();
 
     u32 retained = 0;
     for (voice_entry &entry : engine.voices) {
@@ -1537,7 +1663,7 @@ audio_engine::~audio_engine() {
 // Public methods: backend and device
 
 audio_backend_kind audio_engine::backend_kind() const noexcept {
-    return mState->backend->kind();
+    return helpers::rendering_backend(*mState).kind();
 }
 
 const core::error *audio_engine::last_backend_error() const noexcept {
@@ -1554,37 +1680,51 @@ audio_format audio_engine::output_format() const noexcept {
 
 core::result<std::vector<audio_device_info>> audio_engine::enumerate_devices() const {
     helpers::await_device_restart(*mState);
-    return mState->backend->enumerate_devices();
+    return mState->device->enumerate_devices();
 }
 
 core::result<void> audio_engine::select_device(std::string_view deviceName) {
     CONJURE_ASSERT(core::jobs::is_main_thread(), "audio_engine::select_device is main-thread only");
     state &engine = *mState;
-    // A restart that is under way reads the desc and has the backend. It ends first, and its result is dropped:
+    // A restart that is under way reads the desc and has the device. It ends first, and its result is dropped:
     // this call decides which device runs.
-    helpers::await_device_restart(engine);
-    engine.restartPending = false;
-    engine.restartJob.reset();
-    engine.restartError.reset();
+    helpers::cancel_device_restart(engine);
+    const bool stoodIn = engine.standIn != nullptr;
     const std::string previous = engine.desc.deviceName;
     engine.desc.deviceName = std::string(deviceName);
-    engine.backend->stop();
-    engine.mix.interrupt_output();
+    engine.device->stop();
+    if (!stoodIn) {
+        engine.mix.interrupt_output();
+    }
     engine.recovering = false;
     engine.recoveryAttempts = 0;
-    const core::result<void> started = engine.backend->start(engine.desc);
+    engine.searchTimer = 0.0f;
+    const core::result<void> started = engine.device->start(engine.desc);
     if (started.has_value()) {
         engine.settings.deviceName = engine.desc.deviceName;
         engine.deviceRestarts.fetch_add(1, std::memory_order_relaxed);
+        if (stoodIn) {
+            helpers::hand_over_to_device(engine);
+        }
         return {};
     }
     engine.desc.deviceName = previous;
-    const core::result<void> restored = engine.backend->start(engine.desc);
-    if (!restored.has_value()) {
-        CONJURE_LOG_WARN(LOG_AUDIO, "previous audio device could not be restored either: {}", restored.get_error());
+    const core::result<void> restored = engine.device->start(engine.desc);
+    if (restored.has_value()) {
+        if (stoodIn) {
+            engine.deviceRestarts.fetch_add(1, std::memory_order_relaxed);
+            helpers::hand_over_to_device(engine);
+        }
+    } else if (!stoodIn) {
+        CONJURE_LOG_WARN(
+          LOG_AUDIO,
+          "previous audio device could not be restored either ({}); falling back to the null backend and looking for a "
+          "device every {} s",
+          restored.get_error(),
+          DEVICE_SEARCH_SECONDS
+        );
         engine.backendError = restored.get_error();
-        engine.fellBackToNull.store(true, std::memory_order_relaxed);
-        helpers::adopt_null_backend(engine);
+        helpers::adopt_stand_in(engine);
     }
     return started.get_error();
 }
@@ -1607,10 +1747,14 @@ void audio_engine::update(f32 deltaSeconds) {
 
     helpers::recover_device(engine, deltaSeconds);
     helpers::flush_spill(engine);
-    if (!engine.restartPending) {
-        engine.backend->update(deltaSeconds);   // a restart that is under way has the backend
+    if (engine.standIn != nullptr) {
+        engine.standIn->update(deltaSeconds);
+    } else if (!engine.restartPending) {
+        engine.device->update(deltaSeconds);   // a restart that is under way has the device
     }
-    const device_state published = engine.recovering ? device_state::LOST : engine.backend->state();
+    const device_state published = engine.recovering
+      ? device_state::LOST
+      : helpers::rendering_backend(engine).state();
     engine.deviceStateMirror.store(static_cast<u8>(published), std::memory_order_relaxed);
 
     helpers::drain_events(engine);

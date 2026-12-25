@@ -128,6 +128,11 @@ TEST_SUITE("audio/miniaudio_backend") {
         const core::result<void> started = created.value()->start(desc);
         CONJURE_REQUIRE_OK(started);
         CHECK(logs.contains(core::log_level::WARN, "not found"));
+        // #414: only once the default device runs. The engine tries again and again while no device opens, and
+        // each try would write that it uses a default device there is none of.
+        const std::vector<testing::captured_log_entry> entries = logs.entries();
+        REQUIRE_FALSE(entries.empty());
+        CHECK(entries.back().level == core::log_level::WARN);
         created.value()->stop();
     }
 

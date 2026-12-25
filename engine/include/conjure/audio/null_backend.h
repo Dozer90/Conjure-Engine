@@ -79,6 +79,7 @@ namespace conjure::audio {
             std::atomic<device_state> mState = device_state::STOPPED;
             f64 mFractionalFrames = 0.0;
             u32 mFailingStarts = 0;              // start() calls left to fail (fail_next_starts)
+            std::atomic<u32> *mStartCounter = nullptr;   // the test's (count_starts_in)
             u32 mCaptureFrames = 0;
             std::vector<f32> mCaptured = {};     // the last mCaptureFrames rendered stereo frames
             std::vector<f32> mRenderBuffer = {}; // MIX_BLOCK_FRAMES * MIX_CHANNELS, allocated once
@@ -157,6 +158,12 @@ namespace conjure::audio {
             /// backend STOPPED, like a device that cannot be reopened after a loss.
             /// </summary>
             void fail_next_starts(u32 count) noexcept;
+
+            /// <summary>
+            /// Tests: every start() from now on adds one to 'counter', whether it succeeds or not. The counter
+            /// outlives the backend, so a test can tell whether an engine opened a device while it was destroyed.
+            /// </summary>
+            void count_starts_in(std::atomic<u32> &counter) noexcept;
 
             /// <summary>
             /// The captured frames, oldest first, interleaved stereo.

@@ -28,7 +28,7 @@ class CONJURE_API audio_engine
 <thead><tr><th>Access</th><th>Signature</th><th>Description</th></tr></thead>
 <tbody>
 <tr><td>public</td><td><code class="signature"><span class="k">explicit</span> audio_engine(
-    <a href="audio-settings.html">audio_settings</a> settings);</code></td><td>Never fails: an invalid setting or a backend that cannot start leaves the engine on the <code>null</code> backend with <code>last_backend_error()</code> set.</td></tr>
+    <a href="audio-settings.html">audio_settings</a> settings);</code></td><td>Never fails: an invalid setting or a backend that cannot start leaves the engine on the <code>null</code> backend with <code>last_backend_error()</code> set. A backend that is only without a device is tried again every few seconds of <code>update()</code> time and takes over once one opens.</td></tr>
 </tbody>
 </table>
 
@@ -83,7 +83,7 @@ class CONJURE_API audio_engine
 
 <div class="function-declaration" id="function-backend-kind-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../audio-types.html#symbol-audio-backend-kind">audio_backend_kind</a> backend_kind() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The backend in use (never <code>AUTO</code>).</p>
+<p>The backend that renders now (never <code>AUTO</code>): <code>null</code> while no device opens.</p>
 
 #### `create_group` {#function-create-group}
 
@@ -102,7 +102,7 @@ class CONJURE_API audio_engine
 
 <div class="function-declaration" id="function-enumerate-devices-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;std::vector&lt;<a href="../audio-device/audio-device-info.html">audio_device_info</a>&gt;&gt; enumerate_devices() <span class="k">const</span>;</code></pre></div>
 
-<p>Playback devices of the current backend.</p>
+<p>Playback devices of the requested backend, also while <code>null</code> stands in for it.</p>
 
 #### `find_group` {#function-find-group}
 
@@ -154,7 +154,7 @@ class CONJURE_API audio_engine
 
 <div class="function-declaration" id="function-last-backend-error-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> <a href="../../core/error/error.html">core::error</a> *last_backend_error() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Why the requested backend was replaced by <code>null</code>, or <code>nullptr</code> when it was not.</p>
+<p>Why the requested backend was replaced by <code>null</code>, or <code>nullptr</code> when it was not. Cleared once a device has opened after all.</p>
 
 #### `listener` {#function-listener}
 
@@ -166,7 +166,7 @@ class CONJURE_API audio_engine
 
 <div class="function-declaration" id="function-null-backend-instance-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../null-backend/null-backend.html">null_backend</a> *null_backend_instance() <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The <code>null</code> backend when it is the one in use, <code>nullptr</code> on miniaudio.</p>
+<p>The <code>null</code> backend when it is the one that renders, <code>nullptr</code> on miniaudio. A <code>null</code> backend that stands in for a device is destroyed when the device returns: do not keep the pointer.</p>
 
 #### `output_format` {#function-output-format}
 
@@ -236,7 +236,7 @@ class CONJURE_API audio_engine
 <div class="function-declaration" id="function-select-device-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; select_device(
     std::string_view deviceName);</code></pre></div>
 
-<p>Restarts the backend on the named device (empty = default). Voices are frozen during the restart and continue afterwards. On failure the previous device is kept. An unknown non-empty name falls back to the default device with a <code>WARN</code> and counts as success. If neither the new nor the previous device starts, the engine continues on the <code>null</code> backend with <code><a href="#function-last-backend-error-1">last_backend_error</a>()</code> set and <code><a href="#function-stats-1">stats</a>()</code>.<code>fellBackToNull</code> <code>true</code>; the error of the new device is returned.</p>
+<p>Restarts the backend on the named device (empty = default). Voices are frozen during the restart and continue afterwards. On failure the previous device is kept. An unknown non-empty name falls back to the default device with a <code>WARN</code> and counts as success. If neither the new nor the previous device starts, the engine continues on the <code>null</code> backend with <code><a href="#function-last-backend-error-1">last_backend_error</a>()</code> set and <code><a href="#function-stats-1">stats</a>()</code>.<code>fellBackToNull</code> <code>true</code>, and goes on looking for a device; the error of the new device is returned. A call during that time ends it when either of the two devices opens.</p>
 
 #### `set_attenuation` {#function-set-attenuation}
 

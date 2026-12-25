@@ -103,7 +103,8 @@ namespace conjure::audio {
         public:
             /// <summary>
             /// Never fails: an invalid setting or a backend that cannot start leaves the engine on
-            /// the null backend with last_backend_error() set.
+            /// the null backend with last_backend_error() set. A backend that is only without a device
+            /// is tried again every few seconds of update() time and takes over once one opens.
             /// </summary>
             explicit audio_engine(audio_settings settings);
 
@@ -120,17 +121,19 @@ namespace conjure::audio {
             // Backend and device
 
             /// <summary>
-            /// The backend in use (never AUTO).
+            /// The backend that renders now (never AUTO): null while no device opens.
             /// </summary>
             [[nodiscard]] audio_backend_kind backend_kind() const noexcept;
 
             /// <summary>
-            /// Why the requested backend was replaced by null, or nullptr when it was not.
+            /// Why the requested backend was replaced by null, or nullptr when it was not. Cleared once a
+            /// device has opened after all.
             /// </summary>
             [[nodiscard]] const core::error *last_backend_error() const noexcept;
 
             /// <summary>
-            /// The null backend when it is the one in use, nullptr on miniaudio.
+            /// The null backend when it is the one that renders, nullptr on miniaudio. A null backend that
+            /// stands in for a device is destroyed when the device returns: do not keep the pointer.
             /// </summary>
             [[nodiscard]] null_backend *null_backend_instance() noexcept;
 
@@ -140,7 +143,7 @@ namespace conjure::audio {
             [[nodiscard]] audio_format output_format() const noexcept;
 
             /// <summary>
-            /// Playback devices of the current backend.
+            /// Playback devices of the requested backend, also while null stands in for it.
             /// </summary>
             [[nodiscard]] core::result<std::vector<audio_device_info>> enumerate_devices() const;
 
@@ -150,7 +153,8 @@ namespace conjure::audio {
             /// unknown non-empty name falls back to the default device with a WARN (12_audio.md 3.9)
             /// and counts as success. If neither the new nor the previous device starts, the engine
             /// continues on the null backend with last_backend_error() set and stats().fellBackToNull
-            /// true; the error of the new device is returned.
+            /// true, and goes on looking for a device; the error of the new device is returned. A call
+            /// during that time ends it when either of the two devices opens.
             /// </summary>
             [[nodiscard]] core::result<void> select_device(std::string_view deviceName);
 
