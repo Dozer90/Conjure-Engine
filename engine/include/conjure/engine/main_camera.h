@@ -4,10 +4,8 @@
 #include "conjure/core/types.h"
 #include "conjure/ecs/entity.h"
 
-// The main-camera rule (docs/design/02_renderer.md, 06_engine_loop.md): which camera the game view shows. The
-// renderer's extraction keeps its own loop because it needs every camera, not only the first; the two agree on
-// which camera comes first. The C# camera_main entry and the editor's game camera (editor/core/scene_view.h
-// game_camera: the Game panel, the Scene panel's camera frame and view.screenshot camera "game") choose through it.
+// Runtime extraction, the C# camera_main entry and the editor's game camera all use this choice. The editor
+// shows it in the Game panel, the Scene panel's camera frame and view.screenshot with camera "game".
 
 namespace conjure::ecs {
     class world;
@@ -16,7 +14,7 @@ namespace conjure::ecs {
 namespace conjure::engine {
 
     /// <summary>
-    /// The camera extraction shows first: among the enabled entities (neither scene.disabled nor scene.inactive)
+    /// The camera the game shows. Among the enabled entities (neither scene.disabled nor scene.inactive)
     /// holding renderer::camera_component and scene::render_world_transform, a main camera (isMain) before any
     /// other, then the highest priority, then the first in world order (archetype creation order, then row).
     /// NULL_ENTITY when there is none, when the world has never registered those components, and always in a

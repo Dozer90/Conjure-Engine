@@ -31,6 +31,7 @@
     #include "renderer_test_support.h"
 
     #include "conjure/core/image.h"
+    #include "conjure/core/platform_detect.h"
     #include "conjure/core/string_id.h"
     #include "conjure/ecs/world.h"
     #include "conjure/engine/main_camera.h"
@@ -42,8 +43,10 @@
     #include "conjure/renderer/renderer.h"
     #include "conjure/rhi/texture_format.h"
     #include "conjure/scene/components.h"
+    #include "engine/subsystems/renderer_components.h"
 #endif
 
+#include <algorithm>
 #include <array>
 #include <filesystem>
 #include <optional>
@@ -55,9 +58,8 @@
 // the scene. The view built from the editor camera must be the camera picking and the gizmos use, a
 // screenshot's camera name must resolve to the view the engine would draw, and a scene_view must own its render
 // target through resizes, releases, format changes and an engine that went away; a screenshot's target is
-// display-referred (docs/design/19_ui_system.md 13.3). Everything runs on the null device: what the
-// pixels look like is the renderer's [gpu] cases' business, except the one [gpu] case here that takes a
-// view.screenshot through the backend on WARP and reads the written PNG (real-window RW2).
+// display-referred (docs/design/19_ui_system.md 13.3). The [gpu] cases use software adapters to compare the
+// Game panel's picture with the runtime's (#404) and to read the PNGs written by view.screenshot.
 
 using namespace conjure;
 using namespace conjure::editor;
@@ -752,6 +754,92 @@ TEST_SUITE("editor/scene_view") {
         (void) editor.ok("entity.set_enabled", core::json::object({{"entity", main}, {"enabled", false}}));
         editor.pump(2);
         check_follows_engine(side, 1);
+    }
+
+    TEST_CASE("game_camera - two main cameras give the Game panel and the runtime the same picture [gpu]") {
+        CONJURE_TEST_REQUIRE(
+          CONJURE_PLATFORM_WINDOWS ? precondition::SOFTWARE_GPU_ADAPTER : precondition::SOFTWARE_VULKAN_ADAPTER
+        );
+        log_capture logs = {};
+        constexpr u32 SIDE = 32;
+        engine::application_desc desc = null_rendering_desc();
+        desc.config.rendering.backend = CONJURE_PLATFORM_WINDOWS ? engine::rhi_backend_choice::D3D12
+                                                                : engine::rhi_backend_choice::VULKAN;
+        desc.config.rendering.preferSoftwareAdapter = true;
+        desc.config.rendering.shaderDirectory = renderer_support::shader_directory();
+        desc.config.rendering.offscreenWidth = SIDE;
+        desc.config.rendering.offscreenHeight = SIDE;
+        engine::application application(std::move(desc));
+        CONJURE_REQUIRE_OK(application.initialise());
+        {
+            editor_context context(application, nullptr, editor_display_mode::HEADLESS_OFFSCREEN);
+            context.set_scene_state(true, {});
+            renderer::renderer &instance = CONJURE_REQUIRE_NOT_NULL(context.renderer());
+            ecs::world &world = context.world();
+
+            // Each camera looks down -Z at its own solid sprite. Leave the two cameras in the same archetype
+            // and change only their priorities so the red camera stays first in world order for the tie.
+            const auto entity_at = [&world](f32 x, f32 z) {
+                const core::result<ecs::entity> created = world.create_entity();
+                CONJURE_REQUIRE_OK(created);
+                scene::render_world_transform transform = {};
+                transform.matrix = glm::translate(math::mat4(1.0f), math::vec3(x, 0.0f, z));
+                CONJURE_REQUIRE_OK(world.add<scene::render_world_transform>(created.value(), transform));
+                return created.value();
+            };
+            const auto camera_and_sprite = [&](f32 x, const math::vec4 &colour) {
+                const ecs::entity eye = entity_at(x, 1.0f);
+                renderer::camera_component camera = {};
+                camera.isMain = true;
+                camera.postProcess = false;
+                CONJURE_REQUIRE_OK(world.add<renderer::camera_component>(eye, camera));
+                renderer::sprite_component sprite = {};
+                sprite.colour = colour;
+                sprite.size = math::vec2(2.0f);
+                CONJURE_REQUIRE_OK(world.add<renderer::sprite_component>(entity_at(x, 0.0f), sprite));
+                return eye;
+            };
+            const ecs::entity red = camera_and_sprite(-4.0f, math::vec4(1.0f, 0.0f, 0.0f, 1.0f));
+            const ecs::entity blue = camera_and_sprite(4.0f, math::vec4(0.0f, 0.0f, 1.0f, 1.0f));
+
+            // As in game_panel and scene_picture, submit the resolved game view to its own UNORM target.
+            // The runtime extracts its cameras independently into the off-screen target in that same frame.
+            scene_view panel = {};
+            CONJURE_REQUIRE_OK(panel.ensure(instance, math::uvec2(SIDE), rhi::texture_format::RGBA8_UNORM));
+            const auto check_picture = [&](i32 redPriority, i32 bluePriority, core::rgba8 expected) {
+                CAPTURE(redPriority);
+                CAPTURE(bluePriority);
+                CONJURE_REQUIRE_NOT_NULL(world.get<renderer::camera_component>(red)).priority = redPriority;
+                CONJURE_REQUIRE_NOT_NULL(world.get<renderer::camera_component>(blue)).priority = bluePriority;
+                const core::result<renderer::render_view> game = resolve_camera_view(context, "game", {});
+                CONJURE_REQUIRE_OK(game);
+                panel.submit(game.value());
+                CONJURE_REQUIRE_OK(application.step_frame());
+
+                const core::result<core::image> picture = instance.read_back(panel.target());
+                CONJURE_REQUIRE_OK(picture);
+                const core::result<core::image> runtime = application.read_back_offscreen();
+                CONJURE_REQUIRE_OK(runtime);
+                REQUIRE(picture.value().width() == SIDE);
+                REQUIRE(picture.value().height() == SIDE);
+                REQUIRE(runtime.value().width() == SIDE);
+                REQUIRE(runtime.value().height() == SIDE);
+                const core::rgba8 panelCentre = picture.value().pixel(SIDE / 2, SIDE / 2);
+                const core::rgba8 runtimeCentre = runtime.value().pixel(SIDE / 2, SIDE / 2);
+                CAPTURE(static_cast<i32>(panelCentre.r));
+                CAPTURE(static_cast<i32>(panelCentre.b));
+                CAPTURE(static_cast<i32>(runtimeCentre.r));
+                CAPTURE(static_cast<i32>(runtimeCentre.b));
+                CHECK(panelCentre == expected);
+                CHECK(runtimeCentre == expected);
+                CHECK(std::ranges::equal(picture.value().pixels(), runtime.value().pixels()));
+            };
+            check_picture(2, 1, core::rgba8{255, 0, 0, 255});
+            check_picture(1, 2, core::rgba8{0, 0, 255, 255});
+            check_picture(2, 2, core::rgba8{255, 0, 0, 255});
+        }
+        application.shutdown();
+        CHECK(logs.count(core::log_level::ERR) == 0);
     }
 
     TEST_CASE("resolve_camera_view - without a scene only the editor camera resolves") {

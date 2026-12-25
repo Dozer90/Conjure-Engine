@@ -11,6 +11,7 @@
 #include "conjure/engine/engine_time.h"
 #include "conjure/engine/game_screen.h"
 #include "conjure/engine/log_category.h"
+#include "conjure/engine/main_camera.h"
 #include "conjure/engine/project.h"
 
 #include "conjure/core/containers/flat_hash_map.h"
@@ -464,8 +465,6 @@ void renderer_subsystem::shutdown(engine_context &context) {
     mSubscription = {};
     mServices->extractTarget = nullptr;
     mApplication = nullptr;
-    mCameras.clear();
-    mCameras.shrink_to_fit();
     mSettingsCandidates.clear();
     mSettingsCandidates.shrink_to_fit();
     mAmbiguousLatch = {};
@@ -621,78 +620,54 @@ void renderer_subsystem::extract(ecs::system_context &context, renderer::render_
     target.deltaSeconds = context.frame().deltaTime;
     extract_scene_settings(context, target);
 
-    // Cameras: the main cameras first in priority order; a scene without an isMain camera renders every camera.
-    // The candidate list is a member so a steady-state frame allocates nothing (08_testing.md 7.1). A camera's
-    // post_process component carries the groups it overrides into its view.
-    std::vector<camera_candidate> &cameras = mCameras;
-    cameras.clear();
-    context.view<const renderer::camera_component, const render_transform, ecs::maybe<const post_process>>()
-      .without<scene::disabled>()
-      .without<scene::inactive>()
-      .for_each([&](
-        ecs::entity,
-        const renderer::camera_component &camera,
-        const render_transform &transform,
-        const post_process *overrides
-      ) {
-          camera_candidate candidate = {};
-          candidate.view = renderer::make_camera_view(camera, transform.matrix, {}, overrides);
-          if (mServices->debugDraw != nullptr) {
-              candidate.view.flags |= renderer::view_flags::DRAW_DEBUG;
-          }
-          candidate.priority = camera.priority;
-          candidate.isMain = camera.isMain;
-          candidate.order = static_cast<u32>(cameras.size());
-          cameras.push_back(candidate);
-      });
-    const bool anyMain = std::any_of(cameras.begin(), cameras.end(), [](const camera_candidate &c) {
-        return c.isMain;
-    });
-    // The world-order tie-break makes the sort stable without std::stable_sort's temporary buffer.
-    std::sort(cameras.begin(), cameras.end(), [](const camera_candidate &a, const camera_candidate &b) {
-        if (a.priority != b.priority) {
-            return a.priority > b.priority;
-        }
-        return a.order < b.order;
-    });
-    // Views target the swapchain, or the off-screen target of a headless runtime with an off-screen size (the
-    // whole target as their viewport, with the configured debug view). Without either (headless tests on the null
-    // device) they have nowhere to go, and in the editor they would sit behind the panels (presents_cameras), so
-    // they are counted but not submitted instead of being warned about every frame. The first selected camera is
-    // the main one, which debug text faces whether or not its view is submitted. The project's aspect ratio places
-    // every view in the picture's part of the target; the first one clears the bars around it.
+    // Each camera covers the same game picture. Submitting another would paint over the view the Game panel
+    // and Camera.Main chose, while the first view would still decide which lights get shadow tiles.
+    const ecs::world &world = context.world();
+    const ecs::entity chosen = find_main_camera(world);
     const platform::window *window = mServices->window.get();
     const game_screen screen = mApplication != nullptr ? mApplication->current_game_screen()
       : game_screen_of(window, game_picture::over(window, game_picture_size()));
-    const auto submit = [&](renderer::render_view view) {
+    std::optional<renderer::render_view> mainView = {};
+    if (!chosen.is_null()) {
+        const bool anyMain = world.get<renderer::camera_component>(chosen)->isMain;
+        context.view<const renderer::camera_component, const render_transform, ecs::maybe<const post_process>>()
+          .without<scene::disabled>()
+          .without<scene::inactive>()
+          .for_each([&](
+            ecs::entity entity,
+            const renderer::camera_component &camera,
+            const render_transform &transform,
+            const post_process *overrides
+          ) {
+              // Extraction statistics count all eligible cameras, even without a destination.
+              if (anyMain && !camera.isMain) {
+                  return;
+              }
+              ++mStats.views;
+              if (overrides != nullptr && (overrides->overridePostProcess || overrides->overrideSsao)) {
+                  ++mStats.viewsWithSettingsOverride;
+              }
+              if (entity == chosen) {
+                  mainView = renderer::make_camera_view(camera, transform.matrix, {}, overrides);
+              }
+          });
+    }
+    // The editor submits its own panel views. Debug text still faces the main camera in every mode.
+    if (mainView && (mPresentCameras || mOffscreenTarget.is_valid())) {
+        if (mServices->debugDraw != nullptr) {
+            mainView->flags |= renderer::view_flags::DRAW_DEBUG;
+        }
+        if (!mPresentCameras) {
+            mainView->target = mOffscreenTarget;
+            mainView->debugMode = mOffscreenDebugMode;
+        }
         if (screen.framed) {
-            view.viewport = screen.place();
+            mainView->viewport = screen.place();
             if (target.views.empty()) {
-                view.flags |= renderer::view_flags::CLEAR_TARGET;
+                mainView->flags |= renderer::view_flags::CLEAR_TARGET;
             }
         }
-        target.views.push_back(view);
-    };
-    const renderer::render_view *mainView = nullptr;
-    for (const camera_candidate &candidate : cameras) {
-        if (anyMain && !candidate.isMain) {
-            continue;
-        }
-        if (mainView == nullptr) {
-            mainView = &candidate.view;
-        }
-        ++mStats.views;
-        if (candidate.view.settingsOverride != renderer::view_settings_override_flags::NONE) {
-            ++mStats.viewsWithSettingsOverride;
-        }
-        if (mPresentCameras) {
-            submit(candidate.view);
-        } else if (mOffscreenTarget.is_valid()) {
-            renderer::render_view offscreen = candidate.view;
-            offscreen.target = mOffscreenTarget;
-            offscreen.debugMode = mOffscreenDebugMode;
-            submit(offscreen);
-        }
+        target.views.push_back(*mainView);
     }
 
     // Mesh instances from render_world_transform (R3): one fixed step of visual latency, never simulation truth.
@@ -809,7 +784,7 @@ void renderer_subsystem::extract(ecs::system_context &context, renderer::render_
       });
 
     if (mServices->debugDraw != nullptr) {
-        const renderer::debug_text_view textView = text_view_of(mainView, screen);
+        const renderer::debug_text_view textView = text_view_of(mainView ? &*mainView : nullptr, screen);
         mServices->debugDraw->append_to(target.debugDraw, textView);
     }
 }

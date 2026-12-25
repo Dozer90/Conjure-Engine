@@ -530,9 +530,8 @@ TEST_SUITE("engine/renderer_subsystem") {
         CHECK_FALSE(subsystem->stats().environmentSeen);
         CHECK(app.context().renderer->frame_count() >= 1);
 
-        // Steady state (08_testing.md 7.1, engine.full_frame_10k_transform_render): the camera candidate list and
-        // the render_scene keep their capacity, so a frame with a camera, a mesh and a light costs no more than
-        // the empty frame.
+        // In steady state a frame with a camera, a mesh and a light costs no more than the empty frame
+        // (08_testing.md 7.1, engine.full_frame_10k_transform_render).
         for (u32 frame = 0; frame < 3; ++frame) {
             CAPTURE(frame);
             allocation_scope scope = {};
@@ -771,10 +770,8 @@ TEST_SUITE("engine/renderer_subsystem") {
         CONJURE_CHECK_ERROR(fixture.subsystem->read_back_offscreen(), engine_error::NOT_AVAILABLE);
     }
 
-    TEST_CASE("renderer_subsystem - the selected cameras go into the off-screen target with its debug view") {
-        // On the null device, so every platform runs it (the [gpu] case below draws them on D3D12's software
-        // adapter): the views of the two main cameras target the off-screen target with the whole target as their
-        // viewport and the configured debug view; the camera that is not main is left out, as for the swapchain.
+    TEST_CASE("renderer_subsystem - the main camera goes into the off-screen target with its debug view") {
+        // The null device lets every platform check the submission. Both main cameras count as candidates.
         REQUIRE_FALSE(engine_test::shader_directory().empty());
         offscreen_debug_view debugView = offscreen_debug_view::NONE;
         SUBCASE("no debug view") {
@@ -796,18 +793,15 @@ TEST_SUITE("engine/renderer_subsystem") {
         renderer::render_scene target = {};
         fixture.extract(world, target);
         CHECK(fixture.subsystem->stats().views == 2);
-        REQUIRE(target.views.size() == 2);
-        for (usize index = 0; index < target.views.size(); ++index) {
-            CAPTURE(index);
-            const renderer::render_view &view = target.views[index];
-            REQUIRE(view.target.is_valid());
-            const renderer::render_target *drawnInto = fixture.services.renderer->get_render_target(view.target);
-            REQUIRE(drawnInto != nullptr);
-            CHECK(drawnInto->size() == math::uvec2(48, 24));
-            CHECK(view.viewport.width == 0);
-            CHECK(view.viewport.height == 0);
-            CHECK(view.debugMode == renderer_subsystem::to_view_debug_mode(debugView));
-        }
+        REQUIRE(target.views.size() == 1);
+        const renderer::render_view &view = target.views.front();
+        REQUIRE(view.target.is_valid());
+        const renderer::render_target *drawnInto = fixture.services.renderer->get_render_target(view.target);
+        REQUIRE(drawnInto != nullptr);
+        CHECK(drawnInto->size() == math::uvec2(48, 24));
+        CHECK(view.viewport.width == 0);
+        CHECK(view.viewport.height == 0);
+        CHECK(view.debugMode == renderer_subsystem::to_view_debug_mode(debugView));
     }
 
     TEST_CASE("regression - code sweep L-perf-2 sprite sorting uses asset identity even before its upload") {
@@ -987,9 +981,8 @@ TEST_SUITE("engine/renderer_subsystem") {
         CHECK(heights[0] == doctest::Approx(heights[1] * 30.0f).epsilon(0.001));
     }
 
-    TEST_CASE("renderer_subsystem - a headless runtime draws its selected cameras into the off-screen target [gpu]") {
-        // The target is the configured size, not the window's (1280 x 720 headless), and every selected camera
-        // draws into it with the whole target as its viewport.
+    TEST_CASE("renderer_subsystem - a headless runtime draws its main camera into the off-screen target [gpu]") {
+        // The target is the configured size, with the whole target as the main camera's viewport.
         CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
         REQUIRE_FALSE(engine_test::shader_directory().empty());
         log_capture logs = {};
@@ -1003,8 +996,7 @@ TEST_SUITE("engine/renderer_subsystem") {
         CHECK(instance->desc().swapchain == nullptr);
         CONJURE_CHECK_ERROR(subsystem->read_back_offscreen(), core::error_code::INVALID_STATE);
 
-        // Two main cameras of the same priority are both selected; a camera that is not main is left out while a
-        // main camera exists, as for the swapchain.
+        // The two main cameras tie. Only the first draws into the target, as for the swapchain.
         scene::scene &active = app.context().scenes->active();
         struct camera_entry {
             const char *name = "";
@@ -1021,7 +1013,7 @@ TEST_SUITE("engine/renderer_subsystem") {
         }
         CONJURE_REQUIRE_OK(app.step_frame());
         CHECK(subsystem->stats().views == 2);
-        CHECK(instance->stats().viewsRendered == 2);
+        CHECK(instance->stats().viewsRendered == 1);
         CHECK(instance->stats().viewsSkipped == 0);
         const core::result<core::image> readBack = subsystem->read_back_offscreen();
         CONJURE_REQUIRE_OK(readBack);

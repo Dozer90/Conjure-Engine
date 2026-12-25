@@ -237,10 +237,11 @@ real window:
   once at startup (`mPresentCameras`). The editor's panels cover its window, so a scene camera drawn into the back
   buffer would only show through the gaps between them; the editor draws the scene into render targets of its own
   (`renderer::submit_view`). Without a swapchain the views would have nowhere to go unless the headless runtime has
-  the off-screen target below. `extract` still selects every camera and counts it in `render_extract_stats::views`;
-  without either destination it only skips `target.views.push_back`.
+  the off-screen target below. Only the camera chosen by `find_main_camera` draws the game picture. Even without a
+  destination, `render_extract_stats::views` counts all eligible main cameras, or all eligible cameras if none is
+  marked main. The renderer reports the actual number of views drawn in `render_stats::viewsRendered`.
 - `renderer_subsystem::default_back_buffer_clear(config)`: `EDITOR_BACK_BUFFER_CLEAR` (0.06 grey, ImGui's dark
-  window background, display-referred) for the editor, `std::nullopt` for the runtime, whose cameras cover the
+  window background, display-referred) for the editor, `std::nullopt` for the runtime, whose main camera covers the
   window. `startup` passes it to `renderer::set_back_buffer_clear` right after creating the renderer, so no editor
   frame shows the pixels of an older one; the editor's theme applier then replaces it with its panel colour.
   `test_renderer_subsystem.cpp` checks both functions.
@@ -268,7 +269,7 @@ blit and game UI can draw into it) with depth, of the configured size; its read-
 because the blit encodes them. It first compares each side with the device's `maxTextureDimension2d`, because a Vulkan
 image above `maxImageDimension2D` is invalid usage the driver need not refuse; a larger side, or a target the renderer
 refuses, fails startup with `RENDERER_INIT_FAILED` and leaves no renderer, shader library or target behind. `extract`
-sends the selected cameras' views into the target (the whole target as their viewport, the debug view mapped by
+sends the main camera's view into the target (the whole target as its viewport, the debug view mapped by
 `to_view_debug_mode`), and the debug text faces the main camera sized against the target's height instead of the
 window's. Shutdown destroys the target before the renderer. `application::read_back_offscreen()` reads it back as an
 RGBA8 image, waiting for the GPU: it asserts the main thread first, answers `engine_error::NOT_AVAILABLE` without a
@@ -409,9 +410,8 @@ with workers (performance round 2026-11, `09_cross_area_resolutions.md` 4 item 1
 - `frame_loop::run_frame` drains the two main-thread queues only when they hold a task (the core drain builds a
   local task vector) and `layer_stack::apply_pending` returns before moving its pending vectors when nothing is
   queued (a moved-to `std::vector` allocates its container proxy under MSVC's debug iterators).
-- `renderer_subsystem::extract` keeps its camera candidate list as a member (`mCameras`, capacity kept across
-  frames) and orders it with `std::sort` plus the world-order tie-break instead of `std::stable_sort`, whose
-  temporary buffer is a heap block.
+- `renderer_subsystem::extract` builds only the winning view. `find_main_camera` walks the camera rows in
+  world order and breaks ties without allocating or sorting a candidate list.
 - The asset hot-reload watcher is opt-in (above); its stat pass is the one job-thread allocator a headless frame
   used to carry.
 - The scheduler, the per-run `context.view<...>()` idiom, the scene propagation, the physics pull, the renderer

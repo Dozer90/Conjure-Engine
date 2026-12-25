@@ -41,12 +41,11 @@
     #include <vector>
 #endif
 
-// main_camera.h: find_main_camera names the camera extraction shows first (an enabled camera with a render world
+// main_camera.h: find_main_camera names the camera extraction shows (an enabled camera with a render world
 // transform; a main one first, then the highest priority, then world order), and the null entity when there is
 // none or the world never registered the components; its overload counts the candidates it visited (the enabled
 // cameras with a render world transform), so the editor's per-frame game camera can be held to that budget. A matrix
-// pins it to the engine's extraction: the first view renderer_subsystem submits is always the camera
-// find_main_camera names.
+// pins the engine's extraction to just the view of the camera find_main_camera names.
 
 using namespace conjure;
 using namespace conjure::engine;
@@ -364,7 +363,7 @@ TEST_SUITE("engine/main_camera") {
         }
     }
 
-    TEST_CASE("find_main_camera - equals the first view extraction submits over isMain, priority and activity") {
+    TEST_CASE("find_main_camera - equals the only view extraction submits over isMain, priority and activity") {
         REQUIRE_FALSE(engine_test::shader_directory().empty());
         // The second variant moves the first camera to a later archetype: a scene::local_transform added after the
         // camera and its render world transform (nothing in the extraction reads it). With every camera active,
@@ -426,6 +425,7 @@ TEST_SUITE("engine/main_camera") {
                 continue;
             }
             REQUIRE_FALSE(found.is_null());
+            REQUIRE(views.size() == 1);
             const scene::render_world_transform *foundTransform = world.get<scene::render_world_transform>(found);
             REQUIRE(foundTransform != nullptr);
             CHECK(math::vec3(foundTransform->matrix[3]) == views.front());
@@ -434,7 +434,7 @@ TEST_SUITE("engine/main_camera") {
         CHECK(withoutView == 8u * 8u * 8u);
     }
 
-    TEST_CASE("renderer_subsystem - on a swapchain the aspect ratio places every view and the first clears the bars") {
+    TEST_CASE("renderer_subsystem - on a swapchain the aspect ratio places the main view and clears the bars") {
         // The exported game's window; the off-screen target of a headless run has its own case.
         engine_config config = engine_test::inline_config();
         SUBCASE("4:3") {
@@ -457,16 +457,14 @@ TEST_SUITE("engine/main_camera") {
             CONJURE_REQUIRE_OK(world.add<scene::render_world_transform>(created.value()));
         }
         const std::vector<renderer::render_view> views = harness.extracted_views(world);
-        REQUIRE(views.size() == 3);
+        CHECK(harness.subsystem->stats().views == 3);
+        REQUIRE(views.size() == 1);
         const math::urect place = app.current_game_screen().place();
         CHECK(place == (framed ? math::urect{160, 0, 960, 720} : math::urect{0, 0, 1280, 720}));
-        for (usize index = 0; index < views.size(); ++index) {
-            CAPTURE(index);
-            const renderer::render_view &view = views[index];
-            CHECK_FALSE(view.target.is_valid());
-            CHECK(view.viewport == (framed ? place : math::urect{}));
-            CHECK(has_flag(view.flags, renderer::view_flags::CLEAR_TARGET) == (framed && index == 0));
-        }
+        const renderer::render_view &view = views.front();
+        CHECK_FALSE(view.target.is_valid());
+        CHECK(view.viewport == (framed ? place : math::urect{}));
+        CHECK(has_flag(view.flags, renderer::view_flags::CLEAR_TARGET) == framed);
         app.shutdown();
     }
 #endif

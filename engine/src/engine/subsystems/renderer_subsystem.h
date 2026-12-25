@@ -44,8 +44,8 @@
 //     wrote once the mesh renderer is gone;
 // and, only when a renderer exists:
 //   engine.render_sync (SYNC, MAIN_THREAD | RUNS_WHILE_PAUSED): ticks the timed debug draw;
-//   engine.render_extract (EXTRACT, MAIN_THREAD | RUNS_WHILE_PAUSED): cameras (with their post_process
-//     overrides) -> views, the project defaults with the per-group winners of the render_settings components ->
+//   engine.render_extract (EXTRACT, MAIN_THREAD | RUNS_WHILE_PAUSED): main camera (with its post_process
+//     overrides) -> game view, the project defaults with the per-group winners of the render_settings components ->
 //     the scene's settings groups, mesh renderers -> instances (render_world_transform, R3), lights, sprites,
 //     the environment and the debug draw buffer (debug text expanded against the main camera's view: the height
 //     of the game's screen, 720 pixels while that is 0, and its monitor's UI scale) into the write render_scene the
@@ -57,11 +57,11 @@
 // overrides that until renderer::clear_anti_aliasing_override.
 // The editor (engine_config::editor) owns its window: no scene camera is presented to the swapchain, where its
 // picture would sit behind the panels (04_editor.md 3.10), and the back buffer is cleared every frame
-// (04_editor.md 3.14, code sweep F374). The runtime presents its cameras and clears nothing, as before.
+// (04_editor.md 3.14, code sweep F374). The runtime presents its main camera and clears any bars around the picture.
 // A headless runtime on a real device with rendering.offscreenWidth x offscreenHeight (W5-GOLDEN-NIGHTLY-B) owns an
 // off-screen target instead: created after the renderer (colour in the swapchain's RGBA8_UNORM, so the scene goes
 // through the same tonemap and blit as on a window, with depth; a side above the device's maxTextureDimension2d or a
-// refusal by the renderer fails startup with RENDERER_INIT_FAILED), its cameras are drawn into it with the configured
+// refusal by the renderer fails startup with RENDERER_INIT_FAILED), its main camera draws into it with the configured
 // debug view, read_back_offscreen reads it (application::read_back_offscreen) and shutdown destroys it before the
 // renderer. Without a swapchain and without a target the cameras are counted and drawn nowhere.
 
@@ -70,14 +70,14 @@ namespace conjure::engine {
     class application;
 
     struct render_extract_stats {
-        u32 views = 0;              // cameras selected (submitted to the swapchain or the off-screen target, if any)
+        u32 views = 0;              // eligible main cameras, or all eligible cameras if none are marked main
         u32 meshes = 0;
         u32 meshesSkipped = 0;      // mesh renderer without a GPU mesh (asset not loaded yet)
         u32 lights = 0;
         u32 sprites = 0;
         bool environmentSeen = false;
         u32 settingsCandidates = 0;         // enabled render_settings components, whether they override a group or not
-        u32 viewsWithSettingsOverride = 0;  // selected views whose camera's post_process overrides a group
+        u32 viewsWithSettingsOverride = 0;  // counted cameras whose post_process overrides a group
         u32 orphanPostProcess = 0;          // enabled post_process components on entities without a camera
         u32 uploads = 0;            // asset events turned into upload_* calls so far
         u32 releases = 0;           // asset events turned into release_* calls so far
@@ -93,25 +93,12 @@ namespace conjure::engine {
             static constexpr math::vec4 EDITOR_BACK_BUFFER_CLEAR = math::vec4(0.06f, 0.06f, 0.06f, 1.0f);
 
         private:
-            /// <summary>
-            /// A camera seen by the extraction, ordered by priority then by world order before selection.
-            /// </summary>
-            struct camera_candidate {
-                renderer::render_view view = {};
-                i32 priority = 0;
-                bool isMain = false;
-                u32 order = 0;
-            };
-
-        private:
             engine_services *mServices = nullptr;
             const application *mApplication = nullptr;      // whose game screen sizes debug text; set with the systems
             assets::asset_subscription mSubscription = {};
             render_extract_stats mStats = {};
-            std::vector<camera_candidate> mCameras = {};    // extraction scratch, keeps its capacity across frames
             renderer::render_defaults mDefaults = {};       // project.json "rendering.defaults" (renderDefaults)
-            // Extraction scratch like mCameras; emptied after every extraction, so it never holds a component
-            // pointer across frames.
+            // Emptied after every extraction so it never holds a component pointer across frames.
             std::vector<renderer::scene_settings_candidate> mSettingsCandidates = {};
             // Per settings group: two or more candidates tied at the top priority in the last extraction.
             std::array<bool, renderer::SETTINGS_GROUP_COUNT> mAmbiguousLatch = {};
@@ -168,7 +155,7 @@ namespace conjure::engine {
             [[nodiscard]] ecs::system_desc describe_extract();
 
             /// <summary>
-            /// True when the extraction submits the selected cameras' views to the swapchain: a swapchain exists
+            /// True when the extraction submits the main camera's view to the swapchain. A swapchain exists
             /// and the engine is not the editor. The editor's panels cover its window, so a camera drawn there would
             /// only show through gaps; the editor draws the scene into render targets of its own
             /// (renderer::submit_view). The off-screen target of a headless runtime is not the swapchain and does not
@@ -237,7 +224,7 @@ namespace conjure::engine {
 
             /// <summary>
             /// The back-buffer clear the renderer starts with: EDITOR_BACK_BUFFER_CLEAR for the editor, nothing
-            /// for the runtime, whose cameras cover the window.
+            /// for the runtime, whose main camera covers the window.
             /// </summary>
             [[nodiscard]] static std::optional<math::vec4> default_back_buffer_clear(
               const engine_config &config
@@ -245,11 +232,11 @@ namespace conjure::engine {
 
             /// <summary>
             /// Fills a render_scene from the world (the body of engine.render_extract), public so tests can run
-            /// it against a scene of their own: the views of the selected cameras, each with its post_process
+            /// it against a scene of their own: the view of the main camera with its post_process
             /// override groups; the scene's post-process, shadow, SSAO and anti-aliasing groups, which are the
             /// project defaults with each group that a render_settings component overrides replaced by that group's
             /// winner (renderer::choose_scene_settings); the instances, lights, sprites, environment and debug draw.
-            /// Every selected camera is counted in stats().views; its view is submitted to the swapchain when
+            /// Every eligible camera counts in stats().views. Only the main view goes to the swapchain when
             /// presents_cameras held at startup, else into the off-screen target with its debug mode when there is
             /// one (the whole target as its viewport), else nowhere. Debug text faces the main camera, sized against
             /// the off-screen target's height when there is one and the window's otherwise. Logs one WARN per group
