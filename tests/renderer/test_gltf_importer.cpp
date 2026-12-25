@@ -28,6 +28,7 @@
 #include <cstddef>
 #include <cstring>
 #include <filesystem>
+#include <format>
 #include <optional>
 #include <span>
 #include <string>
@@ -238,6 +239,25 @@ namespace {
         return *node.mesh;
     }
 
+    // Distinct, non-overlapping quads make the vertex and index ranges of every primitive observable.
+    [[nodiscard]] gltf_test_builder facade_builder(u32 count) {
+        gltf_test_builder builder = {};
+        for (u32 index = 0; index < count; ++index) {
+            material_input finish = {};
+            finish.name = "finish_" + std::to_string(index);
+            mesh_input panel = turned_uv_quad("facade", builder.add_material(finish));
+            for (math::vec3 &position : panel.positions) {
+                position.x += 3.0f * static_cast<f32>(index);
+            }
+            if (index == 0) {
+                add_placed_mesh(builder, std::move(panel));
+            } else {
+                builder.add_primitive(0, std::move(panel));
+            }
+        }
+        return builder;
+    }
+
     /// <summary>
     /// The options with generateTangents off.
     /// </summary>
@@ -405,7 +425,7 @@ TEST_SUITE("renderer/gltf_importer") {
         CHECK(result.warnings.empty());
     }
 
-    TEST_CASE("regression - F051 an unmatched ninth material falls back to slot eight with one warning per mesh") {
+    TEST_CASE("regression - #373 an unmatched ninth material keeps the whole mesh and draws on a child") {
         gltf_test_builder builder = {};
         std::array<u32, MAX_MATERIAL_SLOTS + 1> materials = {};
         for (usize index = 0; index < materials.size(); ++index) {
@@ -419,13 +439,38 @@ TEST_SUITE("renderer/gltf_importer") {
         }
         builder.add_primitive(mesh, turned_uv_quad("trim", materials.back()));
         const gltf_import_result result = import_or_fail(gltf_importer(), bytes_of(builder.build_embedded()));
-        REQUIRE(result.meshes.size() == 1);
-        REQUIRE(result.model.nodes().size() == 1);
+        REQUIRE(result.meshes.size() == 3);
+        REQUIRE(result.model.nodes().size() == 2);
         const auto parts = result.meshes[0].submeshes();
         REQUIRE(parts.size() == MAX_MATERIAL_SLOTS + 2);
         CHECK(parts[MAX_MATERIAL_SLOTS].materialSlot == MAX_MATERIAL_SLOTS - 1);
         CHECK(parts.back().materialSlot == MAX_MATERIAL_SLOTS - 1);
         CHECK(result.model.nodes()[0].materials.back() == materials[MAX_MATERIAL_SLOTS - 1]);
+        CHECK(result.model.nodes()[0].mesh == 1);
+        CHECK(result.meshes[1].submeshes().size() == MAX_MATERIAL_SLOTS);
+        const model_node &child = result.model.nodes()[1];
+        CHECK(child.parent == 0);
+        CHECK(child.mesh == 2);
+        CHECK(child.materials[0] == materials.back());
+        CHECK(child.materials[1] == INVALID_INDEX);
+        REQUIRE(result.meshes[2].submeshes().size() == 2);
+        CHECK(result.meshes[2].submeshes()[0].materialSlot == 0);
+        CHECK(result.meshes[2].submeshes()[1].materialSlot == 0);
+        CHECK(result.warnings.empty());
+    }
+
+    TEST_CASE("regression - #373 at most 32 parts are made and a larger mesh keeps the F051 warning") {
+        const gltf_import_result full = import_or_fail(gltf_importer(), bytes_of(facade_builder(256).build_embedded()));
+        REQUIRE(full.meshes.size() == 33);
+        CHECK(full.model.nodes().size() == 32);
+        CHECK(full.warnings.empty());
+        const auto bytes = bytes_of(facade_builder(257).build_embedded());
+        const gltf_import_result result = import_or_fail(gltf_importer(), bytes);
+        REQUIRE(result.meshes.size() == 1);
+        REQUIRE(result.model.nodes().size() == 1);
+        CHECK(result.model.nodes()[0].mesh == 0);
+        REQUIRE(result.meshes[0].submeshes().size() == 257);
+        CHECK(result.meshes[0].submeshes().back().materialSlot == MAX_MATERIAL_SLOTS - 1);
         CHECK(result.warnings.size() == 1);
         CHECK(import_warning_count(result, "facade") == 1);
         CHECK(import_warning_count(result, "part 9") == 1);
@@ -433,6 +478,271 @@ TEST_SUITE("renderer/gltf_importer") {
         CHECK(import_warning_count(result, "finish_7") == 1);
         CHECK(import_warning_count(result, "finish_8") == 1);
         CHECK(import_warning_count(result, "split") + import_warning_count(result, "reorder") > 0);
+    }
+
+    TEST_CASE("regression - #373 past the part limit normal-map warnings still follow the last slot") {
+        gltf_test_builder builder = {};
+        const u32 bricks = add_normal_mapped_material(builder, "bricks");
+        const u32 tiles = add_normal_mapped_material(builder, "tiles");
+        bool bare = false;
+        SUBCASE("a default slot hides a normal map") {
+            bare = true;
+        }
+        SUBCASE("a painted slot supplies its own normal map") {
+            bare = false;
+        }
+        const u32 strip = add_placed_mesh(builder, turned_uv_quad("strip"));
+        for (u32 index = 1; index < MAX_MATERIAL_SLOTS; ++index) {
+            mesh_input quad = turned_uv_quad("panel");
+            if (!bare && index + 1 == MAX_MATERIAL_SLOTS) {
+                quad.material = bricks;
+                quad.tangents.assign(4, QUAD_FILE_TANGENT);
+            }
+            builder.add_primitive(strip, std::move(quad));
+        }
+        builder.add_primitive(strip, turned_uv_quad("extra", bare ? bricks : tiles));
+        for (u32 index = 0; index < 248; ++index) {
+            builder.add_primitive(strip, turned_uv_quad("more", builder.add_material({})));
+        }
+        const auto bytes = bytes_of(builder.build_embedded());
+        const auto plain = import_or_fail(gltf_importer(), bytes, without_generated_tangents());
+        REQUIRE(plain.meshes.size() == 1);
+        REQUIRE(plain.model.nodes().size() == 1);
+        if (bare) {
+            REQUIRE(plain.warnings.size() == 1);
+            CHECK(import_warning_count(plain, "part 9 uses 'bricks'") == 1);
+            CHECK(import_warning_count(plain, "the default material from Materials [7]") == 1);
+            CHECK(import_warning_count(plain, "normal texture") == 0);
+        } else {
+            REQUIRE(plain.warnings.size() == 2);
+            CHECK(import_warning_count(plain, "part 9 uses 'tiles'") == 1);
+            CHECK(import_warning_count(plain, "the normal texture of material 'bricks' will not shade") == 1);
+            CHECK(import_warning_count(plain, "tiles") == 1);
+        }
+    }
+
+    TEST_CASE("regression - #373 part one keeps late matches and a bare primitive gets its own slot") {
+        gltf_test_builder builder = facade_builder(8);
+        const auto eight = import_or_fail(gltf_importer(), bytes_of(builder.build_embedded()));
+        REQUIRE(eight.meshes.size() == 1);
+        REQUIRE(eight.model.nodes().size() == 1);
+        CHECK(eight.model.nodes()[0].mesh == 0);
+        builder.add_primitive(0, turned_uv_quad("extra"));
+        builder.add_primitive(0, turned_uv_quad("trim", 3));
+        builder.add_primitive(0, turned_uv_quad("more", builder.add_material(material_input{})));
+        builder.add_primitive(0, turned_uv_quad("bare"));
+        const auto result = import_or_fail(gltf_importer(), bytes_of(builder.build_embedded()));
+        REQUIRE(result.meshes.size() == 3);
+        REQUIRE(result.model.nodes().size() == 2);
+        REQUIRE(result.meshes[1].submeshes().size() == 9);
+        CHECK(result.meshes[1].submeshes().back().materialSlot == 3);
+        CHECK(result.model.nodes()[0].materials == eight.model.nodes()[0].materials);
+        REQUIRE(result.meshes[2].submeshes().size() == 3);
+        CHECK(result.meshes[2].submeshes()[0].materialSlot == 0);
+        CHECK(result.meshes[2].submeshes()[1].materialSlot == 1);
+        CHECK(result.meshes[2].submeshes()[2].materialSlot == 0);
+        CHECK(result.model.nodes()[1].materials[0] == INVALID_INDEX);
+        CHECK(result.model.nodes()[1].materials[1] == 8);
+        CHECK(result.warnings.empty());
+    }
+
+    TEST_CASE("regression - #373 two nodes reuse three parts with every triangle and all 20 materials") {
+        gltf_test_builder builder = facade_builder(20);
+        node_input second = {};
+        second.name = "copy";
+        second.mesh = 0;
+        second.light = builder.add_light(light_input{});
+        second.translation = math::vec3(7.0f);
+        builder.add_node(second);
+        add_placed_mesh(builder, turned_uv_quad("next", 0));
+        const auto result = import_or_fail(gltf_importer(), bytes_of(builder.build_embedded()));
+        CHECK(result.warnings.empty());
+        REQUIRE(result.meshes.size() == 5);
+        REQUIRE(result.model.nodes().size() == 7);
+        const auto nodes = result.model.nodes();
+        CHECK(nodes[0].mesh == 2);
+        CHECK(nodes[1].mesh == 2);
+        CHECK(nodes[1].hasLight);
+        CHECK(nodes[2].mesh == 1);
+        CHECK(result.meshes[1].name() == "next");
+        CHECK(nodes[3].name == "facade part 2");
+        CHECK(nodes[6].name == "copy part 3");
+        for (u32 index = 3; index < 7; ++index) {
+            const model_node &child = nodes[index];
+            CHECK(child.parent == (index - 3) / 2);
+            CHECK(child.mesh == 3 + (index - 3) % 2);
+            CHECK_FALSE(child.hasLight);
+            CHECK_FALSE(child.hasCamera);
+            CONJURE_CHECK_APPROX(child.localTransform.position, math::vec3(0.0f));
+            CONJURE_CHECK_APPROX(child.localTransform.scale, math::vec3(1.0f));
+        }
+        const mesh_asset &whole = result.meshes[0];
+        REQUIRE(whole.triangle_count() == 40);
+        REQUIRE(whole.vertex_count() == 80);
+        u32 first = 0;
+        for (u32 part = 0; part < 3; ++part) {
+            const auto &mesh = result.meshes[2 + part];
+            const u32 count = part == 2 ? 4u : 8u;
+            REQUIRE(mesh.vertex_count() == 4 * count);
+            REQUIRE(mesh.triangle_count() == 2 * count);
+            REQUIRE(mesh.submeshes().size() == count);
+            CHECK(mesh.bounds().min.x == doctest::Approx(3.0f * static_cast<f32>(first) - 1.0f));
+            CHECK(mesh.bounds().max.x == doctest::Approx(3.0f * static_cast<f32>(first + count - 1) + 1.0f));
+            for (u32 slot = 0; slot < count; ++slot) {
+                CHECK(mesh.submeshes()[slot].materialSlot == slot);
+                CHECK(nodes[part == 0 ? 0 : part + 2].materials[slot] == first + slot);
+                CHECK(nodes[part == 0 ? 1 : part + 4].materials[slot] == first + slot);
+            }
+            for (u32 index = 0; index < mesh.index_count(); ++index) {
+                const u32 vertex = mesh.streams().indices[index];
+                REQUIRE(vertex < mesh.vertex_count());
+                const u32 source = whole.streams().indices[6 * first + index];
+                REQUIRE(source < whole.vertex_count());
+                CHECK(source == 4 * first + vertex);
+                CONJURE_CHECK_APPROX(mesh.streams().positions[vertex], whole.streams().positions[source]);
+                CHECK(mesh.streams().attributes[vertex] == whole.streams().attributes[source]);
+            }
+            first += count;
+        }
+        CHECK(first == 20);
+    }
+
+    TEST_CASE("regression - #373 each split mesh keeps its own children, slots and part paths") {
+        auto builder = facade_builder(9);
+        const u32 strip = add_placed_mesh(builder, turned_uv_quad("strip", 0));
+        for (u32 index = 1; index < 9; ++index) {
+            builder.add_primitive(strip, turned_uv_quad("panel", 0));
+        }
+        auto extra = turned_uv_quad("trim", 1);
+        extra.normals.clear();
+        builder.add_primitive(strip, std::move(extra));
+        const auto result = import_or_fail(gltf_importer(), bytes_of(builder.build_embedded()));
+        REQUIRE(result.meshes.size() == 6);
+        REQUIRE(result.meshSubPaths.size() == result.meshes.size());
+        REQUIRE(result.model.nodes().size() == 4);
+        const auto nodes = result.model.nodes();
+        for (u32 mesh = 0; mesh < 2; ++mesh) {
+            const u32 first = 2 + mesh * 2;
+            CHECK(result.meshSubPaths[mesh] == std::format("mesh/{}", mesh));
+            CHECK(result.meshSubPaths[first] == std::format("mesh/{}/part/1", mesh));
+            CHECK(result.meshSubPaths[first + 1] == std::format("mesh/{}/part/2", mesh));
+            CHECK(nodes[mesh].mesh == first);
+            CHECK(nodes[mesh + 2].parent == mesh);
+            CHECK(nodes[mesh + 2].mesh == first + 1);
+        }
+        CHECK(nodes[2].materials.front() == 8);
+        CHECK(nodes[3].materials.front() == 1);
+        const auto slots = result.meshes[4].submeshes();
+        REQUIRE(slots.size() == 9);
+        for (u32 index = 0; index < MAX_MATERIAL_SLOTS; ++index) {
+            CHECK(slots[index].materialSlot == index);
+        }
+        CHECK(slots.back().materialSlot == MAX_MATERIAL_SLOTS - 1);
+        // Missing normals on the last primitive force flat normals across both parts of this mesh.
+        CHECK(result.meshes[4].vertex_count() == 9 * 6);
+        CHECK(result.meshes[5].vertex_count() == 6);
+        CHECK(result.warnings.empty());
+    }
+
+    TEST_CASE("regression - #373 whole and split mesh blobs load at the 4096-byte name limit") {
+        constexpr usize LIMIT = 4096;
+        constexpr usize SUFFIX = std::string_view(" part 1").size();
+        for (const usize length : {LIMIT - SUFFIX, LIMIT - SUFFIX + 1, LIMIT}) {
+            CAPTURE(length);
+            const std::string name(length, 'm');
+            gltf_test_builder builder = {};
+            node_input node = {};
+            // Model node names live in JSON. Keep the complete UTF-8 name even as the suffix passes 4096.
+            node.name = length == LIMIT ? "Rig" : std::string(LIMIT - 8, 'n') + "\xe2\x82\xac" "abcde";
+            node.mesh = builder.add_mesh(turned_uv_quad(name, builder.add_material({})));
+            for (u32 index = 1; index < 9; ++index) {
+                builder.add_primitive(*node.mesh, turned_uv_quad("trim", builder.add_material({})));
+            }
+            builder.add_node(node);
+            const auto bytes = bytes_of(builder.build_embedded());
+            core::vfs::memory_file_system files = {};
+            assets::sub_asset_table ids = {};
+            assets::import_context context(
+              files, "assets://rig.gltf", "assets/rig.gltf", bytes, {}, "windows",
+              renderer_support::test_asset_id(20), ids, {}
+            );
+            const auto output = gltf_asset_importer().import(context);
+            CONJURE_REQUIRE_OK(output);
+            REQUIRE_FALSE(output->assets.empty());
+            const auto model = model_asset::parse_blob(output->assets.front().payload);
+            CONJURE_REQUIRE_OK(model);
+            REQUIRE(model->nodes().size() == 2);
+            CHECK(model->nodes()[0].name == node.name);
+            CHECK(model->nodes()[1].name == node.name + " part 2");
+            REQUIRE(model->meshes().size() == 3);
+            const std::string prefix = length + SUFFIX > LIMIT ? "mesh_0" : name;
+            for (u32 part = 0; part < 3; ++part) {
+                CAPTURE(part);
+                const std::string path = part == 0 ? "mesh/0" : std::format("mesh/0/part/{}", part);
+                const auto asset = std::ranges::find(output->assets, path, &assets::imported_asset::subPath);
+                REQUIRE(asset != output->assets.end());
+                CHECK(model->meshes()[part] == ids.id_for(path));
+                const auto mesh = mesh_asset::parse_blob(asset->payload);
+                CONJURE_REQUIRE_OK(mesh);
+                const std::string expected = part == 0 ? name : std::format("{} part {}", prefix, part);
+                CHECK(mesh->name() == expected);
+                CHECK(asset->displayName == expected);
+            }
+        }
+    }
+
+    TEST_CASE("regression - #373 part ids follow the mesh and part number through larger and smaller exports") {
+        core::vfs::memory_file_system files = {};
+        assets::sub_asset_table ids = {};
+        const auto cook = [&](u32 count) {
+            const auto bytes = bytes_of(facade_builder(count).build_embedded());
+            assets::import_context context(
+              files, "assets://facade.gltf", "assets/facade.gltf", bytes, {}, "windows",
+              renderer_support::test_asset_id(20), ids, {}
+            );
+            auto output = gltf_asset_importer().import(context);
+            CONJURE_REQUIRE_OK(output);
+            return std::move(output).value();
+        };
+        const auto initial = cook(16);
+        const auto larger = cook(17);
+        const auto smaller = cook(8);
+        const auto modelOf = [](const assets::import_output &output) {
+            REQUIRE_FALSE(output.assets.empty());
+            auto model = model_asset::parse_blob(output.assets.front().payload);
+            CONJURE_REQUIRE_OK(model);
+            return std::move(model).value();
+        };
+        const auto before = modelOf(initial);
+        const auto after = modelOf(larger);
+        const auto last = modelOf(smaller);
+        REQUIRE(before.meshes().size() == 3);
+        REQUIRE(after.meshes().size() == 4);
+        REQUIRE(last.meshes().size() == 1);
+        CHECK(before.meshes()[0] == ids.id_for("mesh/0"));
+        CHECK(before.meshes()[1] == ids.id_for("mesh/0/part/1"));
+        CHECK(before.meshes()[2] == ids.id_for("mesh/0/part/2"));
+        CHECK(after.meshes()[3] == ids.id_for("mesh/0/part/3"));
+        for (usize index = 0; index < before.meshes().size(); ++index) {
+            CHECK(after.meshes()[index] == before.meshes()[index]);
+        }
+        CHECK(last.meshes()[0] == before.meshes()[0]);
+        REQUIRE(last.nodes().size() == 1);
+        CHECK(last.nodes()[0].mesh == 0);
+        REQUIRE(last.materials().size() == 8);
+        REQUIRE(before.materials().size() == 16);
+        REQUIRE(after.materials().size() == 17);
+        for (usize index = 0; index < before.materials().size(); ++index) {
+            CHECK(after.materials()[index] == before.materials()[index]);
+            if (index < last.materials().size()) {
+                CHECK(last.materials()[index] == before.materials()[index]);
+            }
+        }
+        const auto &dependencies = smaller.assets.front().dependencies;
+        CHECK(std::ranges::find(dependencies, before.meshes()[2]) == dependencies.end());
+        for (const auto &asset : smaller.assets) {
+            CHECK_FALSE(asset.subPath.starts_with("mesh/0/part/"));
+        }
     }
 
     TEST_CASE("regression - F051 the tangent warning follows a later primitive back to its matching material") {
@@ -462,7 +772,7 @@ TEST_SUITE("renderer/gltf_importer") {
     TEST_CASE("regression - code sweep F391 generateTangents false builds tangents from the normal alone") {
         // The option was read from the settings and written back to them, but the importer generated the
         // tangents from the UVs whatever it said and only appended a warning to every import.
-        CHECK(GLTF_IMPORTER_VERSION == 4);   // imported meshes change, so cached imports are stale
+        CHECK(GLTF_IMPORTER_VERSION == 5);   // imported meshes change, so cached imports are stale
         gltf_test_builder builder = {};
         add_placed_mesh(builder, turned_uv_quad("plate"));
         const std::vector<std::byte> bytes = bytes_of(builder.build_embedded());
@@ -567,7 +877,7 @@ TEST_SUITE("renderer/gltf_importer") {
             CHECK(import_warning_count(plain, "mesh 'house'") == 1);
             CHECK(import_warning_count(plain, "the normal texture of materials 'bricks', 'tiles' will not") == 1);
         }
-        SUBCASE("an unmatched primitive warns about its slot but not about the unused normal map") {
+        SUBCASE("an unmatched primitive draws its normal map on the new part and warns about its tangents") {
             const u32 bricks = add_normal_mapped_material(builder, "bricks");
             const u32 strip = add_placed_mesh(builder, turned_uv_quad("strip"));
             for (u32 primitive = 1; primitive < MAX_MATERIAL_SLOTS; ++primitive) {
@@ -579,15 +889,14 @@ TEST_SUITE("renderer/gltf_importer") {
               bytes_of(builder.build_embedded()),
               without_generated_tangents()
             );
-            REQUIRE(plain.meshes.size() == 1);
+            REQUIRE(plain.meshes.size() == 3);
             REQUIRE(plain.meshes[0].submeshes().size() == MAX_MATERIAL_SLOTS + 1);
             CHECK(plain.meshes[0].submeshes()[MAX_MATERIAL_SLOTS].materialSlot == MAX_MATERIAL_SLOTS - 1);
-            REQUIRE(plain.model.nodes().size() == 1);
+            REQUIRE(plain.model.nodes().size() == 2);
             CHECK(plain.model.nodes()[0].materials[MAX_MATERIAL_SLOTS - 1] == INVALID_INDEX);
+            CHECK(plain.model.nodes()[1].materials[0] == bricks);
             REQUIRE(plain.warnings.size() == 1);
-            CHECK(import_warning_count(plain, "part 9 uses 'bricks'") == 1);
-            CHECK(import_warning_count(plain, "the default material from Materials [7]") == 1);
-            CHECK(import_warning_count(plain, "normal texture") == 0);
+            CHECK(import_warning_count(plain, "the normal texture of material 'bricks' will not shade") == 1);
         }
         SUBCASE("a mesh without TEXCOORD_0 has the same tangents under either value, the warning follows the option") {
             const u32 bricks = add_normal_mapped_material(builder, "bricks");
@@ -666,9 +975,8 @@ TEST_SUITE("renderer/gltf_importer") {
             CHECK(textured.warnings.empty());
             CHECK(plain.warnings.empty());
         }
-        SUBCASE("a primitive past the last material slot is reported with the material that slot draws") {
-            // Every primitive up to the owner of the last slot brings TANGENT; the one after it does not,
-            // and it draws with the owner's material, never with its own.
+        SUBCASE("a primitive on the next part is reported with its own material") {
+            // Every primitive up to the owner of the last slot brings TANGENT. The one after it does not.
             mesh_input part = turned_uv_quad("strip");
             part.tangents.assign(4, QUAD_FILE_TANGENT);
             const u32 strip = add_placed_mesh(builder, part);
@@ -682,13 +990,13 @@ TEST_SUITE("renderer/gltf_importer") {
               bytes_of(builder.build_embedded()),
               without_generated_tangents()
             );
-            REQUIRE(plain.meshes.size() == 1);
+            REQUIRE(plain.meshes.size() == 3);
             REQUIRE(plain.meshes[0].submeshes().size() == MAX_MATERIAL_SLOTS + 1);
             CHECK(tangents_are(plain.meshes[0], 0, 4 * MAX_MATERIAL_SLOTS, QUAD_FILE_TANGENT));
             CHECK(tangents_are(plain.meshes[0], 4 * MAX_MATERIAL_SLOTS, 4, QUAD_NORMAL_TANGENT));
-            REQUIRE(plain.warnings.size() == 2);
-            CHECK(import_warning_count(plain, "part 9 uses 'tiles'") == 1);
-            CHECK(import_warning_count(plain, "the normal texture of material 'bricks' will not shade") == 1);
+            CHECK(tangents_are(plain.meshes[2], 0, 4, QUAD_NORMAL_TANGENT));
+            REQUIRE(plain.warnings.size() == 1);
+            CHECK(import_warning_count(plain, "the normal texture of material 'tiles' will not shade") == 1);
             CHECK(import_warning_count(plain, "tiles") == 1);
         }
         SUBCASE("a mesh whose normals are generated keeps none of the file's tangents") {

@@ -36,9 +36,17 @@ namespace conjure::renderer {
     /// = false builds tangents from the normal alone, and with it a primitive keeps its TANGENT when
     /// other primitives of its mesh have none (sweep-2026-11-12 F391). Version 4 reuses matching
     /// materials for later primitives and reports the first substitution on each mesh (F051).
+    /// Version 5 adds numbered mesh parts when one renderer cannot draw all the materials (#373).
     /// </summary>
-    inline constexpr u32 GLTF_IMPORTER_VERSION = 4;
+    inline constexpr u32 GLTF_IMPORTER_VERSION = 5;
     inline constexpr std::array<std::string_view, 2> GLTF_EXTENSIONS = {".gltf", ".glb"};
+
+    /// <summary>
+    /// The model's mesh table in import order. Supply one count per whole mesh, zero for an unsplit
+    /// mesh. Whole mesh paths come first, then numbered parts in mesh order, starting at part 1.
+    /// A prefab conversion uses the same order to verify the model against its source sidecar.
+    /// </summary>
+    [[nodiscard]] CONJURE_API std::vector<std::string> gltf_mesh_sub_paths(std::span<const u8> partCounts);
 
     /// <summary>
     /// A point or spot light without a glTF range gets the distance at which its inverse-square falloff,
@@ -65,7 +73,8 @@ namespace conjure::renderer {
     /// even for a mesh without TEXCOORD_0, whose generated tangents come from the normal alone too.
     /// The first MAX_MATERIAL_SLOTS primitives retain their own slots. A later primitive reuses a
     /// slot with the same source material, preferring the last slot and then the first match. If
-    /// there is no match it draws with the last slot and the first such part on each mesh warns.
+    /// there is no match the whole mesh keeps its last-slot fallback, but the model uses up to 32
+    /// parts with their own materials. Above that limit it uses the whole mesh and warns once.
     /// 'scale' multiplies the translation and the scale of the root nodes. 'importCameras' and
     /// 'importLights' put glTF cameras and KHR_lights_punctual lights on the model's nodes.
     /// </summary>
@@ -92,6 +101,8 @@ namespace conjure::renderer {
         // mesh / material indices into the vectors above
         model_asset model = {};
         std::vector<std::string> warnings = {};
+        /// <summary>One stable asset subpath per mesh, including the appended material parts.</summary>
+        std::vector<std::string> meshSubPaths = {};
     };
 
     /// <summary>
@@ -141,7 +152,8 @@ namespace conjure::renderer {
     /// <summary>
     /// The assets-module adapter: the primary asset is the model (conjure.renderer.model); meshes,
     /// materials and textures are sub-assets ("mesh/<index>", "material/<index>", "texture/<index>")
-    /// with stable uuids. Settings mirror gltf_import_options as
+    /// with stable uuids. Parts use "mesh/<index>/part/<n>" with n starting at 1.
+    /// Settings mirror gltf_import_options as
     /// { "generateTangents": true, "scale": 1.0, "importCameras": false, "importLights": true }.
     /// The importer's warnings become the import's warnings.
     /// </summary>
