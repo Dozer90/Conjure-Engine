@@ -8,6 +8,7 @@
 #include "conjure/engine/engine_time.h"
 #include "conjure/engine/log_category.h"
 
+#include "conjure/audio/audio_types.h"
 #include "conjure/audio/clip_asset.h"
 #include "conjure/audio/spatialisation.h"
 #include "conjure/core/log.h"
@@ -20,6 +21,7 @@
 #include "conjure/scene/components.h"
 
 #include <algorithm>
+#include <cmath>
 #include <format>
 #include <span>
 #include <string>
@@ -29,6 +31,10 @@ using namespace conjure;
 using namespace conjure::engine;
 
 namespace {
+
+    // Beyond Mach 1 in ordinary air a frame-to-frame jump is more likely a teleport than useful
+    // subsonic motion. A game's lower speed of sound for stronger pitch shifts must not lower this cutoff.
+    constexpr f32 MAX_DOPPLER_SPEED = audio::DEFAULT_SPEED_OF_SOUND;
 
     [[nodiscard]] audio::audio_backend_kind to_backend_kind(audio_backend_choice choice, bool headless) noexcept {
         if (headless) {
@@ -122,8 +128,11 @@ core::result<void> audio_subsystem::register_systems(ecs::scheduler &scheduler, 
     }
 
     using listener = const audio::audio_listener;
-    using world_pose = const scene::world_transform;
-    ecs::system_desc sync = ecs::make_system<audio::audio_source, listener, world_pose>(
+    using drawn_pose = const scene::render_world_transform;
+    using source = audio::audio_source;
+    using disabled = const scene::disabled;
+    using inactive = const scene::inactive;
+    ecs::system_desc sync = ecs::make_system<source, listener, drawn_pose, disabled, inactive, const scene::name>(
       core::string_id::intern(SYSTEM_SYNC),
       ecs::system_phase::SYNC,
       [this](ecs::system_context &systemContext) {
@@ -211,6 +220,8 @@ void audio_subsystem::shutdown(engine_context &context) {
     mServices->audio.reset();
     mPositions.clear();
     mBeforeSilence.reset();
+    mListenerEntity = {};
+    mListenerMotion = {};
     mSilenceTold = false;
     mEnabled = false;
 }
@@ -241,6 +252,27 @@ audio::audio_settings audio_subsystem::make_audio_settings(const engine_config &
 /*===========================================================================*/
 // Private methods
 
+void audio_subsystem::motion_sample::update(math::vec3 drawn, f32 delta) noexcept {
+    // Pan and distance still follow the drawn pose while paused. Hold velocity for Doppler
+    // and rebase on the first running frame so it never measures the whole pause as one step.
+    const bool running = std::isfinite(delta) && delta > 0.0f;
+    if (!running && valid) {
+        position = drawn;
+        advancing = false;
+        return;
+    }
+    velocity = math::vec3(0.0f);
+    if (running && advancing) {
+        const math::vec3 measured = (drawn - position) / delta;
+        if (glm::dot(measured, measured) <= MAX_DOPPLER_SPEED * MAX_DOPPLER_SPEED) {
+            velocity = measured;
+        }
+    }
+    position = drawn;
+    valid = true;
+    advancing = running;
+}
+
 void audio_subsystem::sync(ecs::system_context &context) {
     audio::audio_engine &engine = *mServices->audio;
     mStats.voicesStarted = 0;
@@ -252,20 +284,23 @@ void audio_subsystem::sync(ecs::system_context &context) {
     // the voices. The flag, not the frame, decides: a play.stop that arrives inside a frame ends the game after that
     // frame has simulated.
     const bool held = mContext != nullptr && mContext->audioStartsHeld;
+    const bool running = !held && mContext != nullptr && mContext->time != nullptr
+      && mContext->time->simulatedThisFrame && !engine.is_paused();
+    const f32 delta = running ? context.delta_time() : 0.0f;
 
     // Before the sources, so that a sound which starts in this pass starts with the gain of this frame's listener.
-    sync_listener(context, held);
+    sync_listener(context, held, delta);
 
     const ecs::component_id sourceId = mServices->components->id_of<audio::audio_source>();
-    context.view<audio::audio_source, ecs::maybe<const scene::world_transform>>()
+    context.view<audio::audio_source, ecs::maybe<const scene::render_world_transform>>()
       .including_off()
       .for_each_chunk([&](ecs::chunk_view &chunk) {
           const bool entitiesOff = holds_entities_off(chunk, *mServices->components);
           const bool counts = chunk.is_enabled(sourceId) && !entitiesOff;
           const std::span<const ecs::entity> entities = chunk.entities();
           const std::span<audio::audio_source> sources = chunk.get<audio::audio_source>();
-          const std::span<const scene::world_transform> transforms =
-            chunk.get_optional<const scene::world_transform>();
+          const std::span<const scene::render_world_transform> transforms =
+            chunk.get_optional<const scene::render_world_transform>();
           for (usize row = 0; row < sources.size(); ++row) {
               if (!entitiesOff && !mToldOff.empty()) {
                   if (const auto told = mToldOff.find(entities[row]); told != mToldOff.end()) {
@@ -273,7 +308,8 @@ void audio_subsystem::sync(ecs::system_context &context) {
                   }
               }
               if (counts) {
-                  sync_source(entities[row], sources[row], transforms.empty() ? nullptr : &transforms[row], held);
+                  const auto *transform = transforms.empty() ? nullptr : &transforms[row];
+                  sync_source(entities[row], sources[row], transform, held, delta);
               } else {
                   rest_source(entities[row], sources[row], entitiesOff);
               }
@@ -286,11 +322,11 @@ void audio_subsystem::sync(ecs::system_context &context) {
     }
 }
 
-void audio_subsystem::sync_listener(ecs::system_context &context, bool held) {
+void audio_subsystem::sync_listener(ecs::system_context &context, bool held, f32 delta) {
     audio::audio_engine &engine = *mServices->audio;
     const ecs::component_id listenerId = mServices->components->id_of<audio::audio_listener>();
     bool anyHeld = false;
-    context.view<const audio::audio_listener, ecs::maybe<const scene::world_transform>>()
+    context.view<const audio::audio_listener, ecs::maybe<const scene::render_world_transform>>()
       .including_off()
       .for_each_chunk([&](ecs::chunk_view &chunk) {
           const std::span<const audio::audio_listener> listeners = chunk.get<const audio::audio_listener>();
@@ -299,17 +335,24 @@ void audio_subsystem::sync_listener(ecs::system_context &context, bool held) {
           if (mStats.listenerSeen || !counts) {
               return;
           }
-          const std::span<const scene::world_transform> transforms =
-            chunk.get_optional<const scene::world_transform>();
+          const std::span<const scene::render_world_transform> transforms =
+            chunk.get_optional<const scene::render_world_transform>();
           for (usize row = 0; row < listeners.size(); ++row) {
               if (!listeners[row].active) {
                   continue;
               }
+              const ecs::entity entity = chunk.entities()[row];
+              if (entity != mListenerEntity || transforms.empty()) {
+                  mListenerMotion = {};
+              }
+              mListenerEntity = entity;
               audio::listener_state state = {};
               state.gain = listeners[row].gain;
               if (!transforms.empty()) {
                   const math::mat4 &matrix = transforms[row].matrix;
-                  state.position = position_of(matrix);
+                  mListenerMotion.update(position_of(matrix), delta);
+                  state.position = mListenerMotion.position;
+                  state.velocity = mListenerMotion.velocity;
                   state.forward = direction_of(matrix, math::vec3(0.0f, 0.0f, -1.0f));
                   state.up = direction_of(matrix, math::vec3(0.0f, 1.0f, 0.0f));
               }
@@ -319,6 +362,14 @@ void audio_subsystem::sync_listener(ecs::system_context &context, bool held) {
           }
       });
 
+    if (!mStats.listenerSeen && !mListenerEntity.is_null()) {
+        // The fallback keeps the last pose, but a listener that has gone cannot keep moving forever.
+        audio::listener_state stationary = engine.listener();
+        stationary.velocity = math::vec3(0.0f);
+        engine.set_listener(stationary);
+        mListenerEntity = {};
+        mListenerMotion = {};
+    }
     if (mStats.listenerSeen || !anyHeld) {
         // The last listener is gone: what was heard before the silence is heard again.
         if (!mStats.listenerSeen && mBeforeSilence.has_value()) {
@@ -353,8 +404,9 @@ void audio_subsystem::sync_listener(ecs::system_context &context, bool held) {
 void audio_subsystem::sync_source(
   ecs::entity entity,
   audio::audio_source &source,
-  const scene::world_transform *transform,
-  bool held
+  const scene::render_world_transform *transform,
+  bool held,
+  f32 delta
 ) {
     audio::audio_engine &engine = *mServices->audio;
     adopt_or_reset(entity, source);
@@ -419,11 +471,14 @@ void audio_subsystem::sync_source(
 
     if (valid) {
         engine.apply_source(source.handle.voice, source, group_of(source));
+        motion_sample &motion = mVoices.at(entity).motion;
         if (source.spatial && transform != nullptr) {
-            audio::voice_transform entry = {};
-            entry.voice = source.handle.voice;
-            entry.position = position_of(transform->matrix);
-            mPositions.push_back(entry);
+            motion.update(position_of(transform->matrix), delta);
+            mPositions.push_back({source.handle.voice, motion.position, motion.velocity});
+        } else if (motion.valid) {
+            // The mixer remembers the last velocity even when it no longer receives positions.
+            mPositions.push_back({source.handle.voice, motion.position, math::vec3(0.0f)});
+            motion = {};
         }
     }
     source.isPlaying = valid && engine.is_playing(source.handle.voice);
@@ -487,7 +542,7 @@ void audio_subsystem::finish_one_shots(ecs::system_context &context) {
         // A copy that carries another entity's handle sees that voice end too; only the owner gives it back
         // and may destroy its entity for it (the copy is reset by the next engine.audio_sync).
         const auto owned = mVoices.find(entity);
-        if (owned == mVoices.end() || owned->second != source.handle.voice) {
+        if (owned == mVoices.end() || owned->second.id != source.handle.voice) {
             return;
         }
         // The voice is retained, so it stays in the engine's table until it is released.
@@ -514,13 +569,13 @@ void audio_subsystem::start_voice(ecs::entity entity, audio::audio_source &sourc
     source.handle.clipVersion = source.clip.version();
     source.handle.flags |= audio::source_handle::FLAG_STARTED_ONCE;
     mStolenOneShots.erase(entity);
-    mVoices.insert_or_assign(entity, started.value());
+    mVoices.insert_or_assign(entity, owned_voice{.id = started.value()});
     ++mStats.voicesStarted;
 }
 
 void audio_subsystem::adopt_or_reset(ecs::entity entity, audio::audio_source &source) {
     const auto owned = mVoices.find(entity);
-    const audio::voice_id ownedVoice = owned != mVoices.end() ? owned->second : audio::voice_id{};
+    const audio::voice_id ownedVoice = owned != mVoices.end() ? owned->second.id : audio::voice_id{};
     if (source.handle.voice == ownedVoice) {
         return;
     }
@@ -545,7 +600,7 @@ void audio_subsystem::release_voice_of(ecs::entity entity) {
     if (mServices->audio != nullptr) {
         // Stops it with the engine's short ramp when it still plays and frees the entry once the mixer
         // acknowledged; a voice that already ended is freed at once.
-        mServices->audio->release(owned->second);
+        mServices->audio->release(owned->second.id);
     }
     mVoices.erase(owned);
 }

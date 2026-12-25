@@ -15,6 +15,7 @@
 #include "conjure/audio/components.h"
 #include "conjure/audio/spatialisation.h"
 #include "conjure/core/containers/flat_hash_map.h"
+#include "conjure/core/math.h"
 #include "conjure/ecs/entity.h"
 #include "conjure/ecs/observer.h"
 #include "conjure/ecs/system.h"
@@ -28,7 +29,7 @@
 // engine::audio_config, the audio component types registered into the ECS (even when audio is disabled, so
 // scenes with sources still load) and the clip asset type. Owns two systems:
 //   engine.audio_sync (SYNC, MAIN_THREAD | RUNS_WHILE_PAUSED): consumes playbackRequest, starts playOnStart
-//     sources once, mirrors authored fields and world positions into the voices, writes isPlaying and the
+//     sources once, mirrors authored fields, drawn positions and velocities into the voices, writes isPlaying and the
 //     listener. While engine_context::audioStartsHeld is set (the editor, whenever the game is not running),
 //     playOnStart and PLAY requests wait;
 //   engine.audio_finish_one_shots (FRAME_END, MAIN_THREAD): releases the voices that ended this frame,
@@ -55,7 +56,7 @@
 // audio_engine does.
 
 namespace conjure::scene {
-    struct world_transform;
+    struct render_world_transform;
 }
 
 namespace conjure::engine {
@@ -82,16 +83,33 @@ namespace conjure::engine {
                 bool entity = false;      // itself, or a parent of it
             };
 
+            // One sample per owned voice, so a new occupant of a voice slot never inherits its motion.
+            struct motion_sample {
+                math::vec3 position = math::vec3(0.0f);
+                math::vec3 velocity = math::vec3(0.0f);
+                bool valid = false;
+                bool advancing = false;
+
+                void update(math::vec3 drawn, f32 delta) noexcept;
+            };
+
+            struct owned_voice {
+                audio::voice_id id = {};
+                motion_sample motion = {};
+            };
+
             engine_services *mServices = nullptr;
-            const engine_context *mContext = nullptr;       // from startup to shutdown: audioStartsHeld
+            const engine_context *mContext = nullptr;       // from startup to shutdown: audioStartsHeld and time
             audio_sync_stats mStats = {};
             std::vector<audio::voice_transform> mPositions = {};
-            core::flat_hash_map<ecs::entity, audio::voice_id> mVoices = {};    // the voice each source entity owns
+            core::flat_hash_map<ecs::entity, owned_voice> mVoices = {};
             core::flat_hash_set<ecs::entity> mStolenOneShots = {};             // until the next running FRAME_END
             core::flat_hash_map<ecs::entity, told_off> mToldOff = {};          // has the entities something is told of
             std::vector<ecs::observer_id> mObservers = {};                     // on the world, until shutdown
             // The engine's listener from before the silence, while there are listeners and none of them is on.
             std::optional<audio::listener_state> mBeforeSilence = {};
+            ecs::entity mListenerEntity = {};
+            motion_sample mListenerMotion = {};
             bool mSilenceTold = false;                      // the WARN about it is out
             bool mEnabled = false;
 
@@ -141,7 +159,7 @@ namespace conjure::engine {
             /// Gives the engine's listener the state of the first listener component that is on, or silences it
             /// (see the note on switched off components above). 'held' is engine_context::audioStartsHeld.
             /// </summary>
-            void sync_listener(ecs::system_context &context, bool held);
+            void sync_listener(ecs::system_context &context, bool held, f32 delta);
 
             /// <summary>
             /// One source that is on: takes its request, starts it and mirrors its fields and position into its
@@ -150,8 +168,9 @@ namespace conjure::engine {
             void sync_source(
               ecs::entity entity,
               audio::audio_source &source,
-              const scene::world_transform *transform,
-              bool held
+              const scene::render_world_transform *transform,
+              bool held,
+              f32 delta
             );
 
             /// <summary>

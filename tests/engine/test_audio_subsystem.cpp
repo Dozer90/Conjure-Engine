@@ -28,6 +28,7 @@
 #include "conjure/ecs/world.h"
 #include "conjure/engine/application.h"
 #include "conjure/engine/engine_config.h"
+#include "conjure/scene/components.h"
 #include "conjure/scene/scene.h"
 #include "conjure/scene/scene_manager.h"
 #include "conjure/scene/scene_serializer.h"
@@ -124,7 +125,10 @@ namespace {
         assets::asset_handle clip = {};
 
         audio_fixture() :
-            app(engine_test::make_desc(engine_test::inline_config())) {
+            audio_fixture(engine_test::inline_config()) {}
+
+        explicit audio_fixture(const engine_config &config) :
+            app(engine_test::make_desc(config)) {
             CONJURE_REQUIRE_OK(app.initialise());
             REQUIRE(app.context().audio != nullptr);
             subsystem = find_audio_subsystem(app);
@@ -247,7 +251,58 @@ namespace {
                 return sample == 0.0f;
             });
         }
+
+        [[nodiscard]] ecs::entity moving_source() {
+            return add_source("moving", [](audio::audio_source &value) {
+                value.loop = true;
+                value.spatial = true;
+                value.attenuation = audio::attenuation_model::NONE;
+            });
+        }
+
+        // Only the drawn pose moves. Reading the simulation matrix would measure no motion.
+        void draw_at(ecs::entity entity, f32 x) {
+            scene::interpolated_transform poses = {};
+            poses.previous.position.x = x;
+            poses.current.position.x = x;
+            ecs::world &world = *app.context().world;
+            auto *current = world.get<scene::interpolated_transform>(entity);
+            if (current != nullptr) {
+                *current = poses;
+                return;
+            }
+            CONJURE_REQUIRE_OK(world.add<scene::interpolated_transform>(entity, poses));
+        }
+
+        // The normal update renders before its spatial pass. Submit that pass, mix one sample and
+        // read the mixer snapshot without advancing the scene a second time.
+        [[nodiscard]] f64 mixer_step() {
+            audio::audio_engine &engine = *app.context().audio;
+            auto &backend = CONJURE_REQUIRE_NOT_NULL(engine.null_backend_instance());
+            engine.update(0.0f);
+            backend.render_frames(1);
+            engine.update(0.0f);
+            return rendered_step();
+        }
+
+        [[nodiscard]] f64 rendered_step() {
+            const auto &backend = CONJURE_REQUIRE_NOT_NULL(app.context().audio->null_backend_instance());
+            const auto &voices = backend.stats().voices;
+            const auto playing = std::find_if(voices.begin(), voices.end(), [](const audio::null_voice_stats &slot) {
+                return slot.state == audio::voice_state::PLAYING;
+            });
+            REQUIRE(playing != voices.end());
+            return playing->step;
+        }
     };
+
+    [[nodiscard]] engine_config doppler_config() {
+        engine_config config = engine_test::inline_config();
+        config.audio.dopplerFactor = 1.0f;
+        config.audio.speedOfSound = 120.0f;
+        config.time.interpolatePhysics = true;
+        return config;
+    }
 
     constexpr std::string_view SILENCE = "nothing is heard until one is on";
 
@@ -883,6 +938,241 @@ TEST_SUITE("engine/audio_subsystem") {
             CHECK(count_warnings(logs, SILENCE) == 1);
         }
         CHECK(fixture.source(music).isPlaying);
+    }
+
+    TEST_CASE("regression - #403 the mixer hears a spatial source pass the listener at the drawn positions") {
+        engine_config config = doppler_config();
+        SUBCASE("normal strength") {}
+        SUBCASE("a faster speed of sound and double strength") {
+            config.audio.speedOfSound = 240.0f;
+            config.audio.dopplerFactor = 2.0f;
+        }
+        SUBCASE("zero disables the effect") {
+            config.audio.dopplerFactor = 0.0f;
+        }
+        audio_fixture fixture(config);
+        const ecs::entity speaker = fixture.moving_source();
+        const ecs::entity ears = fixture.add_listener("ears", 1.0f);
+        fixture.draw_at(ears, 0.0f);
+        fixture.draw_at(speaker, 1.0f);
+        CONJURE_REQUIRE_OK(fixture.app.step_frame());
+        CHECK(fixture.mixer_step() == doctest::Approx(1.0));
+
+        // Half a metre in 1/60 s towards the listener, then one metre through and past it.
+        const f64 speed = static_cast<f64>(config.audio.speedOfSound);
+        const f64 factor = static_cast<f64>(config.audio.dopplerFactor);
+        fixture.draw_at(speaker, 0.5f);
+        CONJURE_REQUIRE_OK(fixture.app.step_frame());
+        CHECK(fixture.mixer_step() == doctest::Approx(std::pow(speed / (speed - 30.0), factor)));
+        fixture.draw_at(speaker, -0.5f);
+        CONJURE_REQUIRE_OK(fixture.app.step_frame());
+        CHECK(fixture.mixer_step() == doctest::Approx(std::pow(speed / (speed + 60.0), factor)));
+
+        // Now only the listener approaches the source, at 15 m/s.
+        fixture.draw_at(ears, -0.25f);
+        CONJURE_REQUIRE_OK(fixture.app.step_frame());
+        CHECK(fixture.app.context().audio->listener().position.x == doctest::Approx(-0.25));
+        CHECK(fixture.mixer_step() == doctest::Approx(std::pow((speed + 15.0) / speed, factor)));
+        CONJURE_REQUIRE_OK(fixture.app.step_frame());
+        CHECK(fixture.mixer_step() == doctest::Approx(1.0));
+    }
+
+    TEST_CASE("regression - #403 ordinary frames render the pass, jump and paused pitch in order") {
+        audio_fixture fixture(doppler_config());
+        const ecs::entity speaker = fixture.moving_source();
+        const ecs::entity ears = fixture.add_listener("ears", 1.0f);
+        fixture.draw_at(ears, 0.0f);
+        fixture.draw_at(speaker, 1.0f);
+        CONJURE_REQUIRE_OK(fixture.app.step_frame());
+
+        // SYNC submits positions. The next frame begins by rendering, then runs the spatial pass,
+        // so that pass's pitch is heard in the following frame. No extra mixer updates here.
+        const auto frame = [&](f32 x, f64 expectedStep) {
+            CAPTURE(x);
+            const auto &backend = CONJURE_REQUIRE_NOT_NULL(fixture.app.context().audio->null_backend_instance());
+            const u64 before = backend.stats().framesRendered;
+            fixture.draw_at(speaker, x);
+            CONJURE_REQUIRE_OK(fixture.app.step_frame());
+            CHECK(backend.stats().framesRendered == before + 800);
+            CHECK(fixture.rendered_step() == doctest::Approx(expectedStep));
+        };
+        frame(0.5f, 1.0);
+        frame(-0.5f, 1.0);
+        frame(20.0f, 120.0 / 90.0);
+        frame(19.5f, 120.0 / 180.0);
+        fixture.app.set_simulation_mode(simulation_mode::PAUSED);
+        frame(19.0f, 1.0);
+        frame(18.0f, 120.0 / 90.0);
+        frame(17.0f, 120.0 / 90.0);
+        fixture.app.set_simulation_mode(simulation_mode::RUNNING);
+        frame(16.0f, 120.0 / 90.0);
+        frame(16.5f, 120.0 / 90.0);
+        frame(16.5f, 1.0);
+        frame(16.5f, 120.0 / 150.0);
+    }
+
+    TEST_CASE("regression - #403 a teleport resets Doppler and the next move uses the new position") {
+        audio_fixture fixture(doppler_config());
+        const ecs::entity speaker = fixture.moving_source();
+        const ecs::entity ears = fixture.add_listener("ears", 0.75f);
+        fixture.draw_at(ears, 0.0f);
+        fixture.draw_at(speaker, 2.0f);
+        CONJURE_REQUIRE_OK(fixture.app.step_frame());
+        fixture.draw_at(speaker, 1002.0f);
+        CONJURE_REQUIRE_OK(fixture.app.step_frame());
+        CHECK(fixture.mixer_step() == doctest::Approx(1.0));
+        fixture.draw_at(ears, 1000.0f);
+        CONJURE_REQUIRE_OK(fixture.app.step_frame());
+        CHECK(fixture.mixer_step() == doctest::Approx(1.0));
+        fixture.draw_at(speaker, 1001.5f);
+        fixture.draw_at(ears, 1000.25f);
+        CONJURE_REQUIRE_OK(fixture.app.step_frame());
+        CHECK(fixture.mixer_step() == doctest::Approx(135.0 / 90.0));
+
+        scene::scene &active = fixture.app.context().scenes->active();
+        SUBCASE("switch listeners") {
+            CONJURE_REQUIRE_OK(active.set_enabled(ears, false));
+            const ecs::entity other = fixture.add_listener("other", 1.0f);
+            fixture.draw_at(other, 1000.75f);
+        }
+        SUBCASE("no listener remains") {
+            CONJURE_REQUIRE_OK(active.destroy_now(ears));
+        }
+        SUBCASE("a new voice on the same entity") {
+            fixture.source(speaker).playbackRequest = audio::audio_playback_request::PLAY;
+            fixture.draw_at(speaker, 1001.0f);
+        }
+        SUBCASE("motion while spatial sound is off is not a single frame's movement") {
+            fixture.source(speaker).spatial = false;
+            fixture.draw_at(speaker, 1001.0f);
+            CONJURE_REQUIRE_OK(fixture.app.step_frame());
+            CHECK(fixture.mixer_step() == doctest::Approx(1.0));
+            fixture.source(speaker).spatial = true;
+        }
+        SUBCASE("a new scene can reuse the old indices") {
+            active.clear();
+            const ecs::entity replacement = fixture.moving_source();
+            const ecs::entity other = fixture.add_listener("other", 1.0f);
+            fixture.draw_at(replacement, 1001.0f);
+            fixture.draw_at(other, 1000.75f);
+        }
+        CONJURE_REQUIRE_OK(fixture.app.step_frame());
+        CHECK(fixture.app.context().audio->listener().velocity.x == doctest::Approx(0.0));
+        CHECK(fixture.mixer_step() == doctest::Approx(1.0));
+    }
+
+    TEST_CASE("regression - #403 at time scale zero listener and source positions still change distance gain") {
+        audio_fixture fixture(doppler_config());
+        audio::audio_engine &engine = *fixture.app.context().audio;
+        const auto &backend = CONJURE_REQUIRE_NOT_NULL(engine.null_backend_instance());
+        const ecs::entity speaker = fixture.moving_source();
+        fixture.source(speaker).attenuation = audio::attenuation_model::INVERSE;
+        const ecs::entity ears = fixture.add_listener("ears", 1.0f);
+
+        // With unit minimum distance and rolloff the gain is 1 / distance. Publish the spatial
+        // pass for this SYNC without rendering a sample or advancing the scene another frame.
+        const auto checkDistance = [&](f32 listenerX, f32 sourceX, f64 expectedGain) {
+            fixture.draw_at(ears, listenerX);
+            fixture.draw_at(speaker, sourceX);
+            CONJURE_REQUIRE_OK(fixture.app.step_frame());
+            CHECK(engine.listener().position.x == listenerX);
+            const u64 rendered = backend.stats().framesRendered;
+            engine.update(0.0f);
+            CHECK(backend.stats().framesRendered == rendered);
+            const auto voice = engine.voice(fixture.source(speaker).handle.voice);
+            REQUIRE(voice.has_value());
+            CHECK(voice->effectiveGain == doctest::Approx(expectedGain));
+        };
+        checkDistance(0.0f, 4.0f, 0.25);
+        fixture.app.set_time_scale(0.0f);
+        checkDistance(2.0f, 4.0f, 0.5);
+        checkDistance(2.0f, 3.0f, 1.0);
+    }
+
+    TEST_CASE("regression - #403 pause holds the pitch and resume does not measure a move made while paused") {
+        audio_fixture fixture(doppler_config());
+        const ecs::entity speaker = fixture.moving_source();
+        const ecs::entity ears = fixture.add_listener("ears", 1.0f);
+        fixture.draw_at(speaker, 4.0f);
+        fixture.draw_at(ears, 0.0f);
+        CONJURE_REQUIRE_OK(fixture.app.step_frame());
+        fixture.draw_at(speaker, 3.5f);
+        fixture.draw_at(ears, 0.25f);
+        CONJURE_REQUIRE_OK(fixture.app.step_frame());
+        const f64 playing = fixture.mixer_step();
+        CHECK(playing == doctest::Approx(135.0 / 90.0));
+        SUBCASE("simulation paused") {
+            fixture.app.set_simulation_mode(simulation_mode::PAUSED);
+        }
+        SUBCASE("time scale zero") {
+            fixture.app.set_time_scale(0.0f);
+        }
+        fixture.draw_at(speaker, 3.0f);
+        fixture.draw_at(ears, 0.75f);
+        CONJURE_REQUIRE_OK(fixture.app.step_frame());
+        CONJURE_REQUIRE_OK(fixture.app.step_frame());
+        CHECK(fixture.mixer_step() == doctest::Approx(playing));
+        fixture.app.set_simulation_mode(simulation_mode::RUNNING);
+        fixture.app.set_time_scale(1.0f);
+        CONJURE_REQUIRE_OK(fixture.app.step_frame());
+        CHECK(fixture.mixer_step() == doctest::Approx(1.0));
+        fixture.draw_at(speaker, 3.5f);
+        CONJURE_REQUIRE_OK(fixture.app.step_frame());
+        CHECK(fixture.mixer_step() == doctest::Approx(120.0 / 150.0));
+    }
+
+    TEST_CASE("regression - #403 returning sources and listeners start with a fresh Doppler sample") {
+        audio_fixture fixture(doppler_config());
+        const ecs::entity speaker = fixture.moving_source();
+        const ecs::entity ears = fixture.add_listener("ears");
+        auto &active = fixture.app.context().scenes->active();
+        bool source = false;
+        bool component = false;
+        SUBCASE("the source's parent") {
+            source = true;
+        }
+        SUBCASE("the listener's parent") {}
+        SUBCASE("the source component") {
+            source = true;
+            component = true;
+        }
+        SUBCASE("the listener component") {
+            component = true;
+        }
+        const ecs::entity target = source ? speaker : ears;
+        const auto parent = active.create_entity(core::string_id("Room"));
+        CONJURE_REQUIRE_OK(parent);
+        CONJURE_REQUIRE_OK(active.set_parent(target, parent.value()));
+        fixture.draw_at(speaker, 4.0f);
+        fixture.draw_at(ears, 0.0f);
+        fixture.step();
+        fixture.draw_at(speaker, 3.5f);
+        fixture.draw_at(ears, 0.25f);
+        fixture.step();
+        REQUIRE(fixture.mixer_step() == doctest::Approx(135.0 / 90.0));
+
+        const auto switched = [&](bool on) {
+            if (!component) {
+                CONJURE_REQUIRE_OK(active.set_enabled(parent.value(), on));
+            } else if (source) {
+                fixture.enable<audio::audio_source>(target, on);
+            } else {
+                fixture.enable<audio::audio_listener>(target, on);
+            }
+            fixture.step();
+        };
+        switched(false);
+        CHECK(fixture.source(speaker).isPlaying == !source);
+        CHECK(fixture.subsystem->stats().listenerSeen == source);
+        CHECK(fixture.app.context().audio->listener().velocity.x == 0.0f);
+        fixture.draw_at(target, source ? 3.0f : 0.5f);
+        switched(true);
+        REQUIRE(fixture.source(speaker).isPlaying);
+        CHECK(fixture.app.context().audio->listener().velocity.x == 0.0f);
+        CHECK(fixture.mixer_step() == doctest::Approx(1.0));
+        fixture.draw_at(target, source ? 2.5f : 0.75f);
+        fixture.step();
+        CHECK(fixture.mixer_step() == doctest::Approx(source ? 120.0 / 90.0 : 135.0 / 120.0));
     }
 
     TEST_CASE("audio_subsystem - a game that pauses its simulation still starts sounds") {
