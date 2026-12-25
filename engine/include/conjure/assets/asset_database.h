@@ -250,7 +250,7 @@ namespace conjure::assets {
                 std::vector<std::string> sideFiles = {};   // asset paths, primaries only
                 u64 importAttempt = 0;
                 std::shared_ptr<const import_diagnostics> lastImport = {};   // shared with a scan's copy, never saved
-                bool importerSwitched = false;             // meta names another importer; stale until imported
+                bool forceReimport = false;                // importer changed or a load found a damaged payload
                 bool lostSubAsset = false;                 // a scan or a move found it owed an import; stale until then
                 bool stale = false;                        // the source needs an import; primaries only
                 u32 firstEdge = 0;                         // CSR into mForwardEdges
@@ -461,6 +461,12 @@ namespace conjure::assets {
             /// True when the asset's source needs an import (a sub-asset answers for its source). Any thread.
             /// </summary>
             [[nodiscard]] bool is_stale(const asset_id &id) const;
+
+            /// <summary>
+            /// Main thread. Marks a source whose cached payload failed validation, including any of its parts.
+            /// Saves the request for the next import or start. A failed snapshot write drops the new request.
+            /// </summary>
+            [[nodiscard]] core::result<void> request_cache_repair(const asset_id &id);
 
             /// <summary>
             /// Imports every stale primary.
