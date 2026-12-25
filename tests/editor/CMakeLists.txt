@@ -74,6 +74,7 @@ set(CONJURE_EDITOR_TEST_SOURCES
     test_scene_view.cpp
     test_schema_validator.cpp
     test_screenshot_service.cpp
+    test_script_source.cpp
     test_selection_set.cpp
     test_theme.cpp
     test_theme_colour_math.cpp
@@ -323,6 +324,15 @@ if(TARGET conjure_managed_sdk AND TARGET conjure_managed_test_scripts_v1)
         add_dependencies(conjure_editor_tests conjure_managed_sdk_export)
         target_compile_definitions(conjure_editor_tests PRIVATE
             CONJURE_EDITOR_TEST_MANAGED_EXPORT_DIR="$<PATH:CMAKE_PATH,NORMALIZE,${CONJURE_MANAGED_SDK_EXPORT_DIR}>"
+        )
+    endif()
+    # script.list's [dotnet] case compares the classes it reads from the sample's sources with those of its Game.dll.
+    if(TARGET conjure_managed_feature_test_scripts)
+        add_dependencies(conjure_editor_tests conjure_managed_feature_test_scripts)
+        set(editorFeatureTestScripts "${PROJECT_SOURCE_DIR}/samples/feature_test/scripts")
+        target_compile_definitions(conjure_editor_tests PRIVATE
+            CONJURE_EDITOR_TEST_FEATURE_TEST_SCRIPTS="$<PATH:CMAKE_PATH,NORMALIZE,${editorFeatureTestScripts}>"
+            CONJURE_EDITOR_TEST_FEATURE_TEST_MANAGED="$<PATH:CMAKE_PATH,NORMALIZE,${CONJURE_FEATURE_TEST_MANAGED_DIR}>"
         )
     endif()
     # The [dotnet][slow] project.export case (follow-up FU-PDB) exports tests/assets/projects/scripted with the runtime

@@ -283,7 +283,8 @@ namespace {
 
     // What Attach script says in a project without a script (a build without scripting has no such case).
     [[maybe_unused]] constexpr std::string_view NO_SCRIPT_YET =
-      "This project has no script yet: Assets > Create > Script makes one.";
+      "No script found. A script is a class that derives from ScriptBehaviour: Assets > Create > Script makes one. "
+      "If its base class comes from a library, compile the scripts first.";
 
     /// <summary>
     /// Opens the submenus that 'path' names before its last part ("Create > Audio > Music...") in the open menu
@@ -6835,6 +6836,35 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK(editor.context().revision() == revision);
         click_dialog_button(editor, workspace, scope, ATTACH_DIALOG, "cancel");
         CHECK_FALSE(popup_open(editor, workspace, scope, ATTACH_DIALOG));
+    }
+
+    TEST_CASE("editor_workspace - Attach script offers every script of a file and no class that is none [scripting]") {
+        constexpr const char *ATTACH_DIALOG = "attach_script";
+        editor_test::headless_editor editor = {};
+        (void) editor.ok(
+          "script.write",
+          editor_test::script_write_args(
+            "Doors.cs",
+            "using Conjure; namespace Game; class Key { } abstract class Door : ScriptBehaviour { }\n"
+            "class Gate : Door { } class Hatch : Door { }"
+          )
+        );
+        (void) editor.ok("script.write", editor_test::script_write_args("Notes.cs", "// nothing declared"));
+        select_only(editor, editor.create_entity("Target"));
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        click_menu(editor, workspace, scope, "Entity", "Attach script...");
+        REQUIRE(popup_open(editor, workspace, scope, ATTACH_DIALOG));
+        ImGui::ActivateItemByID(dialog_item(ATTACH_DIALOG, "script"));
+        draw_frame(editor, workspace, scope);
+        draw_frame(editor, workspace, scope);
+        const std::vector<const kit::record_item *> rows = list_rows();
+        REQUIRE(rows.size() == 2);
+        CHECK(kit::current()->record().text_of(*rows[0]) == "Game.Gate");
+        CHECK(kit::current()->record().text_of(*rows[1]) == "Game.Hatch");
     }
 
     TEST_CASE("editor_workspace - Attach script whose script.list is refused shows the refusal, not the no-script "

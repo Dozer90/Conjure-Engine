@@ -13,7 +13,7 @@ map's values `parent.<key>.child`; Required is relative to the parent. A note le
 about each element or value; `Notes:` before a table or list is about the arguments or the result as a whole.
 
 - protocolVersion: `1`
-- schemaHash: `c1bd6de2058141b1`
+- schemaHash: `ffc04e676b2d9daa`
 - commands: 130
 
 ## `asset.create_folder`
@@ -2282,8 +2282,12 @@ Result:
 
 Flags: `requires_project`, `read_only`
 
-The script sources of the project (className as namespace.Class read from the source, with the runtime's reflected
-fields) and the classes the runtime knows.
+The project's C# files, each with the classes it declares, read from the text: className as the runtime names it
+(Game.Swing, Game.Board+Cell for a class in a class), its line, whether it is partial, whether it is a script (a
+component can name it), and the fields the runtime knows of it. A script whose base class comes from a library
+counts once the runtime has loaded it. Constructors aren't checked: the runtime skips a class without a public one
+that takes no parameters. Classes in every branch of an #if are listed. A file that cannot be read has an error and
+no classes. loadedClasses are the script classes the runtime has loaded.
 
 Arguments:
 
@@ -2291,7 +2295,15 @@ Arguments:
 
 Result:
 
-- `scripts`: `array<any>`
+- `scripts`: `array<object>`
+- `scripts[].path`: `string`
+- `scripts[].classes`: `array<object>`
+- `scripts[].classes[].className`: `string`
+- `scripts[].classes[].line`: `integer`
+- `scripts[].classes[].partial`: `boolean`
+- `scripts[].classes[].script`: `boolean`
+- `scripts[].classes[].fields`: `array<any>`
+- `scripts[].error`: `string`
 - `loadedClasses`: `array<any>`
 - `project`: `string`
 

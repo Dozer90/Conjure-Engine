@@ -213,9 +213,10 @@ no prefab request waiting). Their four dialogs:
 - *Script errors* says "The build found N error(s) and M warning(s)." over a console-look `kit::list_view` of code,
   location (relative to `scripts/` when inside it), and message. It shows up to `MAX_ERROR_ROWS` (10) rows before
   it scrolls, and has a Close button.
-- *Attach script* lists the sorted, de-duplicated union of `script.list`'s `scripts[].className` and
-  `loadedClasses`, read once as the dialog opens, and sends `script.attach {entity, className}`. With no class,
-  Attach is disabled and a hint says the project has no script yet. When `script.list` was refused, its message
+- *Attach script* lists the sorted, de-duplicated union of the scripts among `script.list`'s
+  `scripts[].classes[]` and its `loadedClasses`, read once as the dialog opens, and sends
+  `script.attach {entity, className}`. With no class, Attach is disabled and a hint says that no script was found,
+  what a script is, how to make one, and to compile first when its base class comes from a library. When `script.list` was refused, its message
   shows in the problem line instead and the hint is left out.
 - *Create prefab* has a Path field filled with `prefabs/<entity name>`: every character but an ASCII letter, a
   digit, `-`, `_`, and a space becomes `_`, and a name that is empty or all spaces gives `prefabs/prefab`. It sends

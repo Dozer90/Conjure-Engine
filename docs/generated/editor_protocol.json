@@ -4356,7 +4356,7 @@
         },
         {
             "name": "script.list",
-            "summary": "The script sources of the project (className as namespace.Class read from the source, with the runtime's reflected fields) and the classes the runtime knows.",
+            "summary": "The project's C# files, each with the classes it declares, read from the text: className as the runtime names it (Game.Swing, Game.Board+Cell for a class in a class), its line, whether it is partial, whether it is a script (a component can name it), and the fields the runtime knows of it. A script whose base class comes from a library counts once the runtime has loaded it. Constructors aren't checked: the runtime skips a class without a public one that takes no parameters. Classes in every branch of an #if are listed. A file that cannot be read has an error and no classes. loadedClasses are the script classes the runtime has loaded.",
             "flags": [
                 "requires_project",
                 "read_only"
@@ -4369,7 +4369,41 @@
                 "type": "object",
                 "properties": {
                     "scripts": {
-                        "type": "array"
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "path": {
+                                    "type": "string"
+                                },
+                                "classes": {
+                                    "type": "array",
+                                    "items": {
+                                        "type": "object",
+                                        "properties": {
+                                            "className": {
+                                                "type": "string"
+                                            },
+                                            "line": {
+                                                "type": "integer"
+                                            },
+                                            "partial": {
+                                                "type": "boolean"
+                                            },
+                                            "script": {
+                                                "type": "boolean"
+                                            },
+                                            "fields": {
+                                                "type": "array"
+                                            }
+                                        }
+                                    }
+                                },
+                                "error": {
+                                    "type": "string"
+                                }
+                            }
+                        }
                     },
                     "loadedClasses": {
                         "type": "array"
@@ -5514,5 +5548,5 @@
         "UNDO_TOO_LARGE",
         "INTERNAL"
     ],
-    "schemaHash": "c1bd6de2058141b1"
+    "schemaHash": "ffc04e676b2d9daa"
 }

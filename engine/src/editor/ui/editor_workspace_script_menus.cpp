@@ -214,16 +214,18 @@ namespace conjure::editor::ui {
         }
 
         /// <summary>
-        /// The classes Attach script offers: the sorted, de-duplicated union of script.list's scripts[].className
-        /// (read from the project's sources) and its loadedClasses (the running runtime's), empty names left out.
+        /// The classes Attach script offers: the sorted, de-duplicated union of the scripts among script.list's
+        /// scripts[].classes (read from the project's sources) and its loadedClasses (the running runtime's).
         /// </summary>
         [[nodiscard]] std::vector<std::string> listed_classes(const core::json::value &listed) {
             std::vector<std::string> classes = {};
             const core::json::value scripts = listed["scripts"];
             for (usize index = 0; index < scripts.size(); ++index) {
-                const std::string_view name = scripts[index]["className"].as_string();
-                if (!name.empty()) {
-                    classes.emplace_back(name);
+                const core::json::value declared = scripts[index]["classes"];
+                for (usize entry = 0; entry < declared.size(); ++entry) {
+                    if (declared[entry]["script"].as_bool()) {
+                        classes.emplace_back(declared[entry]["className"].as_string());
+                    }
                 }
             }
             const core::json::value loaded = listed["loadedClasses"];
@@ -605,7 +607,10 @@ namespace conjure::editor::ui {
             // Without a class Attach is disabled, so the only problem is script.list's refusal, which says why the
             // list is empty; the hint would not be true then.
             if (mDialogProblem.empty()) {
-                support::hint_line("This project has no script yet: Assets > Create > Script makes one.");
+                support::hint_line(
+                  "No script found. A script is a class that derives from ScriptBehaviour: Assets > Create > Script "
+                  "makes one. If its base class comes from a library, compile the scripts first."
+                );
             }
         } else {
             mScriptChoice = std::min(mScriptChoice, mScriptClasses.size() - 1);

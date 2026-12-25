@@ -201,8 +201,8 @@ A menu action that opens, makes or closes a scene while a protocol client has a 
 connected program is in the middle of a grouped change. Try again when it is done."
 
 Attach script and Create prefab act on the entity that was primary when the dialog opened, and say so when it was
-destroyed meanwhile. Attach script lists the classes `script.list` names, from the project's sources and the running
-scripting runtime; when that command is refused, the dialog says why. Create prefab takes a path under `assets://`,
+destroyed meanwhile. Attach script lists the scripts `script.list` finds in the project's sources and the
+classes the running scripting runtime has loaded; when that command is refused, the dialog says why. Create prefab takes a path under `assets://`,
 filled in as `prefabs/<entity name>`, and its Create button waits while the request does. A refusal stays in the
 dialog and a success closes it. Cancel only closes the dialog: the request still completes, and a later refusal is
 a message.

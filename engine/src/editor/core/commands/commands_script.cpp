@@ -1,5 +1,6 @@
 #include "editor/core/commands/command_support.h"
 #include "editor/core/component_access.h"
+#include "editor/core/script_source.h"
 #include "editor/script_templates.h"
 
 #include "conjure/editor/log_category.h"
@@ -265,87 +266,6 @@ namespace conjure::editor::support {
             return command_inverse{"script.delete", std::move(args)};
         }
 
-        /// <summary>
-        /// The identifier that follows a keyword in C# source ("namespace Game;" -> "Game", "class Mover :" ->
-        /// "Mover"); "" when the keyword is absent. Dotted namespaces are kept whole.
-        /// </summary>
-        std::string identifier_after(std::string_view source, std::string_view keyword) {
-            usize search = 0;
-            while (search < source.size()) {
-                const usize found = source.find(keyword, search);
-                if (found == std::string_view::npos) {
-                    return "";
-                }
-                search = found + keyword.size();
-                // A whole word: not "subclass " or "namespaces".
-                const bool wordStart = found == 0 || !core::str::is_alnum(source[found - 1]);
-                if (!wordStart || search >= source.size() || !core::str::is_space(source[search])) {
-                    continue;
-                }
-                usize begin = search;
-                while (begin < source.size() && core::str::is_space(source[begin])) {
-                    ++begin;
-                }
-                usize end = begin;
-                while (
-                  end < source.size() && (core::str::is_alnum(source[end]) || source[end] == '_' || source[end] == '.')
-                ) {
-                    ++end;
-                }
-                if (end > begin) {
-                    return std::string(source.substr(begin, end - begin));
-                }
-            }
-            return "";
-        }
-
-        /// <summary>
-        /// The source without its // and /* */ comments, so a keyword mentioned in prose is not a declaration.
-        /// </summary>
-        std::string strip_comments(std::string_view source) {
-            std::string out = {};
-            out.reserve(source.size());
-            usize index = 0;
-            while (index < source.size()) {
-                if (source.compare(index, 2, "//") == 0) {
-                    const usize end = source.find('\n', index);
-                    index = end == std::string_view::npos ? source.size() : end;
-                    continue;
-                }
-                if (source.compare(index, 2, "/*") == 0) {
-                    const usize end = source.find("*/", index + 2);
-                    index = end == std::string_view::npos ? source.size() : end + 2;
-                    out.push_back(' ');
-                    continue;
-                }
-                out.push_back(source[index]);
-                ++index;
-            }
-            return out;
-        }
-
-        /// <summary>
-        /// The full class name a script file declares (namespace.Class), from its text; the file stem in the
-        /// Game namespace when the source does not say.
-        /// </summary>
-        std::string declared_class_name(const std::filesystem::path &file) {
-            const core::result<std::string> source = read_text(file);
-            std::string className = file.stem().generic_string();
-            std::string ns = "Game";
-            if (source.has_value()) {
-                const std::string code = strip_comments(source.value());
-                const std::string declaredClass = identifier_after(code, "class");
-                const std::string declaredNamespace = identifier_after(code, "namespace");
-                if (!declaredClass.empty()) {
-                    className = declaredClass;
-                }
-                if (!declaredNamespace.empty()) {
-                    ns = declaredNamespace;
-                }
-            }
-            return std::format("{}.{}", ns, className);
-        }
-
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
         /// <summary>
         /// The managed SDK directory dotnet builds the scripts against: the one the engine's script host uses,
@@ -357,6 +277,19 @@ namespace conjure::editor::support {
             return app != nullptr ? app->managed_directory() : std::filesystem::path();
         }
 #endif
+
+        /// <summary>
+        /// True for a script class of the assembly that is loaded, false in a build without scripting.
+        /// </summary>
+        bool is_loaded_script(editor_context &context, std::string_view className) {
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+            return context.scripting() != nullptr && context.scripting()->classes().find(className) != nullptr;
+#else
+            (void) context;
+            (void) className;
+            return false;
+#endif
+        }
 
         core::json::document script_fields_json(editor_context &context, std::string_view className) {
             core::json::document fields = core::json::document::array();
@@ -513,20 +446,59 @@ namespace conjure::editor::support {
             return outcome;
         }
 
+        struct listed_source {
+            csharp::source_file file = {};
+            std::string problem = "";   // why the file could not be read; empty when it was
+        };
+
+        /// <summary>
+        /// What each of 'files' declares. They are read together because a script's base class may stand in another.
+        /// </summary>
+        std::vector<listed_source> read_sources(std::span<const std::filesystem::path> files) {
+            std::vector<csharp::source_file> declared = {};
+            std::vector<listed_source> sources(files.size());
+            for (usize index = 0; index < files.size(); ++index) {
+                const core::result<std::string> text = read_text(files[index]);
+                declared.push_back(text.has_value() ? csharp::read_source(text.value()) : csharp::source_file{});
+                if (!text.has_value()) {
+                    sources[index].problem = text.get_error().message();
+                }
+            }
+            csharp::find_script_classes(declared);
+            for (usize index = 0; index < files.size(); ++index) {
+                sources[index].file = std::move(declared[index]);
+            }
+            return sources;
+        }
+
         core::result<command_outcome> script_list(command_invocation &invocation) {
             editor_context &context = invocation.context;
             CONJURE_TRY_ASSIGN(const std::filesystem::path root, scripts_root(context));
             core::json::document scripts = core::json::document::array();
             CONJURE_TRY_ASSIGN(const std::filesystem::path project, game_project(context));
             CONJURE_TRY_ASSIGN(const std::vector<std::filesystem::path> files, script_sources(root));
-            for (const std::filesystem::path &file : files) {
-                // The namespace and class come from the source: script.create accepts any namespace.
-                const std::string className = declared_class_name(file);
-                scripts.push_back(core::json::object({
-                  {"className", className},
-                  {"path", relative_script_path(root, file)},
-                  {"fields", script_fields_json(context, className)},
-                }));
+            const std::vector<listed_source> sources = read_sources(files);
+            for (usize index = 0; index < files.size(); ++index) {
+                core::json::document classes = core::json::document::array();
+                for (const csharp::class_declaration &declaration : sources[index].file.classes) {
+                    // The sources don't show a base class that comes from a library.
+                    const bool isScript = declaration.isScript || is_loaded_script(context, declaration.fullName);
+                    classes.push_back(core::json::object({
+                      {"className", declaration.fullName},
+                      {"line", declaration.line},
+                      {"partial", declaration.isPartial},
+                      {"script", isScript},
+                      {"fields", script_fields_json(context, declaration.fullName)},
+                    }));
+                }
+                core::json::document script = core::json::object({
+                  {"path", relative_script_path(root, files[index])},
+                  {"classes", classes},
+                });
+                if (!sources[index].problem.empty()) {
+                    script.set("error", sources[index].problem);
+                }
+                scripts.push_back(std::move(script));
             }
             core::json::document classes = core::json::document::array();
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
@@ -1292,10 +1264,19 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "script.list",
-            "The script sources of the project (className as namespace.Class read from the source, with the "
-            "runtime's reflected fields) and the classes the runtime knows.",
+            "The project's C# files, each with the classes it declares, read from the text: className as the "
+            "runtime names it (Game.Swing, Game.Board+Cell for a class in a class), its line, whether it is partial, "
+            "whether it is a script (a component can name it), and the fields the runtime knows of it. A script whose "
+            "base class comes from a library counts once the runtime has loaded it. Constructors aren't checked: the "
+            "runtime skips a class without a public one that takes no parameters. Classes in every branch of an #if "
+            "are listed. A file that cannot be read has an error and no classes. "
+            "loadedClasses are the script classes the runtime has loaded.",
             R"({"type":"object"})",
-            R"({"type":"object","properties":{"scripts":{"type":"array"},"loadedClasses":{"type":"array"},)"
+            R"({"type":"object","properties":{"scripts":{"type":"array","items":{"type":"object","properties":{)"
+            R"("path":{"type":"string"},"classes":{"type":"array","items":{"type":"object","properties":{)"
+            R"("className":{"type":"string"},"line":{"type":"integer"},"partial":{"type":"boolean"},)"
+            R"("script":{"type":"boolean"},"fields":{"type":"array"}}}},"error":{"type":"string"}}}},)"
+            R"("loadedClasses":{"type":"array"},)"
             R"("project":{"type":"string"}}})",
             command_flags::REQUIRES_PROJECT | command_flags::READ_ONLY,
             &script_list

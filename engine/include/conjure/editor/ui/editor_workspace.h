@@ -78,10 +78,10 @@
 // compile the engine cancelled as it went away (a project switch, the editor closing), which shows nothing.
 //
 // Entity > Attach script... and Entity > Create prefab... (code sweep W5-EDITOR-MENUS-C) act on the primary selection
-// alone. Attach script (a build with the scripting module) lists the classes script.list names and sends
-// script.attach; Create prefab sends prefab.create, whose answer arrives through a second tracked request once the
-// new prefab loaded: a refusal stays in the dialog while it is up, and is a message once it was cancelled (unless the
-// engine cancelled the request as it went away).
+// alone. Attach script (a build with the scripting module) lists the scripts among script.list's classes and the
+// loaded ones, and sends script.attach; Create prefab sends prefab.create, whose answer arrives through a second
+// tracked request once the new prefab loaded: a refusal stays in the dialog while it is up, and is a message once it
+// was cancelled (unless the engine cancelled the request as it went away).
 
 namespace conjure::editor::ui {
 

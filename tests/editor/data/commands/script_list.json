@@ -16,8 +16,14 @@
     "result": {
       "scripts": [
         {
-          "className": "Game.CellBehaviour",
-          "path": "CellBehaviour.cs"
+          "path": "CellBehaviour.cs",
+          "classes": [
+            {
+              "className": "Game.CellBehaviour",
+              "partial": false,
+              "script": true
+            }
+          ]
         }
       ],
       "project": "${project}/scripts/Game.csproj"

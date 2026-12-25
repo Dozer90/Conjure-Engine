@@ -22,6 +22,12 @@
 #include "conjure/engine/engine_context.h"
 #include "conjure/engine/export.h"
 #include "conjure/engine/project.h"
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    #include "conjure/scripting/null_script_host.h"
+    #include "conjure/scripting/script_class_registry.h"
+    #include "conjure/scripting/script_component.h"
+    #include "conjure/scripting/script_runtime.h"
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -29,6 +35,7 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <iterator>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -696,9 +703,12 @@ TEST_SUITE("editor/commands_script") {
         (void) editor.ok("script.create", core::json::object({{"name", "Alpha"}}));
         const core::json::document list = editor.ok("script.list");
         REQUIRE(list.root()["scripts"].size() == 2);
-        CHECK(list.root()["scripts"][0]["className"].as_string() == "Game.Alpha");
+        REQUIRE(list.root()["scripts"][0]["classes"].size() == 1);
+        CHECK(list.root()["scripts"][0]["classes"][0]["className"].as_string() == "Game.Alpha");
         CHECK(list.root()["scripts"][1]["path"].as_string() == "Beta.cs");
-        CHECK(list.root()["scripts"][1]["fields"].is_array());
+        REQUIRE(list.root()["scripts"][1]["classes"].size() == 1);
+        CHECK(list.root()["scripts"][1]["classes"][0]["script"].as_bool());
+        CHECK(list.root()["scripts"][1]["classes"][0]["fields"].is_array());
         CHECK(list.root()["loadedClasses"].is_array());
         CHECK(list.root()["project"].as_string().find("Game.csproj") != std::string::npos);
     }
@@ -755,12 +765,131 @@ TEST_SUITE("editor/commands_script") {
         const core::json::document list = editor.ok("script.list");
         REQUIRE(list.root()["scripts"].size() == 3);
         CHECK(list.root()["scripts"][0]["path"].as_string() == "Bare.cs");
-        CHECK(list.root()["scripts"][0]["className"].as_string() == "Game.Bare");
+        CHECK(list.root()["scripts"][0]["classes"].is_array());
+        CHECK(list.root()["scripts"][0]["classes"].size() == 0);
         CHECK(list.root()["scripts"][1]["path"].as_string() == "Marker.cs");
-        CHECK(list.root()["scripts"][1]["className"].as_string() == "Sweeper.Marker");
+        CHECK(list.root()["scripts"][1]["classes"][0]["className"].as_string() == "Sweeper.Marker");
         CHECK(list.root()["scripts"][2]["path"].as_string() == "misc/odd_file.cs");
-        CHECK(list.root()["scripts"][2]["className"].as_string() == "Studio.Game.RealName");
+        CHECK(list.root()["scripts"][2]["classes"][0]["className"].as_string() == "Studio.Game.RealName");
     }
+
+    TEST_CASE("script.list - every class of a file, with its line, whether it is partial and whether it is a script") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok(
+          "script.write",
+          editor_test::script_write_args(
+            "Doors.cs",
+            "using Conjure;\n"
+            "namespace Game;\n"
+            "// class Commented : ScriptBehaviour\n"
+            "public abstract class Door : ScriptBehaviour { const string Text = \"class Quoted {\"; }\n"
+            "public partial class Gate : Door { }\n"
+            "public class Lock { }\n"
+          )
+        );
+        // Its base class stands in the other file.
+        (void) editor.ok(
+          "script.write",
+          editor_test::script_write_args("Hatch.cs", "namespace Game { class Hatch : Gate { } }")
+        );
+        const core::json::document list = editor.ok("script.list");
+        REQUIRE(list.root()["scripts"].size() == 2);
+        const core::json::value doors = list.root()["scripts"][0]["classes"];
+        REQUIRE(doors.size() == 3);
+        CHECK(doors[0]["className"].as_string() == "Game.Door");
+        CHECK(doors[0]["line"].as_u64() == 4);
+        CHECK_FALSE(doors[0]["script"].as_bool());
+        CHECK_FALSE(doors[0]["partial"].as_bool());
+        CHECK(doors[1]["className"].as_string() == "Game.Gate");
+        CHECK(doors[1]["line"].as_u64() == 5);
+        CHECK(doors[1]["script"].as_bool());
+        CHECK(doors[1]["partial"].as_bool());
+        CHECK(doors[2]["className"].as_string() == "Game.Lock");
+        CHECK_FALSE(doors[2]["script"].as_bool());
+        const core::json::value hatch = list.root()["scripts"][1]["classes"];
+        REQUIRE(hatch.size() == 1);
+        CHECK(hatch[0]["className"].as_string() == "Game.Hatch");
+        CHECK(hatch[0]["script"].as_bool());
+    }
+
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    TEST_CASE("script.list - a class whose base comes from a library is a script once the runtime has loaded it") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok(
+          "script.write",
+          editor_test::script_write_args(
+            "Swing.cs",
+            "using Lib;\nnamespace Game;\npublic class Swing : LibBehaviour { }\npublic class Lock { }\n"
+          )
+        );
+        const auto is_script = [&editor](usize index) {
+            const core::json::document list = editor.ok("script.list");
+            REQUIRE(list.root()["scripts"][0]["classes"].size() == 2);
+            return list.root()["scripts"][0]["classes"][index]["script"].as_bool();
+        };
+        CHECK_FALSE(is_script(0));
+
+        engine::engine_context &engine = editor.context().engine_context();
+        REQUIRE(engine.scripting != nullptr);
+        REQUIRE(engine.scripting->host().backend() == scripting::script_backend::NULL_HOST);
+        scripting::script_class_info swing = {};
+        swing.fullName = "Game.Swing";
+        swing.hash = scripting::script_name_hash(swing.fullName);
+        static_cast<scripting::null_script_host &>(engine.scripting->host()).add_fake_class(swing);
+        CONJURE_REQUIRE_OK(engine.scripting->load_game_assembly({}));
+        CHECK(is_script(0));
+        CHECK_FALSE(is_script(1));
+    }
+#endif
+
+#if defined(CONJURE_EDITOR_TEST_FEATURE_TEST_SCRIPTS) && defined(CONJURE_EDITOR_TEST_FEATURE_TEST_MANAGED)
+    TEST_CASE("script.list - the sample's sources and its assembly name the same scripts [dotnet]"
+      * doctest::timeout(120)) {
+        CONJURE_TEST_REQUIRE(testing::precondition::DOTNET_RUNTIME);
+        editor_test::headless_editor editor(editor_test::dotnet_test_scripts_options());
+        const std::filesystem::path scripts = editor.project_directory() / "scripts";
+        std::filesystem::create_directories(scripts);
+        for (const auto &entry : std::filesystem::directory_iterator(CONJURE_EDITOR_TEST_FEATURE_TEST_SCRIPTS)) {
+            if (entry.path().extension() == ".cs") {
+                std::filesystem::copy_file(entry.path(), scripts / entry.path().filename());
+            }
+        }
+        const std::filesystem::path assembly =
+          std::filesystem::path(CONJURE_EDITOR_TEST_FEATURE_TEST_MANAGED) / "Game.dll";
+        const auto loaded_classes = [](const core::json::document &answer) {
+            std::vector<std::string> classes = {};
+            const core::json::value names = answer.root()["loadedClasses"];
+            for (usize index = 0; index < names.size(); ++index) {
+                classes.emplace_back(names[index].as_string());
+            }
+            std::sort(classes.begin(), classes.end());
+            return classes;
+        };
+        // Before the sample's assembly is loaded: script.list counts a loaded class as a script whatever the sources
+        // say.
+        const core::json::document list = editor.ok("script.list");
+        const std::vector<std::string> before = loaded_classes(list);
+        (void) editor.ok("script.reload", core::json::object({{"assembly", assembly.generic_string()}}));
+        const core::json::document reloaded = editor.ok("script.list");
+        std::vector<std::string> listed = {};
+        const core::json::value files = list.root()["scripts"];
+        for (usize file = 0; file < files.size(); ++file) {
+            const core::json::value classes = files[file]["classes"];
+            for (usize index = 0; index < classes.size(); ++index) {
+                if (classes[index]["script"].as_bool()) {
+                    listed.emplace_back(classes[index]["className"].as_string());
+                }
+            }
+        }
+        const std::vector<std::string> loaded = loaded_classes(reloaded);
+        std::sort(listed.begin(), listed.end());
+        std::vector<std::string> known = {};
+        std::ranges::set_intersection(listed, before, std::back_inserter(known));
+        REQUIRE(known.empty());
+        CHECK_FALSE(loaded.empty());
+        CHECK(listed == loaded);
+    }
+#endif
 
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     TEST_CASE("script.compile - without a usable .NET SDK the reply is NOT_AVAILABLE naming the SDK and where to get "
