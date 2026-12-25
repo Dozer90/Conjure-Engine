@@ -13,6 +13,7 @@
 #include "conjure/ecs/entity_archive.h"
 #include "conjure/physics/character_controller.h"
 #include "conjure/physics/components.h"
+#include "conjure/physics/contact_events.h"
 #include "conjure/physics/physics_error.h"
 #include "conjure/scene/components.h"
 #include "conjure/scene/scene_serializer.h"
@@ -165,6 +166,64 @@ namespace {
         const physics::character_controller *controller = fixture.world.get<physics::character_controller>(character);
         REQUIRE(controller != nullptr);
         return *controller;
+    }
+
+    struct head_load {
+        ecs::entity character = {};
+        ecs::entity crate = {};
+        f32 half = 0.5f;
+    };
+
+    [[nodiscard]] bool still_on_head(const physics_fixture &fixture, const head_load &load) {
+        for (const physics::contact_event &event : fixture.physics.contact_events()) {
+            if (event.kind == physics::contact_kind::STAY && involves(event, load.character, load.crate)) {
+                const math::vec3 offset = fixture.position_of(load.crate) - fixture.position_of(load.character);
+                return offset.y > controller_of(fixture, load.character).height + load.half - 0.05f;
+            }
+        }
+        return false;
+    }
+
+    // Leave the box free to slide and turn. Give the calm body time to run out its sleep timer while
+    // the inner capsule keeps the pair awake. The spawn order also exercises both contact normal signs.
+    [[nodiscard]] head_load rest_on_head(
+      physics_fixture &fixture,
+      f32 half,
+      f32 mass = 1.0f,
+      bool boxFirst = false
+    ) {
+        (void)fixture.spawn_ground();
+        const physics::character_controller controller = {};
+        const math::vec3 centre(0.0f, controller.height + controller.padding + half + 0.05f, 0.0f);
+        head_load load = {};
+        load.half = half;
+        if (!boxFirst) {
+            load.character = fixture.spawn_character(math::vec3(0.0f));
+        }
+        load.crate = fixture.spawn_box(centre, physics::motion_type::DYNAMIC, math::vec3(half));
+        CONJURE_REQUIRE_NOT_NULL(fixture.world.get<physics::rigid_body>(load.crate)).mass = mass;
+        if (boxFirst) {
+            load.character = fixture.spawn_character(math::vec3(0.0f));
+        }
+        fixture.run_steps(120);
+        CHECK(still_on_head(fixture, load));
+        CHECK_FALSE(fixture.physics.is_sleeping(load.crate));
+        return load;
+    }
+
+    void check_on_floor(physics_fixture &fixture, const head_load &load) {
+        fixture.run_steps(300);
+        CHECK(fixture.settled(load.crate));
+        CHECK(std::abs(fixture.position_of(load.crate).y - load.half) < 0.03f);
+    }
+
+    void check_support_lost(physics_fixture &fixture, const head_load &load) {
+        const f32 before = fixture.position_of(load.crate).y;
+        fixture.run_step();
+        CHECK_FALSE(fixture.physics.is_sleeping(load.crate));
+        fixture.run_steps(6);
+        CHECK(fixture.position_of(load.crate).y < before - 0.05f);
+        check_on_floor(fixture, load);
     }
 
     /// <summary>
@@ -447,6 +506,230 @@ TEST_SUITE("physics/character_controller") {
         CHECK(controller->ground == physics::ground_state::ON_GROUND);
         CHECK(fixture.position_of(character).y == doctest::Approx(0.0f).epsilon(0.05));
         CHECK(fixture.position_of(character).x > 2.0f);
+    }
+
+    TEST_CASE("regression - #359 a fast start leaves a light crate behind without blocking the character") {
+        core::jobs::job_system jobs = {};
+        physics_fixture fixture(jobs);
+        f32 half = 0.5f;
+        SUBCASE("1 m crate") {}
+        SUBCASE("0.4 m crate") {
+            half = 0.2f;
+        }
+        const head_load load = rest_on_head(fixture, half);
+        const f32 start = fixture.position_of(load.character).x;
+        drive(fixture, load.character, math::vec3(4.0f, 0.0f, 0.0f), 60);
+        CHECK(std::abs(fixture.position_of(load.character).x - start - 4.0f) <= 0.08f);
+        drive(fixture, load.character, math::vec3(0.0f), 1);
+        check_on_floor(fixture, load);
+    }
+
+    TEST_CASE("regression - #359 a gradual start carries a crate by friction up to walking speed") {
+        for_each_job_mode([](core::jobs::job_system &jobs) {
+            physics_fixture fixture(jobs);
+            head_load load = {};
+            SUBCASE("1 m crate with the character created first") {
+                load = rest_on_head(fixture, 0.5f);
+            }
+            SUBCASE("0.4 m crate with the crate created first") {
+                load = rest_on_head(fixture, 0.2f, 1.0f, true);
+            }
+            const f32 start = fixture.position_of(load.character).x;
+            for (u32 step = 1; step <= 180; ++step) {
+                CAPTURE(step);
+                const f32 speed = std::min(4.0f, 2.0f * STEP * static_cast<f32>(step));
+                drive(fixture, load.character, math::vec3(speed, 0.0f, 0.0f), 1);
+            }
+            CHECK(std::abs(fixture.position_of(load.character).x - start - 8.0f) <= 0.16f);
+            CHECK(still_on_head(fixture, load));
+        });
+    }
+
+    TEST_CASE("regression - #359 a crate stays still and awake on a standing character") {
+        core::jobs::job_system jobs = {};
+        physics_fixture fixture(jobs);
+        const head_load load = rest_on_head(fixture, 0.5f);
+        const math::vec3 start = fixture.position_of(load.crate);
+        for (u32 step = 0; step < 300; ++step) {
+            CAPTURE(step);
+            fixture.run_step();
+            CHECK(glm::length(fixture.position_of(load.crate) - start) <= 0.01f);
+        }
+        CHECK(still_on_head(fixture, load));
+        CHECK_FALSE(fixture.physics.is_sleeping(load.crate));
+        CHECK_FALSE(fixture.physics.is_sleeping(load.character));
+    }
+
+    TEST_CASE("regression - #359 a crate landing on a walking character feels friction on the first contact") {
+        core::jobs::job_system jobs = {};
+        physics_fixture fixture(jobs);
+        physics::character_controller controller = {};
+        controller.flags = physics::character_flags::NONE;
+        controller.padding = 0.0f;
+        controller.velocity.x = 1.0f;
+        const ecs::entity character = fixture.spawn_character(math::vec3(0.0f), controller);
+        // Before gravity the crate is 1 mm clear, directly above the head's destination. Only the
+        // solid contact during the body step can accelerate the crate along x.
+        const ecs::entity crate = fixture.spawn_box(math::vec3(STEP, controller.height + 0.501f, 0.0f));
+        fixture.run_step();
+        const auto events = fixture.physics.contact_events();
+        REQUIRE(events.size() == 1);
+        CHECK(involves(events.front(), character, crate));
+        CHECK(events.front().kind == physics::contact_kind::ENTER);
+        const auto &body = CONJURE_REQUIRE_NOT_NULL(fixture.world.get<physics::rigid_body>(crate));
+        CHECK(body.linearVelocity.x > 0.001f);
+    }
+
+    TEST_CASE("regression - #359 friction pulls the crate in the walking direction in either body order") {
+        core::jobs::job_system jobs = {};
+        physics_fixture fixture(jobs);
+        bool boxFirst = false;
+        bool slippery = false;
+        SUBCASE("capsule first") {}
+        SUBCASE("box first") {
+            boxFirst = true;
+        }
+        SUBCASE("frictionless crate") {
+            slippery = true;
+        }
+        const head_load load = rest_on_head(fixture, 0.5f, 1.0f, boxFirst);
+        if (slippery) {
+            physics::physics_material material = {};
+            material.friction = 0.0f;
+            CONJURE_REQUIRE_OK(fixture.world.add<physics::physics_material>(load.crate, material));
+        }
+        CONJURE_REQUIRE_OK(fixture.physics.character_move(load.character, math::vec3(1.0f, 0.0f, 0.0f)));
+        fixture.run_step();
+        const auto &body = CONJURE_REQUIRE_NOT_NULL(fixture.world.get<physics::rigid_body>(load.crate));
+        if (slippery) {
+            CHECK(std::abs(body.linearVelocity.x) < 0.001f);
+        } else {
+            CHECK(body.linearVelocity.x > 0.001f);
+            CHECK(body.linearVelocity.x < 1.0f);
+        }
+    }
+
+    TEST_CASE("regression - #359 a blocked stair cannot lift the character into its crate or drive it forward") {
+        core::jobs::job_system jobs = {};
+        physics_fixture fixture(jobs);
+        const head_load load = rest_on_head(fixture, 0.5f);
+        // A 30 cm stair, normally climbable, right at the front of the padded capsule.
+        (void)fixture.spawn_box(
+          math::vec3(1.32f, 0.15f, 0.0f),
+          physics::motion_type::STATIC,
+          math::vec3(1.0f, 0.15f, 2.0f)
+        );
+        const math::vec3 start = fixture.position_of(load.crate);
+        drive(fixture, load.character, math::vec3(2.0f, 0.0f, 0.0f), 10);
+        CHECK(fixture.position_of(load.character).y < 0.02f);
+        CHECK(glm::length(fixture.position_of(load.crate) - start) < 0.01f);
+    }
+
+    TEST_CASE("regression - #359 only a crate heavier than the character holds it back") {
+        core::jobs::job_system jobs = {};
+        physics_fixture fixture(jobs);
+        f32 mass = physics::character_controller{}.mass;
+        SUBCASE("equal mass") {}
+        SUBCASE("heavier by one kilogram") {
+            mass += 1.0f;
+        }
+        const head_load load = rest_on_head(fixture, 0.5f, mass);
+        const f32 start = fixture.position_of(load.character).x;
+        drive(fixture, load.character, math::vec3(4.0f, 0.0f, 0.0f), 60);
+        const f32 travel = fixture.position_of(load.character).x - start;
+        if (mass > controller_of(fixture, load.character).mass) {
+            CHECK(std::abs(travel) < 0.01f);
+        } else {
+            CHECK(std::abs(travel - 4.0f) <= 0.08f);
+        }
+    }
+
+    TEST_CASE("regression - #359 a jump keeps the crate between the character and the ceiling") {
+        core::jobs::job_system jobs = {};
+        physics_fixture fixture(jobs);
+        const head_load load = rest_on_head(fixture, 0.5f);
+        const f32 ceiling = fixture.position_of(load.crate).y + load.half + 0.04f;
+        (void)fixture.spawn_box(
+          math::vec3(0.0f, ceiling + 0.1f, 0.0f),
+          physics::motion_type::STATIC,
+          math::vec3(3.0f, 0.1f, 3.0f)
+        );
+        CONJURE_REQUIRE_OK(fixture.physics.character_move(load.character, math::vec3(0.0f, 6.0f, 0.0f)));
+        for (u32 step = 0; step < 60; ++step) {
+            CAPTURE(step);
+            fixture.run_step();
+            const auto pose = fixture.physics.body_pose(load.crate);
+            REQUIRE(pose.has_value());
+            const math::vec3 axis = glm::conjugate(pose->rotation) * math::vec3(0.0f, 1.0f, 0.0f);
+            const f32 reach = load.half * (std::abs(axis.x) + std::abs(axis.y) + std::abs(axis.z));
+            CHECK(pose->position.y + reach <= ceiling + 0.02f);
+            const auto &controller = controller_of(fixture, load.character);
+            const f32 head = fixture.position_of(load.character).y + controller.height + controller.padding;
+            CHECK(head <= pose->position.y - reach + 0.02f);
+        }
+    }
+
+    TEST_CASE("regression - #359 losing a character support wakes a calm crate before it falls asleep in air") {
+        core::jobs::job_system jobs = {};
+        physics_fixture fixture(jobs);
+        drawn_poses view(fixture);
+        const head_load load = rest_on_head(fixture, 0.5f);
+        const math::vec3 away(5.0f, 0.0f, 0.0f);
+        SUBCASE("destroyed") {
+            CONJURE_REQUIRE_OK(fixture.world.destroy_entity(load.character));
+        }
+        SUBCASE("teleported") {
+            math::transform pose = {};
+            pose.position = away;
+            CONJURE_REQUIRE_OK(fixture.physics.teleport(load.character, pose));
+        }
+        SUBCASE("moved through the transform") {
+            view.move_to(load.character, away);
+        }
+        SUBCASE("switched off") {
+            CONJURE_REQUIRE_OK(view.scene.set_enabled(load.character, false));
+        }
+        check_support_lost(fixture, load);
+    }
+
+    TEST_CASE("regression - #359 tipping the character wakes the crate before it reaches the lower capsule") {
+        core::jobs::job_system jobs = {};
+        physics_fixture fixture(jobs);
+        const head_load load = rest_on_head(fixture, 0.5f);
+        const f32 before = fixture.position_of(load.crate).y;
+        auto &local = CONJURE_REQUIRE_NOT_NULL(fixture.world.get<scene::local_transform>(load.character));
+        local.rotation = glm::angleAxis(math::radians(60.0f), math::vec3(0.0f, 0.0f, 1.0f));
+        fixture.run_steps(7);
+        CHECK_FALSE(fixture.physics.is_sleeping(load.crate));
+        CHECK(fixture.position_of(load.crate).y < before - 0.05f);
+    }
+
+    TEST_CASE("regression - #359 rebuilding a shorter character wakes a crate on its old head") {
+        // Lean the capsule over so the crate misses the new head and lands on the floor. Only height changes.
+        core::jobs::job_system jobs = {};
+        physics_fixture fixture(jobs);
+        (void)fixture.spawn_ground();
+        const physics::character_controller controller = {};
+        const f32 angle = math::radians(45.0f);
+        const f32 feet = controller.radius * (1.0f - std::cos(angle));
+        const f32 topCentre = controller.height - controller.radius;
+        head_load load = {};
+        load.character = fixture.spawn_character(math::vec3(0.0f, feet, 0.0f));
+        auto &local = CONJURE_REQUIRE_NOT_NULL(fixture.world.get<scene::local_transform>(load.character));
+        local.rotation = glm::angleAxis(-angle, math::vec3(0.0f, 0.0f, 1.0f));
+        load.half = 0.2f;
+        const f32 top = feet + topCentre * std::cos(angle) + controller.radius + controller.padding;
+        load.crate = fixture.spawn_box(
+          math::vec3(topCentre * std::sin(angle), top + load.half + 0.05f, 0.0f),
+          physics::motion_type::DYNAMIC,
+          math::vec3(load.half)
+        );
+        fixture.run_steps(120);
+        CHECK(std::abs(fixture.position_of(load.crate).y - top - load.half) < 0.03f);
+        CHECK_FALSE(fixture.physics.is_sleeping(load.crate));
+        auto &edited = CONJURE_REQUIRE_NOT_NULL(fixture.world.get<physics::character_controller>(load.character));
+        edited.height = 0.8f;
+        check_support_lost(fixture, load);
     }
 
     TEST_CASE("character_controller - a raycast hits the character's inner body") {

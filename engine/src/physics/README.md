@@ -292,10 +292,8 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
     store and put to sleep there in one frame.
   - **Not covered.** A new body is not noted, so a static body created where a body sleeps leaves it asleep
     inside. A body that changes motion type stays where it is and notes nothing. A sleeping KINEMATIC body
-    is left asleep. A character is no support for the pass (`support_state_of` returns nothing for a
-    CHARACTER row): a crate on a character's head is awake there, because the character's inner body may
-    not sleep, and falls asleep in the air when the character is destroyed or teleported (#359). And only
-    kinematic bodies are watched for their start: a DYNAMIC body shot away from under calm, awake bodies
+    is left asleep. Only ordinary kinematic bodies are watched for their start. A DYNAMIC body shot
+    away from under calm, awake bodies
     with an impulse or a velocity (the lowest crate of a stack on a plate without `ALLOW_SLEEPING`, or of
     any stack in the steps before it sleeps) leaves them hanging. Nor is a kinematic body that shakes and
     then drops: back and forth within about 3 cm it is faster than twice the threshold in every push and
@@ -499,7 +497,8 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
   one table: `queue()` asks it with the kind the entity's components describe (`target_of_components`; the
   row would be one push behind a motion type written this frame), `apply_commands` with the kind of the
   row (`target_of_row`), where a mismatch is a counted drop (`droppedCommands`): a command queued for a
-  pending entity, or one whose target changed kind since the call. `character_move` lands in the row (`desiredVelocity`) and is consumed by the next
+  pending entity, or one whose target changed kind since the call. `character_move` lands in the row
+  (`stepVelocity`) and is consumed by the next
   `step`, so the push never writes `character_controller` (its system declares the component as a read). A
   `teleport` of a row whose pose the pull never writes (static, `KINEMATIC_MOVES_WITH_TRANSFORM`) writes the
   entity's `local_transform` at once so later edits of it are measured against the teleported pose.
@@ -531,6 +530,20 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
   jumping (its vertical velocity is that much above the ground's), so the vertical rule leaves it alone and
   `STICK_TO_FLOOR` steps it down one step behind the ground. The render scale of a character is `row.lastScale`, which the push refreshes
   from the entity's world scale without a rebuild (the capsule is never scaled).
+- **Bodies on a character's head (#359).** A solid dynamic body no heavier than the character can ride
+  the capsule if the normal from capsule to body lies within the character's walkable angle of up.
+  Before a level or descending move, `rider_filter` checks the previous virtual contacts against the
+  inner body's last contact pairs and the current masses. Rejecting a contact in `OnContactValidate`
+  keeps the virtual sweep from wedging between the floor and the crate. Jolt keeps the contact in its
+  list for the next step. A jump or rising lift keeps the overhead constraint. A crate touching the
+  head blocks the upward part of a stair step.
+  The inner body stays solid. The step stores the actual horizontal displacement divided by the step
+  duration in the consumed `stepVelocity` slot. While the Jolt jobs run the listener reads the rows
+  without changing them. On both new and continuing contacts it gives friction the relative surface
+  velocity (body 2 minus body 1), so a crate can slide off. The capsule itself has already moved.
+  A resting crate stays awake with the character. Destruction, switching off, teleporting, moving or
+  tipping through the transform, and a change of capsule or layer note the old support for the wake
+  pass above. This resets the crate's sleep timer so it can fall.
 - **Queries.** `raycast`, `raycast_all` (the nearest hits that fit the span, sorted by distance: once the
   span is full a nearer hit replaces the farthest kept and the collector's early-out fraction follows the
   farthest kept), `overlap_sphere`, `overlap_box`, `shape_cast` (sphere / box / capsule) through the
