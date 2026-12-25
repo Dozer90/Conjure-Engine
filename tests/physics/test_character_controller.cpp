@@ -692,6 +692,36 @@ TEST_SUITE("physics/character_controller") {
         check_support_lost(fixture, load);
     }
 
+    TEST_CASE("regression - #359 a nearby crate sleeps through yaw and wakes on a tilt") {
+        core::jobs::job_system jobs = {};
+        physics_fixture fixture(jobs);
+        (void)fixture.spawn_ground();
+        const ecs::entity character = fixture.spawn_character(math::vec3(0.0f));
+        // The nearest corner is inside the capsule's bounds on both axes but 0.40 m from its axis.
+        // Only the support query can wake the crate here. A solid contact would keep it awake throughout.
+        const ecs::entity crate =
+          fixture.spawn_box(math::vec3(0.48f, 0.2f, 0.48f), physics::motion_type::DYNAMIC, math::vec3(0.2f));
+        fixture.run_steps(120);
+        REQUIRE(fixture.settled(crate));
+
+        const math::vec3 up(0.0f, 1.0f, 0.0f);
+        for (u32 step = 1; step <= 60; ++step) {
+            const math::quat yaw = glm::angleAxis(math::radians(1.7f * static_cast<f32>(step)), up);
+            CONJURE_REQUIRE_NOT_NULL(fixture.world.get<scene::local_transform>(character)).rotation = yaw;
+            fixture.run_step();
+            CAPTURE(step);
+            const auto pose = fixture.physics.body_pose(character);
+            REQUIRE(pose.has_value());
+            CHECK(math::same_rotation(pose->rotation, yaw, 1.0e-4f));
+            REQUIRE(fixture.settled(crate));
+        }
+
+        auto &local = CONJURE_REQUIRE_NOT_NULL(fixture.world.get<scene::local_transform>(character));
+        local.rotation = glm::angleAxis(math::radians(1.7f), math::vec3(1.0f, 0.0f, 0.0f)) * local.rotation;
+        fixture.physics.push_transforms(STEP);
+        CHECK_FALSE(fixture.physics.is_sleeping(crate));
+    }
+
     TEST_CASE("regression - #359 tipping the character wakes the crate before it reaches the lower capsule") {
         core::jobs::job_system jobs = {};
         physics_fixture fixture(jobs);
