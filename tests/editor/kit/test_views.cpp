@@ -4715,6 +4715,72 @@ TEST_SUITE("editor/kit/views") {
         CHECK(view_window(frame, "log")->Scroll.y == doctest::Approx(held));
     }
 
+    TEST_CASE("regression - #272 a growing log follows rows added while resizing or returning to its tab") {
+        kit_test::kit_test_frame frame;
+        list_fixture list;
+        list.props.look = list_look::LOG;
+        list.props.follow = true;
+        list.props.size = math::vec2(400.0f, 90.0f);
+        const log_line line = {"12:00:00.000", "game", "tick", core::log_level::INFO};
+        list.lines.assign(40, line);
+        const std::function<void()> body = [&] {
+            list.draw();
+        };
+        frame.set_mouse(math::vec2(200.0f, 50.0f), false);
+        frames(frame, body, 3);
+        const ImGuiWindow &window = CONJURE_REQUIRE_NOT_NULL(view_window(frame, "log"));
+        CHECK(window.ScrollMax.y > 0.0f);
+        CHECK(window.Scroll.y == doctest::Approx(window.ScrollMax.y));
+
+        SUBCASE("the splitter moves while lines arrive") {
+            list.props.size.y = 220.0f;
+        }
+        SUBCASE("the dock grows while another tab is visible") {
+            list.props.size.y = 300.0f;
+            frames(frame, [] {}, 3);
+            CHECK_FALSE(window.Active);
+        }
+        SUBCASE("the taller view has room for all the old lines") {
+            list.lines.resize(10);
+            frames(frame, body, 3);
+            CHECK(window.ScrollMax.y > 0.0f);
+            list.props.size.y = 260.0f;
+        }
+
+        list.lines.resize(80, line);
+        frames(frame, body);
+        CHECK(window.Scroll.y == doctest::Approx(80.0f * 19.0f - window.InnerRect.GetHeight()));
+        frames(frame, body, 2);
+        CHECK(window.Scroll.y == doctest::Approx(window.ScrollMax.y));
+        CHECK(list.atBottom);
+
+        // Wheeling down at the end in a burst of lines must not leave the log behind the burst.
+        list.props.size.y += 30.0f;
+        list.lines.resize(90, line);
+        frames(frame, body);
+        ImGui::GetIO().AddMouseWheelEvent(0.0f, -1.0f);
+        frames(frame, body, 3);
+        CHECK(window.Scroll.y == doctest::Approx(window.ScrollMax.y));
+        CHECK(list.atBottom);
+
+        // Wheeling up pauses following, even if the panel then grows again with more lines.
+        ImGui::GetIO().AddMouseWheelEvent(0.0f, 3.0f);
+        frames(frame, body, 2);
+        const f32 held = window.Scroll.y;
+        CHECK(held < window.ScrollMax.y);
+        list.props.size.y += 50.0f;
+        list.lines.resize(100, line);
+        frames(frame, body, 3);
+        CHECK(window.Scroll.y == doctest::Approx(held));
+        CHECK_FALSE(list.atBottom);
+        ImGui::GetIO().AddMouseWheelEvent(0.0f, -100.0f);
+        frames(frame, body, 2);
+        list.lines.resize(120, line);
+        frames(frame, body, 3);
+        CHECK(window.Scroll.y == doctest::Approx(window.ScrollMax.y));
+        CHECK(list.atBottom);
+    }
+
     TEST_CASE("regression - phase3a views-3 a double click on a grip gives the track back, the second press held") {
         kit_test::kit_test_frame frame(TABLE_DISPLAY);
         table_fixture table;

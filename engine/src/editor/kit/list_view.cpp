@@ -81,11 +81,10 @@ namespace conjure::editor::kit {
         // pointer only in its middle 2 px, inside a dock splitter's or floating border's hover padding at a panel's
         // edge, and showed its thumb at rest (the v12 images).
         const f32 rowHeight = tokens.px(log ? metric::LOG_ROW : metric::ROW);
-        if (!detail::open_view(*mFrame, key, props.size, colour_token::CLEAR, rowHeight, props.rows)) {
+        if (!detail::open_view(*mFrame, key, props.size, colour_token::CLEAR, rowHeight, props.rows, props.follow)) {
             return;
         }
-        // Whether the view sat at its bottom as the frame began: the user's scroll this frame is already applied, so a
-        // wheel turned upwards leaves it, and a view that stays there follows the rows added below.
+        // Both the wheel and the overlay scrollbar have had their turn.
         const ImGuiWindow &window = *mFrame->window;
         mAtBottom = window.ScrollMax.y <= 0.0f || window.Scroll.y >= window.ScrollMax.y - 1.0f;
     }
@@ -276,11 +275,8 @@ namespace conjure::editor::kit {
             mFrame->clipper.End();
             mFrame->clipping = false;
         }
-        // The layout cursor is below the last row: a following view that was at its bottom goes to the new one. ImGui
-        // applies the scroll asked for here at the window's next Begin, from its height then, so a view made shorter
-        // or taller meanwhile stays at its bottom too. That scroll is the view's own, no use of its overlay bar.
+        // Remember the actual bottom so a scroll up next frame can be told from a change of height or row count.
         if (mProps.follow && mAtBottom) {
-            ImGui::SetScrollHereY(1.0f);
             detail::note_follow_scroll(*mFrame->window);
         }
     }

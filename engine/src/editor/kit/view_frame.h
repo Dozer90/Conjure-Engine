@@ -80,6 +80,7 @@ namespace conjure::editor::kit::detail {
     /// (over its whole visible width, clear of a splitter's or border's hover padding at the panel's edge), and the
     /// scroll it applies moves the rows in the same frame. ImGui's own scrollbar beside the rows took the pointer only
     /// in its middle 2 px, which lay inside that padding at a panel's edge, and showed at rest (the v12 images).
+    /// A following list starts at the bottom of this frame's rows until a scroll up leaves the last known bottom.
     /// </summary>
     bool open_view(
       view_frame &frame,
@@ -87,7 +88,8 @@ namespace conjure::editor::kit::detail {
       const math::vec2 &size,
       colour_token background,
       f32 rowHeight,
-      usize rows
+      usize rows,
+      bool follow = false
     );
 
     /// <summary>
@@ -135,9 +137,8 @@ namespace conjure::editor::kit::detail {
     void run_overlay_scrollbar(ImGuiWindow &window);
 
     /// <summary>
-    /// Notes that a view asked ImGui to scroll it to its bottom to follow the rows added below (list_view's follow),
-    /// so the scroll that lands at the window's next Begin is not counted as use of its overlay scrollbar: a log that
-    /// keeps growing at its bottom keeps its bar hidden at rest. A scroll that lands anywhere but the bottom counts.
+    /// Remembers where a following view reached its bottom. Moving to the next bottom does not count as use of its
+    /// overlay scrollbar, so a log that keeps growing keeps its bar hidden at rest.
     /// </summary>
     void note_follow_scroll(ImGuiWindow &window);
 

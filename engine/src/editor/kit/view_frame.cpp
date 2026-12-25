@@ -50,8 +50,8 @@ namespace conjure::editor::kit::detail {
         };
 
         // An overlay scrollbar's state in its window's storage: when it was last in use (ImGui's time; none: never),
-        // the scroll it saw then, to tell a scroll made since (the wheel, the keyboard, a reveal), and whether the view
-        // asked for its last scroll itself, to follow its rows.
+        // the scroll it saw then, to tell a scroll made since (the wheel, the keyboard, a reveal), and the bottom
+        // the view was following (negative while paused).
         constexpr const char *OVERLAY_USED_KEY = "#overlay.used";
         constexpr const char *OVERLAY_SCROLL_KEY = "#overlay.scroll";
         constexpr const char *OVERLAY_FOLLOW_KEY = "#overlay.follow";
@@ -77,8 +77,9 @@ namespace conjure::editor::kit::detail {
             const f32 seen = storage.GetFloat(scrollKey, window.Scroll.y);
             storage.SetFloat(scrollKey, window.Scroll.y);
             const ImGuiID followKey = ImHashStr(OVERLAY_FOLLOW_KEY);
-            const bool followed = storage.GetBool(followKey, false) && window.Scroll.y >= window.ScrollMax.y - 1.0f;
-            storage.SetBool(followKey, false);
+            const bool followed =
+              storage.GetFloat(followKey, -1.0f) >= 0.0f && window.Scroll.y >= window.ScrollMax.y - 1.0f;
+            storage.SetFloat(followKey, -1.0f);
             ImGuiWindow *hovered = context.HoveredWindow;
             const bool over = hovered != nullptr && ImGui::IsWindowChildOf(hovered, &window, false, false);
             const bool grabbed = context.HoveredId == id || context.ActiveId == id;
@@ -152,7 +153,7 @@ namespace conjure::editor::kit::detail {
     }
 
     void note_follow_scroll(ImGuiWindow &window) {
-        window.StateStorage.SetBool(ImHashStr(OVERLAY_FOLLOW_KEY), true);
+        window.StateStorage.SetFloat(ImHashStr(OVERLAY_FOLLOW_KEY), window.Scroll.y);
     }
 
     f32 overlay_scrollbar_opacity(const ImGuiWindow &window) {
@@ -224,7 +225,8 @@ namespace conjure::editor::kit::detail {
       const math::vec2 &size,
       colour_token background,
       f32 rowHeight,
-      usize rows
+      usize rows,
+      bool follow
     ) {
         CONJURE_ASSERT(!key.empty(), "a kit view needs a key");
         kit_context &kit = require_kit();
@@ -262,6 +264,12 @@ namespace conjure::editor::kit::detail {
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 0.0f));
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
         frame.open = true;
+        if (follow) {
+            // ImGui normally measures the previous frame's content. Give it the rows being drawn now, even when the
+            // tab was hidden. Zero would ask for the old measurement, so an empty list takes one pixel.
+            const f32 content = frame.rowHeight * static_cast<f32>(rows);
+            ImGui::SetNextWindowContentSize(ImVec2(0.0f, std::max(1.0f, content)));
+        }
         // The overlay scrollbar is the kit's: ImGui reserves no gutter for one it does not draw, and the wheel scrolls
         // the window still.
         frame.visible = ImGui::BeginChild(
@@ -273,7 +281,18 @@ namespace conjure::editor::kit::detail {
         ImGui::PopStyleVar();
         frame.window = ImGui::GetCurrentWindowRead();
         if (frame.visible && frame.window != nullptr) {
-            run_overlay_scrollbar(*frame.window);
+            ImGuiWindow &window = *frame.window;
+            if (follow) {
+                // ImGui has applied the wheel. A resize can clamp the old scroll to the new bottom. A scroll up
+                // leaves both bottoms. Run the overlay's grab afterwards so it can still move the list this frame.
+                const f32 previous = window.StateStorage.GetFloat(ImHashStr(OVERLAY_FOLLOW_KEY), 0.0f);
+                const f32 before = window.Scroll.y;
+                if (previous >= 0.0f && before >= previous) {
+                    window.Scroll.y = window.ScrollMax.y;
+                    follow_scroll(window, before);
+                }
+            }
+            run_overlay_scrollbar(window);
         }
         return frame.visible;
     }
