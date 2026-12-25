@@ -38,7 +38,10 @@ void physics_world::collect_contact_events() {
     if (!s.is_owner_thread()) {
         return;
     }
-    s.collect_events();
+    if (s.contactPhase != contact_phase::COLLECTED_EARLY) {
+        s.collect_events();
+    }
+    s.contactPhase = contact_phase::IDLE;
 }
 
 std::span<const contact_event> physics_world::contact_events() const noexcept {
