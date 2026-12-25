@@ -12,7 +12,7 @@ kind: csharp-type
 | Namespace | [`Conjure.Components`](index.md) |
 | Assembly | `Conjure.Managed` |
 
-<p>Exposure, bloom and the tonemap operator. The EV100 values (exposure value at ISO 100) lie in -16..24 with <code><a href="PostProcessSettings.html#field-maxev100">MaxEv100</a></code> at least <code><a href="PostProcessSettings.html#field-minev100">MinEv100</a></code>; <code><a href="PostProcessSettings.html#field-exposurecompensation">ExposureCompensation</a></code> is EV in -10..10 and applies in both modes; the adaptation speeds are per second in 0..100; <code><a href="PostProcessSettings.html#field-bloomintensity">BloomIntensity</a></code> is 0..1; <code><a href="PostProcessSettings.html#field-reinhardwhitepoint">ReinhardWhitePoint</a></code> is linear luminance in 1..100.</p>
+<p>Exposure, bloom and the tonemap operator. The EV100 values (exposure value at ISO 100) lie in -16..24 with <code><a href="PostProcessSettings.html#field-maxev100">MaxEv100</a></code> at least <code><a href="PostProcessSettings.html#field-minev100">MinEv100</a></code>; <code><a href="PostProcessSettings.html#field-exposurecompensation">ExposureCompensation</a></code> is EV in -10..10, applies in both modes and brightens above 0 (1 doubles the brightness, -1 halves it); the adaptation speeds are per second in 0..100; <code><a href="PostProcessSettings.html#field-bloomintensity">BloomIntensity</a></code> is 0..1; <code><a href="PostProcessSettings.html#field-reinhardwhitepoint">ReinhardWhitePoint</a></code> is linear luminance in 1..100.</p>
 
 ## Syntax
 

@@ -1809,8 +1809,9 @@ void prepare_view(renderer_state &state, frame_view_state &stateOfView, const re
     );
     f32 manualExposure = 1.0f;
     if (stateOfView.postProcess && settings.postProcess.exposure == exposure_mode::MANUAL) {
+        // A compensation above 0 brightens, as on a camera: it lowers the EV100 the exposure comes from.
         manualExposure = exposure::exposure_from_ev100(
-          settings.postProcess.manualEv100 + settings.postProcess.exposureCompensation
+          settings.postProcess.manualEv100 - settings.postProcess.exposureCompensation
         );
     }
     constants.nearFarExposure = math::vec4(

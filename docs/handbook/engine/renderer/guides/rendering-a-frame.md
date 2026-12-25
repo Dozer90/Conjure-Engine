@@ -220,6 +220,10 @@ frame with a brighter average shows darker than `MANUAL` at EV100 0 by `log2(L /
 darker average shows brighter by the same rule. This holds once adaptation has settled, with the same
 `exposureCompensation` in both modes, and inside the `[minEv100, maxEv100]` range `AUTOMATIC` is clamped to.
 
+`exposureCompensation` brightens above 0 and darkens below it, in both modes, as on a camera: 1 doubles the brightness
+of the picture and -1 halves it. In `AUTOMATIC` the `[minEv100, maxEv100]` range still holds, so at its end a further
+compensation changes nothing.
+
 > [!WARNING]
 > Exposure and light values must come from the same scale. A physically scaled scene under `MANUAL` at the default
 > EV100 of 0 blows out to white, and an EV 0 scene under a manual EV100 of 12 is black.

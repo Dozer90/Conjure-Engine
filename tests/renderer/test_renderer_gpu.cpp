@@ -913,6 +913,52 @@ namespace {
         return result;
     }
 
+    /// <summary>
+    /// The linear brightness at the centre of one picture under the exposure compensations 0, 1 and -1.
+    /// </summary>
+    struct compensated_brightness {
+        f32 none = 0.0f;
+        f32 plusOne = 0.0f;
+        f32 minusOne = 0.0f;
+    };
+
+    /// <summary>
+    /// Renders a view an unlit surface of luminance 0.25 fills, without bloom or a tonemap curve, once for each
+    /// compensation: under MANUAL at EV100 0, under AUTOMATIC adapted at once (the fastest speed for a whole second).
+    /// </summary>
+    [[nodiscard]] compensated_brightness brightness_by_compensation(renderer_type &instance, exposure_mode mode) {
+        const render_target_id target = make_target(instance, TARGET_SIZE);
+        const mesh_asset quadMesh = mesh_asset::quad(2.0f);
+        const gpu_mesh_id quad = instance.upload_mesh(test_asset_id(1), quadMesh);
+        const gpu_material_id material = instance.upload_material(
+          test_asset_id(2),
+          unlit_emissive(math::vec3(1.0f), 0.25f)
+        );
+        render_scene scene = {};
+        scene.views.push_back(look_at_view(math::vec3(0.0f, 0.0f, 1.0f), math::vec3(0.0f), target, 0.8f));
+        scene.meshes.push_back(instance_at(quad, material, math::vec3(0.0f), quadMesh.bounds()));
+        scene.ssao.enabled = false;
+        scene.shadows.enabled = false;
+        scene.deltaSeconds = 1.0f;
+        scene.postProcess.exposure = mode;
+        scene.postProcess.manualEv100 = 0.0f;
+        scene.postProcess.adaptationSpeedUp = MAX_ADAPTATION_SPEED;
+        scene.postProcess.adaptationSpeedDown = MAX_ADAPTATION_SPEED;
+        scene.postProcess.bloomEnabled = false;
+        scene.postProcess.tonemap = tonemap_operator::NONE;
+        const auto brightness = [&](f32 compensation) {
+            scene.postProcess.exposureCompensation = compensation;
+            const core::image image = render_and_read(instance, scene, target);
+            return linear_luminance(image.pixel(TARGET_SIZE.x / 2, TARGET_SIZE.y / 2));
+        };
+        compensated_brightness result = {};
+        result.none = brightness(0.0f);
+        result.plusOne = brightness(1.0f);
+        result.minusOne = brightness(-1.0f);
+        CHECK(instance.stats().settingsClamped == 0);
+        return result;
+    }
+
 #if CONJURE_RHI_VULKAN
     /// <summary>
     /// Says so with MESSAGE when the software Vulkan device of a case runs without the Khronos validation layer, or
@@ -2026,6 +2072,40 @@ TEST_SUITE("renderer/gpu") {
         CHECK(sceneLuminance > 0.1f);
         CHECK(overrideLuminance < 0.9f);   // below the clip, so the ratio is the exposure's
         CHECK(overrideLuminance / sceneLuminance == doctest::Approx(2.0f).epsilon(0.15));
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("regression - #402 [gpu] an exposure compensation of 1 doubles a manual exposure's brightness, -1 "
+              "halves it") {
+        CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
+        log_capture logs = {};
+        headless_renderer fixture = make_headless_renderer(true);
+        const compensated_brightness brightness = brightness_by_compensation(*fixture, exposure_mode::MANUAL);
+        CAPTURE(brightness.none);
+        CAPTURE(brightness.plusOne);
+        CAPTURE(brightness.minusOne);
+        CHECK_FALSE(fixture->stats().executed("exposure_adapt"));
+        CHECK(brightness.none > 0.1f);
+        CHECK(brightness.plusOne < 0.9f);   // below the clip, so the ratio is the exposure's
+        CHECK(brightness.plusOne / brightness.none == doctest::Approx(2.0f).epsilon(0.03));
+        CHECK(brightness.minusOne / brightness.none == doctest::Approx(0.5f).epsilon(0.03));
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("regression - #402 [gpu] an exposure compensation of 1 doubles an automatic exposure's brightness, "
+              "-1 halves it") {
+        CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
+        log_capture logs = {};
+        headless_renderer fixture = make_headless_renderer(true);
+        const compensated_brightness brightness = brightness_by_compensation(*fixture, exposure_mode::AUTOMATIC);
+        CAPTURE(brightness.none);
+        CAPTURE(brightness.plusOne);
+        CAPTURE(brightness.minusOne);
+        CHECK(fixture->stats().executed("exposure_adapt"));
+        // The metered average shows at 0.125 / 1.2 whatever the scene's brightness.
+        CHECK(brightness.none / (0.125f / 1.2f) == doctest::Approx(1.0f).epsilon(0.05));
+        CHECK(brightness.plusOne / brightness.none == doctest::Approx(2.0f).epsilon(0.03));
+        CHECK(brightness.minusOne / brightness.none == doctest::Approx(0.5f).epsilon(0.03));
         CHECK(logs.count(core::log_level::ERR) == 0);
     }
 

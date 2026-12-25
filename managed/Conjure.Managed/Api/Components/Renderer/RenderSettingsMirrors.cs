@@ -58,8 +58,9 @@ public enum AgxLook : byte
 // Mirrors renderer::post_process_settings; 36 bytes.
 /// <summary>
 /// Exposure, bloom and the tonemap operator. The EV100 values (exposure value at ISO 100) lie in -16..24 with MaxEv100
-/// at least MinEv100; ExposureCompensation is EV in -10..10 and applies in both modes; the adaptation speeds are per
-/// second in 0..100; BloomIntensity is 0..1; ReinhardWhitePoint is linear luminance in 1..100.
+/// at least MinEv100; ExposureCompensation is EV in -10..10, applies in both modes and brightens above 0 (1 doubles the
+/// brightness, -1 halves it); the adaptation speeds are per second in 0..100; BloomIntensity is 0..1;
+/// ReinhardWhitePoint is linear luminance in 1..100.
 /// </summary>
 [NativeStruct("conjure.renderer.post_process_settings")]
 [StructLayout(LayoutKind.Sequential)]
