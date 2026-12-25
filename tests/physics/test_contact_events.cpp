@@ -155,6 +155,50 @@ namespace {
 
 TEST_SUITE("physics/contact_events") {
 
+    TEST_CASE("contact_collector - ended pairs retain both generations independently of the event budget") {
+        physics::contact_collector collector = {};
+        collector.init(1, 1, false, 3);
+        const JPH::BodyID first(1, 2);
+        const JPH::BodyID next(1, 3);
+        const JPH::BodyID other(4, 5);
+        collector.OnContactRemoved({next, {}, other, {}});
+        collector.OnContactRemoved({first, {}, other, {}});
+        collector.OnContactRemoved({first, {}, other, {}});
+        const std::span<const u64> pairs = collector.take_removed_pairs();
+        REQUIRE(pairs.size() == 2);
+        CHECK(static_cast<u32>(pairs[0] >> 32) == first.GetIndexAndSequenceNumber());
+        CHECK(static_cast<u32>(pairs[1] >> 32) == next.GetIndexAndSequenceNumber());
+        CHECK(static_cast<u32>(pairs[0]) == other.GetIndexAndSequenceNumber());
+        CHECK(static_cast<u32>(pairs[1]) == other.GetIndexAndSequenceNumber());
+        CHECK(collector.budget_drop_count() == 2);
+        CHECK(collector.buffer(0).size() == 1);
+        CHECK(collector.take_removed_pairs().empty());
+    }
+
+    TEST_CASE("contact_collector - an incomplete batch of ended pairs wakes nobody in any job order") {
+        testing::log_capture logs = {};
+        for_each_job_mode([&](core::jobs::job_system &jobs) {
+            physics::contact_collector collector = {};
+            collector.init(jobs.parallel_slot_count(32, 1), 32, false, 31);
+            jobs.parallel_for_slots(32, 1, [&](usize begin, usize end, u32) {
+                for (usize index = begin; index < end; ++index) {
+                    const u32 body = static_cast<u32>(index);
+                    collector.OnContactRemoved({JPH::BodyID(body), {}, JPH::BodyID(body + 100), {}});
+                }
+            });
+            CHECK(warnings_with(logs, "ended contacts") == 0);
+            CHECK(collector.take_removed_pairs().empty());
+            CHECK(warnings_with(logs, "32 ended contacts") == 1);
+            CHECK(collector.budget_drop_count() == 0);
+            std::vector<physics::raw_contact> events = {};
+            collector.merge_into(events);
+            CHECK(events.size() == 32);
+            collector.OnContactRemoved({JPH::BodyID(1), {}, JPH::BodyID(2), {}});
+            CHECK(collector.take_removed_pairs().size() == 1);
+            CHECK(warnings_with(logs, "ended contacts") == 1);
+        });
+    }
+
     TEST_CASE("contact_kind - to_string names every kind") {
         CHECK(physics::to_string(physics::contact_kind::ENTER) == "ENTER");
         CHECK(physics::to_string(physics::contact_kind::STAY) == "STAY");

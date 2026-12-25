@@ -158,7 +158,13 @@ physics_world::state::state(const physics_settings &requested, core::jobs::job_s
 
     awake = std::make_unique<std::atomic<u8>[]>(settings.maxBodies);
     activation.bind(awake.get(), settings.maxBodies);
-    contacts.init(jobSystem.contact_slot_count(), settings.maxContactEventsPerStep, settings.estimateContactImpulses);
+    const u32 removalCapacity = settings.allowSleeping ? settings.maxContactConstraints : 0u;
+    contacts.init(
+      jobSystem.contact_slot_count(),
+      settings.maxContactEventsPerStep,
+      settings.estimateContactImpulses,
+      removalCapacity
+    );
     contacts.bind_pairs(&activePairs);
     physicsSystem->SetContactListener(&contacts);
     physicsSystem->SetBodyActivationListener(&activation);
@@ -179,7 +185,8 @@ physics_world::state::state(const physics_settings &requested, core::jobs::job_s
     activateBatch.reserve(initialRows);
     sleepBatch.reserve(initialRows);
     supportChanges.reserve(initialRows);
-    wakeScratch.reserve(initialRows);
+    // At most one load per ended contact, even before duplicate wake IDs are removed (#361).
+    wakeScratch.reserve(std::max<usize>(initialRows, removalCapacity));
     shapes.reserve(256);
     // The pairs whose ENTER was reported and whose EXIT is still owed (code sweep F063): the larger of the two
     // settings a project sizes its contacts by. maxContactEventsPerStep limits what one step reports, not
