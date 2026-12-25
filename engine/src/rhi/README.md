@@ -61,8 +61,11 @@ cmake/ConjureShaders.cmake         conjure_add_shaders(); cmake/ConjureShaderInd
   `resize` return `rhi_error::DEVICE_LOST`. Both teardown paths (`~device`, `~swapchain` and the
   backend destructors) ask the same polling `is_lost()` before waiting for the GPU.
   `run_garbage_collection()` does nothing on a lost device, and a teardown whose `waitForIdle` fails skips
-  garbage collection (NVRHI's Vulkan collection throws on a lost device). Recovery is the
-  engine's job (v1 quits, R8). `simulate_device_loss()` exists for those tests on every backend and sends
+  garbage collection. If the device disappears during collection, the modified NVRHI Vulkan queue
+  reports `Device Removed!` and retains its last confirmed completion. The same error during a
+  completion query, semaphore wait or sparse bind reaches the device callback. A timeout alone
+  leaves the device usable. The engine handles recovery (v1 quits, R8).
+  `simulate_device_loss()` exists for those tests on every backend and sends
   NVRHI's own `Device Removed!` report;
   `inject_null_fault(null_fault::WAIT_IDLE | PRESENT)` arms one failure on the null backend so the
   "failed waitForIdle marks the device lost" and "present reports DEVICE_LOST" paths run in CTest;
@@ -261,10 +264,10 @@ compiled into `conjure_editor_tests` when the renderer is built) and `tests/engi
 so the shader pipeline is proven on every CI platform; its `[gpu]` case opens the same index on the WARP device and checks
 that the DXIL column is selected. The null device is an `nvrhi::IDevice` reachable only through
 `device::native_device()`, so `test_null_device.cpp`, `test_null_swapchain.cpp`,
-`test_device_lost.cpp` and `test_swapchain.cpp` include `<nvrhi/nvrhi.h>`: NVRHI is the API under
-test there, not an implementation detail (CONVENTIONS.md 6 forbids third-party headers in tests;
-this is the sanctioned exception for the rhi null-device tests and the Vulkan recording case and belongs in
-`tools/style_exceptions.json` once a `third_party_in_tests` section exists there). The
+`test_device_lost.cpp` and `test_swapchain.cpp` use NVRHI directly under the exceptions listed in
+`tools/style_exceptions.json`. With Vulkan enabled, `test_device_lost.cpp` also exercises the pinned
+queue through its private header. It substitutes the driver calls in the dynamic dispatcher for each
+case and restores the dispatcher on exit. No loader or GPU is required for those cases. The
 texture-format <-> NVRHI mapping is proven by `static_assert`s in `texture_format.cpp` instead.
 Review regressions are `TEST_CASE("regression - review F<n> ...")` cases next to the behaviour
 they pin.
