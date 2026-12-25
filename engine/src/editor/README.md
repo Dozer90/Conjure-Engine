@@ -214,6 +214,10 @@ ui/panels/             one file per panel; toolbar_panel is the fixed strip unde
    overwrite external edits to those fields. Registering a file or importing again with unchanged
    metadata records no undo entry. Reimporting a sub-asset cooks its primary, reports any failure of that
    source and refuses an importer switch because the two share a sidecar.
+   Both import commands retry a sidecar that a scan refused as `META_INVALID` or `DUPLICATE_UUID` before
+   applying settings or replacing a destination. A refusal names the file and cause and emits no
+   `asset.imported` event. If the sidecar was removed, `asset.import` can create a fresh identity while
+   `asset.reimport` requires the sidecar. A request by a retained uuid never follows a replacement asset.
    Undo and redo warn when they replace outside importer settings in a sidecar.
    A metadata-only `asset.restore` never writes the source. On failure it reports `unchanged` if no write
    took place or rollback restored the settings. When this is the first command of a step, undo or redo

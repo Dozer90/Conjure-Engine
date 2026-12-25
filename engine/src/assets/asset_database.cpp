@@ -129,6 +129,23 @@ namespace {
     }
 
     /// <summary>
+    /// The source may have taken time to hash. Never pin an importer over a different repair or
+    /// recreate a sidecar that disappeared meanwhile. Publish the family only after the write.
+    /// </summary>
+    core::result<void> pin_repaired_meta(
+      core::vfs::file_system &files,
+      const std::string &path,
+      std::string_view beforePin,
+      const asset_meta &pinned
+    ) {
+        CONJURE_TRY_ASSIGN(const asset_meta current, read_asset_meta(files, path));
+        if (serialize_asset_meta(current) != beforePin) {
+            return core::make_error(assets_error::IO_ERROR, std::format("'{}' changed during registration", path));
+        }
+        return write_asset_meta(files, path, pinned);
+    }
+
+    /// <summary>
     /// A normalised path relative to a mount root that names a file inside it. path_utils::join
     /// returns an absolute right-hand side unchanged and normalize keeps a leading "..", so either
     /// would reach outside the mount.
@@ -2518,7 +2535,7 @@ core::result<void> asset_database::write_import_log(const import_report &report)
 /*===========================================================================*/
 // Editing
 
-core::result<asset_id> asset_database::add_file(std::string_view assetPath) {
+core::result<asset_id> asset_database::add_file(std::string_view assetPath, bool createMissingMeta) {
     CONJURE_ASSERT(core::jobs::is_main_thread(), "asset_database::add_file is main-thread only");
     CONJURE_TRY(ensure_open());
 
@@ -2540,15 +2557,16 @@ core::result<asset_id> asset_database::add_file(std::string_view assetPath) {
     if (is_editor_source(*mountIndex, relative)) {
         return inside_editor_folder(assetPath);
     }
-    // A record a scan made for a copy it left out is not the file's own: the file is asked again here, and it
-    // is the asset when the one it was a copy of has gone since (an export scans in the middle of a session).
+    // A scan gives a copy or an unreadable meta a transient record. Ask the file again: its meta may
+    // have been repaired or the asset it was copied from may have moved.
     // A missing record may share its path with a different source. Only its own .meta can prove
     // that identity, so register_source checks it before creating or changing anything.
     const auto known = find_by_path(assetPath);
     if (known.has_value()) {
         const auto status = status_of(*known);
+        const bool retry = status.has_value() && is_transient(*status);
         const bool waiting = status == asset_record_status::MISSING_SOURCE && !mMounts[*mountIndex].readOnly;
-        if (!waiting && status != asset_record_status::DUPLICATE_UUID) {
+        if (!waiting && !retry) {
             return core::error(core::error_code::ALREADY_EXISTS, std::format("'{}' is already known", assetPath));
         }
     }
@@ -2561,8 +2579,7 @@ core::result<asset_id> asset_database::add_file(std::string_view assetPath) {
         return core::make_error(assets_error::NOT_FOUND, std::format("no source file at '{}'", assetPath));
     }
 
-    bool metaCreated = false;
-    core::result<asset_id> registered = register_source(*mountIndex, relative, metaCreated);
+    core::result<asset_id> registered = register_source(*mountIndex, relative, createMissingMeta);
     if (!registered.has_value()) {
         return registered;
     }
@@ -2748,8 +2765,7 @@ core::result<asset_id> asset_database::create_asset(
         return metaWritten.get_error();
     }
 
-    bool metaCreated = false;
-    core::result<asset_id> registered = register_source(*mountIndex, relative, metaCreated);
+    core::result<asset_id> registered = register_source(*mountIndex, relative, true);
     if (!registered.has_value()) {
         return registered;
     }
@@ -2763,9 +2779,8 @@ core::result<asset_id> asset_database::create_asset(
 core::result<asset_id> asset_database::register_source(
   u32 mountIndex,
   std::string_view relativePath,
-  bool &outMetaCreated
+  bool createMissingMeta
 ) {
-    outMetaCreated = false;
     const std::string filePath = file_path_for(mountIndex, relativePath);
     const std::string metaPath = meta_path_of(filePath);
     core::vfs::file_system &fileSystem = file_system_of(mountIndex);
@@ -2778,9 +2793,11 @@ core::result<asset_id> asset_database::register_source(
     core::result<asset_meta> metaRead = read_asset_meta(fileSystem, metaPath);
     const std::string assetPath = make_asset_path(mMounts[mountIndex].name, relativePath);
     std::optional<usize> firstMissing = {};
+    bool retry = false;
     {
         const std::shared_lock lock(mMutex);
         const auto found = mIndexByPath.find(assetPath);
+        retry = found != mIndexByPath.end() && is_transient(mEntries[found->second].record.status);
         if (found != mIndexByPath.end() &&
           mEntries[found->second].record.status == asset_record_status::MISSING_SOURCE) {
             // Never invent a new identity here or take an existing uuid from another asset.
@@ -2803,7 +2820,7 @@ core::result<asset_id> asset_database::register_source(
             metaRead.get_error().message()
           )
         );
-    } else if (metaRead.get_error().is(assets_error::NOT_FOUND)) {
+    } else if (createMissingMeta && metaRead.get_error().is(assets_error::NOT_FOUND)) {
         // As in scan(): a file under a name another platform cannot hold gets no meta. A bad argument, the
         // answer create_asset and move_asset give, instead of the failed write of a meta.
         const std::string_view unportable = first_unportable_name(relativePath);
@@ -2818,11 +2835,20 @@ core::result<asset_id> asset_database::register_source(
             meta.settings = byExtension->default_settings();
         }
         CONJURE_TRY(write_asset_meta(fileSystem, metaPath, meta));
-        outMetaCreated = true;
     } else {
         return metaRead.get_error();
     }
 
+    // Prepare the scan's choice of importer in memory. A refused uuid must leave the sidecar alone.
+    std::string beforePin = {};
+    if (retry && !mMounts[mountIndex].readOnly && meta.importerId.empty()) {
+        if (const auto *byExtension = mImporters->find_for_path(relativePath); byExtension != nullptr) {
+            beforePin = serialize_asset_meta(meta);
+            meta.importerId = std::string(byExtension->id());
+            meta.importerVersion = byExtension->version();
+            meta.settings = byExtension->default_settings();
+        }
+    }
     const asset_importer *importer = meta.importerId.empty() ? nullptr : mImporters->find(meta.importerId);
     entry primary = {};
     primary.record.id = meta.id;
@@ -2843,9 +2869,9 @@ core::result<asset_id> asset_database::register_source(
     // copy the original's identity. A record that waits as MISSING_SOURCE is gone too, whatever answers at its
     // path (after a rename that only changes letter case the old name still answers), with one exception: a
     // source is there, and the meta beside it cannot be read, or could not be read when a scan last looked and
-    // names the uuid now. Those are the markers of a merge conflict, for which a scan sets the record aside
-    // until the next scan. That asset is where it was, and one bad merge must not hand what refers to it to a
-    // copy. A sub-asset's uuid, a transient one and a read-only mount's are never taken over.
+    // names the uuid now. Those are the markers of a merge conflict, for which a scan sets the record aside.
+    // That asset is where it was, and one bad merge must not hand what refers to it to a copy.
+    // A sub-asset's uuid, a transient one and a read-only mount's are never taken over.
     {
         std::optional<asset_record> existing = std::nullopt;
         bool setAside = false;   // a scan could not read the meta at the record's path
@@ -2857,6 +2883,12 @@ core::result<asset_id> asset_database::register_source(
             }
         }
         if (existing.has_value()) {
+            // Only this exact path and uuid may revive the missing family behind a transient record.
+            // A different spelling could be a copy on a case-sensitive file system.
+            if (!existing->is_sub_asset() && existing->status == asset_record_status::MISSING_SOURCE &&
+              existing->mountIndex == mountIndex && existing->relativePath == relativePath) {
+                return rebind_source(meta.id, mountIndex, relativePath, stat.value(), meta, beforePin);
+            }
             bool moved = !existing->is_sub_asset() && !is_transient(existing->status) &&
               !mMounts[existing->mountIndex].readOnly && !mMounts[mountIndex].readOnly &&
               (existing->mountIndex != mountIndex || existing->relativePath != relativePath);
@@ -2868,8 +2900,10 @@ core::result<asset_id> asset_database::register_source(
                     moved = old.has_value() ? !old.value().isRegular : old.get_error().is(core::error_code::NOT_FOUND);
                 } else if (old.has_value() && old.value().isRegular) {
                     const core::result<asset_meta> oldMeta = read_asset_meta(oldSystem, meta_path_of(oldFile));
+                    // Between removing a conflicted meta and placing its repair, the original source
+                    // still owns the uuid. A refused copy may be asked again in precisely that gap.
                     moved = oldMeta.has_value() ? !setAside || oldMeta.value().id != meta.id
-                                                : oldMeta.get_error().is(assets_error::NOT_FOUND);
+                                                : !setAside && oldMeta.get_error().is(assets_error::NOT_FOUND);
                 }
             }
             if (!moved) {
@@ -2924,7 +2958,7 @@ core::result<asset_id> asset_database::register_source(
                   )
                 );
             }
-            return rebind_source(meta.id, mountIndex, relativePath, stat.value(), meta);
+            return rebind_source(meta.id, mountIndex, relativePath, stat.value(), meta, beforePin);
         }
     }
     primary.record.sourceHash = hash_source(mountIndex, relativePath, {});
@@ -2947,8 +2981,19 @@ core::result<asset_id> asset_database::register_source(
                 owner = make_asset_path(mountName, relativePath);
             } else if (own != ownEntries.end()) {
                 owner = make_asset_path(mountName, relativePath, own->second);
-            } else if (std::optional<sub_asset_owner> other = sub_asset_owner_locked(meta.id, sub.id)) {
-                owner = std::move(other->assetPath);
+            } else {
+                // A different primary at this path can keep a part the repaired meta still names.
+                // The old record is protected until the transient record goes, then import takes it over.
+                const entry *known = find_entry_locked(sub.id);
+                if (known != nullptr && known->record.is_sub_asset() &&
+                  known->record.status == asset_record_status::MISSING_SOURCE &&
+                  known->record.mountIndex == mountIndex && known->record.relativePath == relativePath) {
+                    ownEntries.try_emplace(sub.id, sub.subPath);
+                    continue;
+                }
+                if (std::optional<sub_asset_owner> other = sub_asset_owner_locked(meta.id, sub.id)) {
+                    owner = std::move(other->assetPath);
+                }
             }
             if (owner.has_value()) {
                 CONJURE_LOG_WARN(
@@ -2977,16 +3022,20 @@ core::result<asset_id> asset_database::register_source(
         }
     }
 
+    if (!beforePin.empty()) {
+        CONJURE_TRY(pin_repaired_meta(fileSystem, metaPath, beforePin, meta));
+    }
     const asset_id id = meta.id;
     {
         const std::unique_lock lock(mMutex);
-        static_cast<void>(erase_left_out_locked(assetPath));
         const usize firstNew = mEntries.size();
         mEntries.push_back(std::move(primary));
         for (entry &subEntry : subEntries) {
             mEntries.push_back(std::move(subEntry));
         }
-        prefer_restored_family_locked(firstMissing, firstNew);
+        if (!erase_transient_locked(assetPath, firstNew)) {
+            prefer_restored_family_locked(firstMissing, firstNew);
+        }
         rebuild_indexes_locked();
         rebuild_graphs_locked();
     }
@@ -3006,13 +3055,18 @@ void asset_database::prefer_restored_family_locked(std::optional<usize> waiting,
     }
 }
 
-bool asset_database::erase_left_out_locked(const std::string &assetPath) {
+bool asset_database::erase_transient_locked(const std::string &assetPath, usize owner) {
     const auto found = mIndexByPath.find(assetPath);
-    if (found == mIndexByPath.end() ||
-        mEntries[found->second].record.status != asset_record_status::DUPLICATE_UUID) {
+    if (found == mIndexByPath.end() || !is_transient(mEntries[found->second].record.status)) {
         return false;
     }
-    mEntries.erase(mEntries.begin() + static_cast<std::ptrdiff_t>(found->second));
+    // As in scan(), the live primary must win the path even when an older missing record precedes it.
+    usize drop = found->second;
+    if (drop < owner) {
+        std::swap(mEntries[drop], mEntries[owner]);
+        drop = owner;
+    }
+    mEntries.erase(mEntries.begin() + static_cast<std::ptrdiff_t>(drop));
     return true;
 }
 
@@ -3021,10 +3075,12 @@ core::result<asset_id> asset_database::rebind_source(
   u32 mountIndex,
   std::string_view relativePath,
   const core::vfs::file_stat &stat,
-  const asset_meta &meta
+  const asset_meta &meta,
+  std::string_view beforePin
 ) {
     std::vector<std::string> sideFiles = {};
     std::string oldPath = {};
+    const std::string newPath = make_asset_path(mMounts[mountIndex].name, relativePath);
     asset_meta completed = meta;   // with the sub-assets the records know and the moved meta lacks
     bool anotherHolds = false;     // a uuid the meta lists for a sub-asset is with another asset now
     {
@@ -3043,7 +3099,8 @@ core::result<asset_id> asset_database::rebind_source(
             const auto listed = [&sub](const sub_asset_entry &held) {
                 return held.id == sub.id || held.subPath == sub.subPath;
             };
-            if (std::none_of(meta.subAssets.begin(), meta.subAssets.end(), listed)) {
+            // A repair at the same path has no second meta to merge. Respect the repaired table.
+            if (oldPath != newPath && std::none_of(meta.subAssets.begin(), meta.subAssets.end(), listed)) {
                 completed.subAssets.push_back(sub_asset_entry{.subPath = sub.subPath, .id = sub.id});
             }
         }
@@ -3057,10 +3114,18 @@ core::result<asset_id> asset_database::rebind_source(
     if (sourceHash == 0) {
         return core::make_error(
           assets_error::IO_ERROR,
-          std::format("cannot read the moved source '{}'", file_path_for(mountIndex, relativePath))
+          std::format(
+            "cannot read the {}source '{}'",
+            oldPath == newPath ? "" : "moved ",
+            file_path_for(mountIndex, relativePath)
+          )
         );
     }
 
+    if (!beforePin.empty()) {
+        const std::string metaPath = meta_path_of(file_path_for(mountIndex, relativePath));
+        CONJURE_TRY(pin_repaired_meta(file_system_of(mountIndex), metaPath, beforePin, completed));
+    }
     const asset_importer *importer = meta.importerId.empty() ? nullptr : mImporters->find(meta.importerId);
     {
         const std::unique_lock lock(mMutex);
@@ -3130,9 +3195,8 @@ core::result<asset_id> asset_database::rebind_source(
             sub.settingsHash = moved.settingsHash;
             hasEdges = hasEdges || mEntries[child].edgeCount != 0;
         }
-        const std::string newPath = make_asset_path(mMounts[mountIndex].name, relativePath);
-        if (erase_left_out_locked(newPath)) {
-            // The record of a copy a scan had left out at this path ends here: the file is the asset now. An
+        if (erase_transient_locked(newPath, primaryIndex)) {
+            // The transient record a scan left at this path ends here: the file is the asset now. An
             // entry went, so every index moved, and the graph's edges are indices.
             rebuild_indexes_locked();
             rebuild_graphs_locked();
@@ -3166,7 +3230,7 @@ core::result<asset_id> asset_database::rebind_source(
             item.standInHash = 0;
         }
     }
-    if (completed.subAssets.size() != meta.subAssets.size()) {
+    if (beforePin.empty() && completed.subAssets.size() != meta.subAssets.size()) {
         const std::string metaPath = meta_path_of(file_path_for(mountIndex, relativePath));
         const core::result<void> written = write_asset_meta(file_system_of(mountIndex), metaPath, completed);
         if (!written.has_value()) {
@@ -3174,13 +3238,9 @@ core::result<asset_id> asset_database::rebind_source(
         }
     }
     refresh_stale(std::span<const asset_id>(&id, 1));
-    CONJURE_LOG_INFO(
-      LOG_ASSETS,
-      "{} moved to {} outside the editor, kept as {}",
-      oldPath,
-      make_asset_path(mMounts[mountIndex].name, relativePath),
-      id
-    );
+    if (oldPath != newPath) {
+        CONJURE_LOG_INFO(LOG_ASSETS, "{} moved to {} outside the editor, kept as {}", oldPath, newPath, id);
+    }
     return id;
 }
 

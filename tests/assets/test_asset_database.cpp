@@ -8,6 +8,7 @@
 #include "conjure/assets/asset_database.h"
 #include "conjure/core/jobs/job_system.h"
 #include "conjure/core/string_utils.h"
+#include "conjure/core/vfs/memory_file_system.h"
 #include "conjure/core/vfs/native_file_system.h"
 
 #include <algorithm>
@@ -918,6 +919,241 @@ TEST_SUITE("assets/asset_database") {
             CHECK(database.find_by_path("assets://car.ta#Wheel") == wheel);
             CHECK(database.status_of(oldWheel) == asset_record_status::MISSING_SOURCE);
         }
+    }
+
+    TEST_CASE("regression - #391 taking up a repaired meta agrees with starting again from the same files") {
+        pipeline_fixture fixture = {};
+        auto &database = *fixture.database;
+        auto &files = *fixture.fileSystem;
+        fixture.write_source("first.ta", "first");
+        fixture.write_source("second.ta", "second");
+        fixture.write_source("robot.ta", "dep-path first.ta\nsub Body\nrobot");
+        fixture.scan_and_import();
+        const asset_id robot = fixture.id_of("robot.ta");
+        const asset_id body = fixture.id_of("robot.ta#Body");
+        auto meta = database.read_meta(robot);
+        CONJURE_REQUIRE_OK(meta);
+        REQUIRE(meta.value().subAssets.size() == 1);
+        CONJURE_REQUIRE_OK(files.write_file("assets/robot.ta.meta", bytes_of("<<<<<<< ours\n")));
+        CONJURE_REQUIRE_OK(database.scan());
+        const asset_id transient = fixture.id_of("robot.ta");
+        REQUIRE(database.status_of(transient) == asset_record_status::META_INVALID);
+        REQUIRE(database.status_of(robot) == asset_record_status::MISSING_SOURCE);
+        CONJURE_CHECK_ERROR(database.add_file("assets://robot.ta"), assets_error::META_INVALID);
+        CHECK(fixture.id_of("robot.ta") == transient);
+        const auto untouched = files.read_text_file("assets/robot.ta.meta");
+        CONJURE_REQUIRE_OK(untouched);
+        CHECK(untouched.value() == "<<<<<<< ours\n");
+
+        SUBCASE("the original returns") {
+            CHECK(meta.value().id == robot);
+        }
+        SUBCASE("a repaired meta leaves the importer to the extension") {
+            meta.value().importerId.clear();
+        }
+        SUBCASE("a different asset at the same path has its own part") {
+            meta.value().id = test_id(700);
+            meta.value().subAssets.front().id = test_id(701);
+        }
+        SUBCASE("the new primary keeps the part listed in the repaired meta") {
+            meta.value().id = test_id(702);
+        }
+        fixture.write_source("robot.ta", "dep-path second.ta\nsub Body\nrobot v2");
+        CONJURE_REQUIRE_OK(write_asset_meta(files, "assets/robot.ta.meta", meta.value()));
+
+        // Make the control from the snapshot *before* the live repair writes it. A bad repair must not
+        // seed both databases with the same mistake. Keep the cache and importer inputs independent too.
+        core::vfs::memory_file_system copy = {};
+        for (const auto &[path, text] : file_contents(files)) {
+            CONJURE_REQUIRE_OK(copy.write_file(path, bytes_of(text)));
+        }
+        asset_database restarted(copy, fixture.importers, fixture.manager->types(), &fixture.jobs);
+        CONJURE_REQUIRE_OK(restarted.add_mount("assets", "assets"));
+        CONJURE_REQUIRE_OK(restarted.add_mount("engine", "engine"));
+        CONJURE_REQUIRE_OK(restarted.open(".conjure/cache", "test"));
+        CONJURE_REQUIRE_OK(restarted.scan());
+        CONJURE_REQUIRE_OK(restarted.import_stale(fixture.jobs));
+
+        const auto added = database.add_file("assets://robot.ta");
+        CONJURE_REQUIRE_OK(added);
+        CHECK(added.value() == meta.value().id);
+        CHECK_FALSE(database.contains(transient));
+        const auto cooked = database.import(std::array{added.value()}, fixture.jobs);
+        CONJURE_REQUIRE_OK(cooked);
+        REQUIRE(cooked.value().sourcesImported == 1);
+        CHECK(fixture.id_of("robot.ta#Body") == meta.value().subAssets.front().id);
+        CHECK(database.dependencies_of(added.value()) == std::vector<asset_id>{fixture.id_of("second.ta")});
+        CHECK(database.record_count() == restarted.record_count());
+        for (const asset_record &expected : restarted.records()) {
+            const auto path = restarted.asset_path_of(expected.id);
+            REQUIRE(path.has_value());
+            CAPTURE(*path);
+            const auto actual = database.find(expected.id);
+            REQUIRE(actual.has_value());
+            CHECK(actual->status == expected.status);
+            CHECK(actual->parentId == expected.parentId);
+            CHECK(actual->subPath == expected.subPath);
+            CHECK(actual->importerId == expected.importerId);
+            CHECK(actual->settingsHash == expected.settingsHash);
+            CHECK(database.asset_path_of(expected.id) == path);
+            CHECK(database.file_path_of(expected.id) == restarted.file_path_of(expected.id));
+            CHECK(database.find_by_path(*path) == restarted.find_by_path(*path));
+            CHECK(database.dependencies_of(expected.id) == restarted.dependencies_of(expected.id));
+            CHECK(database.dependents_of(expected.id) == restarted.dependents_of(expected.id));
+        }
+        CHECK(database.status_of(body) == restarted.status_of(body));
+    }
+
+    TEST_CASE("regression - #391 a failed importer write leaves the repair retryable and equal to a restart") {
+        using operation = probe_file_system::operation;
+        pipeline_fixture fixture(PROBED_DATABASE);
+        auto &database = *fixture.database;
+        auto &files = *fixture.fileSystem;
+        fixture.write_source("paint.ta", "paint");
+        fixture.write_source("robot.ta", "dep-path paint.ta\nsub Body\nrobot");
+        fixture.scan_and_import();
+        const auto robot = fixture.id_of("robot.ta");
+        const auto body = fixture.id_of("robot.ta#Body");
+        auto repaired = database.read_meta(robot);
+        CONJURE_REQUIRE_OK(repaired);
+        REQUIRE(repaired.value().subAssets.size() == 1);
+        CONJURE_REQUIRE_OK(files.write_file("assets/robot.ta.meta", bytes_of("<<<<<<< ours\n")));
+        CONJURE_REQUIRE_OK(database.scan());
+        const auto transient = fixture.id_of("robot.ta");
+        REQUIRE(database.status_of(transient) == asset_record_status::META_INVALID);
+        repaired.value().importerId.clear();
+        SUBCASE("the old owner returns") {
+            CHECK(repaired.value().id == robot);
+        }
+        SUBCASE("the repair names a new family") {
+            repaired.value().id = test_id(703);
+            repaired.value().subAssets.front().id = test_id(704);
+        }
+        CONJURE_REQUIRE_OK(write_asset_meta(files, "assets/robot.ta.meta", repaired.value()));
+        const auto before = file_contents(files);
+        const auto revision = database.revision();
+        fixture.probe.fail_call(operation::WRITE_FILE_ATOMIC, "robot.ta.meta", 1);
+        CONJURE_CHECK_ERROR(database.add_file("assets://robot.ta", false), assets_error::IO_ERROR);
+        CHECK(database.revision() == revision);
+        CHECK(file_contents(files) == before);
+        CHECK(fixture.id_of("robot.ta") == transient);
+        CHECK(database.status_of(robot) == asset_record_status::MISSING_SOURCE);
+        CHECK(database.status_of(body) == asset_record_status::MISSING_SOURCE);
+
+        core::vfs::memory_file_system copy = {};
+        for (const auto &[path, text] : before) {
+            CONJURE_REQUIRE_OK(copy.write_file(path, bytes_of(text)));
+        }
+        asset_database restarted(copy, fixture.importers, fixture.manager->types(), &fixture.jobs);
+        CONJURE_REQUIRE_OK(restarted.add_mount("assets", "assets"));
+        CONJURE_REQUIRE_OK(restarted.add_mount("engine", "engine"));
+        CONJURE_REQUIRE_OK(restarted.open(".conjure/cache", "test"));
+        CONJURE_REQUIRE_OK(restarted.scan());
+        CONJURE_REQUIRE_OK(restarted.import_stale(fixture.jobs));
+
+        const auto added = database.add_file("assets://robot.ta", false);
+        CONJURE_REQUIRE_OK(added);
+        CHECK(added.value() == repaired.value().id);
+        CONJURE_REQUIRE_OK(database.import(std::array{added.value()}, fixture.jobs));
+        CHECK_FALSE(database.contains(transient));
+        CHECK(database.status_of(added.value()) == asset_record_status::OK);
+        CHECK(fixture.id_of("robot.ta#Body") == repaired.value().subAssets.front().id);
+        CHECK(database.record_count() == restarted.record_count());
+        for (const auto &expected : restarted.records()) {
+            const auto actual = database.find(expected.id);
+            REQUIRE(actual.has_value());
+            CHECK(actual->status == expected.status);
+            CHECK(actual->importerId == expected.importerId);
+            CHECK(actual->settingsHash == expected.settingsHash);
+            CHECK(actual->parentId == expected.parentId);
+            CHECK(actual->subPath == expected.subPath);
+            const auto path = restarted.asset_path_of(expected.id);
+            REQUIRE(path.has_value());
+            CHECK(database.asset_path_of(expected.id) == path);
+            CHECK(database.file_path_of(expected.id) == restarted.file_path_of(expected.id));
+            CHECK(database.find_by_path(*path) == restarted.find_by_path(*path));
+            CHECK(database.dependencies_of(expected.id) == restarted.dependencies_of(expected.id));
+            CHECK(database.dependents_of(expected.id) == restarted.dependents_of(expected.id));
+        }
+    }
+
+    TEST_CASE("regression - #391 importer selection leaves a sidecar changed during hashing alone") {
+        using operation = probe_file_system::operation;
+        pipeline_fixture fixture(PROBED_DATABASE);
+        auto &database = *fixture.database;
+        auto &files = *fixture.fileSystem;
+        fixture.write_source("robot.ta", "robot");
+        CONJURE_REQUIRE_OK(files.write_file("assets/robot.ta.meta", bytes_of("{")));
+        CONJURE_REQUIRE_OK(database.scan());
+        const auto transient = fixture.id_of("robot.ta");
+        asset_meta repaired = {};
+        repaired.id = test_id(705);
+        CONJURE_REQUIRE_OK(write_asset_meta(files, "assets/robot.ta.meta", repaired));
+        fixture.probe.reset_counts();
+        SUBCASE("the sidecar disappears") {
+            fixture.probe.before_call(operation::READ_FILE, 1, [&files]() {
+                CONJURE_REQUIRE_OK(files.remove("assets/robot.ta.meta"));
+            });
+            CONJURE_CHECK_ERROR(database.add_file("assets://robot.ta", false), assets_error::NOT_FOUND);
+            CHECK_FALSE(files.exists("assets/robot.ta.meta"));
+        }
+        SUBCASE("a different repair takes its place") {
+            asset_meta replacement = {};
+            replacement.id = test_id(706);
+            fixture.probe.before_call(operation::READ_FILE, 1, [&files, &replacement]() {
+                CONJURE_REQUIRE_OK(write_asset_meta(files, "assets/robot.ta.meta", replacement));
+            });
+            CONJURE_CHECK_ERROR(database.add_file("assets://robot.ta", false), assets_error::IO_ERROR);
+            const auto current = files.read_text_file("assets/robot.ta.meta");
+            CONJURE_REQUIRE_OK(current);
+            CHECK(current.value() == serialize_asset_meta(replacement));
+        }
+        CHECK(fixture.probe.count(operation::WRITE_FILE_ATOMIC, "robot.ta.meta") == 0);
+        CHECK(fixture.id_of("robot.ta") == transient);
+        CHECK_FALSE(database.contains(repaired.id));
+    }
+
+    TEST_CASE("regression - #391 an excluded source never pins an importer into a refused meta") {
+        pipeline_fixture fixture = {};
+        auto &database = *fixture.database;
+        auto &files = *fixture.fileSystem;
+        fixture.write_source("owner.ta", "owner");
+        fixture.scan_and_import();
+        const auto owner = fixture.id_of("owner.ta");
+        fixture.write_source("copy.ta", "copy");
+        asset_meta duplicate = {};
+        duplicate.id = owner;
+        CONJURE_REQUIRE_OK(write_asset_meta(files, "assets/copy.ta.meta", duplicate));
+        CONJURE_REQUIRE_OK(database.scan());
+        const auto before = file_contents(files);
+        CONJURE_CHECK_ERROR(database.add_file("assets://copy.ta"), assets_error::DUPLICATE_UUID);
+        CHECK(file_contents(files) == before);
+        duplicate.id = test_id(391);
+        CONJURE_REQUIRE_OK(write_asset_meta(files, "assets/copy.ta.meta", duplicate));
+        const auto added = database.add_file("assets://copy.ta");
+        CONJURE_REQUIRE_OK(added);
+        CHECK(added.value() == duplicate.id);
+        const auto accepted = database.read_meta(added.value());
+        CONJURE_REQUIRE_OK(accepted);
+        CHECK(accepted.value().importerId == test_importer::ID);
+        CHECK(database.status_of(added.value()) == asset_record_status::OK);
+    }
+
+    TEST_CASE("regression - #391 a copy cannot claim a conflicted source between removing and replacing its meta") {
+        pipeline_fixture fixture = {};
+        auto &files = *fixture.fileSystem;
+        auto &database = *fixture.database;
+        fixture.write_source("model.ta", "model");
+        fixture.scan_and_import();
+        const auto model = fixture.id_of("model.ta");
+        copy_outside_editor(files, "assets/model.ta", "assets/copy.ta");
+        CONJURE_REQUIRE_OK(files.write_file("assets/model.ta.meta", bytes_of("<<<<<<< ours\n")));
+        CONJURE_REQUIRE_OK(database.scan());
+        REQUIRE(database.status_of(model) == asset_record_status::MISSING_SOURCE);
+        CONJURE_REQUIRE_OK(files.remove("assets/model.ta.meta"));
+        CONJURE_CHECK_ERROR(database.add_file("assets://copy.ta"), assets_error::DUPLICATE_UUID);
+        CHECK(database.asset_path_of(model) == std::optional<std::string>("assets://model.ta"));
+        CHECK_FALSE(files.exists("assets/model.ta.meta"));
     }
 
     TEST_CASE("regression - #396 a part only the missing source had remains visible by path") {

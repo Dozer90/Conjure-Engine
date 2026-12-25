@@ -15,6 +15,7 @@
 #include "conjure/assets/asset_meta.h"
 #include "conjure/assets/asset_ref.h"
 #include "conjure/assets/asset_type_registry.h"
+#include "conjure/assets/assets_error.h"
 #include "conjure/core/hash.h"
 #include "conjure/core/jobs/job_system.h"
 #include "conjure/core/json/value.h"
@@ -1967,6 +1968,62 @@ namespace conjure::editor::support {
         }
 
         /// <summary>
+        /// A scan gives a refused source a transient id that import() skips. Ask for registration again
+        /// before applying any settings, taking a backup or reporting success. A reference to an old
+        /// primary or part can only follow the same primary, even when a replacement shares its path.
+        /// </summary>
+        [[nodiscard]] core::result<assets::asset_id> retry_import_source(
+          assets::asset_database &database,
+          const assets::asset_id &id,
+          bool createMissingMeta
+        ) {
+            using status = assets::asset_record_status;
+            const auto state = database.status_of(id);
+            const bool retained = !createMissingMeta && state == status::MISSING_SOURCE;
+            if (!retained && state != status::META_INVALID && state != status::DUPLICATE_UUID) {
+                return id;
+            }
+            const auto record = database.find(id);
+            const auto primary = record.has_value() && record->is_sub_asset() ? record->parentId : id;
+            const auto path = database.asset_path_of(primary);
+            if (!path.has_value()) {
+                return core::make_error(protocol_error_code::ASSET_NOT_FOUND, "the asset has no source file");
+            }
+            if (retained) {
+                const auto meta = database.read_meta(primary);
+                if (!meta.has_value()) {
+                    return invalid_args(std::format("import of '{}' failed: {}", *path, meta.get_error().to_string()));
+                }
+                if (meta.value().id != primary) {
+                    return invalid_args(std::format("'{}' belongs to a different asset", *path));
+                }
+                if (database.find_by_path(*path) == primary) {
+                    const auto present = database.mark_source_present(primary);
+                    if (!present.has_value()) {
+                        return wrap(present.get_error());
+                    }
+                    return id;
+                }
+            }
+            const auto added = database.add_file(*path, createMissingMeta);
+            if (!added.has_value()) {
+                const auto &failure = added.get_error();
+                if (failure.is(assets::assets_error::NOT_FOUND)) {
+                    return core::make_error(protocol_error_code::PATH_NOT_FOUND, failure.message());
+                }
+                if (failure.is(assets::assets_error::META_INVALID) ||
+                  failure.is(assets::assets_error::DUPLICATE_UUID)) {
+                    return invalid_args(std::format("import of '{}' failed: {}", *path, failure.to_string()));
+                }
+                return wrap(failure);
+            }
+            if (retained && added.value() != primary) {
+                return invalid_args(std::format("'{}' belongs to a different asset", *path));
+            }
+            return retained ? id : added.value();
+        }
+
+        /// <summary>
         /// Registers a new file if necessary. Copies have their own whole-file backup. In place, the sidecar
         /// may have arrived with the source before the next scan. Its settings need the usual rollback and Undo.
         /// With 'keepUnclaimed', a file whose record names no importer (and no args.importer names one) is left
@@ -1998,6 +2055,8 @@ namespace conjure::editor::support {
                     return wrap(added.get_error());
                 }
                 existing = added.value();
+            } else {
+                CONJURE_TRY_ASSIGN(existing, retry_import_source(database, *existing, true));
             }
             const assets::asset_id id = *existing;
             CONJURE_TRY(take_up_returned_source(database, id));
@@ -2141,6 +2200,10 @@ namespace conjure::editor::support {
               invocation, database.vfs(), filePath, std::format("Import '{}'", assetPath)
             ));
             CONJURE_TRY_ASSIGN(const std::string content, read_source_file(source));
+            if (const auto known = database.find_by_path(assetPath)) {
+                // A refused sidecar must leave even a large destination at its original name.
+                CONJURE_TRY(retry_import_source(database, *known, true));
+            }
             CONJURE_TRY_ASSIGN(outBackup, back_up_replaced(context, database, filePath));
             const std::span<const std::byte> bytes = std::as_bytes(std::span(content));
             const core::result<void> written = outBackup.large ? replace_source(database.vfs(), outBackup, bytes) :
@@ -3274,13 +3337,14 @@ namespace conjure::editor::support {
             editor_context &context = invocation.context;
             CONJURE_TRY_ASSIGN(assets::asset_database *database, require_database(context));
             CONJURE_TRY_ASSIGN(const std::string_view reference, require_string(invocation.args, "asset"));
-            CONJURE_TRY_ASSIGN(const assets::asset_id id, resolve_asset(*database, reference));
-            const auto path = database->asset_path_of(id);
+            CONJURE_TRY_ASSIGN(const assets::asset_id requested, resolve_asset(*database, reference));
+            const auto path = database->asset_path_of(requested);
             if (invocation.args.contains("importer")) {
                 CONJURE_TRY(require_writable(context, path.value_or("")));
             }
             // Before the importer is switched: a reimport that cannot read its source changes nothing.
-            CONJURE_TRY(require_source_file(*database, id));
+            CONJURE_TRY(require_source_file(*database, requested));
+            CONJURE_TRY_ASSIGN(const assets::asset_id id, retry_import_source(*database, requested, false));
             command_outcome outcome = {};
             outcome.skipRecording = !needs_asset_history(invocation);
             CONJURE_TRY(import_existing(context, *database, id, invocation.args, outcome));
