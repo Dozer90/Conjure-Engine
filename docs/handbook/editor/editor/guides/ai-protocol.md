@@ -479,6 +479,9 @@ Without `guids` every guid is fresh and random.
 - `{asset, path?}` makes a prefab from a glTF model, named by its asset path or uuid, and answers `{uuid, path,
   revision}`. It needs no scene and changes none, so the scene's unsaved state stays as it was. Without `path` the file
   is `<model>.prefab.json` beside the model. A path without an ending gets `.prefab.json`.
+  Conversion checks the cooked mesh and material ids against the source sidecar in order, including each
+  [numbered mesh part](../../../engine/renderer/guides/renderer-assets.md#material-slots-past-the-eighth-part).
+  If two part ids have swapped places, reimport the model before creating the prefab.
 
 The model form does not wait for the new prefab to load. It answers `INVALID_ARGS`, having written nothing, when `asset`
 comes with `entity` or `uuid`, when the asset is not an imported glTF model, when the path or its `.meta` is taken, and
@@ -841,9 +844,13 @@ renew it when it is there and nobody has changed it:
 - The prefab's `.meta` carries a `modelPrefab` stamp: the uuids of the model and the prefab, and a signature of the
   content that was written. Other line endings or another order of members are not a change; an `asset.set`, a
   `prefab.apply` or an edit by hand is.
-- The root keeps its uuid, whatever its name. Any other part keeps its own when its name is unique among its siblings,
-  before and after, under a parent that kept its own. The rest get new uuids. The Console warns with the number of old
-  parts without a match, removed ones included: check the overrides of their placed instances.
+- The root keeps its uuid, whatever its name. Under a parent that kept its uuid, a child's name must be unique
+  among siblings of its kind before and after. The editor recognises generated children by their mesh ids in
+  the model's `.meta`, including ids reserved for removed parts. Only part 2 and above count as generated.
+  Part 1 stays on the authored node. An unknown id also counts as authored.
+- An authored `Rig part 2` and a generated `Rig part 2` can therefore keep separate uuids. If one replaces
+  the other, it gets a new uuid. The Console counts unmatched old nodes, including removed ones. Check the
+  overrides on placed instances.
 - A model that went from one root to several, or back, is not renewed: the prefab stays as it was, with a warning.
 - Instances in the scene stay as they are until `prefab.revert`.
 - When the prefab cannot be written, because its name is taken or it was edited, the command still succeeds and the
