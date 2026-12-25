@@ -86,8 +86,9 @@ namespace conjure::editor::help {
         {"conjure.audio.audio_listener", "gain",
           "The volume of everything heard here, from 0 (silent) to 2 (double). 1 changes nothing."},
         {"conjure.audio.audio_listener", "active",
-          "The game is heard from this entity, facing the way it faces. Only the first active listener is used. With "
-          "none active, sounds are heard from where the last one was, or from the centre of the world."},
+          "You hear the game from the first active listener, facing the way it faces. The game skips a listener "
+          "if its component, its object or a parent is off. If the scene has listeners but none qualify, the "
+          "game is silent."},
         // Physics
         {"conjure.physics.rigid_body", "motionType",
           "Static never moves, Kinematic is moved by scripts and pushes others aside, and Dynamic is moved by "
