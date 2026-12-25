@@ -593,12 +593,11 @@ TEST_SUITE("text/freetype_component") {
             };
 
             // The zigzag's field takes some 160 million distances, and an image for each of 4,000 contours over two
-            // gigabytes. Neither is begun.
+            // gigabytes. Neither is begun. What does draw at this size takes seconds: the [slow] case below.
             CHECK(render(stress_glyph::ZIGZAG, 0) == CONJURE_FREETYPE_OUTLINE_TOO_COMPLEX);
             CHECK(image.width > 700);
             CHECK(image.width < 768);
             CHECK(render(stress_glyph::ZIGZAG, 1) == CONJURE_FREETYPE_OUTLINE_TOO_COMPLEX);
-            CHECK(render(stress_glyph::BOXES, 0) == 0);
             const u64 before = services.bytesAllocated;
             CHECK(render(stress_glyph::BOXES, 1) == CONJURE_FREETYPE_OUTLINE_TOO_COMPLEX);
             CHECK(services.bytesAllocated - before < u64{16} * 1024 * 1024);
@@ -623,14 +622,60 @@ TEST_SUITE("text/freetype_component") {
             CHECK(image.work < inked.work + 134217728);
 
             // The coverage of the same outline still draws, and a small field of as many contours is made.
+            // At 4 and 6 px light hinting stretches its 15 em past the 16 a glyph may have.
             const conjure_freetype_glyph_request coverage =
-              request_of(stress_glyph_id(options, stress_glyph::ZIGZAG), 48.0f);
+              request_of(stress_glyph_id(options, stress_glyph::ZIGZAG), 5.0f);
             CHECK(rasterise(*api, face, coverage, pixels) == 0);
             request.size_px = 2.0f;
             CHECK(render(stress_glyph::BOXES, 1) == 0);
             api->destroy_face(face);
         }
 
+        api->destroy_context(context);
+        api->destroy_instance(api->instance);
+        CHECK(services.frees == services.allocations);
+        CHECK(services.foreignFrees == 0);
+        CHECK(services.live.empty());
+    }
+
+    TEST_CASE("text_freetype - the largest outlines of the refusal corpus draw what is not refused: the coverage of "
+              "14,000 lines and the field of 4,000 contours [slow]") {
+        const core::dynamic_library library = load_component(CONJURE_TEST_FREETYPE_COMPONENT);
+        counting_services services = {};
+        const conjure_freetype_api *api = create_component(library, services, identity_of(library));
+        REQUIRE(api != nullptr);
+        conjure_freetype_context *context = nullptr;
+        REQUIRE(api->create_context(api->instance, &context) == 0);
+        ligature_font_options options = {};
+        options.stressGlyphs = true;
+        const std::vector<std::byte> font = make_ligature_font(options);
+        conjure_freetype_face *face = nullptr;
+        REQUIRE(api->create_face(context, font.data(), font.size(), &face) == 0);
+
+        const conjure_freetype_glyph_request coverage =
+          request_of(stress_glyph_id(options, stress_glyph::ZIGZAG), 48.0f);
+        std::vector<u8> pixels = {};
+        CHECK(rasterise(*api, face, coverage, pixels) == 0);
+        CHECK(std::ranges::any_of(pixels, [](u8 value) { return value > 0; }));
+
+        conjure_freetype_sdf_request request = {};
+        request.glyph = stress_glyph_id(options, stress_glyph::BOXES);
+        request.size_px = 48.0f;
+        request.spread_px = 6;
+        conjure_freetype_glyph_image image = {};
+        REQUIRE(api->measure_sdf(face, &request, &image) == 0);
+        pixels.assign(static_cast<usize>(image.width) * image.height, 0);
+        CHECK(api->render_sdf(face, &request, pixels.data(), image.width, pixels.size()) == 0);
+        CHECK(std::ranges::any_of(pixels, [](u8 value) { return value > 128; }));
+        const u64 before = services.bytesAllocated;
+        request.overlaps = 1;
+        CHECK(
+          api->render_sdf(face, &request, pixels.data(), image.width, pixels.size()) ==
+          CONJURE_FREETYPE_OUTLINE_TOO_COMPLEX
+        );
+        CHECK(services.bytesAllocated - before < u64{16} * 1024 * 1024);
+
+        api->destroy_face(face);
         api->destroy_context(context);
         api->destroy_instance(api->instance);
         CHECK(services.frees == services.allocations);

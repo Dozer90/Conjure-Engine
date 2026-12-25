@@ -531,7 +531,7 @@ TEST_SUITE("text/glyph_bake") {
     }
 
     TEST_CASE("glyph_bake - an outline too large to join contours keeps its first field, and one too large for any "
-              "draws as the missing glyph") {
+              "draws as the missing glyph [slow]") {
         const scoped_freetype_component component = {};
         ligature_font_options options = {};
         options.stressGlyphs = true;
@@ -661,7 +661,8 @@ TEST_SUITE("text/glyph_bake") {
         jobs.stop();
     }
 
-    TEST_CASE("glyph_bake - a small font of many composites of one heavy glyph is refused, and a few of them bake") {
+    TEST_CASE("glyph_bake - a small font of many composites of one heavy glyph is refused, and a few of them bake "
+              "[slow]") {
         const scoped_freetype_component component = {};
         ligature_font_options options = {};
         options.stressGlyphs = true;
