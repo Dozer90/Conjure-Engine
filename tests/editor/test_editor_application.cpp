@@ -400,6 +400,49 @@ TEST_SUITE("editor/editor_application") {
         CHECK(desc.value().config.headless);
     }
 
+    TEST_CASE("regression - #237 the headless editor applies --rhi only with --offscreen") {
+        testing::log_capture logs = {};
+        const auto renderingFor = [](std::vector<std::string_view> arguments) {
+            const auto options = parse_editor_options(arguments);
+            CONJURE_REQUIRE_OK(options);
+            const auto desc = editor_application::make_engine_desc(options.value(), {});
+            CONJURE_REQUIRE_OK(desc);
+            return desc.value().config.rendering;
+        };
+
+        const auto plain = renderingFor({"--headless", "--rhi", "vulkan", "--software-adapter"});
+        CHECK_FALSE(plain.enabled);
+        CHECK(logs.contains(core::log_level::WARN, "--rhi vulkan has no effect with --headless"));
+        logs.clear();
+        SUBCASE("a software device uses the selected backend or defaults to automatic selection") {
+            for (const std::string_view name : {"d3d12", "vulkan", "auto", "null"}) {
+                CAPTURE(name);
+                const auto rendering = renderingFor(
+                  {"--rhi", name, "--headless", "--offscreen", "--software-adapter"}
+                );
+                CHECK(rendering.enabled);
+                CHECK(rendering.preferSoftwareAdapter);
+                CHECK(engine::to_string(rendering.backend) == name);
+            }
+            const auto automatic = renderingFor({"--headless", "--offscreen", "--software-adapter"});
+            CHECK(automatic.backend == engine::rhi_backend_choice::AUTO);
+            CHECK_FALSE(logs.contains(core::log_level::WARN, "--offscreen"));
+        }
+        SUBCASE("a real backend still needs the software adapter") {
+            const auto rendering = renderingFor({"--headless", "--offscreen", "--rhi", "d3d12"});
+            CHECK(rendering.enabled);
+            CHECK(rendering.backend == engine::rhi_backend_choice::NULL_DEVICE);
+            CHECK(logs.contains(core::log_level::WARN, "--offscreen without --software-adapter"));
+        }
+        SUBCASE("asking for the null device needs no fallback") {
+            const auto rendering = renderingFor({"--headless", "--offscreen", "--rhi", "null"});
+            CHECK(rendering.enabled);
+            CHECK(rendering.backend == engine::rhi_backend_choice::NULL_DEVICE);
+            CHECK_FALSE(logs.contains(core::log_level::WARN, "--offscreen"));
+        }
+        CHECK_FALSE(logs.contains(core::log_level::WARN, "--rhi"));
+    }
+
     TEST_CASE("regression - #406 editor_application::make_engine_desc - a project with rendering off opens an editor "
               "that draws") {
         // One check box in the Project settings left an empty window from the next opening on.
