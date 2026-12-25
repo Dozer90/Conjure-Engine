@@ -2,6 +2,7 @@
 
 #include "conjure/testing/assert_capture.h"
 #include "conjure/testing/log_capture.h"
+#include "conjure/testing/spin.h"
 #include "conjure/testing/temp_directory.h"
 
 #include "system_test_support.h"
@@ -1472,15 +1473,28 @@ TEST_SUITE("core/process") {
     TEST_CASE("process - a grandchild holding the output does not stall wait past the timeout") {
         process_desc desc = child({"spawn-sleeper", "60000"});
         desc.timeoutSeconds = 1.0;
+        result<process> started = process::start(desc);
+        CONJURE_REQUIRE_OK(started);
+        // wait() enforces the deadline, measured from launch. Let the child report the spawn and exit
+        // before calling it. The pipe held by the sleeper gets at most the original second, even if the
+        // child was slow enough to use it all before we reached wait().
+        wait_until_exited(started.value());
+        std::string output = {};
+        REQUIRE(testing::spin_until_polls([&] {
+            started->read_output(output);
+            return output.ends_with('\n');
+        }));
+        REQUIRE(without_carriage_returns(output) == "spawned\n");
+
         const steady_clock::time_point begin = steady_clock::now();
-        const result<process_result> finished = process::run(desc);
+        const result<process_result> finished = started->wait();
         const f64 elapsed = seconds_since(begin);
 
         REQUIRE(finished.has_value());
         CHECK(elapsed < 10.0);
         CHECK(finished->timedOut);
         CHECK(finished->exitCode == 0);   // the child itself exited normally
-        CHECK(without_carriage_returns(finished->standardOutput) == "spawned\n");
+        CHECK(finished->standardOutput.empty());
     }
 
     TEST_CASE("process - destroying a process whose grandchild holds the output returns promptly") {
