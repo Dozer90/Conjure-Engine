@@ -246,11 +246,20 @@ core::process_desc managed_build_runner::command_line(const build_request &reque
         desc.arguments.push_back("-o");
         desc.arguments.push_back(msbuild_escape(detail::path_to_utf8(request.outputDirectory)));
     }
+    if (!request.artifactsDirectory.empty()) {
+        desc.arguments.push_back("--artifacts-path");
+        desc.arguments.push_back(msbuild_escape(detail::path_to_utf8(request.artifactsDirectory)));
+    }
     desc.arguments.push_back("--nologo");
     desc.arguments.push_back("-clp:NoSummary");
     // No ContinuousIntegrationBuild (code sweep F776): in a git repository with a commit it maps the source paths in
     // the .pdb to /_/, and the user must be able to step through the scripts this builds. Only an export passes it
     // (engine/src/engine/export_commands.cpp), into intermediates of its own.
+    if (!request.targetsFile.empty()) {
+        desc.arguments.push_back(
+          "-p:CustomAfterMicrosoftCommonTargets=" + msbuild_escape(detail::path_to_utf8(request.targetsFile))
+        );
+    }
     for (const auto &[name, value] : request.properties) {
         desc.arguments.push_back("-p:" + name + "=" + msbuild_escape(value));
     }

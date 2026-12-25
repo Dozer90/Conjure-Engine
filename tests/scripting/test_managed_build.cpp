@@ -180,6 +180,20 @@ TEST_SUITE("scripting/managed_build") {
         CHECK(telemetryOff);
     }
 
+    TEST_CASE("managed_build_runner - the command line names the artifacts folder and the targets file, escaped") {
+        build_request request = {};
+        request.projectPath = "Game/Game.csproj";
+        request.outputDirectory = "out";
+        request.artifactsDirectory = "arti;facts";
+        request.targetsFile = "100%/check.targets";
+        request.properties = {{"ConjureAssetsDir", "assets"}};
+        const std::vector<std::string> expected = {
+          "build", "Game/Game.csproj", "-c", "Debug", "-o", "out", "--artifacts-path", "arti%3Bfacts", "--nologo",
+          "-clp:NoSummary", "-p:CustomAfterMicrosoftCommonTargets=100%25/check.targets", "-p:ConjureAssetsDir=assets"
+        };
+        CHECK(managed_build_runner::command_line(request, "dotnet").arguments == expected);
+    }
+
     TEST_CASE("regression - code sweep OWN-INSTALL command_line runs dotnet in the request's working directory") {
         // dotnet picks its SDK through the global.json in or above the directory it runs in; script.compile runs the
         // build and its SDK probe in the scripts root so both read the same one.

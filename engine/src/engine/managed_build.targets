@@ -1,0 +1,118 @@
+<Project>
+  <!-- Imported into the managed projects Conjure builds (CustomAfterMicrosoftCommonTargets): by export step 3
+       (engine/src/engine/export_commands.cpp, which writes it into its staging directory), by the build target
+       conjure_managed_sdk_export (managed/CMakeLists.txt), which publishes the prebuilt SDK an installed editor
+       exports with, and by a build of a game's scripts (conjure/engine/project_scripts.h embeds the text). -->
+
+  <!-- The source roots of an export. Maps the source paths of a project that source control gives no source root,
+       and those of its intermediate directory, which may lie outside every repository. -->
+  <Target Name="ConjureExportSourceRoots" BeforeTargets="InitializeSourceRootMappedPaths"
+          Condition="'$(DeterministicSourcePaths)' == 'true'">
+    <ItemGroup>
+      <_ConjureExportControlledSourceRoot Include="@(SourceRoot)"
+                                          Condition="'%(SourceRoot.SourceControl)' != ''" />
+    </ItemGroup>
+    <ItemGroup Condition="'@(_ConjureExportControlledSourceRoot)' == ''">
+      <SourceRoot Include="$([MSBuild]::Escape($([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)'))))" />
+    </ItemGroup>
+    <ItemGroup>
+      <SourceRoot Include="$([MSBuild]::Escape($([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(BaseIntermediateOutputPath)'))))" />
+    </ItemGroup>
+  </Target>
+
+  <!-- The check of a game's scripts: only what lies in the project's assets folder is compiled. It runs when
+       ConjureAssetsDir names that folder, absolute or relative to the project file. The one other source is what the
+       .NET SDK's own targets write into the intermediate directory, without the C# files they take out of NuGet
+       packages there (contentFiles/**/*.cs.pp). ConjureBuildList names the file that lists what was compiled and
+       which DLLs and other files were used (conjure/engine/project_scripts.h, read_script_build_list).
+       Double quotes hold the paths in the property functions: MSBuild puts a path in before it reads the quotes, and
+       a folder's name may hold a single one. Each check reports its last file apart: that error stops the build, the
+       ones before it only count, so a build names every file and each once. -->
+  <PropertyGroup Condition="'$(ConjureAssetsDir)' != ''">
+    <_ConjurePathComparison>Ordinal</_ConjurePathComparison>
+    <_ConjurePathComparison Condition="$([MSBuild]::IsOSPlatform('Windows'))">OrdinalIgnoreCase</_ConjurePathComparison>
+  </PropertyGroup>
+
+  <!-- Before MSBuild builds the projects a project refers to: their sources lie outside the assets folder. -->
+  <Target Name="ConjureRefuseProjectReferences" BeforeTargets="AssignProjectConfiguration"
+          Condition="'$(ConjureAssetsDir)' != ''">
+    <Delete Condition="'$(ConjureBuildList)' != ''" Files="$(ConjureBuildList)" />
+    <PropertyGroup>
+      <_ConjureLastProject>%(ProjectReference.FullPath)</_ConjureLastProject>
+      <_ConjureProjectText>This C# project can't be used by the scripts of a game, so nothing was compiled. Put its scripts into the assets folder or reference its DLL.</_ConjureProjectText>
+    </PropertyGroup>
+    <Error Condition="'%(ProjectReference.FullPath)' != '$(_ConjureLastProject)'" ContinueOnError="ErrorAndContinue"
+           Code="CONJURE002" File="%(ProjectReference.FullPath)"
+           Text="$(_ConjureProjectText) '%(ProjectReference.DefiningProjectFullPath)' adds it." />
+    <Error Condition="'@(ProjectReference)' != '' And '%(ProjectReference.FullPath)' == '$(_ConjureLastProject)'"
+           Code="CONJURE002" File="%(ProjectReference.FullPath)"
+           Text="$(_ConjureProjectText) '%(ProjectReference.DefiningProjectFullPath)' adds it." />
+  </Target>
+
+  <!-- Before the compiler: every source known by then. The compiler itself always runs: a build stopped after it leaves
+       an assembly with a refused file in the intermediate directory, and MSBuild sees no change when a script is
+       replaced by an older file. -->
+  <Target Name="ConjureCheckScripts" BeforeTargets="CoreCompile" DependsOnTargets="ConjureRefuseProjectReferences"
+          Condition="'$(ConjureAssetsDir)' != ''">
+    <PropertyGroup>
+      <_ConjureAssets>$([MSBuild]::NormalizeDirectory("$(MSBuildProjectDirectory)", "$(ConjureAssetsDir)"))</_ConjureAssets>
+      <_ConjureIntermediate>$([MSBuild]::NormalizeDirectory("$(MSBuildProjectDirectory)", "$(IntermediateOutputPath)"))</_ConjureIntermediate>
+      <_ConjureFromPackages>$(_ConjureIntermediate)NuGet</_ConjureFromPackages>
+      <_ConjureSdk>$([MSBuild]::NormalizeDirectory("$(MSBuildExtensionsPath)"))</_ConjureSdk>
+    </PropertyGroup>
+    <ItemGroup>
+      <_ConjureOutside Include="@(Compile)" From="%(Compile.DefiningProjectFullPath)"
+                       Condition="!$([System.String]::Copy(&quot;%(Compile.FullPath)&quot;).StartsWith(&quot;$(_ConjureAssets)&quot;, StringComparison.$(_ConjurePathComparison)))" />
+      <_ConjureOutside Remove="@(_ConjureOutside)"
+                       Condition="$([System.String]::Copy(&quot;%(_ConjureOutside.FullPath)&quot;).StartsWith(&quot;$(_ConjureIntermediate)&quot;, StringComparison.$(_ConjurePathComparison))) And !$([System.String]::Copy(&quot;%(_ConjureOutside.FullPath)&quot;).StartsWith(&quot;$(_ConjureFromPackages)&quot;, StringComparison.$(_ConjurePathComparison))) And $([System.String]::Copy(&quot;%(_ConjureOutside.From)&quot;).StartsWith(&quot;$(_ConjureSdk)&quot;, StringComparison.$(_ConjurePathComparison)))" />
+    </ItemGroup>
+    <PropertyGroup>
+      <_ConjureLastOutside>%(_ConjureOutside.FullPath)</_ConjureLastOutside>
+    </PropertyGroup>
+    <Error Condition="'%(_ConjureOutside.FullPath)' != '$(_ConjureLastOutside)'" ContinueOnError="ErrorAndContinue"
+           Code="CONJURE001" File="%(_ConjureOutside.FullPath)"
+           Text="This script isn't in the project's assets folder, so nothing was compiled. '%(_ConjureOutside.From)' adds it." />
+    <Error Condition="'@(_ConjureOutside)' != '' And '%(_ConjureOutside.FullPath)' == '$(_ConjureLastOutside)'"
+           Code="CONJURE001" File="%(_ConjureOutside.FullPath)"
+           Text="This script isn't in the project's assets folder, so nothing was compiled. '%(_ConjureOutside.From)' adds it." />
+    <Delete Files="@(IntermediateAssembly)" />
+  </Target>
+
+  <!-- After the compiler: what a target added since the check. Stopping here keeps the assembly in the intermediate
+       directory, away from the build the game uses. -->
+  <Target Name="ConjureCheckLateScripts" AfterTargets="CoreCompile" Condition="'$(ConjureAssetsDir)' != ''">
+    <ItemGroup>
+      <_ConjureNotInAssets Include="@(Compile)" From="%(Compile.DefiningProjectFullPath)"
+                           Condition="!$([System.String]::Copy(&quot;%(Compile.FullPath)&quot;).StartsWith(&quot;$(_ConjureAssets)&quot;, StringComparison.$(_ConjurePathComparison)))" />
+      <_ConjureLate Include="@(_ConjureNotInAssets)" />
+      <_ConjureLate Remove="@(_ConjureLate)"
+                    Condition="$([System.String]::Copy(&quot;%(_ConjureLate.FullPath)&quot;).StartsWith(&quot;$(_ConjureIntermediate)&quot;, StringComparison.$(_ConjurePathComparison))) And !$([System.String]::Copy(&quot;%(_ConjureLate.FullPath)&quot;).StartsWith(&quot;$(_ConjureFromPackages)&quot;, StringComparison.$(_ConjurePathComparison))) And $([System.String]::Copy(&quot;%(_ConjureLate.From)&quot;).StartsWith(&quot;$(_ConjureSdk)&quot;, StringComparison.$(_ConjurePathComparison)))" />
+    </ItemGroup>
+    <PropertyGroup>
+      <_ConjureProject>$([MSBuild]::NormalizeDirectory("$(MSBuildProjectDirectory)"))</_ConjureProject>
+      <_ConjureLastLate>%(_ConjureLate.FullPath)</_ConjureLastLate>
+    </PropertyGroup>
+    <Error Condition="'%(_ConjureLate.FullPath)' != '$(_ConjureLastLate)'" ContinueOnError="ErrorAndContinue"
+           Code="CONJURE001" File="%(_ConjureLate.FullPath)"
+           Text="This script isn't in the project's assets folder, so the build isn't used. A target in '%(_ConjureLate.From)' adds it." />
+    <Error Condition="'@(_ConjureLate)' != '' And '%(_ConjureLate.FullPath)' == '$(_ConjureLastLate)'"
+           Code="CONJURE001" File="%(_ConjureLate.FullPath)"
+           Text="This script isn't in the project's assets folder, so the build isn't used. A target in '%(_ConjureLate.From)' adds it." />
+    <!-- The scripts, and what else the build read: every DLL, and the resources, additional files and analyzers in the
+         project's folder. Nothing of the framework or a package is listed, and nothing the build wrote itself. -->
+    <ItemGroup>
+      <_ConjureScript Include="@(Compile)" />
+      <_ConjureScript Remove="@(_ConjureNotInAssets)" />
+      <_ConjureUsed Include="@(ReferencePath);@(ReferenceDependencyPaths)" />
+      <_ConjureFile Include="@(EmbeddedResource);@(AdditionalFiles);@(Analyzer)" />
+      <_ConjureUsed Include="@(_ConjureFile)"
+                    Condition="$([System.String]::Copy(&quot;%(_ConjureFile.FullPath)&quot;).StartsWith(&quot;$(_ConjureProject)&quot;, StringComparison.$(_ConjurePathComparison))) And !$([System.String]::Copy(&quot;%(_ConjureFile.FullPath)&quot;).StartsWith(&quot;$(_ConjureIntermediate)&quot;, StringComparison.$(_ConjurePathComparison)))" />
+      <_ConjureUsed Remove="@(_ConjureUsed)"
+                    Condition="'%(_ConjureUsed.FrameworkReferenceName)%(_ConjureUsed.NuGetPackageId)' != ''" />
+      <_ConjureListed Include="@(_ConjureScript->'script %(FullPath)')" />
+      <_ConjureListed Include="@(_ConjureUsed->'reference %(FullPath)')" />
+    </ItemGroup>
+    <WriteLinesToFile Condition="'$(ConjureBuildList)' != ''" File="$(ConjureBuildList)" Lines="@(_ConjureListed)"
+                      Overwrite="true" />
+  </Target>
+</Project>

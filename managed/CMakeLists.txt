@@ -232,7 +232,7 @@ endif()
 
 # The export-flavoured SDK (owner decision OWN-INSTALL): Conjure.Bootstrap and Conjure.Managed published as an export
 # publishes them (engine/src/engine/export_commands.cpp: Release, framework-dependent, no apphost, a CI build that
-# imports export_source_roots.targets so no folder of this machine stays in the assemblies or their .pdb files) into
+# imports managed_build.targets so no folder of this machine stays in the assemblies or their .pdb files) into
 # bin/managed_export. An installed editor carries this folder as the managed/ folder beside it: it runs its scripts
 # from it and project.export copies it instead of publishing the bootstrap from a source tree, which it does not
 # have. The assemblies must match the native table of the editor that ships them, so the folder belongs to the same
@@ -246,7 +246,7 @@ endif()
 # so the packages would name whoever owns that remote and differ between a fork and the repository.
 set(CONJURE_MANAGED_SDK_EXPORT_OUTPUT "${PROJECT_BINARY_DIR}/bin/managed_export")
 set(managedNativeApiHashHeader "${PROJECT_SOURCE_DIR}/engine/include/conjure/scripting/native_api_hash.h")
-set(managedSourceRootsTargets "${PROJECT_SOURCE_DIR}/engine/src/engine/export_source_roots.targets")
+set(managedBuildTargets "${PROJECT_SOURCE_DIR}/engine/src/engine/managed_build.targets")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${managedNativeApiHashHeader}")
 file(STRINGS "${managedNativeApiHashHeader}" managedNativeApiHashLine REGEX "^#define CONJURE_NATIVE_API_HASH ")
 if(NOT managedNativeApiHashLine MATCHES "^#define CONJURE_NATIVE_API_HASH (0x[0-9A-Fa-f]+)ull$")
@@ -284,7 +284,7 @@ add_custom_command(
             -p:ArtifactsPivots=release_export_framework_dependent
             -p:ContinuousIntegrationBuild=true
             -p:EnableSourceLink=false
-            "-p:CustomAfterMicrosoftCommonTargets=${managedSourceRootsTargets}"
+            "-p:CustomAfterMicrosoftCommonTargets=${managedBuildTargets}"
             -p:UseAppHost=false
             --nologo -clp:NoSummary
     COMMAND "${CMAKE_COMMAND}" -E copy "${managedSdkManifest}" "${CONJURE_MANAGED_SDK_EXPORT_OUTPUT}/"
@@ -294,7 +294,7 @@ add_custom_command(
         ${managedSdkExportProjects}
         "${CMAKE_CURRENT_SOURCE_DIR}/Directory.Build.props"
         ${CONJURE_DOTNET_GLOBAL_JSON}
-        "${managedSourceRootsTargets}"
+        "${managedBuildTargets}"
         "${managedSdkManifest}"
     WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
     COMMENT "dotnet publish sdk_export (Release, export properties) -> ${CONJURE_MANAGED_SDK_EXPORT_OUTPUT}"

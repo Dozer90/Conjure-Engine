@@ -22,26 +22,7 @@
 namespace conjure::engine {
 
     /// <summary>
-    /// The MSBuild project export step 3 imports into every project it builds: the bootstrap, Conjure.Managed
-    /// (built through the bootstrap's project reference, which hands it the same global properties) and the game's
-    /// scripts. A CI build maps the source roots MSBuild knows to /_/, /_1/, ... in every path the compiler records
-    /// (the .pdb path in the assembly, the documents of the .pdb, CallerFilePath), but source control supplies the
-    /// root of a project only in a git repository with at least one commit. For a project without one (no
-    /// repository, or one without a commit) the file adds the project's directory as a source root. It adds the
-    /// project's intermediate directory (below the export's artifacts directory, which may lie outside every
-    /// repository) for every project, after the roots source control gave, so the generated sources and the .pdb
-    /// path are mapped too. The files of a project with a git root keep the mapping source control gives them; only
-    /// what lies in the intermediate directory, which source control does not hold, may be mapped against that root
-    /// instead of the repository's when the directory lies inside the repository. Builds without the CI flag never
-    /// map anything, whether they import the file or not. A source file outside these directories (a link to a
-    /// folder elsewhere) keeps its path. The text is engine/src/engine/export_source_roots.targets, which the build
-    /// target conjure_managed_sdk_export (managed/CMakeLists.txt) imports into its publish of the prebuilt SDK as well
-    /// (owner decision OWN-INSTALL).
-    /// </summary>
-    [[nodiscard]] std::string_view managed_export_source_roots_targets() noexcept;
-
-    /// <summary>
-    /// The directory export step 3 writes for MSBuild: it holds the file of managed_export_source_roots_targets()
+    /// The directory export step 3 writes for MSBuild: it holds the file of managed_build_targets()
     /// and the default artifacts directory of the dotnet commands (artifacts_directory()), and is removed with
     /// everything in it when the object is destroyed, whether the step succeeded or failed. It never lies in the
     /// export output, so nothing of it ships. A removal that fails (a file still held open, by a
@@ -83,7 +64,7 @@ namespace conjure::engine {
             }
 
             /// <summary>
-            /// The file holding managed_export_source_roots_targets() inside directory().
+            /// The file holding managed_build_targets() inside directory().
             /// </summary>
             [[nodiscard]] std::filesystem::path source_roots_targets() const;
 
@@ -113,7 +94,7 @@ namespace conjure::engine {
     /// 'managedDirectory'; without game scripts the list is then empty. Both commands build as a CI build
     /// (-p:ContinuousIntegrationBuild=true) without Source Link (-p:EnableSourceLink=false, #279: its map would name
     /// the remote of the game's repository in every .pdb that ships) and import 'sourceRootsTargets', the file of
-    /// managed_export_source_roots_targets() (-p:CustomAfterMicrosoftCommonTargets), so the source paths the
+    /// managed_build_targets() (-p:CustomAfterMicrosoftCommonTargets), so the source paths the
     /// compiler records are mapped to /_/, /_1/, ... for a project in a git repository with a commit and for one
     /// without; the editor's and the engine's own builds pass neither and keep the real paths a debugger needs.
     /// Both compile below 'artifactsDirectory' (--artifacts-path, follow-up FU-ARTIFACTS), which the bootstrap's

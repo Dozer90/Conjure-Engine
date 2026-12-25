@@ -268,7 +268,7 @@ set_source_files_properties(
 # project has none), and Scripts/Behaviour.cs.template and Scripts/Empty.cs.template, the script script.create writes
 # after substituting {NAMESPACE} and {NAME}. The .template extension keeps those two out of every **/*.cs glob, and
 # they sit outside Game/, which tests copy into a project's scripts/. This generated header embeds each file as a raw
-# string literal, the pattern of export_source_roots.targets (engine/src/engine/CMakeLists.txt). Editing a file re-runs
+# string literal, the pattern of managed_build.targets (engine/src/engine/CMakeLists.txt). Editing a file re-runs
 # the configure; the header is rewritten only when a text changes. It exists in every configuration, since
 # script.create does without scripting and without the managed build. The texts hold ';', so they stay quoted.
 set(editorTemplateConstants GAME_PROJECT_TEMPLATE BEHAVIOUR_SCRIPT_TEMPLATE EMPTY_SCRIPT_TEMPLATE)

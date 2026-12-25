@@ -1041,7 +1041,12 @@ nav:
                   - "startup_problem": handbook/engine/engine/project/startup-problem.md
                   - "ui_project_settings": handbook/engine/engine/project/ui-project-settings.md
                   - "ui_text_settings": handbook/engine/engine/project/ui-text-settings.md
-              - "project_scripts.h": handbook/engine/engine/project-scripts.md
+              - "project_scripts.h":
+                  - handbook/engine/engine/project-scripts.md
+                  - "script_build_changes": handbook/engine/engine/project-scripts/script-build-changes.md
+                  - "script_build_input": handbook/engine/engine/project-scripts/script-build-input.md
+                  - "script_build_inputs": handbook/engine/engine/project-scripts/script-build-inputs.md
+                  - "script_build_list": handbook/engine/engine/project-scripts/script-build-list.md
               - "ui_event_router.h":
                   - handbook/engine/engine/ui-event-router.md
                   - "game_ui_surface": handbook/engine/engine/ui-event-router/game-ui-surface.md

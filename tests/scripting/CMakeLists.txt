@@ -72,6 +72,7 @@ conjure_add_test_module(scripting_slow
         scripting_test_support.cpp
         scripting_test_support.h
         slow/test_dotnet_publish.cpp
+        slow/test_managed_build_check.cpp
         slow/test_managed_build_scripts.cpp
     DEPS conjure::scripting
     LABELS scripting;dotnet;slow

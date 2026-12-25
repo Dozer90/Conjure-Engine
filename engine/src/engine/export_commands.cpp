@@ -1,8 +1,7 @@
 #include "engine/export_commands.h"
 
-#include "engine/export_source_roots_targets.h"
-
 #include "conjure/engine/log_category.h"
+#include "conjure/engine/project_scripts.h"
 
 #include "conjure/core/assert.h"
 #include "conjure/core/error.h"
@@ -42,12 +41,10 @@ namespace {
     // (follow-up FU-ARTIFACTS): it lies below the export's artifacts directory, by default in the system's temporary
     // directory outside every repository, where no root of source control covers the generated sources and the .pdb
     // the CodeView entry names. The paths go through MSBuild's Escape so that the item Include takes them
-    // literally, never as a list or a wildcard. The file is engine/src/engine/export_source_roots.targets, embedded
-    // through a header the configure generates; the publish of the prebuilt SDK (conjure_managed_sdk_export,
-    // managed/CMakeLists.txt, owner decision OWN-INSTALL) imports the same file.
-    constexpr std::string_view SOURCE_ROOTS_TARGETS = conjure::engine::detail::EXPORT_SOURCE_ROOTS_TARGETS;
-
-    constexpr std::string_view SOURCE_ROOTS_FILE_NAME = "conjure_export_source_roots.targets";
+    // literally, never as a list or a wildcard. The file is engine/src/engine/managed_build.targets
+    // (managed_build_targets()); the publish of the prebuilt SDK (conjure_managed_sdk_export, managed/CMakeLists.txt,
+    // owner decision OWN-INSTALL) imports the same file.
+    constexpr std::string_view BUILD_TARGETS_FILE_NAME = "managed_build.targets";
 
     // The flag changes no input MSBuild's incremental check looks at, so a build sharing its intermediates with a
     // build without the flag reuses the assembly that one compiled: an export after a Release script.compile would
@@ -55,7 +52,7 @@ namespace {
     // (code sweep F776). Both commands therefore compile below the export's artifacts directory (follow-up
     // FU-ARTIFACTS: before it the publish used managed/Directory.Build.props' default, build/managed_artifacts of
     // the engine's source tree), and inside it into a pivot no build without the flag uses, in case the caller
-    // named a folder other builds use too. SOURCE_ROOTS_TARGETS maps the intermediate directories wherever they lie.
+    // named a folder other builds use too. The targets map the intermediate directories wherever they lie.
     constexpr std::string_view EXPORT_PIVOT_PREFIX = "release_export_";
 
     // The folder of the staging directory the commands compile in when the settings name no artifacts directory.
@@ -299,10 +296,6 @@ managed_export_staging &managed_export_staging::operator=(managed_export_staging
 /*===========================================================================*/
 // Public functions
 
-std::string_view conjure::engine::managed_export_source_roots_targets() noexcept {
-    return SOURCE_ROOTS_TARGETS;
-}
-
 core::result<managed_export_staging> managed_export_staging::create(const std::filesystem::path &directory) {
     std::error_code error = {};
     const bool created = std::filesystem::create_directory(core::native_path(directory), error);
@@ -323,7 +316,8 @@ core::result<managed_export_staging> managed_export_staging::create(const std::f
     managed_export_staging staging(directory);
     const std::filesystem::path file = staging.source_roots_targets();
     std::ofstream stream(core::native_path(file), std::ios::binary | std::ios::trunc);
-    stream.write(SOURCE_ROOTS_TARGETS.data(), static_cast<std::streamsize>(SOURCE_ROOTS_TARGETS.size()));
+    const std::string_view targets = managed_build_targets();
+    stream.write(targets.data(), static_cast<std::streamsize>(targets.size()));
     stream.close();
     if (!stream) {
         return core::error(core::error_code::IO_FAILURE, std::format("cannot write '{}'", display(file)));
@@ -332,7 +326,7 @@ core::result<managed_export_staging> managed_export_staging::create(const std::f
 }
 
 std::filesystem::path managed_export_staging::source_roots_targets() const {
-    return mDirectory / SOURCE_ROOTS_FILE_NAME;
+    return mDirectory / BUILD_TARGETS_FILE_NAME;
 }
 
 std::filesystem::path managed_export_staging::artifacts_directory() const {

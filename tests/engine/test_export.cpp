@@ -31,6 +31,7 @@
 #include "conjure/engine/engine_error.h"
 #include "conjure/engine/export.h"
 #include "conjure/engine/project.h"
+#include "conjure/engine/project_scripts.h"
 #include "conjure/modules/module_abi.h"
 #include "conjure/modules/module_consumer.h"
 #include "conjure/modules/module_error.h"
@@ -2141,7 +2142,7 @@ TEST_SUITE("engine/export") {
     TEST_CASE(
       "export_pipeline - the source roots file adds the project's directory only when source control gave none"
     ) {
-        const std::string_view targets = managed_export_source_roots_targets();
+        const std::string_view targets = managed_build_targets();
         // Between source control filling SourceRoot and the SDK mapping the roots, and only in a build that maps.
         CHECK(targets.find("BeforeTargets=\"InitializeSourceRootMappedPaths\"") != std::string_view::npos);
         CHECK(targets.find("'$(DeterministicSourcePaths)' == 'true'") != std::string_view::npos);
@@ -2167,7 +2168,7 @@ TEST_SUITE("engine/export") {
         // The intermediates moved to the export's artifacts directory, by default below the system's temporary
         // directory: in a git repository with a commit, whose root source control gives, the generated sources and
         // the .pdb path would keep that folder unless the intermediate directory is a root of its own there too.
-        const std::string_view targets = managed_export_source_roots_targets();
+        const std::string_view targets = managed_build_targets();
         const usize conditional =
           targets.find("<ItemGroup Condition=\"'@(_ConjureExportControlledSourceRoot)' == ''\">");
         REQUIRE(conditional != std::string_view::npos);
@@ -2313,7 +2314,7 @@ TEST_SUITE("engine/export") {
             CHECK(staging.directory() == staged);
             CHECK(staging.source_roots_targets().parent_path() == staged);
             REQUIRE(std::filesystem::is_regular_file(staging.source_roots_targets()));
-            CHECK(file_text(staging.source_roots_targets()) == managed_export_source_roots_targets());
+            CHECK(file_text(staging.source_roots_targets()) == managed_build_targets());
             // The default artifacts directory of step 3 lies inside it and is left for dotnet to create; what dotnet
             // writes there goes with the staging directory.
             CHECK(staging.artifacts_directory().parent_path() == staged);
