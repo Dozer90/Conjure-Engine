@@ -3134,7 +3134,7 @@ TEST_SUITE("assets/asset_database") {
         CHECK(snapshot_writes() == 4);
     }
 
-    TEST_CASE("regression - #366 shutdown with a deferred refusal keeps both the prior owner and a cache repair") {
+    TEST_CASE("regression - #366 saving a cache repair keeps a deferred refusal through edits and shutdown") {
         using operation = probe_file_system::operation;
         pipeline_fixture fixture(PROBED_DATABASE);
         core::vfs::memory_file_system content = {};
@@ -3150,7 +3150,7 @@ TEST_SUITE("assets/asset_database") {
         const asset_id body = database.find_by_path("assets://robot.ta#Body").value();
         const asset_id river = database.find_by_path("assets://river.ta").value();
 
-        // The previous snapshot is the only evidence that robot must still be told about losing Body.
+        // Another source takes Body. Robot must be told even if a save records the change before its turn.
         asset_meta committed = {};
         committed.id = test_id(1);
         committed.importerId = std::string(test_importer::ID);
@@ -3159,15 +3159,37 @@ TEST_SUITE("assets/asset_database") {
         CONJURE_REQUIRE_OK(content.write_file("kit.ta", bytes_of("sub Body\nkit")));
         CONJURE_REQUIRE_OK(write_asset_meta(content, "kit.ta.meta", committed));
         damage_cached_payload(fixture, river);
-        CONJURE_REQUIRE_OK(database.scan());
+        bool writable = true;
+        bool edit = false;
+        bool held = false;
+        SUBCASE("the repair alone saves the refusal") {}
+        SUBCASE("repairing a third file saves again") {
+            edit = true;
+        }
+        SUBCASE("the repair of the third file is saved at the end of a hold") {
+            edit = true;
+            held = true;
+        }
+        SUBCASE("a refused write keeps the old owner and explains the lost request") {
+            writable = false;
+        }
+        if (edit) {
+            fixture.write_source("note.ta", "note");
+            CONJURE_REQUIRE_OK(fixture.fileSystem->write_file("assets/note.ta.meta", bytes_of("<<<<<<<")));
+            conjure::testing::log_capture errors = {};
+            errors.allow_errors();
+            CONJURE_REQUIRE_OK(database.scan());
+            const auto note = database.find_by_path("assets://note.ta");
+            REQUIRE(note.has_value());
+            CHECK(database.status_of(*note) == asset_record_status::META_INVALID);
+        } else {
+            CONJURE_REQUIRE_OK(database.scan());
+        }
         database.defer_stale_imports();
         REQUIRE(database.is_import_deferred(robot));
         REQUIRE_FALSE(database.is_import_deferred(river));
         fixture.probe.reset_counts();
-        bool writable = true;
-        SUBCASE("the repair is saved without publishing the new owner") {}
-        SUBCASE("a refused write keeps the old owner and explains the lost request") {
-            writable = false;
+        if (!writable) {
             fixture.probe.fail_call(operation::WRITE_FILE_ATOMIC, "db.bin", 1);
         }
         fixture.manager->swap_source(std::make_unique<cache_asset_source>(*database.cache(), database));
@@ -3181,16 +3203,29 @@ TEST_SUITE("assets/asset_database") {
             CHECK(logs.contains(core::log_level::WARN, "cannot save cache repair") == !writable);
             CHECK(database.is_stale(river) == writable);
         }
+        if (edit) {
+            write_committed_meta(*fixture.fileSystem, "assets/note.ta", 8);
+            if (held) {
+                database.hold_snapshot();
+            }
+            CONJURE_REQUIRE_OK(database.add_file("assets://note.ta"));
+            if (held) {
+                CHECK(fixture.probe.count(operation::WRITE_FILE_ATOMIC, "db.bin") == 1);
+                CONJURE_REQUIRE_OK(database.release_snapshot());
+            }
+            REQUIRE(database.is_import_deferred(robot));
+        }
         fixture.manager->shutdown();
         database.stop_deferring_imports();
-        CHECK(fixture.probe.count(operation::WRITE_FILE_ATOMIC, "db.bin") == 1);
+        CHECK(fixture.probe.count(operation::WRITE_FILE_ATOMIC, "db.bin") == (edit ? 2u : 1u));
 
         asset_database restarted(*fixture.fileSystem, fixture.importers, fixture.manager->types(), &fixture.jobs);
         CONJURE_REQUIRE_OK(restarted.add_mount("assets", "assets"));
         CONJURE_REQUIRE_OK(restarted.add_mount("engine", "", content, true));
         CONJURE_REQUIRE_OK(restarted.open(".conjure/cache", "test"));
-        REQUIRE(restarted.find(body).has_value());
-        CHECK(restarted.find(body)->parentId == robot);
+        if (edit) {
+            CHECK(restarted.find_by_path("assets://note.ta") == test_id(8));
+        }
         CONJURE_REQUIRE_OK(restarted.scan());
         CHECK(restarted.is_stale(robot));
         CHECK(restarted.is_stale(river) == writable);
