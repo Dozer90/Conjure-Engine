@@ -185,9 +185,9 @@ that still cannot be read after that is the member's failure.
 
 Without hot reload a corrupt cache read fails the load once. The manager's cache repair hook runs on the main thread,
 including for blocking loads before the first update. The database marks the source for reimport and saves the same
-flag as for a change of importer. Damaged parts of one source share a request. While a deferred import still needs
-proof that another source lost a part, only the flag changes in the previous snapshot. If the write fails the load
-warning explains why the request was lost. The next import or start repairs the source once. Further damage after
+flag as for a change of importer. Damaged parts of one source share a saved request. An intervening save also marks
+any source whose import still needs to report a lost part. If the write fails, each failed load warns about its
+own asset and the lost request. The next import or start repairs the source once. Further damage after
 that repair can request another import at the following start. Scans still read only blob headers and sizes.
 
 The size and write time in a record are those the source file had when the record's hash was taken: by a scan, by
