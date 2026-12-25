@@ -1,5 +1,6 @@
 #pragma once
 
+#include "physics/body_record.h"
 #include "physics/jolt_include.h"
 #include "physics/warn_limiter.h"
 
@@ -111,6 +112,7 @@ namespace conjure::physics {
             std::atomic<u32> mStayDrops = 0;
             std::atomic<u32> mSlotDrops = 0;
             const contact_pair_table *mTracked = nullptr;          // read by the job threads during a step
+            std::span<const body_record> mRecords = {};           // immutable until the Jolt jobs join
             u64 mStep = 0;
             u64 mStaySalt = 0;
             untracked_pairs mUntracked = untracked_pairs::AS_RECORDED;
@@ -143,6 +145,11 @@ namespace conjure::physics {
             /// The pair table the owner keeps. The listener reads it during a step, which never changes it.
             /// </summary>
             void bind_pairs(const contact_pair_table *tracked) noexcept;
+
+            /// <summary>
+            /// Borrow the body table indexed by Jolt id only during an update with characters.
+            /// </summary>
+            void bind_characters(std::span<const body_record> records) noexcept;
 
             /// <summary>
             /// Called by the owner before a step, with what the step does about the PERSISTED record of a
@@ -210,6 +217,12 @@ namespace conjure::physics {
             void OnContactRemoved(const JPH::SubShapeIDPair &subShapePair) override;
 
         private:
+            void apply_surface_velocity(
+              const JPH::Body &body1,
+              const JPH::Body &body2,
+              const JPH::ContactManifold &manifold,
+              JPH::ContactSettings &settings
+            ) const noexcept;
             void record(const raw_contact &contact) noexcept;
             void count_drop(raw_contact_rank rank) noexcept;
     };

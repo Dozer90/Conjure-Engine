@@ -247,6 +247,9 @@ void physics_world::step(f32 fixedDeltaTime) {
     if (s.world != nullptr) {
         s.step_characters(fixedDeltaTime);
     }
+    if (s.characterCount != 0) {
+        s.contacts.bind_characters(s.records);
+    }
     JPH::EPhysicsUpdateError error = JPH::EPhysicsUpdateError::None;
     s.jobSystem.run_parallel([&]() {
         error = s.physicsSystem->Update(
@@ -257,6 +260,7 @@ void physics_world::step(f32 fixedDeltaTime) {
         );
     });
 
+    s.contacts.bind_characters({});
     s.busy.store(false, std::memory_order_release);
     if (error != JPH::EPhysicsUpdateError::None) {
         ++s.stats.updateErrors;
@@ -631,7 +635,12 @@ void physics_world::state::teleport_row(body_record &row, const math::transform 
         } else {
             // Turned on the spot, which is how gameplay turns a character (the engine never does): it stands
             // where it stood, so its ground state still holds and the ground goes on carrying it.
-            row.character->SetRotation(jolt::to_jolt(pose.rotation));
+            const JPH::Quat rotation = jolt::to_jolt(pose.rotation);
+            if (row.character->GetRotation().RotateAxisY() != rotation.RotateAxisY()) {
+                // Tilting can take the head out from under something. Yaw around the capsule cannot.
+                note_support_gone(support_state_of(row));
+            }
+            row.character->SetRotation(rotation);
         }
     } else {
         // The body takes itself from under what sleeps on it, and may land in what sleeps elsewhere (#348).
@@ -660,8 +669,10 @@ void physics_world::state::reposition_character(
   const math::vec3 &position,
   const math::quat &rotation
 ) {
+    const support_state before = support_state_of(row);
     row.character->SetPosition(jolt::to_jolt(position));
     row.character->SetRotation(jolt::to_jolt(rotation));
+    note_support_change(before, support_state_of(row));
     // The character keeps the ground state of the place it left until its next update, so the step that
     // follows must not carry it with that ground's velocity, and what it carried so far ends here (code sweep
     // F421). Only the horizontal carrying ends: the vertical rule of that step still reads the stale ground.
@@ -922,7 +933,7 @@ void physics_world::state::apply_character_command(body_record &row, const body_
     switch (command.type) {
         case body_command::kind::CHARACTER_MOVE:
             // Kept in the row: the push declares character_controller as a read.
-            row.desiredVelocity = command.vectorA;
+            row.stepVelocity = command.vectorA;
             row.hasDesiredVelocity = true;
             return;
         case body_command::kind::TELEPORT:

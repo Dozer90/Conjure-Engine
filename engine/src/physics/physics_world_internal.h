@@ -269,7 +269,7 @@ namespace conjure::physics {
         const JPH::Shape *shape = nullptr;
         u8 layer = 0;
         bool solid = false;       // false also for a row that has no body in the broad phase
-        JPH::BodyID body = {};    // the body this is about, set for every BODY row
+        JPH::BodyID body = {};    // the body this is about, including a character's inner capsule
     };
 
     /// <summary>
@@ -649,9 +649,8 @@ namespace conjure::physics {
         void destroy_all_bodies();
 
         /// <summary>
-        /// What the row's body is to the bodies around it at this moment. Not solid for a character and for
-        /// a body that is not in the broad phase. Owner thread, outside PhysicsSystem::Update: the body is
-        /// read without a lock.
+        /// What supports neighbours at this moment. The inner capsule of a character is solid too.
+        /// The owner reads the body without a lock, outside PhysicsSystem::Update.
         /// </summary>
         [[nodiscard]] support_state support_state_of(const body_record &row) const noexcept;
 
