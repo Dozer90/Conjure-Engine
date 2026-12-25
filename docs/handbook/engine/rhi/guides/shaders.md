@@ -150,7 +150,7 @@ float4 ps_main(float4 position : SV_Position) : SV_Target0 {
 | `mul(vector, matrix)` | every matrix in a constant or structured buffer is read row by row on both backends. A column-major matrix uploaded as it is (glm's) arrives transposed, so multiply the vector on the left |
 | Textures and samplers stay global | do not pass a texture or a sampler to a function. The SPIR-V build cannot remove such a parameter, and Vulkan refuses the result. A shared header asks the shader that includes it for a function that does the read, as `shadows.hlsli` does |
 | `register(tN, spaceS)`, `register(bN, spaceS)` | register space `S` is descriptor set `S` on Vulkan; the SPIR-V build shifts bindings so NVRHI finds them without per-shader tables |
-| `CONJURE_D3D12` / `CONJURE_VULKAN` | defined as 1 by the matching build; branch on them only for API differences. `CONJURE_GLSLANG` is defined only when glslang compiles the SPIR-V, for the rare read that must be shaped for it |
+| `CONJURE_D3D12` / `CONJURE_VULKAN` | The matching build defines one as 1. Use them for API differences. `CONJURE_GLSLANG` distinguishes glslang from DXC when compiling SPIR-V. |
 | No Y flip | NVRHI's Vulkan backend flips Y through the viewport; clip-space code is shared |
 
 > [!WARNING]
@@ -158,6 +158,38 @@ float4 ps_main(float4 position : SV_Position) : SV_Target0 {
 > The D3D12 build passes the same layout on the command line, so the mistake shows on one backend and not the
 > other. The engine's tests scan only the engine's own SPIR-V blobs for this, so run your module's shaders on
 > Vulkan as well.
+
+### Match storage images to their views
+
+The element type of an HLSL `RWTexture2D` describes the value the shader writes. For example,
+`float` can write either a half-precision float or a normalised byte. Vulkan also needs the format
+of the bound image view. An inferred `R32f` for either view makes the result undefined.
+
+Include `common.hlsli` and put the matching macro immediately before the declaration. The horizontal
+ambient occlusion blur writes a half-precision value.
+
+```hlsl
+CONJURE_IMAGE_FORMAT_R16F
+RWTexture2D<float> gAmbientOcclusionOut : register(u0, space0);
+```
+
+| Image view | Macro | Expected SPIR-V image format |
+| --- | --- | --- |
+| `R16_FLOAT` | `CONJURE_IMAGE_FORMAT_R16F` | `R16f` |
+| `R8_UNORM` | `CONJURE_IMAGE_FORMAT_R8` | `R8` |
+| `RGBA16_FLOAT` | `CONJURE_IMAGE_FORMAT_RGBA16F` | `Rgba16f` |
+
+For the first row, glslang gets `[[spv::format_r16f]]` and DXC targeting SPIR-V gets
+`[[vk::image_format("r16f")]]`. The macro expands to nothing for DXIL. When two passes bind
+different output formats, give them separate typed declarations and entry points, as in the
+[ambient occlusion blur](../../renderer/guides/renderer-assets.md#shader-programs).
+
+Check the output with `CONJURE_SPIRV_COMPILER=glslang` and again with `CONJURE_SPIRV_COMPILER=dxc`.
+An ignored attribute can leave a valid-looking blob with the wrong format. For each descriptor
+set and binding, follow the variable's pointer to
+`OpTypeImage` and compare the image format operand to the view. The renderer's shader asset
+tests count storage images across the built-in index and check all seven bindings. When adding
+one, add its format check and update the count. Run the pass with Vulkan validation enabled too.
 
 ## The index and the blob columns
 
