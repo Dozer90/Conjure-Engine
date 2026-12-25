@@ -348,7 +348,7 @@ pages, and only then renders them across the job system.
 `sizes` `"AUTO"` takes the sizes of the glyph list. While there is none it bakes for text of 16 px. It warns only when
 the document takes no list (an engine document, or `glyphs.closure` false) and is silent while a project's list is
 missing, so the first sign is `RASTER_SCALE_MISS` when the text is drawn. The missing glyph of each face is always
-baked.
+baked, though the game UI draws the missing-glyph box in its place.
 
 **Distance fields and contours.** FreeType can make one field of all of a glyph's edges, which is wrong where contours
 overlap, or one of each contour and join them, which is wrong where a shape lies in a hole of another. The bake compares
@@ -356,8 +356,8 @@ the field with the glyph's coverage and keeps the better one. A glyph neither sh
 DYNAMIC draw it as it is.
 
 **A glyph that cannot be baked,** such as one of more than 16 em, which FreeType never renders, is left out with a
-warning that names the first character. The family then no longer claims that character, so a fallback draws it, or the
-missing glyph.
+warning that names the first character. The family then no longer claims that character, so a fallback draws it, or it
+shows as the missing-glyph box.
 
 **What does not fit** fails with `FONT_BAKE_FAILED`, and the message says what to change: a glyph larger than a page,
 more pages than `atlas.maxPages`, more than a million images, no size from 1 to 4096 px, or outlines so heavy that

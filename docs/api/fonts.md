@@ -235,8 +235,8 @@ The sets are:
 | `CJK_UNIFIED` | U+4E00 to U+9FFF |
 | `HANGUL` | U+AC00 to U+D7AF |
 
-A character the font lacks is drawn with a [fallback font](#fallback-fonts). When none has it either, it shows as the
-font's missing-character sign, usually a box. While you work, the Console names it, once for each font and character:
+A character the font lacks is drawn with a [fallback font](#fallback-fonts). When none has it either, it shows as an
+empty box, the same in every font. While you work, the Console names it, once for each font and character:
 
 ```text
 TEXT_CHARACTER_MISSING: neither font Pixel Hero nor its fallbacks have U+20AC (€), so it draws as the missing-character box; add a font that has it to the font document's 'fallback' list

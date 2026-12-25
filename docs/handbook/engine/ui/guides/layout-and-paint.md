@@ -125,9 +125,9 @@ frame. Paint does that in three phases.
    outside the clip are skipped, so a 64 KiB label costs only what it shows. A DYNAMIC glyph, and a
    RASTER one at a baked size, has its pen snapped: to a quarter pixel, which chooses the image, below the family's
    subpixel size, else to a whole pixel. A pixel font snaps to whole pixels at every size, and an SDF glyph or another
-   scaled RASTER one stays where the pen is. A character no font has is glyph 0, the
-   font's own missing-character glyph. The tofu family answers `TOFU` without asking the pool. A label that is fully
-   transparent or has no text looks up nothing.
+   scaled RASTER one stays where the pen is. A character no font has is glyph 0. It
+   answers `TOFU`, as every character of the tofu family does, without asking the pool or the pages, so it draws the
+   same box in every font. A label that is fully transparent or has no text looks up nothing.
 2. **Rasterise.** The pool rasterises the frame's requests once, on the job system when the runtime has one, and
    each `REQUESTED` answer is replaced by the pool's result.
 3. **Draw.** The elements are drawn:

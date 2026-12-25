@@ -25,7 +25,8 @@ without the font programs, so an exported game needs neither the font nor FreeTy
 `fallback` list makes a chain (12.1.16): the cooked family depends on those documents, the loader flattens them depth
 first with each once, and layout takes each character from the first family that has it in the face the text asks for,
 or in that family's regular face. After the chain comes the global fallback (`layout_cache::set_global_fallback`), and a
-character nothing has is the run's own missing glyph, counted and, outside a Distribution build, named once in the log.
+character nothing has is glyph 0 of the run's own family, which the game UI draws as a box; it is counted and, outside a
+Distribution build, named once in the log.
 A DYNAMIC family loads only while a rasteriser is installed.
 
 The glyph pool holds `ui.text.dynamic_pool_pages` pages. While the text of one frame needs more it grows, to four times

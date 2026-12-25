@@ -137,8 +137,9 @@ A font file can hold an outline that takes minutes or gigabytes to draw, so the 
 spends either:
 
 - **A glyph of more than 16 em** is refused when it is measured, since FreeType never renders one. The import of a
-  RASTER or SDF family leaves the glyph out with a warning that names its character, and a fallback or the missing glyph
-  draws that character. A DYNAMIC family warns when the glyph is first drawn, and shows the missing-glyph box.
+  RASTER or SDF family leaves the glyph out with a warning that names its character, and a fallback draws that
+  character, or it shows as the missing-glyph box. A DYNAMIC family warns when the glyph is first drawn, and shows the
+  box too.
 - **A distance field** costs the outline's lines times the pixels round each, and a joined one memory for every contour.
   `render_sdf` refuses a field of more than 2^27 distances or 64 MiB. RASTER and DYNAMIC still draw such a glyph.
 

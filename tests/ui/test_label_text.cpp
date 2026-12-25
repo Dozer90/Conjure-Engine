@@ -361,8 +361,8 @@ TEST_SUITE("ui/label_text") {
         CHECK(logs.count(core::log_level::WARN) == text::testing::reports(1));
     }
 
-    TEST_CASE("label - a baked family draws its own missing glyph for a character it lacks or could not bake, and the "
-              "tofu box when it could not bake that glyph either") {
+    TEST_CASE("label - a baked family draws the tofu box for a character it lacks or could not bake, whether or not it "
+              "holds its font's own missing glyph") {
         for (const bool missingBaked : {true, false}) {
             CAPTURE(missingBaked);
             paint_rig rig = {};
@@ -377,12 +377,11 @@ TEST_SUITE("ui/label_text") {
                   }
                 );
             }
-            // 'Z' is not in the font, and the rasteriser refused '!' at the import: glyph 0 for both, or a box of
-            // four sides for each.
+            // 'Z' is not in the font, and the rasteriser refused '!' at the import: a box of four sides for each.
             static_cast<void>(rig.show(screen_json(label_test_node(2, "a Z!", 20.0f))));
             rig.frame();
-            CHECK(rig.quads_of(draw_material::SDF_TEXT) == (missingBaked ? 3 : 1));
-            CHECK(rig.quads_of(draw_material::SOLID) == (missingBaked ? 0 : 8));
+            CHECK(rig.quads_of(draw_material::SDF_TEXT) == 1);
+            CHECK(rig.quads_of(draw_material::SOLID) == 8);
         }
     }
 

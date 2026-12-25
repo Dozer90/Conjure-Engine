@@ -232,7 +232,6 @@ namespace conjure::ui::detail {
                 glyph_slot slot = source.slot;
                 slot.baseline = baseline;
                 slot.advance = advance;
-                slot.missing = glyph.glyph == 0;
                 u8 phase = 0;
                 if (!source.baked.snapsPen) {
                     slot.x = penX;
@@ -245,8 +244,9 @@ namespace conjure::ui::detail {
                     slot.x = std::round(penX);
                 }
 
-                // Glyph 0 of a family that loaded is its font's own missing-character glyph (12.1.16).
-                if (from.is_tofu()) {
+                // A character no font has draws the same box in every font, whatever its font's own glyph 0 looks like
+                // (12.1.16).
+                if (glyph.glyph == 0 || from.is_tofu()) {
                     slot.lookup = {.status = text::glyph_lookup_status::TOFU};
                 } else if (!source.atlas.empty()) {
                     slot.lookup = label_baked_glyph(source.atlas, source.baked, glyph.glyph, phase, glyph.face);
@@ -334,10 +334,6 @@ namespace conjure::ui::detail {
                     label_draw_tofu(run, slot, out);
                     break;
                 case text::glyph_lookup_status::EMPTY:
-                    if (slot.missing) {
-                        label_draw_tofu(run, slot, out);
-                    }
-                    break;
                 case text::glyph_lookup_status::REQUESTED:
                     break;
             }

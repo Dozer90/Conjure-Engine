@@ -141,9 +141,9 @@ in its regular one.
 ([Running the game UI](../../ui/guides/running-game-ui.md#providers)). Another family forgets every cached run, so the
 caller measures its text again. Text of the tofu family itself stays tofu.
 
-A character nothing has is glyph 0 of the run's own family, its missing-character glyph. `missing_characters()` counts
-them over every run laid out; a run found in the cache counts no more. Outside a Distribution build the log names each
-one once for a family, at most 256 for a cache:
+A character nothing has is glyph 0 of the run's own family. It takes that glyph's advance, and the game UI draws the
+missing-glyph box in it. `missing_characters()` counts them over every run laid out; a run found in the cache counts no
+more. Outside a Distribution build the log names each one once for a family, at most 256 for a cache:
 
 ```text
 TEXT_CHARACTER_MISSING: neither font Pixel Hero nor its fallbacks have U+20AC (€), so it draws as the missing-character box; add a font that has it to the font document's 'fallback' list

@@ -496,13 +496,13 @@ TEST_SUITE("ui/ui_runtime") {
         const u32 glyphs = plain.fake.counters().glyphsRendered;
 
         text::glyph_pool_desc pool = {};
-        pool.requestCapacity = 2;
+        pool.requestCapacity = 1;       // the font has two of the characters the HUD shows
         runtime_rig rig(pool);
         rig.create_shown();
         const draw_data &drawn = CONJURE_REQUIRE_NOT_NULL(rig.runtime.draw_data_of(GAME_CONTEXT));
         CHECK(drawn.vertices.size() < whole);
         CHECK(rig.runtime.glyph_pool().stats().unansweredRequests > 0);
-        for (u32 frame = 0; frame < glyphs / 2 + 1; ++frame) {
+        for (u32 frame = 0; frame < glyphs + 1; ++frame) {
             rig.frame();
         }
         CHECK(drawn.vertices.size() == whole);

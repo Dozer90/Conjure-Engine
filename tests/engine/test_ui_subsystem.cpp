@@ -1388,7 +1388,7 @@ TEST_SUITE("engine/ui_subsystem") {
         CHECK_FALSE(logs.contains("TEXT_CHARACTER_MISSING"));
         app.stop_game_ui();
 
-        // The next Play has it off: the letter is the RASTER font's own missing glyph.
+        // The next Play has it off: the letter draws as the missing-glyph box, which is no text command.
         settings.engineFontFallback = false;
         CONJURE_REQUIRE_OK(app.start_game_ui(settings));
         ui_subsystem_show_hud(app);

@@ -80,7 +80,6 @@ namespace conjure::ui::detail {
         u32 pageSize = text::GLYPH_POOL_PAGE_SIZE;
         text_effect effect = {};                // SDF_TEXT only
         draw_material material = draw_material::COVERAGE_TEXT;
-        bool missing = false;                   // the missing-character glyph, which draws a box when it has no ink
     };
 
     /// <summary>
