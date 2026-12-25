@@ -17,7 +17,7 @@ kind: header
 
 | File | Description |
 |---|---|
-| [`ui::property_draw_context`](property-drawer/ui-property-draw-context.md) | What a drawer receives: the field description (attributes drive limits, steps, units and tooltips), how the row reads, the marks its fields take and where it draws. |
+| [`ui::property_draw_context`](property-drawer/ui-property-draw-context.md) | What a drawer receives: the field description (attributes drive limits, steps and units), how the row reads, the marks its fields take and where it draws. The texts must outlive the draw. |
 | [`ui::property_drawer_registry::field_walk`](property-drawer/ui-property-drawer-registry-field-walk.md) | Where a path-aware draw is: the path and the pointer of the value being drawn, extended and cut back as the walk goes down and up, and what the caller gave it. |
 | [`ui::property_field`](property-drawer/ui-property-field.md) | A field a path-aware <code>draw_object</code> or <code>draw_json</code> draws, as its caller&#x27;s marks see it. The views are valid during the call only. |
 | [`ui::property_field_marks`](property-drawer/ui-property-field-marks.md) | What a field&#x27;s row shows during play: its marks (the change dot, the persisted mark of its values, its pin), the pin&#x27;s and the dot&#x27;s tooltips and, for a vector kept in part, the components a pin keeps (bit k: component k shows the persisted mark alone). The texts must outlive the draw. |

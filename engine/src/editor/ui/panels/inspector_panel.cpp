@@ -2,7 +2,9 @@
 
 #include "editor/core/commands/command_support.h"
 #include "editor/core/component_access.h"
+#include "editor/core/property_help.h"
 #include "editor/kit/widget_look.h"
+#include "editor/ui/copy_name_menu.h"
 #include "editor/ui/display_text.h"
 #include "editor/ui/ui_common.h"
 
@@ -16,6 +18,8 @@
 #include "conjure/assets/asset_database.h"
 #include "conjure/assets/asset_slot.h"
 #include "conjure/assets/asset_types.h"
+#include "conjure/core/reflect/field_info.h"
+#include "conjure/core/reflect/type_info.h"
 #include "conjure/scene/components.h"
 #include "conjure/scene/hierarchy.h"
 #include "conjure/scene/prefab.h"
@@ -76,11 +80,9 @@ namespace conjure::editor::ui {
         constexpr std::string_view SETTINGS_TEXT = "Inspector settings";
         constexpr std::string_view SETTINGS_ICON = "action.more";
 
-        // The Entity section's title and its rows' labels and tooltips (items 13 and 13a).
+        // The Entity section's title and its rows' labels (items 13 and 13a).
         constexpr std::string_view ENTITY_SECTION_TITLE = "Entity";
         constexpr std::string_view LAYER_LABEL = "Layer";
-        constexpr std::string_view LAYER_HINT =
-          "The entity's layer: a group for scripts and the editor, not what a camera draws";
         constexpr std::string_view GUID_LABEL = "Guid";
 
         // The Entity section pin's texts: what it persists is listed by the components' names (item 13a).
@@ -93,6 +95,19 @@ namespace conjure::editor::ui {
 
         // The axis names of a reflected vector's components in a property path ("position.y", item 14e).
         constexpr std::array<char, 4> AXIS_NAMES = {'x', 'y', 'z', 'w'};
+
+        /// <summary>
+        /// The help of a field of one of the scene's own components, whose row the panel draws itself.
+        /// </summary>
+        [[nodiscard]] std::string_view own_field_help(
+          const ecs::component_registry &registry,
+          ecs::component_id component,
+          std::string_view fieldName
+        ) {
+            const core::reflect::type_info *type = access::reflection_of(registry, component);
+            const core::reflect::field_info *field = type != nullptr ? type->find_field(fieldName) : nullptr;
+            return field != nullptr ? help::field_text(*type, *field) : std::string_view();
+        }
 
         /// <summary>
         /// A pin's tooltip (and accessible name) for each pin_state of one kind of target, indexed by the state.
@@ -1220,11 +1235,13 @@ namespace conjure::editor::ui {
         // Advanced: the guid in full, read only, and the entity's own components, each a group of its fields under its
         // registered name (their rows' keys never meet), without pins.
         {
-            const kit::property_row row(section, GUID_KEY, {.label = GUID_LABEL, .readOnly = true});
+            const std::string_view hint = own_field_help(context.components(), ids.guid, "value");
+            const kit::property_row row(section, GUID_KEY, {.label = GUID_LABEL, .hint = hint, .readOnly = true});
             const kit::id_scope values(guid.to_string());
             std::string text = guid.to_string();
             const kit::text_field_props field = {.role = kit::type_role::MONO, .marks = row.field_marks()};
             (void) kit::text_field(INSPECTOR_PANEL_VALUE_KEY, text, field, row.line(0));
+            draw_copy_name_menu(row.menu_requested(), COPY_FIELD_NAME_ITEM, "guid.value");
         }
         for (const ecs::component_id id : {ids.parent, ids.prefabInstance, ids.prefabLink}) {
             if (scene.world().has_raw(entity, id)) {
@@ -1253,7 +1270,7 @@ namespace conjure::editor::ui {
         // layer component (one play added makes it pinnable).
         kit::property_row_props props = {};
         props.label = LAYER_LABEL;
-        props.hint = LAYER_HINT;
+        props.hint = own_field_help(context.components(), scene.ids().layer, "index");
         props.changeLabel = CHANGED_TEXT;
         pin_state state = pin_state::OFF;
         if (playing && live != nullptr) {
@@ -1285,6 +1302,7 @@ namespace conjure::editor::ui {
         const kit::id_scope values(guid.to_string());
         const kit::enum_field_props field = {.names = shown, .marks = row.field_marks()};
         const kit::edit_result chosen = kit::enum_field(INSPECTOR_PANEL_VALUE_KEY, selected, field, row.line(0));
+        draw_copy_name_menu(row.menu_requested(), COPY_FIELD_NAME_ITEM, "layer.index");
         if (!chosen.committed || selected == current || entity.is_null() || selected >= shown.size()) {
             return;
         }

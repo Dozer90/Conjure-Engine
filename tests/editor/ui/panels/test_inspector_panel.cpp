@@ -10,6 +10,10 @@
 #include "ui/draw_test_support.h"
 #include "ui/panel_test_support.h"
 
+#include "editor/core/component_access.h"
+#include "editor/core/property_help.h"
+#include "editor/ui/copy_name_menu.h"
+
 #include "conjure/assets/asset_manager.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/reflect/reflect.h"
@@ -76,7 +80,7 @@ namespace inspector_test {
 
 CONJURE_REFLECT_STRUCT(inspector_test::band, "test.inspector_band", CONJURE_FIELD(low), CONJURE_FIELD(high));
 CONJURE_REFLECT_STRUCT(inspector_test::mixer, "test.inspector_mixer",
-    CONJURE_FIELD(volume),
+    CONJURE_FIELD(volume, .tooltip = "How loud the mixer is."),
     CONJURE_FIELD(tone),
     CONJURE_FIELD(stages),
     CONJURE_FIELD(weights));
@@ -2304,6 +2308,147 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         CHECK(row_in(ENTITY_SECTION, inspector_panel::LAYER_KEY) == nullptr);
         activate(editor, panel, scope, section_of(ENTITY_SECTION)->id);
         CHECK(row_in(ENTITY_SECTION, inspector_panel::LAYER_KEY) != nullptr);
+    }
+
+    TEST_CASE("inspector_panel - resting on a property says what it does, and a right click copies its exact name") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Crate");
+        (void) editor.ok("component.add", core::json::object({{"entity", guid}, {"type", "sprite"}}));
+        (void) editor.ok("component.add", core::json::object({{"entity", guid}, {"type", "camera"}}));
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        panel.set_advanced(true);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        capture_clipboard();
+        constexpr std::string_view CAMERA = "conjure.renderer.camera";
+        struct property {
+            std::string_view section = {};
+            std::string_view key = {};          // the row's or the group's
+            std::string_view component = {};    // the field's type
+            std::string_view field = {};
+            std::string_view name = {};         // what the menu copies
+        };
+        // A number, a vector, a choice, an asset, a flag, a group, a field inside it, the Layer row and the read-only
+        // Guid.
+        constexpr std::array<property, 9> PROPERTIES = {{
+            {SPRITE, "/order", SPRITE, "order", "order"},
+            {TRANSFORM, "/position", TRANSFORM, "position", "position"},
+            {SPRITE, "/space", SPRITE, "space", "space"},
+            {SPRITE, "/texture", SPRITE, "texture", "texture"},
+            {CAMERA, "/isMain", CAMERA, "isMain", "isMain"},
+            {CAMERA, "/cameraData", CAMERA, "cameraData", "cameraData"},
+            {CAMERA, "/cameraData/projection", "conjure.renderer.camera_data", "projection", "cameraData.projection"},
+            {ENTITY_SECTION, inspector_panel::LAYER_KEY, LAYER, "index", "layer.index"},
+            {ENTITY_SECTION, inspector_panel::GUID_KEY, "conjure.scene.guid", "value", "guid.value"},
+        }};
+        const ecs::component_registry &registry = editor.context().components();
+        const ecs::component_id cameraId = registry.find(core::string_id(CAMERA));
+        const core::reflect::type_info *camera = access::reflection_of(registry, cameraId);
+        REQUIRE(camera != nullptr);
+        for (const property &entry : PROPERTIES) {
+            CAPTURE(entry.key);
+            const core::reflect::type_info *type =
+              access::reflection_of(registry, registry.find(core::string_id(entry.component)));
+            if (type == nullptr) {
+                type = camera->find_field("cameraData")->structType;
+            }
+            REQUIRE(type != nullptr);
+            const core::reflect::field_info *field = type->find_field(entry.field);
+            REQUIRE(field != nullptr);
+            const std::string_view text = help::field_text(*type, *field);
+            REQUIRE_FALSE(text.empty());
+            const auto label = [&]() {
+                const kit::record_item *row = row_in(entry.section, entry.key);
+                if (row == nullptr) {
+                    row = in_section(entry.section, kit::widget_kind::PROPERTY_GROUP, entry.key);
+                }
+                REQUIRE(row != nullptr);
+                return math::vec2(row->bounds.min.x + 40.0f, row->bounds.centre().y);
+            };
+            const math::vec2 over = label();
+            ImGui::GetIO().AddMousePosEvent(over.x, over.y);
+            for (int frame = 0; frame < 60; ++frame) {
+                draw(editor, panel, scope);
+            }
+            const std::span<const kit::record_item> items = record().items();
+            CHECK(std::any_of(items.begin(), items.end(), [&](const kit::record_item &item) {
+                return text_of(item) == text;
+            }));
+            gClipboard.clear();
+            right_click(editor, panel, scope, label());
+            click_menu_item(editor, panel, scope, COPY_FIELD_NAME_ITEM);
+            CHECK(gClipboard == entry.name);
+        }
+    }
+
+    TEST_CASE("inspector_panel - a field of a component a game's own module brings shows the tooltip the module gave "
+      "it, to an AI tool as well") {
+        editor_test::headless_editor editor = {};
+        register_mixer(editor);
+        const std::string guid = editor.create_entity("Mixer");
+        (void) editor.ok("component.add", core::json::object({{"entity", guid}, {"type", std::string(MIXER)}}));
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        constexpr std::string_view TOOLTIP = "How loud the mixer is.";
+        const kit::record_item *row = row_in(MIXER, "/volume");
+        REQUIRE(row != nullptr);
+        ImGui::GetIO().AddMousePosEvent(row->bounds.min.x + 40.0f, row->bounds.centre().y);
+        for (int frame = 0; frame < 60; ++frame) {
+            draw(editor, panel, scope);
+        }
+        const std::span<const kit::record_item> items = record().items();
+        CHECK(std::any_of(items.begin(), items.end(), [&](const kit::record_item &item) {
+            return text_of(item) == TOOLTIP;
+        }));
+        const core::json::document type = editor.ok(
+          "reflection.type",
+          core::json::object({{"name", std::string(MIXER)}})
+        );
+        const core::json::value fields = type.root()["type"]["fields"];
+        CHECK(fields[0]["name"].as_string() == "volume");
+        CHECK(fields[0]["attributes"]["tooltip"].as_string() == TOOLTIP);
+        // One the module says nothing about has none.
+        CHECK(fields[1]["name"].as_string() == "tone");
+        CHECK_FALSE(fields[1]["attributes"].contains("tooltip"));
+    }
+
+    TEST_CASE("inspector_panel - the copied name of a list's element and of a field inside it says which one") {
+        editor_test::headless_editor editor = {};
+        register_mixer(editor);
+        const std::string guid = editor.create_entity("Mixer");
+        (void) editor.ok("component.add", core::json::object({{"entity", guid}, {"type", std::string(MIXER)}}));
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        activate(editor, panel, scope, in_section(MIXER, kit::widget_kind::PROPERTY_GROUP, "/stages")->id);
+        activate(editor, panel, scope, in_section(MIXER, kit::widget_kind::PROPERTY_GROUP, "/weights")->id);
+        capture_clipboard();
+        const auto copied = [&](kit::widget_kind kind, std::string_view key) {
+            const kit::record_item *item = in_section(MIXER, kind, key);
+            REQUIRE_MESSAGE(item != nullptr, key);
+            const math::vec2 at(item->bounds.min.x + 60.0f, item->bounds.centre().y);
+            gClipboard.clear();
+            right_click(editor, panel, scope, at);
+            click_menu_item(editor, panel, scope, COPY_FIELD_NAME_ITEM);
+            return gClipboard;
+        };
+        CHECK(copied(kit::widget_kind::PROPERTY_ROW, "/weights/2") == "weights[2]");
+        CHECK(copied(kit::widget_kind::PROPERTY_ROW, "/stages/1/high") == "stages[1].high");
+        CHECK(copied(kit::widget_kind::PROPERTY_GROUP, "/stages/1") == "stages[1]");
+        CHECK(copied(kit::widget_kind::PROPERTY_GROUP, "/stages") == "stages");
     }
 
     TEST_CASE("inspector_panel - Advanced off hides the guid and the entity's metadata, on shows them in the Entity "

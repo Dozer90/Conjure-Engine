@@ -20,8 +20,9 @@
 // name, version, engine version, startup scene, asset and cooked roots, under a note, wrapped to the panel's width,
 // that says when a change applies), then one section per settings object of the file (window, time, physics,
 // rendering, audio, assets, scripting, modules, extensions) and one for the scene's layer names. Sections and rows read
-// as people read them, in sentence words (display_text.h: "Window", "Max fixed steps per frame"), and a row's tooltip
-// names its member in the file ("time.max_fixed_steps_per_frame in project.json"). A section without a member (no
+// as people read them, in sentence words (display_text.h: "Window", "Max fixed steps per frame"). A row's tooltip says
+// what the setting does (editor/core/property_help.h); a right click on the row offers "Copy name in project.json", its
+// member's name in the file ("time.max_fixed_steps_per_frame"). A section without a member (no
 // layer named, no module's extension) says "None", as an empty list does. The body runs from edge to edge
 // (kit::panel_shell::set_flush), as the Inspector's in the same dock node.
 //
@@ -38,12 +39,12 @@
 // The rendering section's "defaults" (render-settings design 2.4, 5) is no read-only object while the renderer is in
 // the build and publishes its live defaults (engine_context::renderDefaults): after the engine keys a Defaults group
 // holds one group per settings group (Post process, Shadows, Ambient occlusion, Anti-aliasing) with a row for every
-// reflected field, whether the file has its key or not, showing the live value. A row's tooltip is the field's own,
-// then its key in the file, and the engine's default while the file has no key. Each edit is one
+// reflected field, whether the file has its key or not, showing the live value. A row's tooltip is the setting's
+// help, then the engine's default while the file has no key. Each edit is one
 // apply_render_default (one snake_case leaf through project.set_settings, which updates the live defaults); a row
-// whose key is in the file offers "Use engine default" on a right click over its value, which removes the key. The MSAA
+// whose key is in the file offers "Use engine default" in its menu as well, which removes the key. The MSAA
 // sample count is a choice of Off, 2x, 4x and 8x, the counts this machine cannot render greyed (all but Off in an
-// editor without a renderer); while any count is greyed the row's tooltip adds MSAA_LIMIT_HINT after the field's own.
+// editor without a renderer); while any count is greyed the row's tooltip adds MSAA_LIMIT_HINT after the help.
 // FXAA subpixel shows only while the post filter is FXAA or the file holds its key. The problems the editor's lenient
 // load found in the file's defaults (renderer::read_render_settings) show under their rows, or under the group or the
 // Defaults header a problem names, until the file is fixed. Each fix is taken on its own while the file's other
@@ -65,19 +66,19 @@ namespace conjure::editor::ui {
 
             /// <summary>
             /// The rendering section's Defaults group (keyed by its member's name; each of its groups by its project
-            /// key, "ssao"), the context menu a Defaults row whose key is in the file opens on a right click over its
-            /// value, and that menu's one item.
+            /// key, "ssao"), the context menu a right click on a Defaults row opens, and its item for a row whose key
+            /// is in the file.
             /// </summary>
             static constexpr std::string_view DEFAULTS_KEY = "defaults";
-            static constexpr std::string_view ENGINE_DEFAULT_MENU_KEY = "engine_default";
+            static constexpr std::string_view DEFAULTS_ROW_MENU_KEY = "defaults_row";
             static constexpr std::string_view ENGINE_DEFAULT_ITEM = "Use engine default";
 
             /// <summary>
-            /// The line the MSAA sample count row's tooltip adds, after the field's own, while this machine cannot
+            /// The line the MSAA sample count row's tooltip adds, after its help, while this machine cannot
             /// render every count (its list greys the others).
             /// </summary>
             static constexpr std::string_view MSAA_LIMIT_HINT =
-              "Greyed counts are ones this machine cannot render: set them in project.json for GPUs that can.";
+              "This PC can't render the greyed counts. To use one on PCs that can, write it into the project file.";
 
         private:
             /// <summary>

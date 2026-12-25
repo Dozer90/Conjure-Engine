@@ -1,5 +1,6 @@
 #include "editor/core/commands/command_support.h"
 #include "editor/core/component_access.h"
+#include "editor/core/property_help.h"
 
 #include "conjure/assets/asset_database.h"
 #include "conjure/assets/asset_type_registry.h"
@@ -25,7 +26,11 @@
 namespace conjure::editor::support {
 
     namespace {
-        core::json::document attributes_json(const core::reflect::field_attributes &attributes) {
+        core::json::document attributes_json(
+          const core::reflect::type_info &type,
+          const core::reflect::field_info &field
+        ) {
+            const core::reflect::field_attributes &attributes = field.attributes;
             core::json::document result = core::json::document::object();
             if (attributes.min.has_value()) {
                 result.set("min", *attributes.min);
@@ -36,8 +41,8 @@ namespace conjure::editor::support {
             if (attributes.step != 0.0) {
                 result.set("step", attributes.step);
             }
-            if (!attributes.tooltip.empty()) {
-                result.set("tooltip", std::string_view(attributes.tooltip));
+            if (const std::string_view text = help::field_text(type, field); !text.empty()) {
+                result.set("tooltip", text);
             }
             if (attributes.hidden) {
                 result.set("hidden", true);
@@ -71,7 +76,11 @@ namespace conjure::editor::support {
 
         core::json::document fields_json(const core::reflect::type_info &type, u32 depth);
 
-        core::json::document field_json(const core::reflect::field_info &field, u32 depth) {
+        core::json::document field_json(
+          const core::reflect::type_info &type,
+          const core::reflect::field_info &field,
+          u32 depth
+        ) {
             core::json::document result = core::json::object({
               {"name", std::string_view(field.name)},
               {"type", core::reflect::to_string(field.kind)},
@@ -92,7 +101,7 @@ namespace conjure::editor::support {
             } else {
                 result.set_null("default");
             }
-            result.set("attributes", attributes_json(field.attributes));
+            result.set("attributes", attributes_json(type, field));
             if (field.enumType != nullptr) {
                 result.set("enum", enum_json(*field.enumType));
             }
@@ -108,7 +117,7 @@ namespace conjure::editor::support {
         core::json::document fields_json(const core::reflect::type_info &type, u32 depth) {
             core::json::document fields = core::json::document::array();
             for (const core::reflect::field_info &field : type.fields) {
-                fields.push_back(field_json(field, depth));
+                fields.push_back(field_json(type, field, depth));
             }
             return fields;
         }

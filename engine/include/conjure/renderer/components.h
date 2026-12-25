@@ -279,15 +279,13 @@ CONJURE_REFLECT_STRUCT(conjure::renderer::environment_component, "conjure.render
     CONJURE_FIELD(environment), CONJURE_FIELD(intensity, .min = 0.0),
     CONJURE_FIELD(rotationRadians, .unit = conjure::core::reflect::field_unit::RADIANS));
 CONJURE_REFLECT_STRUCT(conjure::renderer::render_settings_component, "conjure.renderer.render_settings",
-    CONJURE_FIELD(priority, .tooltip = "Per group, the highest priority among the overriding components wins"),
-    CONJURE_FIELD(overridePostProcess, .tooltip = "Replaces the whole post-process group of the layer below"),
-    CONJURE_FIELD(overrideShadows, .tooltip = "Replaces the whole shadows group of the layer below"),
-    CONJURE_FIELD(overrideSsao, .tooltip = "Replaces the whole ambient occlusion group of the layer below"),
-    CONJURE_FIELD(overrideAntiAliasing,
-      .tooltip = "Replaces the whole anti-aliasing group of the layer below (a script's Rendering.AntiAliasing still "
-                 "wins)"),
+    CONJURE_FIELD(priority),
+    CONJURE_FIELD(overridePostProcess),
+    CONJURE_FIELD(overrideShadows),
+    CONJURE_FIELD(overrideSsao),
+    CONJURE_FIELD(overrideAntiAliasing),
     CONJURE_FIELD(postProcess), CONJURE_FIELD(shadows), CONJURE_FIELD(ssao), CONJURE_FIELD(antiAliasing));
 CONJURE_REFLECT_STRUCT(conjure::renderer::post_process_component, "conjure.renderer.post_process",
-    CONJURE_FIELD(overridePostProcess, .tooltip = "Replaces the whole post-process group for this camera"),
-    CONJURE_FIELD(overrideSsao, .tooltip = "Replaces the whole ambient occlusion group for this camera"),
+    CONJURE_FIELD(overridePostProcess),
+    CONJURE_FIELD(overrideSsao),
     CONJURE_FIELD(postProcess), CONJURE_FIELD(ssao));

@@ -78,8 +78,8 @@ namespace conjure::editor::ui {
     using asset_name_fn = std::function<std::optional<std::string>(std::string_view guid)>;
 
     /// <summary>
-    /// What a drawer receives: the field description (attributes drive limits, steps, units and tooltips), how the row
-    /// reads, the marks its fields take and where it draws.
+    /// What a drawer receives: the field description (attributes drive limits, steps and units), how the row reads, the
+    /// marks its fields take and where it draws. The texts must outlive the draw.
     /// </summary>
     struct property_draw_context {
         const core::reflect::field_info *field = nullptr;   // nullptr for unreflected values
@@ -92,6 +92,10 @@ namespace conjure::editor::ui {
         const asset_name_fn *assetName = nullptr;           // names an asset reference at rest; nullptr: its guid
         u8 persistedComponents = 0;                         // a vector's component k shows PERSISTED when bit k is
                                                             // set (kit::vector_field_props::persisted)
+        std::string_view help = {};                         // the row's tooltip: what the property does; empty: the
+                                                            // field's own tooltip attribute
+        std::string_view name = {};                         // the property's exact name in its component, which the
+                                                            // row's context menu copies; empty: no menu
     };
 
     /// <summary>
@@ -195,6 +199,13 @@ namespace conjure::editor::ui {
                 const asset_name_fn *assetName = nullptr;
                 kit::property_section *section = nullptr;
                 std::string_view valueScope = {};
+                usize nameStart = 0;                // the length of the base 'path' starts with
+
+                /// <summary>
+                /// The name of the value the walk is at, in its component: the path without its base. Valid until the
+                /// walk moves.
+                /// </summary>
+                [[nodiscard]] std::string_view field_name() const noexcept;
 
                 /// <summary>
                 /// Appends a member ("." + name, "/" + escaped name) and answers the lengths leave() cuts back to.
@@ -283,12 +294,12 @@ namespace conjure::editor::ui {
 
             /// <summary>
             /// One property on the section's next line: a kit::property_row keyed 'key' (unique in the section; never
-            /// starting with '#', which the kit's own scopes use) with the context's label, the field's tooltip as its
-            /// hint, value_lines(kind) lines, read only as the context says and the given marks, and the drawer of
-            /// 'kind' drawing the value in it, its fields' ids under 'valueScope' when it is not empty (the row's own
-            /// id, its groups' open state and its pin are the same whatever the scope: an entity's fields are its own
-            /// while what the rows show is shared). An Alt + left click on one component of a plain vector reports it
-            /// in pinComponent. The section must be open.
+            /// starting with '#', which the kit's own scopes use) with the context's label, its help as its hint, a
+            /// context menu copying its name, value_lines(kind) lines, read only as the context says and the given
+            /// marks, and the drawer of 'kind' drawing the value in it, its fields' ids under 'valueScope' when it is
+            /// not empty (the row's own id, its groups' open state and its pin are the same whatever the scope: an
+            /// entity's fields are its own while what the rows show is shared). An Alt + left click on one component of
+            /// a plain vector reports it in pinComponent. The section must be open.
             /// </summary>
             property_row_reply draw_row(
               kit::property_section &section,
@@ -306,9 +317,11 @@ namespace conjure::editor::ui {
             /// their index; a struct (a member or an element) of a type a module draws (set_module_drawers) is one row
             /// drawn by the module's callback. Every row and group is keyed by its JSON pointer (walk.basePointer,
             /// then "/name" and "/index") and has the marks walk.marks gives it for its property path (walk.basePath,
-            /// then ".name" and "[index]"); hidden fields are neither drawn nor marked. Returns true when any field
-            /// changed; 'object' is updated in place. A float member 'object' does not hold is drawn as 0; it is NaN
-            /// only where 'object' holds null.
+            /// then ".name" and "[index]"); hidden fields are neither drawn nor marked. Its tooltip is the field's help
+            /// (the built-in text, else the field's tooltip attribute; a list's elements show the list's), and a right
+            /// click offers to copy the field's name in the component ("cameraData.nearPlane"). Returns true when any
+            /// field changed; 'object' is updated in place. A float member 'object' does not hold is drawn as 0; it is
+            /// NaN only where 'object' holds null.
             /// </summary>
             bool draw_object(
               const core::reflect::type_info &type,

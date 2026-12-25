@@ -135,6 +135,9 @@ set(CONJURE_EDITOR_CORE_SOURCES
     core/play_controller.cpp
     core/play_edit_log.cpp
     core/project_trust.cpp
+    core/property_help.cpp
+    core/property_help.h
+    core/property_help_texts.h
     core/reflection_path.cpp
     core/scene_assets.cpp
     core/scene_view.cpp
@@ -624,6 +627,8 @@ set(CONJURE_EDITOR_UI_SOURCES
     ui/asset_pictures.h
     ui/clip_kinds.cpp
     ui/clip_kinds.h
+    ui/copy_name_menu.cpp
+    ui/copy_name_menu.h
     ui/cooked_files.cpp
     ui/cooked_files.h
     ui/scene_picture.cpp

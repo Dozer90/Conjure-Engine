@@ -9,13 +9,16 @@
 #include "ui/draw_test_support.h"
 #include "ui/panel_test_support.h"
 
+#include "editor/core/property_help.h"
 #include "editor/kit/typography.h"
 #include "editor/kit/widget_look.h"
+#include "editor/ui/copy_name_menu.h"
 
 #include "conjure/core/json/document.h"
 #include "conjure/core/math.h"
 #include "conjure/editor/kit/containers.h"
 #include "conjure/editor/kit/kit_context.h"
+#include "conjure/editor/kit/popups.h"
 #include "conjure/editor/kit/record.h"
 #include "conjure/editor/kit/widget.h"
 #include "conjure/editor/theme_library.h"
@@ -51,12 +54,13 @@
 #include <vector>
 
 // project_settings_panel.h (docs/design/04_editor.md 3.14; 04b 3.16.11 phase 4): project.json in a kit property grid,
-// section by section, rows and sections in sentence words with the member's place in the file in the row's tooltip,
-// every edit one project.set_settings request (validated, saved, undoable), the refused edit's error under its row and
-// the apply note, both wrapped, read-only members and lists as text, one wording for every empty section, nothing
-// without a project, and the enforcement sweep. The rendering section's Defaults (render-settings design 5): a row per
-// reflected field of the four settings groups, one leaf per edit (apply_render_default), Use engine default, the MSAA
-// choice, FXAA subpixel only for FXAA, and the lenient-load problems under their rows or headers.
+// section by section, rows and sections in sentence words with what a setting does in the row's tooltip and the
+// member's name in the file behind the row's menu, every edit one project.set_settings request (validated, saved,
+// undoable), the refused edit's error under its row and the apply note, both wrapped, read-only members and lists as
+// text, one wording for every empty section, nothing without a project, and the enforcement sweep. The rendering
+// section's Defaults (render-settings design 5): a row per reflected field of the four settings groups, one leaf per
+// edit (apply_render_default), Use engine default, the MSAA choice, FXAA subpixel only for FXAA, and the lenient-load
+// problems under their rows or headers.
 
 using namespace conjure;
 using namespace conjure::editor;
@@ -160,6 +164,66 @@ namespace {
             }
         }
         return nullptr;
+    }
+
+    /// <summary>
+    /// The text ImGui's clipboard hooks hold in this test's context (capture_clipboard installs them).
+    /// </summary>
+    std::string sClipboard = {};
+
+    void capture_clipboard() {
+        sClipboard.clear();
+        ImGuiPlatformIO &platform = ImGui::GetPlatformIO();
+        platform.Platform_SetClipboardTextFn = [](ImGuiContext *, const char *text) {
+            sClipboard = text != nullptr ? text : "";
+        };
+    }
+
+    /// <summary>
+    /// A right click at 'at': the pointer there for two frames, the right button down for one and up for one, then two
+    /// frames for the menu it opens; the pointer leaves after.
+    /// </summary>
+    void right_click_at(
+      editor_test::headless_editor &editor,
+      project_settings_panel &panel,
+      imgui_frame_scope &scope,
+      const math::vec2 &at
+    ) {
+        ImGuiIO &io = ImGui::GetIO();
+        io.AddMousePosEvent(at.x, at.y);
+        frames(editor, panel, scope, 2);
+        io.AddMouseButtonEvent(ImGuiMouseButton_Right, true);
+        draw_pinned(editor, panel, scope);
+        io.AddMouseButtonEvent(ImGuiMouseButton_Right, false);
+        frames(editor, panel, scope, 3);
+        io.AddMousePosEvent(-1000.0f, -1000.0f);
+    }
+
+    /// <summary>
+    /// The clipboard after "Copy name in project.json" in the menu a right click at 'at' opens; "" without that menu.
+    /// </summary>
+    [[nodiscard]] std::string copied_name_at(
+      editor_test::headless_editor &editor,
+      project_settings_panel &panel,
+      imgui_frame_scope &scope,
+      const math::vec2 &at
+    ) {
+        sClipboard.clear();
+        right_click_at(editor, panel, scope, at);
+        const kit::record_item *item = record().find(COPY_SETTING_NAME_ITEM);
+        if (item != nullptr) {
+            ImGui::ActivateItemByID(item->id);
+        }
+        frames(editor, panel, scope, 2);
+        return sClipboard;
+    }
+
+    /// <summary>
+    /// A point on the label of the row keyed 'pointer'.
+    /// </summary>
+    [[nodiscard]] math::vec2 on_label(std::string_view pointer) {
+        const kit::rect row = record().items()[row_index(pointer)].bounds;
+        return math::vec2(row.min.x + 30.0f, row.min.y + 8.0f);
     }
 
     [[nodiscard]] u32 field_id(std::string_view section, std::string_view key) {
@@ -429,14 +493,17 @@ namespace {
     }
 
     /// <summary>
-    /// The MSAA sample count field's own tooltip, as reflection gives it.
+    /// What a settings group's field does, as its rows say it; REQUIREd to have a text.
     /// </summary>
-    [[nodiscard]] std::string msaa_field_tooltip() {
-        const core::reflect::type_info *type = core::reflect::type_info_of<renderer::anti_aliasing_settings>();
+    template <typename Settings>
+    [[nodiscard]] std::string field_help(std::string_view name) {
+        const core::reflect::type_info *type = core::reflect::type_info_of<Settings>();
         REQUIRE(type != nullptr);
-        const core::reflect::field_info *field = type->find_field("msaaSampleCount");
+        const core::reflect::field_info *field = type->find_field(name);
         REQUIRE(field != nullptr);
-        return field->attributes.tooltip;
+        const std::string text(help::field_text(*type, *field));
+        REQUIRE_FALSE(text.empty());
+        return text;
     }
 
     /// <summary>
@@ -538,7 +605,8 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
         CHECK(label_holds("Saved to project.json at once"));
     }
 
-    TEST_CASE("project_settings_panel - rows and sections read in sentence words, the row's tooltip names the member") {
+    TEST_CASE("project_settings_panel - rows and sections read in sentence words, the row's tooltip says what the "
+      "setting does") {
         // The v10 images: labels were the file's raw keys, cut at the 78 px label slot ("max_fixed_ste...").
         editor_test::headless_editor editor = {};
         project_settings_panel panel = {};
@@ -570,22 +638,33 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
         const kit::record_item *vsync = field_in("/window/vsync");
         REQUIRE(vsync != nullptr);
         CHECK(record().text_of(*vsync).find("Vsync") != std::string_view::npos);
-        // Resting on a row names its member in the file.
+        // Resting on a row says what the setting does, never its name in the file: a number, a flag, a choice, a path
+        // and a value the panel only reads.
         const auto hover = [&](std::string_view pointer) {
             const kit::rect row = record().items()[row_index(pointer)].bounds;
             scope.set_mouse(math::vec2(row.min.x + 30.0f, row.centre().y), false);
             frames(editor, panel, scope, 40);
         };
-        hover("/window/width");
-        CHECK(label_holds("window.width in project.json"));
-        // At 700 px the slot holds the widest label, so the tooltip only names the member.
-        hover("/time/max_fixed_steps_per_frame");
-        CHECK(label_holds("time.max_fixed_steps_per_frame in project.json"));
-        CHECK_FALSE(label_holds("Max fixed steps per frame: time.max_fixed_steps_per_frame in project.json"));
-        hover("/startup_scene");
-        CHECK(label_holds("startup_scene in project.json"));
-        // In a narrow panel the slot cuts it: the label shows whole in place under the pointer (#399), so the tooltip
-        // still names the member alone.
+        constexpr std::array<std::pair<std::string_view, std::string_view>, 7> SETTINGS = {{
+            {"window", "width"},
+            {"window", "vsync"},
+            {"rendering", "backend"},
+            {"time", "max_fixed_steps_per_frame"},
+            {"", "startup_scene"},
+            {"", "schema_version"},
+            {"", "folder"},
+        }};
+        for (const auto &[section, key] : SETTINGS) {
+            const std::string pointer = project_settings_panel::field_pointer(section, key);
+            CAPTURE(pointer);
+            const std::string_view text = help::setting_text(section, key);
+            REQUIRE_FALSE(text.empty());
+            hover(pointer);
+            CHECK(label_holds(text));
+            CHECK_FALSE(label_holds("project.json"));
+        }
+        // In a narrow panel the slot cuts the label: it shows whole in place under the pointer (#399), and the tooltip
+        // still holds the help alone.
         frames_at(editor, panel, scope, 300.0f, 2);
         CHECK(label_of("/time/max_fixed_steps_per_frame") == "Max fixed steps per frame");
         const kit::rect cutRow = record().items()[row_index("/time/max_fixed_steps_per_frame")].bounds;
@@ -595,8 +674,36 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
         const kit::record_item *revealed = record().find(kit::detail::LABEL_REVEAL_KEY);
         REQUIRE(revealed != nullptr);
         CHECK(record().text_of(*revealed) == "Max fixed steps per frame");
-        CHECK(label_holds("time.max_fixed_steps_per_frame in project.json"));
-        CHECK_FALSE(label_holds("Max fixed steps per frame: time.max_fixed_steps_per_frame in project.json"));
+        CHECK(label_holds(help::setting_text("time", "max_fixed_steps_per_frame")));
+        CHECK_FALSE(label_holds("Max fixed steps per frame: "));
+    }
+
+    TEST_CASE("project_settings_panel - a right click on a row copies the setting's name in project.json") {
+        editor_test::headless_editor_options options = {};
+        options.extraProjectJson = R"("layers": ["Default", "Water"])";
+        editor_test::headless_editor editor(options);
+        project_settings_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 4000.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        capture_clipboard();
+        const auto copied = [&](std::string_view pointer) {
+            return copied_name_at(editor, panel, scope, on_label(pointer));
+        };
+        CHECK(copied("/window/width") == "window.width");
+        CHECK(copied("/window/vsync") == "window.vsync");
+        CHECK(copied("/startup_scene") == "startup_scene");
+        // One it only reads, and one name of a list.
+        CHECK(copied("/schema_version") == "schema_version");
+        CHECK(copied(project_settings_panel::field_pointer("layers", "1")) == "layers[1]");
+        // Over the value as over the label, without editing it.
+        REQUIRE(field_in("/window/height") != nullptr);
+        const math::vec2 value = field_in("/window/height")->bounds.centre();
+        CHECK(copied_name_at(editor, panel, scope, value) == "window.height");
+        CHECK(panel.edits_sent() == 0);
+        // The folder is not in the file: no menu.
+        CHECK(copied("/folder") == "");
+        CHECK_FALSE(kit::any_popup_open());
     }
 
     TEST_CASE("regression - real-window v13-5: at the 340 px dock every label is one line, whole under the pointer") {
@@ -1524,13 +1631,44 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
         CHECK(value_of(default_row("anti_aliasing", "post"), kit::widget_kind::DROPDOWN) == "None");
         CHECK(field_in(default_row("ssao", "enabled"))->kind == kit::widget_kind::CHECKBOX);
         CHECK(panel.edits_sent() == 0);
-        // The tooltip, over the row's value as over its label: the field's own, its key in the file and, with no key
-        // there, the engine's default.
-        hover_row(editor, panel, scope, default_row("post_process", "bloom_intensity"));
-        CHECK(label_holds("Unitless share of the bloom in the image\n"
-                          "rendering.defaults.post_process.bloom_intensity in project.json (engine default 0.04)"));
-        hover_row(editor, panel, scope, default_row("post_process", "tonemap"));
-        CHECK(label_holds("rendering.defaults.post_process.tonemap in project.json (engine default aces_fitted)"));
+        // The tooltip, over the row's value as over its label: what the setting does and, with no key in the file, the
+        // engine's default as the row's own value reads.
+        const auto shows = [&](std::string_view group, std::string_view key, const std::string &text) {
+            CAPTURE(key);
+            hover_row(editor, panel, scope, default_row(group, key));
+            CHECK(label_holds(text));
+            CHECK_FALSE(label_holds("project.json"));
+        };
+        using post_process = renderer::post_process_settings;
+        const std::string line = "\nThis is the engine's default: ";
+        shows("post_process", "bloom_intensity", field_help<post_process>("bloomIntensity") + line + "0.04.");
+        shows("post_process", "tonemap", field_help<post_process>("tonemap") + line + "ACES fitted.");
+        shows("ssao", "enabled", field_help<renderer::ssao_settings>("enabled") + line);
+        CHECK((label_holds(line + "On.") || label_holds(line + "Off.")));
+        // The Defaults group and the four groups inside say what they are for.
+        const auto group_shows = [&](std::string_view section, std::string_view key) {
+            CAPTURE(key);
+            const std::string_view text = help::setting_text(section, key);
+            REQUIRE_FALSE(text.empty());
+            const kit::rect bounds = record().items()[group_index(key)].bounds;
+            scope.set_mouse(math::vec2(bounds.min.x + 40.0f, bounds.centre().y), false);
+            frames(editor, panel, scope, 40);
+            CHECK(label_holds(text));
+        };
+        group_shows("rendering", project_settings_panel::DEFAULTS_KEY);
+        for (const auto &[key, title] : GROUPS) {
+            group_shows("rendering.defaults", key);
+        }
+        // Their names in the file, from the menu of a row, of its group and of the Defaults.
+        capture_clipboard();
+        const auto group_name = [&](std::string_view key) {
+            const kit::rect bounds = record().items()[group_index(key)].bounds;
+            return copied_name_at(editor, panel, scope, math::vec2(bounds.min.x + 40.0f, bounds.centre().y));
+        };
+        CHECK(copied_name_at(editor, panel, scope, on_label(default_row("ssao", "radius"))) ==
+          "rendering.defaults.ssao.radius");
+        CHECK(group_name("shadows") == "rendering.defaults.shadows");
+        CHECK(group_name(project_settings_panel::DEFAULTS_KEY) == "rendering.defaults");
     }
 
     TEST_CASE("project_settings_panel - apply_render_default sends one snake_case leaf and the live defaults follow") {
@@ -1766,27 +1904,30 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
         const renderer::render_settings engineDefaults = {};
         frames(editor, panel, scope, 2);
         const std::string radius = default_row("ssao", "radius");
-        // Resting on the value: whether the tooltip names the key in the file, and whether it names the engine's
+        const std::string help = field_help<renderer::ssao_settings>("radius");
+        // Resting on the value: whether the tooltip says what the setting does, and whether it names the engine's
         // default. The pointer leaves after.
         const auto hover = [&]() {
             hover_row(editor, panel, scope, radius);
             const std::pair<bool, bool> seen(
-              label_holds("rendering.defaults.ssao.radius in project.json"),
-              label_holds("(engine default ")
+              label_holds(help),
+              label_holds("This is the engine's default: 1.")
             );
             scope.set_mouse(math::vec2(-1000.0f, -1000.0f), false);
             frames(editor, panel, scope, 2);
             return seen;
         };
-        // No key in the file: the tooltip names the engine's default, and a right click opens nothing.
+        // No key in the file: the tooltip names the engine's default, and the row's menu offers only the name.
         CHECK(hover() == std::pair<bool, bool>(true, true));
         right_click_value(editor, panel, scope, radius);
         CHECK(record().find(project_settings_panel::ENGINE_DEFAULT_ITEM) == nullptr);
+        CHECK(record().find(COPY_SETTING_NAME_ITEM) != nullptr);
+        close_popups(editor, panel, scope);
 
         const core::json::document tuned = core::json::init_value(2.5).to_document();
         REQUIRE(panel.apply_render_default(editor.context(), "ssao", "radius", tuned));
         frames(editor, panel, scope, 2);
-        // The key in the file: the tooltip names it alone, as the value shown is the file's.
+        // The key in the file: the help alone, as the value shown is the file's.
         CHECK(hover() == std::pair<bool, bool>(true, false));
         const usize undoBefore = editor.context().undo().size();
         right_click_value(editor, panel, scope, radius);
@@ -1794,7 +1935,8 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
         REQUIRE(item != nullptr);
         CHECK(item->kind == kit::widget_kind::MENU_ITEM);
         CHECK(record().text_of(*item) == "Use engine default");
-        // The menu's one item: the key leaves the file, the engine's default is live again, one undo entry.
+        CHECK(record().find(COPY_SETTING_NAME_ITEM) != nullptr);
+        // Use engine default: the key leaves the file, the engine's default is live again, one undo entry.
         ImGui::ActivateItemByID(item->id);
         frames(editor, panel, scope, 2);
         CHECK(live_render_defaults(editor).ssao.radius == engineDefaults.ssao.radius);
@@ -2003,12 +2145,11 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
         CHECK_FALSE(rendering_on_disk(editor).root()["defaults"]["anti_aliasing"].contains("msaa_sample_count"));
         CHECK(record().text_of(*field_in(msaa)) == "Off");
         close_popups(editor, panel, scope);
-        // The row's tooltip: the field's own, why counts are greyed, then its key in the file.
-        const std::string tooltip = msaa_field_tooltip();
-        REQUIRE_FALSE(tooltip.empty());
+        // The row's tooltip: what the setting does, why counts are greyed, then the engine's default.
+        const std::string tooltip = field_help<renderer::anti_aliasing_settings>("msaaSampleCount");
         hover_row(editor, panel, scope, msaa);
         CHECK(label_holds(tooltip + "\n" + std::string(project_settings_panel::MSAA_LIMIT_HINT) + "\n" +
-                          "rendering.defaults.anti_aliasing.msaa_sample_count in project.json (engine default 1)"));
+                          "This is the engine's default: Off."));
         scope.set_mouse(math::vec2(-1000.0f, -1000.0f), false);
         frames(editor, panel, scope, 2);
         // No other choice greys anything, and no other row's tooltip says it.
@@ -2030,7 +2171,7 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
             close_popups(editor, panel, scope);
         }
         hover_row(editor, panel, scope, default_row("post_process", "tonemap"));
-        CHECK(label_holds("rendering.defaults.post_process.tonemap in project.json"));
+        CHECK(label_holds(field_help<renderer::post_process_settings>("tonemap")));
         CHECK_FALSE(label_holds(project_settings_panel::MSAA_LIMIT_HINT));
         CHECK(panel.edits_sent() == 0);
     }
@@ -2093,7 +2234,7 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
         CHECK(panel.edits_sent() == 1);
         // The tooltip says why counts are greyed only while some are.
         hover_row(editor, panel, scope, msaa);
-        CHECK(label_holds("rendering.defaults.anti_aliasing.msaa_sample_count in project.json"));
+        CHECK(label_holds(field_help<renderer::anti_aliasing_settings>("msaaSampleCount")));
         CHECK(label_holds(project_settings_panel::MSAA_LIMIT_HINT) == ((mask & 15u) != 15u));
     }
 

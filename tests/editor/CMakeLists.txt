@@ -66,6 +66,7 @@ set(CONJURE_EDITOR_TEST_SOURCES
     test_play_controller.cpp
     test_play_edit_log.cpp
     test_project_trust.cpp
+    test_property_help.cpp
     test_protocol_robustness.cpp
     test_reflection_commands.cpp
     test_reflection_path.cpp

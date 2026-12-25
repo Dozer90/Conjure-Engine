@@ -1,5 +1,7 @@
 #include "conjure/editor/ui/property_drawer.h"
 
+#include "editor/core/property_help.h"
+#include "editor/ui/copy_name_menu.h"
 #include "editor/ui/display_text.h"
 
 #include "conjure/editor/editor_module_consumer.h"
@@ -987,6 +989,14 @@ namespace conjure::editor::ui {
     /*===========================================================================*/
     // field_walk
 
+    std::string_view property_drawer_registry::field_walk::field_name() const noexcept {
+        std::string_view inner = std::string_view(path).substr(std::min(nameStart, path.size()));
+        if (inner.starts_with('.')) {
+            inner.remove_prefix(1);
+        }
+        return inner;
+    }
+
     std::pair<usize, usize> property_drawer_registry::field_walk::enter_member(std::string_view name) {
         const std::pair<usize, usize> mark(path.size(), pointer.size());
         if (!path.empty()) {
@@ -1122,7 +1132,8 @@ namespace conjure::editor::ui {
     ) const {
         kit::property_row_props props = {};
         props.label = context.label;
-        if (context.field != nullptr) {
+        props.hint = context.help;
+        if (props.hint.empty() && context.field != nullptr) {
             props.hint = context.field->attributes.tooltip;
         }
         props.marks = marks.marks;
@@ -1150,6 +1161,9 @@ namespace conjure::editor::ui {
             core::json::document shown = core::json::document::from_value(value.root());
             (void) module->draw(&row, &shown, module->userData);
         }
+        if (!context.name.empty()) {
+            draw_copy_name_menu(row.menu_requested(), COPY_FIELD_NAME_ITEM, context.name);
+        }
         reply.pinPressed = row.pin_pressed();
         // An Alt + left click on one component of a plain vector the built-in drawer drew pins that component alone.
         const usize kindIndex = static_cast<usize>(kind);
@@ -1175,6 +1189,7 @@ namespace conjure::editor::ui {
     ) const {
         field_walk state = {};
         state.path = std::string(walk.basePath);
+        state.nameStart = state.path.size();
         state.pointer = std::string(walk.basePointer);
         state.marks = walk.marks;
         state.entityName = walk.entityName;
@@ -1193,6 +1208,7 @@ namespace conjure::editor::ui {
     ) const {
         field_walk state = {};
         state.path = std::string(walk.basePath);
+        state.nameStart = state.path.size();
         state.pointer = std::string(walk.basePointer);
         state.marks = walk.marks;
         state.entityName = walk.entityName;
@@ -1227,6 +1243,7 @@ namespace conjure::editor::ui {
             property_draw_context context = {};
             context.field = &field;
             context.label = display::field_title(field.name);
+            context.help = help::field_text(type, field);
             context.readOnly = readOnly || field.attributes.readOnly;
             context.entityName = walk.entityName;
             context.assetName = walk.assetName;
@@ -1251,12 +1268,13 @@ namespace conjure::editor::ui {
                 const property_field_marks marks = walk.marks_of(&field, true);
                 kit::property_group_props props = {};
                 props.label = context.label;
-                props.hint = field.attributes.tooltip;
+                props.hint = context.help;
                 props.marks = marks.marks;
                 props.pinLabel = marks.pinLabel;
                 props.changeLabel = marks.changeLabel;
                 props.defaultOpen = true;
                 const kit::property_group group(*walk.section, walk.pointer, props);
+                draw_copy_name_menu(group.menu_requested(), COPY_FIELD_NAME_ITEM, walk.field_name());
                 if (group.pin_pressed()) {
                     walk.pin_pressed(&field, true);
                 }
@@ -1275,12 +1293,13 @@ namespace conjure::editor::ui {
                 kit::property_group_props props = {};
                 props.label = context.label;
                 props.detail = detail;
-                props.hint = field.attributes.tooltip;
+                props.hint = context.help;
                 props.marks = marks.marks;
                 props.pinLabel = marks.pinLabel;
                 props.changeLabel = marks.changeLabel;
                 props.defaultOpen = false;
                 const kit::property_group group(*walk.section, walk.pointer, props);
+                draw_copy_name_menu(group.menu_requested(), COPY_FIELD_NAME_ITEM, walk.field_name());
                 if (group.pin_pressed()) {
                     walk.pin_pressed(&field, true);
                 }
@@ -1325,11 +1344,13 @@ namespace conjure::editor::ui {
                 const property_field_marks marks = walk.marks_of(&field, true);
                 kit::property_group_props props = {};
                 props.label = element.label;
+                props.hint = element.help;
                 props.marks = marks.marks;
                 props.pinLabel = marks.pinLabel;
                 props.changeLabel = marks.changeLabel;
                 props.defaultOpen = true;
                 const kit::property_group group(*walk.section, walk.pointer, props);
+                draw_copy_name_menu(group.menu_requested(), COPY_FIELD_NAME_ITEM, walk.field_name());
                 if (group.pin_pressed()) {
                     walk.pin_pressed(&field, true);
                 }
@@ -1415,6 +1436,7 @@ namespace conjure::editor::ui {
         props.changeLabel = marks.changeLabel;
         props.defaultOpen = true;
         const kit::property_group group(*walk.section, walk.pointer, props);
+        draw_copy_name_menu(group.menu_requested(), COPY_FIELD_NAME_ITEM, walk.field_name());
         if (group.pin_pressed()) {
             walk.pin_pressed(nullptr, true);
         }
@@ -1435,8 +1457,10 @@ namespace conjure::editor::ui {
         const property_field_marks marks = walk.marks_of(field, false);
         // Keyed by its pointer, unique in the section; the label where the walk starts at the component's root.
         const std::string_view key = walk.pointer.empty() ? std::string_view(context.label) : walk.pointer;
+        property_draw_context named = context;
+        named.name = walk.field_name();
         const property_row_reply reply =
-          draw_row_with(*walk.section, key, kind, context, value, marks, walk.valueScope, module);
+          draw_row_with(*walk.section, key, kind, named, value, marks, walk.valueScope, module);
         if (reply.pinPressed) {
             walk.pin_pressed(field, false, reply.pinComponent);
         }

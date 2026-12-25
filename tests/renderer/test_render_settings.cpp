@@ -292,13 +292,12 @@ TEST_SUITE("renderer/render_settings") {
         CHECK(static_cast<u8>(render_settings_group::ANTI_ALIASING) == 3);
     }
 
-    TEST_CASE("render_settings - every numeric field carries its range and every field a tooltip") {
+    TEST_CASE("render_settings - every numeric field carries its range") {
         for (const group_case &entry : every_group()) {
             REQUIRE(entry.type != nullptr);
             for (const core::reflect::field_info &field : entry.type->fields) {
                 CAPTURE(entry.type->name);
                 CAPTURE(field.name);
-                CHECK_FALSE(field.attributes.tooltip.empty());
                 if (!is_numeric(field)) {
                     CHECK_FALSE(field.attributes.min.has_value());
                     CHECK_FALSE(field.attributes.max.has_value());

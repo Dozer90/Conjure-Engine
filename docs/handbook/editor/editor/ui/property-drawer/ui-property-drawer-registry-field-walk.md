@@ -34,6 +34,7 @@ struct CONJURE_API field_walk
 <tr><td>public</td><td><code class="signature">assetName</code></td><td><code class="signature"><span class="k">const</span> <a href="../property-drawer.html#symbol-ui-asset-name-fn">asset_name_fn</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">entityName</code></td><td><code class="signature"><span class="k">const</span> <a href="../property-drawer.html#symbol-ui-entity-name-fn">entity_name_fn</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">marks</code></td><td><code class="signature"><span class="k">const</span> <a href="ui-property-marks.html">property_marks</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">nameStart</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-usize">usize</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">path</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">pointer</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">section</code></td><td><code class="signature"><a href="../../kit/containers/kit-property-section.html">kit::property_section</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
@@ -58,6 +59,12 @@ struct CONJURE_API field_walk
     std::string_view name);</code></pre></div>
 
 <p>Appends a member (&quot;.&quot; + name, &quot;/&quot; + escaped name) and answers the lengths <code><a href="#function-leave-1">leave</a>()</code> cuts back to.</p>
+
+#### `field_name` {#function-field-name}
+
+<div class="function-declaration" id="function-field-name-1"><pre><code>[[<span class="na">nodiscard</span>]] std::string_view field_name() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The name of the value the walk is at, in its component: the path without its base. Valid until the walk moves.</p>
 
 #### `leave` {#function-leave}
 

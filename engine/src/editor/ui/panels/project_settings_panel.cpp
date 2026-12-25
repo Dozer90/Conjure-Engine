@@ -1,5 +1,7 @@
 #include "conjure/editor/ui/panels/project_settings_panel.h"
 
+#include "editor/core/property_help.h"
+#include "editor/ui/copy_name_menu.h"
 #include "editor/ui/display_text.h"
 #include "editor/ui/ui_common.h"
 #include "editor/ui/ui_forms.h"
@@ -426,15 +428,26 @@ namespace conjure::editor::ui {
         }
 
         /// <summary>
-        /// A field's value in project.json form as a row's tooltip shows it: an enumerator bare ("aces_fitted"), an f32
-        /// as its shortest text ("0.04", as the field shows it), anything else as core::json writes it ("4", "true").
+        /// A field's value in project.json form as a row's tooltip shows it, which is as the row's own field does: an
+        /// MSAA count by its name ("Off"), an enumerator in sentence words ("ACES fitted"), a flag as On or Off, an f32
+        /// as its shortest text ("0.04"), anything else as core::json writes it ("4").
         /// </summary>
-        [[nodiscard]] std::string file_value_text(
+        [[nodiscard]] std::string shown_value_text(
+          renderer::render_settings_group group,
           const core::reflect::field_info &field,
           const core::json::value &item
         ) {
+            if (is_msaa_row(group, field.name)) {
+                const auto found = std::find(MSAA_COUNTS.begin(), MSAA_COUNTS.end(), item.as_u64(1));
+                if (found != MSAA_COUNTS.end()) {
+                    return std::string(MSAA_NAMES[static_cast<usize>(found - MSAA_COUNTS.begin())]);
+                }
+            }
             if (item.is_string()) {
-                return std::string(item.as_string());
+                return display::sentence_words(item.as_string());
+            }
+            if (item.is_bool()) {
+                return item.as_bool() ? "On" : "Off";
             }
             if (field.kind == core::reflect::field_kind::F32 && item.is_number()) {
                 return core::json::init_value(decimal_f64(item.as_f32())).to_document().to_string(false);
@@ -477,7 +490,8 @@ namespace conjure::editor::ui {
         std::string fileKey = {};                       // the field's key in the file, "radius"
         std::string pointer = {};                       // the row's key, "/rendering/defaults/ssao/radius"
         std::string label = {};                         // "Radius"
-        std::string engineDefault = {};                 // the engine's default in project.json form, "1"
+        std::string engineDefault = {};                 // the engine's default as the row shows it, "Off"
+        std::string_view help = {};                     // what the setting does
         core::json::value live = {};                    // the live value as reflection JSON
         bool inFile = false;                            // the file holds the key
     };
@@ -692,7 +706,8 @@ namespace conjure::editor::ui {
         support::section_note(section, APPLY_NOTE, kit::colour_token::FAINT);
         {
             const std::string label = display::field_title(FOLDER_KEY);
-            const kit::property_row row(section, field_pointer({}, FOLDER_KEY), {.label = label});
+            const std::string_view hint = help::setting_text({}, FOLDER_KEY);
+            const kit::property_row row(section, field_pointer({}, FOLDER_KEY), {.label = label, .hint = hint});
             draw_read_only(row, support::utf8_from_path(project->root_directory()));
             ++mFieldsDrawn;
         }
@@ -727,8 +742,11 @@ namespace conjure::editor::ui {
             // engine numbers them.
             for (usize index = 0; index < members.size(); ++index) {
                 const std::string label = std::to_string(index);
-                const kit::property_row row(body, field_pointer(section, label), {.label = label});
+                const std::string_view hint = help::setting_text(section, {});
+                const kit::property_row row(body, field_pointer(section, label), {.label = label, .hint = hint});
                 draw_read_only(row, display_text(members[index]));
+                const std::string name = std::format("{}[{}]", section, index);
+                draw_copy_name_menu(row.menu_requested(), COPY_SETTING_NAME_ITEM, name);
                 ++mFieldsDrawn;
             }
             return;
@@ -758,16 +776,17 @@ namespace conjure::editor::ui {
     ) {
         const std::string pointer = field_pointer(sectionKey, key);
         {
-            // The label in sentence words ("Max fixed steps per frame"); the row's tooltip names the member in the file
-            // ("time.max_fixed_steps_per_frame in project.json").
+            // The label in sentence words ("Max fixed steps per frame"); the row's tooltip says what the setting does,
+            // and its menu copies the member's name in the file ("time.max_fixed_steps_per_frame").
             const std::string label = display::field_title(key);
-            const std::string hint = std::format("{} in project.json", file_key(sectionKey, key));
+            const std::string_view hint = help::setting_text(sectionKey, key);
             kit::property_row row(section, pointer, {.label = label, .hint = hint});
             if (editable) {
                 draw_field(context, row, sectionKey, key, label, stored);
             } else {
                 draw_read_only(row, display_text(stored));
             }
+            draw_copy_name_menu(row.menu_requested(), COPY_SETTING_NAME_ITEM, file_key(sectionKey, key));
             ++mFieldsDrawn;
         }
         if (!mLastError.empty() && mErrorPointer == pointer) {
@@ -884,7 +903,15 @@ namespace conjure::editor::ui {
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
         const renderer::render_settings &live = context.engine_context().renderDefaults->get();
         const renderer::render_settings engineDefaults = {};
-        const kit::property_group defaults(section, DEFAULTS_KEY, {.label = DEFAULTS_TITLE, .defaultOpen = true});
+        const std::string defaultsName = file_key(RENDERING_SECTION, DEFAULTS_KEY);
+        const std::string_view defaultsHelp = help::setting_text(RENDERING_SECTION, DEFAULTS_KEY);
+        const kit::property_group_props defaultsProps = {
+          .label = DEFAULTS_TITLE,
+          .hint = defaultsHelp,
+          .defaultOpen = true,
+        };
+        const kit::property_group defaults(section, DEFAULTS_KEY, defaultsProps);
+        draw_copy_name_menu(defaults.menu_requested(), COPY_SETTING_NAME_ITEM, defaultsName);
         draw_defaults_notes(section, defaults_pointer(), false);
         if (!defaults.open()) {
             return;
@@ -892,7 +919,13 @@ namespace conjure::editor::ui {
         for (usize index = 0; index < renderer::SETTINGS_GROUP_COUNT; ++index) {
             const renderer::render_settings_group group = static_cast<renderer::render_settings_group>(index);
             const std::string_view groupKey = renderer::to_string(group);
-            const kit::property_group body(section, groupKey, {.label = GROUP_TITLES[index], .defaultOpen = true});
+            const kit::property_group_props bodyProps = {
+              .label = GROUP_TITLES[index],
+              .hint = help::setting_text(defaultsName, groupKey),
+              .defaultOpen = true,
+            };
+            const kit::property_group body(section, groupKey, bodyProps);
+            draw_copy_name_menu(body.menu_requested(), COPY_SETTING_NAME_ITEM, file_key(defaultsName, groupKey));
             draw_defaults_notes(section, defaults_pointer(groupKey), false);
             const group_view view = group_of(live, group);
             if (!body.open() || view.type == nullptr) {
@@ -906,6 +939,7 @@ namespace conjure::editor::ui {
                 default_row row = {};
                 row.group = group;
                 row.field = &field;
+                row.help = help::field_text(*view.type, field);
                 row.groupKey = groupKey;
                 row.fileKey = file_key_of(group, field.name);
                 row.pointer = defaults_pointer(groupKey, row.fileKey);
@@ -914,7 +948,7 @@ namespace conjure::editor::ui {
                 row.inFile = storedGroup.contains(row.fileKey);
                 const core::json::document engineLeaf =
                   renderer::render_setting_leaf_to_json(group, field.name, defaultValues.root()[field.name]);
-                row.engineDefault = file_value_text(field, engineLeaf.root()[groupKey][row.fileKey]);
+                row.engineDefault = shown_value_text(group, field, engineLeaf.root()[groupKey][row.fileKey]);
                 // The FXAA subpixel does nothing without FXAA: shown only for it, or while the file holds the key, so a
                 // stray key can still be reset or its problem fixed.
                 const bool fxaaSubpixel =
@@ -939,34 +973,35 @@ namespace conjure::editor::ui {
     ) {
         // The row ends with this block, before its notes, which the section draws under it.
         {
-            // The field's own tooltip, then its key in the file as every row names it, and the engine's default while
-            // the file has no key (the value shown is then that default).
-            std::string hint = row.field->attributes.tooltip;
-            if (!hint.empty()) {
-                hint += '\n';
-            }
+            // The setting's help, then the engine's default while the file has no key (the value shown is then that
+            // default).
+            std::string hint = std::string(row.help);
             const bool msaa = is_msaa_row(row.group, row.field->name);
             if (msaa && (msaa_counts_here(context) & ALL_MSAA_COUNTS) != ALL_MSAA_COUNTS) {
                 // Why some counts are greyed: this machine lacks them, and the file can still name them.
-                hint += MSAA_LIMIT_HINT;
                 hint += '\n';
+                hint += MSAA_LIMIT_HINT;
             }
-            hint += std::format("rendering.defaults.{}.{} in project.json", row.groupKey, row.fileKey);
             if (!row.inFile) {
-                hint += std::format(" (engine default {})", row.engineDefault);
+                hint += std::format("\nThis is the engine's default: {}.", row.engineDefault);
             }
             const kit::property_row_props props = {.label = row.label, .hint = hint};
             const kit::property_row propertyRow(section, row.pointer, props);
             draw_default_field(context, row, propertyRow);
             ++mFieldsDrawn;
-            if (row.inFile) {
-                // A right click over the value: back to the engine's default without remembering the number. The key
-                // leaves the file (a null leaf, which the merge patch removes), one undo entry.
-                const kit::context_menu menu(ENGINE_DEFAULT_MENU_KEY);
-                if (menu.open() && kit::menu_item(ENGINE_DEFAULT_ITEM, {.label = ENGINE_DEFAULT_ITEM})) {
+            if (propertyRow.menu_requested()) {
+                kit::open_popup(DEFAULTS_ROW_MENU_KEY);
+            }
+            const kit::context_menu menu(DEFAULTS_ROW_MENU_KEY, {.target = kit::context_target::NONE});
+            if (menu.open()) {
+                if (row.inFile && kit::menu_item(ENGINE_DEFAULT_ITEM, {.label = ENGINE_DEFAULT_ITEM})) {
+                    // Back to the engine's default without remembering the number. The key leaves the file (a null
+                    // leaf, which the merge patch removes), one undo entry.
                     const core::json::document engineDefault = core::json::init_value(nullptr).to_document();
                     (void) apply_render_default(context, row.groupKey, row.field->name, engineDefault);
                 }
+                const std::string name = std::format("rendering.defaults.{}.{}", row.groupKey, row.fileKey);
+                copy_name_item(COPY_SETTING_NAME_ITEM, name);
             }
         }
         draw_defaults_notes(section, row.pointer, true);
