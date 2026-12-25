@@ -447,6 +447,13 @@ class CONJURE_API asset_database
 
 <p>Remembers that a copy took over the uuid of a primary whose own source, at <code>originalPath</code> (an asset path), and its .meta had gone. The hot reload controller calls it; a <code><a href="#function-scan-1">scan</a>()</code> that gives a uuid to a file it knows for a copy remembers the same. The snapshot saves it, so the source gets the uuid back when it returns to that path with its own .meta: from the hot reload controller while the editor is open, else from the next <code><a href="#function-scan-1">scan</a>()</code>. It ends when the asset is at that path again, however it came there, when <code><a href="#function-move-asset-1">move_asset</a>()</code> moves it, and at the first <code><a href="#function-scan-1">scan</a>()</code> that finds no record of the uuid (the asset was deleted, and the delete was not undone). It also ends once the copy is the file people work on: a <code><a href="#function-scan-1">scan</a>()</code> notes what the copy holds, and a later one that finds other content there, and the source still away, ends it. An asset keeps the last 8 such paths.</p>
 
+#### `request_cache_repair` {#function-request-cache-repair}
+
+<div class="function-declaration" id="function-request-cache-repair-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; request_cache_repair(
+    <span class="k">const</span> <a href="../asset-types.html#symbol-asset-id">asset_id</a> &amp;id);</code></pre></div>
+
+<p>Main thread. Marks a source whose cached payload failed validation, including any of its parts. Saves the request for the next import or start. A failed snapshot write drops the new request.</p>
+
 #### `restore_missing_asset` {#function-restore-missing-asset}
 
 <div class="function-declaration" id="function-restore-missing-asset-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; restore_missing_asset(

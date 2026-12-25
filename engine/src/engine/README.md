@@ -79,6 +79,9 @@ that root lies inside the project; an absolute or parent-relative root is built 
 lives under that root. The database never takes the cache's files for sources, nor anything else in a folder
 `.conjure` at the root of a mount (`asset_database::is_editor_path`): the scan and hot reload skip them, so the cache
 inside such a root, or the undo history of a project whose assets folder is the project folder, is not scanned as assets.
+For a project without hot reload the asset manager asks the database to save a reimport request when a cache read
+finds a damaged payload. This includes blocking startup loads. The next start can then repair the source through
+the ordinary eager or deferred import pass. A cooked game has no such hook.
 
 `--scene` / `startupSceneOverride` is relative to the assets root unless it is already scheme-qualified
 (`assets://scenes/x.scene.json`), which is used as given.

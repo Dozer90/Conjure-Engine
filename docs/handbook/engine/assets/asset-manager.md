@@ -84,6 +84,14 @@ using asset_load_hook = std::function<void(std::span<const asset_id> ids)>;
 
 Called with the uuids that are about to be loaded (<code>asset_manager::set_load_hook</code>).
 
+### `cache_repair_hook` {#symbol-cache-repair-hook}
+
+```cpp
+using cache_repair_hook = std::function<core::result<void>(const asset_id &id)>;
+```
+
+Records a failed cache read for a later import (<code>asset_manager::set_cache_repair_hook</code>).
+
 ## Forward Declarations
 
 ### `asset_manager::state` {#symbol-asset-manager-state}
