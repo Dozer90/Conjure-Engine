@@ -1,7 +1,9 @@
 #include "conjure/audio/audio_engine.h"
 #include "audio/commands.h"
+#include "audio/device_restart.h"
 #include "audio/group_table.h"
 #include "audio/mixer.h"
+#include "audio/stream_refills.h"
 #include "audio/stream_slot.h"
 #include "conjure/audio/audio_error.h"
 #include "conjure/audio/decoder.h"
@@ -18,6 +20,8 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <optional>
+#include <span>
 #include <thread>
 #include <type_traits>
 #include <utility>
@@ -39,7 +43,7 @@ namespace conjure::audio::detail {
 
     /// <summary>
     /// Where a streamed voice is in a seek: PAUSE sent and awaiting the acknowledgement, the ring
-    /// reset pending (no decode job may be in flight), the decode job that seeks the decoder
+    /// reset pending (no writer may be in flight), the decode job that seeks the decoder
     /// awaited, or the primed chunk awaited.
     /// </summary>
     enum class seek_phase : u8 {
@@ -148,6 +152,8 @@ struct audio_engine::state {
     std::array<u32, MAX_VOICES> slotReserved = {};        // voice entry that starts on each mixer slot next
     std::array<u32, MAX_VOICES> slotGeneration = {};      // last generation issued per mixer slot
     std::array<stream_slot, MAX_STREAMING_VOICES> streams = {};
+    refill_alarm refillAlarm = {};
+    std::optional<stream_refills<refill_alarm>> refills = std::nullopt;
     group_table groups = {};
     listener_state listener = {};
     std::vector<voice_command> spill = {};
@@ -420,6 +426,9 @@ struct conjure::audio::detail::audio_engine_helpers {
         stream_slot &stream = *slot.stream;
         slot.stream = nullptr;
         stream.ownerEntry = INVALID_INDEX;
+        if (state.refills) {
+            state.refills->detach(stream);
+        }
         if (!stream.idle()) {
             stream.releasing = true;
             return;
@@ -624,8 +633,21 @@ struct conjure::audio::detail::audio_engine_helpers {
         return true;
     }
 
-    [[nodiscard]] static bool stream_primed(const stream_slot &stream) noexcept {
-        return stream.ring.available_frames() >= STREAM_CHUNK_FRAMES || stream.ring.end_of_stream();
+    /// <summary>
+    /// A real output takes over any voices the stand-in already started, including a stream
+    /// whose last null refill is still running. New voices register just before PLAY.
+    /// </summary>
+    static void start_refills(engine_state &state) {
+        if (state.nullBackend != nullptr) {
+            return;
+        }
+        state.refills.emplace(std::span<stream_slot>(state.streams), state.refillAlarm);
+        for (voice_entry &entry : state.voices) {
+            voice_slot &slot = entry.slot;
+            if (entry.live && slot.stream != nullptr && slot.hasMixerSlot && slot.seekPhase == seek_phase::NONE) {
+                state.refills->attach(*slot.stream);
+            }
+        }
     }
 
     [[nodiscard]] static stream_slot *acquire_stream_slot(engine_state &state) noexcept {
@@ -722,6 +744,9 @@ struct conjure::audio::detail::audio_engine_helpers {
         play.startFrame = slot.stream != nullptr
           ? slot.streamStartFrame
           : static_cast<u64>(std::clamp(startFrames, 0.0, static_cast<f64>(slot.clipFrames)));
+        if (slot.stream != nullptr && state.refills) {
+            state.refills->attach(*slot.stream);
+        }
         push_command(state, command);
 
         slot.lastGain = play.gain;
@@ -865,7 +890,8 @@ struct conjure::audio::detail::audio_engine_helpers {
             }
             // A pending seek repositions the stream first (streaming_pass); starting now would
             // play the chunk decoded from the old position.
-            if (slot.stream != nullptr && (slot.seekPhase != seek_phase::NONE || !stream_primed(*slot.stream))) {
+            if (slot.stream != nullptr
+              && (slot.seekPhase != seek_phase::NONE || !slot.stream->primed(state.refills.has_value()))) {
                 continue;
             }
             CONJURE_ASSERT(
@@ -931,10 +957,13 @@ struct conjure::audio::detail::audio_engine_helpers {
             const bool awaitingReset =
               slot.seekPhase == seek_phase::WAIT_PAUSE || slot.seekPhase == seek_phase::WAIT_RESET;
             if (awaitingReset) {
+                if (state.refills) {
+                    state.refills->detach(stream);
+                }
                 if (!stream.idle() || !stream_reader_idle(state, slot)) {
                     continue;
                 }
-                // No job writes and nothing pops: both ring ends are ours for the reset. The decoder is the next
+                // No producer writes and nothing pops: both ends are ours for the reset. The decoder is the next
                 // job's, which seeks it before its first chunk (3.7).
                 stream.ring.reset(stream.channels);
                 const u64 lastFrame = stream.clipFrames > 0 ? stream.clipFrames - 1 : 0;
@@ -947,7 +976,10 @@ struct conjure::audio::detail::audio_engine_helpers {
                 continue;   // the job that seeks has not finished
             }
 
-            if (slot.seekPhase == seek_phase::WAIT_PRIME && stream_primed(stream)) {
+            if (slot.seekPhase == seek_phase::WAIT_PRIME && stream.primed(state.refills.has_value())) {
+                if (state.refills) {
+                    state.refills->attach(stream);
+                }
                 push_seek(state, entry, slot.seekFrame);
                 if (!slot.userPaused) {
                     push_resume(state, slot, true);
@@ -956,7 +988,7 @@ struct conjure::audio::detail::audio_engine_helpers {
                 slot.seekPhase = seek_phase::NONE;
             }
 
-            if (slot.seekPhase == seek_phase::NONE || slot.seekPhase == seek_phase::WAIT_PRIME) {
+            if (!state.refills && (slot.seekPhase == seek_phase::NONE || slot.seekPhase == seek_phase::WAIT_PRIME)) {
                 feed_stream(state, stream);
             }
         }
@@ -1063,6 +1095,8 @@ struct conjure::audio::detail::audio_engine_helpers {
     /// </summary>
     static void adopt_stand_in(engine_state &state) {
         state.deviceMixes.store(false, std::memory_order_release);
+        // Join the live writer before the null device starts its deterministic job-driven loop.
+        state.refills.reset();
         state.standIn = std::make_unique<null_backend>();
         update_null_backend(state);
         state.fellBackToNull.store(true, std::memory_order_relaxed);
@@ -1086,6 +1120,7 @@ struct conjure::audio::detail::audio_engine_helpers {
     static void hand_over_to_device(engine_state &state) {
         state.standIn.reset();
         update_null_backend(state);
+        start_refills(state);
         state.fellBackToNull.store(false, std::memory_order_relaxed);
         state.backendError.reset();
         state.mix.interrupt_output();
@@ -1103,11 +1138,8 @@ struct conjure::audio::detail::audio_engine_helpers {
             state.restartInFlight.store(false, std::memory_order_release);
             return;
         }
-        state.device->stop();
-        if (state.deviceMixes.load(std::memory_order_relaxed)) {
-            state.mix.interrupt_output();   // not while a stand-in renders on without a gap
-        }
-        const core::result<void> restarted = state.device->start(state.desc);
+        mixer *activeMixer = state.deviceMixes.load(std::memory_order_relaxed) ? &state.mix : nullptr;
+        const core::result<void> restarted = restart_output(*state.device, state.desc, activeMixer);
         if (restarted.has_value()) {
             state.restartError.reset();
         } else {
@@ -1492,6 +1524,8 @@ audio_engine::audio_engine(audio_settings settings) :
         );
         engine.backendError = deviceStarted.get_error();
         helpers::adopt_stand_in(engine);
+    } else {
+        helpers::start_refills(engine);
     }
     engine.deviceStateMirror.store(
       static_cast<u8>(helpers::rendering_backend(engine).state()),
@@ -1551,6 +1585,7 @@ audio_engine::~audio_engine() {
     // Then stop the device: afterwards the callback is not running and the rings are ours.
     helpers::cancel_device_restart(engine);
     engine.device->stop();
+    engine.refills.reset();
 
     u32 retained = 0;
     for (voice_entry &entry : engine.voices) {
@@ -1606,14 +1641,10 @@ core::result<void> audio_engine::select_device(std::string_view deviceName) {
     const bool stoodIn = engine.standIn != nullptr;
     const std::string previous = engine.desc.deviceName;
     engine.desc.deviceName = std::string(deviceName);
-    engine.device->stop();
-    if (!stoodIn) {
-        engine.mix.interrupt_output();
-    }
     engine.recovering = false;
     engine.recoveryAttempts = 0;
     engine.searchTimer = 0.0f;
-    const core::result<void> started = engine.device->start(engine.desc);
+    const core::result<void> started = restart_output(*engine.device, engine.desc, stoodIn ? nullptr : &engine.mix);
     if (started.has_value()) {
         engine.settings.deviceName = engine.desc.deviceName;
         engine.deviceRestarts.fetch_add(1, std::memory_order_relaxed);
@@ -1842,7 +1873,7 @@ core::result<voice_id> audio_engine::play(const audio_clip &clip, const play_par
         return helpers::id_of(engine, entryIndex);
     }
 
-    if (stream == nullptr || (slot.seekPhase == seek_phase::NONE && helpers::stream_primed(*stream))) {
+    if (stream == nullptr || (slot.seekPhase == seek_phase::NONE && stream->primed(engine.refills.has_value()))) {
         helpers::start_mixer_voice(engine, entryIndex, mixerIndex);
     } else {
         // The stream's first chunk is still being decoded. The slot is kept for the voice, so the voices played
@@ -2181,7 +2212,7 @@ void audio_engine::seek(voice_id voice, f64 seconds) {
 
     if (slot.stream != nullptr) {
         // Every streamed seek goes through streaming_pass(), which resets the ring only once no
-        // decode job is in flight and nothing pops from it, and has the next job seek the decoder
+        // producer is in flight and nothing pops from it, and has the next job seek the decoder
         // (3.7). A seek issued while one is pending simply retargets it.
         slot.seekFrame = frame;
         if (slot.seekPhase == seek_phase::WAIT_SEEK || slot.seekPhase == seek_phase::WAIT_PRIME) {

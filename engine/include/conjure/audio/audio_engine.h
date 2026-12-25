@@ -51,7 +51,7 @@ namespace conjure::audio {
         u32 maxRecoveryAttempts = 5;
         f32 recoveryBackoffSeconds = 1.0f;
         std::vector<group_desc> groups = {};          // Created at construction; parents resolved by name
-        core::jobs::job_system *jobs = nullptr;       // nullptr: decodes and device restarts run inside update()
+        core::jobs::job_system *jobs = nullptr;       // nullptr runs prime, seek, null refill and restart jobs inline
 
         /// <summary>
         /// INVALID_SETTINGS when the sample rate is outside [MIN_SAMPLE_RATE, MAX_SAMPLE_RATE], the

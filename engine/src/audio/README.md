@@ -29,7 +29,8 @@ dependency `conjure::thirdparty::miniaudio`. The module never includes `ecs`: th
 | `audio_engine.h` | `audio_settings` (+ `validate`), `voice_transform`, `audio_engine_stats`, `audio_engine` |
 
 Private (`engine/src/audio/`): `spsc_ring.h`, `commands.h`, `stream_ring.{h,cpp}`, `stream_slot.{h,cpp}`, `mixer.{h,cpp}`,
-`group_table.{h,cpp}`, `device_notification.h`, `device_watch.h`, `miniaudio_backend.{h,cpp}`, `decoder_impl.cpp` (the last two are the only
+`stream_refills.{h,cpp}`, `group_table.{h,cpp}`, `device_notification.h`, `device_restart.h`, `device_watch.h`,
+`miniaudio_backend.{h,cpp}`, `decoder_impl.cpp` (the last two are the only
 files that include `miniaudio.h`), one `.cpp` per public header.
 
 ## How it works
@@ -95,15 +96,23 @@ files that include `miniaudio.h`), one `.cpp` per public header.
   32 stream slots (attached to the voice before the open so a clip that fails to decode releases
   the slot again), each with a 16384-frame SPSC `stream_ring`. The open passes the clip's probed
   `frameCount`, so a Vorbis stream is not decoded once more on the main thread just to count it.
-  The decode job (`run_decode_job`) runs through `core::jobs` when `audio_settings::jobs` is set, or
-  inline inside `update()` otherwise. It decodes chunks of 4096 frames (`decode_chunk`, loop-aware)
-  until the ring has no room for another, the stream ends or one ring length is done. It adds whole
-  chunks only, so a refill leaves at least 12288 frames (three chunks), and a frame that reads up to
-  that many clip frames does not underrun; with a job system that holds once the refill job has
-  finished (code sweep F324: one chunk per job starved any voice below 12 updates a second, and one
-  at pitch 4 below 47). A job that carries a seek is `LOW`, a plain refill `NORMAL`. Every streamed
-  seek goes through the `seek_phase` state machine in `streaming_pass()`: the ring is reset only
-  once no decode job is in flight and nothing reads the ring (the voice has no mixer slot yet, or
+  Priming, seeks and null refills run as jobs, inline without workers. A job fills up to one
+  ring in 4096-frame chunks. A seek is `LOW`, a plain decode `NORMAL`. Live output waits for
+  the priming job's last write before PLAY. The null backend can play from the first chunk.
+- **Live refills (A18).** A dedicated thread visits each registered stream once per scan. It
+  writes one chunk if there is space and scans again immediately if more fits. A short loop may
+  yield fewer frames because a chunk rewinds at most once. Check frames delivered as well as
+  decode time. Without registrations the thread parks. Otherwise the timed wait is 10 ms
+  (about 100 wakes per second at idle), allowing for 16 ms on a coarse Windows timer. No timer
+  resolution change. At an assumed 1 ms per chunk the budget through a visit is about 26 ms for
+  ten streams or 48 ms for 32, plus scanning and scheduling. The 12,288 frames left at the refill
+  threshold give 256 ms at 48 kHz and normal speed, 64 ms at four times speed. These estimates
+  depend on codec cost, pitch, source rate and callback bursts. They are not deadlines.
+- **Stream ownership.** `stream_slot::mWriter` is zero on the main thread. Only LIVE alone lets
+  the producer claim FILLING. A job can hand off a playing stand-in stream by clearing JOB while
+  keeping LIVE. Withdrawal clears LIVE, allowing a final claim already in progress to finish.
+  A seek goes through `seek_phase` in `streaming_pass()`. The ring is reset only once no writer
+  owns it and nothing reads it (the voice has no mixer slot yet, or
   the mixer has published PAUSED at silence for this occupant after every queued RESUME, checked
   via `resumesApplied`). The mixer parks a seek immediately and remembers whether the voice was at
   full pause gain. A seek from silence fades back in regardless of which pause lifted or when.
@@ -202,11 +211,13 @@ files that include `miniaudio.h`), one `.cpp` per public header.
 | Main | every `audio_engine` call except the lock-free readers; every mutating member asserts `core::jobs::is_main_thread()`; the only writer of the `voice_mirror` seqlocks |
 | Device (miniaudio data callback) | counts the call (an atomic), then `mixer::render` only: no allocation, lock, log, asset access or decoding; publishes a slot's generation last |
 | miniaudio notification callback | at most one atomic store of `device_state` |
-| Job workers | `run_decode_job` (one writer per stream slot, reserved before dispatch and released after the last write), `restart_device` (one at a time, `restartInFlight` acquire/release; it alone uses the backend meanwhile), importer `import`, loader `load_cpu` |
+| Job workers | `run_decode_job` for priming, seeks and null refills, `restart_device` (exclusive backend access during a restart), importer `import`, loader `load_cpu` |
+| Live refill thread | One `core::jobs::dedicated_thread` per live engine. Reads the retained bytes through each registered decoder and writes its ring independently of the job pool and the game loop. |
 | Any | `is_valid`, `is_playing` (atomics), `voice()` (atomics plus the seqlock snapshot), `stats()` (relaxed counters; `outputFormat` fixed at construction), `output_format()`, `pcm_buffer` reads, `compute_*` |
 
-The backend is stopped (device thread joined) before the engine's rings, slots and streams are
-destroyed; in-flight decode jobs are waited for in the destructor.
+An output restart keeps the producer and rings. Switching to a null stand-in joins the producer.
+On shutdown the engine drains a restart, stops the device, joins the producer and waits for
+decode jobs before closing the decoders.
 
 ## Open items (design deviations tracked explicitly)
 
@@ -228,6 +239,10 @@ leaves the voice's group unchanged). The `[audio_device]` cases require `precond
 device.
 
 ## Testing
+
+`test_stream_slot.cpp` covers writer ownership and withdrawal. `test_stream_refills.cpp` holds
+the worker pool busy and compares two seconds of virtual device output to uninterrupted playback,
+including a restart. The virtual alarm advances only between callbacks.
 
 `tests/audio/` mirrors every public header (`test_<header>.cpp`) and adds `test_mixer.cpp` (private
 hot path through `audio/mixer.h`), `test_device_watch.cpp` (the rule for a device that went silent), `test_source_listener.cpp` (the engine driven the way
