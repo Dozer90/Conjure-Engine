@@ -120,16 +120,35 @@ component through `scene::set_layer`, so the editor never stores an index the sc
 
 ### Undo and play mode
 
-`undo_stack` stores `{label, undo[], redo[], coalesceKey, clientId}`, depth 1024 and 256 MiB of serialised
-arguments (oldest evicted first); `history.undo` dispatches the inverses with recording suppressed. An inverse and its
-replay that change files share an `asset_edit` (`commands_asset.cpp`), the identity and the hashes of those files, and
-`support::history_step` compares it with the disk before the dispatcher sends either one, so a file changed outside the
-editor stays as it is ([Undo and changes made
+`undo_stack` stores `{label, undo[], redo[], coalesceKey, clientId}`. It keeps at most 1024 steps, about 256 MiB of
+arguments, and 4 GiB together with the files its steps keep on disk, and evicts the oldest first; the user sets the
+steps and the 4 GiB (`editor.preferences.set`). `history.undo` dispatches the inverses with recording suppressed. An
+inverse and its replay that change files share an `asset_edit` (`commands_asset.cpp`), the identity and the hashes of
+those files, and `support::history_step` compares it with the disk before the dispatcher sends either one, so a file
+changed outside the editor stays as it is ([Undo and changes made
 outside](editor/guides/ai-protocol.md#undo-and-changes-made-outside)). Coalescing
 merges consecutive single-command entries of equal key and client (inspector drags) and, inside an open
 transaction, consecutive records of equal key and command (one gizmo drag is one step); `support::merge_file_edits`
 refuses the merge for two different files. Inverses that restore
 several subtrees (`entity.destroy_many`) are one `editor.batch` whose children run in ascending sibling order.
+
+A step that fails halfway is taken back with its other direction and stays for another try ([Undoing an importer
+change](editor/guides/ai-protocol.md#undoing-an-importer-change)). A change that even an empty history could not hold is
+refused with `UNDO_TOO_LARGE`, or runs without a record when its request allows that; the window asks its user
+([A change too large to undo](editor/guides/ai-protocol.md#a-change-too-large-to-undo)).
+
+`undo_payload_store` keeps the files of a request on disk when they pass 1 MiB together, in
+`<project>/.conjure/undo/s<process>-<random>/`. One folder belongs to one editor session. It is made with the first file
+and removed when the editor closes; the folder of an editor that crashed goes when the project is opened next. A command
+that takes a file out of the project moves it there, and the step that brings it back moves it out again. An
+`undo_payload` stands for the place of one file; a request names it in its arguments and holds it in `payloads`.
+
+A file that was moved out of the project is never deleted because its last holder goes. Only an act that means it does
+so: a limit pushes the step out, the history is cleared, a new edit drops the redo steps, the editor closes, a drop was
+undone and cannot be redone, or the project has the contents again. In every other case the file goes to
+`<project>/.conjure/recovered/`, and a warning names it. The engine-side rules, for a new command that writes files, are
+in `engine/src/editor/README.md`.
+
 Play mode: `play.start` captures a `scene_snapshot`, freezes the stack and runs the engine; `play.stop`
 restores the snapshot byte for byte (guids preserved) and remaps the selection, its primary included (the backup
 names the primary last). While the stack is frozen `command_dispatcher::record_outcome` does not drop what a
@@ -184,9 +203,9 @@ dot and the Save, Discard or Cancel question read it. Only a change to the scene
   completes, not when it is dispatched.
 - `history.undo` and `history.redo` set nothing themselves on success: each inverse or replay they dispatch goes
   through the same rule, so undoing a scene edit dirties the scene and undoing a file command does not. A step
-  that fails part-way sets it, because the commands applied before the failure changed the scene. The undo and redo
-  of `prefab.create` and `prefab.apply` set it when they change the links of entities. A step kept for a retry sets
-  nothing, since nothing of it was applied ([Undoing an importer
+  that fails part-way is taken back, and the flag with it; when a part cannot be taken back, the step sets it. The undo
+  and redo of `prefab.create` and `prefab.apply` set it when they change the links of entities. A step kept for a retry
+  sets nothing, since nothing of it stayed applied ([Undoing an importer
   change](editor/guides/ai-protocol.md#undoing-an-importer-change)).
 - Commands that are not undoable manage the flag themselves: `editor.batch` leaves it to its children,
   `scene.save` clears it, `scene.save_as` clears it through `editor_context::set_scene_path`, and `scene.new`,
@@ -356,8 +375,9 @@ project from an untrusted one). There is no restricted mode because `modules_sub
 ### User configuration
 
 Per-user preferences live in `<user config>/editor_settings.json`, never in a project: the active theme, the recent
-projects, the UI scale, the code ligatures switch, the dragged column widths, the Assets panel's view and what a box
-in the Scene view selects (`conjure/editor/user_settings.h`).
+projects, the UI scale, the code ligatures switch, the limits of the undo history, the question before a change too
+large to undo, the dragged column widths, the Assets panel's view and what a box in the Scene view selects
+(`conjure/editor/user_settings.h`).
 `editor_application` resolves the folder (`--user-config`, else `platform::user_config_directory()`) and loads the
 settings once, when it creates the context; every change is an atomic read-modify-write of the file, because several
 editors may share it. The UI reaches core through `editor_ui_host`: the UI layer registers itself with

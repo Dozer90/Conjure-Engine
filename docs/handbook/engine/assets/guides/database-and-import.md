@@ -106,7 +106,7 @@ during `scan()`); then `add_mount()` the roots (`"assets"`, `"engine"`), `open()
 | `vector<asset_id> stale_ids()` / `bool is_stale(id)` / `result<import_report> import_stale(jobs)` / `result<import_report> import(ids, jobs)` | cook sources into the cache, one job per source |
 | `result<asset_id> add_file(assetPath)` / `result<asset_id> create_asset(assetPath, importerId, bytes)` | register a new source (and write it); `create_asset` removes the source again when its `.meta` cannot be written |
 | `result<void> move_asset(id, newAssetPath)` / `result<void> delete_asset(id)` | rename keeps every uuid; delete removes source, `.meta`, blobs and records |
-| `result<void> delete_assets(ids)` | several primaries together, all or none ([Deleting assets](#deleting-assets)) |
+| `result<void> delete_assets(ids, keeper)` | several primaries together, all or none; `keeper` may move the sources away instead ([Deleting assets](#deleting-assets)) |
 | `result<vector<byte>> capture_missing_asset(id)` / `result<void> restore_missing_asset(id, assetPath, backup)` | the records and the `.meta` of an asset whose file is gone, kept for an undo ([Forgetting a missing asset](#forgetting-a-missing-asset)) |
 | `result<asset_meta> read_meta(id)` / `result<void> write_meta(id, meta)` | the sidecar; a changed uuid is refused; a new importer or new settings make the asset stale |
 | `result<void> set_importer(id, importerId)` | "import as": the `.meta` names another registered importer and takes its default settings, the uuid is kept and the asset is stale; `NO_IMPORTER` for an unknown id. For an importer that reads a format without claiming its extension (a `.glb` as `conjure.physics.collision_mesh_importer`). A loaded asset keeps its slot, its handles and its pin; the reload after the import re-types it in place (C++ guide: [Changing an asset's type](referencing-and-loading.md#changing-an-assets-type)) |
@@ -116,6 +116,7 @@ during `scan()`); then `add_mount()` the roots (`"assets"`, `"engine"`), `open()
 | `bool has_open_batch()` | an import runs, or a caller holds the snapshot ([Many edits in one go](#many-edits-in-one-go)) |
 | `void hold_cycle_check()` / `void release_cycle_check()` | many `add_file()` calls for moved sources, one check for dependency cycles |
 | `void remember_taken_uuid(id, originalPath)` / `bool was_uuid_taken_from(id, assetPath)` / `void forget_left_out(assetPaths)` | what hot reload notes about copies ([Moving and copying files](#moving-and-copying-files)) |
+| `bool is_editor_path(filePath)` | the same for the cache and the folder `.conjure` at the root of a mount ([Mounts](#mounts)) |
 | `bool is_cache_path(filePath)` | whether a path of the database's own file system lies in the cache, which is never a source ([Mounts](#mounts)) |
 | `vector<asset_record> records()` / `usize record_count()` / `optional<asset_record> find(id)` | browse |
 | `bool contains(id)` / `optional<asset_type_id> type_of(id)` / `optional<asset_record_status> status_of(id)` | allocation-free lookups |
@@ -225,6 +226,10 @@ The files go in two steps, so that a failure can be taken back:
 2. When all are renamed and none has changed meanwhile, they are removed. Then the records and the cached files go, the
    indexes are built again once, and one snapshot is asked for.
 
+A `deleted_source_keeper` gets each source in the second step in place of its removal: `keep` moves the file away and
+answers true, or leaves it to be removed with false. An error from it puts the whole deletion back, and `give_back`
+returns the files it had moved. The editor's undo keeps deleted files this way.
+
 When a rename or a removal fails, the files already handled get their names and contents back, and the records stay. If
 that fails as well, the error names the file and the copy that is left. An editor that is killed in between can leave
 such files too. A scan warns once for each and never removes one, and hot reload passes over them: rename the file back,
@@ -308,6 +313,10 @@ The cache is never a source. An assets folder outside the project is mounted as 
 the cache root or lies below it has no sources, so `assets_root` must not point into the cache. The path is compared
 exactly, letter case included: a cache folder spelled another way is taken for sources. One process at a time imports
 into a cache: an editor and a cook, or two editors, on one project's cache can replace each other's staged files.
+
+Nor is anything in a folder `.conjure` at the root of a mount, on any file system and in any spelling of the letters'
+case. The editor keeps the files of its undo history there. `is_editor_path` covers both, and `scan()`, hot reload,
+`add_file`, `create_asset` and `move_asset` ask it.
 
 ```cpp
 #include "conjure/assets/asset_database.h"

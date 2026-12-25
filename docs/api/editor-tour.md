@@ -349,7 +349,7 @@ Right-click a file for its menu:
 | **Create prefab** | makes a prefab from the model, beside it (models only; [Models and their prefabs](#models-and-their-prefabs)) |
 | **Instantiate** | adds an instance of the prefab to the scene (prefabs only) |
 | **Copy UUID** | copies the asset's UUID, to paste into an asset slot in the Inspector |
-| **Delete** | deletes the asset's file; **Undo** brings it back, unless [another file has taken its place](#files-you-changed-outside-the-editor) |
+| **Delete** | deletes the asset's file; **Undo** brings it back, unless [another file has taken its place](#files-you-changed-outside-the-editor) or the file was [too large to undo](#changes-too-large-to-undo) |
 
 Deleting the file of the scene you have open asks first, in a **Delete open scene** dialog: **Close and delete**
 closes the scene and deletes its file. Undo restores the file but does not reopen the scene. You cannot delete the
@@ -469,8 +469,9 @@ brings its subfolders, the empty ones too.
 - **Many files at once.** The editor asks first when you drop more than 200 files or 100 MiB. While it copies and
   imports them, a dialog counts them, and **Cancel** takes everything back.
 - **One undo.** **Undo** takes back the whole drop. A file you have edited or moved outside the editor since then stays,
-  and the Console names it. So does a file that another program holds, but then there is no **Redo**. After a drop of
-  more than about 48 MiB there is no **Redo** either: drop the files again.
+  and the Console names it. So does a file that another program holds, but then there is no **Redo**. A drop of any size
+  can be undone. Redo needs the files to fit into the [undo history](#changes-too-large-to-undo); when they do not, the
+  Console says so, and you drop them again.
 - **What stays behind.** A file whose name is taken is left out; nothing is ever overwritten. Links to folders and names
   with a `#` are left out too. The Console says so; of several taken names it gives the first and how many there were.
   In a folder you drop, everything whose name starts with a dot, `Thumbs.db`, `desktop.ini` and `.meta` files are
@@ -569,7 +570,9 @@ section and row.
 
 **History** (closed at first: **Window > History**) lists everything you can undo, oldest first, under a **Start**
 row. Each entry names the change and who made it: **Editor** for you, or an AI agent or another client. Entries you
-have undone are shown as undone until you make a new change.
+have undone are shown as undone until you make a new change. Hover over an entry to see how much space it takes; the
+number at the bottom of the panel is the whole history. How much it may hold is [yours to
+set](make-it-yours.md#the-undo-history).
 
 Click an entry to undo or redo up to it, or click **Start** to undo everything. **Clear** forgets every entry, so
 nothing can be undone or redone after it. While the game plays, the list says **Frozen while playing** and clicks do
@@ -904,7 +907,7 @@ Themes panel. You can still type the path instead.
 | Menu | Items |
 |---|---|
 | **File** | **New project...**, **Open project...**, **Recent projects**; **New scene**, **Open scene...**, **Save scene** (Ctrl+S), **Save scene as...**, **Save project** (writes `project.json`); **Export...**; **Quit** |
-| **Edit** | **Undo** (Ctrl+Z), **Redo** (Ctrl+Y); **Create entity**, **Delete selection** (Del); **Preferences** with **Themes...**, **Code ligatures** and **Box selection** (see [Make it yours](make-it-yours.md)) |
+| **Edit** | **Undo** (Ctrl+Z), **Redo** (Ctrl+Y); **Create entity**, **Delete selection** (Del); **Preferences** with **Themes...**, **Code ligatures**, **Box selection**, **Undo history...** and **Warn before changes that can't be undone** (see [Make it yours](make-it-yours.md)) |
 | **Assets** | **Create** with **Folder...**, **Material...**, **Script...** (see [Your first C# script](first-csharp-script.md)) and **Audio** with **Music...** and **Sound...** ([Music and sounds](#music-and-sounds)); **Import...** (a file and the folder to copy it into; with **Into** empty, the folder open in the Assets panel); **Compile scripts** |
 | **Entity** | **Create empty** (a root entity), **Create child** (under the selected entity), **Duplicate**, **Delete** (Del); **Attach script...** and **Create prefab...** for the selected entity; **Focus** |
 | **Play** | **Play** (F5), **Pause**, **Resume**, **Step**, **Stop** (Shift+F5) |
@@ -926,20 +929,55 @@ Inspector field, is one step. Selecting and moving the camera are not changes, s
 The [History](#history) panel shows every step and lets you jump to any of them. Opening, creating or closing a scene
 clears the history.
 
+The history keeps your last 1024 steps, and at most 4 GiB with the files they need. When it is full, each new change
+drops the oldest step. You can [change both limits](make-it-yours.md#the-undo-history).
+
+#### Changes too large to undo
+
+Large files that you delete or replace wait in the project's `.conjure/undo` folder as long as the editor runs, so Undo
+can bring them back. A change that would need more room than the whole history has cannot be undone. The editor does
+nothing yet and asks **Continue without undo?** The dialog names the change and says why it is too large.
+
+- **Cancel** leaves everything as it was. If a larger limit would help, the dialog says which **Size** to set under
+  **Edit > Preferences > Undo history...**. Make the change again after that, and you can undo it.
+- **Continue without undo** makes the change. It cannot be undone, and neither can anything you did before it, because
+  the history starts again from empty.
+- Tick **Don't show this again** to make such changes without the question from then on. Deleting something this large
+  still asks. To get the question back, choose **Edit > Preferences > Warn before changes that can't be undone**.
+
+Importing new files never asks and can always be undone, however large they are.
+
+Files that you delete together are one step, so their sizes count together. When the changes you made to files while
+playing need too much room for one step, the History panel shows a step for each of them instead, such as
+**File changes during play (2 of 3)**, and the Console says so.
+
+#### Files the editor kept for you
+
+Undo sometimes holds the only copy of a file. If something goes wrong and Undo can no longer bring that file back, the
+editor does not delete it. It moves the file into the folder `.conjure/recovered` in your project, and a warning in the
+Console names it. Copy it back into your project if you need it, or delete it.
+
+#### When a connected program is at work
+
+An AI agent or another program can make several changes as one group. While it is in the middle of one, you cannot undo,
+redo, or open, make or close a scene. Try again when it is done.
+
 #### Files you changed outside the editor
 
 You can edit a script in your code editor, or move an asset in your file manager, after a step that changed the same
 file. Undo and Redo do not write over that work. They leave the file as it is, a warning in the Console names it, and
-you can go on undoing older steps. From then on that step never touches the file again, in either direction. This holds
-for assets, prefabs, scripts and UI documents.
+you can go on undoing older steps. From then on that step does not touch the file again, in either direction. If the
+step replaced or deleted a large file, the editor still has the old one, and the warning says how to get it back. This
+holds for assets, prefabs, scripts and UI documents.
 
 - **When you deleted the file,** Undo does not bring it back. Undoing the step that made an asset only takes the asset
   off the list, and undoing an edit leaves the file deleted.
 - **When another file lies where a deleted one was,** Undo cannot bring the deleted one back. Move the file the warning
   names, then press Ctrl+Y and Ctrl+Z.
 - **When another program holds a file,** Undo can fail, and the Console says why. Close the program first. If the
-  message says "Undo again to skip" and names the step, press Ctrl+Z to try the step again; when it fails a second
-  time, Undo skips it. Without those words the step has left the history, and Ctrl+Z goes on to the one before it.
+  message says "Undo again to skip" and names the step, everything is as it was before, also when the step was half done
+  already. Press Ctrl+Z to try the step again; when it fails a second time, Undo skips it. Without those words the step
+  has left the history, and Ctrl+Z goes on to the one before it.
 - **Generated UI code is an exception.** Undoing or redoing **Generate UI code** writes the files of that step without
   looking at what you changed in them, `scripts/Game.csproj` included when the step added the UI reference to it.
 - **Settings are the other exception.** Undoing a change in [Project settings](project-settings.md#how-the-panel-works)
@@ -1000,7 +1038,7 @@ Everything you save goes into your project's folder:
 | prefabs | `assets/prefabs/`, as `.prefab.json` files |
 | other assets: models, textures, materials, sounds | under `assets/`, in the folders you choose |
 | C# scripts | `scripts/` |
-| the editor's panel layout for this project | `.conjure/` |
+| what belongs to this computer: the editor's panel layout for this project, the files Undo keeps, and [files the editor kept for you](#files-the-editor-kept-for-you) | `.conjure/` |
 
 A new project starts with the `assets/scenes`, `assets/prefabs` and `scripts` folders, and no scene. To have your
 scene open each time the project opens, set **Startup scene** in [Project settings](#project-settings) to its path

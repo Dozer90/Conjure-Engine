@@ -121,7 +121,8 @@ line, to `<project>/.conjure/ai_audit.log`: refused and unknown commands include
 
 - `time` is UTC; `access` is what the client held when the command ran (for `session.hello`, what the hello
   granted); `error` is there when `ok` is false; `"async": true` marks a command that was accepted and had not
-  finished, and its outcome is not recorded.
+  finished, and its outcome is not recorded. `"allowUnrecorded": true` marks a request that said it may run without an
+  undo step ([A change too large to undo](ai-protocol.md#a-change-too-large-to-undo)).
 - No token is recorded: a member named `token` is written as `"[withheld]"` in any command, and a token inside
   any other text of the request as `"[token]"`. A token that is part of the record's own words (a one-letter
   `--ai-token`) cannot be kept out.
@@ -179,7 +180,7 @@ whether a transport's clients must present one, `access_of(presented)` what a pr
 | `enum class access_level : u8 { NONE, INSPECT, FULL_CONTROL }` / `string_view to_string(access_level)` | what a client may do, a level's wire name |
 | `std::string generate_access_token()` / `ACCESS_TOKEN_BYTES` / `ACCESS_TOKEN_LENGTH` / `string_view token_file_name(access_level)` | a new token, its size, the file that holds a level's token |
 | `bool constant_time_equals(string_view, string_view)` / `constant_time_starts_at(string_view, usize, string_view)` / `constant_time_contains(string_view, string_view)` | comparisons with a token that do not stop at the first difference; the caller bounds the text |
-| `struct audit_entry { command, args, clientId, transport, access, error, ok, async, batchChild }` | one dispatched command |
+| `struct audit_entry { command, args, clientId, transport, access, error, ok, async, batchChild, allowUnrecorded }` | one dispatched command |
 | `void audit_log::set_directory(const path &)` / `directory()` / `file()` / `previous_file()` | where the log lives |
 | `void audit_log::set_max_file_bytes(usize)` / `usize max_file_bytes()` | the size bound of one file |
 | `void audit_log::record(const audit_entry &, span<const string_view>)` / `flush()` / `close()` / `bool is_open()` / `u64 recorded_count()` | writing records |

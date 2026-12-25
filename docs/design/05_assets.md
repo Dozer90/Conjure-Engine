@@ -219,6 +219,13 @@ edges: a mount whose own root is the cache root or lies below it has no sources 
 exactly, letter case included, also on Windows. The scan still walks the cache folder and the watcher still stats it;
 only the files are left out (amended 2026-12-23, #83).
 
+Amended 2026-12-25 (code sweep F756). The folder `.conjure` at the root of any mount is the editor's own, and nothing in
+it is a source, whatever the mount's file system and the spelling of the letters' case. `is_editor_path` is this folder
+or the cache, and `scan()`, hot reload, `add_file()`, `create_asset()` and `move_asset()` ask it in place of
+`is_cache_path`. An assets folder that is the project folder has the files of the undo history there and the ones the
+editor rescued (04_editor.md D30), and those are scripts, scenes and pictures that would import. The watcher does not
+report the folder at all.
+
 One process at a time imports into a cache: a staged blob (3.6) has one name, `<blob>.tmp`, whichever process writes it,
 so an editor and a cook, or two editors, on the cache of one project can replace each other's staged files (amended
 2026-12-23, A9-5).
@@ -587,7 +594,7 @@ polling_file_watcher   (LOW job every interval): stat every file under each root
 
 hot_reload_controller::update()                                             [main, after asset_manager::update]
     changes = watcher.poll(); database.hold_snapshot()   // released on every way out of the frame
-    skip every change at or below the cache root
+    skip every change that is the editor's own: .conjure at the root of a mount, the cache (is_editor_path, 2.9)
     classify: .meta MODIFIED -> re-read, settings/importer change marks the owner dirty;
               source MODIFIED -> dirty; side file MODIFIED -> dirty every owner;
               ADDED -> database.add_file(); REMOVED -> MISSING_SOURCE (loaded payload stays loaded)
@@ -1054,7 +1061,8 @@ namespace conjure::assets {
             [[nodiscard]] core::result<asset_id> add_file(std::string_view assetPath);
             [[nodiscard]] core::result<void> move_asset(const asset_id &id, std::string_view newAssetPath);
             [[nodiscard]] core::result<void> delete_asset(const asset_id &id);
-            [[nodiscard]] core::result<void> delete_assets(std::span<const asset_id> ids);   // All or none.
+            [[nodiscard]] core::result<void> delete_assets(std::span<const asset_id> ids,    // All or none. The keeper
+              deleted_source_keeper *keeper = nullptr);     // may move each source away instead (undo, 04 D30).
 
             // An asset whose file is gone, for the undo of forgetting it (amended 2026-12-24, #382).
             [[nodiscard]] core::result<std::vector<std::byte>> capture_missing_asset(const asset_id &id) const;
@@ -1098,7 +1106,7 @@ Further `asset_database` members: `create_asset(assetPath, importerId, initialBy
 `read_meta(id)`, `write_meta(id, meta)`, `is_stale(id)` (3.6), `hold_snapshot()` / `release_snapshot()`,
 `hold_cycle_check()` / `release_cycle_check()`, `remember_taken_uuid()`, `was_uuid_taken_from()` and
 `forget_left_out()` (3.7), `revision()` (a number that is new after every change to the records; staleness and the
-type registry are not part of it) and `is_cache_path(filePath)` (2.9), and the deferred
+type registry are not part of it) and `is_cache_path(filePath)` and `is_editor_path(filePath)` (2.9), and the deferred
 imports of 3.6. `asset_cache(fileSystem, cacheRoot, platform)`:
 `read_header(id)`, `read(id)` (validates every field), `write(blob)` (tmp + rename), `write_staged(blob)` /
 `commit_staged(id)` / `discard_staged(id)` (3.6), `is_valid(header, cache_expectation)`, `remove(id)`,
@@ -1197,7 +1205,7 @@ total strong refs == 0; release: log and continue). Slots are owned by the manag
 | Blob corrupt / hash mismatch | Cache: treated as stale, re-imported, WARN. Pack: `pack_reader::open` fails `PACK_CORRUPT`; runtime refuses to start |
 | Pack header with non-zero `flags` or padding | `pack_reader::open` fails `PACK_CORRUPT` (2.10) (amended 2026-12-11, code sweep F185) |
 | Pack whose names take more than its string table holds | `pack_reader::open` fails `PACK_CORRUPT` (2.10) (amended 2026-12-23, code sweep F733) |
-| A file at or below the cache root under a mount (an assets folder outside the project) | Never a source: skipped by scan and hot reload, refused by `add_file` / `create_asset` / `move_asset` with `INVALID_ARGUMENT`; older records of such files dropped at scan (2.9; amended 2026-12-23) |
+| A file in the folder `.conjure` at the root of a mount, or at or below the cache root under a mount (an assets folder outside the project) | Never a source: skipped by scan and hot reload, refused by `add_file` / `create_asset` / `move_asset` with `INVALID_ARGUMENT`; older records of such files dropped at scan (2.9; amended 2026-12-23 and 2026-12-25) |
 | Blob cooked with another version of its type than the registered one (a pack built before the type's version was bumped) | That asset FAILED(`TYPE_VERSION_MISMATCH`) before `load_cpu` runs; every other entry of the pack still loads (3.3). The cache treats such a blob as stale and re-imports it (amended 2026-12-11, code sweep F185) |
 | Crash during cache or meta write | `*.tmp` ignored and removed on the next `scan()` |
 | Type mismatch (`bind<T>` vs recorded type, or blob header vs slot type) | Unbound ref + ERROR once; or FAILED(`TYPE_MISMATCH`). A provisional bind's first conflicting blob fails so even when the load started before the bind, and so does an untyped job's output after its slot was bound to another type; a header the current source record confirms re-types the slot and loads it again instead (3.3; amended 2026-12-22, #83) |

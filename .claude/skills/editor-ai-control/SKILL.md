@@ -303,12 +303,14 @@ in the window), `read_only` (the command changes nothing, so an inspect-only ses
   linear / 2-3 radial stops. Event `theme.changed {active}` follows every change of the active theme (by a command, or a
   theme file edited outside the editor: the folder is watched); the Theme editor's preview emits nothing.
 - **Preferences** (per-user UI state, flags none; `docs/handbook/editor/editor/guides/fonts.md#code-ligatures`):
-  `editor.preferences.get` gives `{activeTheme, uiScale, codeLigatures, undoSteps, undoSizeMib, warnUnrecorded}`;
-  `editor.preferences.set` takes at least one of the last four: `undoSteps` (16 to 10000) and `undoSizeMib` (64 to
-  65536) limit the undo history, and a lower limit drops the oldest steps at once, so change them only when the user
-  asks; leave `warnUnrecorded` (a boolean) alone too unless the user asks: false switches off the question the editor
-  window asks them before a change too large to undo; `codeLigatures` (a boolean) switches the code font's ligatures as Edit > Preferences > Code Ligatures does and answers the
-  same plus `persisted` (false without a user configuration folder or when the settings file cannot be written).
+  `editor.preferences.get` gives `{activeTheme, uiScale, codeLigatures, boxSelection, undoSteps, undoSizeMib,
+  warnUnrecorded}`; `editor.preferences.set` takes at least one of the last five and answers the same plus `persisted`
+  (false without a user configuration folder or when the settings file cannot be written). `codeLigatures` (a boolean)
+  switches the code font's ligatures as Edit > Preferences > Code ligatures does; `boxSelection` (`"intersect"`,
+  `"origin"` or `"encompass"`) chooses what a box in the Scene view selects as Edit > Preferences > Box selection does;
+  `undoSteps` (16 to 10000) and `undoSizeMib` (64 to 65536) limit the undo history, and a lower limit drops the oldest
+  steps at once, so change them only when the user asks; leave `warnUnrecorded` (a boolean) alone too unless the user
+  asks: false switches off the question the editor window asks them before a change too large to undo.
   Both work headless.
 - **Units and encodings**: angles cross the protocol in degrees (`view.set_camera {"fov":60}`, euler
   rotations), `input.inject {"text":...}` is UTF-8 and injects one text event per code point, and a line

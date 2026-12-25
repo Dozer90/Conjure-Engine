@@ -169,23 +169,23 @@ released, since a loader's destructor may be slow and nothing can reach it once 
 
 `asset_database::scan()` (main thread) starts from the records `open()` loaded from `db.bin`, then walks each mount in
 claim order (the shorter path first, then the path that sorts first; the records keep their path order). For every
-regular file that is not a `.meta`, not an atomic-write temporary and not at or below the cache root (`is_cache_path`,
-[Cache layout and validation](#cache-layout-and-validation)) (`detail::is_temporary_path`: `*.tmp` from the cache and
-pack, `*.tmp-<uuid>` from `core::vfs::write_file_atomic`) it reads or creates the sidecar (new uuid, importer chosen by
-extension, `default_settings()`; `NO_IMPORTER` still gets a uuid). A second meta declaring a primary uuid already owned
-becomes `DUPLICATE_UUID` and a corrupt meta `META_INVALID`; both records carry a **transient** uuid that is never
-persisted, so they are browsable and loads of them fail with their status. A meta that cannot be written (read-only
-file, folder or file system) degrades only its record to `META_INVALID` (WARN; the next scan retries) and a failed write
-that would record a newly registered importer leaves the record `NO_IMPORTER`; neither aborts the scan. A uuid edited in
-an existing meta is refused (ERROR, in-memory uuid kept), with two exceptions that follow (the meta is the identity): a
-meta this scan created is a new asset (it inherits nothing from the record that used the path before, which becomes
-`MISSING_SOURCE`; unless that uuid turned up at another path, a WARN names both uuids, since a `.meta` lost through
-version control breaks every reference this way), and the uuid of a known primary whose record is `MISSING_SOURCE`,
-whose source is gone or whose old meta no longer declares it is that asset moved here, also when a new file with a
-`.meta` of its own is at its old path. A source without a `.meta` that has a name which is not portable in its path gets
-none, and a WARN says what to rename. Removed sources become `MISSING_SOURCE`; the record stays. A sub-asset the last
-import dropped gets no record back from its (append-only) meta unless its blob exists; a primary never imported gets
-every one.
+regular file that is not a `.meta`, not an atomic-write temporary, not in the mount's folder `.conjure` and not at or
+below the cache root (`is_editor_path`, [Cache layout and validation](#cache-layout-and-validation))
+(`detail::is_temporary_path`: `*.tmp` from the cache and pack, `*.tmp-<uuid>` from `core::vfs::write_file_atomic`) it
+reads or creates the sidecar (new uuid, importer chosen by extension, `default_settings()`; `NO_IMPORTER` still gets a
+uuid). A second meta declaring a primary uuid already owned becomes `DUPLICATE_UUID` and a corrupt meta `META_INVALID`;
+both records carry a **transient** uuid that is never persisted, so they are browsable and loads of them fail with their
+status. A meta that cannot be written (read-only file, folder or file system) degrades only its record to `META_INVALID`
+(WARN; the next scan retries) and a failed write that would record a newly registered importer leaves the record
+`NO_IMPORTER`; neither aborts the scan. A uuid edited in an existing meta is refused (ERROR, in-memory uuid kept), with
+two exceptions that follow (the meta is the identity): a meta this scan created is a new asset (it inherits nothing from
+the record that used the path before, which becomes `MISSING_SOURCE`; unless that uuid turned up at another path, a WARN
+names both uuids, since a `.meta` lost through version control breaks every reference this way), and the uuid of a known
+primary whose record is `MISSING_SOURCE`, whose source is gone or whose old meta no longer declares it is that asset
+moved here, also when a new file with a `.meta` of its own is at its old path. A source without a `.meta` that has a
+name which is not portable in its path gets none, and a WARN says what to rename. Removed sources become
+`MISSING_SOURCE`; the record stays. A sub-asset the last import dropped gets no record back from its (append-only) meta
+unless its blob exists; a primary never imported gets every one.
 
 Who keeps a uuid that two metas name (a copied `.meta`), in this order: a read-only mount's meta, even over the asset
 that had the uuid; for a sub-asset uuid, the asset whose record had it before the scan, while its source is there (also
@@ -307,6 +307,12 @@ the whole file system with the cache inside it, so `scan()` and hot reload skip 
 them are dropped with one INFO. A mount whose own root is the cache root or lies below it has no sources, and the path
 is compared exactly, letter case included. A mount over another file system has no cache, so the same path there stays a
 source.
+
+The folder `.conjure` at the root of any mount is never a source either, in any spelling of its letters' case and
+whatever the mount's file system. An assets folder that is the project folder has more than the cache there: the files
+of the editor's undo history and those it rescued, which are scripts, scenes and pictures that would import.
+`asset_database::is_editor_path` is this folder or the cache; the scan, hot reload and the three functions above ask it,
+and the file watcher reports nothing in the folder. A folder of that name further down is an ordinary one.
 
 ### The load pipeline
 
@@ -511,25 +517,25 @@ pass (a root deleted) logs one WARN; `mLastPassFailure` (guarded by `mMutex`) su
 message, and the first pass that succeeds again logs INFO and re-arms the WARN.
 
 `hot_reload_controller::update()` (after `asset_manager::update()`): `poll()`, open a snapshot hold for the rest of the
-frame ([3.4](#34-graphs-and-snapshot)), skip every change at or below the cache root, classify each change (a `.meta`
-change re-reads the meta and marks the owner dirty only when the importer or the settings hash differ from the record's,
-the record is not `OK` or the owner is stale, so the metas `add_file` and an import write cause no second import while
-an inspector `write_meta()` that changes the importer or the settings leaves the owner stale and re-imports it; a source
-change marks it dirty; a side file change marks every owner through `owners_of_side_file`; `ADDED` calls `add_file`;
-`REMOVED` calls `mark_source_missing`, and a later `ADDED` of the same path calls `mark_source_present`), add the slots
-`FAILED` with `CACHE_MISS` (`asset_manager::failed_ids`) whose record is `OK` (an `IMPORT_FAILED` source waits for a
-change), `database.import(dirty)` synchronously, then `collect_dependents(changed)` (plus those failed slots whose
-record is `OK` after the import, and the slots `FAILED` with `NOT_FOUND` whose record is `OK` again and whose owner, the
-record or a sub-asset's parent, was imported this update: a restored source can produce blobs with the old hashes). In
-that depth order, a `FAILED` slot in `changed` gets `manager.retry_failed(id)`, and a `LOADED` slot gets
-`manager.reload(id)` when it changed or its type has `RELOAD_WITH_DEPENDENCIES`. A changed asset whose slot is still in
-flight and whose record replaces its known type with another switches at once (`refresh_record_type`; it counts in
-`reloaded` and leaves `deferred`); one whose type is the same, is already pending, or was unknown until now is deferred
-(`hot_reload_report::deferred`) and reloaded by a later `update()` once it is `LOADED`; a deferred id whose
-slot ends `FAILED` is retried once, and one whose slot ends `UNLOADED` is forgotten. The controller keeps this deferral
-although `reload` now remembers a request made during a job ([5.4](#54-refreshing-during-a-load)), so when an editor
-command already asked for the same asset during that load, the deferred call can add one more read. A changed `UNLOADED`
-slot takes its record's type without loading.
+frame ([3.4](#34-graphs-and-snapshot)), skip every change that is the editor's own (`is_editor_path`), classify each
+change (a `.meta` change re-reads the meta and marks the owner dirty only when the importer or the settings hash differ
+from the record's, the record is not `OK` or the owner is stale, so the metas `add_file` and an import write cause no
+second import while an inspector `write_meta()` that changes the importer or the settings leaves the owner stale and
+re-imports it; a source change marks it dirty; a side file change marks every owner through `owners_of_side_file`;
+`ADDED` calls `add_file`; `REMOVED` calls `mark_source_missing`, and a later `ADDED` of the same path calls
+`mark_source_present`), add the slots `FAILED` with `CACHE_MISS` (`asset_manager::failed_ids`) whose record is `OK` (an
+`IMPORT_FAILED` source waits for a change), `database.import(dirty)` synchronously, then `collect_dependents(changed)`
+(plus those failed slots whose record is `OK` after the import, and the slots `FAILED` with `NOT_FOUND` whose record is
+`OK` again and whose owner, the record or a sub-asset's parent, was imported this update: a restored source can produce
+blobs with the old hashes). In that depth order, a `FAILED` slot in `changed` gets `manager.retry_failed(id)`, and a
+`LOADED` slot gets `manager.reload(id)` when it changed or its type has `RELOAD_WITH_DEPENDENCIES`. A changed asset
+whose slot is still in flight and whose record replaces its known type with another switches at once
+(`refresh_record_type`; it counts in `reloaded` and leaves `deferred`); one whose type is the same, is already pending,
+or was unknown until now is deferred (`hot_reload_report::deferred`) and reloaded by a later `update()` once it is
+`LOADED`; a deferred id whose slot ends `FAILED` is retried once, and one whose slot ends `UNLOADED` is forgotten. The
+controller keeps this deferral although `reload` now remembers a request made during a job
+([5.4](#54-refreshing-during-a-load)), so when an editor command already asked for the same asset during that load, the
+deferred call can add one more read. A changed `UNLOADED` slot takes its record's type without loading.
 
 **What one update handles first.** Removed sources, so that a rename is recognised whichever of its names is reported
 first; added sources come last, those at a path with a record before the others. An added or changed source is not
@@ -615,7 +621,7 @@ cases that shape the code:
 | meta cannot be written | record `META_INVALID` (or `NO_IMPORTER` when only the importer could not be recorded), WARN, scan continues; `create_asset` removes its source |
 | a meta names another asset's uuid (a copied `.meta`) | the owner keeps it ([3.1](#31-scan)); a repeated primary is `DUPLICATE_UUID`; one that `add_file` refused is asked again when files are removed, one that a scan left out at the next scan; a taken sub-asset uuid gets no record, and the import that produces it is refused with `DUPLICATE_UUID` naming the owner, nothing staged |
 | a cached file of an import cannot be written | nothing replaced, staged files removed; a rename failing after another says how many were replaced |
-| a path at or below the cache root | never a source; `INVALID_ARGUMENT` from `add_file` / `create_asset` / `move_asset` |
+| a path in the folder `.conjure` at the root of a mount, or at or below the cache root | never a source; `INVALID_ARGUMENT` from `add_file` / `create_asset` / `move_asset` |
 | asset path leaving its mount | `INVALID_ARGUMENT` from `add_file` / `create_asset` / `move_asset`, nothing touched |
 | asset path with a name that is not portable | `INVALID_ARGUMENT` from `create_asset` / `move_asset`, and from `add_file` for a source without a `.meta`; a scan writes no `.meta` and warns |
 | edit of a read-only mount's asset | `PERMISSION_DENIED`, nothing touched; a missing or bad meta there is `META_INVALID` / `NO_IMPORTER` with an ERROR, never a write |

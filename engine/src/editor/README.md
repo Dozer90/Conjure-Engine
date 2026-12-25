@@ -481,7 +481,8 @@ Per-user preferences (04_editor.md D12, 3.15) live in `<user config>/editor_sett
 `core/user_settings.cpp` (`conjure/editor/user_settings.h`) parses, serialises and saves `editor_user_settings`
 (`activeTheme`, `recentProjects`, `uiScale` 50 to 300 %, `codeLigatures`, `undoSteps` 16 to 10000 and `undoSizeMib` 64
 to 65536 (the limits of the undo history), `warnUnrecorded` (ask before a change too large to undo), `columnWidths` the
-dragged widths, `assetsView` the Assets panel's `list` or `tiles`). Loading never fails (defaults plus one WARN for a
+dragged widths, `assetsView` the Assets panel's `list` or `tiles`, `boxSelection` what a box in the Scene view
+selects: `intersect`, `origin` or `encompass`). Loading never fails (defaults plus one WARN for a
 file it cannot use); every change is `update_user_settings`, an atomic read-modify-write that keeps unknown members,
 copies an unusable file to `editor_settings.json.bak` first and never writes over an unreadable one, because several
 editors share the file.

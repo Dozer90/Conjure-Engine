@@ -46,7 +46,7 @@ Usage and complete examples are described in the reference sections below.
 | Keep an agent or CI run away from the user's own settings | `--user-config <dir>`: the folder of `editor_settings.json` (the theme, the recent projects, the UI scale, code ligatures) and of the user themes, in place of `%APPDATA%/Conjure` on Windows, `$XDG_CONFIG_HOME/conjure` (`~/.config/conjure`) on Linux or `~/Library/Application Support/Conjure` on macOS |
 | Keep a value tuned while the game plays | `play.persist {entity, component?, path?}` while playing or paused; `play.stop` writes it back as one undo entry (see [Keeping values from play](#keeping-values-from-play)) |
 | Replace, close or quit a scene that has unsaved changes | `discard: true` on `scene.new`, `scene.open`, `scene.close` and `project.open`; `editor.quit {saveChanges: true}` or `{discard: true}`. Without it they are refused (see [Unsaved changes](#unsaved-changes)) |
-| Change the editor's theme, code ligatures, box selection or layout | `editor.theme.set {name}`, `editor.preferences.set {codeLigatures?, boxSelection?}`, `editor.layout.reset` (see [Themes, preferences and the layout](#themes-preferences-and-the-layout)) |
+| Change the editor's theme, code ligatures, box selection, undo limits or layout | `editor.theme.set {name}`, `editor.preferences.set {codeLigatures?, boxSelection?, undoSteps?, undoSizeMib?, warnUnrecorded?}`, `editor.layout.reset` (see [Themes, preferences and the layout](#themes-preferences-and-the-layout)) |
 | Author the game's UI and its C# | `ui.create`, `ui.get`, `ui.edit {path, expectedRevision, ops}`, `ui.generate` (see [Game UI documents](#game-ui-documents)) |
 <!-- doc-content:at_a_glance:end -->
 
@@ -131,7 +131,7 @@ path in one) reaches the client with U+FFFD in place of each bad byte, so every 
 
 | Error code | When |
 |---|---|
-| `PARSE_ERROR`, `INVALID_REQUEST`, `MESSAGE_TOO_LARGE` | the line is not JSON (or not valid UTF-8), not a request, or too long; `id` is null, except that `INVALID_REQUEST` echoes an integer or string `id` the object carried. A line that is too long ends the client's input: nothing behind it is read, the requests before it are run and answered first, and `MESSAGE_TOO_LARGE` is the client's last line before it is disconnected (over TCP it can be cut). The first two keep the client connected, unless the line is the client's first: then it is disconnected at once |
+| `PARSE_ERROR`, `INVALID_REQUEST`, `MESSAGE_TOO_LARGE` | the line is not JSON (or not valid UTF-8), not a request, or too long; `id` is null, except that `INVALID_REQUEST` echoes an integer or string `id` the object carried. A line that is too long ends the client's input: nothing behind it is read, the requests before it are run and answered first, and `MESSAGE_TOO_LARGE` is the client's last line before it is disconnected (over TCP it can be cut). The first two keep the client connected, unless the line is the client's first: then it is disconnected at once. `INVALID_REQUEST` also answers `history.undo`, `history.redo`, `history.clear`, `scene.new`, `scene.open` and `scene.close` while any client has a transaction open (`editor.begin_transaction`), the sender included: end it first |
 | `UNKNOWN_COMMAND` (`details.didYouMean`, empty for a name over 128 bytes; the message quotes at most 128 bytes of it), `INVALID_ARGS` (names `args.<path>`) | the request |
 | `ENTITY_NOT_FOUND`, `COMPONENT_NOT_FOUND`, `TYPE_NOT_FOUND`, `ASSET_NOT_FOUND` | a reference did not resolve; `ASSET_NOT_FOUND` is an asset reference (uuid or asset path) that names no asset in the database |
 | `PATH_NOT_FOUND` | a reflection path does not resolve, or a file or folder a command needs does not exist: the `asset.import` source, the `scene.open` file, the `project.open` directory or its `project.json`, the `editor.exec_file` file, a script, the `module.discover` directory, the `distributionDirectory` of a `project.export` that copies the runtime, or the editor's own `player/` folder when it lacks a file and no `distributionDirectory` is given, the source file of a registered asset (`asset.set`, `asset.delete`, `asset.reimport`, `prefab.apply`, and `asset.restore` with `metaBase64` alone, the undo of an importer change) |
@@ -141,6 +141,7 @@ path in one) reaches the client with U+FFFD in place of each bad byte, so every 
 | `STALE_STATE` | an asynchronous command found that the scene, the play state or its target changed between its dispatch and its completion; it changed nothing (the [prefab commands](#prefabs), `view.screenshot`); also a `ui.edit` whose `expectedRevision` is not the document's (`details.revision`), and a request that [waited for the imports](#requests-while-a-project-is-imported) while another scene was opened or the play state changed |
 | `READ_ONLY_MOUNT` | the command would write into the engine's content (`engine://`) or a module's (`modules://`); it changed nothing ([Importing and editing assets](#importing-and-editing-assets)) |
 | `UI_CONTRACT_NAME_TAKEN` | a UI contract name another document of the project, the generated code or the UI library takes; the message names both files, and `ui.edit` and `ui.generate` list every problem in `details.diagnostics` ([Game UI documents](#game-ui-documents)) |
+| `UNDO_TOO_LARGE` (`details {label, reason, neededBytes, limitBytes, limit, allowable}`) | the change is too large for the undo history; nothing was changed ([A change too large to undo](#a-change-too-large-to-undo)) |
 | `UNAUTHORISED`, `INTERNAL` | the handshake (a first request without a token where one is required: answered once, then the client is disconnected; a later `session.hello` with a wrong token: answered, the client stays), a command the client's token does not open (`details {required, granted}`; the client stays), an invariant |
 
 ### Requests while a project is imported
@@ -248,7 +249,9 @@ result): `session.*`, `editor.*` (`schema`, `state`, `batch`, `begin_transaction
 Flags: `mutates`, `no_undo`, `async`, `sync_in_batch` (an `async` command that answers at once inside a batch),
 `requires_project`, `requires_scene`, `editing_only`, `playing_only`, `not_in_batch`, `on_disk` (an undoable
 change to the project's files, not to the scene, so it leaves the scene's [unsaved changes](#unsaved-changes) alone; see
-also the warning below), `read_only` (open to inspect-only clients, see above).
+also the warning below), `read_only` (open to inspect-only clients, see above), `deletes` (its purpose is to take
+something out of the scene or the project; [too large to undo](#a-change-too-large-to-undo), it always asks the person
+at the window).
 
 18 events: `log`, `selection.changed`, `play.state`, `scene.changed`, `scene.loaded`, `progress`,
 `script.compiled`, `script.reloaded`, `asset.imported`, `module.state`, `command.executed`, `client.connected`,
@@ -289,12 +292,17 @@ stays.
   list, read, choose, save and delete the editor's themes. Choosing a theme needs the workspace (`NOT_AVAILABLE`
   headless); the other four work everywhere. Each change of the active theme emits `theme.changed {active}`. The
   arguments, the answers and the errors are on [Themes](themes.md#theme-commands).
-- `editor.preferences.get` answers `{activeTheme, uiScale, codeLigatures, boxSelection}`. `editor.preferences.set` takes
-  `codeLigatures` (true or false: the code font's ligatures,
-  [Fonts and code ligatures](fonts.md#code-ligatures)), `boxSelection` (`"intersect"`, `"origin"` or `"encompass"`: what
-  a box in the Scene view selects, [Selecting with a box](workspace-ui.md#selecting-with-a-box)) or both, and saves them
-  (`persisted` false when they are kept for this session only). With neither it answers `INVALID_ARGS`. Both commands
-  work headless too.
+- `editor.preferences.get` answers `{activeTheme, uiScale, codeLigatures, boxSelection, undoSteps, undoSizeMib,
+  warnUnrecorded}`. `editor.preferences.set` takes any of the last five, changes those it is given and saves them
+  (`persisted` false when they are kept for this session only). With none it answers `INVALID_ARGS`. Both work headless
+  too.
+  - `codeLigatures` switches the code font's ligatures ([Fonts and code ligatures](fonts.md#code-ligatures)).
+  - `boxSelection` (`"intersect"`, `"origin"` or `"encompass"`) is what a box in the Scene view selects
+    ([Selecting with a box](workspace-ui.md#selecting-with-a-box)).
+  - `undoSteps` (16 to 10000) and `undoSizeMib` (64 to 65536) limit the undo history. A lower limit drops the oldest
+    steps at once.
+  - `warnUnrecorded` is whether the editor window asks before [a change too large to
+    undo](#a-change-too-large-to-undo). It changes nothing for a client.
 
 ### Project settings and undo
 
@@ -607,7 +615,8 @@ decides how many fixed steps that frame runs, rounded down: at a time scale of 0
 | `prefab.create`, `scene.save`, `scene.save_as` | refused with `WRONG_PLAY_STATE`: they would tie a file to scene state that the restore removes |
 
 `play.stop` answers `fileChanges`, the number of file edits in that entry, and pushes no entry when it is 0.
-One `history.undo` afterwards takes all of them back, newest first, and `history.redo` applies them again. When
+One `history.undo` afterwards takes all of them back, newest first, and `history.redo` applies them again. When they are
+too large for one step, each file edit is a step of its own (`UNDO_STEP_SPLIT`, below). When
 the same stop also applied pinned values (`undoLabel` not empty), their entry, `Persist from play (N)`, is pushed
 after `File changes during play`, so it is the one a single `history.undo` takes back: undo twice
 (`history.undo {"count":2}`) to take back the file edits as well, or read the labels with `history.list` first. A
@@ -639,6 +648,9 @@ game refuses to start and the editor opens an empty scene. An undo or a redo tha
 an empty startup scene, or one that names the same asset as before however it is spelt, never warns. Both startup
 scene warnings are also logged at WARN, so the Console shows them, and a client that reads `log` events sees each
 twice.
+`UNDO_HISTORY_RESET` says that the undo history started again from empty, because a change is too large to undo; `cmd`
+is the command, or missing when it was one of a group. `UNDO_STEP_SPLIT` says that a group became one step per command.
+Both are explained in [A change too large to undo](#a-change-too-large-to-undo).
 `STARTUP_SCENE_FAILED` says the engine started without the project's startup scene: it is the first line of an `--exec`
 output (see [the headless runner](#the-headless-runner)) and follows a `project.open` into such a project.
 
@@ -787,7 +799,8 @@ since the first one's events can change it.
 `asset.restore` over a file that was there puts the old file and `.meta` back when the import fails, and its undo
 writes that file back. Onto nothing, an import that fails leaves the written file and `.meta` with the asset marked
 failed, to import again once the cause is fixed, so an undone `asset.delete` never loses the asset. A restore onto
-nothing is undone by deleting the asset.
+nothing is undone by deleting the asset. In a step of the history, `contentFile`, `keepFile` and `replaces` (and
+`keepFiles` of `asset.delete`) name files that undo keeps on disk; a client that sends one gets `INVALID_ARGS`.
 
 `asset.restore` with `metaBase64` alone writes only the `.meta` of a registered asset and cooks its source as it is, as
 the undo of an importer change does. It takes the primary asset's path, and the `.meta` must carry the asset's uuid
@@ -846,7 +859,11 @@ a skipped step does not use one up and the undo goes on to the next. With `count
 one of `count` as well; the History panel sends it, so a click on a row stops at that row even when a step on the way
 was skipped.
 
-Five more failures keep the step in the same way, as long as nothing of it was applied yet:
+**A step that fails halfway** is taken back: the editor undoes what it had already done of the step, newest first. When
+all of that worked, the step stays for another try in the same way, with `blockedLabel` and `willSkip`, and one
+`scene.changed` labelled `Undo taken back` or `Redo taken back` follows, since entities may have been made anew.
+
+When the first command of a step fails, these failures keep the step too:
 
 - the redo of a `prefab.apply` whose prefab does not load, or that a module change left incomplete
   ([Prefabs](#prefabs));
@@ -854,14 +871,23 @@ Five more failures keep the step in the same way, as long as nothing of it was a
   outside](#undo-and-changes-made-outside));
 - an `asset.restore` with content that could not write the source, or that put the source back after its `.meta` was
   refused;
+- an `asset.delete` that left every file in its place, such as the undo of an import whose file another program holds;
 - the undo of an `asset.delete` that could not bring back the record of a missing asset, or that failed on one of
   several assets and took the others back;
 - the undo or redo of a step that wrote [a model's prefab](#a-models-prefab), when it left the files as they were.
 
-No other failed step is kept to try again. A step that fails after some of its commands ran leaves the history and
-answers `INTERNAL`, and the scene is marked changed, since those commands changed it. Either way, when the same
+Any other failure of the first command, and a halfway step that cannot be taken back whole, leaves the history and
+answers `INTERNAL`, and the scene is marked changed, since the step may have changed it. Either way, when the same
 `history.undo` or `history.redo` had already undone, redone or skipped earlier steps, the error's `details` carry
 `applied` and `labels` for the steps it applied and `skipped` for the ones it skipped.
+
+An undo can end what can be redone. Every answer says how many redo steps went in `redoDropped`, and `message` says why:
+
+- a drop of files onto the Assets panel is undone except for what could not be removed, such as a file another program
+  holds, and the message names what stayed;
+- a file an import brought could not be kept for the redo, because there was no room for it or because it was deleted
+  outside the editor before the undo;
+- the history needed the room for the files of the step just undone or redone.
 
 `asset.set {asset, path, value}` sets one member of a JSON asset (`.cmat`, `.scene.json`, `.prefab.json`), imports
 the asset again and answers `{uuid, path, previous}`. The path is written as component paths are: dotted names, and
@@ -916,7 +942,7 @@ first:
 
 | Since the step | Undo and redo |
 |---|---|
-| the file holds other content, or its `.meta` names another uuid, importer or settings | leave the file alone, and stay away from it in both directions from then on |
+| the file holds other content, or its `.meta` names another uuid, importer or settings | leave the file alone, and stay away from it in both directions from then on. When the undo would bring back a file it keeps on disk, only the redo stays away: the warning says what to do before Redo and Undo bring that file back |
 | the asset moved, and the editor has registered it at its new path | the same; the warning names both paths |
 | a file the step made is gone | the undo removes the record and the `.meta` that are left |
 | a file the step changed is gone | leave it alone: nothing is written |
@@ -945,10 +971,11 @@ reach.
 - **A folder** that is not empty stays, with a warning.
 - **A file that cannot be read,** such as one another program holds, stops the undo with `IO_ERROR`. While nothing of
   the step was applied, the step stays for another try, as [Undoing an importer change](#undoing-an-importer-change)
-  describes. Later in a step, only that file is skipped, for good, with a warning.
-- **A file that can be read but not replaced or removed** fails the command that writes it. An `asset.restore` keeps the
-  step in the cases that [Undoing an importer change](#undoing-an-importer-change) lists. A failed `asset.delete`,
-  `script.write` or `script.delete` answers `INTERNAL`, and the step leaves the history.
+  describes. Later in a step, only that file is skipped, for good, with a warning; when the undo would have brought a
+  file back, Redo and then Undo try it again.
+- **A file that can be read but not replaced or removed** fails the command that writes it, and with it the step.
+  [Undoing an importer change](#undoing-an-importer-change) lists when the step stays for another try. A step that is a
+  single `script.write` or `script.delete` answers `INTERNAL` and leaves the history.
 
 Three commands do not compare. The undo of an importer change writes the saved settings over the current ones, the undo
 of `project.set_settings` writes the whole of `project.json`, and the undo and redo of `ui.generate` write the files
@@ -956,6 +983,52 @@ that generation changed, `scripts/Game.csproj` among them when it added the refe
 
 Changes that one `coalesceKey` joins become one step only when they come from the same command on the same file, and,
 for `asset.set`, on the same `path`. A change made outside in between starts a new step.
+
+### A change too large to undo
+
+The undo history keeps at most 1024 steps and 4 GiB, unless the user set other limits (`editor.preferences.set`), and at
+most 256 MiB of it in memory. Files that a step needs are kept on disk when those of one request pass 1 MiB together, in
+the project's `.conjure/undo` folder, so a large file does not push out the steps before it. A new step drops as many of
+the oldest steps as it needs room for, and nobody is asked. Importing a new file takes
+almost no undo space until the import is undone.
+
+A change that even an empty history could not hold is refused with `UNDO_TOO_LARGE`, and nothing is changed. The error's
+`details` are:
+
+| Member | Meaning |
+|---|---|
+| `label` | the step's name, as History would show it |
+| `reason` | a sentence for a person |
+| `neededBytes`, `limitBytes` | what the change needs and what it may take |
+| `limit` | `size`: the limit of the whole history. `memory`: the most that one step may take in memory. `copy`: the undo folder did not take a file, and the file is too large for memory |
+| `allowable` | true when `allowUnrecorded` would let the request run |
+
+To run it all the same, send the request with `"allowUnrecorded": true`, a member beside `cmd` and `args`. The change
+then has no undo step. The result says `"unrecorded": true`, and the whole history starts again from empty, because no
+older step can be taken back correctly across the change; a `warning` with the code `UNDO_HISTORY_RESET` tells every
+client. An open transaction stays open and is empty. A request that fits is recorded as always, whatever it says.
+
+```
+-> {"id":90,"cmd":"asset.delete","args":{"asset":"assets://models/city.glb"}}
+<- {"id":90,"ok":false,"error":{"code":"UNDO_TOO_LARGE","message":"Delete 'assets://models/city.glb': too large to undo. ...","details":{"label":"Delete 'assets://models/city.glb'","reason":"It needs 5.0 GiB of undo history and the limit is 4.0 GiB.","neededBytes":5368710032,"limitBytes":4294967296,"limit":"size","allowable":true}}}
+-> {"id":91,"cmd":"asset.delete","args":{"asset":"assets://models/city.glb"},"allowUnrecorded":true}
+```
+
+- **In a batch** a child that is too large fails the batch, and `allowUnrecorded` does not count there: send the command
+  on its own.
+- **A group that is too large together** is not refused. The commands of a batch or a transaction, the file edits of a
+  play session and the files of a drop then become one step each, labelled `<label> (2 of 3)`. A `warning` with the code
+  `UNDO_STEP_SPLIT` says so, and how many of the first ones no longer fit and cannot be undone.
+- **Undo, redo and a rollback** are never refused for their size.
+- **In the editor window** the person is asked, "Continue without undo?", for their own changes only; a client always
+  gets the error. **Edit > Preferences** has the limits and the switch for the question. A command flagged `deletes`
+  asks also when the question is off.
+- When the command had to run before its size was known, the editor takes the change back before it answers
+  `UNDO_TOO_LARGE`. Should that fail, the answer is `INTERNAL`, the change stands and the history starts new.
+
+The undo folder belongs to the running editor and is removed when it closes; after a crash, when the project is opened
+next. A file that undo had taken out of the project and can no longer bring back is not deleted: it is moved to
+`.conjure/recovered` in the project, and a warning in the Console names it.
 
 ### Game UI documents
 

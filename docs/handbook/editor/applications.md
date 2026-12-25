@@ -107,6 +107,9 @@ and never in a project:
 | `recentProjects` | empty | most recent first, at most `MAX_RECENT_PROJECTS` (10), each `{root, name}` with an absolute, lexically normal root stored with forward slashes |
 | `uiScale` | 100 (`DEFAULT_UI_SCALE`) | an integer percentage from `MIN_UI_SCALE` (50) to `MAX_UI_SCALE` (300) |
 | `codeLigatures` | `true` | a boolean |
+| `undoSteps` | 1024 (`DEFAULT_UNDO_STEPS`) | the most steps the undo history keeps: an integer from `MIN_UNDO_STEPS` (16) to `MAX_UNDO_STEPS` (10000) |
+| `undoSizeMib` | 4096 (`DEFAULT_UNDO_SIZE_MIB`) | the most MiB it takes, in memory and on disk together: an integer from `MIN_UNDO_SIZE_MIB` (64) to `MAX_UNDO_SIZE_MIB` (65536) |
+| `warnUnrecorded` | `true` | a boolean: whether the window asks before a [change too large to undo](editor/guides/ai-protocol.md#a-change-too-large-to-undo) |
 | `columnWidths` | empty | the column widths a person dragged, in pixels at 100 %, by the key of a panel's section or column (`"inspector:Transform"`, `"table:assets/Type"`, `"log:console/level"`); an entry whose key is empty or longer than `MAX_COLUMN_WIDTH_KEY` (256 bytes), or whose width is not a finite number above 0 and at most `MAX_COLUMN_WIDTH` (4096), is dropped by itself without a message, and does not make the file `INVALID` |
 | `assetsView` | `assets_view::LIST` | `"list"` or `"tiles"`, the Assets panel's view; any other value gives the list without a message and does not make the file `INVALID`. The member is written once a person has chosen the tiles, and from then on |
 | `boxSelection` | `box_selection::ENCOMPASS` | `"intersect"`, `"origin"` or `"encompass"`, what a box drawn in the Scene view selects; any other value gives the default without a message and does not make the file `INVALID`. The member is written once a person has chosen another style, and from then on |

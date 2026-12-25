@@ -715,7 +715,8 @@ of the few candidate rules. `bench_editor` gains a console scenario that holds i
 - **The setting** is `codeLigatures` in `editor_settings.json` and Edit > Preferences > Code Ligatures, saved at
   once; `theme_applier` passes it to the typography every frame and nothing is rebaked. The menu item sends
   `editor.preferences.set {codeLigatures}` from the UI client (review fix: it wrote the settings directly, past the
-  dispatcher), and `editor.preferences.get` reports `{activeTheme, uiScale, codeLigatures}`. Both are per-user UI
+  dispatcher), and `editor.preferences.get` reports `{activeTheme, uiScale, codeLigatures}` and, since 2026-12-25,
+  `boxSelection` (04_editor.md 3.8) and the undo settings (04_editor.md D30). Both are per-user UI
   state (flags NONE: no undo, no revision) and work headless, unlike `editor.theme.set`, because they only store a
   setting the windowed editor reads every frame. `set` answers `persisted` false without a user configuration folder,
   or with one WARN when the file cannot be written (the change then lasts for the session), as `editor.theme.set`
@@ -914,11 +915,13 @@ The review of phase 1 settled these points of the authoring API (each with a tes
   floats), `colour_swatch`, `asset_slot`, with `field_mark_flags` `PERSISTED`, `INVALID`, `READ_ONLY` (renamed from
   `field_marks` in review round 2: a flag set's name ends in `_flags`, `docs/CONVENTIONS.md`) and `field_height` 22
   and 26. `edit_result` is `{started, changed, committed, cancelled}`: the memo's `cancelled` is the fourth member, so
-  the undo stack sees an edit that ended without a value. A field's edge is accent while edited (or held), then error,
-  persist, faint under the pointer, `controlLine`. Fields are passive scopes that test the click and the navigation
-  activation themselves (`ButtonBehavior` would clear the active id on release and end the edit); the edit's text is
-  pushed in the field's colour and font, and `TempInputText` is bracketed as the kit's own item for the stock-item
-  counter.
+  the undo stack sees an edit that ended without a value. `submitted` (an Enter that left the value as it was) and
+  `refused` (2026-12-25: a number field's edit that ended on a text that is no number of the field's type, so that the
+  old value stands) let a dialog answer the key or click that ended the edit. A field's edge is accent while edited (or
+  held), then error, persist, faint under the pointer, `controlLine`. Fields are passive scopes that test the click and
+  the navigation activation themselves (`ButtonBehavior` would clear the active id on release and end the edit); the
+  edit's text is pushed in the field's colour and font, and `TempInputText` is bracketed as the kit's own item for the
+  stock-item counter.
 - **The edit covers the whole field (review fix).** `TempInputText` edits over the field's whole rectangle, with
   ImGui's `FramePadding.x` set to the kit's left inset (the padding, plus the icon and its gap in a search field) and
   only the draw list clipped, from where the text starts to the inside of the edge. The first build gave ImGui the
@@ -2112,6 +2115,18 @@ date below, and since then the approved editor, not the mockup, is the reference
     "scripts[0].fields.x"), an entity pin "Entity" or "Entity + children"; the toolbar asks for the Inspector
     (`toolbar_panel::take_panel_request`) and the workspace shows it right after the toolbar draws, in the same frame.
     The list and these two rulings went with the pill on 2026-12-09 (3.16.11);
+  - **the question before a change too large to undo (2026-12-25, code sweep F756, 04_editor.md D30; approved by the
+    owner):** "Continue without undo?" names the change and why it is too large, says that nothing has been changed yet
+    and that continuing clears the undo history, and names the least Size that would keep it undoable. **Continue
+    without undo** is `destructive`, so Enter does not press it; **Cancel** and Escape leave no trace. The checkbox
+    "Don't show this again" counts only when the person continues; a delete has none and says "Deleting something this
+    large always asks." It waits for the trust question, for a drop's import and for a held action's own question,
+    because two dialogs at one level close each other;
+  - **Edit > Preferences** has Themes..., Code ligatures (a tick), Undo history... and Warn before changes that can't be
+    undone (a tick, which takes "Don't show this again" back). **Undo history** is a dialog with two number fields,
+    Steps and Size in MiB, each with its range in the hint under it, and Apply and Cancel. Apply sends only the field
+    that changed, because another editor may have written the other. A number the field refuses (`edit_result::refused`)
+    is told once, and the same press does not apply the old one in its place (2026-12-25, F756);
   - the Export dialog's progress is a bar the dialog paints (`sunken`, filled in `accent`, a `controlLine` edge) until
     the kit's `progress` (phase 4).
 - **The kit's input and screen, and the swatch's placeholder (phase 2, decided):**

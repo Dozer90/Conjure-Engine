@@ -382,9 +382,10 @@ The default panels open in their places, every other panel closes, and the resul
 ## Preferences
 
 The editor has no preferences window. Your preferences are in three places: the **Edit** > **Preferences** menu
-(**Themes...**, **Code ligatures** and **Box selection**), the start screen's recent projects, and one settings file.
+(**Themes...**, **Code ligatures**, **Box selection**, **Undo history...** and **Warn before changes that can't be
+undone**), the start screen's recent projects, and one settings file.
 
-<!-- screenshot: make-it-yours/preferences-menu: the Edit menu open with its Preferences submenu open, showing Themes... and Code ligatures with its tick; the feature_test sample project open on its startup scene, nothing selected; Midnight theme, 100 % scale -->
+<!-- screenshot: make-it-yours/preferences-menu: the Edit menu open with its Preferences submenu open, showing Themes..., Code ligatures with its tick, Box selection, Undo history... and Warn before changes that can't be undone with its tick; the feature_test sample project open on its startup scene, nothing selected; Midnight theme, 100 % scale -->
 ![The Edit menu with its Preferences submenu open](images/make-it-yours/preferences-menu.jxl)
 
 ### Every preference
@@ -394,12 +395,32 @@ The editor has no preferences window. Your preferences are in three places: the 
 | Theme (`activeTheme`) | the theme the editor shows | `Midnight` | **Set active** in the **Themes** panel, or the **Widget gallery**'s **Theme** |
 | Code ligatures (`codeLigatures`) | joins pairs of characters into one sign in code text | on (`true`) | **Edit** > **Preferences** > **Code ligatures** |
 | Box selection (`boxSelection`) | when a [box you draw in the Scene view](editor-tour.md#selecting-with-a-box) selects an entity: when it touches it (`intersect`), holds its origin (`origin`) or holds all of it (`encompass`) | **Encompass** (`encompass`) | **Edit** > **Preferences** > **Box selection** |
+| Undo steps (`undoSteps`) | the most steps Undo can take back, from 16 to 10000 | `1024` | **Edit** > **Preferences** > **Undo history...**, **Steps** |
+| Undo size (`undoSizeMib`) | the most space the undo history may use, from 64 to 65536 MiB | `4096` | **Edit** > **Preferences** > **Undo history...**, **Size** |
+| Warning before changes that can't be undone (`warnUnrecorded`) | asks before you make a change that is [too large to undo](editor-tour.md#changes-too-large-to-undo) | on (`true`) | **Edit** > **Preferences** > **Warn before changes that can't be undone** |
 | UI scale (`uiScale`) | scales all the editor's text and controls, from 50 to 300 percent | `100` | in the settings file only, then start the editor again |
 | Recent projects (`recentProjects`) | the projects on the start screen and in **File** > **Recent projects**, most recent first, at most 10 | empty | opening a project adds it; **Remove** on the start screen takes it off |
 | Column widths (`columnWidths`) | the widths you dragged between columns, such as the **Inspector**'s names and values or the **Assets** list's columns | the starting widths | drag the line between two columns; double-click it to give a column its starting width back |
 | Assets view (`assetsView`) | shows the open folder in the **Assets** panel as a list or as tiles | `list` | **List** and **Tiles** in the **Assets** panel |
 
 The editor saves a change you make in the editor at once, for every project.
+
+### The undo history
+
+Choose **Edit** > **Preferences** > **Undo history...** to say how much Undo remembers:
+
+1. Set **Steps**, the most changes you can undo, and **Size**, the most space they may use.
+2. Press **Apply**.
+
+**Size** counts memory and disk together. At most 256 MiB of it is memory. The rest is for large files that you replace
+or delete: the editor keeps them in the project's `.conjure/undo` folder and removes them when it closes. So a large
+**Size** needs that much free disk space only when you delete or replace that much.
+
+When a new change needs room, the oldest steps go, as many as it takes. A lower limit drops the oldest steps at once.
+
+**Warn before changes that can't be undone**, in the same menu, has a tick while it is on. The editor then asks before a
+change that is [too large to undo](editor-tour.md#changes-too-large-to-undo). Turned off, it makes such a change at
+once, which empties the undo history. Deleting something that large asks either way.
 
 ### Where your preferences live
 
@@ -431,6 +452,9 @@ drive. When the editor cannot find any folder, it keeps your preferences for the
   "activeTheme": "Midnight",
   "uiScale": 100,
   "codeLigatures": true,
+  "undoSteps": 1024,
+  "undoSizeMib": 4096,
+  "warnUnrecorded": true,
   "recentProjects": [
     {"root": "C:/Users/you/Games/Grid Sweeper", "name": "Grid Sweeper"}
   ],
@@ -506,7 +530,7 @@ whoever opens it.
 
 | Setting | Follows | Kept in |
 |---|---|---|
-| theme, code ligatures, box selection, UI scale, recent projects, the column widths you drag, the **Assets** panel's view (list or tiles) | you | `editor_settings.json` in your user configuration folder |
+| theme, code ligatures, box selection, the limits of the undo history and its warning, UI scale, recent projects, the column widths you drag, the **Assets** panel's view (list or tiles) | you | `editor_settings.json` in your user configuration folder |
 | your themes | you | the `themes` folder there |
 | your fonts | you | the `fonts` folder there |
 | your answers to **Trust this project?** | you, on this computer only | `trusted_projects.json` in your per-user state folder: `%LOCALAPPDATA%\Conjure` on Windows, `~/.local/state/conjure` on Linux (or `$XDG_STATE_HOME/conjure`), `~/Library/Application Support/Conjure` on macOS |

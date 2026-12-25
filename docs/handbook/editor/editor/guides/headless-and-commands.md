@@ -281,10 +281,10 @@ start, and its hot-reload watch, load the configured file, not this build. The a
 A `command_descriptor` is `name`, `summary`, `argsSchema` and `resultSchema` (a hand-validated JSON Schema subset:
 `type`, `properties`, `required`, `additionalProperties`, `enum`, `items`, `minimum`, `maximum`), `flags` (`MUTATES`,
 `REQUIRES_PROJECT`, `REQUIRES_SCENE`, `EDITING_ONLY`, `PLAYING_ONLY`, `ASYNC`, `UI_ONLY`, `NOT_IN_BATCH`, `NO_UNDO`,
-`ON_DISK`, `READ_ONLY`, `SYNC_IN_BATCH`), `owner` and the `command_handler`. The handler receives a `command_invocation`
-(context, args, clientId, an `async_reply` for `ASYNC` commands) and returns a `command_outcome`: `result`, the
-`inverse` (mandatory for `MUTATES` without `NO_UNDO`; `skipRecording` when nothing undoable happened), an optional
-normalised `replay` and an undo `label`. `builtin_command_count()` says how many the editor registers (129);
+`ON_DISK`, `READ_ONLY`, `SYNC_IN_BATCH`, `DELETES`), `owner` and the `command_handler`. The handler receives a
+`command_invocation` (context, args, clientId, an `async_reply` for `ASYNC` commands) and returns a `command_outcome`:
+`result`, the `inverse` (mandatory for `MUTATES` without `NO_UNDO`; `skipRecording` when nothing undoable happened), an
+optional normalised `replay` and an undo `label`. `builtin_command_count()` says how many the editor registers (129);
 `command_registry` adds, finds, lists (`names()`, `closest_names(name, count)` for `didYouMean`, empty for a name over
 128 bytes) and describes commands (`describe_all` is `editor.schema`; `schema_hash()` the `schemaHash`, recomputed on
 first use after a change).
@@ -298,17 +298,18 @@ children atomically (the rollback works while playing and when the batch is itse
 `resolve_completed` delivers finished asynchronous replies once per frame; `cancel_client` / `cancel_all` answer
 pending requests with `CANCELLED`; `set_async_timeout_seconds`, `set_max_pending_per_client` and `set_clock` tune
 the queue. `dispatch_inverses` / `dispatch_replays` apply an undo or redo step without recording, bumping the revision
-or emitting `scene.changed`: `history.undo` / `redo` do that once per step. Before each command they compare the files
-it would change with what the step recorded, and pass over a command whose file somebody else changed ([Undo and changes
-made outside](ai-protocol.md#undo-and-changes-made-outside)). Their `outUnchanged` is set when the step failed before
-any of its commands was applied: a file could not be read to compare it, the prefab of an Apply to redo does not load,
-or an `asset.restore` failed with `details.unchanged`. Nothing changed then, and `history.*` may keep the step for a
-retry ([Undoing an importer change](ai-protocol.md#undoing-an-importer-change)). `replaying()` is true meanwhile (and
-during a batch rollback), so a handler can accept a value an earlier state held that a client may not send, such as a
-legacy entity name. `run_step(request, entry)` runs one request like a batch child and appends its undo pair to an
-`undo_entry` the caller assembles, leaving the stack and any open transaction alone; `rollback_steps(entry, first)`
-takes the steps from `first` on back, newest first. [Play-mode persist](#play-mode-persist) builds its `Persist from
-play (N)` entry that way.
+or emitting `scene.changed`: `history.undo` / `redo` do that once per step. Both take the step's other direction as
+well, and when a command fails after others ran, they take those back with it. Before each command they compare the
+files it would change with what the step recorded, and pass over a command whose file somebody else changed ([Undo and
+changes made outside](ai-protocol.md#undo-and-changes-made-outside)). Their `outUnchanged` is set when the step failed
+and everything is as it was: what had been applied was taken back, or nothing had been applied yet, since a file could
+not be read to compare it, the prefab of an Apply to redo does not load, or an `asset.restore` failed with
+`details.unchanged`. `history.*` then keeps the step for a retry ([Undoing an importer
+change](ai-protocol.md#undoing-an-importer-change)). `replaying()` is true meanwhile (and during a batch rollback), so a
+handler can accept a value an earlier state held that a client may not send, such as a legacy entity name.
+`run_step(request, entry)` runs one request like a batch child and appends its undo pair to an `undo_entry` the caller
+assembles, leaving the stack and any open transaction alone; `rollback_steps(entry, first)` takes the steps from `first`
+on back, newest first. [Play-mode persist](#play-mode-persist) builds its `Persist from play (N)` entry that way.
 
 An `ASYNC` command parks its request and answers through its `async_reply`, frames later; an asynchronous command
 that changes the scene is recorded, bumps the revision and emits `scene.changed` when it completes, not when it is
@@ -380,6 +381,17 @@ the engine's content, which the asset commands read through. `protocol_error_cod
 commands add, `READ_ONLY_MOUNT` and `UI_CONTRACT_NAME_TAKEN`, before `INTERNAL`, which stays last
 ([error codes](ai-protocol.md#the-wire)).
 
+Flag a command `DELETES` when its purpose is to take something out of the scene or the project. A change too large to
+undo is asked about in the editor window; the user can switch that question off, but never for a command with this flag
+([A change too large to undo](ai-protocol.md#a-change-too-large-to-undo)). `asset.delete`, `script.delete`,
+`entity.destroy`, `entity.destroy_many` and `component.remove` carry it.
+
+A command that keeps files for its undo asks for room before it changes anything: `command_dispatcher::reserve_undo`
+answers `RECORDED`, `UNRECORDED` when the request allows a run without a record, or the error `UNDO_TOO_LARGE`, which
+the handler returns. A command that does not ask is measured after it ran, and the dispatcher takes a change that is too
+large back through its inverse. An `ASYNC` command notes the selection and the unsaved mark of before with
+`command_dispatcher::note_scene` in `command_outcome::before`, so that this can restore them too.
+
 Flag a command `READ_ONLY` when a client that holds only the inspect token may run it
 ([Two tokens](access-and-audit.md#two-tokens-full-control-and-inspect-only)). The flag is a promise: the handler
 changes nothing clients share (the scene, a file, the selection, the camera, the play state, the console, the
@@ -394,12 +406,17 @@ full control.
 
 The person's own preferences live outside every project, in `<user config>/editor_settings.json`
 (`conjure/editor/user_settings.h`): `editor_user_settings { activeTheme = "Midnight", recentProjects, uiScale = 100,
-codeLigatures = true, columnWidths, assetsView = assets_view::LIST, boxSelection = box_selection::ENCOMPASS }`.
+codeLigatures = true, undoSteps = 1024, undoSizeMib = 4096, warnUnrecorded = true, columnWidths,
+assetsView = assets_view::LIST, boxSelection = box_selection::ENCOMPASS }`.
 
 - `recentProjects` is most recent first, at most `MAX_RECENT_PROJECTS` (10), each a `recent_project { root, name }`
   with an absolute, lexically normal root.
 - `uiScale` is a percentage from `MIN_UI_SCALE` (50) to `MAX_UI_SCALE` (300) that scales the editor's text and sizes.
 - `codeLigatures` switches the code font's ligatures ([Fonts and code ligatures](fonts.md#code-ligatures)).
+- `undoSteps` (`MIN_UNDO_STEPS` 16 to `MAX_UNDO_STEPS` 10000) and `undoSizeMib` (`MIN_UNDO_SIZE_MIB` 64 to
+  `MAX_UNDO_SIZE_MIB` 65536) limit the undo history; `editor_context::apply_undo_limits()` hands them to the stack.
+- `warnUnrecorded` is whether the window asks before a change that is [too large to
+  undo](ai-protocol.md#a-change-too-large-to-undo).
 - `activeTheme` is the theme the user chose ([Themes](themes.md)).
 - `columnWidths` holds the column widths the person dragged, in pixels at 100 % scale, by the key of a panel's section
   or column ([User settings](../../applications.md#user-settings)).
@@ -444,16 +461,20 @@ editor has no UI host, and tests register a fake one.
 
 ## Undo, selection, play
 
-`undo_stack` keeps `undo_entry { label, undo[], redo[], coalesceKey, clientId, byteSize, source }` (`source`, who
-made the entry, is set by the stack as the entry is pushed) up to 1024 entries and 256 MiB
-of serialised arguments: `record(...)` and `push(entry)`, `begin_transaction(label, clientId)` /
+`undo_stack` keeps `undo_entry { label, undo[], redo[], coalesceKey, clientId, byteSize, diskBytes, source, independent
+}` (`source`, who made the entry, is set by the stack as the entry is pushed; `independent` marks a drop, whose undo
+goes on past a file it cannot remove). It holds up to 1024 entries, 256 MiB of memory (`byteSize`, estimated from the
+arguments without writing them out) and 4 GiB together with the files on disk (`diskBytes`); `set_limits(steps, bytes)`
+changes the first and the last and drops the oldest entries at once. `fits(size)` says whether an empty history could
+hold a record. `record(...)` and `push(entry)`, `begin_transaction(label, clientId)` /
 `end_transaction` group a client's commands, `has_transaction(clientId)` / `has_open_transaction()` (any client)
 report them, `pop_for_undo()` / `pop_for_redo()` hand the inverses and replays to the dispatcher,
 `set_frozen(true)` while playing, `can_undo()`, `can_redo()`, `cursor()`, `size()`, `clear()`. Consecutive
 single-command entries with the same coalesce key and client merge (the inspector's drags); two that changed files
 merge only when the same command changed the same file, with nothing changed outside in between. `history.undo`,
 `history.redo` and `history.clear` answer `INVALID_REQUEST` while any transaction is open: ending it would push
-its entry at the cursor and drop the redo tail.
+its entry at the cursor and drop the redo tail. `scene.new`, `scene.open` and `scene.close`, which clear the history,
+answer the same.
 
 `selection_set` holds guids (`set`, `add`, `remove`, `clear`, `contains`, `primary()`) and a dense entity bitmap
 rebuilt from the scene (`rebuild(scene)`) for O(1) `contains(entity)` while drawing. `guids()` is sorted;

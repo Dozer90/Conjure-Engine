@@ -152,7 +152,7 @@ and the result is saved. Without a project there is no layout: the start screen 
 | Menu | Items |
 |---|---|
 | File | New project..., Open project..., Recent projects (the user's recent list, each with its folder), New scene, Open scene... (the scenes `project.list_scenes` finds), Save scene (Ctrl+S), Save scene as..., Save project, Export..., Quit |
-| Edit | Undo (Ctrl+Z), Redo (Ctrl+Y), Create entity, Delete selection (Del, which acts only while the Hierarchy has keyboard focus), Preferences > Themes... (opens the Themes panel, [Themes](themes.md)), Preferences > Code ligatures (`editor.preferences.set {codeLigatures}`, saved at once, [Fonts and code ligatures](fonts.md#code-ligatures)), Preferences > Box selection with Intersect, Origin and Encompass (`editor.preferences.set {boxSelection}`, saved at once, [below](#selecting-with-a-box)) |
+| Edit | Undo (Ctrl+Z), Redo (Ctrl+Y), Create entity, Delete selection (Del, which acts only while the Hierarchy has keyboard focus), Preferences > Themes... (opens the Themes panel, [Themes](themes.md)), Preferences > Code ligatures (`editor.preferences.set {codeLigatures}`, saved at once, [Fonts and code ligatures](fonts.md#code-ligatures)), Preferences > Box selection with Intersect, Origin and Encompass (`editor.preferences.set {boxSelection}`, saved at once, [below](#selecting-with-a-box)), Preferences > Undo history... (`editor.preferences.set {undoSteps, undoSizeMib}`), Preferences > Warn before changes that can't be undone (`editor.preferences.set {warnUnrecorded}`) |
 | Assets | Create, with Folder... (`asset.create_folder`), Material... (`asset.create_material`), Script... (`script.create {name, template}`) and Audio, with Music... and Sound... (`asset.import` with `options.kind`); Import... (`asset.import`); then Compile scripts (`script.compile`, then `script.reload`; only in a build with scripting) |
 | Entity | Create empty, Create child (of the primary selection), Duplicate, Delete (Del), then Attach script... (`script.attach {entity, className}`; only in a build with scripting, also while playing) and Create prefab... (`prefab.create {entity, path}`; only while editing), both for the primary selection, then Focus (`view.focus`: the selection, or the whole scene when nothing is selected) |
 | Play | Play (F5: starts the scene, or resumes a paused game), Pause, Resume, Step (one fixed update), Stop (Shift+F5) |
@@ -186,6 +186,19 @@ once `scripts/Game.csproj` exists (the first script makes it) and no build is ru
 - Any other failure, a build with only warnings included, is a message with the command's text.
 - A build cancelled because the engine went away (a project switch, closing the editor) shows nothing.
 - What an answer opens waits while another dialog, Save scene as, or the trust question is up.
+
+Undo history has two number fields, Steps and Size in MiB, with their ranges under them. Apply sends only the field that
+changed, since another editor may have written the other. When a field refuses what was typed
+(`edit_result::refused`), the same press of Apply only says which numbers it takes and applies nothing.
+
+Continue without undo? is no menu's dialog: `editor_workspace::draw_unrecorded_prompt` shows it while
+`editor_context::unrecorded_prompt()` holds a change of the user's own that is [too large to
+undo](ai-protocol.md#a-change-too-large-to-undo). It waits for the trust question, for a drop's import and for the
+question of an action that is held, such as Quit. Continue without undo sends the kept request again with
+`allowUnrecorded`; Enter does not press it. Cancel changes nothing.
+
+A menu action that opens, makes or closes a scene while a protocol client has a transaction open is refused with "A
+connected program is in the middle of a grouped change. Try again when it is done."
 
 Attach script and Create prefab act on the entity that was primary when the dialog opened, and say so when it was
 destroyed meanwhile. Attach script lists the classes `script.list` names, from the project's sources and the running

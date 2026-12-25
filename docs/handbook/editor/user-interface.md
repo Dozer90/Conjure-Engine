@@ -308,6 +308,10 @@ authors of this project?", shows the folder and offers Trust and open, which sen
 `project.open`, and Don't open, which dismisses the question. Escape answers Don't open, and Enter never trusts. The
 dialog closes by itself when somebody else answers, for example a protocol client sending `project.trust`.
 
+**The question before a change too large to undo** is a kit modal dialog too, drawn by
+`editor_workspace::draw_unrecorded_prompt` once the trust question is answered ([The
+workspace UI](editor/guides/workspace-ui.md#the-default-layout-and-the-menus)).
+
 ### The Scene and Game pictures
 
 The Scene and Game panels share the private `ui/scene_picture`: a `scene_view` (`core/scene_view.h`, private)
