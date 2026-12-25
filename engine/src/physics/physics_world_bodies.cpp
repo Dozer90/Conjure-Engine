@@ -9,6 +9,8 @@
 #include "conjure/scene/components.h"
 
 #include <Jolt/Geometry/AABox.h>
+#include <Jolt/Math/Quat.h>
+#include <Jolt/Math/Vec3.h>
 #include <Jolt/Physics/Body/AllowedDOFs.h>
 #include <Jolt/Physics/Body/Body.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
@@ -1155,6 +1157,70 @@ void physics_world::state::wake_resting_bodies() {
         broadPhase.CollideAABox(reached, collector, movingBodies, everyLayer);
     }
     supportChanges.clear();
+    activate_wake_list();
+}
+
+void physics_world::state::wake_after_separation(std::span<const u64> pairs) {
+    // #361. An island left behind with its sleep timer already up can fall a few millimetres
+    // and sleep in this very update. BodyManager::ActivateBodies restarts even an awake timer.
+    const f32 calmSpeed = 2.0f * settings.pointVelocitySleepThreshold;
+    const JPH::Vec3 down = jolt::to_jolt(gravity);
+    if (down.IsNearZero(0.0f)) {
+        return;
+    }
+    const auto departing = [&](const JPH::Body &support, const JPH::Body &load) {
+        if (!support.IsActive() || !load.GetAllowSleeping()) {
+            return false;
+        }
+        // There is no old normal. Use the closest point of the support's oriented bounds:
+        // the world bounds of a turning beam can still contain the load as its end drops.
+        const JPH::Quat rotation = support.GetRotation();
+        const JPH::Vec3 delta(load.GetCenterOfMassPosition() - support.GetCenterOfMassPosition());
+        const JPH::Vec3 nearest = support.GetShape()->GetLocalBounds().GetClosestPoint(rotation.Conjugated() * delta);
+        const JPH::Vec3 arm = rotation * nearest;
+        const JPH::Vec3 offset = arm - delta;
+        // A load with reversed gravity rests on a ceiling. At zero factor keep the world's
+        // orientation so a weightless load can still respond to a departing support.
+        const JPH::Vec3 loadDown = load.GetMotionProperties()->GetGravityFactor() < 0.0f ? -down : down;
+        if (offset.Dot(loadDown) < 0.0f) {
+            return false;
+        }
+        // An edge level with the load can depart sideways. Check separation from the load's
+        // centre as well as the speed of this point, so motion together cannot restart sleep.
+        const JPH::Vec3 speed = support.GetPointVelocityCOM(arm);
+        const JPH::Vec3 relative = speed - load.GetLinearVelocity();
+        return speed.LengthSq() > calmSpeed * calmSpeed && relative.Dot(offset) > calmSpeed * offset.Length();
+    };
+    const JPH::BodyLockInterfaceNoLock &bodies = physicsSystem->GetBodyLockInterfaceNoLock();
+    wakeScratch.clear();
+    for (const u64 pair : pairs) {
+        const body_record *a = row_of_body(static_cast<u32>(pair >> 32));
+        const body_record *b = row_of_body(static_cast<u32>(pair));
+        if (a == nullptr || b == nullptr || a->kind != record_kind::BODY || b->kind != record_kind::BODY
+          || a->motion != motion_type::DYNAMIC || b->motion != motion_type::DYNAMIC || a->isTrigger || b->isTrigger) {
+            continue;
+        }
+        // Sleeping together also ends a contact. A changed sub-shape can leave another
+        // contact in the final cache. Neither is a reason to wake the pair.
+        if ((!is_awake(*a) && !is_awake(*b)) || physicsSystem->WereBodiesInContact(a->bodyId, b->bodyId)) {
+            continue;
+        }
+        const JPH::Body *first = bodies.TryGetBody(a->bodyId);
+        const JPH::Body *second = bodies.TryGetBody(b->bodyId);
+        if (first == nullptr || second == nullptr) {
+            continue;
+        }
+        if (departing(*first, *second)) {
+            wakeScratch.push_back(b->bodyId);
+        } else if (departing(*second, *first)) {
+            wakeScratch.push_back(a->bodyId);
+        }
+    }
+    // Finish reading the whole batch first so each decision sees the same sleep states.
+    activate_wake_list();
+}
+
+void physics_world::state::activate_wake_list() {
     if (wakeScratch.empty()) {
         return;
     }

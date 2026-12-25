@@ -2,12 +2,15 @@
 #include "conjure/testing/doctest.h"
 #include "physics_test_fixture.h"
 
+#include "conjure/core/math.h"
 #include "conjure/core/math/transform.h"
 #include "conjure/core/string_id.h"
 #include "conjure/physics/components.h"
+#include "conjure/physics/contact_events.h"
 #include "conjure/scene/components.h"
 
 #include <array>
+#include <cmath>
 #include <initializer_list>
 #include <string_view>
 #include <vector>
@@ -330,9 +333,424 @@ namespace {
             }
         }
     }
+
+    using crate_stack = std::vector<ecs::entity>;
+
+    // Isolate timer changes from the drop. The two boxes touch, but neither accelerates,
+    // and the lower one keeps the other awake until the last contact goes.
+    void hold_still(physics_fixture &fixture, ecs::entity entity, bool allowSleep) {
+        auto &body = CONJURE_REQUIRE_NOT_NULL(fixture.world.get<physics::rigid_body>(entity));
+        body.flags = allowSleep ? physics::rigid_body_flags::ALLOW_SLEEPING : physics::rigid_body_flags::NONE;
+        body.gravityFactor = 0.0f;
+        body.linearDamping = 0.0f;
+    }
+
+    void run_to_exit(physics_fixture &fixture, ecs::entity support, ecs::entity load) {
+        for (u32 step = 0; step < 90; ++step) {
+            fixture.run_step();
+            for (const physics::contact_event &event : fixture.physics.contact_events()) {
+                if (event.kind == physics::contact_kind::EXIT && involves(event, support, load)) {
+                    return;
+                }
+            }
+        }
+        FAIL("the support and load did not separate");
+    }
+
+    [[nodiscard]] crate_stack stack_boxes(physics_fixture &fixture, u32 count, f32 width, f32 floor, f32 z = 0.0f) {
+        crate_stack crates = {};
+        for (u32 level = 0; level < count; ++level) {
+            const f32 y = floor + (static_cast<f32>(level) + 0.5f) * width;
+            const math::vec3 centre(0.0f, y, z);
+            crates.push_back(fixture.spawn_box(centre, physics::motion_type::DYNAMIC, math::vec3(0.5f * width)));
+        }
+        return crates;
+    }
+
+    void require_calm(const physics_fixture &fixture, const crate_stack &crates, f32 width, f32 floor) {
+        for (usize level = 0; level < crates.size(); ++level) {
+            const ecs::entity crate = crates[level];
+            const f32 y = floor + (static_cast<f32>(level) + 0.5f) * width;
+            REQUIRE(std::abs(fixture.position_of(crate).y - y) < 0.03f);
+            REQUIRE_FALSE(fixture.physics.is_sleeping(crate));
+            const auto &body = CONJURE_REQUIRE_NOT_NULL(fixture.world.get<physics::rigid_body>(crate));
+            REQUIRE(glm::length(body.linearVelocity) < 0.06f);
+        }
+    }
+
+    // Require the whole remaining column to stand on the floor. A wake or a few millimetres
+    // of downward travel alone would pass even with the original failure.
+    void check_landing(const physics_fixture &fixture, const crate_stack &crates, f32 width, f32 floor) {
+        CHECK(fixture.position_of(crates.front()).x > width);
+        for (usize level = 1; level < crates.size(); ++level) {
+            CAPTURE(level);
+            const f32 y = floor + (static_cast<f32>(level) - 0.5f) * width;
+            CHECK(std::abs(fixture.position_of(crates[level]).y - y) < 0.03f);
+            const auto &body = CONJURE_REQUIRE_NOT_NULL(fixture.world.get<physics::rigid_body>(crates[level]));
+            CHECK(glm::length(body.linearVelocity) < 0.06f);
+        }
+    }
+
+    // Capture every crate, including the one shot away, to compare the actual motion across job counts.
+    [[nodiscard]] std::vector<math::vec3> shoot_stack(core::jobs::job_system &jobs, u32 count) {
+        physics_fixture fixture(jobs);
+        (void)spawn_plate(fixture, plate_drive::MOVE_COMMAND, false);
+        const crate_stack crates = stack_boxes(fixture, count, 1.0f, 2.0f);
+        fixture.run_steps(180);
+        require_calm(fixture, crates, 1.0f, 2.0f);
+        CONJURE_REQUIRE_OK(fixture.physics.set_linear_velocity(crates.front(), math::vec3(30.0f, 0.0f, 0.0f)));
+        std::vector<math::vec3> path = {};
+        for (u32 step = 0; step < 180; ++step) {
+            fixture.run_step();
+            for (const ecs::entity crate : crates) {
+                path.push_back(fixture.position_of(crate));
+            }
+        }
+        check_landing(fixture, crates, 1.0f, 2.0f);
+        return path;
+    }
 }
 
 TEST_SUITE("physics/resting_bodies") {
+
+    TEST_CASE("regression - #361 a stack falls after its bottom crate is shot off a plate that cannot sleep") {
+        for (const u32 count : {2u, 3u, 4u}) {
+            CAPTURE(count);
+            core::jobs::job_system inlineJobs = {};
+            const std::vector<math::vec3> expected = shoot_stack(inlineJobs, count);
+            for (const u32 workers : {1u, 4u, 8u}) {
+                CAPTURE(workers);
+                core::jobs::job_system jobs = {};
+                core::jobs::job_system_desc desc = {};
+                desc.workerCount = workers;
+                REQUIRE(jobs.start(desc).has_value());
+                const std::vector<math::vec3> actual = shoot_stack(jobs, count);
+                jobs.stop();
+                CHECK(actual == expected);
+            }
+        }
+    }
+
+    TEST_CASE("regression - #361 a load with reversed gravity rises to the plate when its support is shot away") {
+        core::jobs::job_system jobs = {};
+        physics_fixture fixture(jobs);
+        // The underside of the plate is at y = 1.5. Only these two crates fall upwards.
+        (void)spawn_plate(fixture, plate_drive::MOVE_COMMAND, false);
+        const ecs::entity load = fixture.spawn_box(math::vec3(0.0f));
+        const ecs::entity support = fixture.spawn_box(math::vec3(0.0f, 1.0f, 0.0f));
+        for (const ecs::entity crate : {load, support}) {
+            CONJURE_REQUIRE_NOT_NULL(fixture.world.get<physics::rigid_body>(crate)).gravityFactor = -1.0f;
+        }
+        fixture.run_steps(180);
+        require_calm(fixture, {load, support}, 1.0f, -0.5f);
+        CONJURE_REQUIRE_OK(fixture.physics.set_linear_velocity(support, math::vec3(30.0f, 0.0f, 0.0f)));
+        fixture.run_steps(180);
+        REQUIRE(fixture.position_of(support).x > 1.0f);
+        CHECK(std::abs(fixture.position_of(load).y - 1.0f) < 0.03f);
+        const auto &body = CONJURE_REQUIRE_NOT_NULL(fixture.world.get<physics::rigid_body>(load));
+        CHECK(glm::length(body.linearVelocity) < 0.06f);
+    }
+
+    TEST_CASE("regression - #361 a shot just before sleep drops each higher crate onto the floor") {
+        core::jobs::job_system jobs = {};
+        for (const u32 count : {2u, 3u, 4u}) {
+            CAPTURE(count);
+            u32 sleepStep = 0;
+            {
+                physics_fixture control(jobs);
+                (void)control.spawn_ground();
+                const crate_stack crates = stack_boxes(control, count, 1.0f, 0.0f);
+                sleepStep = steps_until_asleep(control, crates.back());
+                REQUIRE(sleepStep > 2);
+                for (u32 step = 0; step < 60; ++step) {
+                    control.run_step();
+                    for (const ecs::entity crate : crates) {
+                        REQUIRE(control.settled(crate));
+                    }
+                }
+            }
+            for (const u32 before : {1u, 2u}) {
+                CAPTURE(before);
+                physics_fixture fixture(jobs);
+                (void)fixture.spawn_ground();
+                const crate_stack crates = stack_boxes(fixture, count, 1.0f, 0.0f);
+                fixture.run_steps(sleepStep - before);
+                require_calm(fixture, crates, 1.0f, 0.0f);
+                CONJURE_REQUIRE_OK(fixture.physics.set_linear_velocity(crates.front(), math::vec3(30.0f, 0.0f, 0.0f)));
+                fixture.run_steps(180);
+                check_landing(fixture, crates, 1.0f, 0.0f);
+                for (usize level = 1; level < crates.size(); ++level) {
+                    CHECK(fixture.settled(crates[level]));
+                }
+            }
+        }
+    }
+
+    TEST_CASE("regression - #361 a ball hitting the bottom crate in the solver drops the crate above it") {
+        core::jobs::job_system jobs = {};
+        for (const f32 width : {1.0f, 0.25f}) {
+            CAPTURE(width);
+            physics_fixture fixture(jobs);
+            (void)spawn_plate(fixture, plate_drive::MOVE_COMMAND, false);
+            const crate_stack crates = stack_boxes(fixture, 2, width, 2.0f);
+            // Build the ball before the settle. It travels one metre to touch the face, then
+            // the solver alone gives the bottom box its velocity. No new body wakes the stack.
+            const math::vec3 start(-1.0f - 0.75f * width, 2.0f + 0.5f * width, 0.0f);
+            const ecs::entity ball = fixture.spawn_sphere(start, 0.25f * width);
+            auto &projectile = CONJURE_REQUIRE_NOT_NULL(fixture.world.get<physics::rigid_body>(ball));
+            projectile.gravityFactor = 0.0f;
+            projectile.linearDamping = 0.0f;
+            fixture.run_steps(180);
+            require_calm(fixture, crates, width, 2.0f);
+            CONJURE_REQUIRE_OK(fixture.physics.set_linear_velocity(ball, math::vec3(60.0f, 0.0f, 0.0f)));
+            fixture.run_steps(2);
+            REQUIRE(fixture.position_of(crates.front()).x > 0.4f);
+            fixture.run_steps(178);
+            check_landing(fixture, crates, width, 2.0f);
+        }
+    }
+
+    TEST_CASE("regression - #361 event loss and skipped collection do not strand a calm stack") {
+        core::jobs::job_system jobs = {};
+        for (const u32 steps : {1u, 2u}) {
+            CAPTURE(steps);
+            physics::physics_settings settings = test_settings();
+            settings.maxContactEventsPerStep = 1;
+            settings.collisionSteps = steps;
+            physics_fixture fixture(jobs, settings);
+            (void)spawn_plate(fixture, plate_drive::MOVE_COMMAND, false);
+            // Two identical losses in one step. The public budget can deliver only one of them.
+            const crate_stack crates = stack_boxes(fixture, 3, 1.0f, 2.0f, -0.75f);
+            const crate_stack other = stack_boxes(fixture, 3, 1.0f, 2.0f, 0.75f);
+            fixture.run_steps(180);
+            require_calm(fixture, crates, 1.0f, 2.0f);
+            require_calm(fixture, other, 1.0f, 2.0f);
+            REQUIRE(fixture.physics.stats().droppedContactEvents > 0);
+            CONJURE_REQUIRE_OK(fixture.physics.set_linear_velocity(crates.front(), math::vec3(30.0f, 0.0f, 0.0f)));
+            CONJURE_REQUIRE_OK(fixture.physics.set_linear_velocity(other.front(), math::vec3(30.0f, 0.0f, 0.0f)));
+            for (u32 step = 0; step < 180; ++step) {
+                fixture.physics.push_transforms(STEP);
+                fixture.physics.step(STEP);
+                fixture.physics.pull_transforms();
+            }
+            check_landing(fixture, crates, 1.0f, 2.0f);
+            check_landing(fixture, other, 1.0f, 2.0f);
+        }
+    }
+
+    TEST_CASE("regression - #361 a burst of over a thousand support losses allocates nothing in the step") {
+        core::jobs::job_system jobs = {};
+        constexpr u32 COUNT = 1056;
+        physics::physics_settings settings = test_settings();
+        settings.maxQueuedCommands = COUNT;
+        physics_fixture fixture(jobs, settings);
+        const ecs::entity plate = fixture.spawn_box(
+          math::vec3(0.0f, -0.5f, 0.0f),
+          physics::motion_type::KINEMATIC,
+          math::vec3(60.0f, 0.5f, 60.0f)
+        );
+        CONJURE_REQUIRE_NOT_NULL(fixture.world.get<physics::rigid_body>(plate)).flags = physics::rigid_body_flags::NONE;
+        crate_stack bottoms = {};
+        crate_stack loads = {};
+        for (u32 index = 0; index < COUNT; ++index) {
+            const f32 x = 3.0f * static_cast<f32>(index % 32) - 46.5f;
+            const f32 z = 3.0f * static_cast<f32>(index / 32) - 48.0f;
+            const math::vec3 extents(0.125f);
+            bottoms.push_back(fixture.spawn_box(math::vec3(x, 0.125f, z), physics::motion_type::DYNAMIC, extents));
+            loads.push_back(fixture.spawn_box(math::vec3(x, 0.375f, z), physics::motion_type::DYNAMIC, extents));
+        }
+        fixture.run_steps(60);
+        REQUIRE(fixture.physics.active_body_count() == 2 * COUNT + 1);
+        for (const ecs::entity base : bottoms) {
+            CONJURE_REQUIRE_OK(fixture.physics.set_linear_velocity(base, math::vec3(30.0f, 0.0f, 0.0f)));
+        }
+        fixture.run_step();
+        fixture.physics.push_transforms(STEP);
+        CONJURE_CHECK_NO_ALLOCATIONS(fixture.physics.step(STEP));
+        fixture.physics.pull_transforms();
+        fixture.physics.collect_contact_events();
+        // Read before the departing supports can travel three metres into the next column.
+        for (const ecs::entity load : loads) {
+            REQUIRE_FALSE(fixture.physics.is_sleeping(load));
+        }
+    }
+
+    TEST_CASE("physics_world - two collision steps keep the same support speed cutoff") {
+        core::jobs::job_system jobs = {};
+        for (const f32 speed : {0.04f, 0.08f}) {
+            CAPTURE(speed);
+            physics::physics_settings settings = test_settings();
+            settings.collisionSteps = 2;
+            physics_fixture fixture(jobs, settings);
+            // Spawn the load first to cover the opposite BodyID order from the shooting cases.
+            const ecs::entity load = fixture.spawn_box(math::vec3(0.0f, 0.5f, 0.0f));
+            const ecs::entity support = fixture.spawn_box(math::vec3(0.0f, -0.5f, 0.0f));
+            hold_still(fixture, support, false);
+            hold_still(fixture, load, true);
+            fixture.run_steps(180);
+            REQUIRE_FALSE(fixture.settled(load));
+            CONJURE_REQUIRE_OK(fixture.physics.set_linear_velocity(support, math::vec3(0.0f, -speed, 0.0f)));
+            run_to_exit(fixture, support, load);
+            CHECK(fixture.settled(load) == (speed < 0.06f));
+        }
+    }
+
+    TEST_CASE("physics_world - the end of a turning beam can depart without its centre moving") {
+        core::jobs::job_system jobs = {};
+        physics_fixture fixture(jobs);
+        const ecs::entity beam =
+          fixture.spawn_box(math::vec3(0.0f), physics::motion_type::DYNAMIC, math::vec3(1.5f, 0.125f, 0.25f));
+        const ecs::entity load =
+          fixture.spawn_box(math::vec3(1.0f, 0.25f, 0.0f), physics::motion_type::DYNAMIC, math::vec3(0.125f));
+        hold_still(fixture, beam, false);
+        hold_still(fixture, load, true);
+        fixture.run_steps(180);
+        REQUIRE_FALSE(fixture.settled(load));
+        CONJURE_REQUIRE_OK(fixture.physics.set_angular_velocity(beam, math::vec3(0.0f, 0.0f, -5.0f)));
+        run_to_exit(fixture, beam, load);
+        CHECK(glm::length(fixture.position_of(beam)) < 0.001f);
+        CHECK_FALSE(fixture.settled(load));
+    }
+
+    TEST_CASE("physics_world - a compound pair stays together until both its top and side contacts end") {
+        core::jobs::job_system jobs = {};
+        for (const bool slide : {false, true}) {
+            CAPTURE(slide);
+            physics_fixture fixture(jobs);
+            const ecs::entity support = fixture.spawn_box(
+              math::vec3(0.0f, -0.5f, 0.0f),
+              physics::motion_type::DYNAMIC,
+              math::vec3(2.0f, 0.5f, 1.0f)
+            );
+            physics::sphere_collider side = {};
+            side.radius = 0.25f;
+            side.offset = math::vec3(0.75f, 1.0f, 0.0f);
+            CONJURE_REQUIRE_OK(fixture.world.add<physics::sphere_collider>(support, side));
+            const ecs::entity load = fixture.spawn_box(math::vec3(0.0f, 0.5f, 0.0f));
+            hold_still(fixture, support, false);
+            hold_still(fixture, load, true);
+            fixture.run_steps(180);
+            // First move together, then take away only the side or only the top.
+            const math::vec3 together(0.0f, 0.0f, 1.0f);
+            CONJURE_REQUIRE_OK(fixture.physics.set_linear_velocity(support, together));
+            CONJURE_REQUIRE_OK(fixture.physics.set_linear_velocity(load, together));
+            fixture.run_steps(10);
+            REQUIRE(std::abs(fixture.position_of(load).z - fixture.position_of(support).z) < 0.001f);
+            const math::vec3 motion = slide ? math::vec3(2.0f, 0.0f, 1.0f) : math::vec3(0.0f, -2.0f, 1.0f);
+            CONJURE_REQUIRE_OK(fixture.physics.set_linear_velocity(support, motion));
+            fixture.run_steps(5);
+            const auto contacts = fixture.physics.contact_events();
+            REQUIRE(contacts.size() == 1);
+            CHECK(contacts.front().kind == physics::contact_kind::STAY);
+            run_to_exit(fixture, support, load);
+        }
+    }
+
+    TEST_CASE("physics_world - losing one of two support contacts preserves the load's elapsed sleep timer") {
+        core::jobs::job_system jobs = {};
+        physics_fixture fixture(jobs);
+        const ecs::entity support = fixture.spawn_box(math::vec3(0.0f, -0.5f, 0.0f));
+        // The load touches the flat top. An offset sphere on the same body is about 11 mm
+        // from the load, inside the 20 mm speculative distance, with a distinct normal.
+        physics::sphere_collider bump = {};
+        bump.radius = 0.25f;
+        bump.offset = math::vec3(0.45f, 0.386f, 0.0f);
+        CONJURE_REQUIRE_OK(fixture.world.add<physics::sphere_collider>(support, bump));
+        const ecs::entity load = fixture.spawn_sphere(math::vec3(0.0f, 0.5f, 0.0f));
+        hold_still(fixture, support, false);
+        hold_still(fixture, load, true);
+        fixture.run_steps(180);
+        REQUIRE_FALSE(fixture.settled(load));
+        REQUIRE(fixture.physics.contact_events().size() == 1);
+        REQUIRE(fixture.physics.contact_events().front().contactCount == 2);
+
+        // Lose the bump at 2 mm per step, fast enough to reset the timer if the surviving
+        // flat contact is overlooked. Both points belong to this one pair of bodies.
+        CONJURE_REQUIRE_OK(fixture.physics.set_linear_velocity(support, math::vec3(0.0f, -0.12f, 0.0f)));
+        for (u32 step = 0; step < 10; ++step) {
+            fixture.run_step();
+            const auto events = fixture.physics.contact_events();
+            REQUIRE(events.size() == 1);
+            REQUIRE(events.front().kind == physics::contact_kind::STAY);
+            if (events.front().contactCount == 1) {
+                break;
+            }
+        }
+        REQUIRE(fixture.physics.contact_events().front().contactCount == 1);
+        REQUIRE_FALSE(fixture.settled(load));
+
+        // The second loss is too slow to reset the timer. It must be possible to sleep
+        // on that very step, before a timer restarted at the first loss could expire.
+        CONJURE_REQUIRE_OK(fixture.physics.set_linear_velocity(support, math::vec3(0.0f, -0.05f, 0.0f)));
+        for (u32 step = 0; step < 20; ++step) {
+            fixture.run_step();
+            const auto events = fixture.physics.contact_events();
+            REQUIRE(events.size() == 1);
+            if (events.front().kind == physics::contact_kind::EXIT) {
+                break;
+            }
+            REQUIRE(events.front().kind == physics::contact_kind::STAY);
+            REQUIRE(events.front().contactCount == 1);
+        }
+        REQUIRE(fixture.physics.contact_events().front().kind == physics::contact_kind::EXIT);
+        CHECK(fixture.settled(load));
+    }
+
+    TEST_CASE("physics_world - pulling a crate out of a row leaves the three neighbours in place") {
+        core::jobs::job_system jobs = {};
+        physics_fixture fixture(jobs);
+        (void)fixture.spawn_ground();
+        std::array<ecs::entity, 4> crates = {};
+        for (usize index = 0; index < crates.size(); ++index) {
+            crates[index] = fixture.spawn_box(math::vec3(static_cast<f32>(index), 0.5f, 0.0f));
+        }
+        fixture.run_steps(180);
+        for (const ecs::entity crate : crates) {
+            REQUIRE(fixture.settled(crate));
+        }
+        CONJURE_REQUIRE_OK(fixture.physics.set_linear_velocity(crates[1], math::vec3(0.0f, 0.0f, 30.0f)));
+        fixture.run_steps(90);
+        REQUIRE(fixture.position_of(crates[1]).z > 1.0f);
+        for (usize index = 0; index < crates.size(); ++index) {
+            if (index != 1) {
+                const math::vec3 start(static_cast<f32>(index), 0.5f, 0.0f);
+                CHECK(glm::distance(fixture.position_of(crates[index]), start) < 0.01f);
+            }
+        }
+    }
+
+    TEST_CASE("physics_world - a departing trigger and a new body in its slot leave a crate asleep") {
+        core::jobs::job_system jobs = {};
+        physics_fixture fixture(jobs);
+        (void)fixture.spawn_ground();
+        const ecs::entity target = fixture.spawn_box(math::vec3(0.0f, 0.5f, 0.0f));
+        const ecs::entity trigger =
+          fixture.spawn_box(math::vec3(0.0f), physics::motion_type::DYNAMIC, math::vec3(0.25f));
+        CONJURE_REQUIRE_NOT_NULL(fixture.world.get<physics::rigid_body>(trigger)).gravityFactor = 0.0f;
+        CONJURE_REQUIRE_NOT_NULL(fixture.world.get<physics::box_collider>(trigger)).isTrigger = true;
+        fixture.run_steps(90);
+        REQUIRE(fixture.settled(target));
+        SUBCASE("the trigger moves away") {
+            CONJURE_REQUIRE_OK(fixture.physics.set_linear_velocity(trigger, math::vec3(30.0f, 0.0f, 0.0f)));
+        }
+        SUBCASE("a moving solid replaces the trigger before Jolt reports the removal") {
+            CONJURE_REQUIRE_OK(fixture.world.destroy_entity(trigger));
+            const ecs::entity replacement = fixture.spawn_box(math::vec3(0.0f, -3.0f, 0.0f));
+            auto &falling = CONJURE_REQUIRE_NOT_NULL(fixture.world.get<physics::rigid_body>(replacement));
+            falling.linearVelocity.y = -5.0f;
+        }
+        bool left = false;
+        for (u32 step = 0; step < 10; ++step) {
+            fixture.run_step();
+            for (const physics::contact_event &event : fixture.physics.contact_events()) {
+                if (event.kind == physics::contact_kind::TRIGGER_EXIT && involves(event, target, trigger)) {
+                    left = true;
+                }
+            }
+            CHECK(fixture.settled(target));
+        }
+        CHECK(left);
+    }
 
     TEST_CASE("regression - #348 a body asleep on a support falls when the support goes or changes") {
         core::jobs::job_system jobs = {};

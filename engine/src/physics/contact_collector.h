@@ -103,10 +103,16 @@ namespace conjure::physics {
         private:
             struct slot_buffer {
                 std::vector<raw_contact> records = {};
+                // Separate from events. Losing an EXIT to the event budget must never change a simulation.
+                std::vector<u64> removedPairs = {};
+                usize removedOverflow = 0;
                 bool heaped = false;   // full: records is a heap whose front ranks last
             };
 
             std::vector<slot_buffer> mBuffers = {};                // one per step participant slot
+            std::vector<u64> mRemovedPairs = {};                   // owner only, after the join
+            u32 mRemovalCapacity = 0;
+            warn_limiter mRemovalWarnings = {};
             std::vector<u32> mMergeCursors = {};                   // merge_into: next record of each slot
             std::atomic<u32> mTransitionDrops = 0;
             std::atomic<u32> mStayDrops = 0;
@@ -128,9 +134,10 @@ namespace conjure::physics {
 
         public:
             /// <summary>
-            /// Sizes one buffer of 'capacity' records per slot, including outside waiters.
+            /// Sizes the event and support buffers per slot, including outside waiters. No support
+            /// tracking when removalCapacity is zero, for example in a world with sleeping disabled.
             /// </summary>
-            void init(u32 slotCount, u32 capacity, bool estimateImpulses);
+            void init(u32 slotCount, u32 capacity, bool estimateImpulses, u32 removalCapacity = 0);
 
             /// <summary>
             /// Grows the per-slot buffer set when the job system gained workers.
@@ -167,6 +174,12 @@ namespace conjure::physics {
             /// when there are more (the rest count as budget drops). Reorders the slots' own buffers.
             /// </summary>
             void merge_into(std::vector<raw_contact> &merged);
+
+            /// <summary>
+            /// Owner after each Jolt update. Each distinct pair once, sorted by both full body IDs.
+            /// Consumes only the support lists. The span lasts until the next call or reinitialisation.
+            /// </summary>
+            [[nodiscard]] std::span<const u64> take_removed_pairs();
 
             /// <summary>
             /// Records refused because the contact budget was full since the last clear.
