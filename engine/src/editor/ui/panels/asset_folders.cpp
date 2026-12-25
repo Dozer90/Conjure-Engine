@@ -72,19 +72,35 @@ namespace conjure::editor::ui {
 
     bool asset_folder_list::update(editor_context &context) {
         bool changed = false;
+        const f64 now = core::default_clock().now_seconds();
+        const u64 revision = context.asset_folder_revision();
+        const u64 generation = context.scene_generation();
+        const engine::project *project = context.project();
+        bool due = !mStarted || revision != mPassRevision || now - mPassStart >= FOLDER_PASS_SECONDS;
+        // Opening a project moves the scene's generation on, so the path is not made on every draw.
+        if (due || generation != mSceneGeneration) {
+            mSceneGeneration = generation;
+            std::filesystem::path assets = project != nullptr ? project->assets_directory() : std::filesystem::path();
+            if (assets != mAssets) {
+                mAssets = std::move(assets);
+                // A pass for the old folder keeps what it shared with the list, and what it finds goes with that.
+                mPass = std::make_shared<pass>();
+                changed = !mFolders.empty();
+                mFolders.clear();
+                mStarted = false;
+                due = true;
+            }
+        }
         {
             const std::scoped_lock lock(mPass->mutex);
             if (mPass->found.has_value()) {
-                changed = *mPass->found != mFolders;
+                changed = changed || *mPass->found != mFolders;
                 mFolders = std::move(*mPass->found);
                 mPass->found.reset();
             }
         }
-        const f64 now = core::default_clock().now_seconds();
-        const u64 revision = context.asset_folder_revision();
-        const bool due = !mStarted || revision != mPassRevision || now - mPassStart >= FOLDER_PASS_SECONDS;
         core::jobs::job_system *jobs = context.engine_context().jobs;
-        if (!due || jobs == nullptr || context.project() == nullptr || mPass->running.load(std::memory_order_acquire)) {
+        if (!due || jobs == nullptr || project == nullptr || mPass->running.load(std::memory_order_acquire)) {
             return changed;
         }
         mStarted = true;
@@ -92,7 +108,7 @@ namespace conjure::editor::ui {
         mPassRevision = revision;
         mPass->running.store(true, std::memory_order_release);
         // LOW, as the file watcher's: a main-thread wait never runs it inside a frame.
-        (void) jobs->schedule([shared = mPass, root = context.project()->assets_directory()]() {
+        (void) jobs->schedule([shared = mPass, root = mAssets]() {
             std::optional<std::vector<std::string>> found = folders_below(root);
             if (found.has_value()) {
                 const std::scoped_lock lock(shared->mutex);

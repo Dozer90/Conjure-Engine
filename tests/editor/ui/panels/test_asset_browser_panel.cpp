@@ -1287,6 +1287,42 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         CHECK(record().find(asset_browser_panel::EMPTY_FOLDER_KEY) != nullptr);
     }
 
+    TEST_CASE("regression - after another project is opened no draw shows a folder of the one before") {
+        // The panel went on drawing the folders it had until the next pass, up to a second later, and a pass of the
+        // old project that nobody had taken over yet brought its folders into the new one's tree.
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path assets = editor.project_directory() / "assets";
+        std::filesystem::create_directories(assets / "first_only");
+        const std::filesystem::path other = editor.project_directory() / "second";
+        editor_test::write_project(other, "second");
+        std::filesystem::create_directories(other / "assets" / "second_only");
+        editor.trust_project(other);
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        REQUIRE(tree_comes_to(editor, panel, scope, {"assets", "first_only", "prefabs", "scenes"}));
+        SUBCASE("which it had listed") {}
+        SUBCASE("which a pass found after the last draw") {
+            std::filesystem::create_directories(assets / "late_only");
+            const held_workers held(editor);
+            editor.context().note_asset_folders_changed();
+            draw_frame(scope, panel, editor);
+            REQUIRE(tree_names().size() == 4);
+        }
+        (void) editor.ok("project.open", core::json::object({{"path", other.generic_string()}, {"discard", true}}));
+        editor.pump(1);
+        REQUIRE(editor.context().project()->description().name == "second");
+        // The first draw shows none of them and starts the new project's pass at once; the next one shows its folder.
+        draw_frame(scope, panel, editor);
+        for (const std::string &name : tree_names()) {
+            CAPTURE(name);
+            CHECK(name == "assets");
+        }
+        CONJURE_REQUIRE_NOT_NULL(editor.context().engine_context().jobs).wait_idle();
+        draw_frame(scope, panel, editor);
+        CHECK(tree_names() == std::vector<std::string>{"assets", "second_only"});
+    }
+
     TEST_CASE("asset_browser_panel - a dropped folder brings its empty subfolders, one undo step for all") {
         editor_test::headless_editor editor = {};
         (void) editor.ok("scene.save");

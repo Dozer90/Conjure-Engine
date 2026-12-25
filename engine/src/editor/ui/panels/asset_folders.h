@@ -2,6 +2,7 @@
 
 #include "conjure/core/types.h"
 
+#include <filesystem>
 #include <memory>
 #include <span>
 #include <string>
@@ -10,7 +11,8 @@
 // The folders under the project's assets as they are on the disk, for the Assets panel: a folder without an asset in it
 // is no record of the asset database, yet it shows (the owner, 2026-12-23: a folder structure made first and filled
 // later). They are listed by a job, never on the main thread: once a second while the panel draws, so a folder made or
-// removed outside the editor shows by itself, and at once after a command that made or removed one.
+// removed outside the editor shows by itself, and at once after a command that made or removed one or after another
+// project was opened, whose list begins empty.
 
 namespace conjure::editor {
     class editor_context;
@@ -26,11 +28,13 @@ namespace conjure::editor::ui {
         private:
             struct pass;
 
-            std::shared_ptr<pass> mPass;                // what the job and the list share
+            std::shared_ptr<pass> mPass;                // what the job and the list share; each assets folder its own
+            std::filesystem::path mAssets = {};         // the assets folder the list is for; empty without a project
             std::vector<std::string> mFolders = {};
             f64 mPassStart = 0.0;                       // when the last pass began, on the default clock
             u64 mPassRevision = 0;                      // editor_context::asset_folder_revision() then
-            bool mStarted = false;                      // a pass ever began
+            u64 mSceneGeneration = 0;                   // editor_context::scene_generation() at the last update
+            bool mStarted = false;                      // a pass for mAssets ever began
 
         public:
             asset_folder_list();
@@ -42,7 +46,9 @@ namespace conjure::editor::ui {
         public:
             /// <summary>
             /// Takes over what a finished pass found and starts the next when it is due. Each frame the panel draws.
-            /// True when the folders are other ones than before.
+            /// With another project's assets folder than last time the list is empty, whatever a pass for the old one
+            /// still finds, and the first pass for the new one is due. True when the folders are other ones than
+            /// before.
             /// </summary>
             [[nodiscard]] bool update(editor_context &context);
 
