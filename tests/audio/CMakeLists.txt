@@ -1,6 +1,7 @@
 # conjure_audio_tests: one file per public header of conjure/audio plus the topic files of
 # docs/design/12_audio.md 10 (test_mixer over the private mixer, test_device_watch over
-# the private device_watch, test_source_listener, test_miniaudio_backend). Everything runs on the null backend; the [audio_device] cases require
+# the private device_watch, test_source_listener, test_miniaudio_backend). Headless tests use the null
+# backend or a silent backend driven by the test. The [audio_device] cases require
 # precondition::AUDIO_DEVICE (probe in audio_test_support.cpp) and skip with exit 77 without one.
 
 if(NOT TARGET conjure::audio)
@@ -45,3 +46,15 @@ conjure_add_test_module(audio
 )
 
 conjure_header_check(conjure_audio)
+
+# A disconnected producer holds the cursor forever. Bound only the four silent live-output cases,
+# including setup and shutdown, after doctest has registered the individual CTest entries.
+set(audioLiveTimeoutFile "${CMAKE_CURRENT_BINARY_DIR}/conjure_audio_tests_live_timeout.cmake")
+file(WRITE "${audioLiveTimeoutFile}"
+    "foreach(entry IN LISTS conjure_audio_tests_TESTS)\n"
+    "    if(entry MATCHES \"#368 live engine \")\n"
+    "        set_tests_properties(\"\${entry}\" PROPERTIES TIMEOUT 30)\n"
+    "    endif()\n"
+    "endforeach()\n"
+)
+set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES "${audioLiveTimeoutFile}")

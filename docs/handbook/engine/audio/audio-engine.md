@@ -35,6 +35,12 @@ kind: header
 struct state;
 ```
 
+### `detail::audio_engine_factory` {#symbol-detail-audio-engine-factory}
+
+```cpp
+struct audio_engine_factory;
+```
+
 ### `detail::audio_engine_helpers` {#symbol-detail-audio-engine-helpers}
 
 ```cpp
