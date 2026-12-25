@@ -62,7 +62,7 @@ project.set_settings {"settings": {"ui": {"text": {"dynamic_pool_pages": 32}}}}
 | **Schema version** | the version of the `project.json` layout | no |
 | **Name** | the project's name | yes |
 | **Version** | your game's version, `0.1.0` in a new project | yes |
-| **Engine version** | the version of Conjure the file was saved with | no |
+| **Engine version** | the version of Conjure that first saved the file; later versions leave it as it is | no |
 | **Assets root** | the folder of your assets, `assets` | no |
 | **Cooked root** | the folder of an exported game's pack, `cooked` | no |
 | **Startup scene** | the scene that opens with the project and starts your exported game, as a path under the assets folder, such as `scenes/main.scene.json` | yes |
@@ -78,8 +78,9 @@ project.set_settings {"settings": {"ui": {"text": {"dynamic_pool_pages": 32}}}}
 
 ## Window
 
-The window of your game when it runs on its own, after [Exporting](exporting.md). The editor's own window does not
-change. **Aspect ratio** also shapes the picture in the editor's Game panel.
+The window of your game when it runs on its own, after [Exporting](exporting.md). All of these but **Aspect ratio** also
+apply to the editor's own window the next time the project opens, **Fullscreen** included. **Aspect ratio** shapes the
+picture in the editor's Game panel instead.
 
 | Row | What it is | At first |
 |---|---|---|
@@ -178,8 +179,8 @@ edit.
 | **Sample rate** | samples a second | 48000 Hz |
 | **Device** | the sound device by name; empty for the system's default | empty |
 | **Master gain** | the volume of everything | 1 |
-| **Doppler factor** | how strongly moving sounds change pitch; 0 for none | 0 |
-| **Speed of sound** | used for that pitch change | 343 m/s |
+| **Doppler factor** | how strongly moving sounds change pitch; 0 for none. It has no effect yet | 0 |
+| **Speed of sound** | used for that pitch change, so it has no effect yet either | 343 m/s |
 | **Groups** | the mixing groups, each with its name, parent and gain; read only | none |
 
 While your game runs, a change of the master volume or of a group's volume glides over 5 milliseconds, so moving a

@@ -350,7 +350,9 @@ void sync_positions(audio_engine &engine, const std::vector<emitter> &emitters, 
 > [!WARNING]
 > Positions and the listener are consumed by `update()`: set them **before** it in the frame, and call
 > `set_positions()` once with every spatial voice rather than `set_position()` hundreds of times. Doppler is off
-> by default (`dopplerFactor = 0`); with it on, a velocity you forget to update keeps shifting the pitch.
+> by default (`dopplerFactor = 0`); with it on, a velocity you forget to update keeps shifting the pitch. Audio sources
+> and listeners in a scene, and positions set from C#, pass no velocity yet, so the project's Doppler settings change
+> nothing for them.
 
 ## Formats, states and constants
 
