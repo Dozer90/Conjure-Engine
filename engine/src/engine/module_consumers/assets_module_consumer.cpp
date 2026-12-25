@@ -39,11 +39,13 @@ namespace {
     }
 
     /// <summary>
-    /// The path the file system knows a folder by. An unresolved path cannot establish where writes would go.
+    /// The path the file system knows a folder by, so that two spellings of one folder compare equal. A folder that
+    /// cannot be resolved keeps its own spelling.
     /// </summary>
     [[nodiscard]] std::filesystem::path assets_module_consumer_canonical(const std::filesystem::path &path) {
         std::error_code failed = {};
-        return core::canonical_path(path, failed);
+        const std::filesystem::path resolved = core::canonical_path(path, failed);
+        return failed ? path.lexically_normal() : resolved;
     }
 
     /// <summary>
@@ -370,29 +372,21 @@ bool assets_module_consumer::index_content(
         );
         return false;
     }
-    // The module's place in the project determines whether its missing sidecars can be created. A link can
-    // lead out to a plugin of its own, but cannot grant access back into the project or to a sibling plugin.
-    const std::filesystem::path placed = moduleRoot.lexically_normal();
-    const std::filesystem::path project = mIndexing.projectRoot.lexically_normal();
-    const bool writable = assets_module_consumer_is_within(placed, project);
-    const std::filesystem::path module = assets_module_consumer_canonical(moduleRoot);
-    const bool unresolved = module.empty() || (!mIndexing.projectRoot.empty() && projectRoot.empty()) ||
-      (!mIndexing.assetsRoot.empty() && assetsRoot.empty());
-    const bool linked = writable && !assets_module_consumer_is_within(module, projectRoot);
-    const bool redirected = writable && !linked && module.lexically_relative(projectRoot) !=
-      placed.lexically_relative(project);
-    if (unresolved || redirected || !assets_module_consumer_is_within(root, module) ||
-        (linked && assets_module_consumer_is_within(root, projectRoot))) {
-        CONJURE_LOG_WARN(
-          LOG_ENGINE,
-          "module '{}': cannot verify that content '{}' stays in the plugin. Give it a folder of its own",
-          moduleName,
-          directory.generic_string()
-        );
-        return false;
+    // Content inside the project is writable under any spelling. A plugin linked into the project
+    // can create missing sidecars outside it only within the plugin's own folder.
+    const bool writable = assets_module_consumer_is_within(root, projectRoot);
+    bool linked = false;
+    if (!writable) {
+        const std::filesystem::path placed = moduleRoot.lexically_normal();
+        const std::filesystem::path project = mIndexing.projectRoot.lexically_normal();
+        const std::filesystem::path module = assets_module_consumer_canonical(moduleRoot);
+        linked = assets_module_consumer_is_within(placed, project) &&
+          !assets_module_consumer_is_within(module, projectRoot) && assets_module_consumer_is_within(root, module);
     }
     const core::result<void> added = mIndexing.sources->add_root(
-      moduleName, std::make_shared<core::vfs::native_file_system>(root, !writable), linked
+      moduleName,
+      std::make_shared<core::vfs::native_file_system>(root, !writable && !linked),
+      linked
     );
     if (!added.has_value()) {
         CONJURE_LOG_ERROR(
