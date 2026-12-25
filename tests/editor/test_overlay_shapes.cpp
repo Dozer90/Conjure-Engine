@@ -15,6 +15,7 @@
 #include "editor/core/overlay_shapes.h"
 
 #if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+    #include "conjure/assets/asset_manager.h"
     #include "conjure/assets/asset_ref.h"
     #include "conjure/assets/asset_slot.h"
     #include "conjure/physics/collision_mesh_asset.h"
@@ -213,6 +214,19 @@ namespace {
         );
         REQUIRE(imported.root()["type"].as_string() == "conjure.physics.collision_mesh");
         return std::string(imported.root()["uuid"].as_string());
+    }
+
+    /// <summary>
+    /// Requires that the load of a mesh the scene names was asked for and that no frame has run since, so the mesh
+    /// cannot be there: a load goes on in the asset manager's update alone, once a frame, and the first one takes it
+    /// out of the queue. That same update publishes a mesh the jobs decode quickly enough, so a walk that must find no
+    /// mesh comes before the next frame.
+    /// </summary>
+    void require_load_queued(editor_test::headless_editor &editor, std::string_view mesh) {
+        const std::optional<core::uuid> id = core::uuid::parse(mesh);
+        REQUIRE(id.has_value());
+        const assets::asset_manager &manager = CONJURE_REQUIRE_NOT_NULL(editor.context().assets());
+        REQUIRE(manager.state_of(*id) == assets::asset_state::QUEUED);
     }
 
     /// <summary>
@@ -805,23 +819,30 @@ TEST_SUITE("editor/overlay_shapes") {
         CHECK(triggers.count(overlay_mark::TRIGGER) == 12 + 3 * OVERLAY_CIRCLE_SEGMENTS);
 
         // A mesh collider on a dynamic body is dropped; on a static one it is drawn. A box beside a convex collider
-        // whose mesh is not loaded waits with it: nothing until the mesh loads.
+        // whose mesh is not loaded waits with it: nothing until the mesh loads. A frame after an edit that names a mesh
+        // may load it, so the bodies are placed and seen first, and their meshes named after the last frame.
         const std::string mesh = import_collision_mesh(editor, "plate.obj", "v 0 0 0\nv 1 0 0\nv 0 0 1\nf 1 2 3\n");
         const std::string hull = import_collision_mesh(editor, "dented.obj", DENTED_CUBE_OBJ);
         const std::string falling = editor.create_entity("Falling");
         place(falling, math::vec3(0.0f, 40.0f, 0.0f), math::vec3(1.0f));
         add(falling, "rigid_body", core::json::object({{"motionType", "DYNAMIC"}}));
-        add(falling, "mesh_collider", core::json::object({{"mesh", mesh}}));
         const std::string resting = editor.create_entity("Resting");
         place(resting, math::vec3(0.0f, 60.0f, 0.0f), math::vec3(1.0f));
         add(resting, "rigid_body", core::json::object({{"motionType", "STATIC"}}));
-        add(resting, "mesh_collider", core::json::object({{"mesh", mesh}}));
         const std::string waiting = editor.create_entity("Waiting");
         place(waiting, math::vec3(0.0f, 80.0f, 0.0f), math::vec3(1.0f));
         add(waiting, "box_collider", core::json::object({}));
-        add(waiting, "convex_collider", core::json::object({{"mesh", hull}}));
         editor.pump(1);
         const math::aabb high{math::vec3(-5.0f, 30.0f, -5.0f), math::vec3(5.0f, 90.0f, 5.0f)};
+        recording_sink alone = {};
+        alone.set_view(high);
+        CHECK(emit_colliders(editor.scene(), hulls, alone).shapes == 1);
+        CHECK(alone.lines().size() == 12);
+        add(falling, "mesh_collider", core::json::object({{"mesh", mesh}}));
+        add(resting, "mesh_collider", core::json::object({{"mesh", mesh}}));
+        add(waiting, "convex_collider", core::json::object({{"mesh", hull}}));
+        require_load_queued(editor, mesh);
+        require_load_queued(editor, hull);
         recording_sink unloaded = {};
         unloaded.set_view(high);
         CHECK(emit_colliders(editor.scene(), hulls, unloaded).shapes == 0);
