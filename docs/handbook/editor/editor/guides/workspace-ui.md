@@ -177,10 +177,10 @@ Create > Script takes a class name and a template (`Behaviour` or `Empty`) and s
 namespace. The dialog refuses a name that is not a C# class name before anything is sent. Compile scripts is enabled
 once `scripts/Game.csproj` exists (the first script makes it) and no build is running. Its answer comes frames later:
 
-- A build that succeeded is loaded at once with a bare `script.reload`, which loads that build's
-  `scripts/bin/<configuration>/Game.dll`. When `project.json`'s `scripting.assembly` names another file, the log and
-  the Console panel get a warning that the next start loads that file, not this build
-  ([The service table](headless-and-commands.md#the-service-table)). A reload that fails is a message.
+- A build that succeeded is loaded at once with `script.reload` ([The service table](headless-and-commands.md#the-service-table)),
+  and the log says "Scripts compiled in 2.4 s: 3 classes loaded." A reload that fails is a message, unless a script was
+  saved during the build: while editing, the editor then compiles again by itself; while playing, the message names the
+  script, the game keeps the scripts it runs, and the person chooses Compile scripts again.
 - A build that failed with at least one error opens Script errors: the error and warning counts over a list of code,
   location (relative to `scripts/` for a file in that folder), and message, ten rows high before it scrolls.
 - Any other failure, a build with only warnings included, is a message with the command's text.

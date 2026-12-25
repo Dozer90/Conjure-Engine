@@ -474,9 +474,11 @@ of that property.
 
 ## Hot reload
 
-Rebuild the game assembly (`script.compile` in the editor, or `dotnet build`) and the engine reloads it: it
-collects every serialised field, destroys the instances, unloads the old assembly, loads the new one and recreates
-the instances with the saved fields. The old instances get neither `OnDisable` nor `OnDestroy`; each new one runs
+The editor compiles the scripts you save and loads the result by itself; `script.compile` and `script.reload` do the
+same for an agent. It doesn't load a DLL you made with `dotnet build`.
+
+A reload collects every serialised field, destroys the instances, unloads the old assembly, loads the new one and
+recreates the instances with the saved fields. The old instances get neither `OnDisable` nor `OnDestroy`; each new one runs
 `OnReload` in place of `OnCreate`, and neither `OnEnable` nor `OnStart` runs again, because the instance keeps its
 place in the game. An instance whose `OnCreate` threw runs `OnCreate` again instead, then `OnStart`, and one whose
 creation was still queued at the reload runs `OnCreate` on the new assembly. A class that vanished keeps its

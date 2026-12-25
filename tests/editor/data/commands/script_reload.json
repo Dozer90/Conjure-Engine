@@ -2,9 +2,7 @@
   "setup": [],
   "request": {
     "cmd": "script.reload",
-    "args": {
-      "assembly": "${project}/.conjure/scripts/bin/Game.dll"
-    }
+    "args": {}
   },
   "expect": {
     "ok": false,

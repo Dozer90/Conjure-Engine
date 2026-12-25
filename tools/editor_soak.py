@@ -998,10 +998,10 @@ def drop_outside_scripts(project: pathlib.Path) -> list[str]:
     return dropped
 
 
-def stage(root: pathlib.Path, source: pathlib.Path, editor: pathlib.Path) -> tuple[pathlib.Path, list[str]]:
+def stage(root: pathlib.Path, source: pathlib.Path) -> tuple[pathlib.Path, list[str]]:
     """Empties the run root, writes the editor's fresh user configuration, and copies the project into it as the
-    screenshot runs stage a sample (downloaded assets, the built game assembly), without the scripts that reach
-    outside the editor. The project's copy, and the scripts dropped (drop_outside_scripts)."""
+    screenshot runs stage a sample (with its downloaded assets), without the scripts that reach outside the editor.
+    The project's copy, and the scripts dropped (drop_outside_scripts)."""
     run = shots.fresh_root(root)
     user = run / "user"
     user.mkdir(parents=True)
@@ -1012,7 +1012,6 @@ def stage(root: pathlib.Path, source: pathlib.Path, editor: pathlib.Path) -> tup
     shutil.copytree(source, project, ignore=shutil.ignore_patterns(*shots.PROJECT_COPY_IGNORED))
     shots.stage_downloaded(source, project,
                            pathlib.Path(os.environ.get(shots.DOWNLOADED_ROOT_VARIABLE) or shots.DOWNLOADED_ROOT))
-    shots.stage_game_assembly(editor, source, project)
     return project, drop_outside_scripts(project)
 
 
@@ -1115,6 +1114,9 @@ class Soak:
         self.pointer = self.capture.pointer(self.window)
         self.pointer.park()
         self.session.wait_frames(shots.SETTLE_FRAMES, WATCHDOG_SECONDS, self.check)
+        idle = shots.run_scripts(self.session, self.project, self.check)
+        if idle:
+            raise Incident("scripts", idle, ends=True)
         self.reset()
         self.session.wait_frames(SETTLE_WAIT_FRAMES, WATCHDOG_SECONDS, self.check)
 
@@ -1390,7 +1392,7 @@ class Soak:
 
     def run(self) -> int:
         try:
-            project, dropped = stage(self.options.run_root, self.options.project, self.options.editor)
+            project, dropped = stage(self.options.run_root, self.options.project)
             self.project = project
             self.notes += [f"the project's copy runs without the script of {entity}, which reaches outside the editor"
                            for entity in dropped]

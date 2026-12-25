@@ -287,6 +287,7 @@ namespace conjure::scripting {
             u16 mClassCallbacks = 0;                       // the callback bits of every loaded class, OR-ed
             std::filesystem::path mAssemblyPath = {};
             bool mAssemblyLoaded = false;
+            std::function<core::result<void>(const std::filesystem::path &)> mLoadCheck = {};
             bool mInFlush = false;
             u32 mGameCodeDepth = 0;             // see runs_game_code()
             bool mCreatingInstances = false;    // inside managed create_instances (slots not yet mapped)
@@ -451,6 +452,20 @@ namespace conjure::scripting {
             /// load_game_assembly, and nothing changes.
             /// </summary>
             [[nodiscard]] core::result<void> reload_game_assembly(const std::filesystem::path &assemblyPath);
+
+            /// <summary>
+            /// Asked with the path before each load and reload; an error refuses it, is returned as it is and changes
+            /// nothing. The editor loads only the current build of its project's scripts this way. An empty function,
+            /// the default, lets every assembly load.
+            /// </summary>
+            void set_load_check(std::function<core::result<void>(const std::filesystem::path &)> check);
+
+            /// <summary>
+            /// Takes the game assembly away as a reload with an assembly without classes would: the instances are
+            /// destroyed without OnDestroy, every entry keeps its fields, and no class is known until the next load.
+            /// Nothing happens without an assembly.
+            /// </summary>
+            void unload_game_assembly();
 
             /*---------------------------------------------------------------*/
             // Frame flow (3.2-3.5)
@@ -944,7 +959,7 @@ namespace conjure::scripting {
             [[nodiscard]] managed_memory_delta sample_managed_memory();
 
             /// <summary>
-            /// Fires after a successful reload (editor refreshes inspectors).
+            /// Fires after a successful load or reload and after unload_game_assembly (editor refreshes inspectors).
             /// </summary>
             core::delegate<void()> on_reloaded = {};
 
@@ -1020,6 +1035,17 @@ namespace conjure::scripting {
 
             [[nodiscard]] bool is_ready() const noexcept;
             [[nodiscard]] core::result<void> reload_internal(const std::filesystem::path &assemblyPath);
+
+            /// <summary>
+            /// What was asked of the running scripts takes effect while their assembly is still there.
+            /// </summary>
+            void finish_pending_script_work();
+
+            /// <summary>
+            /// The staged classes replace the active ones: the instances leave with their fields kept, the assembly
+            /// loaded before is unloaded, and what the new classes describe is created again.
+            /// </summary>
+            void swap_to_staged_classes();
             void queue_create(script_entry_id id);
             void queue_creates_of_set(u32 handle);
             void adopt_world_sets(bool queueCreates);

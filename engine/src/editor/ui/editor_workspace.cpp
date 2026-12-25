@@ -1,5 +1,6 @@
 #include "conjure/editor/ui/editor_workspace.h"
 
+#include "editor/core/script_build.h"
 #include "editor/ui/ui_common.h"
 #include "editor/ui/ui_forms.h"
 
@@ -95,6 +96,7 @@ namespace conjure::editor::ui {
         // its title.
         constexpr std::string_view TRUST_DIALOG_KEY = "trust_project";
         constexpr std::string_view IMPORT_WAIT_KEY = "import_wait";
+        constexpr std::string_view SCRIPT_WAIT_KEY = "script_wait";
         constexpr std::string_view TRUST_DIALOG_TITLE = "Trust this project?";
 
         /// <summary>
@@ -325,6 +327,7 @@ namespace conjure::editor::ui {
         draw_script_move_prompt(context);
         draw_unrecorded_prompt(context);
         draw_import_wait(context);
+        draw_script_wait(context);
         // Last, over everything ImGui drew in the tab bars this frame (3.16.8).
         paint_dock_chrome();
         // Then, with this frame decorated, the tabs of the panels hidden in it leave their bars, so the next frame
@@ -703,6 +706,51 @@ namespace conjure::editor::ui {
             imports.cancel_wait();
             dialog.close();
         }
+    }
+
+    void editor_workspace::draw_script_wait(editor_context &context) {
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+        const kit::stock_canary_scope canary;
+        script_build *scripts = context.scripts();
+        if (scripts == nullptr) {
+            return;
+        }
+        if (asks_person(context)) {
+            // Nothing starts behind a question the person has not answered.
+            scripts->cancel_play();
+        }
+        const std::optional<usize> wait = scripts->shown_play_wait();
+        if (wait.has_value() && !kit::any_popup_open()) {
+            kit::open_popup(SCRIPT_WAIT_KEY);
+        }
+        if (!kit::is_popup_open(SCRIPT_WAIT_KEY)) {
+            return;
+        }
+        kit::modal_dialog dialog(
+          SCRIPT_WAIT_KEY,
+          {.title = "Compiling scripts before Play", .minWidth = support::DIALOG_WIDTH}
+        );
+        if (!dialog.open()) {
+            return;
+        }
+        if (!wait.has_value()) {
+            // Play started, or the build failed.
+            dialog.close();
+            return;
+        }
+        support::paragraph(
+          *wait == 1 ? std::format("1 script in {}/ is compiled first.", scripts->assets_folder())
+                     : std::format("{} scripts in {}/ are compiled first.", *wait, scripts->assets_folder()),
+          kit::type_role::BODY,
+          kit::colour_token::BODY_TEXT
+        );
+        if (dialog.buttons({.cancel = "Cancel"}) == kit::dialog_choice::CANCEL) {
+            scripts->cancel_play();
+            dialog.close();
+        }
+#else
+        (void) context;
+#endif
     }
 
     void editor_workspace::hide_requested_panels() {

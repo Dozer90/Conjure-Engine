@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/scripting/hot_reload.h` |
 | C++ guides | [Hosting, the native API and hot reload](guides/hosting-and-hot-reload.md), [Scripting](guides/index.md) |
 
-<p>Hot reload driver. Requests (editor build success, the <code>script.reload</code> command, or the controller&#x27;s own watch on the output assembly) are debounced and executed by <code>tick()</code> at the frame boundary, before the first script phase.</p>
+<p>Hot reload driver. Requests (<code>request()</code>, or the controller&#x27;s own watch on the output assembly once a program sets a watch interval, which none in this repository does) are debounced and executed by <code>tick()</code> at the frame boundary, before the first script phase. The editor and its <code>script.reload</code> command don&#x27;t use it: they call <code>script_runtime::reload_game_assembly</code>.</p>
 
 
 

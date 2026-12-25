@@ -1,5 +1,7 @@
 #include "editor/ui/ui_common.h"
 
+#include "editor/core/script_build.h"
+
 #include "conjure/editor/command_dispatcher.h"
 #include "conjure/editor/kit/input.h"
 #include "conjure/editor/kit/widget.h"
@@ -59,15 +61,24 @@ namespace conjure::editor::ui::support {
     }
 
     void start_play(editor_context &context) {
-        const auto start = [&context]() {
-            fire_command(context, "play.start", core::json::document::object());
+        const auto import = [&context]() {
+            background_imports &imports = context.imports();
+            if (!imports.running()) {
+                fire_command(context, "play.start", core::json::document::object());
+                return;
+            }
+            // From the top once they are there: a script may have been saved during the wait.
+            (void) imports.wait_for("Importing assets before Play", {}, [&context]() {
+                start_play(context);
+            });
         };
-        background_imports &imports = context.imports();
-        if (!imports.running()) {
-            start();
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+        if (script_build *scripts = context.scripts(); scripts != nullptr) {
+            scripts->request_play(import);
             return;
         }
-        (void) imports.wait_for("Importing assets before Play", {}, start);
+#endif
+        import();
     }
 
     core::result<void> run_status(editor_context &context, std::string_view name, core::json::document args) {

@@ -5,6 +5,7 @@
 #include "scripting_test_support.h"
 
 #include "conjure/core/delegate.h"
+#include "conjure/core/error.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/math/glm_types.h"
 #include "conjure/core/result.h"
@@ -975,6 +976,60 @@ TEST_SUITE("scripting/script_runtime") {
         CHECK(fixture.runtime.classes().find(PLAYER) != nullptr);
         CHECK_FALSE(fixture.runtime.classes().is_staging_open());
         CHECK(fixture.runtime.stats().reloadCount == 0);
+    }
+
+    TEST_CASE("script_runtime - a load check refuses an assembly before anything changes") {
+        loaded_fixture fixture = {};
+        fixture.runtime.set_mode(script_mode::PLAY);
+        const script_entry_id id = fixture.runtime.add_script(fixture.create_entity(), hash_of(PLAYER), {});
+        fixture.runtime.flush_pending();
+        const i32 slot = fixture.slot_of(id);
+        fixture.null_host().reset_recorder();
+        std::vector<std::filesystem::path> asked = {};
+        fixture.runtime.set_load_check([&asked](const std::filesystem::path &assembly) -> core::result<void> {
+            asked.push_back(assembly);
+            return core::make_error(core::error_code::INVALID_STATE, "not this one");
+        });
+        CONJURE_CHECK_ERROR(fixture.runtime.reload_game_assembly({}), core::error_code::INVALID_STATE);
+        CONJURE_CHECK_ERROR(fixture.runtime.load_game_assembly("Other.dll"), core::error_code::INVALID_STATE);
+        REQUIRE(asked.size() == 2);
+        CHECK(asked[0].empty());
+        CHECK(asked[1] == std::filesystem::path("Other.dll"));
+        CHECK(fixture.null_host().recorder().calls().empty());
+        CHECK(fixture.slot_of(id) == slot);
+        CHECK(fixture.runtime.stats().reloadCount == 0);
+        fixture.runtime.set_load_check({});
+        CONJURE_CHECK_OK(fixture.runtime.reload_game_assembly({}));
+    }
+
+    TEST_CASE("script_runtime - without its assembly a script keeps its fields and comes back with the next one") {
+        loaded_fixture fixture = {};
+        const script_entry_id id = fixture.runtime.add_script(
+          fixture.create_entity(),
+          hash_of(PLAYER),
+          json(R"({"speed": 7.5})").root()
+        );
+        int reloads = 0;
+        fixture.runtime.on_reloaded = core::delegate<void()>::bind([&reloads]() { ++reloads; });
+        fixture.runtime.unload_game_assembly();
+        CHECK(reloads == 1);
+        CHECK_FALSE(fixture.runtime.is_assembly_loaded());
+        CHECK(fixture.runtime.assembly_path().empty());
+        CHECK(fixture.runtime.classes().size() == 0);
+        // Nothing left to take away.
+        fixture.runtime.unload_game_assembly();
+        CHECK(reloads == 1);
+
+        // The next Play runs nothing of it.
+        fixture.runtime.set_mode(script_mode::PLAY);
+        fixture.runtime.flush_pending();
+        CHECK(fixture.null_host().recorder().creates().empty());
+        const script_entry &kept = CONJURE_REQUIRE_NOT_NULL(fixture.runtime.entry(id));
+        CHECK(kept.has_flag(script_entry_flags::CLASS_MISSING));
+        CHECK(kept.fields.root()["speed"].as_f64() == doctest::Approx(7.5));
+
+        CONJURE_REQUIRE_OK(fixture.runtime.load_game_assembly({}));
+        CHECK(CONJURE_REQUIRE_NOT_NULL(fixture.runtime.entry(id)).is_live());
     }
 
     TEST_CASE("regression - #222 a gated run reloads no managed code once its startup has ended") {

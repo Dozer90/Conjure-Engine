@@ -1,5 +1,6 @@
 #include "conjure/editor/ui/editor_workspace.h"
 
+#include "editor/core/script_build.h"
 #include "editor/ui/display_text.h"
 #include "editor/ui/panels/asset_drop.h"
 #include "editor/ui/project_flow.h"
@@ -783,8 +784,14 @@ namespace conjure::editor::ui {
         if (replacesScene && context.undo().has_open_transaction()) {
             return grouped_change_open();
         }
-        // What waits for the imports gives way to what the person asks for now, rather than start behind a question.
+        // What waits for the imports or the scripts gives way to what the person asks for now, rather than start behind
+        // a question.
         context.imports().cancel_wait();
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+        if (context.scripts() != nullptr) {
+            context.scripts()->cancel_play();
+        }
+#endif
         mSceneToAskAgain->clear();
         // Asked anew after each answer: a client may start an export while the unsaved-changes prompt is up.
         if (ends_engine(action.kind) && !action.mayStopExport && context.export_cancel_flag() != nullptr) {
@@ -873,10 +880,15 @@ namespace conjure::editor::ui {
             return;
         }
         // Nor while the Assets panel imports a drop: an undo, a save or Play would act on half-imported files. Nor
-        // while Play, a scene or a prefab waits for its imports, whose dialog holds its Cancel.
+        // while Play, a scene or a prefab waits for its imports or Play for the scripts: the dialog holds its Cancel.
         if (assets_importing() || context.imports().has_waiting_action()) {
             return;
         }
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+        if (context.scripts() != nullptr && context.scripts()->has_waiting_play()) {
+            return;
+        }
+#endif
         if (undoPressed && context.undo().can_undo() && !undoFrozen) {
             fire_menu_item(context, UNDO_ITEM);
         }

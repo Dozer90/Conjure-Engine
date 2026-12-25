@@ -33,6 +33,9 @@
 #if defined(CONJURE_EDITOR_TEST_HAS_DOTNET) && CONJURE_EDITOR_TEST_HAS_DOTNET
     #include "conjure/scripting/script_host.h"
 #endif
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    #include "conjure/scripting/script_runtime.h"
+#endif
 
 #include <algorithm>
 #include <array>
@@ -237,6 +240,9 @@ namespace editor_test {
         if (options.recordRecentProjects) {
             editorOptions.recordRecentProjects = true;
         }
+        if (options.compileScripts) {
+            editorOptions.compileScripts = true;
+        }
         if (!options.userSettingsJson.empty()) {
             CONJURE_REQUIRE_OK(mUserConfig.write_text("editor_settings.json", options.userSettingsJson));
         }
@@ -263,6 +269,13 @@ namespace editor_test {
             mCaptured = response;
         });
         context().set_dotnet_executable(missing_dotnet_executable());
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+        if (options.testScripts) {
+            scripting::script_runtime &runtime = CONJURE_REQUIRE_NOT_NULL(context().scripting());
+            runtime.set_load_check({});
+            CONJURE_REQUIRE_OK(runtime.load_game_assembly(test_scripts_assembly()));
+        }
+#endif
         if (options.withProject && options.withScene) {
             (void) ok("scene.new", core::json::object({{"name", "test_scene"}, {"path", "scenes/test.scene.json"}}));
             clear_events();
@@ -904,6 +917,45 @@ namespace editor_test {
         }
     }
 
+    void write_file_with_folders(const std::filesystem::path &file, std::string_view text) {
+        std::error_code error = {};
+        std::filesystem::create_directories(file.parent_path(), error);
+        REQUIRE_MESSAGE(!error, file.string() << ": " << error.message());
+        std::ofstream output(file, std::ios::binary | std::ios::trunc);
+        REQUIRE_MESSAGE(output.is_open(), file.string());
+        output << text;
+    }
+
+    void write_script_build(
+      const std::filesystem::path &project,
+      std::string_view classes,
+      std::string_view configuration,
+      const std::filesystem::path &copyOf
+    ) {
+        const std::filesystem::path assembly = engine::built_game_assembly(project, configuration);
+        write_file_with_folders(assembly, std::format("the {} build", configuration));
+        if (!copyOf.empty()) {
+            std::error_code error = {};
+            std::filesystem::copy_file(copyOf, assembly, std::filesystem::copy_options::overwrite_existing, error);
+            REQUIRE_MESSAGE(!error, copyOf.string() << ": " << error.message());
+        }
+        if (!classes.empty()) {
+            write_file_with_folders(assembly.parent_path() / "Game.classes.json", classes);
+        }
+        const core::result<std::vector<std::filesystem::path>> scripts = engine::find_scripts(project / "assets");
+        CONJURE_REQUIRE_OK(scripts);
+        const std::vector<std::filesystem::path> projectFiles = engine::find_script_project_files(project);
+        core::result<std::vector<engine::script_build_input>> hashed =
+          engine::hash_script_build_inputs(scripts.value());
+        CONJURE_REQUIRE_OK(hashed);
+        engine::script_build_inputs inputs = {};
+        inputs.scripts = std::move(hashed).value();
+        hashed = engine::hash_script_build_inputs(projectFiles);
+        CONJURE_REQUIRE_OK(hashed);
+        inputs.projectFiles = std::move(hashed).value();
+        CONJURE_REQUIRE_OK(engine::write_script_build_note(project, assembly, inputs));
+    }
+
     std::filesystem::path managed_directory() {
         return std::filesystem::path(CONJURE_EDITOR_TEST_MANAGED_DIR);
     }
@@ -935,10 +987,7 @@ namespace editor_test {
     headless_editor_options dotnet_test_scripts_options() {
         headless_editor_options options = {};
         options.dotnetHost = true;
-        options.extraProjectJson = std::format(
-          R"("scripting": {{"enabled": true, "assembly": "{}"}})",
-          test_scripts_assembly().generic_string()
-        );
+        options.testScripts = true;
         return options;
     }
 

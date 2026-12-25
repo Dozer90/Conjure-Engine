@@ -57,6 +57,8 @@ FAKE_EDITOR = textwrap.dedent("""\
     hang_at = int(os.environ.get("FAKE_SOAK_HANG_AT", "0"))
     once = os.environ.get("FAKE_SOAK_ONCE")
     armed = not (once and os.path.exists(once))
+    # FAKE_SOAK_COMPILES: "forever" leaves script.compile alone without an answer, as a build that does not end would.
+    endless = os.environ.get("FAKE_SOAK_COMPILES") == "forever"
     def note(entry):
         if record:
             with open(record, "a", encoding="utf-8") as file:
@@ -89,7 +91,11 @@ FAKE_EDITOR = textwrap.dedent("""\
                 error = {"code": "NOT_AVAILABLE", "message": "no layout to reset"}
                 print(json.dumps({"id": request["id"], "ok": False, "error": error}), flush=True)
                 continue
+        if request["cmd"] == "script.compile" and endless:
+            continue
         result = {}
+        if request["cmd"] == "script.reload":
+            result = {"classes": int(os.environ.get("FAKE_SOAK_CLASSES", "1"))}
         if request["cmd"] == "profiler.frame_stats":
             stats += 1
             result = {"cpuMs": 4.0 + count % 3, "entityCount": 90 + stats}
@@ -1596,6 +1602,32 @@ class RunTests(SoakCase):
         self.assertEqual(code, 0)
         self.assertIn("runs without the script of main.scene.json: InputProbe", self.report())
         self.assertEqual(scene.read_text(encoding="utf-8"), text)  # the project itself is left as it was
+
+    def write_script(self) -> None:
+        for folder in ("scripts", "assets"):
+            (self.project / folder).mkdir(exist_ok=True)
+            (self.project / folder / "Game.cs").write_text("class Game {}", encoding="utf-8")
+
+    def test_the_project_s_scripts_are_compiled_and_loaded_at_every_launch(self) -> None:
+        self.write_script()
+        self.assertEqual(self.run_soak("--replay", str(self.replay([wait_action()]))), 0)
+        sent = [json.loads(line).get("cmd") for line in self.record.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual(sent[1:5], ["editor.wait_frames", "script.compile", "script.reload", "editor.layout.reset"])
+
+    def test_a_project_whose_scripts_are_never_loaded_ends_the_run_after_a_limit(self) -> None:
+        # Nothing is clicked and nothing plays before the editor says the scripts are loaded.
+        self.write_script()
+        with unittest.mock.patch.object(shots, "COMPILE_TIMEOUT_SECONDS", 1):
+            code = self.run_soak("--replay", str(self.replay([wait_action()])), FAKE_SOAK_COMPILES="forever")
+        self.assertEqual(code, 1)
+        self.assertIn("the scripts of tiny do not run: they were not loaded within 1 seconds", self.report())
+        sent = [json.loads(line).get("cmd") for line in self.record.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual(sent[1:], ["editor.wait_frames", "script.compile", "editor.quit"])
+
+    def test_a_project_whose_scripts_do_not_run_ends_the_run(self) -> None:
+        self.write_script()
+        self.assertEqual(self.run_soak("--replay", str(self.replay([wait_action()])), FAKE_SOAK_CLASSES="0"), 1)
+        self.assertIn("the scripts of tiny do not run: script.reload loaded no class", self.report())
 
     def test_a_project_that_cannot_be_staged_is_reported(self) -> None:
         (self.project / shots.DOWNLOADED_ASSETS_FILE).write_text(

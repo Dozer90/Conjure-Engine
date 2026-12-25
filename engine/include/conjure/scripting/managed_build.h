@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <stop_token>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -92,6 +93,7 @@ namespace conjure::scripting {
             core::jobs::job_system *mJobs = nullptr;
             std::shared_ptr<shared_state> mState = std::make_shared<shared_state>();
             std::unique_ptr<core::jobs::dedicated_thread> mThread{};   // the running or last build; null inline
+            std::stop_source mStop = {};                                // of that build
             std::string mDotnetExecutable = "dotnet";
             u32 mBuildCount = 0;
 
@@ -133,6 +135,12 @@ namespace conjure::scripting {
             void wait();
 
             /// <summary>
+            /// Kills the running build (if any) with the processes it started, without waiting for them; wait() then
+            /// returns soon. Its report says that it failed.
+            /// </summary>
+            void cancel();
+
+            /// <summary>
             /// Builds issued so far.
             /// </summary>
             [[nodiscard]] u32 build_count() const noexcept {
@@ -166,8 +174,13 @@ namespace conjure::scripting {
             [[nodiscard]] static core::process_desc command_line(const build_request &request, std::string_view dotnet);
 
             /// <summary>
-            /// Runs a request to completion on the calling thread.
+            /// Runs a request to completion on the calling thread, or until a stop is requested through 'stop'
+            /// (core::process::run).
             /// </summary>
-            [[nodiscard]] static build_report run_blocking(const build_request &request, std::string_view dotnet);
+            [[nodiscard]] static build_report run_blocking(
+              const build_request &request,
+              std::string_view dotnet,
+              const std::stop_token &stop = {}
+            );
     };
 }

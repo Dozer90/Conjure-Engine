@@ -1617,16 +1617,11 @@ core::result<void> script_runtime::reload_internal(const std::filesystem::path &
           detail::path_to_utf8(assemblyPath)
         );
     }
+    if (mLoadCheck) {
+        CONJURE_TRY(mLoadCheck(assemblyPath));
+    }
     const conjure_managed_api &managed = mHost->managed_api();
-
-    // Destroys requested earlier in the frame (native entity destroys, Entity.Destroy) run now, with
-    // OnDestroy and on the assembly that created the instances: a slot detached from its entry would
-    // otherwise survive step 3 and keep the retired load context alive.
-    process_pending_destroys();
-    // Activity changes recorded earlier in the frame take effect the same way, on the instances that saw them: the
-    // recreated instances read their entity's tags, so a change still pending here would never reach a script
-    // (no OnDisable before it stops updating, or no OnEnable before it updates again).
-    process_activity_changes();
+    finish_pending_script_work();
 
     // 1. New load context; classes go to the staging registry. Failure changes nothing.
     mClasses.begin_staging();
@@ -1646,6 +1641,53 @@ core::result<void> script_runtime::reload_internal(const std::filesystem::path &
         );
     }
 
+    swap_to_staged_classes();
+    mAssemblyLoaded = true;
+    mAssemblyPath = assemblyPath;
+    if (mMode == script_mode::PLAY) {
+        adopt_world_sets(true);
+        flush_pending();
+    }
+
+    // 6. Observers (editor inspectors).
+    CONJURE_LOG_INFO(LOG_SCRIPTING, "game assembly '{}' loaded: {} class(es)", utf8Path, mClasses.size());
+    if (on_reloaded.is_bound()) {
+        on_reloaded();
+    }
+    return core::result<void>::success();
+}
+
+void script_runtime::set_load_check(std::function<core::result<void>(const std::filesystem::path &)> check) {
+    mLoadCheck = std::move(check);
+}
+
+void script_runtime::unload_game_assembly() {
+    if (!is_ready() || !mAssemblyLoaded) {
+        return;
+    }
+    finish_pending_script_work();
+    mClasses.begin_staging();   // and nothing is staged
+    swap_to_staged_classes();
+    mAssemblyLoaded = false;
+    mAssemblyPath.clear();
+    CONJURE_LOG_INFO(LOG_SCRIPTING, "the game assembly was unloaded");
+    if (on_reloaded.is_bound()) {
+        on_reloaded();
+    }
+}
+
+void script_runtime::finish_pending_script_work() {
+    // Destroys requested earlier in the frame (native entity destroys, Entity.Destroy) run now, with
+    // OnDestroy and on the assembly that created the instances: a slot detached from its entry would
+    // otherwise survive step 3 and keep the retired load context alive.
+    process_pending_destroys();
+    // Activity changes recorded earlier in the frame take effect the same way, on the instances that saw them: the
+    // recreated instances read their entity's tags, so a change still pending here would never reach a script
+    // (no OnDisable before it stops updating, or no OnEnable before it updates again).
+    process_activity_changes();
+}
+
+void script_runtime::swap_to_staged_classes() {
     // 2. Live fields into the JSON with the active schema; 3. destroy without OnDestroy.
     std::vector<i32> slots = {};
     mStore.for_each_set([&](u32, script_set &set) {
@@ -1662,7 +1704,7 @@ core::result<void> script_runtime::reload_internal(const std::filesystem::path &
 
     // 4. Unload the previous context (bounded on the managed side); a leak is a WARN.
     if (mAssemblyLoaded) {
-        const i32 unloaded = managed.unload_game_assembly();
+        const i32 unloaded = mHost->managed_api().unload_game_assembly();
         if (unloaded != 0) {
             ++mZombieAssemblies;
             CONJURE_LOG_WARN(
@@ -1686,24 +1728,11 @@ core::result<void> script_runtime::reload_internal(const std::filesystem::path &
     }
     mWarnedMissingClasses.clear();
     mWarnedMirrorNames.clear();         // a still-wrong mirror of the new assembly is reported again
-    mAssemblyLoaded = true;
-    mAssemblyPath = assemblyPath;
     mStore.for_each_set([](u32, script_set &set) {
         for (script_entry &entryValue : set.entries) {
             entryValue.flags &= ~script_entry_flags::FAULTED;
         }
     });
-    if (mMode == script_mode::PLAY) {
-        adopt_world_sets(true);
-        flush_pending();
-    }
-
-    // 6. Observers (editor inspectors).
-    CONJURE_LOG_INFO(LOG_SCRIPTING, "game assembly '{}' loaded: {} class(es)", utf8Path, mClasses.size());
-    if (on_reloaded.is_bound()) {
-        on_reloaded();
-    }
-    return core::result<void>::success();
 }
 
 void script_runtime::queue_create(script_entry_id id) {

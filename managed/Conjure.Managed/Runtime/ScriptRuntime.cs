@@ -44,16 +44,17 @@ public static unsafe class ScriptRuntime
     }
 
     /// <summary>
-    /// 0 when the previous context was collected, 1 when it leaked. Native destroyed every instance of that context
-    /// first, so the destroyed ones still waiting for OnStart are pruned here: they would keep its types reachable and
-    /// turn the unload into a zombie.
+    /// Unloads the context the last load replaced, or the current one when no load came before: the game then has no
+    /// scripts. 0 when it was collected, 1 when it leaked. Native destroyed every instance of that context first, so
+    /// the destroyed ones still waiting for OnStart are pruned here: they would keep its types reachable and turn the
+    /// unload into a zombie.
     /// </summary>
     public static int UnloadGameAssembly()
     {
         _pendingStart.RemoveAll(instance => instance.Slot < 0);
         // A UI handler roots the context its delegate came from (docs/design/19_ui_system.md 8.6).
         UiDispatcher.DropAll();
-        return AssemblyLoader.UnloadPrevious();
+        return AssemblyLoader.HasPrevious ? AssemblyLoader.UnloadPrevious() : AssemblyLoader.UnloadAll();
     }
 
     /// <summary>

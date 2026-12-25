@@ -34,6 +34,7 @@
 #include <map>
 #include <optional>
 #include <semaphore>
+#include <stop_token>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -737,6 +738,24 @@ TEST_SUITE("core/process") {
         const result<process_result> finished = running.wait();
         killer.join();
 
+        REQUIRE(finished.has_value());
+        CHECK(finished->exitCode == process::KILLED_EXIT_CODE);
+        CHECK_FALSE(finished->timedOut);
+        CHECK(seconds_since(begin) < 5.0);
+    }
+
+    TEST_CASE("process - a stop request ends run") {
+        std::stop_source stop = {};
+        SUBCASE("made before the child starts") {
+            stop.request_stop();
+        }
+        SUBCASE("made while it runs") {}
+        std::jthread stopper([&stop] {
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            stop.request_stop();
+        });
+        const steady_clock::time_point begin = steady_clock::now();
+        const result<process_result> finished = process::run(child({"sleep", "10000"}), stop.get_token());
         REQUIRE(finished.has_value());
         CHECK(finished->exitCode == process::KILLED_EXIT_CODE);
         CHECK_FALSE(finished->timedOut);

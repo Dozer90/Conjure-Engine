@@ -248,7 +248,10 @@ namespace conjure::editor::support {
             "play.stop: a scene edit is executed without being recorded, an on_disk command (a file change) is kept "
             "for play.stop. Starts the game UI first (the project's ui.registry; its STARTUP instances exist before "
             "any OnCreate); a registry that names no asset answers ASSET_NOT_FOUND and one that cannot be read or is "
-            "not a registry answers IO_ERROR, the editor still editing. play.stop stops the game UI after OnDestroy.",
+            "not a registry answers IO_ERROR, the editor still editing. play.stop stops the game UI after OnDestroy. "
+            "With the .NET script host it answers BUSY while a script.compile runs and STALE_STATE, naming the files, "
+            "when the scripts changed since they were compiled or the build was not loaded. Without a .NET SDK and "
+            "without loaded scripts it starts without them and says so in the log.",
             std::string(EMPTY_SCHEMA),
             stateSchema,
             command_flags::REQUIRES_SCENE | command_flags::EDITING_ONLY | command_flags::NOT_IN_BATCH,

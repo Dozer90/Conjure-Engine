@@ -52,6 +52,7 @@ class CONJURE_API managed_build_runner
 <tr><td>private</td><td><code class="signature">m<wbr>Dotnet<wbr>Executable</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">"dotnet"</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mJobs</code></td><td><code class="signature"><a href="../../core/jobs/job-system/jobs-job-system.html">core::jobs::job_system</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mState</code></td><td><code class="signature">std::<wbr>shared_<wbr>ptr&lt;<wbr><a href="managed-build-runner-shared-state.html">shared_<wbr>state</a>&gt;</code></td><td><code class="signature">std::<wbr>make_<wbr>shared&lt;<wbr><a href="managed-build-runner-shared-state.html">shared_<wbr>state</a>&gt;()</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mStop</code></td><td><code class="signature">std::stop_source</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mThread</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../../core/jobs/dedicated-thread/jobs-dedicated-thread.html">core::<wbr>jobs::<wbr>dedicated_<wbr>thread</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 </tbody>
 </table>
@@ -81,6 +82,12 @@ class CONJURE_API managed_build_runner
 
 <p>Builds issued so far.</p>
 
+#### `cancel` {#function-cancel}
+
+<div class="function-declaration" id="function-cancel-1"><pre><code><span class="k">void</span> cancel();</code></pre></div>
+
+<p>Kills the running build (if any) with the processes it started, without waiting for them; <code><a href="#function-wait-1">wait</a>()</code> then returns soon. Its report says that it failed.</p>
+
 #### `command_line` {#function-command-line}
 
 <div class="function-declaration" id="function-command-line-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <a href="../../core/process/process-desc.html">core::process_desc</a> command_line(
@@ -108,9 +115,10 @@ class CONJURE_API managed_build_runner
 
 <div class="function-declaration" id="function-run-blocking-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <a href="build-report.html">build_report</a> run_blocking(
     <span class="k">const</span> <a href="build-request.html">build_request</a> &amp;request,
-    std::string_view dotnet);</code></pre></div>
+    std::string_view dotnet,
+    <span class="k">const</span> std::stop_token &amp;stop = {});</code></pre></div>
 
-<p>Runs a request to completion on the calling thread.</p>
+<p>Runs a request to completion on the calling thread, or until a stop is requested through <code>stop</code> (<code>core::process::run</code>).</p>
 
 #### `set_dotnet_executable` {#function-set-dotnet-executable}
 

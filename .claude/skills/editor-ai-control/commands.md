@@ -13,7 +13,7 @@ map's values `parent.<key>.child`; Required is relative to the parent. A note le
 about each element or value; `Notes:` before a table or list is about the arguments or the result as a whole.
 
 - protocolVersion: `1`
-- schemaHash: `917c24887f99e3a9`
+- schemaHash: `3f31cfe378e41d05`
 - commands: 131
 
 ## `asset.create_folder`
@@ -1415,7 +1415,9 @@ Snapshots the scene and runs the simulation (EDITING -> PLAYING); the undo stack
 edit is executed without being recorded, an on_disk command (a file change) is kept for play.stop. Starts the game
 UI first (the project's ui.registry; its STARTUP instances exist before any OnCreate); a registry that names no
 asset answers ASSET_NOT_FOUND and one that cannot be read or is not a registry answers IO_ERROR, the editor still
-editing. play.stop stops the game UI after OnDestroy.
+editing. play.stop stops the game UI after OnDestroy. With the .NET script host it answers BUSY while a
+script.compile runs and STALE_STATE, naming the files, when the scripts changed since they were compiled or the
+build was not loaded. Without a .NET SDK and without loaded scripts it starts without them and says so in the log.
 
 Arguments:
 
@@ -2360,16 +2362,13 @@ Result:
 
 Flags: `requires_project`
 
-Reloads the game assembly (hot reload) through the script runtime; a relative assembly path is relative to the
-project root. Without one it loads the output of the last script.compile that succeeded
-(.conjure/scripts/bin/\<configuration>/Game.dll); before any such build it reloads the assembly already loaded, or
-the Debug output when none is.
+Loads the output of the last script.compile that succeeded into the script runtime (hot reload), or the Debug output
+before any. STALE_STATE when a script, the project file or a referenced DLL has changed since: run script.compile
+first.
 
 Arguments:
 
-| Argument | Type | Required | Notes |
-|---|---|---|---|
-| `assembly` | `string` | no | |
+(none)
 
 Result:
 

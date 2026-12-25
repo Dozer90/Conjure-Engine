@@ -11,6 +11,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <stop_token>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -161,12 +162,13 @@ namespace conjure::engine {
     /// with a code other than 0 (no SDK installed, or none that such a global.json accepts) or printed a version that
     /// is_usable_dotnet_sdk_version() refuses; UNSUPPORTED (core) carrying deep_build_folder_message() when Windows
     /// starts no program in 'workingDirectory', which must exist; empty runs in the current directory.
-    /// Blocks the calling thread while dotnet runs.
+    /// Blocks the calling thread while dotnet runs, or until a stop is requested through 'stop'.
     /// </summary>
     [[nodiscard]] CONJURE_API core::result<std::string> find_dotnet_sdk(
       std::string_view dotnet,
       const std::filesystem::path &workingDirectory,
-      f64 timeoutSeconds
+      f64 timeoutSeconds,
+      const std::stop_token &stop = {}
     );
 
     /// <summary>

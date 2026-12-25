@@ -599,11 +599,10 @@ namespace conjure::editor::help {
           "An exported game doesn't start when its scripts can't be loaded. Off, it starts without them. Applies to "
           "the next export."},
         {"scripting", "assembly",
-          "The built scripts the project loads when it opens, as a path in the project folder. It doesn't change "
-          "where compiling in the editor puts them. Empty, scripts load once you compile them."},
+          "The built scripts the game loads, as a path in the project folder. An export points it at its own copy. "
+          "The editor doesn't use it: it loads its own build of the scripts in your assets."},
         {"scripting", "hot_reload",
-          "Meant to load your scripts again after a build outside the editor. It has no effect yet; compiling in the "
-          "editor always loads them."},
+          "It has no effect yet. Whatever it says, the editor compiles and loads the scripts you save by itself."},
         {"scripting", "export_mode",
           "Framework-dependent makes a smaller game, whose players need .NET on their PC. Self-contained puts .NET "
           "into the game, but the downloaded editor can't export it. Applies to the next export."},

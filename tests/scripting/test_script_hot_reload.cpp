@@ -204,6 +204,25 @@ TEST_SUITE("scripting/script_hot_reload") {
         CHECK(fixture.runtime.stats().reloadCount == 2);
     }
 
+    TEST_CASE("hot reload - a game assembly that is taken away unloads, and the next one loads [dotnet]"
+      * doctest::timeout(120)) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        log_capture logs = {};
+        dotnet_fixture fixture = {};
+        const script_entry_id variant = fixture.add_script(fixture.create_entity(), VARIANT_PROBE);
+        SUBCASE("the first one") {}
+        SUBCASE("one that replaced another") {
+            CONJURE_REQUIRE_OK(fixture.runtime.reload_game_assembly(test_scripts_assembly("v2")));
+        }
+        fixture.runtime.unload_game_assembly();
+        CHECK(fixture.runtime.classes().size() == 0);
+        CHECK_FALSE(CONJURE_REQUIRE_NOT_NULL(fixture.runtime.entry(variant)).is_live());
+        CHECK(fixture.runtime.stats().zombieAssemblies == 0);
+        CONJURE_REQUIRE_OK(fixture.runtime.load_game_assembly(test_scripts_assembly("v3")));
+        CHECK(fixture.field_i64(variant, "Variant") == 3);
+        CHECK(fixture.runtime.host().managed_api().collect_garbage() == 0);
+    }
+
     TEST_CASE("hot reload - a leaky static timer warns but the new assembly loads [dotnet]" * doctest::timeout(120)) {
         CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
         log_capture logs = {};

@@ -180,8 +180,9 @@ void managed_build_runner::build(const build_request &request, std::function<voi
     const std::shared_ptr<shared_state> state = mState;
     const std::string dotnet = mDotnetExecutable;
     const build_request copy = request;
-    auto work = [state, dotnet, copy, onComplete = std::move(onComplete)]() mutable {
-        build_report report = run_blocking(copy, dotnet);
+    mStop = std::stop_source();
+    auto work = [state, dotnet, copy, stop = mStop.get_token(), onComplete = std::move(onComplete)]() mutable {
+        build_report report = run_blocking(copy, dotnet, stop);
         // The callback runs on the main thread; the flag drops only once the report is queued so a caller
         // that waits and drains always sees it.
         core::jobs::post_to_main_thread([onComplete = std::move(onComplete), report = std::move(report)]() {
@@ -215,6 +216,10 @@ void managed_build_runner::wait() {
         mThread->join();
         mThread.reset();
     }
+}
+
+void managed_build_runner::cancel() {
+    mStop.request_stop();
 }
 
 void managed_build_runner::set_dotnet_executable(std::string executable) {
@@ -274,9 +279,13 @@ core::process_desc managed_build_runner::command_line(const build_request &reque
     return desc;
 }
 
-build_report managed_build_runner::run_blocking(const build_request &request, std::string_view dotnet) {
+build_report managed_build_runner::run_blocking(
+  const build_request &request,
+  std::string_view dotnet,
+  const std::stop_token &stop
+) {
     build_report report = {};
-    core::result<core::process_result> run = core::process::run(command_line(request, dotnet));
+    core::result<core::process_result> run = core::process::run(command_line(request, dotnet), stop);
     if (!run.has_value()) {
         report.launch = run.get_error();
         report.succeeded = false;
@@ -290,7 +299,13 @@ build_report managed_build_runner::run_blocking(const build_request &request, st
     report.elapsedSeconds = result.elapsedSeconds;
     report.diagnostics = parse_output(report.output);
     report.succeeded = result.exitCode == 0 && !result.timedOut;
-    if (!report.succeeded) {
+    if (report.timedOut) {
+        report.launch = core::make_error(
+          scripting_error::BUILD_FAILED,
+          "dotnet build took longer than {:g} s and was stopped",
+          request.timeoutSeconds
+        );
+    } else if (!report.succeeded) {
         report.launch = core::make_error(
           scripting_error::BUILD_FAILED,
           "dotnet build of '{}' exited with {} ({} error(s))",

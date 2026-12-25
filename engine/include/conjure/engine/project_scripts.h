@@ -351,6 +351,14 @@ namespace conjure::engine {
     );
 
     /// <summary>
+    /// The file of 'input' as it is now, with its new hash and state, when it is not in the state it was hashed in:
+    /// somebody saved it since, or the build wrote it. Nothing when it is, or when it cannot be read.
+    /// </summary>
+    [[nodiscard]] CONJURE_API std::optional<script_build_input> rewritten_script_build_input(
+      const script_build_input &input
+    );
+
+    /// <summary>
     /// Writes the note build.json beside the assembly a build just wrote: the assembly's hash and 'inputs'. Paths below
     /// 'projectRoot' are written relative to it, so a project keeps its build when its folder is moved.
     /// INVALID_STATE (core) naming the first input whose file is not in the state it was hashed in, even when its

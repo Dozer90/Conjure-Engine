@@ -144,6 +144,8 @@ set(CONJURE_EDITOR_CORE_SOURCES
     core/scene_view.h
     core/schema_validator.cpp
     core/screenshot_service.cpp
+    core/script_build.cpp
+    core/script_build.h
     core/script_move.cpp
     core/script_move.h
     core/script_source.cpp

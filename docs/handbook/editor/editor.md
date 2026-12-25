@@ -296,7 +296,7 @@ command.
 
 Path arguments: `support::project_relative_path(context, text)` is the one place that turns a path argument into
 an on-disk path (relative means relative to the project root). `editor.exec_file`, `project.export`,
-`module.discover`, `script.reload` and `view.screenshot` use it; a new command that takes an on-disk path must
+`module.discover` and `view.screenshot` use it; a new command that takes an on-disk path must
 too. `editor_application::run_export` makes `--export` and `--distribution` absolute against the working
 directory first, because a command line is not a protocol client.
 

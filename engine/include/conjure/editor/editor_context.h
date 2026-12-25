@@ -56,6 +56,7 @@ namespace conjure::editor {
     /// The files undo keeps on disk (editor/core/undo_payload_store.h).
     /// </summary>
     class undo_payload_store;
+    class script_build;
 
     /// <summary>
     /// The scripts an old project has outside its assets folder (editor/core/script_move.h).
@@ -280,6 +281,7 @@ namespace conjure::editor {
             editor_host *mHost = nullptr;
             protocol_server *mServer = nullptr;
             project_trust *mTrust = nullptr;
+            script_build *mScripts = nullptr;
             editor_ui_host *mUiHost = nullptr;                      // the attached UI layer's, cleared by rebind()
             std::optional<engine::project> mProject = std::nullopt;
             core::json::document mOpenedRenderDefaults = {};        // see opened_render_defaults()
@@ -329,7 +331,6 @@ namespace conjure::editor {
             std::filesystem::path mBootstrapProject = {};
             std::filesystem::path mPrebuiltManagedDirectory = {};   // empty = engine().managed_directory()
             std::string mLastScriptConfiguration = "Debug"; // of the last script.compile that succeeded
-            bool mScriptBuildSucceeded = false;             // a script.compile succeeded since the engine was bound
             debug_draw_flags mDebugDraw = {};
             view_mode mViewMode = view_mode::THREE_D;
             shading_mode mShadingMode = shading_mode::LIT;
@@ -665,6 +666,18 @@ namespace conjure::editor {
 
             void set_trust(project_trust *answers) noexcept {
                 mTrust = answers;
+            }
+
+            /// <summary>
+            /// Whether the build of the project's scripts belongs to their files, or nullptr (a build without the
+            /// scripting module, a context built over a bare application in tests). The editor_application owns it.
+            /// </summary>
+            [[nodiscard]] script_build *scripts() noexcept {
+                return mScripts;
+            }
+
+            void set_scripts(script_build *scripts) noexcept {
+                mScripts = scripts;
             }
 
             /// <summary>
@@ -1118,26 +1131,15 @@ namespace conjure::editor {
 
             /// <summary>
             /// The build configuration of the last script.compile that succeeded ("Debug" until one did, and again
-            /// after a project.open). Once one succeeded (script_build_succeeded), script.reload without an assembly
-            /// loads .conjure/scripts/bin/<configuration>/Game.dll; before, it reloads the assembly already loaded, and
-            /// this configuration's output only when none is.
+            /// after a project.open): script.reload loads its output.
             /// </summary>
             [[nodiscard]] const std::string &last_script_configuration() const noexcept {
                 return mLastScriptConfiguration;
             }
 
             /// <summary>
-            /// True once a script.compile succeeded since the engine was bound (false again after a project.open):
-            /// script.reload without an assembly then loads that build's output, not the assembly project.json
-            /// named and the engine loaded at startup (code sweep L-hands-4).
-            /// </summary>
-            [[nodiscard]] bool script_build_succeeded() const noexcept {
-                return mScriptBuildSucceeded;
-            }
-
-            /// <summary>
-            /// Records the configuration of a script.compile that succeeded (compile_task calls it) and marks
-            /// script_build_succeeded(); rebind() resets the configuration to "Debug" and clears the mark.
+            /// Records the configuration of a script.compile that succeeded (compile_task calls it); rebind() resets it
+            /// to "Debug".
             /// </summary>
             void set_last_script_configuration(std::string configuration);
 

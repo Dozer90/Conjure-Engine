@@ -115,6 +115,12 @@ class type_registry;
 class renderer;
 ```
 
+### `script_build` {#symbol-script-build}
+
+```cpp
+class script_build;
+```
+
 ### `script_move_offer` {#symbol-script-move-offer}
 
 ```cpp

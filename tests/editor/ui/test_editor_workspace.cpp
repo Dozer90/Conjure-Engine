@@ -5,6 +5,7 @@
 
 #include "editor_test_support.h"
 
+#include "editor/core/script_build.h"
 #include "editor/kit/item_probe.h"
 #include "editor/ui/display_text.h"
 #include "editor/ui/ui_common.h"
@@ -16,6 +17,7 @@
 
 #include "conjure/assets/asset_database.h"
 #include "conjure/assets/asset_types.h"
+#include "conjure/core/clock.h"
 #include "conjure/core/image.h"
 #include "conjure/core/log.h"
 #include "conjure/core/platform_detect.h"
@@ -55,6 +57,7 @@
 #include "conjure/engine/export.h"
 #include "conjure/engine/game_screen.h"
 #include "conjure/engine/project.h"
+#include "conjure/engine/project_scripts.h"
 #include "conjure/modules/module_context.h"
 #include "conjure/modules/module_entry.h"
 #include "conjure/modules/module_manager.h"
@@ -1009,6 +1012,21 @@ namespace {
         };
         CONJURE_REQUIRE_OK(registry.add(std::move(descriptor)));
     }
+
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    /// <summary>
+    /// The project folder with one script and its current build.
+    /// </summary>
+    void write_compiled_mover(const std::filesystem::path &project) {
+        editor_test::write_file_with_folders(project / "assets" / "scripts" / "Mover.cs", "// a script\n");
+        editor_test::write_file_with_folders(engine::game_project_file(project), "<Project />\n");
+        editor_test::write_script_build(project, R"({"classes":[{"name":"Game.Mover"}]})");
+    }
+
+    [[nodiscard]] std::filesystem::path mover_file(const editor_test::headless_editor &editor) {
+        return editor.project_directory() / "assets" / "scripts" / "Mover.cs";
+    }
+#endif
 
     /// <summary>
     /// One diagnostic as script.compile's answer carries it.
@@ -6420,14 +6438,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         (void) editor.ok("script.create", core::json::object({{"name", "Mover"}}));
         // What the build writes, there before the fake one runs; the null runtime loads any file. Loaded once first,
         // so the menu's script.reload is a reload.
-        const std::filesystem::path assembly =
-          editor.project_directory() / ".conjure" / "scripts" / "bin" / "Debug" / "Game.dll";
-        std::filesystem::create_directories(assembly.parent_path());
-        {
-            std::ofstream file(assembly, std::ios::binary | std::ios::trunc);
-            REQUIRE(file.is_open());
-            file << "not really an assembly";
-        }
+        editor_test::write_script_build(editor.project_directory(), R"({"classes":[{"name":"Game.Mover"}]})");
         const u64 before = editor.ok("script.reload").root()["reloadCount"].as_u64();
         const testing::temp_directory tools("editor_workspace_compile_success");
         editor_test::use_building_dotnet(editor, tools);
@@ -6447,9 +6458,282 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK_FALSE(popup_open(editor, workspace, scope, "script_errors"));
         CHECK_FALSE(popup_open(editor, workspace, scope, "message"));
         CHECK(workspace.script_error_count() == 0);
-        CHECK(logs.contains(core::log_level::INFO, "Scripts compiled in "));
+        const std::vector<std::string> lines = logs.messages(core::log_level::INFO);
+        CHECK(std::ranges::count_if(lines, [](const std::string &line) {
+            return line.find("Scripts compiled in ") != std::string::npos &&
+              line.find(" s: 1 class loaded.") != std::string::npos;
+        }) == 1);
         // The menu's reload, then this one.
         CHECK(editor.ok("script.reload").root()["reloadCount"].as_u64() == before + 2);
+    }
+
+    TEST_CASE("editor_workspace - Play waits for the scripts, with a dialog after half a second and Cancel [scripting]"
+      * doctest::timeout(60)) {
+        constexpr const char *WAIT_DIALOG = "script_wait";
+        editor_test::headless_editor_options options = {};
+        options.compileScripts = true;
+        options.beforeStart = [](const std::filesystem::path &project) {
+            for (const char *name : {"Mover.cs", "Turner.cs"}) {
+                editor_test::write_file_with_folders(project / "assets" / "scripts" / name, "// a script\n");
+            }
+            editor_test::write_file_with_folders(engine::game_project_file(project), "<Project />\n");
+            editor_test::write_script_build(project);
+            editor_test::write_file_with_folders(project / "assets" / "scripts" / "Mover.cs", "// saved since\n");
+        };
+        bool works = true;
+        SUBCASE("the build works") {}
+        SUBCASE("the build fails") {
+            works = false;
+        }
+        core::manual_clock clock = {};
+        editor_test::headless_editor editor(options);
+        editor.context().scripts()->set_clock(&clock);
+        const testing::temp_directory tools("editor_workspace_play_compiles");
+        if (works) {
+            editor_test::use_building_dotnet(editor, tools);
+            editor_test::write_build_list(editor);
+        } else {
+            editor_test::use_fake_dotnet(
+              editor,
+              tools,
+              "when build echo-exit 1 Mover.cs(3,1): error CS1002: ; expected\n"
+            );
+        }
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        const auto press_play = [&]() {
+            ImGui::GetIO().AddKeyEvent(ImGuiKey_F5, true);
+            draw_frame(editor, workspace, scope);
+            ImGui::GetIO().AddKeyEvent(ImGuiKey_F5, false);
+            draw_frame(editor, workspace, scope);
+        };
+        press_play();
+        REQUIRE(editor.context().scripts()->has_waiting_play());
+        CHECK_FALSE(popup_open(editor, workspace, scope, WAIT_DIALOG));
+        clock.advance(0.5);
+        draw_frame(editor, workspace, scope);
+        REQUIRE(popup_open(editor, workspace, scope, WAIT_DIALOG));
+        CHECK(find_text(kit::widget_kind::DIALOG, "Compiling scripts before Play") != nullptr);
+        CHECK(label_contains("2 scripts in assets/ are compiled first."));
+        if (!works) {
+            pump_answer(editor, workspace, scope);
+            CHECK(editor.context().play().is_editing());
+            CHECK_FALSE(popup_open(editor, workspace, scope, WAIT_DIALOG));
+            CHECK(popup_open(editor, workspace, scope, "script_errors"));
+            CHECK(workspace.script_error_count() == 1);
+        } else {
+            click_dialog_button(editor, workspace, scope, WAIT_DIALOG, "cancel");
+            CHECK_FALSE(popup_open(editor, workspace, scope, WAIT_DIALOG));
+            CHECK_FALSE(editor.context().scripts()->has_waiting_play());
+            pump_answer(editor, workspace, scope);
+            CHECK(editor.context().play().is_editing());
+            // The build went on: the next Play starts at once.
+            press_play();
+            editor.pump(1);
+            CHECK_FALSE(editor.context().play().is_editing());
+        }
+        editor.context().scripts()->set_clock(nullptr);
+    }
+
+    TEST_CASE("editor_workspace - the dialog before Play names the project's own assets folder [scripting]"
+      * doctest::timeout(60)) {
+        editor_test::headless_editor_options options = {};
+        options.compileScripts = true;
+        options.extraProjectJson = R"("assets_root": "content")";
+        options.beforeStart = [](const std::filesystem::path &project) {
+            for (const char *name : {"Mover.cs", "Turner.cs"}) {
+                editor_test::write_file_with_folders(project / "content" / "scripts" / name, "// a script\n");
+            }
+        };
+        core::manual_clock clock = {};
+        editor_test::headless_editor editor(options);
+        editor.context().scripts()->set_clock(&clock);
+        const testing::temp_directory tools("editor_workspace_play_content");
+        editor_test::use_fake_dotnet(editor, tools, "when build exit 1\necho 10.0.100\n");
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        support::start_play(editor.context());
+        clock.advance(0.5);
+        draw_frame(editor, workspace, scope);
+        REQUIRE(popup_open(editor, workspace, scope, "script_wait"));
+        CHECK(label_contains("2 scripts in content/ are compiled first."));
+        editor.context().scripts()->cancel_play();
+        editor.context().scripts()->set_clock(nullptr);
+    }
+
+    TEST_CASE("editor_workspace - a script saved while a Play waits for the imports is compiled first [scripting]"
+      * doctest::timeout(60)) {
+        const editor_test::busy_clock busy = {};
+        editor_test::headless_editor_options options = editor_test::one_worker_options();
+        options.compileScripts = true;
+        options.beforeStart = &write_compiled_mover;
+        editor_test::headless_editor editor(options);
+        editor_context &context = editor.context();
+        const testing::temp_directory tools("editor_workspace_play_imports");
+        editor_test::use_building_dotnet(editor, tools);
+        editor_test::write_build_list(editor);
+        editor_test::put_off_pictures(editor, 4);
+        context.imports().set_clock(&busy);
+        const testing::log_capture logs;
+        support::start_play(context);
+        REQUIRE(context.imports().running());
+        REQUIRE(context.play().is_editing());
+        editor_test::write_file_with_folders(mover_file(editor), "// saved since\n");
+        editor_test::write_file_with_folders(
+          engine::built_game_assembly(editor.project_directory(), "Debug"),
+          "the next build"
+        );
+        const u64 loaded = context.scripting()->stats().reloadCount;
+        REQUIRE(editor_test::pump_until(editor, [&context]() { return !context.play().is_editing(); }));
+        CHECK(context.scripting()->stats().reloadCount == loaded + 1);
+        CHECK_FALSE(logs.contains(core::log_level::WARN, "ui: play.start failed"));
+        context.imports().set_clock(nullptr);
+    }
+
+    TEST_CASE("editor_workspace - a Play that waited for Compile scripts keeps the scripts it loaded [scripting]"
+      * doctest::timeout(60)) {
+        editor_test::headless_editor_options options = {};
+        options.compileScripts = true;
+        options.beforeStart = &write_compiled_mover;
+        core::manual_clock clock = {};
+        editor_test::headless_editor editor(options);
+        editor_context &context = editor.context();
+        context.scripts()->set_clock(&clock);
+        const testing::temp_directory tools("editor_workspace_compile_and_play");
+        editor_test::use_building_dotnet(editor, tools);
+        editor_test::write_build_list(editor);
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        editor_test::write_file_with_folders(mover_file(editor), "// saved since\n");
+        editor_test::write_file_with_folders(
+          engine::built_game_assembly(editor.project_directory(), "Debug"),
+          "the next build"
+        );
+        const u64 loaded = context.scripting()->stats().reloadCount;
+        const testing::log_capture logs;
+        {
+            const editor_test::info_log_scope infoLines = {};
+            click_menu(editor, workspace, scope, "Assets", "Compile scripts");
+            support::start_play(context);
+            REQUIRE(context.scripts()->has_waiting_play());
+            pump_answer(editor, workspace, scope);
+        }
+        CHECK_FALSE(context.play().is_editing());
+        CHECK(context.scripting()->stats().reloadCount == loaded + 1);
+        const std::vector<std::string> lines = logs.messages(core::log_level::INFO);
+        CHECK(std::ranges::count_if(lines, [](const std::string &line) {
+            return line.find("Scripts compiled in ") != std::string::npos &&
+              line.find(" s: 1 class loaded.") != std::string::npos;
+        }) == 1);
+        CHECK_FALSE(popup_open(editor, workspace, scope, "message"));
+        context.scripts()->set_clock(nullptr);
+    }
+
+    TEST_CASE("editor_workspace - a Play during a Compile scripts that fails shows its errors once [scripting]"
+      * doctest::timeout(60)) {
+        editor_test::headless_editor_options options = {};
+        options.compileScripts = true;
+        options.beforeStart = &write_compiled_mover;
+        core::manual_clock clock = {};
+        editor_test::headless_editor editor(options);
+        editor_context &context = editor.context();
+        context.scripts()->set_clock(&clock);
+        const testing::temp_directory tools("editor_workspace_failing_play");
+        editor_test::use_fake_dotnet(editor, tools, "when build echo-exit 1 Mover.cs(3,1): error CS1002: ; expected\n");
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        editor_test::write_file_with_folders(mover_file(editor), "// broken\n");
+        click_menu(editor, workspace, scope, "Assets", "Compile scripts");
+        support::start_play(context);
+        REQUIRE(context.scripts()->has_waiting_play());
+        pump_answer(editor, workspace, scope);
+        CHECK_FALSE(context.scripts()->has_waiting_play());
+        CHECK_FALSE(context.script_compile_pending());
+        CHECK(context.play().is_editing());
+        REQUIRE(popup_open(editor, workspace, scope, "script_errors"));
+        click_dialog_button(editor, workspace, scope, "script_errors", "confirm");
+        draw_frame(editor, workspace, scope);
+        CHECK_FALSE(popup_open(editor, workspace, scope, "script_errors"));
+        context.scripts()->set_clock(nullptr);
+    }
+
+    TEST_CASE("editor_workspace - a script saved during Compile scripts is named while the game keeps its scripts "
+      "[scripting]" * doctest::timeout(60)) {
+        editor_test::headless_editor_options options = {};
+        options.compileScripts = true;
+        options.beforeStart = &write_compiled_mover;
+        core::manual_clock clock = {};
+        editor_test::headless_editor editor(options);
+        editor_context &context = editor.context();
+        context.scripts()->set_clock(&clock);
+        const testing::temp_directory tools("editor_workspace_saved_in_play");
+        editor_test::use_building_dotnet(editor, tools);
+        editor_test::write_build_list(editor);
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        bool isPlaying = false;
+        SUBCASE("while the game plays") {
+            isPlaying = true;
+            (void) editor.ok("play.start");
+        }
+        SUBCASE("while editing") {}
+        const testing::log_capture logs;
+        click_menu(editor, workspace, scope, "Assets", "Compile scripts");
+        REQUIRE(context.script_compile_pending());
+        editor_test::write_file_with_folders(mover_file(editor), "// saved since\n");
+        pump_answer(editor, workspace, scope);
+        CHECK(popup_open(editor, workspace, scope, "message") == isPlaying);
+        CHECK_FALSE(logs.contains(core::log_level::WARN, "script.reload failed"));
+        if (isPlaying) {
+            CHECK(label_contains("Mover.cs was saved while the scripts were compiled, so the game keeps its scripts. "
+              "Choose Compile scripts again."));
+        } else {
+            clock.advance(1.0);
+            editor.pump(1);
+            CHECK(context.script_compile_pending());        // by itself
+            pump_answer(editor, workspace, scope);
+            CHECK(context.scripts()->state() == script_build_state::CURRENT);
+        }
+        context.scripts()->set_clock(nullptr);
+    }
+
+    TEST_CASE("editor_workspace - a Play that waits for the scripts gives way to another scene [scripting]"
+      * doctest::timeout(60)) {
+        editor_test::headless_editor_options options = {};
+        options.compileScripts = true;
+        options.beforeStart = [](const std::filesystem::path &project) {
+            editor_test::write_file_with_folders(project / "assets" / "scripts" / "Mover.cs", "// a script\n");
+            editor_test::write_file_with_folders(engine::game_project_file(project), "<Project />\n");
+            editor_test::write_file_with_folders(engine::built_game_assembly(project, "Debug"), "the build");
+        };
+        editor_test::headless_editor editor(options);
+        const testing::temp_directory tools("editor_workspace_play_gives_way");
+        editor_test::use_building_dotnet(editor, tools);
+        editor_test::write_build_list(editor);
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        support::start_play(editor.context());
+        REQUIRE(editor.context().scripts()->has_waiting_play());
+        workspace.request_new_scene(editor.context());
+        CHECK_FALSE(editor.context().scripts()->has_waiting_play());
+        REQUIRE(editor_test::pump_until(editor, [&editor]() { return !editor.context().script_compile_pending(); }));
+        editor.pump(2);
+        CHECK(editor.context().play().is_editing());
     }
 
     TEST_CASE("editor_workspace - Compile scripts without a usable .NET SDK says where to get one [scripting]"

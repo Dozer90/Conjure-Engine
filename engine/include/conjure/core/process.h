@@ -6,6 +6,7 @@
 
 #include <filesystem>
 #include <memory>
+#include <stop_token>
 #include <string>
 #include <utility>
 #include <vector>
@@ -226,8 +227,10 @@ namespace conjure::core {
             /// or working directory does not exist, UNSUPPORTED when the working directory is too long
             /// for Windows, PERMISSION_DENIED or BACKEND_FAILURE when the
             /// operating system refuses to start it. A non-zero exit code is not an error.
+            /// A stop requested through 'stop' from any thread, before the start or at any time after it, ends the
+            /// call soon: the child and its reachable descendants are killed as by kill().
             /// </summary>
-            [[nodiscard]] static result<process_result> run(const process_desc &desc);
+            [[nodiscard]] static result<process_result> run(const process_desc &desc, const std::stop_token &stop = {});
 
             /// <summary>
             /// Starts the child and returns immediately. Same failures as run().

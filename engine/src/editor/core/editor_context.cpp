@@ -1,6 +1,7 @@
 #include "conjure/editor/editor_context.h"
 
 #include "editor/core/scene_view.h"
+#include "editor/core/script_build.h"
 
 #include "conjure/editor/builtin_commands.h"
 #include "conjure/editor/log_category.h"
@@ -343,7 +344,6 @@ namespace conjure::editor {
         mScriptMovePrompt.reset();
         mScreenshots->cancel_pending();
         mLastScriptConfiguration = "Debug";
-        mScriptBuildSucceeded = false;
         mConsumerInstalled = false;
         // The UI layer that registered a host was the old engine's and is gone with it; the new engine's layer
         // registers its own when it attaches, after this call.
@@ -492,10 +492,26 @@ namespace conjure::editor {
           .assets = mProject->assets_directory().lexically_normal(),
           .assetsFolder = assetsFolder.value(),
         };
-        if (const std::string note = linked_scripts_note(folders); !note.empty()) {
+        const std::string note = linked_scripts_note(folders);
+        if (!note.empty()) {
             CONJURE_LOG_WARN(LOG_EDITOR, "{}", note);
         }
         core::result<std::optional<script_move_offer>> found = find_script_move(folders);
+        // What the question, or the line that stands for it, is about is not told twice, nor what the note is about.
+        std::vector<std::filesystem::path> strays = engine::find_stray_scripts(folders.root, folders.assets);
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+        if (mScripts != nullptr) {
+            mScripts->strays_told(strays);
+        }
+#endif
+        const bool isOldFolderTold = !note.empty() ||
+          (found.has_value() && found.value().has_value() && found.value()->scripts != 0);
+        std::erase_if(strays, [&folders, isOldFolderTold](const std::filesystem::path &file) {
+            return isOldFolderTold && file.parent_path() != folders.root;
+        });
+        if (!strays.empty()) {
+            CONJURE_LOG_WARN(LOG_EDITOR, "{}", engine::stray_scripts_message(strays, folders.assetsFolder));
+        }
         if (!found.has_value()) {
             // The question would be about a part of what is there.
             CONJURE_LOG_WARN(LOG_EDITOR, "{}", found.get_error().message());
@@ -652,7 +668,6 @@ namespace conjure::editor {
 
     void editor_context::set_last_script_configuration(std::string configuration) {
         mLastScriptConfiguration = std::move(configuration);
-        mScriptBuildSucceeded = true;
     }
 
     void editor_context::set_user_config_directory(std::filesystem::path directory) {
@@ -831,6 +846,11 @@ namespace conjure::editor {
             }
             ++index;
         }
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+        if (mScripts != nullptr) {
+            mScripts->tick();
+        }
+#endif
 
         // 6. The theme folder watch (04_editor.md 3.15): a cheap listing a few times a second, on this thread.
         ++mTicksSinceThemeScan;

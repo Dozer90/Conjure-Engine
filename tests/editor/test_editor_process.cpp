@@ -221,6 +221,11 @@ TEST_SUITE("editor/editor_process") {
           "process_test",
           R"("scripting": {"assembly": "scripts/bin/Debug/Game.dll"})"
         );
+        // Its scripts are compiled, so an editor that took the stand-in for .NET would load them.
+        write_text(project / "Game.csproj", "<Project />\n");
+        std::filesystem::create_directories(project / "assets" / "scripts");
+        write_text(project / "assets" / "scripts" / "Follower.cs", "// a script\n");
+        editor_test::write_script_build(project, R"({"classes":[{"name":"Game.Follower"}]})");
         // Holder's script refers to Target, the archive's entity 2. Without Spare it is entity 1.
         const std::filesystem::path scene = project / "assets" / "scenes" / "kept.scene.json";
         std::filesystem::create_directories(scene.parent_path());

@@ -34,6 +34,14 @@ kind: header
 using layer_factory = std::function<std::unique_ptr<engine::layer>(editor_context &context)>;
 ```
 
+## Forward Declarations
+
+### `script_build` {#symbol-script-build}
+
+```cpp
+class script_build;
+```
+
 <!-- doc-content:notes:start -->
 
 <!-- doc-content:notes:end -->

@@ -96,10 +96,11 @@ void scripting_module_consumer::detach(modules::module_id id, modules::reload_co
         const core::result<void> reloaded = mRuntime->reload_game_assembly(mRuntime->assembly_path());
         ++mManagedReloads;
         if (!reloaded.has_value()) {
-            CONJURE_LOG_ERROR(
+            // The editor's load check refuses a file that is not the current build of the project's scripts.
+            CONJURE_LOG_WARN(
               LOG_ENGINE,
-              "scripting module consumer: game assembly reload failed: {}",
-              reloaded.get_error().to_string()
+              "the scripts were not loaded again after a native module changed: {}",
+              reloaded.get_error().message()
             );
         }
     }

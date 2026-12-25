@@ -205,6 +205,13 @@ class asset_database;
 
 <p>Reads the file the property ConjureBuildList named. Delete that file before a build: one that fails before the check, while it restores packages or on a broken project file, leaves the list of the build before. <code>NOT_FOUND</code> (core) without a file, <code>PARSE_FAILURE</code> (core) for a line that is neither a script nor a reference.</p>
 
+#### `rewritten_script_build_input` {#function-rewritten-script-build-input}
+
+<div class="function-declaration" id="function-rewritten-script-build-input-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::optional&lt;<a href="project-scripts/script-build-input.html">script_build_input</a>&gt; rewritten_script_build_input(
+    <span class="k">const</span> <a href="project-scripts/script-build-input.html">script_build_input</a> &amp;input);</code></pre></div>
+
+<p>The file of <code>input</code> as it is now, with its new hash and state, when it is not in the state it was hashed in: somebody saved it since, or the build wrote it. Nothing when it is, or when it cannot be read.</p>
+
 #### `script_artifacts_folder` {#function-script-artifacts-folder}
 
 <div class="function-declaration" id="function-script-artifacts-folder-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::filesystem::path script_artifacts_folder(

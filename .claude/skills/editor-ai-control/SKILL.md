@@ -164,7 +164,7 @@ therefore opens a project only after an explicit answer, and opening never impli
   connection is closed. A later `session.hello` with a wrong token answers `UNAUTHORISED` and changes nothing;
   one with the other token changes `access` (section 1.1).
 - A relative on-disk path in `editor.exec_file {path}`, `project.export {directory, distributionDirectory}`,
-  `module.discover {directory}`, `script.reload {assembly}`, `view.screenshot {path}` and `asset.import
+  `module.discover {directory}`, `view.screenshot {path}` and `asset.import
   {source}` (a source that is no asset path) is relative to the project root, not to the directory the
   editor was started in; the answers name the absolute path. Asset and scene arguments are asset paths as
   before.
@@ -348,6 +348,9 @@ in the window), `read_only` (the command changes nothing, so an inspect-only ses
   `script.attach` adds the class to an entity (fields in `script.scripts[i].fields`; its `entityRefs`
   `[{pointer, guid}]` set entity fields by guid, one entry per element of an array field), `script.compile`
   runs `dotnet build` (`NOT_AVAILABLE` without a .NET SDK, `COMPILE_FAILED` with diagnostics).
+  On .NET, run `script.compile` and then `script.reload` before `play.start`. A window also compiles and loads saved
+  scripts by itself about a second after the last change; `play.start` answers `BUSY` meanwhile and `STALE_STATE`, with
+  the next command, when the scripts that are loaded are not those on disk.
 - Never name entities, assets or scripts after copyrighted games or characters; the sample game is
   the original Grid Sweeper of `docs/design/17_demo_games.md`.
 
@@ -492,14 +495,14 @@ Its steps, which are the pattern for any scene an agent builds:
    (`camera.cameraData.projection` = `ORTHOGRAPHIC`, `camera.postProcess` = `false` so the sprites keep their
    authored colours), `view.set_mode {"mode":"2d"}`, `view.focus`, `selection.set`.
 6. Verify with `scene.query {"with":["prefab_instance"],"fields":["script.scripts[0].fields.mine"]}`.
-7. Play-test: `play.start`, `input.inject {"button":"LEFT","position":[320,240],"action":"tap"}`,
+7. Play-test (in a window or with `--dotnet`, `script.compile` and `script.reload` first): `play.start`,
+   `input.inject {"button":"LEFT","position":[320,240],"action":"tap"}`,
    `play.pause`, `play.step {"fixedSteps":3}`, `entity.get` to read state, `play.stop` (the scene is
    back exactly as built).
 8. Persist: `scene.save`, `project.set_settings {"settings":{"startup_scene":"scenes/grid_sweeper.scene.json"}}`,
    `scene.info`.
 
-Afterwards `script.compile` builds the C# project when a .NET SDK is installed; without one the reply is
-`NOT_AVAILABLE` and the scene is still complete.
+Without a .NET SDK `script.compile` answers `NOT_AVAILABLE`, and the scene is still complete.
 
 ## 7. Checklist for an agent session
 

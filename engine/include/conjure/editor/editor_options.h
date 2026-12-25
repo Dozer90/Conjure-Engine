@@ -67,6 +67,11 @@ namespace conjure::editor {
         // (an embedder's choice, or a test that boots the start screen without a window).
         std::optional<bool> fallBackToStartScreen = std::nullopt;
 
+        // Not a flag: when set, it decides whether the session compiles changed scripts by itself, in place of the rule
+        // of editor_application::compiles_scripts. True also lets a headless session's null host take part in what
+        // follows from it, Play waiting for a current build included (a test of that without a window or .NET).
+        std::optional<bool> compileScripts = std::nullopt;
+
         /// <summary>
         /// True when a TCP server should start: explicit non-zero --ai-port, or no --ai-port in a
         /// windowed session. A headless --exec run starts no server unless a port was given.

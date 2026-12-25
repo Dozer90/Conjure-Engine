@@ -61,6 +61,12 @@ namespace editor_test {
         // (engine_config::validate)
         bool offscreen = false;
         bool recordRecentProjects = false;              // record opened projects as a windowed editor does
+        // Compile changed scripts and hold Play back for them as a windowed editor does, on the null host as well
+        // (editor_options::compileScripts)
+        bool compileScripts = false;
+        // Load Conjure.TestScripts.dll before the scene, with the runtime's load check taken off: it is no build of the
+        // scratch project's own scripts
+        bool testScripts = false;
         std::string projectName = "editor_test";
         std::string extraProjectJson = "";              // extra members of project.json
         std::string userSettingsJson = "";              // editor_settings.json written before the start ("" = none)
@@ -655,6 +661,24 @@ namespace editor_test {
     };
 
     /// <summary>
+    /// Writes a file of a test with its missing folders; fails the case when it cannot be written.
+    /// </summary>
+    void write_file_with_folders(const std::filesystem::path &file, std::string_view text);
+
+    /// <summary>
+    /// Makes 'project' look as if its scripts, as they are now, had just been compiled: writes the assembly of the
+    /// configuration where a build puts it, Game.classes.json beside it, which tells the null host its classes
+    /// (null_script_host::parse_classes_fixture; "" writes none), and the note of what the build was made from. The
+    /// assembly is a copy of 'copyOf', or a line of text no .NET host can load.
+    /// </summary>
+    void write_script_build(
+      const std::filesystem::path &project,
+      std::string_view classes = "",
+      std::string_view configuration = "Debug",
+      const std::filesystem::path &copyOf = {}
+    );
+
+    /// <summary>
     /// Directory holding Conjure.Bootstrap.* and Conjure.Managed.dll; empty when the SDK was not built.
     /// </summary>
     [[nodiscard]] std::filesystem::path managed_directory();
@@ -679,8 +703,9 @@ namespace editor_test {
     [[nodiscard]] std::filesystem::path test_scripts_assembly();
 
     /// <summary>
-    /// Options for an editor on the real .NET host (--dotnet) with test_scripts_assembly() as the game assembly, so
-    /// its script host is ready. For [dotnet] cases, which first require testing::precondition::DOTNET_RUNTIME.
+    /// Options for an editor on the real .NET host (--dotnet) that has loaded test_scripts_assembly()
+    /// (headless_editor_options::testScripts), so its script host is ready. For [dotnet] cases, which first require
+    /// testing::precondition::DOTNET_RUNTIME.
     /// </summary>
     [[nodiscard]] headless_editor_options dotnet_test_scripts_options();
 

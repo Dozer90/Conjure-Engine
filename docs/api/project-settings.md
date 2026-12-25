@@ -223,8 +223,8 @@ export warns about that one.
 |---|---|---|
 | **Enabled** | runs your C# scripts | on |
 | **Required** | with it on, a game that finds no .NET runtime does not start; with it off, it starts without its scripts | on |
-| **Assembly** | the built game assembly that loads when the project opens, relative to the project folder; an export points it at its own copy | |
-| **Hot reload** | meant to load your scripts again after a build outside the editor. It has no effect yet; **Compile scripts** in the editor always loads them | on |
+| **Assembly** | the built game assembly the game loads, relative to the project folder; an export points it at its own copy | |
+| **Hot reload** | nothing reads this setting yet: whatever it says, the editor compiles and loads the scripts you save by itself | on |
 | **Export mode** | **Framework-dependent**: the exported game uses the .NET runtime installed on the player's computer. **Self-contained**: it would carry its own, which the installed editor cannot export ([Exporting](exporting.md#when-an-export-fails)) | **Framework-dependent** |
 | **Debug symbols** | ships your scripts' `.pdb` files with an export | off |
 

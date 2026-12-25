@@ -1,10 +1,12 @@
 #include "conjure/editor/ui/editor_workspace.h"
 
+#include "editor/core/script_build.h"
 #include "editor/core/script_move.h"
 #include "editor/ui/display_text.h"
 #include "editor/ui/ui_common.h"
 #include "editor/ui/ui_forms.h"
 
+#include "conjure/editor/command_dispatcher.h"
 #include "conjure/editor/kit/kit.h"
 #include "conjure/editor/log_category.h"
 #include "conjure/editor/play_controller.h"
@@ -18,6 +20,9 @@
 #include "conjure/engine/project.h"
 #include "conjure/engine/project_scripts.h"
 #include "conjure/scene/scene.h"
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    #include "conjure/scripting/script_runtime.h"
+#endif
 
 #include <algorithm>
 #include <array>
@@ -381,6 +386,15 @@ namespace conjure::editor::ui {
                 take_compile_answer(context, *answer);
             }
         }
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+        // A Play that did not start because its build failed says so as Compile scripts does.
+        if (script_build *scripts = context.scripts(); scripts != nullptr) {
+            const std::optional<protocol_response> failure = scripts->take_play_failure();
+            if (failure.has_value()) {
+                take_compile_answer(context, *failure);
+            }
+        }
+#endif
         if (mPrefabRequest != nullptr) {
             const std::optional<protocol_response> answer = mPrefabRequest->take();
             if (answer.has_value()) {
@@ -432,6 +446,34 @@ namespace conjure::editor::ui {
         }
     }
 
+    std::string editor_workspace::load_compiled_scripts(editor_context &context) {
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+        const bool isEditing = context.play().is_editing();
+        const script_build *scripts = context.scripts();
+        // A Play that waited for this build has loaded it, and its game runs already.
+        if (isEditing || scripts == nullptr || !scripts->is_loaded()) {
+            protocol_request request = {};
+            request.command = "script.reload";
+            const std::optional<protocol_response> reloaded = context.dispatcher().dispatch(request);
+            if (reloaded.has_value() && !reloaded->ok) {
+                const bool isStale = scripts != nullptr && reloaded->errorCode == protocol_error_code::STALE_STATE;
+                if (isStale && !isEditing) {
+                    mScriptMessageWaiting = scripts->why_game_keeps_scripts();
+                } else if (!isStale || !scripts->compiles_by_itself()) {
+                    mScriptMessageWaiting = reloaded->errorMessage;
+                }
+                // Otherwise a file was saved during the build, and the editor compiles again by itself.
+                return "";
+            }
+        }
+        const usize classes = context.scripting()->classes().size();
+        return std::format(": {} {} loaded", classes, classes == 1 ? "class" : "classes");
+#else
+        (void) context;
+        return "";
+#endif
+    }
+
     void editor_workspace::take_compile_answer(editor_context &context, const protocol_response &answer) {
         const std::filesystem::path folder =
           context.project() != nullptr ? context.project()->root_directory() : std::filesystem::path();
@@ -445,28 +487,13 @@ namespace conjure::editor::ui {
                   std::format("{} {}", warning["code"].as_string(), warning["message"].as_string())
                 ));
             }
-            // The build wrote .conjure/scripts/bin/<configuration>/Game.dll: the running scripts become that build's.
-            // Without a scripting runtime (a build without the module, an editor that started none) there is nothing
-            // to reload.
-            std::string loaded = "";
-            if (context.can_run_scripts()) {
-                const core::result<core::json::document> reloaded = support::run_command(
-                  context,
-                  "script.reload",
-                  core::json::document::object()
-                );
-                if (reloaded.has_value()) {
-                    const u64 classes = reloaded.value().root()["classes"].as_u64();
-                    loaded = std::format(": {} {} loaded", classes, classes == 1 ? "class" : "classes");
-                } else {
-                    mScriptMessageWaiting = reloaded.get_error().message();
-                }
-            }
+            // The running scripts become that build's. Without a scripting runtime (a build without the module, an
+            // editor that started none) there is nothing to reload.
             CONJURE_LOG_INFO(
               LOG_EDITOR,
               "Scripts compiled in {:.1f} s{}.",
               answer.result.root()["durationMs"].as_f64() / 1000.0,
-              loaded
+              context.can_run_scripts() ? load_compiled_scripts(context) : std::string()
             );
             return;
         }

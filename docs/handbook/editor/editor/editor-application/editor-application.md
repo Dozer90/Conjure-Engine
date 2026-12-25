@@ -56,6 +56,7 @@ class CONJURE_API editor_application final : public editor_host
 <tr><td>private</td><td><code class="signature">mOptions</code></td><td><code class="signature"><a href="../editor-options/editor-options.html">editor_options</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Pending<wbr>Project</code></td><td><code class="signature">std::<wbr>optional&lt;<wbr>std::<wbr>filesystem::<wbr>path&gt;</code></td><td><code class="signature">std::nullopt</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Quit<wbr>Requested</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mScripts</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../editor-application.html">script_<wbr>build</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mServer</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../protocol/protocol-server/protocol-server.html">protocol_<wbr>server</a>&gt;</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Startup<wbr>Problem</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mTicks</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
@@ -75,6 +76,13 @@ class CONJURE_API editor_application final : public editor_host
 
 <p>Whether a session with these options has somebody to ask about a project nobody answered for: a window, and neither --exec nor --export, which run to their end unattended. <code><a href="#function-initialise-1">initialise</a>()</code> starts such a session without its untrusted project and asks; every other session is refused.</p>
 
+#### `compiles_scripts` {#function-compiles-scripts}
+
+<div class="function-declaration" id="function-compiles-scripts-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <span class="k">bool</span> compiles_scripts(
+    <span class="k">const</span> <a href="../editor-options/editor-options.html">editor_options</a> &amp;options) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>True when a session with these options compiles changed scripts without being asked: <code>options.compileScripts</code> when it is set, otherwise a windowed editor run by a person, not --headless, --exec or --export. Exposed for tests.</p>
+
 #### `context` {#function-context}
 
 <div class="function-declaration" id="function-context-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../editor-context/editor-context.html">editor_context</a> &amp;context() <span class="k">noexcept</span>;</code></pre></div>
@@ -82,6 +90,13 @@ class CONJURE_API editor_application final : public editor_host
 #### `engine` {#function-engine}
 
 <div class="function-declaration" id="function-engine-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/engine/application/application.html">engine::application</a> &amp;engine() <span class="k">noexcept</span>;</code></pre></div>
+
+#### `engine_starting` {#function-engine-starting}
+
+<div class="function-declaration" id="function-engine-starting-1"><pre><code><span class="k">void</span> engine_starting(
+    <a href="../../../engine/engine/engine-context/engine-context.html">engine::engine_context</a> &amp;context);</code></pre></div>
+
+<p>The engine has scanned the project&#x27;s assets and opens no scene yet: the build of the project&#x27;s scripts is loaded when it belongs to their files. Called by the frame layer.</p>
 
 #### `engine_stopping` {#function-engine-stopping}
 
@@ -141,7 +156,7 @@ class CONJURE_API editor_application final : public editor_host
     <span class="k">const</span> <a href="../editor-options/editor-options.html">editor_options</a> &amp;options,
     <span class="k">const</span> std::filesystem::path &amp;projectPath);</code></pre></div>
 
-<p>The engine configuration the options produce for a project directory (empty = none): the merge of <code>engine_config::defaults()</code> (editor = <code>true</code>), --headless, <code>project.json</code> and the engine arguments, plus the editor&#x27;s scripting policy and, for a headless session that serves the AI protocol (--ai-stdio or a TCP server, without --exec and --export), <code>pacing.paceForcedDelta</code>. An editor with a window renders whatever the project&#x27;s <code>rendering.enabled</code> says (that is its exported game&#x27;s), and only --no-render turns it off. Fails with <code>BAD_ARGUMENTS</code> naming every option neither the editor nor the engine knows, before the project is loaded. Exposed for tests.</p>
+<p>The engine configuration the options produce for a project directory (empty = none): the merge of <code>engine_config::defaults()</code> (editor = <code>true</code>), --headless, <code>project.json</code> and the engine arguments, plus the editor&#x27;s scripting policy (<code>scripting.gameAssembly</code> is empty: the editor loads the build of the project&#x27;s own scripts, <code><a href="#function-engine-starting-1">engine_starting</a>()</code>) and, for a headless session that serves the AI protocol (--ai-stdio or a TCP server, without --exec and --export), <code>pacing.paceForcedDelta</code>. An editor with a window renders whatever the project&#x27;s <code>rendering.enabled</code> says (that is its exported game&#x27;s), and only --no-render turns it off. Fails with <code>BAD_ARGUMENTS</code> naming every option neither the editor nor the engine knows, before the project is loaded. Exposed for tests.</p>
 
 #### `options` {#function-options}
 

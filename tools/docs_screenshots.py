@@ -82,12 +82,12 @@ puts there in its TOOL_FOLDER, and a root holding anything else (such as what th
 refused. The run's own files (the user configuration, the trust store, the editor's log) are in its TOOL_FOLDER. A page
 whose editor logged the user name gets a note: the Console shows the log. The log names the editor's own folder too, so
 a real run takes an editor copied to a folder whose path holds no user name, passed as --editor: from its build tree's
-bin, the conjure_* programs and libraries, nethost.dll and the core_system_libraries, fonts, managed, managed_export,
-samples and shaders folders. A build tree under the user's folder would put the name in every picture's Console. The
-samples folder holds the game assembly the build made for each sample (samples/<sample>/managed, from its
-conjure_managed_*_scripts target); the tool stages it into the project's copy, as the engine's tests do, so the sample's
-scripts run in the pictures, and fails a page whose sample has scripts and no built assembly, whose pictures would show
-no script running.
+bin, the conjure_* programs and libraries, nethost.dll and the core_system_libraries, fonts, managed, managed_export
+and shaders folders. A build tree under the user's folder would put the name in every picture's Console. The editor
+loads only a build of its own, so the tool has it compile and load the scripts of the project's copy (run_scripts),
+which needs the .NET SDK, and takes no picture before the editor says they are loaded: a page whose scripts do not run
+within COMPILE_TIMEOUT_SECONDS fails. So does a shot after a step that changed a script, until a build has ended
+(script.compile, or the menu's with an "until"): the editor compiles by itself then, at a moment that differs.
 
 Every run is the same editor in the same state: a window on the primary monitor whose client area is WINDOW_SIZE, at
 100 % UI scale in the Midnight theme, a fixed frame delta, a fresh user configuration (no user theme, font, setting or
@@ -173,6 +173,9 @@ UNTIL_EVENTS = ("script.compiled", "script.reloaded")
 # How long an input's "until" waits for its event before the page fails, and how many frames apart it looks.
 UNTIL_TIMEOUT_SECONDS = 120
 UNTIL_POLL_FRAMES = 5
+# How long a sample's scripts may take to be compiled and loaded: the build the window started by itself and then the
+# tool's own, the first of them with an empty package folder. Each has a limit of its own in the editor.
+COMPILE_TIMEOUT_SECONDS = 1200
 # Auto exposure adapts over a launch's first frames. Before its first shot a page waits until the window's mean level
 # (its status bar left out) moves less than EXPOSURE_STILL_LEVELS in EXPOSURE_CHECK_FRAMES frames, for at most
 # EXPOSURE_FRAMES frames. A mean moves with exposure but hardly with the renderer's per-frame noise: in feature_test
@@ -200,11 +203,6 @@ PROJECT_COPY_IGNORED = (".conjure", "bin", "obj", "build")
 DOWNLOADED_ASSETS_FILE = "downloaded_assets.json"
 DOWNLOADED_ROOT = ROOT / "tests" / ".downloaded"
 DOWNLOADED_ROOT_VARIABLE = "CONJURE_TEST_DOWNLOADED_ASSET_ROOT"
-# The game assembly a build makes for a sample, beside its editor (<bin>/samples/<sample>/managed), and the files
-# conjure::testing::stage_sample_project copies of it into a copy's managed folder. The build also writes
-# Game.runtimeconfig.json (EnableDynamicLoading, code sweep F447); stage_sample_project leaves it out, and so does the
-# tool: the host starts .NET from Conjure.Bootstrap.runtimeconfig.json, so a game's own runtimeconfig is never read.
-GAME_ASSEMBLY_FILES = ("Game.dll", "Game.pdb", "Game.deps.json")
 # The requests a command file may not send, with what to write instead.
 REFUSED_COMMANDS = {
     "view.screenshot": 'write a shot ({"shot": "<id>"}) instead',
@@ -866,11 +864,10 @@ def editor_arguments(editor: pathlib.Path, root: pathlib.Path, project: pathlib.
     return arguments
 
 
-def prepare_run(page: Page, root: pathlib.Path, editor: pathlib.Path | None = None
-                ) -> tuple[list[dict | Shot | Input], pathlib.Path | None]:
+def prepare_run(page: Page, root: pathlib.Path) -> tuple[list[dict | Shot | Input], pathlib.Path | None]:
     """Writes a run's files in 'root': the user settings and the pictures' folder in its TOOL_FOLDER, and the
-    project's copy with its downloaded assets and the game assembly 'editor's build made for it. Returns the run's
-    steps and the project's copy. ValueError when the project cannot be staged as it runs in its tests."""
+    project's copy with its downloaded assets. Returns the run's steps and the project's copy. ValueError when the
+    project cannot be staged as it runs in its tests."""
     run = root / TOOL_FOLDER
     user = run / "user"
     user.mkdir(parents=True)
@@ -883,28 +880,8 @@ def prepare_run(page: Page, root: pathlib.Path, editor: pathlib.Path | None = No
         shutil.copytree(page.commands.project, project, ignore=shutil.ignore_patterns(*PROJECT_COPY_IGNORED))
         stage_downloaded(page.commands.project, project,
                          pathlib.Path(os.environ.get(DOWNLOADED_ROOT_VARIABLE) or DOWNLOADED_ROOT))
-        if editor is not None:
-            stage_game_assembly(editor, page.commands.project, project)
     (run / "pictures").mkdir()
     return plan(page, root), project
-
-
-def stage_game_assembly(editor: pathlib.Path, sample: pathlib.Path, project: pathlib.Path) -> None:
-    """Copies the game assembly the editor's build made for the sample into the copy's managed folder, as the
-    engine's tests stage it (stage_sample_project's gameAssembly), so the sample's scripts run in the pictures as
-    they do in its tests. ValueError when the sample has scripts and the build no assembly for them: pictures
-    without its scripts running would be wrong, so the page fails."""
-    built = editor.parent / "samples" / sample.name / "managed"
-    if not (built / GAME_ASSEMBLY_FILES[0]).is_file():
-        if not any((sample / "assets").rglob("*.cs")):
-            return
-        raise ValueError(f"{editor.parent} holds no samples/{sample.name}/managed/{GAME_ASSEMBLY_FILES[0]}, so the "
-                         f"scripts of {sample.name} would not run in the pictures: build its "
-                         f"conjure_managed_*_scripts target and copy it")
-    (project / "managed").mkdir(exist_ok=True)
-    for name in GAME_ASSEMBLY_FILES:
-        if (built / name).is_file():
-            shutil.copyfile(built / name, project / "managed" / name)
 
 
 def stage_downloaded(sample: pathlib.Path, project: pathlib.Path, downloaded: pathlib.Path) -> None:
@@ -1020,6 +997,10 @@ class EditorSession:
             if "ok" in message and message.get("id") == request["id"]:
                 return message
 
+    def count(self, event: str) -> int:
+        """How many of 'event' the editor has sent so far."""
+        return sum(name == event for name, _ in self.events)
+
     def wait_frames(self, frames: int, timeout: float = REQUEST_TIMEOUT_SECONDS, check=None) -> None:
         """Lets the editor draw 'frames' frames (none for 0), within 'timeout' seconds, calling 'check' as request
         does."""
@@ -1079,6 +1060,41 @@ class EditorSession:
         return ("; the editor's log ends: " + " | ".join(lines)) if lines else ""
 
 
+def script_files(project: pathlib.Path | None) -> dict[pathlib.Path, tuple[int, int]]:
+    """The C# scripts below the project's assets folder, each with its time and size: they differ once one changed."""
+    files = {}
+    for path in (project / "assets").rglob("*.cs") if project is not None else ():
+        with contextlib.suppress(OSError):  # a file that was just replaced
+            state = path.stat()
+            files[path] = (state.st_mtime_ns, state.st_size)
+    return files
+
+
+def run_scripts(session: EditorSession, project: pathlib.Path | None, check) -> str:
+    """Waits until the editor says that the C# scripts of the project's copy, as they are on disk, are loaded, for
+    COMPILE_TIMEOUT_SECONDS at most and calling 'check' (the pointer's guard) as request does; why they do not run, or
+    "". The window compiles by itself when it opens, and script.compile waits for that build, so nothing is compiled or
+    loaded behind the pictures afterwards. script.reload loads a build of the files on disk and no other: its answer
+    is the editor's word."""
+    if project is None or not any(project.rglob("*.cs")):
+        return ""
+    deadline = time.monotonic() + COMPILE_TIMEOUT_SECONDS
+    for command in ("script.compile", "script.reload"):
+        try:
+            answer = session.request({"id": f"docs-screenshots:{command}", "cmd": command, "args": {}},
+                                     deadline - time.monotonic(), check)
+        except SessionError:
+            if time.monotonic() < deadline:
+                raise  # the editor quit
+            return (f"the scripts of {project.name} do not run: they were not loaded within "
+                    f"{COMPILE_TIMEOUT_SECONDS} seconds ({command} got no answer)")
+        if not answer["ok"]:
+            return f"the scripts of {project.name} do not run: {command} failed: {failure(answer)}"
+    if not answer["result"].get("classes"):
+        return f"the scripts of {project.name} do not run: script.reload loaded no class"
+    return ""
+
+
 def failure(answer: dict) -> str:
     """The error of a failed answer, as "CODE: message"."""
     error = answer.get("error") or {}
@@ -1093,7 +1109,7 @@ def take(page: Page, editor: pathlib.Path, root: pathlib.Path, capture) -> tuple
     stand-in in the tests). docs_window.Interrupted goes up to stop the run, after the editor is closed and any held
     button released."""
     run = root / TOOL_FOLDER
-    steps, project = prepare_run(page, root, editor)
+    steps, project = prepare_run(page, root)
     notes = []
     try:
         session = EditorSession(editor_arguments(editor, root, project), run)
@@ -1108,6 +1124,11 @@ def take(page: Page, editor: pathlib.Path, root: pathlib.Path, capture) -> tuple
         pointer = capture.pointer(window)
         pointer.park()
         session.wait_frames(SETTLE_FRAMES)
+        idle = run_scripts(session, project, pointer.check)
+        if idle:
+            raise SessionError(idle)
+        built = script_files(project)  # the scripts as the editor's last build found them
+        builds = session.count("script.compiled")
         last_input = None
         for step in steps:
             pointer.check()
@@ -1118,6 +1139,12 @@ def take(page: Page, editor: pathlib.Path, root: pathlib.Path, capture) -> tuple
             if isinstance(step, Shot):
                 session.wait_frames(step.wait_frames)
                 pointer.check()
+                if session.count("script.compiled") != builds:
+                    built, builds = script_files(project), session.count("script.compiled")
+                if script_files(project) != built:
+                    raise SessionError(f"the picture {step.id} would show the editor before it compiled a script that "
+                                       f"a step changed: send script.compile, or compile with the menu and an "
+                                       f"\"until\", before the shot")
                 cursor = step.cursor if step.cursor is not None else last_input in POINTER_KINDS
                 picture = capture.capture(window, cursor)
                 if step.crop is not None:
@@ -1137,9 +1164,11 @@ def take(page: Page, editor: pathlib.Path, root: pathlib.Path, capture) -> tuple
                 problem = f"request {step['id']} ({step['cmd']}) failed: {failure(answer)}"
                 break
             if step["cmd"] == "project.create":
-                problem = open_created(session, (step.get("args") or {}).get("path"), capture.check) or None
+                path = (step.get("args") or {}).get("path")
+                problem = open_created(session, path, capture.check) or None
                 if problem is not None:
                     break
+                project = session.folder / path
                 # The engine restarted in a new window of the same process: the old window's pointer goes, and the
                 # new window is found, placed and parked on as at the start; exposure settles again before a shot.
                 pointer.leave()

@@ -21,7 +21,7 @@ and outside `kit/` only the files listed under `kit_only_exceptions` in `tools/s
 
 ```
 core/                  editor_context, background_imports, command_dispatcher, command_registry, undo_stack,
-                       undo_payload_store (private), play_controller,
+                       undo_payload_store (private), script_build (private), play_controller,
                        persist_list, play_edit_log, picker, screenshot_service, headless_runner, editor_application,
                        editor_module_consumer, user_settings, editor_ui_host, theme, theme_library,
                        theme_colour_math (private), scene_view, overlay_shapes and box_select (private), ...
@@ -625,6 +625,15 @@ in a message (`refuse_action`).
 
 `project.export` checks its folder at once, then tells the step `import` until the list is done, and its own first step
 after that.
+
+## The build of the scripts
+
+`script_build` (`core/script_build.h`, `editor_context::scripts()`) knows whether the build of the project's scripts
+still belongs to the files on disk, and loads no other: `editor_application` attaches it before the startup scene, and
+its check on `script_runtime::set_load_check()` holds for every load. In a window that a person runs
+(`editor_application::compiles_scripts()`) it also compiles changed scripts by itself. Play asks it first:
+`request_play()` waits for the build, `play.start` answers `BUSY` or `STALE_STATE` through `allow_play()`. The rules are
+in `docs/design/04_editor.md` 3.2; `tests/editor/test_script_build.cpp` has a case for each.
 
 ## The workspace and the Scene and Game pictures
 

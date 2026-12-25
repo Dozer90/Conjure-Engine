@@ -217,7 +217,9 @@ Steady dispatch allocates nothing on either side. When and in what order the run
 `hot_reload_controller(runtime, assemblyPath)` coalesces `request()`s inside a debounce window
 (`set_debounce_seconds`, 0.2 s by default), reloads on the next `tick(nowSeconds)` (`request(true)` bypasses the
 window) and can poll the write time of the assembly and of the `.pdb` next to it itself
-(`set_watch_interval_seconds`; the newer of the two stamps counts). A reload the watch requested that fails with
+(`set_watch_interval_seconds`; the newer of the two stamps counts). No program in this repository sets an interval, and
+the project's `scripting.hot_reload` is not read yet; the editor and its `script.reload` don't use the controller, they
+call `script_runtime::reload_game_assembly`. A reload the watch requested that fails with
 `ASSEMBLY_LOAD_FAILED` (the build may still be writing or locking the files) is retried up to three times, one
 debounce window apart, with a WARN each; a reload asked for with `request()` is not retried. The interval is 0, which
 watches nothing, until you set it, and the controller the engine makes for `scripting.hot_reload` leaves it there, so

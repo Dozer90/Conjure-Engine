@@ -41,6 +41,9 @@ FAKE_EDITOR = textwrap.dedent("""\
     record = os.environ.get("FAKE_EDITOR_RECORD")
     failing = os.environ.get("FAKE_EDITOR_FAIL", "")
     quitting = os.environ.get("FAKE_EDITOR_QUIT", "")
+    # FAKE_EDITOR_HOLD: script.compile is answered once this file exists, as a build takes its time; "forever", never,
+    # while every other request still is.
+    hold = os.environ.get("FAKE_EDITOR_HOLD")
     # FAKE_EDITOR_UNSAVED: the scene has unsaved changes, so editor.quit is refused unless it saves or discards them
     # (commands_editor.cpp), and the refused editor stays up after its input ends, as one with a window does.
     unsaved = os.environ.get("FAKE_EDITOR_UNSAVED") == "1"
@@ -99,12 +102,26 @@ FAKE_EDITOR = textwrap.dedent("""\
         save()
         if request["cmd"] == "editor.wait_frames":
             time.sleep(frame_seconds)
+        if request["cmd"] == "script.compile" and hold:
+            if hold == "forever":
+                continue
+            given_up = time.monotonic() + 60  # so a run that failed leaves no stand-in behind
+            while not os.path.exists(hold) and time.monotonic() < given_up:
+                time.sleep(0.01)
         if request["cmd"] == failing:
             print(json.dumps({"id": request["id"], "ok": False,
                               "error": {"code": "INVALID_ARGS", "message": "args.x: bad", "details": {}}}), flush=True)
             continue
         result = {}
-        if request["cmd"] == "project.trust":
+        if request["cmd"] == "script.write":
+            script = pathlib.Path(arguments[arguments.index("--project") + 1], "assets", request["args"]["path"])
+            script.write_text(request["args"]["source"], encoding="utf-8")
+        if request["cmd"] == "script.compile":
+            seq += 1
+            print(json.dumps({"event": "script.compiled", "seq": seq, "frame": 1, "data": {}}), flush=True)
+        if request["cmd"] == "script.reload":
+            result = {"classes": int(os.environ.get("FAKE_EDITOR_CLASSES", "1"))}
+        elif request["cmd"] == "project.trust":
             result = {"path": request["args"]["path"], "trusted": True,
                       "state": os.environ.get("FAKE_EDITOR_TRUST_STATE", "session")}
         elif request["cmd"] == "project.open":
@@ -287,9 +304,6 @@ class FakeCapture:
             for row in range(y, y + h):
                 pixels[(row * width + x) * 4:(row * width + x + w) * 4] = bytes([200, 0, 0, 255]) * w
         return docs_window.Picture(width, height, bytes(pixels))
-
-
-GAME_FILES = ("Game.dll", "Game.pdb", "Game.deps.json")
 
 
 def write_bytes(path: pathlib.Path, data: bytes) -> None:
@@ -793,52 +807,6 @@ class StagingTests(TestCase):
         with unittest.mock.patch.dict(os.environ, {shots.DOWNLOADED_ROOT_VARIABLE: str(downloaded)}):
             _, copy = shots.prepare_run(page, pathlib.Path(self.folder.name) / "root")
         self.assertTrue((copy / "content" / "downloaded" / "Helmet.glb").is_file())
-
-
-class GameAssemblyTests(TestCase):
-    """The game assembly an editor's build made for a sample is staged into the sample's copy, as the engine's tests
-    stage it, so the sample's scripts run in the pictures."""
-
-    def stage(self, built: tuple = GAME_FILES, scripts: bool = True) -> pathlib.Path:
-        base = pathlib.Path(tempfile.mkdtemp(dir=self.folder.name))
-        editor = base / "bin" / "conjure_editor.exe"
-        (base / "bin").mkdir()
-        editor.write_text("", encoding="utf-8")
-        for name in built:
-            write_bytes(base / "bin" / "samples" / "demo" / "managed" / name, name.encode())
-        sample = base / "samples" / "demo"
-        sample.mkdir(parents=True)
-        if scripts:
-            (sample / "assets" / "enemies").mkdir(parents=True)
-            (sample / "assets" / "enemies" / "Slime.cs").write_text("class Slime {}", encoding="utf-8")
-        copy = base / "root" / "demo"
-        copy.mkdir(parents=True)
-        shots.stage_game_assembly(editor, sample, copy)
-        return copy
-
-    def test_the_built_assembly_and_its_companions_go_to_the_copy_s_managed_folder(self) -> None:
-        copy = self.stage()
-        self.assertEqual(sorted(path.name for path in (copy / "managed").iterdir()), sorted(GAME_FILES))
-        self.assertEqual((copy / "managed" / "Game.dll").read_bytes(), b"Game.dll")
-
-    def test_the_runtimeconfig_the_build_writes_stays_behind(self) -> None:
-        # stage_sample_project copies no runtimeconfig either: the host never reads a game's own (F447).
-        copy = self.stage(built=GAME_FILES + ("Game.runtimeconfig.json",))
-        self.assertEqual(sorted(path.name for path in (copy / "managed").iterdir()), sorted(GAME_FILES))
-
-    def test_a_missing_companion_is_passed_over(self) -> None:
-        copy = self.stage(built=("Game.dll",))
-        self.assertEqual([path.name for path in (copy / "managed").iterdir()], ["Game.dll"])
-
-    def test_a_sample_with_scripts_and_no_built_assembly_fails(self) -> None:
-        for built in ((), ("Game.pdb", "Game.deps.json")):  # the companions alone run nothing
-            with self.subTest(built=built), self.assertRaisesRegex(
-                    ValueError, "holds no samples/demo/managed/Game.dll, so the scripts of demo would not run"):
-                self.stage(built=built)
-
-    def test_a_sample_without_scripts_needs_no_assembly(self) -> None:
-        copy = self.stage(built=(), scripts=False)
-        self.assertFalse((copy / "managed").exists())
 
 
 class RunRootTests(TestCase):
@@ -1727,21 +1695,98 @@ class RunTests(TestCase):
         self.assertEqual(killed.call_count, 0, "the editor was killed after waiting out its quit")
         self.assertEqual(problems, [])
 
-    def test_a_page_whose_sample_has_scripts_and_no_built_assembly_fails_before_the_editor_starts(self) -> None:
+    def run_scripted(self, capture: FakeCapture | None = None, between: tuple = (), **environment: str):
+        """Takes a page of a sample with a script, its two shots with the steps 'between' them; its problems and the
+        requests sent."""
         project = self.tree.root / "samples" / "demo"
         write_json(project / "project.json", {"name": "demo"})
-        (project / "assets").mkdir()
-        (project / "assets" / "Game.cs").write_text("class Game {}", encoding="utf-8")
+        for folder in ("scripts", "assets"):
+            (project / folder).mkdir()
+            (project / folder / "Game.cs").write_text("class Game {}", encoding="utf-8")
         self.source = self.tree.page("tour", commands={"project": "samples/demo", "requests": [
-            {"shot": "main-window"}, {"shot": "inspector", "crop": INSPECTOR_CROP}]})
-        summary, problems, review = self.run_page()
+            {"shot": "main-window"}, *between, {"shot": "inspector", "crop": INSPECTOR_CROP}]})
+        _, problems, _ = self.run_page(capture, **environment)
+        return problems, [request["cmd"] for request in self.tree.recorded()["requests"]]
+
+    def test_a_sample_s_scripts_are_compiled_and_loaded_before_the_first_step(self) -> None:
+        # The editor loads no assembly but its own build, so without this the pictures would show no script running.
+        problems, sent = self.run_scripted()
+        self.assertEqual(problems, [])
+        self.assertEqual(sent[:4], ["editor.wait_frames", "script.compile", "script.reload", "editor.layout.reset"])
+
+    def test_no_picture_is_taken_before_the_editor_says_the_scripts_are_loaded(self) -> None:
+        # The build goes on until the tool has looked at the pointer's guard a few times: it is waiting then.
+        built = pathlib.Path(self.folder.name) / "built"
+        record = self.tree.record
+
+        class WaitingPointer(FakePointer):
+            def check(self) -> None:
+                super().check()
+                try:
+                    requests = json.loads(record.read_text(encoding="utf-8"))["requests"]
+                except (OSError, ValueError):
+                    return  # the stand-in is writing it: the next look reads it
+                if requests and requests[-1]["cmd"] == "script.compile":
+                    self.capture.waited += 1
+                    if self.capture.waited == 3:
+                        built.touch()
+
+        class BuildingCapture(FakeCapture):
+            waited = 0
+            sent_before_pictures = None
+
+            def pointer(self, window: str) -> FakePointer:
+                return WaitingPointer(self, window)
+
+            def capture(self, window: str, cursor: bool = False) -> docs_window.Picture:
+                if self.sent_before_pictures is None:
+                    requests = json.loads(record.read_text(encoding="utf-8"))["requests"]
+                    self.sent_before_pictures = [request["cmd"] for request in requests]
+                return super().capture(window, cursor)
+
+        capture = BuildingCapture()
+        with unittest.mock.patch.object(shots, "COMPILE_TIMEOUT_SECONDS", 30):
+            problems, _ = self.run_scripted(capture, FAKE_EDITOR_HOLD=str(built))
+        self.assertEqual(problems, [])
+        self.assertGreaterEqual(capture.waited, 3)
+        self.assertIn("script.reload", capture.sent_before_pictures)
+
+    def test_no_picture_is_taken_of_a_changed_script_before_a_build_ended(self) -> None:
+        # The editor compiles by itself once a script has changed, so what it shows until then depends on the moment.
+        write = {"cmd": "script.write", "args": {"path": "Game.cs", "source": "class Game { int mSpeed; }"}}
+        problems, _ = self.run_scripted(between=(write,))
         self.assertEqual(len(problems), 1, problems)
-        self.assertIn("holds no samples/demo/managed/Game.dll, so the scripts of demo would not run in the pictures",
+        self.assertIn("the picture inspector would show the editor before it compiled a script that a step changed",
                       problems[0])
-        self.assertEqual((summary, review, self.notes), ("", [], []))
-        self.assertFalse(self.tree.record.exists())  # no editor started
-        self.assertFalse(self.root.exists())
-        self.assertEqual(list(self.images.glob("*.jxl")), [])
+        shutil.rmtree(self.tree.root / "samples" / "demo")
+        problems, _ = self.run_scripted(between=(write, {"cmd": "script.compile"}))
+        self.assertEqual(problems, [])
+
+    def test_scripts_that_are_never_loaded_fail_the_page_after_a_limit(self) -> None:
+        capture = FakeCapture()
+        with unittest.mock.patch.object(shots, "COMPILE_TIMEOUT_SECONDS", 1):
+            problems, sent = self.run_scripted(capture, FAKE_EDITOR_HOLD="forever")
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("the scripts of demo do not run: they were not loaded within 1 seconds "
+                      "(script.compile got no answer)", problems[0])
+        self.assertEqual(capture.windows, [])
+        self.assertNotIn("editor.layout.reset", sent)
+
+    def test_a_page_whose_scripts_do_not_run_fails(self) -> None:
+        for environment, why in (({"FAKE_EDITOR_FAIL": "script.compile"}, "script.compile failed: INVALID_ARGS"),
+                                 ({"FAKE_EDITOR_FAIL": "script.reload"}, "script.reload failed: INVALID_ARGS"),
+                                 ({"FAKE_EDITOR_CLASSES": "0"}, "script.reload loaded no class")):
+            with self.subTest(why=why):
+                shutil.rmtree(self.tree.root / "samples" / "demo", ignore_errors=True)
+                problems, sent = self.run_scripted(**environment)
+                self.assertEqual(len(problems), 1, problems)
+                self.assertIn(f"the scripts of demo do not run: {why}", problems[0])
+                self.assertNotIn("editor.layout.reset", sent)
+                self.assertEqual(list(self.images.glob("*.jxl")), [])
+
+    def test_a_page_without_scripts_compiles_nothing(self) -> None:
+        self.assertEqual(self.run_page()[1], [])
+        self.assertNotIn("script.compile", [request["cmd"] for request in self.tree.recorded()["requests"]])
 
     def test_a_page_whose_sample_lacks_a_downloaded_asset_fails_before_the_editor_starts(self) -> None:
         project = self.tree.root / "samples" / "demo"

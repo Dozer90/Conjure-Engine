@@ -714,6 +714,8 @@ TEST_SUITE("editor/scene_assets") {
         CHECK(entities() > before);         // OnCreate
         CHECK(editor.context().assets_of_scene().size() == 0);
         before = entities();
+        // script.reload loads the project's own build: a copy of the test scripts stands in for it.
+        editor_test::write_script_build(editor.project_directory(), "", "Debug", editor_test::test_scripts_assembly());
         (void) editor.ok("script.reload");
         CHECK(entities() > before);         // OnReload
         CHECK(editor.context().assets_of_scene().size() == 0);

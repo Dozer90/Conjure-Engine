@@ -1,6 +1,7 @@
 #include "conjure/editor/play_controller.h"
 
 #include "editor/core/component_access.h"
+#include "editor/core/script_build.h"
 
 #include "conjure/editor/command_registry.h"
 #include "conjure/editor/editor_context.h"
@@ -82,6 +83,11 @@ namespace conjure::editor {
               "play.start: a project.open is pending; play after the engine has restarted"
             );
         }
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+        if (script_build *scripts = mContext->scripts(); scripts != nullptr) {
+            CONJURE_TRY(scripts->allow_play());
+        }
+#endif
         // A script can load any asset, and one whose import waits would be imported inside that load.
         if (mContext->imports().running()) {
             return core::make_error(

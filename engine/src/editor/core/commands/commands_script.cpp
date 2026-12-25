@@ -1,6 +1,7 @@
 #include "editor/core/commands/command_support.h"
 #include "editor/core/commands/script_files.h"
 #include "editor/core/component_access.h"
+#include "editor/core/script_build.h"
 #include "editor/core/script_source.h"
 #include "editor/script_templates.h"
 
@@ -489,7 +490,7 @@ namespace conjure::editor::support {
         /// One build of the scripts: what it is made from, taken before it starts, so a file saved while it runs makes
         /// the result outdated.
         /// </summary>
-        struct script_build {
+        struct started_build {
             std::string configuration = "";
             std::vector<engine::project_script> scripts = {};
             engine::script_build_inputs inputs = {};
@@ -629,7 +630,7 @@ namespace conjure::editor::support {
         /// when it doesn't say what it compiled and for a compiled file the Assets panel can't show:
         /// engine::check_script_places() saw the scripts before the build only.
         /// </summary>
-        [[nodiscard]] core::result<void> check_finished_build(editor_context &context, script_build &build) {
+        [[nodiscard]] core::result<void> check_finished_build(editor_context &context, started_build &build) {
             const core::result<engine::script_build_list> list = engine::read_script_build_list(build.listFile);
             if (!list.has_value()) {
                 return core::error(
@@ -657,6 +658,9 @@ namespace conjure::editor::support {
             core::result<void> noted = core::result<void>::success();
             if (references.has_value()) {
                 build.inputs.references = std::move(references).value();
+                if (context.scripts() != nullptr && !context.scripts()->settle_inputs(build.inputs)) {
+                    return core::result<void>::success();   // no note, so this build is outdated
+                }
                 noted = engine::write_script_build_note(project.root, build.assembly, build.inputs);
             } else {
                 noted = references.get_error();
@@ -687,14 +691,16 @@ namespace conjure::editor::support {
                 std::unique_ptr<scripting::managed_build_runner> mRunner = nullptr;
                 std::shared_ptr<std::optional<scripting::build_report>> mReport = nullptr;
                 std::shared_ptr<void> mBusyToken = nullptr;
-                script_build mBuild = {};
+                started_build mBuild = {};
                 std::filesystem::path mWorkingDirectory = {};    // where dotnet build ran, and where the probe runs
+                u32 mClientId = 0;
                 async_reply mReply = {};
                 core::jobs::job_system *mJobs = nullptr;    // running: the probe gets a thread; else it runs inline
                 std::shared_ptr<probe_slot> mProbe = std::make_shared<probe_slot>();
                 std::unique_ptr<core::jobs::dedicated_thread> mProbeThread{};
-                bool mChecked = false;
+                std::stop_source mProbeStop = {};
                 bool mProbeStarted = false;
+                bool mIsNoted = false;      // the editor's own state has the report
                 bool mReleased = false;
 
             public:
@@ -702,9 +708,10 @@ namespace conjure::editor::support {
                   std::unique_ptr<scripting::managed_build_runner> runner,
                   std::shared_ptr<std::optional<scripting::build_report>> report,
                   std::shared_ptr<void> busyToken,
-                  script_build build,
+                  started_build build,
                   std::filesystem::path workingDirectory,
                   core::jobs::job_system *jobs,
+                  u32 clientId,
                   async_reply reply
                 ) :
                     mRunner(std::move(runner)),
@@ -712,11 +719,12 @@ namespace conjure::editor::support {
                     mBusyToken(std::move(busyToken)),
                     mBuild(std::move(build)),
                     mWorkingDirectory(std::move(workingDirectory)),
+                    mClientId(clientId),
                     mReply(reply),
                     mJobs(jobs) {}
 
                 ~compile_task() override {
-                    wait_for_probe();
+                    stop_dotnet();
                     if (mReply.is_valid()) {
                         mReply.fail(protocol_error_code::CANCELLED, "script.compile was dropped before it finished");
                     }
@@ -731,24 +739,28 @@ namespace conjure::editor::support {
                         return false;
                     }
                     scripting::build_report &report = **mReport;
-                    if (!report.succeeded) {
-                        mBuild.lock.release();
-                    } else if (!mChecked) {
-                        mChecked = true;
-                        const core::result<void> checked = check_finished_build(context, mBuild);
-                        if (checked.has_value()) {
-                            // script.reload's default assembly is the output of this build.
-                            context.set_last_script_configuration(mBuild.configuration);
-                        } else {
-                            scripting::build_diagnostic refusal = {};
-                            refusal.isError = true;
-                            refusal.message = std::string(checked.get_error().message());
-                            report.diagnostics.push_back(std::move(refusal));
-                            report.succeeded = false;
+                    if (!mIsNoted) {
+                        mIsNoted = true;
+                        if (report.succeeded) {
+                            const core::result<void> checked = check_finished_build(context, mBuild);
+                            if (checked.has_value()) {
+                                // script.reload loads the output of this build.
+                                context.set_last_script_configuration(mBuild.configuration);
+                            } else {
+                                scripting::build_diagnostic refusal = {};
+                                refusal.isError = true;
+                                refusal.message = std::string(checked.get_error().message());
+                                report.diagnostics.push_back(std::move(refusal));
+                                report.succeeded = false;
+                            }
                         }
                         mBuild.lock.release();
+                        if (context.scripts() != nullptr) {
+                            context.scripts()->build_finished(report);
+                        }
                     }
                     if (!mReply.is_valid()) {
+                        reply(context, answer_of_build(report));    // nobody waits, but the editor's own state does
                         return true;
                     }
                     const bool ran = report.launch.has_value() ||
@@ -756,14 +768,14 @@ namespace conjure::editor::support {
                     // Owner decision OWN-INSTALL: the .NET SDK is an optional download, so a machine without a usable
                     // one is told the version global.json asks for and Microsoft's download page.
                     if (!ran) {
-                        mReply.fail(
-                          protocol_error_code::NOT_AVAILABLE,
-                          engine::missing_dotnet_sdk_message(std::format(
-                            "'{}' could not be started ({})",
-                            mRunner->dotnet_executable(),
-                            report.launch.get_error().message()
-                          ))
-                        );
+                        if (context.scripts() != nullptr) {
+                            context.scripts()->sdk_missing();
+                        }
+                        reply(context, no_sdk(engine::missing_dotnet_sdk_message(std::format(
+                          "'{}' could not be started ({})",
+                          mRunner->dotnet_executable(),
+                          report.launch.get_error().message()
+                        ))));
                         return true;
                     }
                     if (suggests_missing_sdk(report)) {
@@ -775,22 +787,31 @@ namespace conjure::editor::support {
                         }
                         const core::result<std::string> &sdk = **mProbe;
                         if (!sdk.has_value()) {
-                            mReply.fail(protocol_error_code::NOT_AVAILABLE, sdk.get_error().message());
+                            if (context.scripts() != nullptr) {
+                                context.scripts()->sdk_missing();
+                            }
+                            reply(context, no_sdk(std::string(sdk.get_error().message())));
                             return true;
                         }
                     }
-                    answer(context, report);
+                    protocol_response answer = answer_of_build(report);
+                    context.events().emit(
+                      editor_event::SCRIPT_COMPILED,
+                      answer.ok ? answer.result : answer.errorDetails
+                    );
+                    reply(context, std::move(answer));
                     return true;
                 }
 
                 /// <summary>
-                /// Waits for the build and the SDK probe while the engine's job system still runs, then fails a
-                /// pending reply with CANCELLED; the next tick() reports the task finished.
+                /// Ends the build or the SDK probe while the engine's job system still runs, then fails a pending reply
+                /// with CANCELLED; the next tick() reports the task finished. The note of the last build stays as it
+                /// is, so the scripts are compiled again when the project is opened next.
                 /// </summary>
                 void release_engine(editor_context &context) override {
                     (void) context;
-                    mRunner->wait();
-                    wait_for_probe();
+                    stop_dotnet();
+                    mBuild.lock.release();
                     mReleased = true;
                     if (mReply.is_valid()) {
                         mReply.fail(protocol_error_code::CANCELLED, "the engine stopped before script.compile ended");
@@ -809,9 +830,9 @@ namespace conjure::editor::support {
                     const std::shared_ptr<probe_slot> probe = mProbe;
                     const std::string dotnet = mRunner->dotnet_executable();
                     const std::filesystem::path directory = mWorkingDirectory;
-                    auto work = [probe, dotnet, directory]() {
+                    auto work = [probe, dotnet, directory, stop = mProbeStop.get_token()]() {
                         const core::result<std::string> found =
-                          engine::find_dotnet_sdk(dotnet, directory, SDK_PROBE_TIMEOUT_SECONDS);
+                          engine::find_dotnet_sdk(dotnet, directory, SDK_PROBE_TIMEOUT_SECONDS, stop);
                         core::jobs::post_to_main_thread([probe, found]() {
                             *probe = found;
                         });
@@ -828,53 +849,96 @@ namespace conjure::editor::support {
                     );
                 }
 
-                void wait_for_probe() {
+                /// <summary>
+                /// Kills the dotnet that runs, if any, and waits until its thread is done.
+                /// </summary>
+                void stop_dotnet() {
+                    mRunner->cancel();
+                    mProbeStop.request_stop();
+                    mRunner->wait();
                     if (mProbeThread != nullptr) {
                         mProbeThread->join();
                         mProbeThread.reset();
                     }
                 }
 
-                /// <summary>
-                /// Emits SCRIPT_COMPILED with the build's verdict and answers with it: the result when it succeeded,
-                /// COMPILE_FAILED carrying it when it did not.
-                /// </summary>
-                void answer(editor_context &context, const scripting::build_report &report) {
-                    core::json::document diagnostics = core::json::document::array();
-                    for (const scripting::build_diagnostic &diagnostic : report.diagnostics) {
-                        diagnostics.push_back(core::json::object({
-                          {"file", std::string_view(diagnostic.file)},
-                          {"line", diagnostic.line},
-                          {"column", diagnostic.column},
-                          {"severity", diagnostic.isError ? "error" : "warning"},
-                          {"code", std::string_view(diagnostic.code)},
-                          {"message", std::string_view(diagnostic.message)},
-                        }));
+                [[nodiscard]] static protocol_response no_sdk(std::string message) {
+                    protocol_response answer = {};
+                    answer.errorCode = protocol_error_code::NOT_AVAILABLE;
+                    answer.errorMessage = std::move(message);
+                    return answer;
+                }
+
+                void reply(editor_context &context, protocol_response answer) {
+                    if (context.scripts() != nullptr) {
+                        context.scripts()->build_answered(answer, mClientId);
                     }
-                    core::json::document result = core::json::object({
-                      {"succeeded", report.succeeded},
-                      {"timedOut", report.timedOut},
-                      {"exitCode", report.exitCode},
-                      {"diagnostics", diagnostics},
-                      {"errors", report.error_count()},
-                      {"warnings", report.warning_count()},
-                      {"durationMs", report.elapsedSeconds * 1000.0},
-                    });
-                    context.events().emit(editor_event::SCRIPT_COMPILED, result);
-                    if (!report.succeeded) {
-                        const bool isRefused = mChecked;    // dotnet succeeded, and its build is not used
-                        mReply.fail(
-                          protocol_error_code::COMPILE_FAILED,
-                          isRefused ? report.diagnostics.back().message : std::format(
-                            "dotnet build exited with {} ({} error(s))",
-                            report.exitCode,
-                            report.error_count()
-                          ),
-                          std::move(result)
-                        );
+                    if (!mReply.is_valid()) {
                         return;
                     }
-                    mReply.succeed(std::move(result));
+                    if (answer.ok) {
+                        mReply.succeed(std::move(answer.result));
+                    } else {
+                        mReply.fail(answer.errorCode, answer.errorMessage, std::move(answer.errorDetails));
+                    }
+                }
+        };
+#endif
+
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+        core::result<command_outcome> script_compile(command_invocation &invocation);
+
+        /// <summary>
+        /// A script.compile that arrived while the editor compiled by itself: it runs once that build has ended.
+        /// </summary>
+        class next_compile_task final : public frame_task {
+            private:
+                std::shared_ptr<void> mPlace = nullptr;
+                core::json::document mArgs = {};
+                u32 mClientId = 0;
+                async_reply mReply = {};
+
+            public:
+                next_compile_task(
+                  std::shared_ptr<void> place,
+                  core::json::document args,
+                  u32 clientId,
+                  const async_reply &reply
+                ) :
+                    mPlace(std::move(place)),
+                    mArgs(std::move(args)),
+                    mClientId(clientId),
+                    mReply(reply) {}
+
+                ~next_compile_task() override = default;
+
+            public:
+                bool tick(editor_context &context) override {
+                    if (!mReply.is_valid()) {
+                        return true;
+                    }
+                    if (context.script_compile_pending()) {
+                        return false;
+                    }
+                    const core::json::value args = mArgs.root();
+                    command_invocation invocation = {
+                        .context = context,
+                        .args = args,
+                        .clientId = mClientId,
+                        .reply = mReply,
+                    };
+                    const core::result<command_outcome> started = script_compile(invocation);
+                    if (!started.has_value()) {
+                        mReply.fail(classify_error(started.get_error()), started.get_error().message());
+                    }
+                    return true;
+                }
+
+                void release_engine(editor_context &context) override {
+                    (void) context;
+                    if (mReply.is_valid()) {
+                        mReply.fail(protocol_error_code::CANCELLED, "the engine stopped before script.compile began");
+                    }
                 }
         };
 #endif
@@ -891,11 +955,35 @@ namespace conjure::editor::support {
                 );
             }
             if (context.script_compile_pending()) {
-                return core::make_error(protocol_error_code::BUSY, "a script.compile is still running");
+                std::shared_ptr<void> place =
+                  context.scripts() != nullptr ? context.scripts()->reserve_next_build() : nullptr;
+                if (place == nullptr) {
+                    return core::make_error(protocol_error_code::BUSY, "a script.compile is still running");
+                }
+                // The build it waits for has a limit of its own, and so has the one that follows.
+                invocation.reply.exempt_from_timeout();
+                context.add_frame_task(std::make_unique<next_compile_task>(
+                  std::move(place),
+                  core::json::document::from_value(invocation.args),
+                  invocation.clientId,
+                  invocation.reply
+                ));
+                return command_outcome{};
             }
             CONJURE_TRY_ASSIGN(const script_project project, require_script_project(context));
+            const std::filesystem::path artifacts = engine::script_artifacts_folder(project.root);
+            std::string tooDeep =
+              engine::deep_build_folder_message(artifacts / "obj", "folder .conjure/scripts/obj of this project");
+            if (!tooDeep.empty()) {
+                return not_available(std::move(tooDeep));
+            }
+            started_build build = {};
+            // First of all: while another editor compiles the project, this one asks every second.
+            CONJURE_TRY_ASSIGN(build.lock, lock_script_build(artifacts));
             const std::vector<std::filesystem::path> strays = engine::find_stray_scripts(project.root, project.assets);
-            if (!strays.empty()) {
+            const bool tellsStrays = context.scripts() == nullptr ||
+              context.scripts()->tells_strays(strays, invocation.clientId);
+            if (!strays.empty() && tellsStrays) {
                 CONJURE_LOG_WARN(LOG_EDITOR, "{}", engine::stray_scripts_message(strays, project.assetsFolder));
             }
             // Before the build replaces the one that is there.
@@ -906,7 +994,6 @@ namespace conjure::editor::support {
             if (!usable.has_value()) {
                 return core::make_error(protocol_error_code::COMPILE_FAILED, usable.get_error().message());
             }
-            script_build build = {};
             build.configuration = std::string(configuration);
             for (engine::project_script &script : project.scripts()) {
                 std::error_code ignored = {};
@@ -928,13 +1015,6 @@ namespace conjure::editor::support {
                   project.assetsFolder
                 ));
             }
-            const std::filesystem::path artifacts = engine::script_artifacts_folder(project.root);
-            std::string tooDeep =
-              engine::deep_build_folder_message(artifacts / "obj", "folder .conjure/scripts/obj of this project");
-            if (!tooDeep.empty()) {
-                return not_available(std::move(tooDeep));
-            }
-            CONJURE_TRY_ASSIGN(build.lock, lock_script_build(artifacts));
             const std::filesystem::path projectFile = project.project_file();
             CONJURE_TRY(ensure_game_project(invocation, project));
             // A project file written before Conjure.Ui existed gains its reference, without which a script that names
@@ -1031,6 +1111,9 @@ namespace conjure::editor::support {
             request.workingDirectory = project.root;
             using report_slot = std::optional<scripting::build_report>;
             std::shared_ptr<report_slot> report = std::make_shared<report_slot>();
+            if (context.scripts() != nullptr) {
+                context.scripts()->build_started(build.inputs);
+            }
             runner->build(request, [report](const scripting::build_report &finished) {
                 *report = finished;
             });
@@ -1043,6 +1126,7 @@ namespace conjure::editor::support {
               std::move(build),
               request.workingDirectory,
               context.engine_context().jobs,
+              invocation.clientId,
               invocation.reply
             ));
             return command_outcome{};
@@ -1052,38 +1136,6 @@ namespace conjure::editor::support {
 #endif
         }
 
-#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
-        /// <summary>
-        /// After script.reload loaded the last build's output by default: one WARN when project.json's
-        /// scripting.assembly names another file. The build never writes that file, so the next start (and its
-        /// hot reload watch) loads it, not this build (code sweep L-hands-4). Nothing is copied over it: it is the
-        /// project's own file, and a CMake build such as feature_test's may own it.
-        /// </summary>
-        void warn_if_build_is_not_the_configured_assembly(
-          const editor_context &context,
-          const std::filesystem::path &loaded
-        ) {
-            const engine::project *project = context.project();
-            if (project == nullptr || project->description().scripting.gameAssembly.empty()) {
-                return;
-            }
-            const std::filesystem::path configured =
-              project_relative_path(context, project->description().scripting.gameAssembly);
-            std::error_code ignored = {};
-            if (configured.lexically_normal() == loaded.lexically_normal() ||
-                std::filesystem::equivalent(core::native_path(configured), core::native_path(loaded), ignored)) {
-                return;
-            }
-            CONJURE_LOG_WARN(
-              LOG_EDITOR,
-              "script.reload loaded the last build's output '{}', but project.json's scripting.assembly names '{}', "
-              "which script.compile does not write: the next start loads that file, not this build",
-              loaded.generic_string(),
-              configured.generic_string()
-            );
-        }
-#endif
-
         core::result<command_outcome> script_reload(command_invocation &invocation) {
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
             editor_context &context = invocation.context;
@@ -1091,25 +1143,14 @@ namespace conjure::editor::support {
             if (runtime == nullptr || !context.can_run_scripts()) {
                 return not_available("the scripting runtime is not running");
             }
-            // An explicit assembly wins. Otherwise a script.compile that succeeded makes its output the default
-            // (code sweep L-hands-4): the loaded assembly is the one project.json named at startup, which the build
-            // does not write when scripting.assembly names another file. Before any build, the loaded assembly is
-            // reloaded, and the Debug output is the default only when none is loaded.
-            const bool buildDefault = !invocation.args.contains("assembly") && context.script_build_succeeded();
-            std::filesystem::path assembly = buildDefault ? std::filesystem::path() : runtime->assembly_path();
-            if (invocation.args.contains("assembly")) {
-                assembly = project_relative_path(context, string_or(invocation.args, "assembly", ""));
+            script_build *scripts = context.scripts();
+            if (scripts == nullptr) {
+                return not_available("the editor does not look after a project's scripts here");
             }
-            if (assembly.empty()) {
-                // The output of the last successful script.compile (bin/<configuration>/Game.dll).
-                if (context.project() == nullptr) {
-                    return core::make_error(protocol_error_code::PROJECT_NOT_OPEN, "scripts live in a project");
-                }
-                assembly = engine::built_game_assembly(
-                  context.project()->root_directory(),
-                  context.last_script_configuration()
-                );
+            if (context.project() == nullptr) {
+                return core::make_error(protocol_error_code::PROJECT_NOT_OPEN, "scripts live in a project");
             }
+            const std::filesystem::path assembly = scripts->assembly();
             std::error_code probe = {};
             if (!std::filesystem::is_regular_file(core::native_path(assembly), probe)) {
                 // Nothing there is a build that never ran; something there that is not a file (a directory named
@@ -1123,15 +1164,14 @@ namespace conjure::editor::support {
                 }
                 return unusable;
             }
+            CONJURE_TRY(scripts->require_current());
             const core::result<void> reloaded = runtime->is_assembly_loaded()
               ? runtime->reload_game_assembly(assembly)
               : runtime->load_game_assembly(assembly);
             if (!reloaded.has_value()) {
                 // The file exists, so the build did its part: the runtime could not load what it produced.
+                scripts->load_failed();
                 return core::make_error(protocol_error_code::IO_ERROR, reloaded.get_error().message());
-            }
-            if (buildDefault) {
-                warn_if_build_is_not_the_configured_assembly(context, assembly);
             }
             const scripting::script_runtime_stats stats = runtime->stats();
             core::json::document result = core::json::object({
@@ -1504,11 +1544,10 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "script.reload",
-            "Reloads the game assembly (hot reload) through the script runtime; a relative assembly path is "
-            "relative to the project root. Without one it loads the output of the last script.compile that succeeded "
-            "(.conjure/scripts/bin/<configuration>/Game.dll); before any such build it reloads the assembly already "
-            "loaded, or the Debug output when none is.",
-            R"({"type":"object","properties":{"assembly":{"type":"string"}}})",
+            "Loads the output of the last script.compile that succeeded into the script runtime (hot reload), or the "
+            "Debug output before any. STALE_STATE when a script, the project file or a referenced DLL has changed "
+            "since: run script.compile first.",
+            R"({"type":"object"})",
             R"({"type":"object","properties":{"assembly":{"type":"string"},"reloadCount":{"type":"integer"},)"
             R"("classes":{"type":"integer"}}})",
             command_flags::REQUIRES_PROJECT,

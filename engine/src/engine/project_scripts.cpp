@@ -898,6 +898,14 @@ core::result<std::vector<script_build_input>> conjure::engine::hash_used_referen
     return references;
 }
 
+std::optional<script_build_input> conjure::engine::rewritten_script_build_input(const script_build_input &input) {
+    if (is_untouched(input)) {
+        return std::nullopt;
+    }
+    core::result<script_build_input> now = hash_input(input.path);
+    return now.has_value() ? std::optional<script_build_input>(std::move(now).value()) : std::nullopt;
+}
+
 core::result<void> conjure::engine::write_script_build_note(
   const std::filesystem::path &projectRoot,
   const std::filesystem::path &assembly,

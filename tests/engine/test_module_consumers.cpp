@@ -12,6 +12,7 @@
 #include "conjure/assets/asset_type_registry.h"
 #include "conjure/assets/asset_types.h"
 #include "conjure/assets/cooked_blob.h"
+#include "conjure/core/error.h"
 #include "conjure/core/event_bus.h"
 #include "conjure/core/jobs/dedicated_thread.h"
 #include "conjure/core/jobs/job_system.h"
@@ -1743,6 +1744,22 @@ TEST_SUITE("engine/module_consumers") {
         modules::reload_context keptReload = {};
         keeping.detach(kept.id, &keptReload);
         CHECK(keeping.managed_reload_count() == 1);
+
+        // The editor's check refuses a file that is not the current build: the scripts stay, and a WARN says why.
+        CHECK(logs.count(core::log_level::WARN) == 0);
+        runtime.set_load_check([](const std::filesystem::path &) -> core::result<void> {
+            return core::make_error(core::error_code::INVALID_STATE, "the build is outdated");
+        });
+        consumer_fixture refused = {};
+        scripting_module_consumer refusing(&runtime);
+        refusing.attach(refused.id, *refused.context, refused.set);
+        modules::reload_context refusedReload = {};
+        refusing.detach(refused.id, &refusedReload);
+        CHECK(runtime.is_assembly_loaded());
+        CHECK(logs.contains(
+          core::log_level::WARN,
+          "the scripts were not loaded again after a native module changed: the build is outdated"
+        ));
 
         // The scripting subsystem clears the pointer before it destroys the runtime (disable or shutdown).
         consumer_fixture cleared = {};

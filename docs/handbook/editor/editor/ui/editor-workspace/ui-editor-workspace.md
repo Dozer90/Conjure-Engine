@@ -614,6 +614,13 @@ class CONJURE_API editor_workspace
 
 <p>&quot;Move the scripts into assets?&quot; while the context&#x27;s <code>script_move_prompt()</code> has something to move: the files, the move itself (<code>project.move_scripts</code>, whose refusal the question shows) and &quot;Not now&quot;. The scripts are compiled once they were moved, as Assets &gt; Compile scripts does.</p>
 
+#### `draw_script_wait` {#function-draw-script-wait}
+
+<div class="function-declaration" id="function-draw-script-wait-1"><pre><code><span class="k">void</span> draw_script_wait(
+    <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
+<p>The dialog of a Play that waits for the scripts to be compiled (<code><a href="../../editor-application.html">script_build</a></code>): its Cancel drops Play and lets the build finish. It opens after half a second.</p>
+
 #### `draw_tab_menu` {#function-draw-tab-menu}
 
 <div class="function-declaration" id="function-draw-tab-menu-1"><pre><code><span class="k">void</span> draw_tab_menu(
@@ -684,6 +691,13 @@ class CONJURE_API editor_workspace
 #### `layout_save_due` {#function-layout-save-due}
 
 <div class="function-declaration" id="function-layout-save-due-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <span class="k">bool</span> layout_save_due() <span class="k">noexcept</span>;</code></pre></div>
+
+#### `load_compiled_scripts` {#function-load-compiled-scripts}
+
+<div class="function-declaration" id="function-load-compiled-scripts-1"><pre><code>[[<span class="na">nodiscard</span>]] std::string load_compiled_scripts(
+    <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
+<p>Loads the build Compile scripts made. &quot;: 3 classes loaded&quot; for the line in the Console, or nothing when it was not loaded; the message box says why where the editor doesn&#x27;t compile again by itself.</p>
 
 #### `mark_layout_changed` {#function-mark-layout-changed}
 

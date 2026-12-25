@@ -26,6 +26,7 @@
 #include "conjure/engine/engine_context.h"
 #include "conjure/engine/export.h"
 #include "conjure/engine/project.h"
+#include "conjure/engine/project_scripts.h"
 #include "conjure/scene/hierarchy.h"
 #include "conjure/scene/prefab.h"
 #include "conjure/scene/scene.h"
@@ -664,20 +665,18 @@ TEST_SUITE("editor/commands_script") {
 
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
         // script.reload: a directory where the assembly is expected exists, so it is not "run script.compile first".
-        const protocol_response reload = editor.send(
-          "script.reload",
-          core::json::object({{"assembly", folder.generic_string()}})
-        );
-        REQUIRE_FALSE(reload.ok);
-        CHECK(reload.errorCode == protocol_error_code::IO_ERROR);
-        CHECK(reload.errorMessage.find("not a regular file") != std::string::npos);
-        const protocol_response unbuilt = editor.send(
-          "script.reload",
-          core::json::object({{"assembly", (folder / "Game.dll").generic_string()}})
-        );
+        const protocol_response unbuilt = editor.send("script.reload");
         REQUIRE_FALSE(unbuilt.ok);
         CHECK(unbuilt.errorCode == protocol_error_code::PATH_NOT_FOUND);
         CHECK(unbuilt.errorMessage.find("script.compile") != std::string::npos);
+        REQUIRE(std::filesystem::create_directories(
+          engine::built_game_assembly(editor.project_directory(), "Debug"),
+          ignored
+        ));
+        const protocol_response reload = editor.send("script.reload");
+        REQUIRE_FALSE(reload.ok);
+        CHECK(reload.errorCode == protocol_error_code::IO_ERROR);
+        CHECK(reload.errorMessage.find("not a regular file") != std::string::npos);
 #endif
     }
 
@@ -955,6 +954,7 @@ TEST_SUITE("editor/commands_script") {
         scan_assets(editor);
         const std::filesystem::path assembly =
           std::filesystem::path(CONJURE_EDITOR_TEST_FEATURE_TEST_MANAGED) / "Game.dll";
+        editor_test::write_script_build(editor.project_directory(), "", "Debug", assembly);
         const auto loaded_classes = [](const core::json::document &answer) {
             std::vector<std::string> classes = {};
             const core::json::value names = answer.root()["loadedClasses"];
@@ -968,7 +968,7 @@ TEST_SUITE("editor/commands_script") {
         // say.
         const core::json::document list = editor.ok("script.list");
         const std::vector<std::string> before = loaded_classes(list);
-        (void) editor.ok("script.reload", core::json::object({{"assembly", assembly.generic_string()}}));
+        (void) editor.ok("script.reload");
         const core::json::document reloaded = editor.ok("script.list");
         std::vector<std::string> listed = {};
         const core::json::value files = list.root()["scripts"];
@@ -1632,30 +1632,35 @@ TEST_SUITE("editor/commands_script") {
         editor_test::headless_editor editor = {};
         const core::json::document gc = editor.ok("script.gc");
         CHECK(gc.root().contains("zombies"));
-        const std::filesystem::path assembly = editor.project_directory() / ".conjure" / "scripts" / "bin" / "Game.dll";
-        const core::json::document args = core::json::object({{"assembly", assembly.generic_string()}});
-        // No build output yet: the reply says so instead of blaming a compilation that never ran (F511, F702).
-        const protocol_response missing = editor.send("script.reload", args);
+        // No build output yet: the reply says so instead of blaming a compilation that never ran (F511, F702). It is
+        // the Debug output that is missing until a compile succeeded.
+        const std::filesystem::path root = editor.context().project()->root_directory();
+        const protocol_response missing = editor.send("script.reload");
         REQUIRE_FALSE(missing.ok);
         CHECK(missing.errorCode == protocol_error_code::PATH_NOT_FOUND);
         CHECK(missing.errorMessage.find("script.compile") != std::string::npos);
-        // Without an assembly argument the default is the Debug output until a compile succeeded.
-        const protocol_response defaulted = editor.send("script.reload");
-        REQUIRE_FALSE(defaulted.ok);
-        CHECK(defaulted.errorCode == protocol_error_code::PATH_NOT_FOUND);
-        CHECK(defaulted.errorMessage.find(".conjure/scripts/bin/Debug/Game.dll") != std::string::npos);
+        const std::filesystem::path debug = engine::built_game_assembly(root, "Debug");
+        CHECK(missing.errorMessage.find(debug.generic_string()) != std::string::npos);
         // A compile that succeeded moves the default to its configuration's output.
         editor.context().set_last_script_configuration("Release");
         const protocol_response release = editor.send("script.reload");
         REQUIRE_FALSE(release.ok);
         CHECK(release.errorCode == protocol_error_code::PATH_NOT_FOUND);
-        CHECK(release.errorMessage.find(".conjure/scripts/bin/Release/Game.dll") != std::string::npos);
+        const std::filesystem::path built = engine::built_game_assembly(root, "Release");
+        CHECK(release.errorMessage.find(built.generic_string()) != std::string::npos);
+
+        // A file nobody can say was built from the project's scripts is not loaded.
+        write_file(built, "not really an assembly");
+        const protocol_response unknown = editor.send("script.reload");
+        REQUIRE_FALSE(unknown.ok);
+        CHECK(unknown.errorCode == protocol_error_code::STALE_STATE);
+        CHECK(unknown.errorMessage.find("run script.compile first") != std::string::npos);
 
         // The null host loads any file that exists. The first load of a fresh runtime is not a reload.
-        write_file(assembly, "not really an assembly");
-        const core::json::document first = editor.ok("script.reload", args);
-        const core::json::document second = editor.ok("script.reload", args);
-        CHECK(first.root()["assembly"].as_string() == assembly.generic_string());
+        editor_test::write_script_build(root, "", "Release");
+        const core::json::document first = editor.ok("script.reload");
+        const core::json::document second = editor.ok("script.reload");
+        CHECK(first.root()["assembly"].as_string() == built.generic_string());
         CHECK(second.root()["reloadCount"].as_u64() == first.root()["reloadCount"].as_u64() + 1);
     }
 #endif
@@ -1759,79 +1764,20 @@ TEST_SUITE("editor/commands_script") {
     }
 
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
-    TEST_CASE("regression - code sweep F187 script.reload reads a relative assembly path against the project root") {
+    TEST_CASE("regression - code sweep L-hands-4 a script.compile that succeeds makes script.reload load its output") {
+        // compile_task records a successful build and not a failed one. The fake dotnet stands in for the SDK: its
+        // build writes no assembly, so the test writes each one a real build would.
         editor_test::headless_editor editor = {};
         const std::filesystem::path root = editor.context().project()->root_directory();
-        const core::json::document args = core::json::object({{"assembly", ".conjure/scripts/bin/Game.dll"}});
-        const protocol_response missing = editor.send("script.reload", args);
-        REQUIRE_FALSE(missing.ok);
-        CHECK(missing.errorCode == protocol_error_code::PATH_NOT_FOUND);
-
-        // The null host loads any file that exists.
-        const std::filesystem::path assembly = root / ".conjure" / "scripts" / "bin" / "Game.dll";
-        write_file(assembly, "not really an assembly");
-        const core::json::document loaded = editor.ok("script.reload", args);
-        CHECK(std::filesystem::path(std::string(loaded.root()["assembly"].as_string())) == assembly);
-    }
-
-    TEST_CASE("regression - code sweep L-hands-4 script.reload after script.compile loads the new build when "
-              "scripting.assembly is custom") {
-        // The feature_test layout: project.json names managed/Game.dll, which script.compile never writes.
-        editor_test::headless_editor_options options = {};
-        options.extraProjectJson = "\"scripting\": {\"enabled\": true, \"assembly\": \"managed/Game.dll\"}";
-        editor_test::headless_editor editor(options);
-        const std::filesystem::path root = editor.project_directory();
-        const auto loaded_path = [](const core::json::document &reply) {
-            return std::filesystem::path(std::string(reply.root()["assembly"].as_string()));
-        };
-        constexpr std::string_view NOT_THE_BUILD = "scripting.assembly names";
-
-        // The scratch project has no file there at startup, so it is loaded the way startup loads it.
-        const std::filesystem::path configured = root / "managed" / "Game.dll";
-        write_file(configured, "the assembly project.json names");
-        const core::json::document named = core::json::object({{"assembly", "managed/Game.dll"}});
-        REQUIRE(loaded_path(editor.ok("script.reload", named)) == configured);
-        // Before any build, script.reload reloads the loaded assembly.
-        CHECK(loaded_path(editor.ok("script.reload")) == configured);
-        CHECK_FALSE(editor.log().contains(core::log_level::WARN, NOT_THE_BUILD));
-
-        // A script.compile that succeeded records its configuration (compile_task; the null host has no SDK). The
-        // next script.reload loads that build, not the stale assembly the engine loaded first, and WARNs that the
-        // next start loads managed/Game.dll.
-        const std::filesystem::path debug = built_game(editor, "Debug");
-        write_file(debug, "the Debug build");
-        editor.context().set_last_script_configuration("Debug");
-        CHECK(loaded_path(editor.ok("script.reload")) == debug);
-        CHECK(editor.log().contains(core::log_level::WARN, NOT_THE_BUILD));
-
-        // A later Release build is loaded, not the Debug build loaded by the reload before it.
-        const std::filesystem::path release = built_game(editor, "Release");
-        write_file(release, "the Release build");
-        editor.context().set_last_script_configuration("Release");
-        CHECK(loaded_path(editor.ok("script.reload")) == release);
-
-        // An explicit assembly still wins over the build's output.
-        CHECK(loaded_path(editor.ok("script.reload", named)) == configured);
-    }
-
-    TEST_CASE("regression - code sweep L-hands-4 a script.compile that succeeds makes script.reload load its output") {
-        // The case above records the build by hand; this one runs script.compile itself, so compile_task must record
-        // a successful build and must not record a failed one. The fake dotnet stands in for the SDK: its build
-        // exits as the replay says and writes no assembly, so the test writes each Game.dll a real build would.
-        editor_test::headless_editor_options options = {};
-        options.extraProjectJson = "\"scripting\": {\"enabled\": true, \"assembly\": \"managed/Game.dll\"}";
-        editor_test::headless_editor editor(options);
-        const std::filesystem::path root = editor.project_directory();
         (void) editor.ok("script.create", core::json::object({{"name", "Compiled"}}));
         const auto loaded_path = [](const core::json::document &reply) {
             return std::filesystem::path(std::string(reply.root()["assembly"].as_string()));
         };
-        const std::filesystem::path configured = root / "managed" / "Game.dll";
-        write_file(configured, "the assembly project.json names");
-        REQUIRE(loaded_path(editor.ok("script.reload", core::json::object({{"assembly", "managed/Game.dll"}}))) ==
-                configured);
+        const std::filesystem::path debug = engine::built_game_assembly(root, "Debug");
+        editor_test::write_script_build(root);
+        REQUIRE(loaded_path(editor.ok("script.reload")) == debug);
 
-        const std::filesystem::path release = built_game(editor, "Release");
+        const std::filesystem::path release = engine::built_game_assembly(root, "Release");
         write_file(release, "the Release build");
         const testing::temp_directory built("editor_script_compile_succeeds");
         editor_test::use_building_dotnet(editor, built);
@@ -1840,13 +1786,10 @@ TEST_SUITE("editor/commands_script") {
           editor.send("script.compile", core::json::object({{"configuration", "Release"}}));
         REQUIRE_MESSAGE(compiled.ok, compiled.errorMessage);
         CHECK(compiled.result.root()["succeeded"].as_bool(false));
-        CHECK(editor.context().script_build_succeeded());
         CHECK(editor.context().last_script_configuration() == "Release");
         CHECK(loaded_path(editor.ok("script.reload")) == release);
 
         // A failed build records nothing: the next script.reload still loads the last good build.
-        const std::filesystem::path debug = built_game(editor, "Debug");
-        write_file(debug, "a stale Debug build");
         const testing::temp_directory failing("editor_script_compile_fails");
         editor_test::use_fake_dotnet(editor, failing, "when build exit 1\necho 10.0.100\n");
         const protocol_response failed =
@@ -1857,25 +1800,27 @@ TEST_SUITE("editor/commands_script") {
         CHECK(loaded_path(editor.ok("script.reload")) == release);
     }
 
-    TEST_CASE("regression - code sweep L-hands-4 script.reload of the build does not warn when scripting.assembly "
-              "names the build's output") {
-        editor_test::headless_editor_options options = {};
-        options.extraProjectJson =
-          "\"scripting\": {\"enabled\": true, \"assembly\": \".conjure/scripts/bin/Debug/Game.dll\"}";
-        editor_test::headless_editor editor(options);
-        const std::filesystem::path debug = built_game(editor, "Debug");
-        write_file(debug, "the Debug build");
-        editor.context().set_last_script_configuration("Debug");
-        const core::json::document reloaded = editor.ok("script.reload");
-        CHECK(std::filesystem::path(std::string(reloaded.root()["assembly"].as_string())) == debug);
-        CHECK_FALSE(editor.log().contains(core::log_level::WARN, "scripting.assembly names"));
+    TEST_CASE("script.reload - names what changed since the build and takes no assembly") {
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path root = editor.context().project()->root_directory();
+        (void) editor.ok("script.create", core::json::object({{"name", "Compiled"}}));
+        editor_test::write_script_build(root);
+        (void) editor.ok("script.reload");
+        write_file(engine::game_project_file(root), "<Project Sdk=\"Microsoft.NET.Sdk\" />\n");
+        const protocol_response stale = editor.send("script.reload");
+        REQUIRE_FALSE(stale.ok);
+        CHECK(stale.errorCode == protocol_error_code::STALE_STATE);
+        CAPTURE(stale.errorMessage);
+        CHECK(stale.errorMessage.find("Game.csproj changed: run script.compile first") != std::string::npos);
+        CHECK(editor.fail(
+          "script.reload",
+          core::json::object({{"assembly", "managed/Game.dll"}})
+        ) == protocol_error_code::INVALID_ARGS);
     }
 
     TEST_CASE("regression - code sweep L-hands-4 project.open clears the build default of script.reload") {
         editor_test::headless_editor editor = {};
-        CHECK_FALSE(editor.context().script_build_succeeded());
         editor.context().set_last_script_configuration("Release");
-        CHECK(editor.context().script_build_succeeded());
         // Another project's build is not this one's.
         const conjure::testing::temp_directory other = {};
         const core::json::document where = core::json::object({{"path", other.path().generic_string()}});
@@ -1887,7 +1832,6 @@ TEST_SUITE("editor/commands_script") {
         (void) editor.ok("project.open", where);
         editor.pump(1);     // the engine restarts on the next frame
         REQUIRE(editor.ok("project.info").root()["name"].as_string() == "Other");
-        CHECK_FALSE(editor.context().script_build_succeeded());
         CHECK(editor.context().last_script_configuration() == "Debug");
     }
 #endif
@@ -2202,14 +2146,15 @@ TEST_SUITE("editor/commands_script") {
         SUBCASE("with the list of the build before") {
             write_file(list, std::format("script {}\n", (scripts_folder(editor) / "Mover.cs").generic_string()));
         }
-        const protocol_response response = editor.send("script.compile");
+        const protocol_response response =
+          editor.send("script.compile", core::json::object({{"configuration", "Release"}}));
         REQUIRE_FALSE(response.ok);
         CAPTURE(response.errorMessage);
         CHECK(response.errorCode == protocol_error_code::COMPILE_FAILED);
         CHECK(response.errorMessage.starts_with(
           "The build isn't used, because it doesn't say which scripts it compiled: "
         ));
-        CHECK_FALSE(editor.context().script_build_succeeded());
+        CHECK(editor.context().last_script_configuration() == "Debug");
         CHECK_FALSE(std::filesystem::exists(list));
     }
 
@@ -2226,14 +2171,15 @@ TEST_SUITE("editor/commands_script") {
           editor,
           {assets / "scripts" / "Mover.cs", assets / ".conjure" / "obj" / "Made.cs"}
         );
-        const protocol_response response = editor.send("script.compile");
+        const protocol_response response =
+          editor.send("script.compile", core::json::object({{"configuration", "Release"}}));
         REQUIRE_FALSE(response.ok);
         CAPTURE(response.errorMessage);
         CHECK(response.errorCode == protocol_error_code::COMPILE_FAILED);
         CHECK(response.errorMessage.starts_with(
           "assets://.conjure/obj/Made.cs can't be compiled, because the Assets panel can't list it: "
         ));
-        CHECK_FALSE(editor.context().script_build_succeeded());
+        CHECK(editor.context().last_script_configuration() == "Debug");
     }
 
     TEST_CASE("script.compile - answers BUSY while another editor compiles the project") {

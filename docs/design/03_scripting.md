@@ -537,9 +537,13 @@ registry. The catalog is owned by the ALC and dropped at unload (D9).
 
 ### 3.8 Hot reload (`hot_reload_controller`, main thread, frame boundary)
 
-Trigger: editor (file watcher on the game's `.cs` -> `managed_build_runner` -> on success `request()`), or
-command `script.reload`, or the controller's own watch on the output `.dll`. Requests are debounced
-200 ms and executed by `tick()` before the first script phase of the next frame:
+Trigger: an explicit `request()`, or the controller's own watch on the output `.dll` once a program gives it an
+interval; no program in this repository does, and `scripting.hot_reload` of `project.json` is not read yet (#407).
+Requests are debounced 200 ms and executed by `tick()` before the first script phase of the next frame. The editor does
+not use the controller: it compiles changed scripts and calls `reload_game_assembly` itself
+(04_editor.md 3.2), as `script.reload` does. `set_load_check` lets it refuse an assembly that is not the current
+build before anything changes, and `unload_game_assembly` runs the steps below with no classes when every script
+was deleted. The steps:
 
 1. `managed.load_game_assembly(path)` -> new collectible ALC B; catalog built; classes reported into the
    **staging** registry. Non-zero return -> log, discard staging, abort: the running game is untouched.

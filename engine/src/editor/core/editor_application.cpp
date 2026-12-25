@@ -1,6 +1,7 @@
 #include "conjure/editor/editor_application.h"
 
 #include "editor/core/export_note.h"
+#include "editor/core/script_build.h"
 
 #include "conjure/editor/editor_error.h"
 #include "conjure/editor/headless_runner.h"
@@ -53,6 +54,11 @@ namespace conjure::editor {
                 ~editor_tick_layer() override = default;
 
             public:
+                core::result<void> on_attach(engine::engine_context &context) override {
+                    mApplication->engine_starting(context);
+                    return core::result<void>::success();
+                }
+
                 void on_update(engine::engine_context &context) override {
                     (void) context;
                     mApplication->headless_tick();
@@ -222,6 +228,12 @@ namespace conjure::editor {
         // Only where somebody waits for the window: a script must find every asset imported when its first command
         // runs. background_imports imports what the start then puts off.
         desc.config.assets.deferStartupImports = run_by_a_person(options);
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+        // project.json's scripting.assembly is for conjure_runtime. The editor loads the build of the project's own
+        // scripts, and only while it is current (script_build). Without the module it stays: the engine then says that
+        // no script runs.
+        desc.config.scripting.gameAssembly.clear();
+#endif
 
         if (options.headless) {
             // Scripting on the null host so script.* commands work without .NET (docs 7); --dotnet keeps the
@@ -273,6 +285,9 @@ namespace conjure::editor {
         mUiFactory = std::move(uiFactory);
         mExecRequests.clear();
         mStartupProblem.clear();
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+        mScripts = std::make_unique<script_build>(compiles_scripts(options), options.compileScripts.value_or(false));
+#endif
         // Fail fast (decision D22): everything that can be wrong without an engine is checked before one starts.
         // The arguments and the project come first, so a bad flag or a missing project is still what is reported
         // when the command file is unusable as well. Only checked here, and the log file read from it: the
@@ -402,7 +417,22 @@ namespace conjure::editor {
         }
     }
 
+    void editor_application::engine_starting(engine::engine_context &context) {
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+        if (mScripts != nullptr) {
+            mScripts->attach(context);
+        }
+#else
+        (void) context;
+#endif
+    }
+
     void editor_application::engine_stopping() {
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+        if (mScripts != nullptr) {
+            mScripts->detach();
+        }
+#endif
         if (mContext != nullptr) {
             mContext->release_engine_work();
         }
@@ -558,6 +588,10 @@ namespace conjure::editor {
         return run_by_a_person(options);
     }
 
+    bool editor_application::compiles_scripts(const editor_options &options) noexcept {
+        return options.compileScripts.value_or(run_by_a_person(options));
+    }
+
     core::result<engine::application_desc> editor_application::make_startup_desc(const editor_options &options) {
         core::result<engine::application_desc> desc = make_engine_desc(options, options.projectPath);
         if (desc.has_value() || options.projectPath.empty() || !falls_back_to_start_screen(options)) {
@@ -614,6 +648,12 @@ namespace conjure::editor {
             mContext->rebind(*engine);
             mContext->look_for_old_scripts();
         }
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+        if (mScripts != nullptr) {
+            mContext->set_scripts(mScripts.get());
+            mScripts->bind(*mContext);
+        }
+#endif
         if (mContext->project() != nullptr) {
             repair_noted_export(mContext->project()->root_directory());
         }

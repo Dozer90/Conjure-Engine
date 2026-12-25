@@ -13,6 +13,7 @@
 #include <format>
 #include <optional>
 #include <span>
+#include <stop_token>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -266,7 +267,8 @@ std::string conjure::engine::deep_build_folder_message(const std::filesystem::pa
 core::result<std::string> conjure::engine::find_dotnet_sdk(
   std::string_view dotnet,
   const std::filesystem::path &workingDirectory,
-  f64 timeoutSeconds
+  f64 timeoutSeconds,
+  const std::stop_token &stop
 ) {
     std::string tooDeep = deep_build_folder_message(workingDirectory);
     if (!tooDeep.empty()) {
@@ -280,7 +282,7 @@ core::result<std::string> conjure::engine::find_dotnet_sdk(
     desc.mergeStderr = true;
     // The same quiet environment as every other dotnet command of the engine: no telemetry, no first-run banner.
     desc.environment = {{"DOTNET_CLI_TELEMETRY_OPTOUT", "1"}, {"DOTNET_NOLOGO", "1"}};
-    const core::result<core::process_result> ran = core::process::run(desc);
+    const core::result<core::process_result> ran = core::process::run(desc, stop);
     if (!ran.has_value()) {
         return missing_sdk(std::format("'{}' could not be started ({})", dotnet, ran.get_error().message()));
     }

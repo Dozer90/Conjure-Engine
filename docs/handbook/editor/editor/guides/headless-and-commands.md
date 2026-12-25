@@ -88,11 +88,12 @@ flags: a headless session already runs scripting (null host, or .NET with `--dot
 windowed session of a project whose `scripting.enabled` is false; together with `--no-scripting` it is
 `engine_error::BAD_ARGUMENTS`, exit code 3.
 
-Two members have no flag; an embedder or a test sets them, and each replaces a rule when set.
+Three members have no flag; an embedder or a test sets them, and each replaces a rule when set.
 `recordRecentProjects` decides whether the session records the projects it opens in the user's recent list (the
 rule: `records_recent_projects(options)`). `fallBackToStartScreen` decides whether a `--project` that cannot be
 opened leaves the session on the start screen instead of failing (the rule: `falls_back_to_start_screen(options)`).
-Both rules hold for a windowed editor run by a person: not `--headless`, `--exec` or `--export`.
+`compileScripts` decides whether changed scripts are compiled without being asked (the rule: `compiles_scripts(options)`).
+All three rules hold for a windowed editor run by a person: not `--headless`, `--exec` or `--export`.
 
 `editor_options_help()` is the usage
 text `--help` prints: the editor's options followed by the engine's (`engine::command_line_help()`, without the
@@ -259,22 +260,25 @@ both compare files, not spellings, so a scene opened as `Scenes/Main` on a volum
 registered as `scenes/main`. `viewport_aspect()` is the width / height the viewport panel last reported (16:9 until
 then, and headless): `view.pick` builds its ray with it when the request names no `aspect`. Main thread only.
 
-`script_compile_pending()` is true while a `script.compile` runs (a second one answers `BUSY`).
-`set_last_script_configuration(configuration)`, which the compile calls when it succeeds, records the build:
-`last_script_configuration()` names its configuration ("Debug" until a build succeeded) and `script_build_succeeded()`
-turns true. A `project.open` (`rebind`) resets both. They choose what `script.reload` without an `assembly` loads:
+`script_compile_pending()` is true while a `script.compile` runs. `set_last_script_configuration(configuration)`, which
+the compile calls when it succeeds, records the build: `last_script_configuration()` names its configuration ("Debug"
+until a build succeeded, and again after a `project.open`), and `script.reload` loads that configuration's output.
 
-| State | `script.reload {}` loads |
+`scripts()` is the state of that output (`script_build`, `engine/src/editor/core/script_build.h`): whether it belongs to
+the scripts, the project files and the DLLs as they are on disk. Only a build that does is loaded, by whichever way:
+
+| The build | What happens |
 |---|---|
-| `script_build_succeeded()` | `scripts/bin/<last_script_configuration()>/Game.dll`, the last build that succeeded |
-| no build yet, an assembly loaded | the loaded assembly again (at first the one `project.json`'s `scripting.assembly` named) |
-| no build yet, nothing loaded | `scripts/bin/Debug/Game.dll` |
+| is current | loaded when the project opens, before the startup scene; `script.reload` loads it again |
+| is outdated or missing | not loaded; `script.reload` and `play.start` answer `STALE_STATE` with the files that changed, or `PATH_NOT_FOUND` for `script.reload` when there is none |
+| was replaced by hand, or is another file | refused with `STALE_STATE`, also when a native module's reload asks for it |
 
-A build writes `scripts/bin/<configuration>/Game.dll`, never the file `scripting.assembly` names, and nothing copies
-it there: that file belongs to the project. So when a reload loads the build while `scripting.assembly` names
-another file, the editor logs a WARN (category `LOG_EDITOR`) naming both paths, on every such reload: the next
-start, and its hot-reload watch, load the configured file, not this build. The answer has no field for it; its
-`assembly` names the file that was loaded. A project without `scripting.assembly` gets no WARN.
+`project.json`'s `scripting.assembly` plays no part in the editor: `conjure_runtime` and an exported game read it.
+
+A window that a person runs compiles changed scripts by itself, a second after the last save, and Play waits for that
+build. A headless session compiles nothing by itself: a script runs `script.compile`, then `script.reload`, and with
+`--dotnet` `play.start` refuses to start on an outdated build. The null host starts Play whatever the scripts are. A
+`script.compile` that arrives during a build the window started waits for it; a second one answers `BUSY`.
 
 ## The command model
 

@@ -227,12 +227,14 @@ Attach script and Create prefab act on the entity that was primary as they opene
 they say "The entity is gone: select another one." Compile scripts and Create prefab wait for their answers through
 two `support::tracked_command`s, which `poll_script_requests` takes once per frame, before the dialogs draw:
 
-- Compile scripts: success sends `script.reload` with no assembly when a scripting runtime exists, so the running
-  scripts become the build just made (`scripts/bin/<configuration>/Game.dll`); a failed reload is a message. When
-  `project.json`'s `scripting.assembly` names another file, the reload logs a WARN naming both paths, because the
-  build never writes that file and the next start loads it, not this build. A `COMPILE_FAILED` whose
-  diagnostics hold at least one error opens Script errors. Any other failure, warnings alone or no diagnostics
-  included, is a message with the command's text, and `CANCELLED` (the engine went away) shows nothing.
+- Compile scripts: success sends `script.reload` when a scripting runtime exists, so the running scripts become the
+  build just made; a Play that waited for this build has loaded it already, and then nothing is sent. A failed reload is
+  a message, except `STALE_STATE`: a script was saved during the build. While editing, the editor compiles again by
+  itself. While playing it doesn't, so a message names the file: "Mover.cs was saved while the scripts were compiled, so
+  the game keeps its scripts. Choose Compile scripts again." A `COMPILE_FAILED` whose diagnostics hold at least one error
+  opens Script errors, as it does for a Play that waited for the build (`script_build::take_play_failure`); a Play that
+  waited for the menu's own build shows them once. Any other failure, warnings alone or no diagnostics included, is a
+  message with the command's text, and `CANCELLED` (the engine went away) shows nothing.
 - Create prefab: Create is disabled while the request waits. While the dialog is up, a refusal (at dispatch, or
   `STALE_STATE` at completion) stays in it and a success closes it. Cancel only closes the dialog, and the request
   still completes: a refusal after that becomes a message, and `CANCELLED` is silent.

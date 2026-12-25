@@ -37,6 +37,8 @@
 
 namespace conjure::editor {
 
+    class script_build;
+
     /// <summary>
     /// What a session does about the project its options name (decision D27), as
     /// editor_application::resolve_startup_project decides it. At most one of the two paths is set.
@@ -67,6 +69,7 @@ namespace conjure::editor {
             std::unique_ptr<editor_context> mContext = nullptr;
             std::unique_ptr<protocol_server> mServer = nullptr;
             project_trust mTrust = {};                              // which projects may be opened (D27)
+            std::unique_ptr<script_build> mScripts{};               // null without the scripting module
             std::optional<std::filesystem::path> mPendingProject = std::nullopt;
             std::vector<protocol_request> mExecRequests = {};       // the parsed --exec file, read by initialise()
             std::string mStartupProblem = "";                       // why --project could not be opened, or ""
@@ -131,6 +134,12 @@ namespace conjure::editor {
             /// The frame body outside a frame (tests): what the frame layer calls once per frame.
             /// </summary>
             void headless_tick();
+
+            /// <summary>
+            /// The engine has scanned the project's assets and opens no scene yet: the build of the project's scripts
+            /// is loaded when it belongs to their files. Called by the frame layer.
+            /// </summary>
+            void engine_starting(engine::engine_context &context);
 
             /// <summary>
             /// The engine is shutting down and has detached the editor's frame layer (shutdown(), the restart of
@@ -265,7 +274,8 @@ namespace conjure::editor {
             /// <summary>
             /// The engine configuration the options produce for a project directory (empty = none): the
             /// merge of engine_config::defaults() (editor = true), --headless, project.json and the engine
-            /// arguments, plus the editor's scripting policy and, for a headless session that serves the AI
+            /// arguments, plus the editor's scripting policy (scripting.gameAssembly is empty: the editor loads the
+            /// build of the project's own scripts, engine_starting()) and, for a headless session that serves the AI
             /// protocol (--ai-stdio or a TCP server, without --exec and --export), pacing.paceForcedDelta. An editor
             /// with a window renders whatever the project's rendering.enabled says (that is its exported game's), and
             /// only --no-render turns it off. Fails with BAD_ARGUMENTS naming every option neither the editor nor the
@@ -304,6 +314,13 @@ namespace conjure::editor {
             /// tests.
             /// </summary>
             [[nodiscard]] static bool falls_back_to_start_screen(const editor_options &options) noexcept;
+
+            /// <summary>
+            /// True when a session with these options compiles changed scripts without being asked:
+            /// options.compileScripts when it is set, otherwise a windowed editor run by a person, not --headless,
+            /// --exec or --export. Exposed for tests.
+            /// </summary>
+            [[nodiscard]] static bool compiles_scripts(const editor_options &options) noexcept;
 
         private:
             [[nodiscard]] core::result<void> require_trusted(const std::filesystem::path &projectPath) const;

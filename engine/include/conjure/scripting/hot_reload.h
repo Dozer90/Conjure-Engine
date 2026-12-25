@@ -8,9 +8,10 @@
 
 #include <filesystem>
 
-// Hot reload driver (docs/design/03_scripting.md 3.8). Requests (editor build success, the script.reload
-// command, or the controller's own watch on the output assembly) are debounced and executed by tick()
-// at the frame boundary, before the first script phase.
+// Hot reload driver (docs/design/03_scripting.md 3.8). Requests (request(), or the controller's own watch on the
+// output assembly once a program sets a watch interval, which none in this repository does) are debounced and
+// executed by tick() at the frame boundary, before the first script phase. The editor and its script.reload command
+// don't use it: they call script_runtime::reload_game_assembly.
 
 namespace conjure::scripting {
 

@@ -767,6 +767,12 @@ namespace conjure::editor::ui {
             /// The dialog of an action that waits for the imports the start put off, with its Cancel.
             /// </summary>
             void draw_import_wait(editor_context &context);
+
+            /// <summary>
+            /// The dialog of a Play that waits for the scripts to be compiled (script_build): its Cancel drops Play and
+            /// lets the build finish. It opens after half a second.
+            /// </summary>
+            void draw_script_wait(editor_context &context);
             void close_others(const editor_panel &panel);
             void hide_requested_panels();
             void retire_closed_tabs();
@@ -822,6 +828,12 @@ namespace conjure::editor::ui {
             void prepare_entity_dialog(editor_context &context, dialog_kind kind);
             void start_script_compile(editor_context &context);
             void poll_script_requests(editor_context &context);
+
+            /// <summary>
+            /// Loads the build Compile scripts made. ": 3 classes loaded" for the line in the Console, or nothing when
+            /// it was not loaded; the message box says why where the editor doesn't compile again by itself.
+            /// </summary>
+            [[nodiscard]] std::string load_compiled_scripts(editor_context &context);
             void take_compile_answer(editor_context &context, const protocol_response &answer);
             void take_prefab_answer(const protocol_response &answer);
             [[nodiscard]] bool draw_new_script_dialog(

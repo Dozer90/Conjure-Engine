@@ -76,6 +76,7 @@ class CONJURE_API script_runtime
 <tr><td>private</td><td><code class="signature">m<wbr>Has<wbr>Managed<wbr>Memory<wbr>Baseline</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mHost</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../script-host/script-host.html">script_<wbr>host</a>&gt;</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mInFlush</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mLoadCheck</code></td><td><code class="signature">std::<wbr>function&lt;<wbr><a href="../../core/result/result.html">core::<wbr>result</a>&lt;<wbr><span class="k">void</span>&gt;(<span class="k">const</span> std::<wbr>filesystem::<wbr>path &amp;)&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Managed<wbr>Memory<wbr>Baseline</code></td><td><code class="signature"><a href="../native-api/conjure-managed-memory.html">conjure_managed_memory</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mMode</code></td><td><code class="signature"><a href="../script-runtime.html#symbol-script-mode">script_mode</a></code></td><td><code class="signature">script_<wbr>mode::<wbr>EDIT</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mNameSource</code></td><td><code class="signature"><a href="entity-name-source.html">entity_name_source</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
@@ -103,7 +104,7 @@ class CONJURE_API script_runtime
 <tr><td>private</td><td><code class="signature">m<wbr>Zombie<wbr>Assemblies</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">on_<wbr>component_<wbr>values_<wbr>dropped</code></td><td><code class="signature"><a href="../../core/delegate/delegate-return-args.html">core::delegate</a>&lt;<span class="k">void</span>()&gt;</code></td><td><code class="signature">{}</code></td><td>Fires during a load, before <code>on_reloaded</code>, when an [EcsComponent] struct lost a field that objects of the world had a value for. The fields it still has keep theirs.</td></tr>
 <tr><td>public</td><td><code class="signature">on_<wbr>core_<wbr>entries_<wbr>filled</code></td><td><code class="signature"><a href="../../core/delegate/delegate-return-args.html">core::<wbr>delegate</a>&lt;<wbr><span class="k">void</span>(<a href="../native-api/conjure-native-api.html">conjure_<wbr>native_<wbr>api</a> &amp;table)&gt;</code></td><td><code class="signature">{}</code></td><td>Runs inside every <code>initialise()</code> once the core entries are filled, with the whole table: the one point where a wrap over every slot (the bindings&#x27; counting thunks and <code>query_end</code> hook) is in place before the handshake and the game assembly load call the table. <code>initialise()</code> refills the core slots each time, so the hook runs again on a runtime initialised again after <code>shutdown()</code>; a load or a hot reload refills nothing and does not run it. One target: binding another replaces it. A core slot the hook leaves <code>null</code> fails the table validation that follows (the runtime stays <code>DISABLED</code>).</td></tr>
-<tr><td>public</td><td><code class="signature">on_reloaded</code></td><td><code class="signature"><a href="../../core/delegate/delegate-return-args.html">core::delegate</a>&lt;<span class="k">void</span>()&gt;</code></td><td><code class="signature">{}</code></td><td>Fires after a successful reload (editor refreshes inspectors).</td></tr>
+<tr><td>public</td><td><code class="signature">on_reloaded</code></td><td><code class="signature"><a href="../../core/delegate/delegate-return-args.html">core::delegate</a>&lt;<span class="k">void</span>()&gt;</code></td><td><code class="signature">{}</code></td><td>Fires after a successful load or reload and after <code>unload_game_assembly</code> (editor refreshes inspectors).</td></tr>
 <tr><td>public</td><td><code class="signature">QUERY_<wbr>SCOPE_<wbr>INLINE_<wbr>CHUNKS</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> <a href="../../core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">16</span></code></td><td>Chunk views a query scope holds without touching the heap: 10,000 rows of a 12-byte component are 13 chunks of 819 rows. A larger scope spills its state once per size step; finished states are reused best-fit, so the spilled one keeps serving the large scope.</td></tr>
 <tr><td>public</td><td><code class="signature">QUERY_<wbr>SCOPE_<wbr>RESERVE</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> <a href="../../core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">4</span></code></td><td>Scope states (open and reusable) reserved up front: the nesting depth scripts realistically reach.</td></tr>
 </tbody>
@@ -600,6 +601,13 @@ class CONJURE_API script_runtime
 
 <p>Rewrites one field&#x27;s JSON; in <code>PLAY</code> mode also applies it to the live instance as a single-field blob. <code>INSTANCE_NOT_FOUND</code>, <code>CLASS_NOT_FOUND</code>, <code>FIELD_NOT_FOUND</code>, <code>INVALID_ARGUMENT</code> (type mismatch).</p>
 
+#### `set_load_check` {#function-set-load-check}
+
+<div class="function-declaration" id="function-set-load-check-1"><pre><code><span class="k">void</span> set_load_check(
+    std::function&lt;<a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt;(<span class="k">const</span> std::filesystem::path &amp;)&gt; check);</code></pre></div>
+
+<p>Asked with the path before each load and reload; an error refuses it, is returned as it is and changes nothing. The editor loads only the current build of its project&#x27;s scripts this way. An empty function, the default, lets every assembly load.</p>
+
 #### `set_mode` {#function-set-mode}
 
 <div class="function-declaration" id="function-set-mode-1"><pre><code><span class="k">void</span> set_mode(
@@ -640,6 +648,12 @@ class CONJURE_API script_runtime
 <div class="function-declaration" id="function-store-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../script-component/script-store.html">script_store</a> &amp;store() <span class="k">noexcept</span>;</code></pre></div>
 
 <div class="function-declaration" id="function-store-2"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> <a href="../script-component/script-store.html">script_store</a> &amp;store() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+#### `unload_game_assembly` {#function-unload-game-assembly}
+
+<div class="function-declaration" id="function-unload-game-assembly-1"><pre><code><span class="k">void</span> unload_game_assembly();</code></pre></div>
+
+<p>Takes the game assembly away as a reload with an assembly without classes would: the instances are destroyed without OnDestroy, every entry keeps its fields, and no class is known until the next load. Nothing happens without an assembly.</p>
 
 #### `world` {#function-world}
 
@@ -704,6 +718,12 @@ class CONJURE_API script_runtime
 
 <div class="function-declaration" id="function-find-reservation-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="script-runtime-deferred-reservation.html">deferred_reservation</a> *find_reservation(
     <a href="../../ecs/entity/entity.html">ecs::entity</a> entity) <span class="k">noexcept</span>;</code></pre></div>
+
+#### `finish_pending_script_work` {#function-finish-pending-script-work}
+
+<div class="function-declaration" id="function-finish-pending-script-work-1"><pre><code><span class="k">void</span> finish_pending_script_work();</code></pre></div>
+
+<p>What was asked of the running scripts takes effect while their assembly is still there.</p>
 
 #### `flush_deferred_commands` {#function-flush-deferred-commands}
 
@@ -809,6 +829,12 @@ class CONJURE_API script_runtime
     <a href="../../ecs/entity/entity.html">ecs::entity</a> entity,
     <a href="script-runtime-deferred-reservation.html">deferred_reservation</a> &amp;reservation,
     <a href="../script-component/script-entry.html">script_entry</a> entryValue);</code></pre></div>
+
+#### `swap_to_staged_classes` {#function-swap-to-staged-classes}
+
+<div class="function-declaration" id="function-swap-to-staged-classes-1"><pre><code><span class="k">void</span> swap_to_staged_classes();</code></pre></div>
+
+<p>The staged classes replace the active ones: the instances leave with their fields kept, the assembly loaded before is unloaded, and what the new classes describe is created again.</p>
 
 #### `take_scope_state` {#function-take-scope-state}
 
