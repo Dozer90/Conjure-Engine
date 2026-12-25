@@ -794,7 +794,7 @@ namespace conjure::editor::kit {
             /// 1 px line the chrome paints below the tab bar or header, as the window's first row. A flush body's
             /// scrollbar takes no gutter: it lies over the body's right edge, in the padding its containers keep, its
             /// grab painted over them, as a tree view's does (3.16.12), so the body keeps the panel's whole width while
-            /// it scrolls (a 340 px inspector's rows keep their whole 219 px values slot, scrolled or not: 3.16.3). The
+            /// it scrolls (a 340 px inspector's rows keep their whole 211 px values slot, scrolled or not: 3.16.3). The
             /// padding ImGui would add to unmigrated stock widgets stays for every other panel. Before begin(), as the
             /// decoration (it asserts after, and is ignored).
             /// </summary>
@@ -1016,11 +1016,12 @@ namespace conjure::editor::kit {
     //
     // The inspector's body (3.16.5): a property_grid holds property_sections (a component each: a 28 px header with a
     // chevron, an icon, the title and trailing marks, then a body of rows), and a section holds property_rows (a
-    // status column, a label and values: [status 11][label 78][values...], gap 6) and property_groups (a nested
-    // struct or list that collapses its rows). Sections and groups keep their open state per id in the window's state
-    // storage, as ImGui's tree nodes do. Each container is a scope that cannot be copied or moved, and a section and a
-    // row are the kit's layout_host while they are open: a widget submitted in a section without a rectangle goes on
-    // the next line of its body, one submitted in a row into what is left of the row's values.
+    // status column, a label and values: [status 11][label 78][values...], 6 px after the status and 14 px after the
+    // label) and property_groups (a nested struct or list that collapses its rows). Sections and groups keep their open
+    // state per id in the window's state storage, as ImGui's tree nodes do. Each container is a scope that cannot be
+    // copied or moved, and a section and a row are the kit's layout_host while they are open: a widget submitted in a
+    // section without a rectangle goes on the next line of its body, one submitted in a row into what is left of the
+    // row's values.
     //
     //   kit::property_grid grid("inspector", {.reveal = &mReveal, .pinColumn = playing});
     //   if (kit::property_section transform(grid, "transform", {.title = "Transform", .icon = "component.transform"});
@@ -1227,9 +1228,9 @@ namespace conjure::editor::kit {
 
     /// <summary>
     /// The least values slot, at 100 %, that a grid of long labels keeps for its rows (property_label_room): room for a
-    /// vector's three fields, each after its 15 px tag (3.16.12). An inspector 340 px wide gives its rows' values 219.
+    /// vector's three fields, each after its 15 px tag (3.16.12). An inspector 340 px wide gives its rows' values 211.
     /// </summary>
-    inline constexpr f32 PROPERTY_VALUES_WIDTH = 198.0f;
+    inline constexpr f32 PROPERTY_VALUES_WIDTH = 190.0f;
 
     /// <summary>
     /// The widest label slot, in pixels at 100 % as property_grid_props::labelWidth takes it, that a grid 'gridWidth'
@@ -1242,10 +1243,12 @@ namespace conjure::editor::kit {
 
     /// <summary>
     /// The slots of a property row at 'row' (the body's width, 3.16.3): [status ICON_STATUS][label][values, the rest],
-    /// GAP_ROW apart, the label property_label_width(labelWidth) wide (LABEL_WIDTH by default). The status column is
-    /// on every row, in edit and in play, so a label starts at the same x whatever the column shows; no row keeps a
-    /// pin slot at its end. Every slot is the row's height (a dot or pin is centred in the status column by the row).
-    /// At 320 px (a 340 px inspector less its padding) the slots are 11 | 78 | 219 at x 10, 27 and 111. Pure.
+    /// the label GAP_ROW after the status column and property_label_width(labelWidth) wide (LABEL_WIDTH by default).
+    /// From the label to the values are half of GAP_ROW, the section's divider line and PAD_CONTROL, the values' room
+    /// at the row's end too: 3 | line | 10 at 100 %, whether the grid draws a line or not. The status column is on
+    /// every row, in edit and in play, so a label starts at the same x whatever the column shows; no row keeps a pin
+    /// slot at its end. Every slot is the row's height (a dot or pin is centred in the status column by the row).
+    /// At 320 px (a 340 px inspector less its padding) the slots are 11 | 78 | 211 at x 10, 27 and 119. Pure.
     /// </summary>
     [[nodiscard]] CONJURE_API property_row_slots arrange_property_row(
       const rect &row,

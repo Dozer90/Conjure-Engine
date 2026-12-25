@@ -321,7 +321,7 @@ namespace conjure::editor::kit {
     /// Where each component's tag and field land in a vector field of 'components' (2 to 4) placed at 'bounds' (pure):
     /// boxes 2k and 2k + 1 of the row are component k's tag and field, the components GAP_VECTOR apart (0: they abut)
     /// and the fields taking what the tags leave. At 189 px a vector of three gives 15 px tags and 48 px fields, a
-    /// colour picker's channels; at 219 px, 58 px fields. With 'tagged' false (vector_tags::NONE) every tag box is
+    /// colour picker's channels; at 211 px, 55 px fields. With 'tagged' false (vector_tags::NONE) every tag box is
     /// empty at its field's start, the field takes the whole component and the components lie GAP_ROW apart.
     /// </summary>
     [[nodiscard]] CONJURE_API row_arrangement arrange_vector(

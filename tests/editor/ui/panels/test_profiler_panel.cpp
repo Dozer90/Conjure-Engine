@@ -349,10 +349,10 @@ TEST_SUITE("editor/ui/panels/profiler_panel") {
                 const f32 gap = tokens.px(kit::metric::GAP_ROW);
                 // editor UX round 2, item 14: the label follows the 11 px status column (ICON_STATUS), not the dot.
                 const f32 status = tokens.px(kit::metric::ICON_STATUS);
-                const f32 slot = value.bounds.min.x - gap - (row.bounds.min.x + status + gap);
+                const f32 slot = value.bounds.min.x - kit_test::label_gap(tokens) - (row.bounds.min.x + status + gap);
                 CAPTURE(record().text_of(row));
                 CHECK(metrics.measure(kit::type_role::BODY, record().text_of(row)).x <= slot);
-                // The values keep 3.16.3's 198 px.
+                // The values keep 190 px.
                 CHECK(value.bounds.width() >= kit::PROPERTY_VALUES_WIDTH);
                 ++rows;
             }
@@ -452,7 +452,7 @@ TEST_SUITE("editor/ui/panels/profiler_panel") {
             FAIL("no row " << key);
             return std::make_pair(kit::rect{}, 0.0f);
         };
-        const f32 gap = tokens.px(kit::metric::GAP_ROW);
+        const f32 gap = kit_test::label_gap(tokens);
         const auto [row, start] = values_at("time");
         const kit::rect divider{math::vec2(start - gap, row.min.y), math::vec2(start, row.max.y)};
         // The Frame section's span, from its header's bottom to the next header.

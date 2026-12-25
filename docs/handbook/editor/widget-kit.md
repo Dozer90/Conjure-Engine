@@ -517,7 +517,7 @@ keyboard focused.
   drag, and Enter during it opens the text edit as the same transaction. A number field with `joinedLeft` paints its
   frame inside `shared_edge_clip`, so the control on its left (the toolbar's Snap button) keeps their shared column. A
   vector field's components abut (`GAP_VECTOR` is 0), each a number field joined to its 15 px axis tag
-  (`AXIS_TAG_WIDTH`), so an inspector's 219 px values slot gives three 58 px fields; `vector_field_props::persisted`
+  (`AXIS_TAG_WIDTH`), so an inspector's 211 px values slot gives three 55 px fields; `vector_field_props::persisted`
   marks the components a pin keeps one by one. An asset slot's field shows `asset_slot_props::display` at rest (the
   inspector passes the asset's file name), or the value itself when the display is empty, as a reference field does,
   and an edit edits the value, never the display. The colour swatch opens the colour picker.
@@ -536,8 +536,8 @@ keyboard focused.
   window as `<spacers>###<registry name>` in the chrome font, so ImGui's docking keeps its behaviour while the kit
   paints every tab, header, and overline at the end of the workspace draw.
 - **Property containers.** A `property_grid` holds `property_section`s, which hold `property_row`s and
-  `property_group`s. A `property_row` arranges a status column, the label, and the values with `GAP_ROW` between
-  them. In a 340 px Inspector the defaults are 11, 78, and 219 px. A
+  `property_group`s. A `property_row` arranges a status column, the label `GAP_ROW` after it, and the values after
+  half of `GAP_ROW`, the divider's line and `PAD_CONTROL`. In a 340 px Inspector the defaults are 11, 78, and 211 px. A
   [resizable grid](editor/guides/widget-kit.md#property-rows) gives each section its own label width, resolved before
   its first row is laid out, so each section's rows follow its own drag. The row hosts the widgets in its values and
   takes its marks from `row_marks`. Each row reserves its status column in edit and in play, so labels stay aligned and
@@ -703,8 +703,8 @@ says what each part of the kit is held to.
 
 - **Pure code.** `test_tokens.cpp` checks the derived states of every built-in theme and of user themes at their
   limits, and the sizes at 100, 125, 150, and 200 %; `test_layout.cpp` checks `row_layout` and its track lists;
-  `test_containers.cpp` holds `arrange_property_row` to the inspector's row at 340 px (11, 78, and 219 px at x 10,
-  27, and 111); `test_icons.cpp` parses the SVG subset and every refusal by its path, and fills holes under both fill
+  `test_containers.cpp` holds `arrange_property_row` to the inspector's row at 340 px (11, 78, and 211 px at x 10,
+  27, and 119); `test_icons.cpp` parses the SVG subset and every refusal by its path, and fills holes under both fill
   rules; `test_record.cpp` checks the frame record and its allocation gate;
   `test_catalogue.cpp` reads the public headers to hold the catalogue to the widgets' declarations.
 - **Headless frames.** `tests/editor/kit/support/kit_test_support.h` gives a `kit_test_frame` (an ImGui context, a

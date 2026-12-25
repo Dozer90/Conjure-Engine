@@ -685,7 +685,7 @@ namespace conjure::editor::ui {
         mEditSeen = false;
         {
             // No pins in project settings: the section headers show none. The labels are sentences ("Max fixed steps
-            // per frame"): the slot is as wide as the widest, as long as the values keep 3.16.3's 198 px, which a
+            // per frame"): the slot is as wide as the widest, as long as the values keep 190 px, which a
             // vector's three fields need; a label the slot cuts (at the default 340 px dock "Max frame delta seconds")
             // ends after a whole word and shows whole while the pointer rests on it.
             const kit::kit_context &kit = kit::require_kit();

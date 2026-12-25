@@ -728,7 +728,7 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
     }
 
     TEST_CASE("regression - real-window v13-5: at the 340 px dock every label is one line, whole under the pointer") {
-        // The real window: at the default layout's 340 px the label slot (what leaves the values their 198 px) cut
+        // The real window: at the default layout's 340 px the label slot (what leaves the values their 190 px) cut
         // "Max frame delta seconds", "Forced frame delta seconds" and "Interpolate physics" with nothing to read them
         // whole. They wrapped onto more lines until 2026-12-25; since then every label is one line, and a cut one shows
         // whole in place while the pointer rests on it (#399).
@@ -761,14 +761,14 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
         scope.set_mouse(math::vec2(-1000.0f, -1000.0f), false);
         frames_at(editor, panel, scope, 340.0f, 2);
         CHECK(record().find(kit::detail::LABEL_REVEAL_KEY) == nullptr);
-        // The values keep their 198 px.
+        // The values keep their 190 px.
         const kit::record_item &width = record().items()[row_index("/window/width")];
         CHECK(record().text_of(width) == "Width");
         CHECK(width.bounds.height() == doctest::Approx(line));
         const kit::record_item *widthField = field_in("/window/width");
         REQUIRE(widthField != nullptr);
         CHECK(widthField->bounds.width() >= kit::PROPERTY_VALUES_WIDTH);
-        const f32 slot = widthField->bounds.min.x - tokens.px(kit::metric::GAP_ROW) -
+        const f32 slot = widthField->bounds.min.x - kit_test::label_gap(tokens) -
           (width.bounds.min.x + tokens.px(kit::metric::ICON_STATUS) + tokens.px(kit::metric::GAP_ROW));
         CHECK(metrics.measure(kit::type_role::BODY, "Max frame delta seconds").x > slot);
         // No row grows with its label.
@@ -781,7 +781,7 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
         }
     }
 
-    TEST_CASE("regression - phase4a images-5 the label slot holds the widest label while the values keep 198 px") {
+    TEST_CASE("regression - phase4a images-5 the label slot holds the widest label while the values keep 190 px") {
         // The v10 images: sentence-word labels were still cut at the fixed 78 px slot ("Max fixed ste...").
         editor_test::headless_editor editor = {};
         project_settings_panel panel = {};
@@ -789,14 +789,14 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
         editor_test::ui_kit uiKit;
         const kit::token_set &tokens = uiKit.kit().tokens();
         const kit::text_metrics &metrics = uiKit.kit().metrics();
-        // The label slot of a row: from after the status column and its gap to the value's field less its gap
+        // The label slot of a row: from after the status column and its gap to the value's field less the label's gap
         // (editor UX round 2, item 14: the 11 px status column, ICON_STATUS, where the 6 px change dot was).
         const auto label_slot = [&](std::string_view pointer) {
             const kit::rect row = record().items()[row_index(pointer)].bounds;
             const kit::record_item *field = field_in(pointer);
             REQUIRE(field != nullptr);
-            const f32 gap = tokens.px(kit::metric::GAP_ROW);
-            return field->bounds.min.x - gap - (row.min.x + tokens.px(kit::metric::ICON_STATUS) + gap);
+            const f32 start = row.min.x + tokens.px(kit::metric::ICON_STATUS) + tokens.px(kit::metric::GAP_ROW);
+            return field->bounds.min.x - kit_test::label_gap(tokens) - start;
         };
         const f32 longest = metrics.measure(kit::type_role::BODY, "Max fixed steps per frame").x;
         frames_at(editor, panel, scope, 700.0f, 2);
@@ -813,7 +813,7 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
                 CHECK(metrics.measure(kit::type_role::BODY, record().text_of(item)).x <= wide);
             }
         }
-        // A narrower panel holds the slot to what leaves the values 198 px (kit::property_label_room), cutting the
+        // A narrower panel holds the slot to what leaves the values 190 px (kit::property_label_room), cutting the
         // longest label.
         frames_at(editor, panel, scope, 360.0f, 2);
         const f32 narrow = label_slot("/time/max_fixed_steps_per_frame");
@@ -854,11 +854,11 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
         const f32 start = values_at(SHORT_ROW);
         CHECK(values_at(LONG_ROW) == start);
         const kit::rect row = record().items()[row_index(SHORT_ROW)].bounds;
-        const f32 gap = tokens.px(kit::metric::GAP_ROW);
-        const f32 status = tokens.px(kit::metric::ICON_STATUS);
+        const f32 gap = kit_test::label_gap(tokens);
+        const f32 labels = row.min.x + tokens.px(kit::metric::ICON_STATUS) + tokens.px(kit::metric::GAP_ROW);
         // The slot the panel asked for holds the widest label whole.
         const f32 longest = metrics.measure(kit::type_role::BODY, "Max fixed steps per frame").x;
-        CHECK(start - gap - (row.min.x + status + gap) >= longest);
+        CHECK(start - gap - labels >= longest);
         const kit::rect divider{math::vec2(start - gap, row.min.y), math::vec2(start, row.max.y)};
         // The Window section's span: from its header's bottom to the next section's header.
         const kit::rect window = record().items()[section_index("window")].bounds;
@@ -912,7 +912,7 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
         // Dragged far left, the labels keep 48 px.
         const math::vec2 wide(values_at(SHORT_ROW) - gap * 0.5f, row.centre().y);
         editor_ui_test::drag_with_mouse(wide, wide - math::vec2(1000.0f, 0.0f), frame);
-        CHECK(values_at(SHORT_ROW) - gap - (row.min.x + status + gap) == doctest::Approx(48.0f));
+        CHECK(values_at(SHORT_ROW) - gap - labels == doctest::Approx(48.0f));
         CHECK(values_at(LONG_ROW) == start);
         // Closed and opened again, the panel keeps the split.
         const f32 narrow = values_at(SHORT_ROW);
@@ -950,7 +950,7 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
         const kit::rect box{note.front().bounds.min, note.back().bounds.max};
         const kit::record_item *field = field_in("/window/height");
         REQUIRE(field != nullptr);
-        const f32 gap = tokens.px(kit::metric::GAP_ROW);
+        const f32 gap = kit_test::label_gap(tokens);
         const std::vector<kit::rect> lines = editor_test::drawn_runs(
           "Project settings/##panel_content",
           tokens.colour(kit::colour_token::LINE2),

@@ -305,10 +305,11 @@ Without the call every frame of the drag becomes an undo step. A text field writ
 ### Property rows
 
 The inspector's rows are `property_row` scopes inside a `property_section` of a `property_grid`
-([Containers](#containers)). A row lays out `[status][label][values]` with 6 px gaps. In a 340 px Inspector
-with 320 px inside the padding, the default widths are 11, 78, and 219 px. The row is the layout host, so the values
-submitted inside go left to right in its values slot. Pass `row.field_marks()` in your fields' props so they take the
-row's persisted, read-only, and mixed marks.
+([Containers](#containers)). A row lays out `[status][label][values]`, the label 6 px after the status column and the
+values 14 px after the label: 3 px, the 1 px divider line, then 10 px, as much as the values have at the panel's edge.
+In a 340 px Inspector with 320 px inside the padding, the default widths are 11, 78, and 211 px. The row is the layout
+host, so the values submitted inside go left to right in its values slot. Pass `row.field_marks()` in your fields'
+props so they take the row's persisted, read-only, and mixed marks.
 
 - **The status column** is on every row, in edit and in play, so a label starts at the same place whatever it
   shows. While `marks.pin` is not `OFF` (pinned, pinned in part, or kept by a wider pin) it shows the pin, recorded
@@ -339,7 +340,7 @@ field under it is one click away, and the row's tooltip keeps clear of it. A `pr
 
 `property_grid_props::labelWidth` sets the starting label width for all rows in pixels at 100 % scale.
 `property_label_width` applies a minimum of 78 px. For long labels, pass the smaller of the widest label and `property_label_room(gridWidth, tokens)` to leave
-198 px for values where space permits (`PROPERTY_VALUES_WIDTH`).
+190 px for values where space permits (`PROPERTY_VALUES_WIDTH`).
 
 Set `property_grid_props::resizable` to `true` to let the user resize the labels, as the Inspector, Project
 settings, Themes and the Profiler do. Each open section of rows or groups then has its own label width and its own

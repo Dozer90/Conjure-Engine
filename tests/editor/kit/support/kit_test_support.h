@@ -11,6 +11,7 @@
 
 #include "editor/kit/item_probe.h"
 
+#include <cmath>
 #include <ranges>
 #include <string>
 #include <string_view>
@@ -197,6 +198,16 @@ namespace kit_test {
     /// display size, with ImGui's font atlas registered for its glyphs and anti-aliased lines.
     /// </summary>
     [[nodiscard]] conjure::testing::soft_raster rasterise_last_frame(kit_test_frame &frame);
+
+    /// <summary>
+    /// From a property row's label to its values in pixels (#419, 04b 3.16.12): 3 px, the divider's line, then the 10
+    /// px the values have at the row's other end, at the tokens' scale. The divider's drag strip is all of it.
+    /// </summary>
+    [[nodiscard]] inline conjure::f32 label_gap(const conjure::editor::kit::token_set &tokens) {
+        using conjure::editor::kit::metric;
+        return std::floor(tokens.px(metric::GAP_ROW) * 0.5f) + tokens.px(metric::LINE_WIDTH) +
+          tokens.px(metric::PAD_CONTROL);
+    }
 
     /// <summary>
     /// The draw list of the kit test window of the last frame.

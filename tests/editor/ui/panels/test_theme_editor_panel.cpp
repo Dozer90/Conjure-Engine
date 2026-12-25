@@ -1981,7 +1981,7 @@ TEST_SUITE("editor/ui/panels/theme_editor_panel") {
     TEST_CASE("regression - phase5 images F the label slot widens to the editor's labels, as the Profiler's") {
         // The v11 images: the slot stayed the kit's 78 px, so "viewportBackdrop" read "viewport...". It is the widest
         // label the editor draws (a fill's group after its chevron, a fill's rows one depth in), as long as the values
-        // keep 3.16.3's 198 px. The keys read as words since the v12 images ("Viewport backdrop").
+        // keep 190 px. The keys read as words since the v12 images ("Viewport backdrop").
         editor_test::headless_editor editor = {};
         imgui_frame_scope scope(math::vec2(1280.0f, 4000.0f));
         editor_test::ui_kit uiKit;
@@ -2023,7 +2023,7 @@ TEST_SUITE("editor/ui/panels/theme_editor_panel") {
         const kit::property_row_slots slots = kit::arrange_property_row(row->bounds, tokens, slot);
         CHECK(name->bounds.min.x == doctest::Approx(slots.values.min.x));
         CHECK(slots.label.width() >= backdrop + indent);
-        // At the inspector's 340 px the values keep their 198 px.
+        // At the inspector's 340 px the values keep their 190 px.
         for (int frame = 0; frame < 3; ++frame) {
             draw_sized(editor, panel, scope, ImVec2(340.0f, 3800.0f));
         }
@@ -2070,7 +2070,7 @@ TEST_SUITE("editor/ui/panels/theme_editor_panel") {
         REQUIRE(row.height() > 0.0f);
         const f32 start = name_at();
         const f32 colour = text_at();
-        const f32 gap = tokens.px(kit::metric::GAP_ROW);
+        const f32 gap = kit_test::label_gap(tokens);
         const kit::rect divider{math::vec2(start - gap, row.min.y), math::vec2(start, row.max.y)};
         // The Theme section's span, from its header's bottom to the next header.
         kit::rect theme = {};
@@ -2190,7 +2190,7 @@ TEST_SUITE("editor/ui/panels/theme_editor_panel") {
         // The Chrome section's status text row's divider dragged to the least.
         const kit::record_item *swatch = item_after("status_text", kit::widget_kind::COLOUR_SWATCH);
         REQUIRE(swatch != nullptr);
-        const f32 gap = tokens.px(kit::metric::GAP_ROW);
+        const f32 gap = kit_test::label_gap(tokens);
         const math::vec2 from(swatch->bounds.min.x - gap * 0.5f, row_of("status_text").centre().y);
         editor_ui_test::drag_with_mouse(from, from - math::vec2(1000.0f, 0.0f), frame);
         settle(2);

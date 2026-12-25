@@ -773,7 +773,7 @@ The default layout constants of 3.14 (262, 340, 236, a 0.59 bottom-left share) a
 | Entity block | padding 10 10 8, gap 6, 1 px `line2` below. Row 1: checkbox, 26 px name field (`TITLE`), the entity pin (an icon alone since 2026-12-09, play only), then the settings button (`action.more`, "Inspector settings", whose menu holds Advanced). The mockup's row 2, guid (`MONO_SMALL`, elided) and Layer, is gone since 2026-12-09: Layer is the Entity section's row, the guid its Guid row in Advanced. Prefab banner: padding 5 8, radius 5, gap 6. Open / Revert / Apply: 24 tall, flex 1, gap 6. Below them, while an Apply is refused, its reason in `BODY`, wrapped to the block's width, after the block's gap (amended 2026-12-24, #379) | banner `prefabSoft`, `prefabLine`; the reason `ERR` |
 | Entity section | since 2026-12-09, a component section titled "Entity" between the entity block and the components, open by default: the Layer row (an enum field of the project's layer names), and in Advanced the Guid row (`MONO`) and the entity's own components as groups; its header pin persists the entity's settings (3.16.12) | as a component section |
 | Component section | 1 px `line2` above; header 28, `head`, padding 0 10, gap 8: chevron at x 10, icon at 28, title at 50, trailing pin, checkbox or mono tag. Body padding 8 10 10, row gap 5 | `HEADING` `strong` |
-| Property row | 22 tall, gap 6. Slots in a 340 px inspector since 2026-12-09: status 10 to 21 (11: the row's pin, else its change dot), label 27 to 105 (78), values 111 to 330 (219); no pin slot at the end, a row is pinned by Alt + left click. The mockup's were change dot 10 to 16, label 22 to 100, values 106 to 304 (198), pin 310 to 330 (20) | label `BODY` `muted`; `persist` while the row shows its pin |
+| Property row | 22 tall. Slots in a 340 px inspector since 2026-12-26 (#419, 3.16.12): status 10 to 21 (11: the row's pin, else its change dot), label 27 to 105 (78), the divider's line 108 to 109, values 119 to 330 (211; since 2026-12-09 they were 111 to 330); no pin slot at the end, a row is pinned by Alt + left click. The mockup's were change dot 10 to 16, label 22 to 100, values 106 to 304 (198), pin 310 to 330 (20) | label `BODY` `muted`; `persist` while the row shows its pin |
 | Value field `.fld` | 22 tall, 1 px `controlLine`, radius 4, `sunken`, padding 0 6, `MONO` `strong` (`BODY` for text values) | |
 | Axis tag `.ax` | 14 x 22, radius 4 on the outer side, joined to its field (3.16.12) | axis colours, `AXIS` |
 | Colour swatch, asset slot | swatch flex, 22 tall, radius 4, filled with the value; asset slot: 22 px thumbnail then a text field | |
@@ -974,8 +974,8 @@ The review of phase 1 settled these points of the authoring API (each with a tes
   not even that fits its buffer (one under 25 bytes).
 - **Vector fields:** each component is a number field joined to its 14 px axis tag (3.16.12), components `GAP_ROW`
   apart: 198 px gives three 48 px fields (`arrange_vector`). W takes `muted`. Since 2026-12-09 the components abut
-  (`GAP_VECTOR` 0; the tags are 15 px since phase 4b): 189 px gives three 48 px fields, the inspector's 219 px three
-  of 58 (3.16.12).
+  (`GAP_VECTOR` 0; the tags are 15 px since phase 4b): 189 px gives three 48 px fields, the inspector's 211 px three
+  of 55 (3.16.12).
 - **The colour swatch** opens a placeholder popup on ImGui's popup stack, drawn with kit labels, which shows the value
   and says the picker arrives with phase 4; until then it never edits. The swatch clears the layout host around the
   popup's body, so its labels are laid out in the popup window, never by a strip or group the swatch sits in.
@@ -1007,7 +1007,7 @@ All containers are RAII scope objects and cannot be copied.
 |---|---|
 | `panel_shell` | the body of every panel. Publishes the tab decoration (icon, badge, status dot, unsaved), adds header actions, wraps the content below its strips in a scrolling child, and offers `footer(start, end)`: 24 px, `CAPTION` in `faint` |
 | `toolbar_strip`, `toolbar_group` | strip sizes MAIN 40, SUB 32, TOOL 30. Groups are PLAIN or SEGMENTED (`sunken`, padding 2, gap 2, radius 1.2r). `spacer()` is flexible; `separator()` |
-| `property_grid`, `property_section`, `property_row` | section header 28: chevron, icon, title, then a trailing pin, checkbox or mono tag; the header's pin shows only while pins can exist (`property_grid_props::pinColumn`, play; since 2026-12-09 it reserves no row slot). Body padding 8 10 10, row gap 5. Row slots `[status 11][label 78][values...]`, gap 6, since 2026-12-09 (`property_row_slots {status, label, values}`; they were `[change 6][label 78][values...][pin 20]`): the status column shows the row's pin while anything in it is pinned, else its play change dot, so a label starts at the same x on every row; a pinnable row is pinned by an Alt + left click, which its values never see, and its label then takes `persist`. `row_marks {changedByPlay, persisted, pinnable, pinned}` replaces `property_field_hooks`; `note()` adds an inline `CAPTION` note. As built, `property_row_props` holds `label`, `hint` (the row's tooltip), `marks`, `pinLabel`, `changeLabel`, `lines`, `readOnly` and `mixed`. A right click on a row or a group, right of its status column, answers `menu_requested()` (since 2026-12-25, #328, 3.16.12). A row's or a group's label is always one line: one its slot cuts ends after its last whole word that fits, and shows whole in place while the pointer rests on it (since 2026-12-25, #399, 3.16.12; Project settings wrapped it before, with `wrapLabel`, which is gone). Since 2026-12-22 (#327) each open section of a resizable grid has its own label width, kept by `property_section_props::widthKey`, and its own `line2` divider (3.16.12) |
+| `property_grid`, `property_section`, `property_row` | section header 28: chevron, icon, title, then a trailing pin, checkbox or mono tag; the header's pin shows only while pins can exist (`property_grid_props::pinColumn`, play; since 2026-12-09 it reserves no row slot). Body padding 8 10 10, row gap 5. Row slots `[status 11][label 78][values...]`, 6 px after the status and, since 2026-12-26 (#419), 14 px after the label (3, the divider's line, 10), since 2026-12-09 (`property_row_slots {status, label, values}`; they were `[change 6][label 78][values...][pin 20]`): the status column shows the row's pin while anything in it is pinned, else its play change dot, so a label starts at the same x on every row; a pinnable row is pinned by an Alt + left click, which its values never see, and its label then takes `persist`. `row_marks {changedByPlay, persisted, pinnable, pinned}` replaces `property_field_hooks`; `note()` adds an inline `CAPTION` note. As built, `property_row_props` holds `label`, `hint` (the row's tooltip), `marks`, `pinLabel`, `changeLabel`, `lines`, `readOnly` and `mixed`. A right click on a row or a group, right of its status column, answers `menu_requested()` (since 2026-12-25, #328, 3.16.12). A row's or a group's label is always one line: one its slot cuts ends after its last whole word that fits, and shows whole in place while the pointer rests on it (since 2026-12-25, #399, 3.16.12; Project settings wrapped it before, with `wrapLabel`, which is gone). Since 2026-12-22 (#327) each open section of a resizable grid has its own label width, kept by `property_section_props::widthKey`, and its own `line2` divider (3.16.12) |
 | `tree_view` | `ImGuiListClipper`, 22 px rows, indent 6 + 16 per depth, chevron, type icon, name, trailing badge, count or dot (since 2026-12-09 a pin and a dot in marker columns of their own, `tree_row::pinned` and `tree_row::markers`, placed at `tree_row_parts::pin` and `dot`); selected row `accentSoft` with radius 4; drag and drop with an insert line; inline rename |
 | `list_view` | log rows (time, level, category, message columns) and history rows. Since 2026-12-22 (#327) a `LOG` list with `list_view_props::resizable` drags its time, level and category columns, one unbroken 1 px `line2` line down each gap (3.16.12) |
 | `split_view` | since 2026-12-23 (code sweep F531): two panes and the divider between them. A drag resizes the first pane, a double click gives it its width back, and the width is kept per user; when both do not fit, the first gives way, down to nothing. The Assets panel's tree and table |
@@ -1391,8 +1391,8 @@ Tests live in `tests/editor/kit/test_<header>.cpp`, one per public header, with 
 
 1. **Pure, no ImGui:**
    - tokens for every theme at 100, 125, 150 and 200 %, including the five roles, their rules and their derivations;
-   - layout fixtures from the mockup: the inspector row at 340 px gives 6 | 78 | 198 | 20 (11 | 78 | 219 since
-     2026-12-09, 3.16.5); the Persist columns; joined vector fields; the toolbar's centred cluster;
+   - layout fixtures from the mockup: the inspector row at 340 px gives 6 | 78 | 198 | 20 (11 | 78 | 211 since
+     2026-12-26, 3.16.5); the Persist columns; joined vector fields; the toolbar's centred cluster;
    - the icon parser's problems; the catalogue's two-way check; a dump to `docs/generated/kit_tokens.json`;
    - the `GSUB` reader over hand-built tables (types 1, 6 and 7, a bad offset, an unsupported type that turns
      ligatures off).
@@ -1646,7 +1646,11 @@ date below, and since then the approved editor, not the mockup, is the reference
   Frame sparkline) covers it: the line stops at the note's top and goes on below it, so no text is crossed, and a
   section whose first line is such a note starts its line under it. Past `MAX_DIVIDER_PIECES` (16) covers, the rest of
   the section draws no line. The drag strip is the gap alone, so labels, values and row buttons keep their clicks and
-  an Alt+press in the gap still pins the row. A drag from any part of the line resizes that section's rows alone, a
+  an Alt+press in the gap still pins the row. **The room beside the line (amended 2026-12-26, #419).** The gap is
+  3 px, the line, then `PAD_CONTROL`, 10 px at 100 %, which is also what the values have at the panel's edge; it was
+  6 px with the line in its middle, which left 2 px before the values. All 14 px of it are the drag strip, so a press
+  there on a group's row resizes and does not open the group. A grid without a line has the same slots.
+  A drag from any part of the line resizes that section's rows alone, a
   double click puts the section back on the grid's width, and a press on a header at the gap's x opens or closes the
   section like any press on it and drags nothing. `property_section_props::widthKey` names what keeps the width (the
   section's key when empty): the Inspector keys a component by its type and a script by its class (`script:<class>`),
@@ -1658,8 +1662,10 @@ date below, and since then the approved editor, not the mockup, is the reference
   session, as `<scope>:<width key>` in the kit's width store (below); the four grids have one (`inspector`,
   `project_settings`, `themes`, `profiler`) (amended 2026-12-23, #352).
   At 100 % the label can shrink to 48 px and the values keep 165 px, for three 15 px axis tags and three 40 px
-  fields, giving labels a range of 48 to 132 px in a 340 px panel. Below 286 px the widest label is the default
-  78 px. A panel narrowed after a drag squeezes the dragged width and gives it back when it grows.
+  fields, giving labels a range of 48 to 124 px in a 340 px panel (132 before #419). Below 294 px (286) the widest
+  label is the default 78 px, and there the values give up the 8 px: 157 px of them in a 286 px panel, where they had
+  165. A stored width over the panel's most is shown narrower and kept. A panel narrowed after a drag squeezes the
+  dragged width and gives it back when it grows.
   Tables and logs resize the same way, with one unbroken 1 px `line2` line per resizable column in every state: the
   Assets table's Type and Status, the Persist pins table's Entity, Value and Changed by and its skipped table's Entity
   and Value, from the header's top through every row, selected rows included; and the Console and AI Session logs'
@@ -1703,7 +1709,8 @@ date below, and since then the approved editor, not the mockup, is the reference
 - **Fields and controls:**
   - axis tags join their fields, so vector fields are 48 px wide (the mockup's 6 px gap left 42 px, too narrow for
     "-1.25"). Since 2026-12-09 (owner) the components abut as well (`GAP_VECTOR` 0, was 5), so a 340 px inspector's
-    vector fields are 58 px wide in the row's 219 px of values, and a colour picker is 252 px wide (was 267);
+    vector fields are 55 px wide in the row's 211 px of values (58 in 219 before #419), and a colour picker is 252 px
+    wide (was 267);
   - the checkbox shows a tick, which High contrast needs (meaning must not rest on fill colour alone);
   - the enum field and the "All levels" dropdown get chevrons, as Layout and Shaded have;
   - field heights are 26 and 22 outer, dropping the mockup's extra pixels from its unset box sizing;
@@ -2512,7 +2519,7 @@ date below, and since then the approved editor, not the mockup, is the reference
     (`GAP_VECTOR` 0) and the picker is 252 px wide ("Fields and controls", above);
   - a flush panel's body scrolls under an overlay scrollbar, as the tree does: the inspector's rows keep 3.16.3's 198 px
     values slot while it scrolls (the gutter left 192, too narrow for "-1.25"); 219 px since the pin slot went,
-    2026-12-09;
+    2026-12-09, and 211 since #419;
   - a float colour is HDR only where its field allows (`colour_swatch_props::hdr` false by default); an HDR colour's
     swatch, chips and alpha strip show it divided by its intensity (`shown_hdr_colour`), never each channel clamped;
   - the picker's area handle travels the area inset by its radius, so it stays inside at value 1; a grid's area below
@@ -2520,8 +2527,8 @@ date below, and since then the approved editor, not the mockup, is the reference
 
 - **Integration of phase 4b (decided):**
   - a property grid's label slot may be wider than 78 px (`property_grid_props::labelWidth`): Project settings' is its
-    widest label, at most what leaves the values 198 px (`kit::property_label_room`; review: 45 % of the panel cut
-    gravity's "-9.81" at the 340 px dock), so its sentence-word labels show whole;
+    widest label, at most what leaves the values 190 px (`kit::property_label_room`; 198 before #419; review: 45 % of
+    the panel cut gravity's "-9.81" at the 340 px dock), so its sentence-word labels show whole;
   - a text field's placeholder may take a role of its own (`text_field_props::placeholderRole`): the Assets import
     field's path is MONO, its placeholder a BODY sentence as the filter's;
   - the command labels History shows count as people read them too ("Set 1 value", "Create 1 entity");

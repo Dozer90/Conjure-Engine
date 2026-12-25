@@ -1453,7 +1453,7 @@ namespace {
 }
 
 TEST_SUITE("editor/kit/containers") {
-    TEST_CASE("arrange_property_row - the inspector's row at 340 px is 11 | 78 | 219 at x 10, 27 and 111") {
+    TEST_CASE("arrange_property_row - the inspector's row at 340 px is 11 | 78 | 211 at x 10, 27 and 119") {
         kit_test::kit_test_frame frame;
         const token_set &tokens = frame.kit().tokens();
         // The body of a 340 px inspector: PAD_CONTROL in on each side.
@@ -1463,8 +1463,9 @@ TEST_SUITE("editor/kit/containers") {
         const property_row_slots slots = arrange_property_row(row, tokens);
         CHECK(slots.status == rect{math::vec2(10.0f, 40.0f), math::vec2(21.0f, 62.0f)});
         CHECK(slots.label == rect{math::vec2(27.0f, 40.0f), math::vec2(105.0f, 62.0f)});
-        CHECK(slots.values == rect{math::vec2(111.0f, 40.0f), math::vec2(330.0f, 62.0f)});
-        CHECK(slots.values.width() == 219.0f);
+        // #419: 3 px, the line and 10 px after the label, as much as after the values (was a 6 px gap: 111, 219).
+        CHECK(slots.values == rect{math::vec2(119.0f, 40.0f), math::vec2(330.0f, 62.0f)});
+        CHECK(slots.values.width() == 211.0f);
 
         // Too narrow: the fixed slots keep their sizes, the values none.
         const property_row_slots narrow = arrange_property_row(rect{row.min, math::vec2(60.0f, 62.0f)}, tokens);
@@ -1480,6 +1481,7 @@ TEST_SUITE("editor/kit/containers") {
         CHECK(scaled.status.width() == std::round(scaled.status.width()));
         CHECK(scaled.label.min.x == large.px(metric::ICON_STATUS) + large.px(metric::GAP_ROW));
         CHECK(scaled.label.width() == large.px(metric::LABEL_WIDTH));
+        CHECK(scaled.values.min.x == scaled.label.max.x + kit_test::label_gap(large));
         CHECK(scaled.values.max.x == 480.0f);
     }
 
@@ -1968,8 +1970,8 @@ TEST_SUITE("editor/kit/containers") {
         CHECK(fieldMarks == field_mark_flags::NONE);
         const record_item *vector = first_of(frame, widget_kind::VECTOR_FIELD);
         REQUIRE(vector != nullptr);
-        // editor UX round 2, item 14: the values from x 111 to the row's end (no trailing pin slot).
-        CHECK(vector->bounds == rect{math::vec2(111.0f, row.bounds.min.y), math::vec2(330.0f, row.bounds.max.y)});
+        // editor UX round 2, item 14: the values from x 119 (#419) to the row's end (no trailing pin slot).
+        CHECK(vector->bounds == rect{math::vec2(119.0f, row.bounds.min.y), math::vec2(330.0f, row.bounds.max.y)});
         CHECK(vertices_in(kit_test::window_draw_list(plain), colour_of(frame, colour_token::PERSIST), row.bounds) == 0);
 
         // Changed by play and persisted: the 6 px play dot centred in the status column (x 10 to 21), the persist
@@ -2066,14 +2068,14 @@ TEST_SUITE("editor/kit/containers") {
         const record_item revealed = recorded(frame, "revealed");
         const record_item *check = first_of(frame, widget_kind::CHECKBOX);
         REQUIRE(check != nullptr);
-        // editor UX round 2, item 14: the values start at 111 (after the 11 px status column) and reach the row's end
+        // editor UX round 2, item 14: the values start at 119 (after the label's gap, #419) and reach the row's end
         // at 330 (no pin slot).
-        CHECK(check->bounds.min.x == 111.0f);
+        CHECK(check->bounds.min.x == 119.0f);
         CHECK(check->bounds.width() == 14.0f);
         CHECK(check->bounds.centre().y == revealed.bounds.centre().y);
         const record_item *note = with_text(frame, "changed by play");
         REQUIRE(note != nullptr);
-        CHECK(note->bounds.min.x == 111.0f + 14.0f + 6.0f);
+        CHECK(note->bounds.min.x == 119.0f + 14.0f + 6.0f);
         CHECK(note->bounds.max.x == 330.0f);
         CHECK(note->role == type_role::CAPTION);
         CHECK(note->text == colour_token::FAINT);
@@ -2085,9 +2087,9 @@ TEST_SUITE("editor/kit/containers") {
         REQUIRE(rest != nullptr);
         const f32 top = adjacent.bounds.min.y;
         const f32 bottom = adjacent.bounds.max.y;
-        // editor UX round 2, item 14: from 111 to the row's end at 330.
-        CHECK(count->bounds == rect{math::vec2(111.0f, top), math::vec2(171.0f, bottom)});
-        CHECK(rest->bounds == rect{math::vec2(177.0f, top), math::vec2(330.0f, bottom)});
+        // editor UX round 2, item 14: from 119 (#419) to the row's end at 330.
+        CHECK(count->bounds == rect{math::vec2(119.0f, top), math::vec2(179.0f, bottom)});
+        CHECK(rest->bounds == rect{math::vec2(185.0f, top), math::vec2(330.0f, bottom)});
         // The values' ids are scoped under their row: "count" is the row's own.
         CHECK(count->id != bareId);
 
@@ -2129,13 +2131,13 @@ TEST_SUITE("editor/kit/containers") {
         const record_item world = recorded(frame, "world");
         // Four lines of 22, 5 apart: 103 tall, the label and the marks on the first.
         CHECK(world.bounds.height() == 22.0f * 4.0f + 5.0f * 3.0f);
-        // editor UX round 2, item 14: the values from 111 to the row's end at 330 (no pin slot).
-        CHECK(values == rect{math::vec2(111.0f, world.bounds.min.y), math::vec2(330.0f, world.bounds.max.y)});
+        // editor UX round 2, item 14: the values from 119 (#419) to the row's end at 330 (no pin slot).
+        CHECK(values == rect{math::vec2(119.0f, world.bounds.min.y), math::vec2(330.0f, world.bounds.max.y)});
         for (u32 index = 0; index < 4; ++index) {
             CAPTURE(index);
             CHECK(lines[index].min.y == world.bounds.min.y + 27.0f * static_cast<f32>(index));
             CHECK(lines[index].height() == 22.0f);
-            CHECK(lines[index].min.x == 111.0f);
+            CHECK(lines[index].min.x == 119.0f);
             CHECK(lines[index].max.x == 330.0f);
         }
         // An index past the end is the last line.
@@ -2556,7 +2558,7 @@ TEST_SUITE("editor/kit/containers") {
                 const property_row row(section, "position", {.label = "Position", .marks = {.pinnable = true}});
                 values = row.values();
             });
-            CHECK(values.min.x == 111.0f);
+            CHECK(values.min.x == 119.0f);
             CHECK(values.max.x == 330.0f);
             CHECK(frame.kit().record().count(widget_kind::PIN_TOGGLE) == 0);
         }
@@ -2586,8 +2588,8 @@ TEST_SUITE("editor/kit/containers") {
         CHECK(width == INSPECTOR);
         CHECK(header.min.x == 0.0f);
         CHECK(header.max.x == INSPECTOR);
-        // editor UX round 2, item 14: the inspector's values slot is 111 to 330 (no pin slot).
-        CHECK(values.min.x == 111.0f);
+        // editor UX round 2, item 14: the inspector's values slot is 119 (#419) to 330 (no pin slot).
+        CHECK(values.min.x == 119.0f);
         CHECK(values.max.x == 330.0f);
         // What follows the grid starts under it, at the window's left.
         CHECK(below.x == 0.0f);
@@ -2625,7 +2627,7 @@ TEST_SUITE("editor/kit/containers") {
         // editor UX round 2, item 14: the label after the 11 px status column, the values to the row's end (no pin).
         const property_row_slots slots = arrange_property_row(row, frame.kit().tokens(), 140.0f);
         CHECK(slots.label == rect{math::vec2(27.0f, 40.0f), math::vec2(167.0f, 62.0f)});
-        CHECK(slots.values == rect{math::vec2(173.0f, 40.0f), math::vec2(330.0f, 62.0f)});
+        CHECK(slots.values == rect{math::vec2(181.0f, 40.0f), math::vec2(330.0f, 62.0f)});
         CHECK(arrange_property_row(row, frame.kit().tokens(), 20.0f) ==
               arrange_property_row(row, frame.kit().tokens()));
     }
@@ -4097,7 +4099,7 @@ TEST_SUITE("editor/kit/containers") {
 // Phase 4b: a flush body's overlay scrollbar
 
 TEST_SUITE("editor/kit/containers") {
-    TEST_CASE("regression - phase4b images-1 a flush body scrolls under an overlay scrollbar, its rows keep 219 px") {
+    TEST_CASE("regression - phase4b images-1 a flush body scrolls under an overlay scrollbar, its rows keep 211 px") {
         // The inspector's content child took ImGui's 6 px scrollbar gutter, so its rows' values slot was 192 px and a
         // vector field's components too narrow for -1.25: a flush body's scrollbar lies over its right edge instead.
         kit_test::kit_test_frame frame{};
@@ -4146,12 +4148,12 @@ TEST_SUITE("editor/kit/containers") {
         };
         ImGuiWindow *content = content_of("###inspector");
         // No gutter: the grid spans the panel, and a row's values slot is the inspector's whole one (3.16.3; editor
-        // UX round 2, item 14: 219 px to the row's end, no pin slot, was the mockup's 198).
+        // UX round 2, item 14: to the row's end, no pin slot; 211 px since #419, was the mockup's 198).
         CHECK((content->Flags & ImGuiWindowFlags_NoScrollbar) != 0);
         CHECK_FALSE(content->ScrollbarY);
         CHECK(content->ScrollMax.y > 0.0f);
         CHECK(gridWidth == doctest::Approx(340.0f));
-        CHECK(values.width() == doctest::Approx(219.0f));
+        CHECK(values.width() == doctest::Approx(211.0f));
         // The grab is painted over the body's right edge, inside the panel, in the scrollbar's colour, while the
         // pointer is over the body (at rest it is hidden, phase 5): its strip clear of the panel's edge by the hover
         // padding.
@@ -4261,10 +4263,11 @@ TEST_SUITE("editor/kit/containers") {
         frame.kit().set_metrics(nullptr);
     }
 
-    TEST_CASE("property_label_room - the widest label slot that leaves the values 198 px, never under 78") {
+    TEST_CASE("property_label_room - the widest label slot that leaves the values 190 px, never under 78") {
         const token_set tokens = make_token_set(kit_test::builtin("Midnight"), 1.0f);
         // editor UX round 2, item 14: the rows keep their 11 px status column and no pin slot, so a 340 px grid of
-        // long labels gives them 320 - 11 - 6 - 6 - 198 = 99 (was 104 after the 6 px change slot; 78 with the pin).
+        // long labels gives them 320 - 11 - 6 - 14 - 190 = 99. The values gave the 8 px the
+        // label's gap grew by (#419), so the labels keep what they had.
         CHECK(property_label_room(340.0f, tokens) == 99.0f);
         CHECK(property_label_room(700.0f, tokens) == 459.0f);
         // Narrower, or a width that is no number: the kit's 78.
@@ -4272,11 +4275,11 @@ TEST_SUITE("editor/kit/containers") {
         CHECK(property_label_room(0.0f, tokens) == 78.0f);
         CHECK(property_label_room(std::numeric_limits<f32>::infinity(), tokens) == 78.0f);
         CHECK(property_label_room(std::numeric_limits<f32>::quiet_NaN(), tokens) == 78.0f);
-        // The room it gives leaves the row's values the 198 px.
+        // The room it gives leaves the row's values the 190 px.
         const rect row = rect::at(math::vec2(10.0f, 0.0f), math::vec2(320.0f, 22.0f));
         CHECK(arrange_property_row(row, tokens, property_label_room(340.0f, tokens)).values.width() ==
           PROPERTY_VALUES_WIDTH);
-        // At 150 %, pixels at 100 %: the slot of a panel 1.5 times as wide leaves its values the 198 px at that scale.
+        // At 150 %, pixels at 100 %: the slot of a panel 1.5 times as wide leaves its values the 190 px at that scale.
         const token_set large = make_token_set(kit_test::builtin("Midnight"), 1.5f);
         const f32 room = property_label_room(510.0f, large);
         CHECK(room >= 98.0f);
@@ -5012,9 +5015,9 @@ TEST_SUITE("editor/kit/containers") {
             CHECK(recorded(frame, "plain").text == colour_token::MUTED);
             CHECK(recorded(frame, "/material").text == colour_token::PERSIST);
             const theme_colour persist = colour_of(frame, colour_token::PERSIST);
-            // Only the label: a pinned group's detail in its values (x 111 on) stays muted.
+            // Only the label: a pinned group's detail in its values (x 119 on) stays muted.
             const record_item &group = recorded(frame, "/material");
-            const rect values{math::vec2(111.0f, group.bounds.min.y), group.bounds.max};
+            const rect values{math::vec2(119.0f, group.bounds.min.y), group.bounds.max};
             CHECK(vertices_in(kit_test::window_draw_list(window), colour_of(frame, colour_token::MUTED), values) > 0);
             CHECK(vertices_in(kit_test::window_draw_list(window), persist, values) == 0);
 
@@ -5502,10 +5505,10 @@ namespace {
     }
 
     /// <summary>
-    /// The x of a section's divider line: the middle of its first row's label gap, whole pixels.
+    /// The x of a section's divider line: half of GAP_ROW after its first row's label, whole pixels (#419).
     /// </summary>
     [[nodiscard]] f32 line_x(const property_row_slots &slots) {
-        return std::floor((slots.label.max.x + slots.values.min.x) * 0.5f);
+        return std::floor(slots.label.max.x + require_kit().tokens().px(metric::GAP_ROW) * 0.5f);
     }
 
     /// <summary>
@@ -5621,8 +5624,8 @@ namespace {
     }
 
     /// <summary>
-    /// Checks that a frame drew 'span' one line2 line from just below its header to its bottom, LINE_WIDTH wide, down
-    /// the middle of its label gap, and nothing in faint or accent there.
+    /// Checks that a frame drew 'span' one line2 line from just below its header to its bottom, LINE_WIDTH wide, where
+    /// line_x() says in its label gap, and nothing in faint or accent there.
     /// </summary>
     void check_section_line(kit_test::kit_test_frame &frame, const ImGuiWindow *window, const divider_span &span) {
         const std::vector<rect> runs =
@@ -5740,12 +5743,12 @@ TEST_SUITE("editor/kit/containers") {
             (void) frame.frame(body);
             CHECK(slots.label.width() == doctest::Approx(100.0f * scale));
             const math::vec2 from((slots.label.max.x + slots.values.min.x) * 0.5f, slots.label.centre().y);
-            const math::vec2 to = from + math::vec2(30.0f, 0.0f);
+            const math::vec2 to = from + math::vec2(20.0f, 0.0f);       // a 340 px grid's labels go up to 124 (#419)
             drag_by(frame, from, to - from, body);
-            CHECK(slots.label.width() == doctest::Approx(100.0f * scale + 30.0f));
+            CHECK(slots.label.width() == doctest::Approx(100.0f * scale + 20.0f));
             REQUIRE(told.size() == 1);
             CHECK(told[0].first == "inspector:Transform");
-            CHECK(told[0].second.value_or(0.0f) == doctest::Approx(100.0f + 30.0f / scale));
+            CHECK(told[0].second.value_or(0.0f) == doctest::Approx(100.0f + 20.0f / scale));
             // A double click puts the grid's width back and the store forgets the key; its clicks tell nothing more.
             click(frame, to, body);
             click(frame, to, body);
@@ -5753,6 +5756,101 @@ TEST_SUITE("editor/kit/containers") {
             REQUIRE(told.size() == 2);
             CHECK(told[1] == std::pair<std::string, std::optional<f32>>("inspector:Transform", std::nullopt));
         }
+    }
+
+    TEST_CASE("property_section - #419 the values of every kind of row have PAD_CONTROL on both sides, at the default "
+      "width and a stored one") {
+        for (const f32 scale : DIVIDER_SCALES) {
+            for (const std::optional<f32> stored : {std::optional<f32>(), std::optional<f32>(100.0f)}) {
+                CAPTURE(scale);
+                CAPTURE(stored.value_or(0.0f));
+                kit_test::kit_test_frame frame(math::vec2(INSPECTOR * scale, 600.0f));
+                const std::array<std::filesystem::path, 1> folders = {editor_test::bundled_font_folder()};
+                frame.kit().apply_theme(kit_test::builtin("Midnight"), scale);
+                CONJURE_REQUIRE_OK(frame.kit().type().try_rebuild(kit_test::builtin("Midnight"), scale, folders));
+                frame.kit().set_widths({
+                  .find = [stored](std::string_view) { return stored; },
+                  .remember = [](std::string_view, std::optional<f32>) {},
+                });
+                property_row_slots slots = {};
+                rect group = {};
+                f32 right = 0.0f;
+                std::array<f32, 3> position = {-1.25f, -0.5f, 0.0f};
+                std::string text = "cell_open";
+                f64 number = 2.0;
+                const std::function<void()> body = [&] {
+                    const property_grid_props props = {
+                      .width = INSPECTOR * scale, .resizable = true, .persistScope = "inspector",
+                    };
+                    property_grid grid("grid", props);
+                    right = grid.left() + grid.width();
+                    property_section section(grid, "all", {.title = "All"});
+                    {
+                        const property_row row(section, "vector", {.label = "Vector"});
+                        slots = row.slots();
+                        (void) vector_field("position", position);
+                    }
+                    {
+                        const property_row row(section, "text", {.label = "Text"});
+                        (void) text_field("text", text);
+                    }
+                    {
+                        const property_row row(section, "number", {.label = "Number"});
+                        (void) number_field("number", number);
+                    }
+                    const property_group items(section, "items", {.label = "Items", .detail = "3 items"});
+                };
+                (void) frame.frame(body);
+                const ImGuiWindow *window = frame.frame(body);
+                const f32 padding = frame.kit().tokens().px(metric::PAD_CONTROL);
+                CHECK(slots.label.width() == doctest::Approx(stored.value_or(78.0f) * scale));
+                // The drawn line, not only the slots: as much room right of it as right of the values.
+                const std::vector<rect> lines = gap_runs(frame, window, colour_token::LINE2, slots);
+                REQUIRE(lines.size() == 1);
+                CHECK(slots.values.min.x - lines.front().max.x == padding);
+                CHECK(right - slots.values.max.x == padding);
+                // Every kind of field starts and ends there.
+                CHECK(first_of(frame, widget_kind::VECTOR_FIELD)->bounds.min.x == slots.values.min.x);
+                CHECK(first_of(frame, widget_kind::VECTOR_FIELD)->bounds.max.x == slots.values.max.x);
+                for (const std::string_view key : {std::string_view("##text"), std::string_view("##number")}) {
+                    CAPTURE(key);
+                    CHECK(recorded(frame, key).bounds.min.x == slots.values.min.x);
+                    CHECK(recorded(frame, key).bounds.max.x == slots.values.max.x);
+                }
+                // So does a group's detail, bare text in the same slot.
+                group = recorded(frame, "items").bounds;
+                const rect after{math::vec2(lines.front().max.x, group.min.y), group.max};
+                const rect detail =
+                  bounds_in(kit_test::window_draw_list(window), colour_of(frame, colour_token::MUTED), after);
+                REQUIRE_FALSE(detail.empty());
+                CHECK(detail.min.x >= slots.values.min.x - 1.0f);
+                CHECK(detail.min.x <= slots.values.min.x + 3.0f * scale);
+            }
+        }
+    }
+
+    TEST_CASE("property_section - #419 a stored width the panel has no room for is shown narrower and kept") {
+        kit_test::kit_test_frame frame(math::vec2(500.0f, 400.0f));
+        usize told = 0;
+        frame.kit().set_widths({
+          .find = [](std::string_view) { return std::optional<f32>(132.0f); },
+          .remember = [&told](std::string_view, std::optional<f32>) { ++told; },
+        });
+        property_row_slots slots = {};
+        f32 width = INSPECTOR;
+        const std::function<void()> body = [&] {
+            property_grid grid("grid", {.width = width, .resizable = true, .persistScope = "inspector"});
+            property_section section(grid, "transform", {.title = "Transform"});
+            slots = property_row(section, "position", {.label = "Position"}).slots();
+        };
+        (void) frame.frame(body);
+        (void) frame.frame(body);
+        CHECK(slots.label.width() == 124.0f);
+        CHECK(slots.values.width() == 165.0f);
+        width = 500.0f;
+        (void) frame.frame(body);
+        CHECK(slots.label.width() == 132.0f);
+        CHECK(told == 0);
     }
 
     TEST_CASE("property_section - the pointer anywhere along a section's line shows the resize pointer, the line stays "
@@ -5942,6 +6040,14 @@ TEST_SUITE("editor/kit/containers") {
             (void) frame.frame(body);
             (void) frame.frame(body);
             CHECK_FALSE(strip_hovered());
+            // Between them, up to the values, it is the strip's (#419): a press there never reaches the row.
+            for (const f32 at : {grid.speedSlots.label.max.x + 1.0f, grid.speedSlots.values.min.x - 1.0f}) {
+                frame.set_mouse(math::vec2(at, y), false);
+                (void) frame.frame(body);
+                (void) frame.frame(body);
+                CHECK(strip_hovered());
+                CHECK(ImGui::GetMouseCursor() == ImGuiMouseCursor_ResizeEW);
+            }
             // Alt + click in the speed row's gap pins the row, and drags nothing.
             const math::vec2 gap((grid.speedSlots.label.max.x + grid.speedSlots.values.min.x) * 0.5f, y);
             grid.pins = 0;

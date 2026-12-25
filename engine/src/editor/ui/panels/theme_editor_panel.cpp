@@ -449,7 +449,7 @@ namespace conjure::editor::ui {
         if (shell.begin_content()) {
             draw_list(context);
             // The label slot holds the widest label ("Viewport backdrop" after its group's chevron), as long as the
-            // values keep 3.16.3's 198 px, as the Profiler's and Project settings' do.
+            // values keep 190 px, as the Profiler's and Project settings' do.
             const kit::kit_context &kit = kit::require_kit();
             const f32 room = kit::property_label_room(std::max(0.0f, kit::available_width()), kit.tokens());
             // The divider between labels and values drags (#327).

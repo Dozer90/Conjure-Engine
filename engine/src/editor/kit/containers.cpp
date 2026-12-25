@@ -1792,12 +1792,27 @@ namespace conjure::editor::kit {
         }
 
         /// <summary>
+        /// From a row's label to its values in screen pixels: half of GAP_ROW, the divider's line, then PAD_CONTROL, as
+        /// much room as the values have at the row's other end. Rows of a grid without a line keep it too.
+        /// </summary>
+        [[nodiscard]] f32 value_gap_px(const token_set &tokens) noexcept {
+            return std::floor(tokens.px(metric::GAP_ROW) * 0.5f) + tokens.px(metric::LINE_WIDTH) +
+              tokens.px(metric::PAD_CONTROL);
+        }
+
+        /// <summary>
+        /// Where the divider's line stands after a label: half of GAP_ROW on, on a whole pixel.
+        /// </summary>
+        [[nodiscard]] f32 divider_x(const property_row_slots &slots, const token_set &tokens) noexcept {
+            return std::floor(slots.label.max.x + tokens.px(metric::GAP_ROW) * 0.5f);
+        }
+
+        /// <summary>
         /// The room for a label in screen pixels after reserving the status, padding, gaps and values.
         /// </summary>
         [[nodiscard]] f32 label_room_px(f32 gridWidth, f32 values, const token_set &tokens) noexcept {
-            const f32 gap = tokens.px(metric::GAP_ROW);
             return gridWidth - 2.0f * tokens.px(metric::PAD_CONTROL) - tokens.px(metric::ICON_STATUS) -
-              2.0f * gap - scaled_px(values, tokens);
+              tokens.px(metric::GAP_ROW) - value_gap_px(tokens) - scaled_px(values, tokens);
         }
 
         /// <summary>
@@ -1817,6 +1832,8 @@ namespace conjure::editor::kit {
             slots.status = box(0);
             slots.label = box(1);
             slots.values = box(2);
+            // Further from the label than the status column is, for the line between them.
+            slots.values.min.x = std::min(slots.label.max.x + value_gap_px(tokens), slots.values.max.x);
             return slots;
         }
 
@@ -2608,7 +2625,7 @@ namespace conjure::editor::kit {
               tokens,
               mLabelWidth
             );
-            mDividerX = std::floor((slots.label.max.x + slots.values.min.x) * 0.5f);
+            mDividerX = divider_x(slots, tokens);
             mPieceTop = mHeader.max.y;
             divider_strip(widthName);
         }

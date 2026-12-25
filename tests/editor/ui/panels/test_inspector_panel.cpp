@@ -7,12 +7,14 @@
 #include "prefab_reload_support.h"
 
 #include "kit/support/kit_test_support.h"
+#include "kit/text/bundled_font_support.h"
 #include "ui/draw_test_support.h"
 #include "ui/module_test_support.h"
 #include "ui/panel_test_support.h"
 
 #include "editor/core/component_access.h"
 #include "editor/core/property_help.h"
+#include "editor/kit/typography.h"
 #include "editor/ui/copy_name_menu.h"
 
 #include "conjure/assets/asset_manager.h"
@@ -508,6 +510,40 @@ namespace {
     /// <summary>
     /// The content window the panel's body scrolls in.
     /// </summary>
+    [[nodiscard]] const ImGuiWindow *content_window();
+
+    /// <summary>
+    /// The characters of a number drawn inside 'area' of the panel's content, read from the glyphs of its draw list;
+    /// '?' for a glyph a number has not, such as the ellipsis of a cut one.
+    /// </summary>
+    [[nodiscard]] std::string drawn_number(ImFont &font, const kit::rect &area) {
+        const ImVector<ImDrawVert> &vertices = kit_test::window_draw_list(content_window()).VtxBuffer;
+        const ImVec2 blank = ImGui::GetIO().Fonts->TexUvWhitePixel;
+        std::string drawn = {};
+        for (int index = 0; index + 3 < vertices.Size; ++index) {
+            const ImDrawVert &corner = vertices[index];
+            const ImDrawVert &right = vertices[index + 1];
+            const ImDrawVert &opposite = vertices[index + 2];
+            // ImGui writes a glyph as a quad, clockwise from its top left corner.
+            const bool quad = corner.pos.y == right.pos.y && right.pos.x == opposite.pos.x &&
+              right.pos.x > corner.pos.x && opposite.pos.y > corner.pos.y && opposite.uv.x > corner.uv.x &&
+              opposite.uv.y > corner.uv.y && corner.uv.x != blank.x;
+            if (!quad || !area.contains(math::vec2(corner.pos.x, corner.pos.y))) {
+                continue;
+            }
+            char found = '?';
+            for (const char character : std::string_view("-.0123456789")) {
+                const ImFontGlyph *glyph = font.FindGlyphNoFallback(static_cast<ImWchar>(character));
+                if (glyph != nullptr && glyph->U0 == corner.uv.x && glyph->V0 == corner.uv.y) {
+                    found = character;
+                }
+            }
+            drawn += found;
+            index += 3;
+        }
+        return drawn;
+    }
+
     [[nodiscard]] const ImGuiWindow *content_window() {
         const ImGuiWindow *found = editor_test::find_window_containing("Inspector/##panel_content");
         REQUIRE(found != nullptr);
@@ -665,6 +701,38 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         CHECK(inside(kit::widget_kind::PIN_TOGGLE, position->bounds) == nullptr);
     }
 
+    TEST_CASE("inspector_panel - #419 at the default dock width Transform's numbers hold -90.25 whole") {
+        const std::array<std::filesystem::path, 1> folders = {editor_test::bundled_font_folder()};
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Thing");
+        (void) editor.ok("component.set", core::json::object({
+          {"entity", guid}, {"path", "transform.position"}, {"value", core::json::array({-90.25, -90.25, -90.25})},
+        }));
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(math::vec2(900.0f, 2000.0f));
+        editor_test::ui_kit uiKit;
+        REQUIRE(uiKit.kit().applied_theme().has_value());
+        const theme applied = *uiKit.kit().applied_theme();
+        for (const f32 scale : {1.0f, 1.25f, 1.5f, 1.75f, 2.0f}) {
+            CAPTURE(scale);
+            uiKit.kit().apply_theme(applied, scale);
+            CONJURE_REQUIRE_OK(uiKit.kit().type().try_rebuild(applied, scale, folders));
+            uiKit.kit().set_metrics(nullptr);
+            for (int frame = 0; frame < 3; ++frame) {
+                draw(editor, panel, scope, ImVec2(340.0f * scale, PANEL_SIZE.y));
+            }
+            for (usize component = 0; component < 3; ++component) {
+                CAPTURE(component);
+                const kit::record_item &field = number_in(TRANSFORM, "/position", component);
+                CHECK(text_of(field) == "-90.25");
+                // The record holds the whole text of a cut number too: what is drawn tells.
+                CHECK(drawn_number(*uiKit.kit().type().font(kit::type_role::MONO), field.bounds) == "-90.25");
+            }
+        }
+    }
+
     TEST_CASE("inspector_panel - reopening keeps the split chosen by dragging a transform row") {
         editor_test::headless_editor editor = {};
         const std::string guid = editor.create_entity("Thing");
@@ -760,8 +828,7 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         }
 
         /// <summary>
-        /// A drag of the divider of 'row' (from the middle of its label gap, which ends GAP_ROW before its values) by
-        /// 'by'.
+        /// A drag of the divider of 'row' (from the middle of its label gap, kit_test::label_gap) by 'by'.
         /// </summary>
         void drag_divider(
           editor_test::headless_editor &editor,
@@ -770,7 +837,7 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
           const kit::record_item *row,
           f32 by
         ) {
-            const f32 gap = kit::require_kit().tokens().px(kit::metric::GAP_ROW);
+            const f32 gap = kit_test::label_gap(kit::require_kit().tokens());
             const math::vec2 from(values_left(row) - gap * 0.5f, row->bounds.centre().y);
             const math::vec2 to = from + math::vec2(by, 0.0f);
             const auto mouse = [&](math::vec2 point, bool held) {
