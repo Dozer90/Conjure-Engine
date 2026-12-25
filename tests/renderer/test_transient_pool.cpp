@@ -171,6 +171,31 @@ TEST_SUITE("renderer/transient_pool") {
         CHECK(x.hash() != y.hash());
     }
 
+    TEST_CASE("regression - #319 transient targets are created and reused by optimized clear colour") {
+        pool_fixture fixture = {};
+        const graph_texture_desc black = hdr_desc();
+        graph_texture_desc other = black;
+        other.clearValue = nvrhi::Color(-0.0f);
+        CHECK(black.same_storage(other));
+        CHECK(black.hash() == other.hash());
+        other.clearValue = nvrhi::Color(0.25f, 0.5f, 0.75f, 1.0f);
+        CHECK_FALSE(black.same_storage(other));
+        CHECK(black.hash() != other.hash());
+
+        nvrhi::ITexture &first = CONJURE_REQUIRE_NOT_NULL(fixture.pool->acquire(black, 1));
+        CHECK(first.getDesc().clearValue == nvrhi::Color(0.0f));
+        fixture.pool->end_frame(1);
+        nvrhi::ITexture &second = CONJURE_REQUIRE_NOT_NULL(fixture.pool->acquire(other, 2));
+        CHECK(&first != &second);
+        CHECK(second.getDesc().useClearValue);
+        CHECK(second.getDesc().clearValue == other.clearValue);
+        CHECK(fixture.pool->bucket_count() == 2);
+        fixture.pool->end_frame(2);
+        CHECK(fixture.pool->acquire(black, 3) == &first);
+        CHECK(fixture.pool->acquire(other, 3) == &second);
+        CHECK(fixture.pool->textures_created() == 2);
+    }
+
     TEST_CASE("transient_pool - to_nvrhi maps the graph description onto a kept-state NVRHI texture") {
         graph_texture_desc desc = hdr_desc("mapped");
         nvrhi::TextureDesc mapped = transient_pool::to_nvrhi(desc);

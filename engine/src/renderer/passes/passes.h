@@ -377,6 +377,12 @@ namespace conjure::renderer {
         ) const noexcept;
 
         /// <summary>
+        /// The scene colour target with the optimized clear value of this view, including an empty view
+        /// where tonemap creates the target itself.
+        /// </summary>
+        [[nodiscard]] graph_texture_desc hdr_desc(u32 sampleCount) const noexcept;
+
+        /// <summary>
         /// The graphics pipeline of 'variant' at 'sampleCount' samples (pipeline_cache::graphics). renderer::create
         /// builds every single-sample pipeline and step 0 of renderer::render the multisampled ones of the frame's
         /// count, so nullptr means the frame wiring asked for a count that was never settled: it asserts, and a

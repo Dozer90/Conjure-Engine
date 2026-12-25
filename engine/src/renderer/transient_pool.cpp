@@ -7,6 +7,9 @@
 #include "conjure/core/hash.h"
 #include "conjure/rhi/texture_format.h"
 
+#include <bit>
+#include <initializer_list>
+
 using namespace conjure;
 using namespace conjure::renderer;
 
@@ -39,6 +42,10 @@ u64 graph_texture_desc::hash() const noexcept {
     hash_u64(value, sampleCount);
     hash_u64(value, static_cast<u64>(format));
     hash_u64(value, (isRenderTarget ? 1u : 0u) | (isUnorderedAccess ? 2u : 0u) | (isCubemap ? 4u : 0u));
+    for (const f32 channel : {clearValue.r, clearValue.g, clearValue.b, clearValue.a}) {
+        // Color compares the two signs of zero equal, so they must reach the same bucket.
+        hash_u64(value, channel == 0.0f ? 0u : std::bit_cast<u32>(channel));
+    }
     return value;
 }
 
@@ -46,7 +53,7 @@ bool graph_texture_desc::same_storage(const graph_texture_desc &other) const noe
     return width == other.width && height == other.height && arraySize == other.arraySize
       && mipLevels == other.mipLevels && sampleCount == other.sampleCount && format == other.format
       && isRenderTarget == other.isRenderTarget && isUnorderedAccess == other.isUnorderedAccess
-      && isCubemap == other.isCubemap;
+      && isCubemap == other.isCubemap && clearValue == other.clearValue;
 }
 
 const char *graph_texture_desc::multisample_problem() const noexcept {
@@ -135,7 +142,7 @@ nvrhi::TextureDesc transient_pool::to_nvrhi(const graph_texture_desc &desc) {
     textureDesc.keepInitialState = true;
     if (desc.isRenderTarget) {
         textureDesc.useClearValue = true;
-        textureDesc.clearValue = nvrhi::Color(0.0f);
+        textureDesc.clearValue = desc.clearValue;
     }
     return textureDesc;
 }

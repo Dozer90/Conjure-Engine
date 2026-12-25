@@ -174,6 +174,14 @@ graph_texture_desc pass_shared::target_desc(
     return desc;
 }
 
+graph_texture_desc pass_shared::hdr_desc(u32 sampleCount) const noexcept {
+    const char *name = sampleCount > 1 ? "msaa_hdr" : "hdr";
+    graph_texture_desc desc = target_desc(rhi::texture_format::RGBA16_FLOAT, sampleCount, name);
+    const math::vec4 &clear = view->hdrClear;
+    desc.clearValue = nvrhi::Color(clear.x, clear.y, clear.z, clear.w);
+    return desc;
+}
+
 nvrhi::IGraphicsPipeline *pass_shared::graphics_pipeline(
   graphics_variant variant,
   bool doubleSided,
@@ -192,14 +200,12 @@ nvrhi::IGraphicsPipeline *pass_shared::graphics_pipeline(
 graph_resource pass_shared::scene_colour_attachment(pass_builder &builder) {
     if (multisampled()) {
         if (graph.msaaHdr == INVALID_GRAPH_RESOURCE) {
-            graph.msaaHdr = builder.create_texture(
-              target_desc(rhi::texture_format::RGBA16_FLOAT, view->msaaSampleCount, "msaa_hdr")
-            );
+            graph.msaaHdr = builder.create_texture(hdr_desc(view->msaaSampleCount));
         }
         return graph.msaaHdr;
     }
     if (graph.hdr == INVALID_GRAPH_RESOURCE) {
-        graph.hdr = builder.create_texture(target_desc(rhi::texture_format::RGBA16_FLOAT, 1, "hdr"));
+        graph.hdr = builder.create_texture(hdr_desc(1));
     }
     return graph.hdr;
 }

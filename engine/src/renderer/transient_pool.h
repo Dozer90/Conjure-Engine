@@ -31,6 +31,7 @@ namespace conjure::renderer {
         bool isRenderTarget = false;
         bool isUnorderedAccess = false;
         bool isCubemap = false;
+        nvrhi::Color clearValue = {};                   // optimized clear value for render targets
         const char *debugName = "transient";
 
         /// <summary>

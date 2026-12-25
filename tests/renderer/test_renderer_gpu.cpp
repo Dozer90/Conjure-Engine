@@ -2377,6 +2377,50 @@ TEST_SUITE("renderer/gpu") {
         CHECK(logs.count(core::log_level::ERR) == 0);
     }
 
+    TEST_CASE("regression - #319 [gpu] the ambient-occlusion debug view clears without debug layer warnings") {
+        CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
+        log_capture logs = {};
+        rhi::device_desc deviceDesc = software_device_desc();
+        deviceDesc.enableDebugLayer = true;
+        core::result<std::unique_ptr<rhi::device>> device = rhi::device::create(deviceDesc);
+        CONJURE_REQUIRE_OK(device);
+        REQUIRE_MESSAGE(
+          warning_count(logs, "debug layer") == 0,
+          "D3D12 validation setup failed before drawing. Check Graphics Tools and debug message routing."
+        );
+        std::unique_ptr<rhi::shader_library> shaders = open_shaders(*device.value());
+        core::result<std::unique_ptr<renderer_type>> created =
+          renderer_type::create(headless_desc(*device.value(), *shaders));
+        CONJURE_REQUIRE_OK(created);
+        renderer_type &instance = *created.value();
+        const render_target_id target = make_target(instance, TARGET_SIZE);
+        const gpu_mesh_id cube = instance.upload_mesh(test_asset_id(1), mesh_asset::unit_cube());
+        const gpu_material_id material = instance.upload_material(test_asset_id(2), white_rough());
+        render_scene scene = {};
+        scene.views.push_back(top_down_view(6.0f, target, 1.0f));
+        scene.meshes.push_back(pillar_at(cube, material, math::vec3(0.0f)));
+
+        // Warm the pool with a black clear. The AO view clears white, including the multisampled target
+        // and the single-sample target tonemap creates when no scene pass draws.
+        CONJURE_REQUIRE_OK(instance.render(scene));
+        scene.views.front().debugMode = view_debug_mode::AMBIENT_OCCLUSION;
+        for (const u32 samples : {1u, 4u}) {
+            CAPTURE(samples);
+            instance.set_anti_aliasing(anti_aliasing_settings{.msaaSampleCount = samples});
+            const core::image image = render_and_read(instance, scene, target);
+            CHECK(instance.stats().executed("ssao_gtao"));
+            CHECK(instance.stats().msaaSampleCount == samples);
+            CHECK(image.pixel(1, 1).r == 255);
+        }
+        scene.meshes.clear();
+        const core::image empty = render_and_read(instance, scene, target);
+        CHECK(empty.pixel(1, 1).r == 255);
+        CHECK_FALSE(device.value()->is_lost());
+        created.value().reset();
+        CHECK(logs.count(core::log_level::WARN) == 0);
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
     TEST_CASE("gpu - the ambient-occlusion debug view is dark beside a pillar, white on open floor and empty "
               "pixels [gpu]") {
         CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);

@@ -142,8 +142,9 @@ past the f32 range and non-finite vectors or transforms.
    encoding") and `ui_pass` (only in a view that was given UI lists, see "Game UI"; a UI-only view's graph,
    `render_ui_only_view`, holds it alone). The graph validates
    (read before write asserts in Debug, logs an ERROR and skips the pass), culls backwards, computes
-   lifetimes and takes its transients
-   from the pool (no aliasing, NVRHI automatic barriers). The shadow passes bind 1x1 stand-ins in place
+   lifetimes and takes its transients from the pool (no aliasing, NVRHI automatic barriers). The pool key
+   includes the optimized clear colour. The ambient-occlusion debug view clears HDR to white, so it uses
+   different textures from a view that clears to black. The shadow passes bind 1x1 stand-ins in place
    of the shadow maps they render into (`pass_shared::shadow_view_set`), since a subresource cannot be
    the depth target and a bound shader resource at once. `world_sprites` and `debug_draw` write `hdr`
    before exposure, bloom and the tonemapper; 2D views that want authored colours set

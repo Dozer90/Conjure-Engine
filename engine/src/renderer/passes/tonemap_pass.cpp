@@ -21,7 +21,7 @@ const char *tonemap_pass::name() const noexcept {
 void tonemap_pass::setup(pass_builder &builder) {
     if (mShared.graph.hdr == INVALID_GRAPH_RESOURCE) {
         // Nothing rendered into HDR: a cleared target still needs tonemapping to a defined colour.
-        mShared.graph.hdr = builder.create_texture(mShared.target_desc(rhi::texture_format::RGBA16_FLOAT, 1, "hdr"));
+        mShared.graph.hdr = builder.create_texture(mShared.hdr_desc(1));
         builder.write(mShared.graph.hdr);
     }
     builder.read(mShared.graph.hdr);
