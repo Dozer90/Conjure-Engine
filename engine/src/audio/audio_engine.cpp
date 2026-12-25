@@ -2,7 +2,7 @@
 #include "audio/commands.h"
 #include "audio/group_table.h"
 #include "audio/mixer.h"
-#include "audio/stream_ring.h"
+#include "audio/stream_slot.h"
 #include "conjure/audio/audio_error.h"
 #include "conjure/audio/decoder.h"
 #include "conjure/audio/log_category.h"
@@ -48,32 +48,6 @@ namespace conjure::audio::detail {
         WAIT_RESET,
         WAIT_SEEK,
         WAIT_PRIME
-    };
-
-    /// <summary>
-    /// One of the MAX_STREAMING_VOICES decode pipelines: the ring the mixer reads, the decoder a job
-    /// drives, and the flags that make "one producer at a time" true.
-    /// </summary>
-    struct stream_slot {
-        stream_ring ring{STREAM_RING_FRAMES};
-        streaming_decoder decoder = {};
-        std::vector<f32> scratch = std::vector<f32>(static_cast<usize>(STREAM_CHUNK_FRAMES) * MIX_CHANNELS, 0.0f);
-        std::atomic<bool> jobInFlight = false;
-        std::atomic<bool> loop = false;
-        core::jobs::job_handle job = {};
-        std::shared_ptr<const std::vector<byte>> encoded = nullptr;   // keeps the decoder's bytes alive
-        bool inUse = false;
-        bool releasing = false;              // freed once the job in flight has finished
-        u32 ownerEntry = INVALID_INDEX;
-        u64 clipFrames = 0;
-        u16 channels = 1;
-        // A seek the main thread hands to a decode job as it starts the job, and where the decoder stood after
-        // it. The job writes both back before it clears jobInFlight, so the flag passes them between the threads.
-        bool seekPending = false;
-        bool seekAtStart = false;            // the start offset of play(), which warns in other words than seek()
-        u64 seekTarget = 0;
-        u64 seekRequested = 0;               // the frame the caller named, for the warning
-        u64 decoderStart = 0;
     };
 
     /// <summary>
@@ -446,7 +420,7 @@ struct conjure::audio::detail::audio_engine_helpers {
         stream_slot &stream = *slot.stream;
         slot.stream = nullptr;
         stream.ownerEntry = INVALID_INDEX;
-        if (stream.jobInFlight.load(std::memory_order_acquire)) {
+        if (!stream.idle()) {
             stream.releasing = true;
             return;
         }
@@ -583,86 +557,22 @@ struct conjure::audio::detail::audio_engine_helpers {
     /*-----------------------------------------------------------------------*/
     // Streaming
 
-    /// <summary>
-    /// Decodes one chunk into the ring (loop-aware) and returns its frames; a read that yields nothing ends the
-    /// stream.
-    /// </summary>
-    static u32 decode_chunk(stream_slot &stream) noexcept {
-        const u16 channels = stream.channels;
-        const usize chunkSamples = static_cast<usize>(STREAM_CHUNK_FRAMES) * channels;
-        std::span<f32> scratch(stream.scratch.data(), chunkSamples);
-
-        usize frames = stream.decoder.read(scratch);
-        if (frames < STREAM_CHUNK_FRAMES && stream.loop.load(std::memory_order_acquire)) {
-            if (stream.decoder.seek(0).has_value()) {
-                const std::span<f32> remainder = scratch.subspan(frames * channels);
-                frames += stream.decoder.read(remainder);
-            }
-        }
-        if (frames == 0) {
-            // Either the stream ended (no loop) or the decoder cannot produce more: the voice ends.
-            stream.ring.set_end_of_stream(true);
-        }
-        stream.ring.push_frames(scratch.first(frames * channels));
-        return static_cast<u32>(frames);
-    }
-
-    /// <summary>
-    /// The decode job (docs/design/12_audio.md 3.7). It first seeks the decoder when the main thread asked for
-    /// that: a seek in a compressed stream decodes its way to the target (an MP3 every frame on the way, and
-    /// from the start of the file when the target lies behind), which is no work for a game frame. Then it
-    /// decodes chunks until the ring has no room for another, the stream ends, or one ring length is done. One
-    /// chunk per job starved every voice that reads more than a chunk per update: any voice below 12 updates a
-    /// second, and one at pitch 4 below 47 (code sweep F324).
-    /// </summary>
-    static void run_decode_job(stream_slot &stream) noexcept {
-        if (stream.seekPending) {
-            if (!stream.decoder.seek(stream.seekTarget).has_value()) {
-                if (stream.seekAtStart) {
-                    CONJURE_LOG_WARN(
-                      LOG_AUDIO,
-                      "streamed voice could not seek to its start; playing from the beginning"
-                    );
-                } else {
-                    CONJURE_LOG_WARN(
-                      LOG_AUDIO,
-                      "streamed voice seek to frame {} failed; continuing from frame {}",
-                      stream.seekRequested,
-                      stream.decoder.position()
-                    );
-                }
-            }
-            // Where the next decoded chunk starts, whether or not the seek landed: the frame the voice starts or
-            // resumes at, and the cursor it reports, must match the audio.
-            stream.decoderStart = stream.decoder.position();
-            stream.seekPending = false;
-        }
-        // The frame bound only matters while the mixer pops as fast as this decodes; otherwise the ring is full,
-        // or the stream at its end, well before it.
-        u32 decoded = 0;
-        while (
-          decoded < STREAM_RING_FRAMES && !stream.ring.end_of_stream()
-          && stream.ring.free_frames() >= STREAM_CHUNK_FRAMES
-        ) {
-            decoded += decode_chunk(stream);
-        }
-        stream.jobInFlight.store(false, std::memory_order_release);
-    }
-
     static void schedule_decode(engine_state &state, stream_slot &stream) {
+        if (!stream.try_begin_job()) {
+            return;
+        }
         // A seek can take long (see run_decode_job), so it is LOW: a main thread that waits for other jobs never
         // picks it up. A plain refill is short, and must not queue behind long work while the voice plays.
         const core::jobs::job_priority priority =
           stream.seekPending ? core::jobs::job_priority::LOW : core::jobs::job_priority::NORMAL;
-        stream.jobInFlight.store(true, std::memory_order_release);
         if (state.settings.jobs == nullptr) {
-            run_decode_job(stream);
+            stream.run_decode_job();
             return;
         }
         stream_slot *target = &stream;
         stream.job = state.settings.jobs->schedule(
           [target]() {
-              run_decode_job(*target);
+              target->run_decode_job();
           },
           priority
         );
@@ -673,7 +583,7 @@ struct conjure::audio::detail::audio_engine_helpers {
     /// this returns.
     /// </summary>
     static void feed_stream(engine_state &state, stream_slot &stream) {
-        if (stream.jobInFlight.load(std::memory_order_acquire) || stream.ring.end_of_stream()) {
+        if (!stream.idle() || stream.ring.end_of_stream()) {
             return;
         }
         if (stream.ring.free_frames() >= STREAM_CHUNK_FRAMES) {
@@ -697,7 +607,7 @@ struct conjure::audio::detail::audio_engine_helpers {
     /// Takes the position the decode job's seek landed on, once that job has finished; false while it runs.
     /// </summary>
     [[nodiscard]] static bool finish_stream_seek(voice_slot &slot, const stream_slot &stream) noexcept {
-        if (stream.jobInFlight.load(std::memory_order_acquire)) {
+        if (!stream.idle()) {
             return false;
         }
         // Where the next decoded chunk starts, whether or not the seek landed: the SEEK sent once the ring is
@@ -720,7 +630,7 @@ struct conjure::audio::detail::audio_engine_helpers {
 
     [[nodiscard]] static stream_slot *acquire_stream_slot(engine_state &state) noexcept {
         for (stream_slot &stream : state.streams) {
-            if (!stream.inUse && !stream.jobInFlight.load(std::memory_order_acquire)) {
+            if (!stream.inUse && stream.idle()) {
                 stream.inUse = true;
                 stream.releasing = false;
                 state.streamingVoices.fetch_add(1, std::memory_order_relaxed);
@@ -996,7 +906,7 @@ struct conjure::audio::detail::audio_engine_helpers {
     static void streaming_pass(engine_state &state) {
         for (stream_slot &stream : state.streams) {
             if (stream.releasing) {
-                if (!stream.jobInFlight.load(std::memory_order_acquire)) {
+                if (stream.idle()) {
                     free_stream_slot(state, stream);
                 }
                 continue;
@@ -1021,7 +931,7 @@ struct conjure::audio::detail::audio_engine_helpers {
             const bool awaitingReset =
               slot.seekPhase == seek_phase::WAIT_PAUSE || slot.seekPhase == seek_phase::WAIT_RESET;
             if (awaitingReset) {
-                if (stream.jobInFlight.load(std::memory_order_acquire) || !stream_reader_idle(state, slot)) {
+                if (!stream.idle() || !stream_reader_idle(state, slot)) {
                     continue;
                 }
                 // No job writes and nothing pops: both ring ends are ours for the reset. The decoder is the next
@@ -1783,7 +1693,7 @@ void audio_engine::end_frame() {
         }
     }
     for (stream_slot &stream : engine.streams) {
-        if (stream.releasing && !stream.jobInFlight.load(std::memory_order_acquire)) {
+        if (stream.releasing && stream.idle()) {
             helpers::free_stream_slot(engine, stream);
         }
     }

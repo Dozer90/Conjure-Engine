@@ -37,6 +37,7 @@ conjure_add_test_module(audio
         test_null_backend.cpp
         test_source_listener.cpp
         test_spatialisation.cpp
+        test_stream_slot.cpp
         test_voice.cpp
     DEPS
         ${CONJURE_AUDIO_TESTS_DEPS}
