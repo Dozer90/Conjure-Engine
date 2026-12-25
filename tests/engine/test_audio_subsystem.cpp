@@ -234,7 +234,7 @@ namespace {
         }
     };
 
-    constexpr std::string_view SILENCE = "nothing is heard until one is";
+    constexpr std::string_view SILENCE = "nothing is heard until one is on";
 
     [[nodiscard]] usize count_warnings(const log_capture &logs, std::string_view text) {
         const std::vector<std::string> warnings = logs.messages(core::log_level::WARN);
@@ -991,5 +991,145 @@ TEST_SUITE("engine/audio_subsystem") {
         context.audioStartsHeld = false;
         fixture.step(3);
         CHECK(count_warnings(logs, SILENCE) == 2);
+    }
+
+    TEST_CASE("regression - #428 a source on an entity that is switched off is silent") {
+        // Only the entity's mesh and scripts went with it: its sound played on, and one with play on start began.
+        log_capture logs = {};
+        audio_fixture fixture = {};
+        scene::scene &active = fixture.app.context().scenes->active();
+        audio::audio_engine &engine = *fixture.app.context().audio;
+        const core::result<ecs::entity> parent = active.create_entity(core::string_id("parent"));
+        CONJURE_REQUIRE_OK(parent);
+        const ecs::entity music = fixture.add_source("music", [](audio::audio_source &source) {
+            source.loop = true;
+        });
+        CONJURE_REQUIRE_OK(active.set_parent(music, parent.value()));
+        ecs::entity switched = music;
+        SUBCASE("disabled itself") {
+            switched = music;
+        }
+        SUBCASE("under a disabled parent") {
+            switched = parent.value();
+        }
+        REQUIRE(fixture.heard());
+        const audio::voice_id before = fixture.source(music).handle.voice;
+
+        CONJURE_REQUIRE_OK(active.set_enabled(switched, false));
+        CHECK_FALSE(fixture.heard());
+        CHECK(fixture.subsystem->owned_voice_count() == 0);
+        CHECK_FALSE(fixture.source(music).isPlaying);
+        fixture.source(music).playbackRequest = audio::audio_playback_request::PLAY;
+        CHECK_FALSE(fixture.heard());
+        CHECK(count_warnings(logs, "'music' is asked to play, but its entity or a parent of it is switched off") == 1);
+
+        // On again it starts over, as a component that is switched on does.
+        CONJURE_REQUIRE_OK(active.set_enabled(switched, true));
+        fixture.step();
+        const audio::voice_id after = fixture.source(music).handle.voice;
+        CHECK(after != before);
+        REQUIRE(engine.is_playing(after));
+        CHECK(engine.voice(after)->cursorFrames == 0);
+        CHECK(fixture.heard());
+
+        // Off and on before a sync sees it, the sound plays on.
+        CONJURE_REQUIRE_OK(active.set_enabled(switched, false));
+        CONJURE_REQUIRE_OK(active.set_enabled(switched, true));
+        fixture.step();
+        CHECK(fixture.source(music).handle.voice == after);
+        CHECK(engine.is_playing(after));
+    }
+
+    TEST_CASE("regression - #428 play on a source whose entity is off is told once until the entity is on again") {
+        log_capture logs = {};
+        audio_fixture fixture = {};
+        scene::scene &active = fixture.app.context().scenes->active();
+        const core::result<ecs::entity> parent = active.create_entity(core::string_id("parent"));
+        CONJURE_REQUIRE_OK(parent);
+        const ecs::entity radio = fixture.add_source("radio", [](audio::audio_source &source) {
+            source.playOnStart = false;
+        });
+        CONJURE_REQUIRE_OK(active.set_parent(radio, parent.value()));
+        const auto ask = [&fixture, radio](u32 frames) {
+            for (u32 frame = 0; frame < frames; ++frame) {
+                fixture.source(radio).playbackRequest = audio::audio_playback_request::PLAY;
+                fixture.step();
+            }
+        };
+        constexpr std::string_view ENTITY =
+          "'radio' is asked to play, but its entity or a parent of it is switched off";
+        constexpr std::string_view SOURCE = "'radio' is asked to play, but its audio_source is switched off";
+        CONJURE_REQUIRE_OK(active.set_enabled(parent.value(), false));
+        ask(100);
+        CHECK(count_warnings(logs, ENTITY) == 1);
+        // It is still off, by its own switch and later by its component's: only the second is news.
+        CONJURE_REQUIRE_OK(active.set_enabled(radio, false));
+        CONJURE_REQUIRE_OK(active.set_enabled(parent.value(), true));
+        ask(10);
+        CHECK(count_warnings(logs, ENTITY) == 1);
+        CHECK(count_warnings(logs, SOURCE) == 0);
+        fixture.enable<audio::audio_source>(radio, false);
+        CONJURE_REQUIRE_OK(active.set_enabled(radio, true));
+        ask(10);
+        CHECK(count_warnings(logs, ENTITY) == 1);
+        CHECK(count_warnings(logs, SOURCE) == 1);
+        // The entity was on for those frames, its source was not.
+        CONJURE_REQUIRE_OK(active.set_enabled(parent.value(), false));
+        ask(10);
+        CHECK(count_warnings(logs, ENTITY) == 2);
+        CONJURE_REQUIRE_OK(active.set_enabled(parent.value(), true));
+        ask(10);
+        CHECK(count_warnings(logs, SOURCE) == 1);
+    }
+
+    TEST_CASE("regression - #428 a sound comes back only when its component, its entity and every parent are on") {
+        audio_fixture fixture = {};
+        scene::scene &active = fixture.app.context().scenes->active();
+        const core::result<ecs::entity> parent = active.create_entity(core::string_id("parent"));
+        CONJURE_REQUIRE_OK(parent);
+        const ecs::entity music = fixture.add_source("music", [](audio::audio_source &source) {
+            source.loop = true;
+        });
+        CONJURE_REQUIRE_OK(active.set_parent(music, parent.value()));
+        CONJURE_REQUIRE_OK(active.set_enabled(parent.value(), false));
+        CONJURE_REQUIRE_OK(active.set_enabled(music, false));
+        fixture.enable<audio::audio_source>(music, false);
+        CHECK_FALSE(fixture.heard());
+        CONJURE_REQUIRE_OK(active.set_enabled(parent.value(), true));
+        CHECK_FALSE(fixture.heard());
+        CONJURE_REQUIRE_OK(active.set_enabled(music, true));
+        CHECK_FALSE(fixture.heard());
+        fixture.enable<audio::audio_source>(music, true);
+        CHECK(fixture.heard());
+    }
+
+    TEST_CASE("regression - #428 a listener on an entity that is switched off doesn't hear") {
+        log_capture logs = {};
+        audio_fixture fixture = {};
+        scene::scene &active = fixture.app.context().scenes->active();
+        audio::audio_engine &engine = *fixture.app.context().audio;
+        const core::result<ecs::entity> player = active.create_entity(core::string_id("player"));
+        CONJURE_REQUIRE_OK(player);
+        const ecs::entity ears = fixture.add_listener("ears", 0.5f);
+        CONJURE_REQUIRE_OK(active.set_parent(ears, player.value()));
+        const ecs::entity spare = fixture.add_listener("spare", 0.25f);
+        CONJURE_UNUSED(fixture.add_source("music", [](audio::audio_source &source) {
+            source.loop = true;
+        }));
+        REQUIRE(fixture.heard());
+        CHECK(engine.listener().gain == 0.5f);
+
+        // The player goes, and the next listener hears.
+        CONJURE_REQUIRE_OK(active.set_enabled(player.value(), false));
+        CHECK(fixture.heard());
+        CHECK(engine.listener().gain == 0.25f);
+        CHECK(count_warnings(logs, SILENCE) == 0);
+        // Without one, nobody does.
+        CONJURE_REQUIRE_OK(active.set_enabled(spare, false));
+        CHECK_FALSE(fixture.heard());
+        CHECK(count_warnings(logs, SILENCE) == 1);
+        CONJURE_REQUIRE_OK(active.set_enabled(player.value(), true));
+        CHECK(fixture.heard());
+        CHECK(engine.listener().gain == 0.5f);
     }
 }
