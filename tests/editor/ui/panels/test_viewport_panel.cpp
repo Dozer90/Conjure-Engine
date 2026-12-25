@@ -18,6 +18,7 @@
 #include "ui/picture_test_support.h"
 
 #include "editor/core/overlay_shapes.h"
+#include "editor/core/scene_view.h"
 #include "editor/ui/display_text.h"
 #include "editor/ui/scene_overlays.h"
 
@@ -26,6 +27,7 @@
 #include "conjure/core/log.h"
 #include "conjure/core/math.h"
 #include "conjure/core/uuid.h"
+#include "conjure/ecs/world.h"
 #include "conjure/editor/editor_camera.h"
 #include "conjure/editor/kit/kit.h"
 #include "conjure/editor/kit/kit_context.h"
@@ -34,6 +36,7 @@
 #include "conjure/editor/picker.h"
 #include "conjure/editor/play_controller.h"
 #include "conjure/editor/play_edit_log.h"
+#include "conjure/editor/screenshot_service.h"
 #include "conjure/editor/selection_set.h"
 #include "conjure/editor/theme.h"
 #include "conjure/editor/theme_library.h"
@@ -52,10 +55,14 @@
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
     #include "conjure/assets/asset_database.h"
     #include "conjure/assets/asset_manager.h"
+    #include "conjure/assets/asset_ref.h"
     #include "conjure/core/vfs/file_system.h"
+    #include "conjure/renderer/components.h"
+    #include "conjure/renderer/mesh_asset.h"
     #include "conjure/renderer/render_scene.h"
     #include "conjure/renderer/render_target.h"
     #include "conjure/renderer/renderer.h"
+    #include "conjure/rhi/device.h"
 #endif
 
 #include <imgui.h>
@@ -66,6 +73,7 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -665,6 +673,79 @@ namespace {
 
         math::vec2 pointer = math::vec2(0.0f);
     };
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    // The two pictures side by side on the null device. The first frame gives the Scene panel its rectangle.
+    struct selection_pictures {
+        editor_test::picture_editor editor = {};
+        imgui_frame_scope scope{math::vec2(1000.0f, 600.0f)};
+        editor_test::ui_kit uiKit;
+        viewport_panel panel = {};
+        game_panel game = {};
+        std::string camera = {};
+
+        selection_pictures() {
+            editor.use_window_renderer(true);
+            // Keep the game camera's own pick box well outside the selection drag.
+            camera = editor.add_camera("Main", core::json::document::object(), math::vec3(50.0f, 0.0f, 10.0f));
+            (void) editor.ok("view.set_mode", core::json::object({{"mode", "2d"}}));
+            (void) editor.ok("view.set_camera", core::json::object({
+              {"position", core::json::array({0.0f, 0.0f, 10.0f})},
+              {"target", core::json::array({0.0f, 0.0f, 0.0f})},
+            }));
+            panel.gizmo().set_operation(gizmo_operation::SELECT);
+            editor.context().debug_draw().gizmos = false;
+            frame();
+        }
+
+        [[nodiscard]] std::string add(std::string_view name, std::string_view type, std::string_view parent = {}) {
+            const auto made = editor.ok("entity.create", core::json::object({{"name", name}}));
+            const std::string guid(made.root()["guid"].as_string());
+            if (!type.empty()) {
+                (void) editor.ok("component.add", core::json::object({{"entity", guid}, {"type", type}}));
+            }
+            if (!parent.empty()) {
+                (void) editor.ok("entity.set_parent", core::json::object({{"entity", guid}, {"parent", parent}}));
+            }
+            return guid;
+        }
+
+        [[nodiscard]] ecs::entity entity_of(std::string_view guid) {
+            const ecs::entity entity = editor.context().scene().find_guid(guids_of(guid).front());
+            REQUIRE_FALSE(entity.is_null());
+            return entity;
+        }
+
+        void frame() {
+            editor_context &context = editor.context();
+            // The application begins ImGui's frame before updating the panels. The Select tool already has
+            // this frame's pointer when the Scene panel queues the view.
+            scope.begin_frame();
+            panel.update(context);
+            game.update(context);
+            {
+                const editor_test::kit_frame kitFrame(context);
+                ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
+                ImGui::SetNextWindowSize(ImVec2(500.0f, 600.0f), ImGuiCond_Always);
+                panel.draw(context);
+                ImGui::SetNextWindowPos(ImVec2(500.0f, 0.0f), ImGuiCond_Always);
+                ImGui::SetNextWindowSize(ImVec2(500.0f, 600.0f), ImGuiCond_Always);
+                game.draw(context);
+            }
+            scope.end_frame();
+            editor.end_frame();
+        }
+
+        [[nodiscard]] std::shared_ptr<const renderer::selection_outline> request() {
+            const auto *scene = editor.last_window_scene();
+            REQUIRE(scene != nullptr);
+            REQUIRE(scene->views.size() == 2);
+            REQUIRE(has_flag(scene->views[0].flags, renderer::view_flags::KEEP_COVERAGE_ALPHA));
+            CHECK(scene->views[1].outline == nullptr);
+            return scene->views[0].outline;
+        }
+    };
+#endif
 }
 
 TEST_SUITE("editor/ui/panels/viewport_panel") {
@@ -3379,6 +3460,311 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
     }
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+
+    TEST_CASE("viewport_panel - only the Scene picture outlines selected subtrees and keeps undrawn boxes") {
+        selection_pictures test = {};
+        const std::string parent = test.add("Rig", "light");
+        const std::string child = test.add("Body", "sprite", parent);
+        const std::string leaf = test.add("Wheel", "sprite", child);
+        const std::string other = test.add("Other", "sprite");
+        const std::string lamp = test.add("Lamp", "light");
+        editor_context &context = test.editor.context();
+        context.selection().clear();
+        test.frame();
+        CHECK(test.request() == nullptr);
+
+        // The leaf joins the rig without being selected. Selecting the body too cannot split the rig.
+        (void) test.editor.ok("selection.set", core::json::object({
+          {"entities", core::json::array({child, parent, lamp, other})},
+        }));
+        test.frame();
+        const auto outline = test.request();
+        REQUIRE(outline != nullptr);
+        REQUIRE(outline->members.size() == 3);
+        CHECK(std::ranges::is_sorted(outline->members, {}, &renderer::outline_member::entityId));
+        const auto group_of = [&](std::string_view guid) {
+            const ecs::entity entity = test.entity_of(guid);
+            const auto item = std::ranges::find(outline->members, entity.index, &renderer::outline_member::entityId);
+            REQUIRE(item != outline->members.end());
+            CHECK(item->entityGeneration == entity.generation);
+            return item->group;
+        };
+        const u32 rig = group_of(child);
+        const u32 separate = group_of(other);
+        CHECK(group_of(leaf) == rig);
+        CHECK(std::min(rig, separate) == 1);
+        CHECK(std::max(rig, separate) == 2);
+        CHECK(test.panel.outline_count() == 1);      // only the lamp has no drawn children
+        CHECK(outline->width == doctest::Approx(2.0f));
+        const theme_colour &tone = token(kit::colour_token::SELECTION_OUTLINE);
+        const core::rgba8 expected{tone.r, tone.g, tone.b, tone.a};
+        CHECK(outline->colour == expected);
+
+        // Rendering from the very same camera as the Scene panel, the game camera, or an entity by guid
+        // must not carry the selection into a capture.
+        for (const std::string &camera : {std::string("editor"), std::string("game"), test.camera}) {
+            screenshot_request capture = {};
+            capture.camera = camera;
+            const auto view = screenshot_view(context, capture, {});
+            CONJURE_REQUIRE_OK(view);
+            CHECK(view.value().outline == nullptr);
+        }
+        // A live hierarchy edit changes the next request and leaves the previous picture untouched.
+        (void) test.editor.ok("entity.set_enabled", core::json::object({{"entity", child}, {"enabled", false}}));
+        test.frame();
+        const auto changed = test.request();
+        REQUIRE(changed != nullptr);
+        REQUIRE(changed->members.size() == 1);
+        CHECK(changed->members.front().entityId == test.entity_of(other).index);
+        CHECK(changed->members.front().group == 1);
+        CHECK(outline->members.size() == 3);
+        CHECK(test.panel.outline_count() == 2);      // the rig now has no drawn children
+        context.selection().set(guids_of(parent));
+        test.frame();
+        CHECK(test.request() == nullptr);
+        CHECK(test.panel.outline_count() == 1);
+    }
+
+    TEST_CASE("viewport_panel - the silhouette reaches past the box visit limit for a parent and individual picks") {
+        selection_pictures test = {};
+        const std::string root = test.add("Group", {});
+        constexpr u32 COUNT = static_cast<u32>(MAX_SELECTION_VISITS) + 1;
+        const auto made = test.editor.ok("entity.create_many", core::json::object({
+          {"count", COUNT},
+          {"parent", root},
+          {"components", core::json::object({{"sprite", core::json::document::object()}})},
+        }));
+        selection_set &selection = test.editor.context().selection();
+        selection.set(guids_of(root));
+        test.frame();
+        const auto together = test.request();
+        REQUIRE(together != nullptr);
+        REQUIRE(together->members.size() == COUNT);
+        CHECK(std::ranges::all_of(together->members, [](const renderer::outline_member &member) {
+            return member.group == 1;
+        }));
+
+        std::vector<core::uuid> children = {};
+        for (const core::json::value guid : made.root()["guids"]) {
+            children.push_back(core::uuid::parse(guid.as_string()).value());
+        }
+        selection.set(children);
+        test.frame();
+        const auto separate = test.request();
+        REQUIRE(separate != nullptr);
+        REQUIRE(separate->members.size() == COUNT);
+        std::vector<u32> groups = {};
+        for (const auto &member : separate->members) {
+            groups.push_back(member.group);
+        }
+        std::ranges::sort(groups);
+        CHECK(groups.front() == 1);
+        CHECK(groups.back() == COUNT);
+        CHECK(std::ranges::adjacent_find(groups) == groups.end());
+    }
+
+    TEST_CASE("viewport_panel - the mesh silhouette replaces the pick box only while its mirror exists") {
+        selection_pictures test = {};
+        const std::string cube = test.add("Cube", "mesh_renderer");
+        const ecs::entity entity = test.entity_of(cube);
+        editor_context &context = test.editor.context();
+        const pick_components ids = overlay_pick_components(context.scene());
+        const core::uuid asset = core::uuid::parse("d719b988-808b-4e8a-93f0-e83117475653").value();
+        auto *mesh = static_cast<renderer::mesh_renderer_component *>(context.world().get_raw(entity, ids.mesh, true));
+        REQUIRE(mesh != nullptr);
+        mesh->mesh = assets::asset_ref<renderer::mesh_asset>(asset);
+        context.selection().set(guids_of(cube));
+        test.frame();
+        CHECK(test.request() == nullptr);
+        CHECK(test.panel.outline_count() == 1);
+
+        renderer::renderer &instance = test.editor.window_renderer();
+        const renderer::gpu_mesh_id mirror = instance.upload_mesh(asset, renderer::mesh_asset::unit_cube());
+        REQUIRE(mirror.is_valid());
+        test.frame();
+        const auto outline = test.request();
+        REQUIRE(outline != nullptr);
+        REQUIRE(outline->members.size() == 1);
+        CHECK(outline->members.front().entityId == entity.index);
+        CHECK(test.panel.outline_count() == 0);
+        instance.release_mesh(mirror);
+        test.frame();
+        CHECK(test.request() == nullptr);
+        CHECK(test.panel.outline_count() == 1);
+    }
+
+    TEST_CASE("viewport_panel - a Select click on a sprite never flashes its pick box") {
+        selection_pictures test = {};
+        const std::string sprite = test.add("Decal", "sprite");
+        selection_set &selection = test.editor.context().selection();
+        selection.clear();
+        const math::vec2 centre = picture_of(test.panel).centre();
+        test.scope.set_mouse(centre, false);
+        test.frame();
+        test.scope.set_mouse(centre, true);
+        test.frame();
+        REQUIRE(selection.empty());
+        test.scope.set_mouse(centre, false);
+        test.frame();
+        REQUIRE(selection.primary().to_string() == sprite);
+        CHECK(test.panel.pick_count() == 1);
+        CHECK(test.request() == nullptr);
+        CHECK(test.panel.outline_count() == 0);
+        test.frame();
+        const auto outline = test.request();
+        REQUIRE(outline != nullptr);
+        REQUIRE(outline->members.size() == 1);
+        CHECK(outline->members.front().entityId == test.entity_of(sprite).index);
+        CHECK(test.panel.outline_count() == 0);
+    }
+
+    TEST_CASE("viewport_panel - a transparent outline keeps the box until the theme gives it alpha again") {
+        selection_pictures test = {};
+        const std::string sprite = test.add("Decal", "sprite");
+        editor_context &context = test.editor.context();
+        context.selection().set(guids_of(sprite));
+        test.frame();
+        REQUIRE(test.request() != nullptr);
+        theme custom = context.themes().active();
+        custom.colours.selectionOutline.a = 0;
+        test.uiKit.kit().apply_theme(custom);
+        test.frame();   // draw records the new style for the next picture
+        test.frame();
+        CHECK(test.request() == nullptr);
+        CHECK(test.panel.outline_count() == 1);
+        custom.colours.selectionOutline.a = 128;
+        test.uiKit.kit().apply_theme(custom);
+        test.frame();
+        test.frame();
+        const auto outline = test.request();
+        REQUIRE(outline != nullptr);
+        CHECK(outline->colour.a == 128);
+        CHECK(test.panel.outline_count() == 0);
+    }
+
+    TEST_CASE("viewport_panel - a sprite whose packed alpha is zero keeps its pick box") {
+        selection_pictures test = {};
+        const std::string sprite = test.add("Decal", "sprite");
+        editor_context &context = test.editor.context();
+        const ecs::entity entity = test.entity_of(sprite);
+        const pick_components ids = overlay_pick_components(context.scene());
+        context.selection().set(guids_of(sprite));
+        const auto setAlpha = [&](f32 alpha) {
+            auto *value = static_cast<renderer::sprite_component *>(context.world().get_raw(entity, ids.sprite, true));
+            REQUIRE(value != nullptr);
+            value->colour.w = alpha;
+            test.frame();
+        };
+        setAlpha(0.0f);
+        CHECK(test.request() == nullptr);
+        CHECK(test.panel.outline_count() == 1);
+        setAlpha(0.49f / 255.0f);
+        CHECK(test.request() == nullptr);
+        CHECK(test.panel.outline_count() == 1);
+        setAlpha(0.5f / 255.0f);
+        CHECK(test.request() != nullptr);
+        CHECK(test.panel.outline_count() == 0);
+    }
+
+    TEST_CASE("viewport_panel - refused selection pipelines keep the box and retry the silhouette") {
+        selection_pictures test = {};
+        const std::string sprite = test.add("Decal", "sprite");
+        test.editor.context().selection().set(guids_of(sprite));
+        testing::log_capture &logs = test.editor.log();
+        logs.allow_errors();
+        test.editor.window_renderer().desc().device->inject_null_fault(rhi::null_fault::GRAPHICS_PIPELINE);
+        test.frame();
+        REQUIRE(logs.contains(core::log_level::ERR, "null_fault::GRAPHICS_PIPELINE"));
+        REQUIRE(logs.contains(core::log_level::WARN, "selection outline unavailable"));
+        // Drawing the next picture retries the refused request. Until that succeeds the box is the mark.
+        test.frame();
+        CHECK(test.request() != nullptr);
+        CHECK(test.panel.outline_count() == 1);
+        test.frame();
+        CHECK(test.request() != nullptr);
+        CHECK(test.panel.outline_count() == 0);
+        CHECK(logs.count(core::log_level::ERR) == 1);
+        CHECK(logs.count(core::log_level::FATAL) == 0);
+    }
+
+    TEST_CASE("viewport_panel - consecutive meshes share only their own mirror for the current picture") {
+        selection_pictures test = {};
+        const std::string root = test.add("Group", {});
+        editor_context &context = test.editor.context();
+        const pick_components ids = overlay_pick_components(context.scene());
+        const core::uuid first = core::uuid::parse("d719b988-808b-4e8a-93f0-e83117475653").value();
+        const core::uuid second = core::uuid::parse("c1ef8500-95b0-486e-a2f7-d41985a62952").value();
+        const auto addMesh = [&](std::string_view name, const core::uuid &asset) {
+            const ecs::entity entity = test.entity_of(test.add(name, "mesh_renderer", root));
+            void *raw = context.world().get_raw(entity, ids.mesh, true);
+            auto *mesh = static_cast<renderer::mesh_renderer_component *>(raw);
+            REQUIRE(mesh != nullptr);
+            mesh->mesh = assets::asset_ref<renderer::mesh_asset>(asset);
+            return entity.index;
+        };
+        const u32 a = addMesh("A", first);
+        const u32 b = addMesh("B", first);
+        const u32 c = addMesh("C", second);
+        const u32 d = addMesh("D", second);
+        const u32 e = addMesh("E", first);
+        context.selection().set(guids_of(root));
+        renderer::renderer &instance = test.editor.window_renderer();
+        const renderer::gpu_mesh_id mirror = instance.upload_mesh(first, renderer::mesh_asset::unit_cube());
+        REQUIRE(mirror.is_valid());
+        const auto expectMembers = [&](std::vector<u32> expected) {
+            test.frame();
+            const auto request = test.request();
+            REQUIRE(request != nullptr);
+            std::ranges::sort(expected);
+            CHECK(std::ranges::equal(request->members, expected, {}, &renderer::outline_member::entityId));
+        };
+        expectMembers({a, b, e});
+        instance.release_mesh(mirror);
+        const renderer::gpu_mesh_id other = instance.upload_mesh(second, renderer::mesh_asset::unit_cube());
+        REQUIRE(other.is_valid());
+        expectMembers({c, d});
+        instance.release_mesh(other);
+    }
+
+    TEST_CASE("viewport_panel - the silhouette scales with the editor and framebuffer and yields to the box preview") {
+        selection_pictures test = {};
+        const std::string sprite = test.add("Decal", "sprite");
+        editor_context &context = test.editor.context();
+        context.selection().set(guids_of(sprite));
+        test.uiKit.kit().apply_theme(context.themes().active(), 1.5f);
+        ImGui::GetIO().DisplayFramebufferScale = ImVec2(2.0f, 2.0f);
+        test.frame();
+        test.frame();
+        const auto outline = test.request();
+        REQUIRE(outline != nullptr);
+        CHECK(outline->width == doctest::Approx(6.0f));
+        CHECK(test.panel.outline_count() == 0);
+
+        const math::vec2 centre = picture_of(test.panel).centre();
+        const math::vec2 start = centre - math::vec2(65.0f);
+        const math::vec2 end = centre + math::vec2(65.0f);
+        test.scope.set_mouse(start, false);
+        test.frame();
+        test.scope.set_mouse(start, true);
+        test.frame();
+        CHECK(test.request() != nullptr);
+        test.scope.set_mouse(end, true);
+        test.frame();
+        REQUIRE(test.panel.is_drawing_box());
+        CHECK(test.request() == nullptr);
+        CHECK(test.panel.outline_count() == 1);
+        test.scope.set_mouse(end, false);
+        test.frame();
+        CHECK(test.request() == nullptr);
+        CHECK(test.panel.outline_count() == 1);
+        test.frame();
+        CHECK_FALSE(test.panel.is_drawing_box());
+        CHECK(test.request() != nullptr);
+        CHECK(test.panel.outline_count() == 0);
+        context.selection().clear();
+        test.frame();
+        CHECK(test.request() == nullptr);
+    }
 
     TEST_CASE("viewport_panel - the Shaded button takes the accent while ambient occlusion is on, and the submitted "
       "view carries debugMode") {

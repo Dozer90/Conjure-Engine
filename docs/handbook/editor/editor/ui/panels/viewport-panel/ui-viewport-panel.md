@@ -82,6 +82,7 @@ class CONJURE_API viewport_panel final : public editor_panel
 <tr><td>private</td><td><code class="signature">m<wbr>Pictures<wbr>Drawn</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mRectMin</code></td><td><code class="signature"><a href="../../../../../engine/core/math/glm-types.html#symbol-vec2">math::vec2</a></code></td><td><code class="signature"><a href="../../../../../engine/core/math/glm-types.html#symbol-vec2">math::vec2</a>(<span class="mi">0.0</span>f)</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mRectSize</code></td><td><code class="signature"><a href="../../../../../engine/core/math/glm-types.html#symbol-vec2">math::vec2</a></code></td><td><code class="signature"><a href="../../../../../engine/core/math/glm-types.html#symbol-vec2">math::vec2</a>(<span class="mi">1.0</span>f)</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mSelection</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../viewport-panel.html">viewport_<wbr>outlines</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mShown</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Surface<wbr>Active</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">NO_SCENE_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"no_scene"</span></code></td><td></td></tr>
@@ -175,13 +176,13 @@ class CONJURE_API viewport_panel final : public editor_panel
 
 <div class="function-declaration" id="function-outline-count-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../../../engine/core/types.html#symbol-u32">u32</a> outline_count() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The selection outlines the last frame drew (selected entities with bounds in front of the camera).</p>
+<p>The selection boxes drawn over the last picture, excluding silhouettes drawn into it.</p>
 
 #### `outline_visits` {#function-outline-visits}
 
 <div class="function-declaration" id="function-outline-visits-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../../../engine/core/types.html#symbol-u32">u32</a> outline_visits() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The selected entities the last frame&#x27;s outline looked at, with bounds or without: at most <code>MAX_SELECTION_VISITS</code> (<code>scene_overlays.h</code>), so a selection of thousands of groups or empties costs a bounded frame too.</p>
+<p>The selected entities considered for boxes over the last picture, at most <code>MAX_SELECTION_VISITS</code> (<code>scene_overlays.h</code>). The silhouettes in the picture cover the whole selection.</p>
 
 #### `pick_at` {#function-pick-at}
 
@@ -315,7 +316,7 @@ class CONJURE_API viewport_panel final : public editor_panel
 
 #### `update_box` {#function-update-box}
 
-<div class="function-declaration" id="function-update-box-1"><pre><code><span class="k">void</span> update_box(
+<div class="function-declaration" id="function-update-box-1"><pre><code>[[<span class="na">nodiscard</span>]] std::optional&lt;<a href="../../../../../engine/core/math/glm-types.html#symbol-vec2">math::vec2</a>&gt; update_box(
     <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
     <span class="k">const</span> <a href="../../../kit/layout/kit-rect.html">kit::rect</a> &amp;picture);</code></pre></div>
 

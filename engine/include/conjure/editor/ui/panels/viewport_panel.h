@@ -46,8 +46,9 @@
 // each entity's world bounds (muted, a selected one's in the accent), Physics each body's collision shape as the
 // physics world builds it (in script, a trigger's dashed, a convex collider's hull, a character's capsule), each only
 // where the view may show it; while either leaves shapes out (more than a frame draws) the stats card says so in a line
-// of its own, shown with Info off too (that line alone), so a missing shape is never silent. Over the picture: the
-// selection outline around each selected entity's screen bounds, the game camera's frame when it is orthographic with
+// of its own, shown with Info off too (that line alone), so a missing shape is never silent. The Scene picture alone
+// outlines the silhouettes of the selection, grouping each selected subtree. Entities without drawn geometry and a
+// selection box's preview keep their screen bounds. Over the picture: the game camera's frame when orthographic with
 // its label (the camera's name alone, placed clear of the overlays), the view-axes disc (whose balls snap the 3D camera
 // to an axis) and, with Info on, the stats card (the play session's frame and time, the frame's CPU time, the GPU time
 // of this view's passes where a GPU timed them and the draw calls the renderer recorded for it, the scene's sprites and
@@ -73,6 +74,7 @@ namespace conjure::editor::ui {
 
     struct box_drag;
     class scene_picture;
+    class viewport_outlines;
 
     class CONJURE_API viewport_panel final : public editor_panel {
         public:
@@ -124,6 +126,8 @@ namespace conjure::editor::ui {
             // The off-screen picture (engine/src/editor/ui/scene_picture.h); it dies with the panel, which the
             // editor layer destroys before the renderer goes.
             std::unique_ptr<scene_picture> mPicture{};
+            // The Scene picture's selection and the marks still to draw over it (viewport_panel.cpp).
+            std::unique_ptr<viewport_outlines> mSelection{};
             // The convex colliders' hulls the Physics overlay draws (engine/src/editor/core/overlay_shapes.h), built
             // once each.
             std::unique_ptr<convex_hull_cache> mHulls{};
@@ -134,8 +138,8 @@ namespace conjure::editor::ui {
             math::vec2 mRectMin = math::vec2(0.0f);
             math::vec2 mRectSize = math::vec2(1.0f);
             u32 mPicks = 0;
-            u32 mOutlines = 0;                  // selection outlines drawn in the last frame
-            u32 mOutlineVisits = 0;             // selected entities the last frame's outline looked at
+            u32 mOutlines = 0;                  // selection boxes drawn over the last picture
+            u32 mOutlineVisits = 0;             // selected entities considered for those boxes
             u32 mGridLines = 0;                 // grid lines drawn in the last frame
             u32 mBoundsDrawn = 0;               // entities whose bounds the last frame drew
             u32 mCollidersDrawn = 0;            // collision shapes the last frame drew
@@ -220,16 +224,15 @@ namespace conjure::editor::ui {
             }
 
             /// <summary>
-            /// The selection outlines the last frame drew (selected entities with bounds in front of the camera).
+            /// The selection boxes drawn over the last picture, excluding silhouettes drawn into it.
             /// </summary>
             [[nodiscard]] u32 outline_count() const noexcept {
                 return mOutlines;
             }
 
             /// <summary>
-            /// The selected entities the last frame's outline looked at, with bounds or without: at most
-            /// MAX_SELECTION_VISITS (scene_overlays.h), so a selection of thousands of groups or empties costs a
-            /// bounded frame too.
+            /// The selected entities considered for boxes over the last picture, at most MAX_SELECTION_VISITS
+            /// (scene_overlays.h). The silhouettes in the picture cover the whole selection.
             /// </summary>
             [[nodiscard]] u32 outline_visits() const noexcept {
                 return mOutlineVisits;
@@ -306,7 +309,7 @@ namespace conjure::editor::ui {
             void draw_scene_marks(editor_context &context, const kit::rect &picture);
             void draw_editor_overlays(editor_context &context, const kit::rect &picture);
             [[nodiscard]] bool draw_gizmo(editor_context &context);
-            void update_box(editor_context &context, const kit::rect &picture);
+            [[nodiscard]] std::optional<math::vec2> update_box(editor_context &context, const kit::rect &picture);
             void finish_box(editor_context &context);
             void draw_box(const kit::rect &picture);
             void draw_camera_frame(editor_context &context, const kit::rect &picture);

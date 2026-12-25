@@ -310,7 +310,7 @@ TEST_SUITE("editor/theme") {
         expected.name = "Sparse";
         expected.colours.prefab = colour("#ff00ff");
         expected.fonts.size = 15.0f;
-        // The five optional roles are derived from this theme's own colours (its magenta prefab), not the base's.
+        // The optional roles are derived from this theme's own colours, including its magenta prefab.
         const theme_derived_roles derived = derive_theme_roles(expected);
         expected.colours.prefabSoft = derived.prefabSoft;
         expected.colours.prefabLine = derived.prefabLine;
@@ -496,16 +496,19 @@ TEST_SUITE("editor/theme") {
 
     TEST_CASE("theme_colour_roles - lists every role of theme_colours once, in file order") {
         const std::span<const theme_colour_role> roles = theme_colour_roles();
-        REQUIRE(roles.size() == 30);
+        REQUIRE(roles.size() == 31);
         CHECK(roles.front().name == "panel");
-        CHECK(roles.back().name == "frame");
+        CHECK(roles[29].name == "frame");
+        CHECK(roles.back().name == "selectionOutline");
         std::set<std::string_view> optional = {};
         for (const theme_colour_role &role : roles) {
             if (role.optional) {
                 optional.insert(role.name);
             }
         }
-        CHECK(optional == std::set<std::string_view>{"prefabSoft", "prefabLine", "overlay", "statusDim", "frame"});
+        CHECK(optional == std::set<std::string_view>{
+            "prefabSoft", "prefabLine", "overlay", "statusDim", "frame", "selectionOutline"
+        });
         std::set<std::string_view> names = {};
         theme_colours probe = {};
         for (usize index = 0; index < roles.size(); ++index) {
@@ -749,7 +752,7 @@ TEST_SUITE("editor/theme") {
         CHECK(root["chrome"]["title"].as_string() == "#121418");
         CHECK(root["chrome"]["status"]["flat"].as_string() == "#2f4b7f");
         CHECK(root["chrome"]["status"]["text"].as_string() == "#eef3fd");
-        CHECK(root["colours"].size() == 30);
+        CHECK(root["colours"].size() == 31);
         CHECK(root["metrics"]["density"].as_string() == "comfortable");
     }
 
@@ -943,7 +946,7 @@ TEST_SUITE("editor/theme") {
         CHECK(has_problem(validate_theme(close), theme_rule::DISTINCTION, "colours.play"));
     }
 
-    TEST_CASE("derive_theme_roles - the five optional roles from a theme's own colours") {
+    TEST_CASE("derive_theme_roles - the optional roles from a theme's own colours") {
         const theme &value = midnight();
         const theme_derived_roles derived = derive_theme_roles(value);
         CHECK(derived.prefabSoft == mix_theme_colours(value.colours.panel, value.colours.prefab, PREFAB_SOFT_MIX));
@@ -1053,6 +1056,26 @@ TEST_SUITE("editor/theme") {
         CHECK(partial.value.colours.frame == colour("#123456"));
         CHECK(partial.value.colours.overlay == colour("#00000080"));
         CHECK(partial.value.colours.prefabSoft == derive_theme_roles(partial.value).prefabSoft);
+    }
+
+    TEST_CASE("parse_theme - a Scene selection outline defaults to the file's warning and can be set separately") {
+        const theme_parse_result older = parse_theme(R"({"name":"Older","colours":{"warning":"#feba67"}})");
+        REQUIRE_MESSAGE(older.ok(), describe(older.problems));
+        const core::json::document saved = theme_to_json(older.value);
+        const core::json::value outline = saved.root()["colours"]["selectionOutline"];
+        REQUIRE(outline.is_string());
+        CHECK(outline.as_string() == "#feba67");
+
+        const theme_parse_result custom = parse_theme(
+          R"({"name":"Custom","colours":{"warning":"#feba67","selectionOutline":"#ffffff"}})"
+        );
+        REQUIRE_MESSAGE(custom.ok(), describe(custom.problems));
+        const core::json::document written = theme_to_json(custom.value);
+        CHECK(written.root()["colours"]["selectionOutline"].as_string() == "#ffffff");
+        CHECK(written.root()["colours"]["warning"].as_string() == "#feba67");
+        const theme_parse_result again = parse_theme(serialise_theme(custom.value));
+        REQUIRE_MESSAGE(again.ok(), describe(again.problems));
+        CHECK(again.value == custom.value);
     }
 
     TEST_CASE("validate_theme - strong on prefabSoft and statusDim on the status fill") {

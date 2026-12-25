@@ -65,15 +65,13 @@ namespace conjure::editor::ui {
     inline constexpr f32 SELECTION_OUTLINE_RADIUS = 7.0f;
 
     /// <summary>
-    /// The most selected entities that get an outline in one frame: a selection of thousands draws the first ones
-    /// (the gizmo and the Hierarchy still show the rest), so a frame's cost stays bounded.
+    /// Maximum number of fallback or preview boxes painted in one frame. The renderer draws the
+    /// silhouettes separately and processes the full selection.
     /// </summary>
     inline constexpr usize MAX_SELECTION_OUTLINES = 256;
 
     /// <summary>
-    /// The most selected entities the outline looks at in one frame, outlined or not (a group or an empty has no
-    /// bounds, a box behind the eye no place): a selection of thousands of them costs a bounded frame too, and the
-    /// entities past it get no outline that frame.
+    /// Maximum number of entities visited when looking for fallback or preview boxes to draw.
     /// </summary>
     inline constexpr usize MAX_SELECTION_VISITS = MAX_SELECTION_OUTLINES * 4;
 

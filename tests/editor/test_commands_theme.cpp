@@ -361,7 +361,7 @@ TEST_SUITE("editor/commands_theme") {
         const std::filesystem::path file = themes_folder(editor) / "ocean-copy.conjure-theme.json";
         const theme_parse_result written = parse_theme(editor_test::read_text_file(file));
         REQUIRE(written.ok());
-        // Deep Ocean's roles; the five optional ones, which the request left out, derived from them (04b 3.16.2).
+        // Deep Ocean's roles, deriving the six optional ones the request left out (04b 3.16.2).
         theme_colours expected = find_builtin_theme("Deep Ocean")->colours;
         const theme_derived_roles derived = derive_theme_roles(*find_builtin_theme("Deep Ocean"));
         expected.prefabSoft = derived.prefabSoft;

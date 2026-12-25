@@ -29,10 +29,11 @@ namespace conjure::editor::kit {
             "ghostHeld", "alertHovered", "alertHeld", "popup", "popupLine", "shade", "dimmedText", "dropLine",
             "sunkenHeld", "bandScene", "bandPrefab", "bandModel", "bandTexture", "bandMaterial", "bandEnvironment",
             "bandSound", "bandFont", "bandUi", "bandScript", "bandFile", "axisX", "axisY", "axisZ", "axisText",
-            "axisWidgetText", "online", "clear",
+            "axisWidgetText", "online", "clear", "selectionOutline",
         };
 
-        // The theme role each role token copies (nullptr: the token is derived, fixed, or comes from the chrome).
+        // The original run of theme roles through STATUS_DIM. The Scene outline follows the fixed tokens to keep
+        // existing token numbers stable.
         constexpr std::array<theme_colour theme_colours::*, COLOUR_TOKEN_COUNT> ROLE_MEMBERS = {
             &theme_colours::panel, &theme_colours::head, &theme_colours::sunken, &theme_colours::tabbar,
             &theme_colours::menu, &theme_colours::line, &theme_colours::line2, &theme_colours::control,
@@ -1299,6 +1300,7 @@ namespace conjure::editor::kit {
             }
         }
         tokens.colours[index_of(colour_token::STATUS_TEXT)] = value.chrome.statusText;
+        tokens.colours[index_of(colour_token::SELECTION_OUTLINE)] = roles.selectionOutline;
 
         // The popups' surface first: a menu's rows (ghosts) and its disabled rows are drawn on it.
         const theme_colour popup = derive_popup(roles);

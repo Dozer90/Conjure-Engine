@@ -533,7 +533,7 @@ The `entity`, `entities` and `sets` keys of an inverse or inverse batch step mus
 ## Themes
 
 Themes (04_editor.md D18, 3.15) are data: `core/theme.cpp` parses, validates (with the private `core/theme_colour_math`)
-and serialises a `.conjure-theme.json`; the five optional roles of the kit are derived when a file lacks them
+and serialises a `.conjure-theme.json`. The six optional roles of the kit are derived when a file lacks them
 (`derive_theme_roles`). `core/theme_library.cpp` lists the built-ins and `<user config>/themes` and resolves the active
 theme; `editor_context` owns it across `rebind`, watches the folder every `THEME_WATCH_INTERVAL_TICKS` ticks and, in
 `sync_themes()`, emits `theme.changed` and calls `editor_ui_host::request_theme_refresh()`.
@@ -658,10 +658,23 @@ another project. `editor_workspace::draw` builds the default layout with DockBui
 submits the dockspace, the menu bar, the toolbar and the status bar (both `kit::viewport_bar`s), the shortcuts, the
 panels (by index: a panel may open another), the dialogs and the two questions the context holds, paints the dock
 chrome, and writes `project://.conjure/editor_layout.ini` when ImGui asks (`io.IniFilename` stays null). Without a
-project the start screen replaces the dockspace. `ui/scene_picture` is what the Scene and Game panels share: a
-`scene_view` sized to the panel in framebuffer pixels every frame, including during a splitter drag. The renderer
-queues the view with `renderer::submit_view` and its `imgui_renderer` registers the colour texture. The format is set
-at construction (`picture_format`, passed on to `scene_view::ensure`, where another format makes a new target): the Game panel's is `RGBA8_UNORM`,
+project the start screen replaces the dockspace.
+
+Only the Scene panel supplies a `selection_outline` with its picture. Each outermost selected entity and
+its active descendants share a group. The panel resolves their membership again on every update and reuses
+the request when it is unchanged. Consecutive meshes sharing an asset need one lookup per picture. A
+selected entity without drawable geometry in its subtree retains its box or icon. A sprite whose alpha
+rounds to zero contributes no silhouette. A click takes effect after the marks of the queued picture
+have been drawn. Dragging a selection box uses the existing preview through the release frame.
+The silhouette uses the previous draw's editor and framebuffer scales and the theme's `selectionOutline`
+colour, derived from `warning` if omitted. Its alpha is editable. Zero leaves the boxes in place, as does a
+refused outline pipeline while the renderer retries.
+
+`ui/scene_picture` is what the Scene and Game panels share: a `scene_view` sized to the panel in
+framebuffer pixels every frame, including during a splitter drag. The renderer queues the view with
+`renderer::submit_view` and its `imgui_renderer` registers the colour texture. The format is set at construction
+(`picture_format`,
+passed on to `scene_view::ensure`, where another format makes a new target): the Game panel's is `RGBA8_UNORM`,
 display-referred like the runtime's swapchain, so a game's UI can draw after the blit; the Scene panel keeps the default
 `RGBA8_SRGB`, because it draws no game UI (docs/design/19_ui_system.md 13.3). Playing or paused, every frame the Game
 panel draws it hands the application the game UI's GAME surface (`engine::application::set_game_ui_surface`, 19 14.8,

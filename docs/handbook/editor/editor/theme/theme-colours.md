@@ -55,6 +55,7 @@ struct theme_colours
 <tr><td>public</td><td><code class="signature">prefabLine</code></td><td><code class="signature"><a href="theme-colour.html">theme_colour</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">prefabSoft</code></td><td><code class="signature"><a href="theme-colour.html">theme_colour</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">script</code></td><td><code class="signature"><a href="theme-colour.html">theme_colour</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">selection<wbr>Outline</code></td><td><code class="signature"><a href="theme-colour.html">theme_colour</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">statusDim</code></td><td><code class="signature"><a href="theme-colour.html">theme_colour</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">strong</code></td><td><code class="signature"><a href="theme-colour.html">theme_colour</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">sunken</code></td><td><code class="signature"><a href="theme-colour.html">theme_colour</a></code></td><td><code class="signature">{}</code></td><td></td></tr>

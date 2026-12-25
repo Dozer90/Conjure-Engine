@@ -11,7 +11,7 @@
     "persist": "#57f3b0", "persistSoft": "#123a2c",
     "prefab": "#7fb2ff", "prefabSoft": "#1a2338", "prefabLine": "#2c3c63",
     "script": "#e58bd8", "warning": "#ffb347", "error": "#ff6b6b",
-    "overlay": "#0c0d11d9", "statusDim": "#e6e0ff", "frame": "#a9b2c3"
+    "overlay": "#0c0d11d9", "statusDim": "#e6e0ff", "frame": "#a9b2c3", "selectionOutline": "#ffb347"
   },
   "chrome": {
     "title": {"linear": {"angle": 90, "stops": [["#0d1014", 0], ["#101b1a", 0.35], ["#16122a", 0.7], ["#0d1014", 1]]}},

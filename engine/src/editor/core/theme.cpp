@@ -35,7 +35,7 @@ namespace conjure::editor {
         /*-------------------------------------------------------------------*/
         // Tables
 
-        constexpr std::array<theme_colour_role, 30> COLOUR_ROLES = {
+        constexpr std::array<theme_colour_role, 31> COLOUR_ROLES = {
             theme_colour_role{"panel", &theme_colours::panel},
             theme_colour_role{"head", &theme_colours::head},
             theme_colour_role{"sunken", &theme_colours::sunken},
@@ -66,6 +66,7 @@ namespace conjure::editor {
             theme_colour_role{"overlay", &theme_colours::overlay, true},
             theme_colour_role{"statusDim", &theme_colours::statusDim, true},
             theme_colour_role{"frame", &theme_colours::frame, true},
+            theme_colour_role{"selectionOutline", &theme_colours::selectionOutline, true},
         };
 
         // Which roles of COLOUR_ROLES a document set (only the optional ones are tracked).
@@ -415,12 +416,13 @@ namespace conjure::editor {
                 /// </summary>
                 void derive_missing_roles(const optional_role_set &present, theme &target) const {
                     const theme_derived_roles derived = derive_theme_roles(target);
-                    const std::array<std::pair<theme_colour theme_colours::*, const theme_colour *>, 5> values = {{
+                    const std::array<std::pair<theme_colour theme_colours::*, const theme_colour *>, 6> values = {{
                         {&theme_colours::prefabSoft, &derived.prefabSoft},
                         {&theme_colours::prefabLine, &derived.prefabLine},
                         {&theme_colours::overlay, &derived.overlay},
                         {&theme_colours::statusDim, &derived.statusDim},
                         {&theme_colours::frame, &derived.frame},
+                        {&theme_colours::selectionOutline, &derived.selectionOutline},
                     }};
                     for (usize index = 0; index < COLOUR_ROLES.size(); ++index) {
                         if (!COLOUR_ROLES[index].optional || present[index]) {
@@ -1223,6 +1225,7 @@ namespace conjure::editor {
         derived.overlay = colours.sunken;
         derived.overlay.a = to_channel(static_cast<f32>(colours.sunken.a) * OVERLAY_OPACITY);
         derived.frame = colours.muted;
+        derived.selectionOutline = colours.warning;
 
         // statusDim: the status text towards the mean of the status fill, as far as it keeps faint's contrast on every
         // colour of the fill. Opaque, whatever the text's alpha, because the rule reads it.

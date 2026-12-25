@@ -705,7 +705,35 @@ TEST_SUITE("editor/kit/tokens") {
         CHECK(to_string(fill_token::COUNT).empty());
     }
 
-    TEST_CASE("make_token_set - copies every role, the five new ones and the status text from each built-in") {
+    TEST_CASE("make_token_set - the Scene selection outline stands apart from the gizmo and backdrop") {
+        const std::optional<colour_token> outline = find_colour_token("selectionOutline");
+        REQUIRE(outline.has_value());
+        for (const theme &value : builtin_themes()) {
+            CAPTURE(value.name);
+            const token_set tokens = make_token_set(value);
+            const theme_colour edge = tokens.colour(*outline);
+            CHECK(edge.is_opaque());
+            for (const colour_token axis : {colour_token::AXIS_X, colour_token::AXIS_Y, colour_token::AXIS_Z}) {
+                CAPTURE(to_string(axis));
+                CHECK(theme_colour_difference(edge, tokens.colour(axis)) >= MIN_STATE_COLOUR_DIFFERENCE);
+            }
+            const theme_fill &backdrop = value.chrome.viewportBackdrop;
+            if (backdrop.kind == theme_fill_kind::FLAT) {
+                CHECK(theme_contrast_ratio(edge, backdrop.colour) >= MIN_ICON_CONTRAST);
+            } else {
+                for (const theme_gradient_stop &stop : backdrop.stops) {
+                    CAPTURE(stop.position);
+                    CHECK(theme_contrast_ratio(edge, stop.colour) >= MIN_ICON_CONTRAST);
+                }
+            }
+        }
+
+        const theme_parse_result white = parse_theme(R"({"name":"White","colours":{"selectionOutline":"#ffffff"}})");
+        REQUIRE(white.ok());
+        CHECK(make_token_set(white.value).colour(*outline) == WHITE);
+    }
+
+    TEST_CASE("make_token_set - copies every role and the status text from each built-in") {
         for (const std::string_view name : kit_test::builtin_theme_names()) {
             CAPTURE(name);
             const theme &value = builtin(name);

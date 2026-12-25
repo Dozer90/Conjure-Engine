@@ -60,6 +60,10 @@ namespace editor_test {
                 return *mContext;
             }
 
+            [[nodiscard]] conjure::testing::log_capture &log() noexcept {
+                return mLog;
+            }
+
             /// <summary>
             /// The engine's renderer: null device, no swapchain, no ImGui renderer.
             /// </summary>

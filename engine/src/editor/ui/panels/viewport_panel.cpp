@@ -26,15 +26,19 @@
 #include "conjure/editor/theme.h"
 #include "conjure/editor/theme_library.h"
 
+#include "conjure/core/bit_vector.h"
+#include "conjure/core/image.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/uuid.h"
 #include "conjure/ecs/world.h"
 #include "conjure/engine/application.h"
 #include "conjure/engine/frame_stats.h"
 #include "conjure/platform/key.h"
+#include "conjure/scene/components.h"
 #include "conjure/scene/scene.h"
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    #include "conjure/assets/asset_types.h"
     #include "conjure/renderer/camera.h"
     #include "conjure/renderer/components.h"
     #include "conjure/renderer/mesh_asset.h"
@@ -45,6 +49,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -72,6 +77,186 @@ namespace conjure::editor::ui {
         std::vector<core::uuid> before = {};        // the selection there is
         core::uuid active = {};                     // and its active entity
         std::vector<core::uuid> selection = {};
+
+        [[nodiscard]] bool past_threshold(
+          const math::vec2 &mouse,
+          const math::vec2 &origin,
+          const math::vec2 &size
+        ) const noexcept {
+            return glm::length(mouse - origin - area.from * size) >= kit::mouse_drag_threshold();
+        }
+    };
+
+    /// <summary>
+    /// Resolve the editor's selection into one immutable request for this Scene picture. The other pictures,
+    /// including a screenshot through the same editor camera, never see it.
+    /// </summary>
+    class viewport_outlines {
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        private:
+            std::vector<ecs::entity> mRoots = {};
+            core::bit_vector mMarked = {};
+            std::vector<renderer::outline_member> mMembers = {};
+            assets::asset_id mLastMesh = {};
+            bool mLastMeshFound = false;
+            std::shared_ptr<const renderer::selection_outline> mRequest = {};
+            core::rgba8 mColour = {};
+            f32 mWidth = 0.0f;
+
+        public:
+            void set_style(const kit::token_set &tokens) noexcept {
+                // update() runs before the kit becomes current. Keep the last draw's style with the rectangle
+                // it measured, including the conversion from the kit's logical units to the picture's pixels.
+                const theme_colour &tone = tokens.colour(kit::colour_token::SELECTION_OUTLINE);
+                mColour = {tone.r, tone.g, tone.b, tone.a};
+                mWidth = 2.0f * tokens.scale * kit::framebuffer_scale().x;
+            }
+
+            void prepare(editor_context &context, renderer::render_view &view, bool preview) {
+                mMarked.clear();
+                renderer::renderer *instance = context.renderer();
+                if (preview || mWidth == 0.0f || mColour.a == 0 || context.selection().empty() ||
+                    !context.has_scene() || instance == nullptr || instance->imgui() == nullptr) {
+                    mRequest.reset();
+                    return;
+                }
+                // Resolve live handles every time. A script can replace a child or disable an ancestor while
+                // the same guid stays selected, and the renderer can gain or lose a mesh as an asset changes.
+                const scene::scene &scene = context.scene();
+                mRoots.clear();
+                for (const core::uuid &guid : context.selection().guids()) {
+                    const ecs::entity entity = scene.find_guid(guid);
+                    if (scene.is_active(entity)) {
+                        mark(entity);
+                        mRoots.push_back(entity);
+                    }
+                }
+                // Selecting both an ancestor and a child keeps the ancestor's silhouette whole. Prune before
+                // walking the subtrees, so each entity is visited once even with the whole hierarchy selected.
+                std::erase_if(mRoots, [&](ecs::entity entity) {
+                    return has_selected_parent(scene.world(), entity);
+                });
+                // Reuse the marks to tell the overlay which entities have a silhouette instead of a box.
+                mMarked.clear();
+                mMembers.clear();
+                // Like extraction, pay the renderer's lookup lock once per run of the same mesh. Uploads
+                // and releases can change the answer between pictures without changing the selection.
+                mLastMesh = {};
+                mLastMeshFound = false;
+                const pick_components ids = overlay_pick_components(scene);
+                u32 group = 1;
+                for (const ecs::entity root : mRoots) {
+                    if (append_subtree(scene, ids, *instance, root, group, 0)) {
+                        ++group;
+                    }
+                }
+                if (mMembers.empty()) {
+                    mRequest.reset();
+                    return;
+                }
+                if (!std::ranges::is_sorted(mMembers, {}, &renderer::outline_member::entityId)) {
+                    std::ranges::sort(mMembers, {}, &renderer::outline_member::entityId);
+                }
+                // Reuse an unchanged request without ever editing a view the renderer may still hold.
+                if (mRequest == nullptr || mRequest->width != mWidth || mRequest->colour != mColour ||
+                    mRequest->members != mMembers) {
+                    mRequest = std::make_shared<const renderer::selection_outline>(
+                      renderer::selection_outline{.members = mMembers, .colour = mColour, .width = mWidth}
+                    );
+                }
+                view.outline = mRequest;
+                if (instance->selection_unavailable()) {
+                    // Keep the boxes after a refusal. The request lets the renderer retry on this picture.
+                    mMarked.clear();
+                }
+            }
+
+            [[nodiscard]] bool marked(ecs::entity entity) const noexcept {
+                return !entity.is_null() && entity.index < mMarked.size() && mMarked.test(entity.index);
+            }
+
+        private:
+            void mark(ecs::entity entity) {
+                if (entity.index >= mMarked.size()) {
+                    mMarked.resize(static_cast<usize>(entity.index) + 1);
+                }
+                mMarked.set(entity.index);
+            }
+
+            [[nodiscard]] bool has_selected_parent(const ecs::world &world, ecs::entity entity) const {
+                // The scene repairs raw parent edits after update(). Bound even a chain awaiting repair.
+                for (u32 depth = 0; depth < scene::MAX_HIERARCHY_DEPTH; ++depth) {
+                    const auto *parent = world.get<scene::parent>(entity);
+                    if (parent == nullptr) {
+                        return false;
+                    }
+                    entity = parent->value;
+                    if (marked(entity)) {
+                        return true;
+                    }
+                }
+                return false;
+            }
+
+            [[nodiscard]] bool drawable(
+              const ecs::world &world,
+              const pick_components &ids,
+              const renderer::renderer &instance,
+              ecs::entity entity
+            ) {
+                if (!world.has<scene::render_world_transform>(entity)) {
+                    return false;
+                }
+                // Extraction draws a missing sprite texture with the fallback, but skips a missing mesh.
+                const void *spriteData = ids.sprite.is_valid() ? world.get_raw(entity, ids.sprite) : nullptr;
+                const auto *sprite = static_cast<const renderer::sprite_component *>(spriteData);
+                // The batcher rounds alpha to eight bits. Below half a step every mask sample is discarded.
+                if (sprite != nullptr && sprite->colour.w >= 0.5f / 255.0f) {
+                    return true;
+                }
+                const void *raw = ids.mesh.is_valid() ? world.get_raw(entity, ids.mesh) : nullptr;
+                const auto *mesh = static_cast<const renderer::mesh_renderer_component *>(raw);
+                if (mesh == nullptr || mesh->layerMask == 0) {
+                    return false;
+                }
+                const assets::asset_id &asset = mesh->mesh.id();
+                if (asset != mLastMesh) {
+                    mLastMesh = asset;
+                    mLastMeshFound = instance.find_mesh(asset).is_valid();
+                }
+                return mLastMeshFound;
+            }
+
+            [[nodiscard]] bool append_subtree(
+              const scene::scene &scene,
+              const pick_components &ids,
+              const renderer::renderer &instance,
+              ecs::entity entity,
+              u32 group,
+              u32 depth
+            ) {
+                if (depth >= scene::MAX_HIERARCHY_DEPTH || marked(entity) || !scene.is_active(entity)) {
+                    return false;
+                }
+                // A raw parent edit can still disagree with the cached children. A slot may enter the
+                // request only once, even if two selected roots currently lead to it.
+                mark(entity);
+                const usize before = mMembers.size();
+                if (drawable(scene.world(), ids, instance, entity)) {
+                    mMembers.push_back({entity.index, group, entity.generation});
+                }
+                if (const auto *children = scene.world().get<scene::children>(entity); children != nullptr) {
+                    for (const ecs::entity child : children->entities) {
+                        (void) append_subtree(scene, ids, instance, child, group, depth + 1);
+                    }
+                }
+                if (mMembers.size() == before) {
+                    mMarked.reset(entity.index);
+                    return false;
+                }
+                return true;
+            }
+#endif
     };
 
     namespace {
@@ -530,9 +715,10 @@ namespace conjure::editor::ui {
     viewport_panel::viewport_panel() :
         editor_panel("Scene"),
         mPicture(std::make_unique<scene_picture>("Scene panel")),
+        mSelection(std::make_unique<viewport_outlines>()),
         mHulls(std::make_unique<convex_hull_cache>()) {}
 
-    // Out of line: scene_picture and convex_hull_cache are complete only here.
+    // The picture, selection, hulls and box drag are complete only here.
     viewport_panel::~viewport_panel() = default;
 
     u64 viewport_panel::views_submitted() const noexcept {
@@ -567,6 +753,14 @@ namespace conjure::editor::ui {
         // In the shading the strip's Shaded menu chose (view.set_debug_view): the ambient-occlusion term alone, for
         // tuning SSAO, or the lit scene.
         apply_debug_view(view, context.current_shading_mode());
+        // The box preview replaces the selection even on the frame it crosses the drag threshold. Its
+        // candidates are gathered when the panel draws, too late to take the silhouettes out of this view.
+        bool preview = is_drawing_box();
+        if (mBox != nullptr && !preview) {
+            const std::optional<math::vec2> mouse = kit::mouse_position();
+            preview = mouse.has_value() && mBox->past_threshold(*mouse, mRectMin, mRectSize);
+        }
+        mSelection->prepare(context, view, preview);
         mPicture->render(context.renderer(), view);
 #endif
     }
@@ -610,6 +804,9 @@ namespace conjure::editor::ui {
         // the play border says that what this view shows is the play session; it is stroked again last of all (below),
         // so it stays closed on all four sides over everything drawn on the picture.
         mPicture->set_rectangle(mRectMin, mRectSize);
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        mSelection->set_style(tokens);
+#endif
         (void) kit::painter::window().fill(picture, kit::fill_token::VIEWPORT);
         draw_grid(context, picture);
         const u64 texture = mPicture->shown_texture();
@@ -622,8 +819,13 @@ namespace conjure::editor::ui {
             ++mPicturesDrawn;
         }
         // Under the gizmo: the game camera's frame and the selection's outlines, a box's while one is drawn.
-        update_box(context, picture);
+        const std::optional<math::vec2> click = update_box(context, picture);
         draw_scene_marks(context, picture);
+        // The picture was queued with the old selection. Pick after its marks, as the other tools do, so
+        // the new selection first appears with its silhouette instead of flashing a box for one frame.
+        if (click.has_value()) {
+            pick_at(context, *click, held_box_mode() != box_mode::REPLACE);
+        }
 
         // The gizmo first: ImGuizmo starts a drag only on a frame in which no ImGui item is hovered, so the
         // input surface below leaves the mouse to it while the cursor is over a handle.
@@ -705,31 +907,35 @@ namespace conjure::editor::ui {
         return mBox != nullptr && mBox->drawn;
     }
 
-    void viewport_panel::update_box(editor_context &context, const kit::rect &picture) {
+    std::optional<math::vec2> viewport_panel::update_box(editor_context &context, const kit::rect &picture) {
         if (mBox == nullptr) {
-            return;
+            return std::nullopt;
         }
         if (kit::key_pressed(platform::key::ESCAPE) || kit::application_focus_lost() || !context.has_scene() ||
             mBox->sceneGeneration != context.scene_generation()) {
             mBox.reset();
-            return;
+            return std::nullopt;
         }
         // The pointer may be anywhere, or nowhere outside the application: the box keeps to the picture.
         const std::optional<math::vec2> mouse = kit::mouse_position();
         bool begins = false;
         if (mouse.has_value()) {
             // By the distance itself: a quick drag moves and lets go in one frame, which ImGui never calls a drag.
-            const f32 moved = glm::length(*mouse - picture.min - mBox->area.from * mRectSize);
-            begins = !mBox->drawn && moved >= kit::mouse_drag_threshold();
+            begins = !mBox->drawn && mBox->past_threshold(*mouse, picture.min, mRectSize);
             mBox->drawn = mBox->drawn || begins;
             mBox->area.to = glm::clamp((*mouse - picture.min) / mRectSize, math::vec2(0.0f), math::vec2(1.0f));
         }
         if (!kit::mouse_down(kit::mouse_button::LEFT)) {
+            if (!mBox->drawn) {
+                const math::vec2 click = mBox->area.from;
+                mBox.reset();
+                return click;
+            }
             finish_box(context);
-            return;
+            return std::nullopt;
         }
         if (!mBox->drawn) {
-            return;
+            return std::nullopt;
         }
         // The scene is walked once for the whole drag, and again only when it changed: by a command, by a start, a stop
         // or a step of the game, and each frame while the game runs, which moves its entities as it likes.
@@ -750,7 +956,7 @@ namespace conjure::editor::ui {
         const selection_set &selection = context.selection();
         if (!gathers && view == mBox->view && mBox->area == mBox->found && mode == mBox->mode && style == mBox->style &&
             selection.primary() == mBox->active && std::ranges::equal(selection.guids(), mBox->before)) {
-            return;
+            return std::nullopt;
         }
         mBox->view = view;
         mBox->found = mBox->area;
@@ -760,15 +966,12 @@ namespace conjure::editor::ui {
         mBox->active = selection.primary();
         const std::vector<core::uuid> taken = box_select(mBox->candidates, view, mBox->area, style);
         mBox->selection = selection_after_box(selection, taken, mode);
+        return std::nullopt;
     }
 
     void viewport_panel::finish_box(editor_context &context) {
         const std::unique_ptr<box_drag> box = std::move(mBox);
         const box_mode mode = held_box_mode();
-        if (!box->drawn) {
-            pick_at(context, box->area.from, mode != box_mode::REPLACE);
-            return;
-        }
         // Found anew, for the scene as it is now: what the box took is what is selected, never a frame old.
         const box_view view = {
           .clipFromWorld = editor_clip_from_world(context.camera(), mRectSize),
@@ -1017,12 +1220,9 @@ namespace conjure::editor::ui {
             draw_camera_frame(context, picture);
         }
 
-        // The selection outline (3.16.3): 2 px of accent, 4 px outside each selected entity's screen bounds. The bounds
-        // are the ones a click picks with (the picker's: a mesh's or a sprite's own, a small box around a camera or a
-        // light), so the outline marks what was clicked; an entity the picker skips (inactive, or with nothing drawn
-        // or framed) has none, and the gizmo alone marks it. Only the selection is visited, never the whole scene, and
-        // at most MAX_SELECTION_VISITS of it, the components a click picks by looked up once for all of them.
-        // While a box is drawn, the selection it would make is outlined instead.
+        // The preview and any selected entity with no silhouette keep the picker's outline (3.16.3). That
+        // includes a light, camera or mesh still loading, and the whole selection without a picture to show.
+        // As before, the gizmo alone marks an empty with nothing to frame.
         const std::span<const core::uuid> outlined =
           is_drawing_box() ? std::span<const core::uuid>(mBox->selection) : context.selection().guids();
         if (outlined.empty()) {
@@ -1032,12 +1232,21 @@ namespace conjure::editor::ui {
         const kit::token_set &tokens = paint.tokens();
         const scene::scene &scene = context.scene();
         const pick_components pickable = overlay_pick_components(scene);
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        const bool silhouettes = !is_drawing_box() && mPicture->shown_texture() != 0;
+#endif
         for (const core::uuid &guid : outlined) {
             if (mOutlines >= MAX_SELECTION_OUTLINES || mOutlineVisits >= MAX_SELECTION_VISITS) {
                 break;
             }
             ++mOutlineVisits;
-            const std::optional<math::aabb> bounds = pick_bounds(scene, pickable, scene.find_guid(guid));
+            const ecs::entity entity = scene.find_guid(guid);
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+            if (silhouettes && mSelection->marked(entity)) {
+                continue;
+            }
+#endif
+            const std::optional<math::aabb> bounds = pick_bounds(scene, pickable, entity);
             if (!bounds.has_value()) {
                 continue;
             }

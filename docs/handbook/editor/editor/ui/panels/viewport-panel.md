@@ -55,6 +55,12 @@ struct box_drag;
 class scene_picture;
 ```
 
+### `ui::viewport_outlines` {#symbol-ui-viewport-outlines}
+
+```cpp
+class viewport_outlines;
+```
+
 <!-- doc-content:notes:start -->
 
 <!-- doc-content:notes:end -->
