@@ -18,7 +18,10 @@ namespace conjure::ecs {
 
     /// <summary>
     /// Component lifecycle events observers can subscribe to. ADDED fires after the component data
-    /// exists, REMOVED before it is destroyed.
+    /// exists, REMOVED before it is destroyed. They follow whether the component is on: switching it off
+    /// (world::set_component_enabled) fires REMOVED while the value can still be read, switching it on fires
+    /// ADDED, and creating, removing or destroying one that is off fires nothing for it. An observer that has
+    /// to tell a switch from a removal asks world::has_raw once the operation has finished.
     /// </summary>
     enum class component_event : u8 {
         ADDED,

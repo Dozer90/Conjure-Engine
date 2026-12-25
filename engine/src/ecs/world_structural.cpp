@@ -80,7 +80,7 @@ core::result<entity> world::create_entity(const component_mask &mask) {
         end_structural();
         return placed.get_error();
     }
-    fire_added(created, mask);
+    fire_added(created, target->active_mask());
     end_structural();
     return created;
 }
@@ -127,7 +127,7 @@ core::result<void> world::create_entities(
     // The values land before any observer runs, so an ADDED observer reads them as it does after add().
     write_inits(*target, out, inits);
     for (const entity value : out) {
-        fire_added(value, mask);
+        fire_added(value, target->active_mask());
     }
     end_structural();
     return core::result<void>::success();
@@ -175,10 +175,38 @@ core::result<void> world::remove_raw(entity target, component_id id) {
     CONJURE_TRY_ASSIGN(archetype *destination, archetype_with(*record->owner, id, false));
 
     bump_version();
-    begin_structural();
-    const core::result<void> moved = move_entity(target, *record, *destination);
-    end_structural();
-    return moved;
+    return move_and_announce(target, *record, *destination);
+}
+
+core::result<void> world::set_component_enabled(entity target, component_id id, bool enabled) {
+    CONJURE_TRY(check_structural());
+    if (!mRegistry->is_registered(id)) {
+        return core::make_error(ecs_error::UNKNOWN_COMPONENT, "set_component_enabled of an unregistered component");
+    }
+    const component_info &info = mRegistry->info(id);
+    if (!info.is_switchable()) {
+        return core::make_error(
+          ecs_error::COMPONENT_NOT_SWITCHABLE,
+          "component '" + info.name.to_string() + "' cannot be switched on and off"
+        );
+    }
+    entity_record *record = find_alive(target);
+    if (record == nullptr) {
+        return core::make_error(ecs_error::ENTITY_NOT_ALIVE, "set_component_enabled on a dead or stale entity");
+    }
+    if (!record->owner->has(id)) {
+        return core::make_error(
+          ecs_error::COMPONENT_NOT_PRESENT,
+          "set_component_enabled of a component the entity does not hold"
+        );
+    }
+    if (record->owner->is_enabled(id) == enabled) {
+        return core::result<void>::success();
+    }
+    CONJURE_TRY_ASSIGN(archetype *destination, archetype_with(*record->owner, info.offTag, !enabled));
+
+    bump_version();
+    return move_and_announce(target, *record, *destination);
 }
 
 core::result<void> world::remove_from_all(component_id id) {
@@ -411,7 +439,7 @@ core::result<void> world::move_entity(entity target, entity_record &record, arch
     // Make the move infallible before any observer runs: a failed reservation leaves the world as it
     // was (01_ecs.md 6), and no half-written destination row is visible while observers iterate.
     CONJURE_TRY(destination.reserve_row(*mChunkPool));
-    const component_mask removed = source.mask() & ~destination.mask();
+    const component_mask removed = source.active_mask() & ~destination.active_mask();
     fire_removed(target, removed);
 
     // Observers may not change structure, so the record is still where it was and the reserved row is
@@ -449,10 +477,22 @@ core::result<void> world::move_entity(entity target, entity_record &record, arch
     return core::result<void>::success();
 }
 
+core::result<void> world::move_and_announce(entity target, entity_record &record, archetype &destination) {
+    // Removing the off tag, or a component together with it, can leave more switched on than before.
+    const component_mask added = destination.active_mask() & ~record.owner->active_mask();
+    begin_structural();
+    const core::result<void> moved = move_entity(target, record, destination);
+    if (moved.has_value()) {
+        fire_added(target, added);
+    }
+    end_structural();
+    return moved;
+}
+
 void world::destroy_alive(entity target, entity_record &record, bool fireObservers) {
     archetype &owner = *record.owner;
     if (fireObservers) {
-        fire_removed(target, owner.mask());
+        fire_removed(target, owner.active_mask());
         fire_destroyed(target);
     }
 
@@ -483,8 +523,22 @@ core::result<void *> world::add_storage(entity target, component_id id) {
     if (record->owner->has(id)) {
         return core::make_error(ecs_error::COMPONENT_ALREADY_PRESENT, "add of a component the entity already holds");
     }
+    const component_id switched = mRegistry->info(id).switches;
+    if (switched.is_valid()) {
+        // An off tag alone would be dropped by the archetype lookup, and the add would do nothing.
+        if (!mRegistry->info(switched).is_switchable()) {
+            return core::make_error(
+              ecs_error::COMPONENT_NOT_SWITCHABLE,
+              "add of the off tag of a type without a switch"
+            );
+        }
+        if (!record->owner->has(switched)) {
+            return core::make_error(ecs_error::COMPONENT_NOT_PRESENT, "add of an off tag without its component");
+        }
+    }
     CONJURE_TRY_ASSIGN(archetype *destination, archetype_with(*record->owner, id, true));
 
+    // Only 'id' itself can become on here, and finish_add announces it once its value is in place.
     bump_version();
     begin_structural();
     const core::result<void> moved = move_entity(target, *record, *destination);
@@ -759,10 +813,17 @@ flush_report world::flush_internal(command_buffer &commands) {
                 }
                 entry.payloads.push_back(command);
                 break;
-            case opcode::REMOVE:
+            case opcode::REMOVE: {
                 if (!mRegistry->is_registered(command->id)) {
                     ++report.skipped;
                     continue;
+                }
+                // The switch goes with the component, so one added again by a later command is on, as after
+                // a direct remove and add.
+                const component_id offTag = mRegistry->info(command->id).offTag;
+                if (offTag.is_valid()) {
+                    entry.removeMask.set(offTag);
+                    entry.addMask.clear(offTag);
                 }
                 entry.removeMask.set(command->id);
                 entry.addMask.clear(command->id);
@@ -782,6 +843,7 @@ flush_report world::flush_internal(command_buffer &commands) {
                   entry.payloads.end()
                 );
                 break;
+            }
             case opcode::INSTANTIATE:
                 break;
         }
@@ -796,8 +858,10 @@ flush_report world::flush_internal(command_buffer &commands) {
         }
         entity_record *record = entry.alive ? find_alive(entry.id) : nullptr;
         const component_mask currentMask = record != nullptr ? record->owner->mask() : component_mask{};
+        const component_mask currentActive = record != nullptr ? record->owner->active_mask() : component_mask{};
         const component_mask finalMask = (currentMask | entry.addMask) & ~entry.removeMask;
-        const component_mask added = finalMask & ~currentMask;
+        // What the entity gains comes from the archetype it lands in, which may lack an off tag of finalMask.
+        component_mask added = {};
 
         if (record == nullptr) {
             // Reserved id: place it straight into its final archetype.
@@ -823,6 +887,7 @@ flush_report world::flush_internal(command_buffer &commands) {
                 skip_entry(entry);
                 continue;
             }
+            added = target.value()->active_mask();
         } else if (finalMask != currentMask) {
             core::result<archetype *> target = archetype_for(finalMask);
             if (!target.has_value()) {
@@ -830,12 +895,21 @@ flush_report world::flush_internal(command_buffer &commands) {
                 skip_entry(entry);
                 continue;
             }
-            const core::result<void> moved = move_entity(entry.id, *record, *target.value());
-            if (!moved.has_value()) {
-                CONJURE_LOG_WARN(LOG_ECS, "flush could not move entity {}: {}", entry.id, moved.get_error().message());
-                skip_entry(entry);
-                continue;
+            // A lone off tag of finalMask was dropped, which can leave the entity where it is.
+            if (target.value() != record->owner) {
+                const core::result<void> moved = move_entity(entry.id, *record, *target.value());
+                if (!moved.has_value()) {
+                    CONJURE_LOG_WARN(
+                      LOG_ECS,
+                      "flush could not move entity {}: {}",
+                      entry.id,
+                      moved.get_error().message()
+                    );
+                    skip_entry(entry);
+                    continue;
+                }
             }
+            added = target.value()->active_mask() & ~currentActive;
         }
 
         // Payloads in record order: an add's value lands in the fresh column, a set replaces.
