@@ -41,7 +41,7 @@
     #include <vector>
 #endif
 
-// main_camera.h: find_main_camera names the camera extraction shows (an enabled camera with a render world
+// main_camera.h: find_main_camera names the camera extraction shows (an enabled camera switched on with a render world
 // transform; a main one first, then the highest priority, then world order), and the null entity when there is
 // none or the world never registered the components; its overload counts the candidates it visited (the enabled
 // cameras with a render world transform), so the editor's per-frame game camera can be held to that budget. A matrix
@@ -67,7 +67,9 @@ namespace {
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
             if (withCamera) {
                 CONJURE_REQUIRE_OK(renderer::register_components(core::reflect::registry()));
-                CONJURE_REQUIRE_OK(registry.register_component<renderer::camera_component>());
+                CONJURE_REQUIRE_OK(
+                  registry.register_component<renderer::camera_component>(ecs::component_flags::SWITCHABLE)
+                );
             }
 #else
             static_cast<void>(withCamera);
@@ -87,6 +89,14 @@ namespace {
             CONJURE_REQUIRE_OK(world.add<renderer::camera_component>(created.value(), camera));
             CONJURE_REQUIRE_OK(world.add<scene::render_world_transform>(created.value()));
             return created.value();
+        }
+
+        /// <summary>
+        /// Switches the camera_component of an entity on or off.
+        /// </summary>
+        void enable_camera(ecs::entity entity, bool enabled) {
+            const ecs::component_id id = registry.id_of<renderer::camera_component>();
+            CONJURE_REQUIRE_OK(world.set_component_enabled(entity, id, enabled));
         }
 #endif
     };
@@ -177,12 +187,14 @@ namespace {
     };
 
     /// <summary>
-    /// What a camera of the matrix is: neither tag, disabled itself or under a disabled ancestor.
+    /// What a camera of the matrix is: neither tag, disabled itself, under a disabled ancestor, or on an active
+    /// entity with the camera component switched off.
     /// </summary>
     enum class camera_state : u8 {
         ACTIVE,
         DISABLED,
-        INACTIVE
+        INACTIVE,
+        SWITCHED_OFF
     };
 
     /// <summary>
@@ -195,10 +207,10 @@ namespace {
     };
 
     constexpr u32 MATRIX_CAMERAS = 3;
-    constexpr u32 STATES_PER_CAMERA = 12;     // isMain x priority {0, 1} x the three states
+    constexpr u32 STATES_PER_CAMERA = 16;     // isMain x priority {0, 1} x the four states
 
     /// <summary>
-    /// The camera of one digit (0..11) of a matrix combination: bit 0 isMain, bit 1 the priority, the rest the
+    /// The camera of one digit (0..15) of a matrix combination: bit 0 isMain, bit 1 the priority, the rest the
     /// state.
     /// </summary>
     [[nodiscard]] camera_case camera_case_of(u32 digit) noexcept {
@@ -210,7 +222,7 @@ namespace {
     }
 
     [[nodiscard]] std::string describe(const std::array<camera_case, MATRIX_CAMERAS> &cameras) {
-        constexpr std::array<std::string_view, 3> STATE_NAMES = {"active", "disabled", "inactive"};
+        constexpr std::array<std::string_view, 4> STATE_NAMES = {"active", "disabled", "inactive", "switched off"};
         std::string text = {};
         for (const camera_case &camera : cameras) {
             text += camera.isMain ? "main" : "plain";
@@ -294,6 +306,18 @@ TEST_SUITE("engine/main_camera") {
             CHECK(find_main_camera(fixture.world, examined) == kept);
             CHECK(examined == 1u);
         }
+        SUBCASE("a camera that is switched off is not a candidate") {
+            camera_world fixture(true);
+            const ecs::entity kept = fixture.add_camera(false, 0);
+            const ecs::entity off = fixture.add_camera(true, 10);
+            fixture.enable_camera(off, false);
+            u32 examined = STALE;
+            CHECK(find_main_camera(fixture.world, examined) == kept);
+            CHECK(examined == 1u);
+            fixture.enable_camera(off, true);
+            CHECK(find_main_camera(fixture.world, examined) == off);
+            CHECK(examined == 2u);
+        }
         SUBCASE("every camera disabled: none, nothing examined") {
             camera_world fixture(true);
             const ecs::entity first = fixture.add_camera(true, 0);
@@ -349,6 +373,11 @@ TEST_SUITE("engine/main_camera") {
             CONJURE_REQUIRE_OK(fixture.world.add<scene::inactive>(skipped));
             CHECK(find_main_camera(fixture.world) == fallback);
         }
+        SUBCASE("the camera component switched off") {
+            const ecs::entity skipped = fixture.add_camera(true, 10);
+            fixture.enable_camera(skipped, false);
+            CHECK(find_main_camera(fixture.world) == fallback);
+        }
         SUBCASE("no render world transform") {
             const core::result<ecs::entity> skipped = fixture.world.create_entity();
             CONJURE_REQUIRE_OK(skipped);
@@ -359,6 +388,10 @@ TEST_SUITE("engine/main_camera") {
         }
         SUBCASE("every camera skipped") {
             CONJURE_REQUIRE_OK(fixture.world.add<scene::disabled>(fallback));
+            CHECK(find_main_camera(fixture.world).is_null());
+        }
+        SUBCASE("the only camera switched off") {
+            fixture.enable_camera(fallback, false);
             CHECK(find_main_camera(fixture.world).is_null());
         }
     }
@@ -415,6 +448,11 @@ TEST_SUITE("engine/main_camera") {
                 if (camera.state == camera_state::INACTIVE) {
                     CONJURE_REQUIRE_OK(world.add<scene::inactive>(created.value()));
                 }
+                if (camera.state == camera_state::SWITCHED_OFF) {
+                    const ecs::component_id cameraId =
+                      harness.services.components->id_of<renderer::camera_component>();
+                    CONJURE_REQUIRE_OK(world.set_component_enabled(created.value(), cameraId, false));
+                }
             }
 
             const std::vector<math::vec3> views = harness.extracted_view_positions(world);
@@ -430,8 +468,8 @@ TEST_SUITE("engine/main_camera") {
             REQUIRE(foundTransform != nullptr);
             CHECK(math::vec3(foundTransform->matrix[3]) == views.front());
         }
-        // No view at all when every camera is disabled or inactive: 8 of the 12 states per camera.
-        CHECK(withoutView == 8u * 8u * 8u);
+        // No view at all when every camera is disabled, inactive or switched off: 12 of the 16 states per camera.
+        CHECK(withoutView == 12u * 12u * 12u);
     }
 
     TEST_CASE("renderer_subsystem - on a swapchain the aspect ratio places the main view and clears the bars") {

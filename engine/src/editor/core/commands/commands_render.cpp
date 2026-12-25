@@ -70,7 +70,7 @@ namespace conjure::editor::support {
         }
 
         /// <summary>
-        /// Every enabled, active entity of the open scene's world that carries a render_settings component, with
+        /// Every enabled, active entity of the open scene's world with a render_settings component that is on, with
         /// its scene guid (null when it has none) and entity index, as the engine's extraction and the bindings
         /// gather them. Nothing without a scene or when the component type is not registered. The candidates point
         /// into the world's chunks: they are valid until the world changes.
@@ -125,7 +125,8 @@ namespace conjure::editor::support {
         }
 
         /// <summary>
-        /// A camera args.camera named: its camera component and its post_process component (nullptr without one).
+        /// A camera args.camera named: its camera component, on or off, and its post_process component (nullptr
+        /// without one, and for one that is switched off, which overrides nothing).
         /// </summary>
         struct named_camera {
             const renderer::camera_component *camera = nullptr;
@@ -167,9 +168,11 @@ namespace conjure::editor::support {
                   "args.camera: the entity has no camera component"
                 );
             }
-            named.overrides = static_cast<const renderer::post_process_component *>(
-              component_of(world, entity, context.components().find(POST_PROCESS_COMPONENT_ID))
-            );
+            const ecs::component_id overridesId = context.components().find(POST_PROCESS_COMPONENT_ID);
+            if (world.is_component_enabled(entity, overridesId)) {
+                named.overrides =
+                  static_cast<const renderer::post_process_component *>(component_of(world, entity, overridesId));
+            }
             return named;
         }
 
