@@ -67,32 +67,6 @@ namespace {
     }
 
     /// <summary>
-    /// A deferred refusal still needs the previous snapshot to prove which source lost a part. Change only
-    /// the damaged source's forced-import flag there. A source absent or never imported there is stale anyway.
-    /// </summary>
-    core::result<void> mark_prior_cache_repair(
-      core::vfs::file_system &files,
-      std::string_view cacheRoot,
-      const asset_id &id
-    ) {
-        const std::string path = path_utils::join(cacheRoot, SNAPSHOT_FILE);
-        CONJURE_TRY_ASSIGN(const auto bytes, files.read_file(path));
-        CONJURE_TRY_ASSIGN(auto prior, detail::parse_database_snapshot(bytes));
-        for (detail::snapshot_record &saved : prior.records) {
-            if (saved.record.id != id || saved.record.is_sub_asset() || saved.record.type == asset_type_id::INVALID) {
-                continue;
-            }
-            saved.record.importerId.clear();
-            const auto written = files.write_file_atomic(path, detail::write_database_snapshot(prior));
-            if (!written.has_value()) {
-                return io_error("write snapshot", path, written.get_error());
-            }
-            break;
-        }
-        return core::status::success();
-    }
-
-    /// <summary>
     /// A uuid that no file of the project carries: records without a usable uuid (invalid or duplicate
     /// metas) need an index key for the lifetime of the database. The snapshot stores the record of a copy
     /// that was left out, and load_snapshot() gives that record a new one.
@@ -1576,9 +1550,8 @@ core::result<scan_report> asset_database::scan() {
     if (!temporaries.has_value()) {
         CONJURE_LOG_WARN(LOG_ASSETS, "{}", temporaries.get_error().message());
     }
-    // A source that has yet to be told that it lost a sub-asset is known by its mark alone, and the mark is not
-    // saved. The snapshot from before this scan is what lets the next start find it again, should this one end
-    // before its import; the import that tells the source writes the new snapshot.
+    // Let the import that reports a lost sub-asset save the new ownership. An intervening edit or cache
+    // repair saves the outstanding import too, so the next start still reports the conflict.
     core::result<void> saved = owes_refusal() ? core::status::success() : persist_snapshot();
     if (!saved.has_value()) {
         CONJURE_LOG_WARN(LOG_ASSETS, "{}", saved.get_error().message());
@@ -1634,10 +1607,8 @@ core::result<void> asset_database::request_cache_repair(const asset_id &id) {
         primary->forceReimport = true;
         primary->stale = true;
     }
-    // Closing before the deferred import skips the normal snapshot write. Save the repair even in that case.
-    core::result<void> saved = owes_refusal()
-      ? mark_prior_cache_repair(*mFileSystem, mCacheRoot, primary->record.id)
-      : persist_snapshot();
+    // Closing before the deferred import skips the normal snapshot write. Save the repair now.
+    core::result<void> saved = persist_snapshot();
     if (!saved.has_value()) {
         // Only the main thread can change the entries. Keep any independent reason for an import.
         const std::unique_lock lock(mMutex);
@@ -3979,9 +3950,9 @@ core::result<void> asset_database::save_snapshot() const {
             // copied from has moved meanwhile. load_snapshot() gives it a new transient id.
             detail::snapshot_record persisted = {};
             persisted.record = item.record;
-            if (item.forceReimport) {
-                // An imported record without an importer asks for a fresh import. The header alone cannot
-                // identify a change of importer or the damage a full read found in a payload of the right size.
+            if (item.forceReimport || item.lostSubAsset) {
+                // A missing importer on an imported record asks for a fresh import. A valid header cannot
+                // reveal a changed importer, damaged payload or an outstanding refusal about a lost part.
                 persisted.record.importerId.clear();
             }
             persisted.dependencies = item.dependencies;

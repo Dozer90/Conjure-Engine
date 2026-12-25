@@ -274,7 +274,7 @@ namespace conjure::assets {
                 std::vector<std::string> sideFiles = {};   // asset paths, primaries only
                 u64 importAttempt = 0;
                 std::shared_ptr<const import_diagnostics> lastImport = {};   // shared with a scan's copy, never saved
-                bool forceReimport = false;                // importer changed or a load found a damaged payload
+                bool forceReimport = false;                // importer changed, payload damaged or saved import owed
                 bool lostSubAsset = false;                 // a scan or a move found it owed an import; stale until then
                 bool stale = false;                        // the source needs an import; primaries only
                 u32 firstEdge = 0;                         // CSR into mForwardEdges
@@ -977,8 +977,8 @@ namespace conjure::assets {
             [[nodiscard]] std::vector<asset_id> deferred_among(std::span<const asset_id> ids) const;
             // Takes the ids off the list without an import. The list ends when nothing is left of it.
             void take_off_deferred(std::span<const asset_id> ids);
-            // Whether a source has yet to be told, by its import, that it lost a sub-asset. That mark is not saved: the
-            // snapshot from before the scan is what lets the next start find it again.
+            // Whether a source has yet to be told, by its import, that it lost a sub-asset. An intervening
+            // snapshot saves the need for that import in the same way as a change of importer.
             [[nodiscard]] bool owes_refusal() const;
             // The same of the sources that are still listed, whose import is about to tell them.
             [[nodiscard]] bool listed_source_owes_refusal() const;
