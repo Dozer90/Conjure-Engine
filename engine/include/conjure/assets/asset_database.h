@@ -15,12 +15,14 @@
 
 #include <atomic>
 #include <cstddef>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <shared_mutex>
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 // The editor/dev asset database (docs/design/05_assets.md 2.7, 3.6, 4.6): mounts, scan, .meta
@@ -88,6 +90,16 @@ namespace conjure::assets {
     };
 
     /// <summary>
+    /// How the database handles source metadata. A linked plugin can create missing sidecars and finish them
+    /// with the first import's part ids. A read-only root supplies all its sidecars and reserves their ids.
+    /// </summary>
+    enum class meta_access : u8 {
+        WRITABLE,
+        CREATE_MISSING,
+        READ_ONLY
+    };
+
+    /// <summary>
     /// A root directory of sources, addressed as "<name>://<relative path>". Its sources, metas and side files are
     /// read through its own file system; the cache and the snapshot stay in the database's. The database never writes
     /// into a read-only mount: its metas are committed, and a missing or invalid one is an error naming the file.
@@ -97,6 +109,17 @@ namespace conjure::assets {
         std::string rootPath = {};                         // directory inside fileSystem
         core::vfs::file_system *fileSystem = nullptr;      // the database's own unless add_mount() named another
         bool readOnly = false;
+        std::function<meta_access(std::string_view)> pathAccess = {};
+
+        /// <summary>
+        /// Access for a source relative to this mount. A read-only mount always reserves its ids.
+        /// </summary>
+        [[nodiscard]] meta_access access_for(std::string_view relativePath) const {
+            if (readOnly) {
+                return meta_access::READ_ONLY;
+            }
+            return pathAccess ? pathAccess(relativePath) : meta_access::WRITABLE;
+        }
     };
 
     /// <summary>
@@ -141,6 +164,7 @@ namespace conjure::assets {
         u32 missingImporters = 0;
         u32 hashed = 0;                      // sources whose hash was recomputed
         std::vector<asset_id> stale = {};    // primaries whose blobs must be (re)imported
+        std::vector<std::pair<asset_id, std::string>> copyWarnings = {};   // excluded id and warning for export
     };
 
     /// <summary>
@@ -319,6 +343,8 @@ namespace conjure::assets {
             u64 mStaleFingerprint = 0;   // the importers and types the last full stale pass saw; main thread
             std::vector<taken_uuid> mTaken = {};   // of one uuid in the order it was taken; saved; main thread
             core::flat_hash_map<std::string, left_out_file> mLeftOut = {};   // refused copies, main thread
+            // Linked sidecars created here and still awaiting their first import. Main thread, by asset path.
+            core::flat_hash_map<std::string, std::string> mNewLinkedMetas = {};
             u32 mSnapshotHolds = 0;      // open hold_snapshot() calls; main thread
             bool mSnapshotDue = false;   // an edit asked for the snapshot while a hold was open; main thread
             core::flat_hash_set<std::string> mSharedPaths = {};   // paths of two records or more; with mMutex
@@ -369,13 +395,15 @@ namespace conjure::assets {
             /// META_INVALID; every edit of its assets is refused with PERMISSION_DENIED. Its uuids are claimed
             /// before a writable mount's, so a project copy of one of its files with the meta is the
             /// DUPLICATE_UUID. move_asset between mounts on different file systems is INVALID_ARGUMENT.
-            /// Errors as the other form.
+            /// A mixed mount can supply pathAccess to apply the policy of each root to its relative paths.
+            /// It must outlive the mount and must not call the database. Errors as the other form.
             /// </summary>
             [[nodiscard]] core::result<void> add_mount(
               std::string_view mountName,
               std::string_view rootPath,
               core::vfs::file_system &fileSystem,
-              bool readOnly
+              bool readOnly,
+              std::function<meta_access(std::string_view)> pathAccess = {}
             );
 
             [[nodiscard]] std::span<const asset_mount> mounts() const noexcept {
