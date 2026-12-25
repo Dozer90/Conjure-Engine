@@ -32,6 +32,22 @@
     #define CONJURE_PUSH_CONSTANTS(name, slot) cbuffer name : register(slot, space0)
 #endif
 
+// The storage image format must match its Vulkan view. glslang and dxc spell the attribute differently.
+// Without it, glslang infers R32f or Rgba32f from a float or float4 even for half and UNORM views.
+#if defined(CONJURE_GLSLANG)
+    #define CONJURE_IMAGE_FORMAT_RGBA16F [[spv::format_rgba16f]]
+    #define CONJURE_IMAGE_FORMAT_R16F [[spv::format_r16f]]
+    #define CONJURE_IMAGE_FORMAT_R8 [[spv::format_r8]]
+#elif defined(CONJURE_VULKAN)
+    #define CONJURE_IMAGE_FORMAT_RGBA16F [[vk::image_format("rgba16f")]]
+    #define CONJURE_IMAGE_FORMAT_R16F [[vk::image_format("r16f")]]
+    #define CONJURE_IMAGE_FORMAT_R8 [[vk::image_format("r8")]]
+#else
+    #define CONJURE_IMAGE_FORMAT_RGBA16F
+    #define CONJURE_IMAGE_FORMAT_R16F
+    #define CONJURE_IMAGE_FORMAT_R8
+#endif
+
 // NVRHI's Vulkan backend flips Y through a negative viewport height, so clip-space code is shared.
 static const float CONJURE_PI = 3.14159265358979323846;
 
