@@ -76,10 +76,10 @@ namespace conjure::editor {
         }
 
         /// <summary>
-        /// Every entity of the world in an archetype that has any of 'wanted' and neither of the scene's disabled and
-        /// inactive tags, archetype by archetype in creation order, each entity once: visit(entity) returns false to
-        /// stop. At most MAX_OVERLAY_ENTITIES entities over the whole walk ('walk.visited' counts them); false when the
-        /// walk stopped (the cap, or visit refusing).
+        /// Every entity of the world in an archetype that has any of 'wanted' switched on and neither of the scene's
+        /// disabled and inactive tags, archetype by archetype in creation order, each entity once: visit(entity)
+        /// returns false to stop. At most MAX_OVERLAY_ENTITIES entities over the whole walk ('walk.visited' counts
+        /// them); false when the walk stopped (the cap, or visit refusing).
         /// </summary>
         template <typename Visit>
         [[nodiscard]] bool for_each_entity_with(
@@ -94,7 +94,7 @@ namespace conjure::editor {
                     continue;
                 }
                 const bool holds = std::any_of(wanted.begin(), wanted.end(), [&](ecs::component_id id) {
-                    return id.is_valid() && archetype->has(id);
+                    return id.is_valid() && archetype->is_enabled(id);
                 });
                 const bool disabled = ids.disabled.is_valid() && archetype->has(ids.disabled);
                 const bool inactive = ids.inactive.is_valid() && archetype->has(ids.inactive);
@@ -154,11 +154,12 @@ namespace conjure::editor {
         }
 
         /// <summary>
-        /// An entity's component of an id looked up before; null where it has none.
+        /// An entity's component of an id looked up before; null where it has none and where it is switched off, as
+        /// the physics world takes it.
         /// </summary>
         template <typename ComponentType>
         [[nodiscard]] const ComponentType *read(const ecs::world &world, ecs::entity entity, ecs::component_id id) {
-            if (!id.is_valid()) {
+            if (!world.is_component_enabled(entity, id)) {
                 return nullptr;
             }
             return static_cast<const ComponentType *>(world.get_raw(entity, id));

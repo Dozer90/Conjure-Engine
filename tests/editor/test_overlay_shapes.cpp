@@ -6,8 +6,11 @@
 
 #include "conjure/core/json/document.h"
 #include "conjure/core/math.h"
+#include "conjure/core/string_id.h"
 #include "conjure/core/types.h"
 #include "conjure/core/uuid.h"
+#include "conjure/ecs/component_registry.h"
+#include "conjure/ecs/world.h"
 #include "conjure/editor/editor_context.h"
 #include "conjure/editor/picker.h"
 #include "conjure/editor/selection_set.h"
@@ -905,6 +908,86 @@ TEST_SUITE("editor/overlay_shapes") {
         away.set_view(math::aabb{math::vec3(-10.0f), math::vec3(-8.0f)});
         CHECK(emit_colliders(editor.scene(), hulls, away).shapes == 0);
         CHECK(away.lines().empty());
+    }
+
+    TEST_CASE("emit_colliders - a component that is switched off draws what the physics world makes without it") {
+        editor_test::headless_editor editor = {};
+        const auto add = [&](const std::string &entity, std::string_view type, core::json::document value) {
+            (void) editor.ok(
+              "component.add",
+              core::json::object({{"entity", entity}, {"type", std::string(type)}, {"value", std::move(value)}})
+            );
+        };
+        const auto enable = [&editor](const std::string &guid, std::string_view type, bool enabled) {
+            const std::optional<core::uuid> parsed = core::uuid::parse(guid);
+            REQUIRE(parsed.has_value());
+            ecs::world &world = editor.scene().world();
+            const ecs::component_id id = world.registry().find(core::string_id(type));
+            REQUIRE(id.is_valid());
+            CONJURE_REQUIRE_OK(world.set_component_enabled(editor.scene().find_guid(*parsed), id, enabled));
+        };
+        convex_hull_cache hulls = {};
+        const auto drawn = [&editor, &hulls](const math::aabb &view) {
+            hulls.begin_frame();
+            recording_sink sink = {};
+            sink.set_view(view);
+            const u32 shapes = emit_colliders(editor.scene(), hulls, sink).shapes;
+            CHECK((shapes == 0) == sink.lines().empty());
+            return sink.lines().size();
+        };
+        constexpr usize BOX_LINES = 12;
+        constexpr usize SPHERE_LINES = 3 * OVERLAY_CIRCLE_SEGMENTS;
+        constexpr usize CAPSULE_LINES = 2 * OVERLAY_CIRCLE_SEGMENTS + 2 * (OVERLAY_CIRCLE_SEGMENTS + 2);
+        constexpr usize TRIANGLE_LINES = 3;
+
+        // A mesh collider on a moving body makes nothing while the body is on. Loaded before the switches, which this
+        // case makes in the world alone.
+        const std::string mesh = import_collision_mesh(editor, "plate.obj", "v 0 0 0\nv 1 0 0\nv 0 0 1\nf 1 2 3\n");
+        const std::string plate = editor.create_entity("Plate");
+        (void) editor.ok(
+          "entity.set_transform",
+          core::json::object({{"entity", plate}, {"position", core::json::array({0.0f, 40.0f, 0.0f})}})
+        );
+        add(plate, "rigid_body", core::json::object({{"motionType", "DYNAMIC"}}));
+        add(plate, "mesh_collider", core::json::object({{"mesh", mesh}}));
+        const std::string shown = editor.create_entity("Shown");
+        (void) editor.ok(
+          "entity.set_transform",
+          core::json::object({{"entity", shown}, {"position", core::json::array({0.0f, 60.0f, 0.0f})}})
+        );
+        add(shown, "mesh_collider", core::json::object({{"mesh", mesh}}));
+        const std::string pair = editor.create_entity("Pair");
+        add(pair, "box_collider", core::json::object({}));
+        add(pair, "sphere_collider", core::json::object({}));
+        const std::string actor = editor.create_entity("Actor");
+        (void) editor.ok(
+          "entity.set_transform",
+          core::json::object({{"entity", actor}, {"position", core::json::array({20.0f, 0.0f, 0.0f})}})
+        );
+        add(actor, "character_controller", core::json::object({}));
+        add(actor, "box_collider", core::json::object({}));
+        (void) reopen_until_drawn(editor, hulls, 3);
+
+        const math::aabb nearPair{math::vec3(-3.0f), math::vec3(3.0f)};
+        const math::aabb nearActor{math::vec3(17.0f, -3.0f, -3.0f), math::vec3(23.0f, 3.0f, 3.0f)};
+        const math::aabb nearPlate{math::vec3(-3.0f, 38.0f, -3.0f), math::vec3(3.0f, 42.0f, 3.0f)};
+        CHECK(drawn(nearPair) == BOX_LINES + SPHERE_LINES);
+        enable(pair, "conjure.physics.box_collider", false);
+        CHECK(drawn(nearPair) == SPHERE_LINES);
+        enable(pair, "conjure.physics.sphere_collider", false);
+        CHECK(drawn(nearPair) == 0);
+        enable(pair, "conjure.physics.box_collider", true);
+        CHECK(drawn(nearPair) == BOX_LINES);
+
+        CHECK(drawn(nearActor) == CAPSULE_LINES);
+        enable(actor, "conjure.physics.character_controller", false);
+        CHECK(drawn(nearActor) == BOX_LINES);
+
+        CHECK(drawn(nearPlate) == 0);
+        enable(plate, "conjure.physics.rigid_body", false);
+        CHECK(drawn(nearPlate) == TRIANGLE_LINES);
+        enable(plate, "conjure.physics.mesh_collider", false);
+        CHECK(drawn(nearPlate) == 0);
     }
 
     TEST_CASE("convex_hull_cache - one hull a mesh, version and radius, built once and kept") {
