@@ -254,7 +254,8 @@ first matrix declaration, which is why every shader reaches its matrices through
 `gpu_types.hlsli` for most). A new shader that declares a matrix before that include reads it transposed on
 Vulkan only.
 
-Two more rules come from the glslang build, which runs without its optimizer (cmake/ConjureShaders.cmake):
+These rules keep the SPIR-V valid with both compilers. The glslang build runs without its optimizer
+(`cmake/ConjureShaders.cmake`).
 
 - `CONJURE_PUSH_CONSTANTS(name, slot) { ... };` declares a push-constant block: a `cbuffer` in register `slot` of
   space 0 on D3D12, `[[vk::push_constant]] cbuffer` with no register on Vulkan, where a bound push-constant
@@ -264,12 +265,18 @@ Two more rules come from the glslang build, which runs without its optimizer (cm
   (`shadow_cascade_compare`, `shadow_cascade_depth`, `shadow_atlas_compare`, `shadow_atlas_depth`), and the
   glslang build alone (`CONJURE_GLSLANG`) reads the stored depths through a second declaration of each map's
   binding, whose slots `mesh_pass.hlsli` names.
+- Match each view with `CONJURE_IMAGE_FORMAT_R16F`, `CONJURE_IMAGE_FORMAT_R8` or `CONJURE_IMAGE_FORMAT_RGBA16F`.
+  `shared/common.hlsli` selects glslang's `spv::` attribute, DXC's `vk::` attribute or nothing for DXIL.
+  GTAO writes two `r16f` images.
+  `ssao_blur_h.cs_horizontal` writes unclamped visibility to `r16f`, then `ssao_blur_v.cs_vertical` writes the
+  final term to `r8`. Both entries use the filter in `shared/ssao_blur.hlsli` and the same binding layout.
+  Both bloom passes and the MSAA HDR resolve use `rgba16f`. No pass needs formatless storage writes.
 
-`test_shader_asset.cpp` scans every SPIR-V blob of the built index for all three (no matrix member decorated
-`RowMajor`, which is SPIR-V's name for HLSL's column-by-column layout; no binding on a push-constant variable; no
-store of an image or sampler), and two `[gpu]` cases in `test_renderer_gpu.cpp` draw lit spheres and shadows on
-the software Vulkan adapter under the validation layer. Those two, and their validation-layer helper, are compiled
-only with the Vulkan backend (`#if CONJURE_RHI_VULKAN`), as the rhi recording case is.
+`test_shader_asset.cpp` scans the built SPIR-V for matrix layouts, push-constant bindings, stores of opaque
+resources and the format at all seven storage image bindings across the index. The Vulkan `[gpu]` cases in
+`test_renderer_gpu.cpp` exercise lighting, shadows, AO, bloom and HDR resolve on the software adapter under
+the validation layer.
+These cases and their validation-layer helper compile only with the Vulkan backend (`#if CONJURE_RHI_VULKAN`).
 
 ### Display encoding
 

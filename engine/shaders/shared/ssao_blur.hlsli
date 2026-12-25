@@ -1,5 +1,5 @@
 // Separable depth-aware blur of the half-resolution AO (docs/design/02_renderer.md R10): four taps
-// along the axis given by gDrawFlags (0 horizontal, 1 vertical), weighted by depth proximity.
+// along one axis, weighted by depth proximity. Each entry point declares its own typed output.
 //
 // The four taps are consecutive texels, i - 1 to i + 2, so the two passes cover a 4 x 4 block: every rotation of
 // the GTAO pattern once, whose mean on an unoccluded surface is 1 while single rotations scatter by up to about
@@ -14,11 +14,13 @@
 // The horizontal pass keeps the unclamped visibility (R16_FLOAT in and out); the vertical pass clamps the mean,
 // applies pow(ao, intensity) to it and writes the R8_UNORM term the forward pass reads.
 
+#ifndef CONJURE_SSAO_BLUR_HLSLI
+#define CONJURE_SSAO_BLUR_HLSLI
+
 #include "gpu_types.hlsli"
 
 Texture2D<float> gAmbientOcclusionIn : register(t0, space0);
 Texture2D<float> gDepth : register(t1, space0);
-RWTexture2D<float> gAmbientOcclusionOut : register(u0, space0);
 
 #define CONJURE_SSAO_BLUR_TAPS 4
 
@@ -34,15 +36,14 @@ float linear_depth(float deviceDepth) {
     return -view.z / max(abs(view.w), 1e-6);
 }
 
-[numthreads(8, 8, 1)]
-void cs_main(uint3 threadId : SV_DispatchThreadID) {
+bool blur_visibility(uint2 pixel, bool vertical, out float mean) {
     uint2 viewportSize = max(uint2(gView.viewportSize.xy), uint2(1, 1));
     uint2 halfSize = max(viewportSize / 2, uint2(1, 1));
-    if (threadId.x >= halfSize.x || threadId.y >= halfSize.y) {
-        return;
+    if (pixel.x >= halfSize.x || pixel.y >= halfSize.y) {
+        mean = 0.0;
+        return false;
     }
-    bool vertical = (gDrawFlags & 1) != 0;
-    int2 texel = int2(threadId.xy);
+    int2 texel = int2(pixel);
     int2 axis = vertical ? int2(0, 1) : int2(1, 0);
     int size = int(vertical ? halfSize.y : halfSize.x);
     int along = vertical ? texel.y : texel.x;
@@ -83,12 +84,8 @@ void cs_main(uint3 threadId : SV_DispatchThreadID) {
         sum += gAmbientOcclusionIn.Load(int3(sampleTexel, 0)) * weight;
         weightSum += weight;
     }
-    float mean = weightSum > 0.0 ? sum / weightSum : gAmbientOcclusionIn.Load(int3(texel, 0));
-    if (!vertical) {
-        gAmbientOcclusionOut[threadId.xy] = mean;
-        return;
-    }
-    // Intensity 0 turns the term off; pow(0, 0) is undefined on the GPU.
-    float intensity = gView.ssaoParams.y;
-    gAmbientOcclusionOut[threadId.xy] = intensity > 0.0 ? pow(saturate(mean), intensity) : 1.0;
+    mean = weightSum > 0.0 ? sum / weightSum : gAmbientOcclusionIn.Load(int3(texel, 0));
+    return true;
 }
+
+#endif // CONJURE_SSAO_BLUR_HLSLI
