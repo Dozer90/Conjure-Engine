@@ -301,7 +301,19 @@ fails while `find_built_in("forward_pbr", "ALPHA_MASK=0")` succeeds). `validate(
 `rhi::shader_library` lists a blob for its backend for every stage of the program and fails with
 `SHADER_NOT_FOUND` naming the first missing shader key.
 
-`renderer::create` runs that check for each program before it creates any of the program's shaders, so its
+The two ambient occlusion blur passes share a four-tap filter in `ssao_blur.hlsli` and the same
+binding layout. Both read visibility at `t0` and depth at `t1`, and write visibility at `u0` in
+space 0. The program selects the direction and the
+[storage image format](../../rhi/guides/shaders.md#match-storage-images-to-their-views).
+
+| Program | Compute entry | Output |
+| --- | --- | --- |
+| `ssao_blur_h` | `cs_horizontal` | `R16_FLOAT` keeps the unclamped horizontal mean, including values above one. |
+| `ssao_blur_v` | `cs_vertical` | `R8_UNORM` stores the clamped mean after applying intensity. Zero intensity writes one. |
+
+Each program has its own compute pipeline. The renderer still dispatches once per direction.
+
+`renderer::create` calls `validate` for each program before it creates any of the program's shaders, so its
 `SHADER_NOT_FOUND` names the same key. `validate` reads the library's index, not the blob files: a blob the
 index lists but the shader directory lacks passes `validate` and fails `renderer::create` when it is loaded, also
 with `SHADER_NOT_FOUND`. The ImGui program is in the list in every configuration but is loaded only by an editor
