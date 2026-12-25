@@ -185,6 +185,21 @@ void physics_world::state::install_observers() {
         observers.push_back(world->observe(id, ecs::component_event::ADDED, added));
         observers.push_back(world->observe(id, ecs::component_event::REMOVED, removed));
     }
+    const auto switchedOff = [this](
+      ecs::world &,
+      ecs::entity target,
+      ecs::component_id,
+      ecs::command_buffer &deferred
+    ) {
+        on_entity_switched_off(target, deferred);
+    };
+    const auto switchedOn = [this](ecs::world &, ecs::entity target, ecs::component_id, ecs::command_buffer &) {
+        on_entity_switched_on(target);
+    };
+    for (const ecs::component_id tag : {ids.disabled, ids.inactive}) {
+        observers.push_back(world->observe(tag, ecs::component_event::ADDED, switchedOff));
+        observers.push_back(world->observe(tag, ecs::component_event::REMOVED, switchedOn));
+    }
     observers.push_back(world->observe_destroyed([this](
       ecs::world &,
       ecs::entity target,
@@ -233,6 +248,10 @@ void physics_world::state::on_component_added(ecs::entity target, ecs::component
             );
         }
         mark_rebuild(target, record_dirty_flags::SHAPE | record_dirty_flags::PROPERTIES | record_dirty_flags::MOTION);
+        return;
+    }
+    if (is_entity_off(target)) {
+        // It gets its body when it is on (on_entity_switched_on).
         return;
     }
     mark_pending_create(target);
@@ -319,6 +338,36 @@ void physics_world::state::forget_told_off(ecs::entity target, switched_off_part
     }
     if (const auto told = toldOff.find(target); told != toldOff.end()) {
         told->second &= ~(1u << static_cast<u32>(part));
+    }
+}
+
+void physics_world::state::forget_told_entity_off(ecs::entity target) noexcept {
+    if (!toldOff.empty() && !(world->has_raw(target, ids.disabled) && world->has_raw(target, ids.inactive))) {
+        forget_told_off(target, switched_off_part::ENTITY);
+    }
+}
+
+void physics_world::state::on_entity_switched_off(ecs::entity target, ecs::command_buffer &deferred) {
+    forget_told_entity_off(target);
+    const body_record *row = find_row(target);
+    if (row != nullptr) {
+        destroy_body(static_cast<u32>(row - records.data()), &deferred, true);
+        return;
+    }
+    if (is_pending(target)) {
+        withdraw_pending(target);
+        remove_interpolated(target, deferred);
+    }
+}
+
+void physics_world::state::on_entity_switched_on(ecs::entity target) {
+    forget_told_entity_off(target);
+    const ecs::component_mask mask = world->active_mask_of(target);
+    if (mask.test(ids.rigidBody) || mask.test(ids.character) || mask.test(ids.box) || mask.test(ids.sphere)
+      || mask.test(ids.capsule) || mask.test(ids.convex) || mask.test(ids.mesh)) {
+        // Nothing gives it interpolated_transform here: until the push makes the body the entity is drawn at its
+        // transform, where that body will be.
+        mark_pending_create(target);
     }
 }
 
@@ -617,7 +666,30 @@ math::transform physics_world::state::compose_world_pose(ecs::entity target) con
     return pose;
 }
 
+bool physics_world::state::has_disabled_parent(ecs::entity target) const noexcept {
+    const scene::parent *link = read<scene::parent>(target);
+    u32 depth = 0;
+    while (link != nullptr && !link->value.is_null() && depth < HIERARCHY_WALK_LIMIT) {
+        const ecs::entity ancestor = link->value;
+        if (!world->is_alive(ancestor)) {
+            break;
+        }
+        if (is_entity_off(ancestor)) {
+            return true;
+        }
+        link = read<scene::parent>(ancestor);
+        ++depth;
+    }
+    return false;
+}
+
 bool physics_world::state::create_body(ecs::entity target, ecs::command_buffer &deferred) {
+    if (!is_entity_off(target) && has_disabled_parent(target)) {
+        // It is about to get its tag, which withdraws it. It stays in the list until then, for a parent that is
+        // enabled again first: that brings no event for the entity.
+        remove_interpolated(target, deferred);
+        return false;
+    }
     const character_controller *controller = read_counting<character_controller>(target);
     const rigid_body *body = read_counting<rigid_body>(target);
     if (controller != nullptr) {
@@ -638,9 +710,9 @@ bool physics_world::state::create_body(ecs::entity target, ecs::command_buffer &
     const shape_build_result built = build_shape(input, shapes);
     if (!built.hasCollider) {
         if (body == nullptr) {
-            // Nothing defines a body any more: the pending entry is dropped, and what its rigid_body or
-            // character_controller brought goes with it, or the entity would be drawn from a pose that nothing
-            // writes again.
+            // Nothing defines a body any more, or the entity is off: the pending entry is dropped, and what its
+            // rigid_body or character_controller brought goes with it, or the entity would be drawn from a pose
+            // that nothing writes again.
             remove_interpolated(target, deferred);
             rowOfEntity.erase(target);
             return false;

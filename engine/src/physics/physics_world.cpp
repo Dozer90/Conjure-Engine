@@ -94,7 +94,7 @@ namespace {
 bool physics_component_ids::is_complete() const noexcept {
     return rigidBody.is_valid() && box.is_valid() && sphere.is_valid() && capsule.is_valid() && convex.is_valid()
       && mesh.is_valid() && material.is_valid() && character.is_valid() && parent.is_valid()
-      && localTransform.is_valid() && interpolatedTransform.is_valid();
+      && localTransform.is_valid() && interpolatedTransform.is_valid() && disabled.is_valid() && inactive.is_valid();
 }
 
 bool physics_component_ids::is_collider(ecs::component_id id) const noexcept {
@@ -428,6 +428,8 @@ core::result<void> physics_world::attach(ecs::world &target) {
     ids.parent = registry.id_of<scene::parent>();
     ids.localTransform = registry.id_of<scene::local_transform>();
     ids.interpolatedTransform = registry.id_of<scene::interpolated_transform>();
+    ids.disabled = registry.id_of<scene::disabled>();
+    ids.inactive = registry.id_of<scene::inactive>();
     if (!ids.is_complete()) {
         return core::error(
           core::error_code::INVALID_STATE,
@@ -482,7 +484,7 @@ core::result<void> physics_world::attach(ecs::world &target) {
         const ecs::component_mask &mask = archetype->active_mask();
         const bool defining = mask.test(ids.rigidBody) || mask.test(ids.character) || mask.test(ids.box)
           || mask.test(ids.sphere) || mask.test(ids.capsule) || mask.test(ids.convex) || mask.test(ids.mesh);
-        if (!defining) {
+        if (!defining || mask.test(ids.disabled) || mask.test(ids.inactive)) {
             continue;
         }
         for (u32 chunk = 0; chunk < archetype->chunk_count(); ++chunk) {

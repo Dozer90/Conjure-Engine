@@ -29,8 +29,9 @@
 // of physics_world. Every query takes conjure_query_flags (triggers skipped and static bodies hit unless a flag
 // says otherwise) and an entity to ignore. Velocities are read from the rigid_body mirror (the pull writes them),
 // forces queue for the next push, and characters go through character_move /
-// character_ground. What is asked of a rigid_body or character_controller that is switched off is dropped
-// with no error and one WARN until it is on again; a velocity set on one stays in the component for then.
+// character_ground. What is asked of a rigid_body or character_controller that is switched off, or whose
+// entity is, is dropped with no error and one WARN until it is on again; a velocity set on one stays in the
+// component for then.
 // This file is built only with CONJURE_WITH_PHYSICS; the stubs cover the group otherwise.
 
 using namespace conjure;
@@ -155,18 +156,26 @@ namespace {
     }
 
     /// <summary>
-    /// True when physics has the entity's component: it is there and switched on.
+    /// True for an entity that is disabled or under a disabled parent.
+    /// </summary>
+    [[nodiscard]] bool is_entity_off(ecs::entity target) noexcept {
+        const ecs::world &entities = *active_world();
+        return entities.has<scene::disabled>(target) || entities.has<scene::inactive>(target);
+    }
+
+    /// <summary>
+    /// True when physics has the entity's component: it is there and switched on, and so is the entity.
     /// </summary>
     template <typename ComponentType>
     [[nodiscard]] bool is_on(ecs::entity target) noexcept {
         const ecs::world &entities = *active_world();
-        return entities.get_enabled<ComponentType>(target) != nullptr;
+        return entities.get_enabled<ComponentType>(target) != nullptr && !is_entity_off(target);
     }
 
     /// <summary>
-    /// Whether what is asked of a component the entity has can reach physics. False when the component is
-    /// switched off: the entry then does nothing and reports success, so that a script need not look at the
-    /// switch before every call. A WARN names the entity, once until the component is on again, because such a
+    /// Whether what is asked of a component the entity has can reach physics. False when the component or the
+    /// entity is switched off: the entry then does nothing and reports success, so that a script need not look at
+    /// the switch before every call. A WARN names the entity, once until what it names is on again, because such a
     /// script goes on calling. Asked before physics_world, which has another body for such an entity, or none,
     /// and would refuse the command for that.
     /// </summary>
@@ -177,17 +186,30 @@ namespace {
         }
         constexpr bool ASKS_BODY = std::is_same_v<ComponentType, physics::rigid_body>;
         constexpr switched_off_part PART = ASKS_BODY ? switched_off_part::RIGID_BODY : switched_off_part::CHARACTER;
-        if (!world()->first_dropped_request(target, PART)) {
+        const bool entityOff = is_entity_off(target);
+        if (!world()->first_dropped_request(target, entityOff ? switched_off_part::ENTITY : PART)) {
             return false;
         }
         const ecs::world &entities = *active_world();
         const scene::name *named = entities.get<scene::name>(target);
+        const std::string name = named != nullptr ? named->value.to_string() : std::string();
+        if (entityOff) {
+            CONJURE_LOG_WARN(
+              LOG_BINDINGS,
+              "{} does nothing: '{}' (entity {}) or a parent of it is switched off. This is said once until it is on "
+              "again.",
+              function_name(id),
+              name,
+              target
+            );
+            return false;
+        }
         CONJURE_LOG_WARN(
           LOG_BINDINGS,
           "{} does nothing: the {} of '{}' (entity {}) is switched off. This is said once until it is on again.",
           function_name(id),
           componentName,
-          named != nullptr ? named->value.to_string() : std::string(),
+          name,
           target
         );
         return false;

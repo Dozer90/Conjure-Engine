@@ -14,6 +14,7 @@
 #include "conjure/core/math/math.h"
 #include "conjure/core/result.h"
 #include "conjure/core/string_id.h"
+#include "conjure/ecs/command_buffer.h"
 #include "conjure/physics/character_controller.h"
 #include "conjure/physics/components.h"
 #include "conjure/physics/physics_error.h"
@@ -1295,6 +1296,189 @@ TEST_SUITE("bindings/physics_bindings") {
         CONJURE_REQUIRE_OK(world.set_component_enabled(walker, controller, true));
         fixture.run_steps(5);
         CHECK(api.physics_character_is_grounded(walker.to_u64()) == 1);
+    }
+
+    TEST_CASE("regression - #428 what is asked of an entity that is off does nothing and says so") {
+        log_capture logs = {};
+        physics_fixture fixture = {};
+        conjure_native_api &api = fixture.base.api();
+        const ecs::entity holder = fixture.base.create("holder");
+        const ecs::entity crate = fixture.spawn_box(math::vec3(0.0f, 10.0f, 0.0f));
+        const ecs::entity lift = fixture.spawn_box(math::vec3(5.0f, 10.0f, 0.0f), physics::motion_type::KINEMATIC);
+        const ecs::entity walker = fixture.spawn_character(math::vec3(10.0f, 10.0f, 0.0f));
+        const std::array<ecs::entity, 3> targets = {crate, lift, walker};
+        for (const ecs::entity target : targets) {
+            CONJURE_REQUIRE_OK(fixture.base.active().set_parent(target, holder));
+        }
+        fixture.run_steps(1);
+        ecs::entity switched = crate;
+        SUBCASE("disabled itself") {
+            for (const ecs::entity target : targets) {
+                CONJURE_REQUIRE_OK(fixture.base.active().set_enabled(target, false));
+            }
+        }
+        SUBCASE("under a disabled parent") {
+            CONJURE_REQUIRE_OK(fixture.base.active().set_enabled(holder, false));
+            switched = holder;
+        }
+        const auto said = [&logs](std::string_view entry) {
+            u32 count = 0;
+            for (const std::string &message : logs.messages(core::log_level::WARN)) {
+                if (message.starts_with(entry)
+                  && message.find("or a parent of it is switched off") != std::string::npos) {
+                    ++count;
+                }
+            }
+            logs.clear();
+            return count;
+        };
+        // Each call below is the first since the entity was on, so each says what it does.
+        const auto renew = [&]() {
+            CONJURE_REQUIRE_OK(fixture.base.active().set_enabled(switched, true));
+            CONJURE_REQUIRE_OK(fixture.base.active().set_enabled(switched, false));
+        };
+        logs.clear();
+        const conjure_vec3 push = {50.0f, 0.0f, 0.0f};
+        const uint8_t impulse = static_cast<uint8_t>(conjure_force_mode::IMPULSE);
+        conjure_transform away = {};
+        away.position = {100.0f, 100.0f, 100.0f};
+        away.rotation = {0.0f, 0.0f, 0.0f, 1.0f};
+        away.scale = {1.0f, 1.0f, 1.0f};
+        CHECK(api.physics_add_force(crate.to_u64(), &push, impulse) == 0);
+        CHECK(said("physics_add_force ") == 1);
+        renew();
+        CHECK(api.physics_add_force_at(crate.to_u64(), &push, &push, impulse) == 0);
+        CHECK(said("physics_add_force_at ") == 1);
+        renew();
+        CHECK(api.physics_add_torque(crate.to_u64(), &push, impulse) == 0);
+        CHECK(said("physics_add_torque ") == 1);
+        renew();
+        CHECK(api.physics_wake(crate.to_u64()) == 0);
+        CHECK(said("physics_wake ") == 1);
+        renew();
+        CHECK(api.physics_teleport(crate.to_u64(), &away) == 0);
+        CHECK(said("physics_teleport ") == 1);
+        CHECK(api.physics_move_kinematic(lift.to_u64(), &away) == 0);
+        CHECK(said("physics_move_kinematic ") == 1);
+        CHECK(api.physics_character_move(walker.to_u64(), &push) == 0);
+        CHECK(said("physics_character_move ") == 1);
+        CHECK(api.physics_character_is_grounded(walker.to_u64()) == 0);
+        CHECK(api.physics_is_sleeping(crate.to_u64()) == 0);
+        CHECK(api.physics_set_linear_velocity(crate.to_u64(), &push) == 0);
+        conjure_vec3 read = {};
+        CHECK(api.physics_get_linear_velocity(crate.to_u64(), &read) == 0);
+        CHECK(read.x == 50.0f);
+        CHECK(logs.count(core::log_level::WARN) == 0);
+        fixture.run_steps(3);
+        CHECK(fixture.base.physics->body_count() == 0);
+    }
+
+    TEST_CASE("regression - #428 calls on an entity that is off are told once until it is on again") {
+        log_capture logs = {};
+        physics_fixture fixture = {};
+        conjure_native_api &api = fixture.base.api();
+        ecs::world &world = fixture.base.world;
+        scene::scene &active = fixture.base.active();
+        const ecs::component_id rigidBody = world.registry().id_of<physics::rigid_body>();
+        const ecs::entity holder = fixture.base.create("holder");
+        const ecs::entity crate = fixture.base.create("crate", holder);
+        CONJURE_REQUIRE_OK(world.add<physics::rigid_body>(crate));
+        CONJURE_REQUIRE_OK(world.add<physics::box_collider>(crate));
+        const conjure_vec3 push = {0.0f, 5.0f, 0.0f};
+        const uint8_t force = static_cast<uint8_t>(conjure_force_mode::FORCE);
+        const auto push_often = [&](u32 steps) {
+            for (u32 step = 0; step < steps; ++step) {
+                CHECK(api.physics_add_force(crate.to_u64(), &push, force) == 0);
+                fixture.run_steps(1);
+            }
+        };
+        const auto told = [&logs](std::string_view text) {
+            const std::vector<std::string> warnings = logs.messages(core::log_level::WARN);
+            return std::count_if(warnings.begin(), warnings.end(), [text](const std::string &line) {
+                return line.find(text) != std::string::npos;
+            });
+        };
+        constexpr std::string_view ENTITY =
+          "or a parent of it is switched off. This is said once until it is on again.";
+        constexpr std::string_view BODY = "the rigid_body of 'crate'";
+        fixture.run_steps(1);
+        logs.clear();
+        CONJURE_REQUIRE_OK(active.set_enabled(holder, false));
+        push_often(100);
+        CHECK(told(ENTITY) == 1);
+        // Another reason to be off is no news while it was never on.
+        CONJURE_REQUIRE_OK(active.set_enabled(crate, false));
+        CONJURE_REQUIRE_OK(active.set_enabled(holder, true));
+        push_often(10);
+        CHECK(told(ENTITY) == 1);
+        SUBCASE("on in between") {
+            CONJURE_REQUIRE_OK(active.set_enabled(crate, true));
+            CONJURE_REQUIRE_OK(active.set_enabled(crate, false));
+            push_often(10);
+            CHECK(told(ENTITY) == 2);
+        }
+        SUBCASE("both tags leave in one command buffer") {
+            CONJURE_REQUIRE_OK(active.set_enabled(holder, false));
+            ecs::command_buffer commands(world);
+            commands.remove<scene::disabled>(crate);
+            commands.remove<scene::inactive>(crate);
+            CHECK(world.flush(commands).skipped == 0);
+            push_often(1);
+            CHECK(told(ENTITY) == 1);
+            CONJURE_REQUIRE_OK(world.add<scene::inactive>(crate));
+            push_often(10);
+            CHECK(told(ENTITY) == 2);
+        }
+        SUBCASE("on again, but its rigid_body is off: that is said too, and stays said") {
+            CONJURE_REQUIRE_OK(world.set_component_enabled(crate, rigidBody, false));
+            CONJURE_REQUIRE_OK(active.set_enabled(crate, true));
+            push_often(10);
+            CHECK(told(ENTITY) == 1);
+            CHECK(told(BODY) == 1);
+            CONJURE_REQUIRE_OK(active.set_enabled(crate, false));
+            push_often(10);
+            CONJURE_REQUIRE_OK(active.set_enabled(crate, true));
+            push_often(10);
+            CHECK(told(ENTITY) == 2);
+            CHECK(told(BODY) == 1);
+        }
+    }
+
+    TEST_CASE("regression - #428 a prefab made in a query scope has no body under an object that is off") {
+        // Its children are linked, and tagged, by the frame's hierarchy pass, which comes after the fixed steps.
+        physics_fixture fixture = {};
+        bare_fixture &base = fixture.base;
+        const ecs::entity cart = base.create("cart");
+        const ecs::entity wheel = base.create("wheel", cart);
+        CONJURE_REQUIRE_OK(base.world.add<physics::box_collider>(wheel));
+        ecs::entity holder = ecs::NULL_ENTITY;
+        bool prefabDisabled = false;
+        SUBCASE("the prefab's own root is disabled") {
+            prefabDisabled = true;
+            CONJURE_REQUIRE_OK(base.active().set_enabled(cart, false));
+        }
+        SUBCASE("made under a disabled object") {
+            holder = base.create("holder");
+            CONJURE_REQUIRE_OK(base.active().set_enabled(holder, false));
+        }
+        const assets::asset_id asset = base.publish_prefab(cart, "cart", 1);
+        base.load_now(asset);
+        CONJURE_REQUIRE_OK(base.active().destroy_now(cart));
+        const conjure_uuid prefab = uuid_of(asset);
+        uint64_t root = 0;
+        base.inside_scope([&](const conjure_query_scope &) {
+            REQUIRE(base.api().prefab_instantiate(&prefab, holder.to_u64(), nullptr, &root) == 0);
+        });
+        REQUIRE(root != 0);
+        fixture.run_steps(2);
+        CHECK(base.physics->body_count() == 0);
+        base.step();
+        fixture.run_steps(2);
+        CHECK(base.physics->body_count() == 0);
+        const ecs::entity off = prefabDisabled ? marshal::to_entity(root) : holder;
+        CONJURE_REQUIRE_OK(base.active().set_enabled(off, true));
+        fixture.run_steps(1);
+        CHECK(base.physics->body_count() == 1);
     }
 
     TEST_CASE("physics - a velocity set on a rigid_body that is off is kept for when it is on again") {
