@@ -2260,6 +2260,36 @@ TEST_SUITE("renderer/gpu") {
         CHECK(logs.count(core::log_level::ERR) == 0);
     }
 
+    TEST_CASE("regression - #416 [gpu] automatic exposure shows the sky equally bright with a mesh in the view and "
+              "without one") {
+        // The last mesh leaving the view used to switch the metering off: the sky jumped to exposure 1, here white.
+        CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
+        log_capture logs = {};
+        headless_renderer fixture = make_headless_renderer(true);
+        const render_target_id target = make_target(*fixture, TARGET_SIZE);
+        const mesh_asset quadMesh = mesh_asset::quad(1.0f);
+        const gpu_mesh_id quad = fixture->upload_mesh(test_asset_id(1), quadMesh);
+        const gpu_material_id material = fixture->upload_material(
+          test_asset_id(2),
+          unlit_emissive(math::vec3(1.0f), EXPOSURE_SURFACE_LUMINANCE)
+        );
+        render_scene scene = exposure_scene(target, exposure_mode::AUTOMATIC);
+        scene.environment.environment = fixture->upload_environment(
+          test_asset_id(3),
+          environment_asset::uniform(math::vec3(1.0f), 4)
+        );
+        scene.meshes.push_back(quad_over_pixels(quad, material, math::vec2(60.0f), math::vec2(68.0f)));
+        const f32 withMesh = linear_luminance(render_and_read(*fixture, scene, target).pixel(4, 4));
+        CHECK(fixture->stats().instancesDrawn >= 1);   // the prepass and the forward pass both reference it
+        scene.meshes[0] = instance_at(quad, material, math::vec3(0.0f, 0.0f, 10.0f), quadMesh.bounds());
+        const f32 withoutMesh = linear_luminance(render_and_read(*fixture, scene, target).pixel(4, 4));
+        CHECK(fixture->stats().instancesDrawn == 0);   // behind the camera
+        CHECK(fixture->stats().executed("exposure_adapt"));
+        CHECK(withMesh / METERED_BRIGHTNESS == doctest::Approx(1.0f).epsilon(0.05));
+        CHECK(withoutMesh / METERED_BRIGHTNESS == doctest::Approx(1.0f).epsilon(0.05));
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
     TEST_CASE("gpu - automatic exposure meters the sky and black surfaces, which are drawn [gpu]") {
         CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
         log_capture logs = {};

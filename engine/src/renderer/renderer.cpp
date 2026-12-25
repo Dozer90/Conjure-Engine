@@ -1824,7 +1824,8 @@ void prepare_view(renderer_state &state, frame_view_state &stateOfView, const re
     // Passes that need geometry (or an environment) are decided here so the view constants are
     // written exactly once per view (the volatile buffer holds one version per view and frame).
     const bool hasGeometry = !stateOfView.main.batches.empty();
-    stateOfView.autoExposure = stateOfView.autoExposure && hasGeometry;
+    // Sprites and debug lines alone do not switch the metering on (02_renderer.md 3.8): 2D views stay at exposure 1.
+    stateOfView.autoExposure = stateOfView.autoExposure && (hasGeometry || stateOfView.hasEnvironment);
     stateOfView.bloom = stateOfView.bloom && (hasGeometry || stateOfView.hasEnvironment);
     stateOfView.clearsTarget = has_flag(view.flags, view_flags::CLEAR_TARGET) && !stateOfView.fills_target();
     u32 flags = 0;

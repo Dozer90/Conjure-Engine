@@ -439,7 +439,8 @@ against the renderer's own face matrices; a step PCSS still shows past a cube-fa
 - The AO upsample is a 4-tap bilateral filter over the half-resolution AO and a half-resolution view depth
   (`ao_depth_half`, `t9` of the mesh view set).
 - The exposure histogram meters the view's viewport rectangle only, and in it only the pixels something drew into: an
-  empty one is not black scene. While none is drawn into, the last exposure holds.
+  empty one is not black scene. While none is drawn into, the last exposure holds. A view with neither a mesh nor a
+  sky, such as a 2D view of world sprites, is not metered: it shows at exposure 1.
 - `camera::ray_from_viewport` takes the aspect ratio the caller measured; `alpha_mode::SOLID` names glTF's
   opaque mode (`OPAQUE` is a Windows macro).
 

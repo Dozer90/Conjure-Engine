@@ -1828,6 +1828,38 @@ TEST_SUITE("renderer/null_frame") {
         CHECK(logs.count(core::log_level::ERR) == 0);
     }
 
+    TEST_CASE("regression - #416 null_frame - automatic exposure runs for a mesh or a sky, not for sprites alone") {
+        log_capture logs = {};
+        headless_renderer fixture = make_headless_renderer();
+        const scene_assets assets = upload_assets(*fixture);
+        const render_target_id target = make_target(*fixture, math::uvec2(64, 64));
+        render_scene scene = {};
+        scene.postProcess.exposure = exposure_mode::AUTOMATIC;
+        scene.views.push_back(look_at_view(math::vec3(0.0f, 0.0f, 6.0f), math::vec3(0.0f), target));
+        bool metered = false;
+        SUBCASE("a mesh") {
+            scene.meshes.push_back(instance_at(assets.cube, assets.opaque, math::vec3(0.0f), assets.cubeBounds));
+            metered = true;
+        }
+        SUBCASE("the sky alone") {
+            scene.environment.environment = assets.environment;
+            metered = true;
+        }
+        SUBCASE("a world sprite alone, a 2D view") {
+            sprite value = {};
+            value.texture = assets.texture;
+            value.space = sprite_space::WORLD;
+            value.size = math::vec2(16.0f);
+            scene.sprites.push_back(value);
+        }
+        SUBCASE("nothing") {}
+        CONJURE_REQUIRE_OK(fixture->render(scene));
+        CHECK(fixture->stats().executed("exposure_histogram") == metered);
+        CHECK(fixture->stats().executed("exposure_adapt") == metered);
+        CHECK(fixture->stats().executed("tonemap"));
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
     TEST_CASE("null_frame - under MSAA a view resolves only the multisampled targets its passes drew into") {
         log_capture logs = {};
         headless_renderer fixture = make_headless_renderer();

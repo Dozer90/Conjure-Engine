@@ -382,7 +382,7 @@ so casters behind the camera still cast. Layer masks are tested first.
 | `forward_blend` | GFX | as opaque, list B | `hdr` | back-to-front, depth test on, write off |
 | `world_sprites` | GFX | sprite vertices | `hdr` | premultiplied alpha, depth test on |
 | `debug_draw` | GFX | debug vertices | `hdr` | depth-tested lines then overlay lines |
-| `exposure_histogram` | COMP | `hdr` | `histogram` 256 uint | pixels something drew into only (3.8); culled when manual exposure or `NO_POST_PROCESS`, or without a mesh in the view |
+| `exposure_histogram` | COMP | `hdr` | `histogram` 256 uint | pixels something drew into only (3.8); culled when manual exposure or `NO_POST_PROCESS`, or with neither a mesh nor a sky in the view |
 | `exposure_adapt` | COMP | `histogram`, `exposure_state` (imported, persistent) | `exposure_state` | one frame of latency, accepted |
 | `bloom_down[0..5]` | COMP | `hdr` / previous mip | `bloom_mip[N]` | 13-tap, Karis on mip 0, starts at half res |
 | `bloom_up[4..0]` | COMP | mip N+1, mip N | mip N | 3x3 tent, additive |
@@ -569,6 +569,11 @@ there). AUTOMATIC shows a frame with a brighter average darker than MANUAL EV 0 
 with a darker average brighter by the same rule (once adapted, with the same `exposureCompensation` in both modes
 and inside AUTOMATIC's `[minEv100, maxEv100]` clamp). A view without a camera override, such as the editor's Scene
 view, uses the scene-level settings, so it can differ from a camera whose post-process override is MANUAL.
+
+AUTOMATIC meters a view with a mesh or a sky in it; any other view shows at exposure 1. The sky counts since #416:
+before, it jumped to exposure 1 in the frame the last mesh left the view. World sprites and debug lines are metered with
+the rest of the HDR image but do not switch the metering on, so in a 3D scene without a sky the ones left on screen
+still jump that way. This limit stays: metering them alone would change how existing 2D games look.
 
 ### 3.9 Sprites (`sprite_batcher`, pure CPU, public for tests)
 Sorts by `(space, layer, order, textureKey)`, keeping input order for equal keys, emits 4 vertices + 6 indices per
