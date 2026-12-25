@@ -11,7 +11,7 @@
 #include <vector>
 
 // Per streaming voice ring of decoded interleaved f32 frames (docs/design/12_audio.md 3.7). Single
-// producer (the decode job, one at a time per slot) and single consumer (the mixer callback). The
+// producer (a job or the live refill thread) and single consumer (the mixer callback). The
 // capacity is fixed at construction so nothing allocates after the engine is built.
 
 namespace conjure::audio {

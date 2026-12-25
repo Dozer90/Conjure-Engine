@@ -22,7 +22,7 @@ The module plays `audio_clip` assets through **voices**, mixes voices into **gro
 | A4 | Voices are `voice_id` keys of a `core::slot_map` with **`MAX_VOICES = 256`** mixer slots preallocated. A slot is reused only after the callback acknowledged the end of its previous occupant (FINISHED / STOPPED event with generation), so a stale `voice_id` can never address a live voice. | ABA-free voice reuse without locks. |
 | A5 | Every voice is **retained or one-shot** (`play_params.retain`, default `false` = one-shot). One-shot voices are released by `audio_engine::end_frame()` once finished; retained voices live until `release(voice)`. `end_frame()` publishes the finished list for the engine's `engine.audio_finish_one_shots` system (FRAME_END). | Fire-and-forget sounds need no bookkeeping by callers; components that keep a handle get an explicit lifetime. |
 | A6 | PCM lives in `pcm_buffer` objects shared through `std::shared_ptr<const pcm_buffer>`. The clip payload holds one; every playing voice holds a copy (acquired and released on the main thread only). The callback reads the raw pointer. | A pointer from `asset_ref::get()` is valid only until the end of the next frame (`05_assets.md` D4); a voice plays for minutes. Hot reload swaps the clip, playing voices finish on the old data, no dangling pointer, no `asset_handle` plumbing. |
-| A7 | Clip storage is **`PCM`** (decoded `f32` at import, mixed directly) or **`STREAMED`** (compressed bytes kept in memory, decoded incrementally on `core::jobs` into a per-voice ring). Import setting `storage: auto \| pcm \| streamed`; `auto` picks `STREAMED` above `streamThresholdSeconds` (10 s). Decoding never happens inside the callback. | Music does not need 50 MB of PCM; short effects do not need a decoder per voice. |
+| A7 | Clip storage is **`PCM`** (decoded `f32` at import, mixed directly) or **`STREAMED`** (compressed bytes kept in memory, decoded incrementally into a per-voice ring as in A18). The import setting `storage: auto \| pcm \| streamed` uses `STREAMED` above `streamThresholdSeconds` (10 s) in `auto` mode. Decoding never happens inside the callback. | Music does not need 50 MB of PCM. Short effects do not need a decoder per voice. |
 | A8 | Decoding goes through miniaudio's decoders (`ma_decoder`, built with `MA_NO_ENGINE`, `MA_NO_NODE_GRAPH`, `MA_NO_GENERATION`): WAV, MP3 and FLAC are built in; **Ogg Vorbis requires `stb_vorbis` compiled into the miniaudio translation unit** (`third_party/src/miniaudio_impl.c` gains `#define STB_VORBIS_HEADER_ONLY` + `extras/stb_vorbis.c` before `miniaudio.h` and the implementation after it). Decoding is identical on both backends ("decoding runs for real", `08_testing.md` 8.4). Since miniaudio 0.11.26 the decoder reads a WAV's declared data size itself, so a clip reports its declared length, a header declaring more frames than the file can hold is `DECODE_FAILED`, and a stream refuses a seek past the frames the data holds (the engine's WARN names the frame audio resumes from); an MP3's Xing or Info frame count is bounded by the file size (`DECODE_FAILED` beyond it), its length excludes LAME's encoder delay and padding, and a failed seek restores the position. | The brief requires `.wav .ogg .mp3`; without stb_vorbis miniaudio rejects `.ogg`. |
 | A9 | Cooked PCM keeps the **source sample rate** (optionally resampled at import by setting `sampleRate`); the per-voice linear resampler that already implements pitch absorbs `clipRate / mixRate`. No conversion at load. | Cooked blobs stay independent of the device; one resampler instead of two. |
 | A10 | Spatialisation v1: distance attenuation (`NONE, INVERSE, LINEAR, EXPONENTIAL` with `minDistance`, `maxDistance`, `rolloff`), constant-power stereo pan from listener-space azimuth, optional Doppler (`audio_settings.dopplerFactor`, default 0 = off). Stereo clips played as 3D voices are downmixed to mono before panning. No HRTF, reverb or occlusion. | Covers PacMan through a third-person 3D game; everything else is in section 11. |
@@ -33,6 +33,7 @@ The module plays `audio_clip` assets through **voices**, mixes voices into **gro
 | A15 | Clamp rules are applied **at the API boundary on the main thread**, never in the callback: `volume` and group gain in `[0, 2]`, `pitch` in `[0.25, 4]`, `pan` in `[-1, 1]`, `minDistance >= 0.01`, `maxDistance >= minDistance`, `rolloff` in `[0, 10]`, `dopplerFactor` in `[0, 10]`, Doppler pitch ratio in `[0.5, 2]`; NaN becomes the default. Mixed output is hard-clamped to `[-1, 1]`. | Garbage in from scripts never produces NaN or infinite gain in the callback. |
 | A16 | Performance targets: 256 simultaneous voices; `mixer::render` allocation-free (asserted by `conjure::testing::allocation_scope`); `audio_engine::update(dt)` plus `end_frame()` with 256 active voices < 0.1 ms main-thread time (`bench_audio`); engine memory fixed after construction (~6 MB: mixer slots, 32 stream rings of 16384 stereo frames, mix block, rings). | `00_brief.md` requirement 2 leaves audio a small slice of the frame. |
 | A17 | **Group pause is hierarchical. One `set_group_paused` call changes all affected groups on the same mixer block.** Each group keeps its own `paused` flag and an `effectivePaused` flag that includes its ancestors. The main thread updates these on `set_group_paused`, inherits the parent's effective pause on creation and recomputes it on reparenting. Removing a group lifts its own pause, and its voices and children follow its parent. `group_info` and `null_group_stats` expose both flags. Each `set_group_paused` call sends one command per effective change. The mixer applies the whole set on the block that receives the final command (3.5). A playing voice fades over `DEFAULT_RAMP_SECONDS` and holds its cursor at silence (3.4). It resumes once every pause on it clears. Releasing the parent leaves a child's own pause intact. `set_group_paused(MASTER_GROUP, true)` covers every group independently of the whole-mixer `set_paused()` flag reported by `is_paused()`. | Pausing `Music` keeps its stems in step even across groups. An interrupted producer, a command budget or a spill can delay the whole change, but the mixer never applies only part of a `set_group_paused` call. The callback still checks one group flag per voice. |
+| A18 | One `core::jobs::dedicated_thread` refills playing streams on a live device. Priming and seeks stay on jobs. Null output, including a stand-in, keeps its frame-driven jobs (3.7). | Streamed music can play while a scene load holds the main loop and every job worker. A new start or seek may still wait. |
 
 ## 2. Data model
 
@@ -287,7 +288,8 @@ play(ref, params)                                                       [main]
     spatial:  position defaults to the listener position until set_position(); gain is sent by update()
 ```
 
-A PRIMING streamed voice sends its PLAY from `update()` once its ring holds one chunk; `is_playing()` is already true
+A PRIMING voice can send PLAY once its first chunk or EOF arrives. Live output also waits for the job to return
+ownership before assigning the decoder to the refill thread. `is_playing()` is already true
 during PRIMING so callers never observe a gap. Every voice `play()` leaves in PRIMING holds a reservation on one mixer
 slot, the free slot it found or the slot it steals, which no other voice takes, so it always starts (amended 2026-12-23,
 code sweep F024). `startPaused` starts the voice in PAUSED.
@@ -409,27 +411,39 @@ When all mixer slots are occupied, `play()` picks the victim with the lowest `pr
 by lowest `effectiveGain`, excluding looping retained voices; the victim gets STOP with a 2 ms fade and the new voice
 waits in PRIMING for the acknowledgement. No candidate: `VOICE_LIMIT_REACHED`, `stats.voicesDropped++`, TRACE log.
 
-### 3.7 Streaming decode job
+### 3.7 Streaming decode jobs and live playback
 
 ```
 run_decode_job(slot):                                    [worker; one job per slot at a time]
     a seek is pending: decoder.seek(target)              a refused seek leaves the decoder where it was
     until the ring has no room for a chunk, the stream ends or one ring length is done:
         decode_chunk(slot)
-    slot.jobInFlight.store(false, release)
+    clear JOB with release ordering, preserving LIVE during a device handover
 
 decode_chunk(slot):
     frames = decoder.read(scratch, STREAM_CHUNK_FRAMES)  ma_decoder over the in-memory encoded bytes
     frames < chunk and loop: decoder.seek(0); read the remainder
     frames == 0 and not loop: slot.endOfStream = true
-    ring.push(scratch, frames)                           single producer (this job), single consumer (callback)
+    ring.push(scratch, frames)                           single producer, single consumer (callback)
 ```
 
-An empty ring with `endOfStream` ends the voice; an empty ring without it is an UNDERRUN (silence, counted).
+The live producer visits each registered slot once per scan. It claims the decoder, fills at most one chunk
+and releases the slot. It repeats the scan immediately if another chunk fits, even when a short loop produced
+only part of a chunk. Otherwise it waits 10 ms, or indefinitely with no registered streams. Registration,
+withdrawal and shutdown signal the wait. The device callback never signals or locks.
+
+On a seek the main thread withdraws the stream and waits across updates for both the reader and the writer
+to finish before resetting the ring. It registers the primed result before resuming. A stop keeps the stream
+available for the fade. After the mixer acknowledges the end, the main thread withdraws the stream and defers
+reuse until its writer has returned. A device restart keeps the producer. Switching to a temporary null output
+joins it. When a real device takes over, a playing voice's last null job can hand the decoder directly to the
+live producer.
+
+An empty ring with `endOfStream` ends the voice. An empty ring without it is an UNDERRUN (silence, counted).
 
 Amended 2026-12-23 (code sweep F324): a job fills the ring instead of decoding one chunk, which starved any voice that
 read more than a chunk per update. It adds whole chunks only, so a refill leaves at least 12,288 of the ring's 16,384
-frames. `seek()` on a streamed voice resets the ring once no job runs and nothing reads it, and the next job seeks the
+frames. `seek()` on a streamed voice resets the ring once no writer runs and nothing reads it, and the next job seeks the
 decoder before its first chunk (`seek_phase::WAIT_SEEK`), because a seek in a compressed stream decodes up to its
 target. `update()` then takes the position the decoder landed on, and the voice re-primes and resumes from there; a seek
 the decoder refuses warns and continues from where it stands. The start offset of `play()` is such a seek, and the voice
@@ -749,13 +763,17 @@ thread (mirrors are refreshed by `update()`).
 | Main | every `audio_engine` mutation (`play`, `stop`, setters, groups, listener, `update`, `end_frame`, `select_device`), slot allocation and release, `shared_ptr` acquire / release of PCM and encoded bytes, command ring **producer**, event ring **consumer**, all logging, backend start / stop (a lost device is reopened by a job when there is a job system, 3.8), the `null_backend_stats` snapshot |
 | Device thread (miniaudio data callback) | `mixer::render` only: command ring consumer, event ring producer, stream ring consumer, relaxed atomic stores of `mixer_voice.state` and cursor; **no allocation, locks, logging, asset access, group tree walk or decoding** |
 | miniaudio notification callback | one `std::atomic<device_state>` store |
-| Job workers | `run_decode_job` (a pending seek, then chunks until the ring is full; stream ring producer, one job per slot at a time), the restart of a lost device (backend stop and start, one at a time), importer `import()`, loader `load_cpu` (`decode_to_pcm`) |
+| Job workers | `run_decode_job` for priming, seeks and null refills, the restart of a lost device (backend stop and start, one at a time), importer `import()`, loader `load_cpu` (`decode_to_pcm`) |
+| Live refill thread | Fills the rings of registered streams on a live device. Shares no locks with the callback. |
 | Any | `is_valid`, `is_playing`, `voice()`, `stats()`, `output_format()`, `pcm_buffer` reads, `compute_*` functions |
 
 Memory ordering: ring `try_push` publishes with a `release` store of the tail, `try_pop` acquires it; the generation in
 every command and event protects a reused slot from stale traffic (both sides drop a mismatch). Spilled commands keep
 order: once the spill vector is non-empty every new command appends to it until `update()` drains it. `stream_ring` is
-SPSC between one decode job and the callback; the `jobInFlight` acquire / release flag makes "single producer" true.
+SPSC between one writer and the callback. The atomic owner word in `stream_slot` is zero when the main thread
+owns the decoder. A job sets JOB before dispatch. Only LIVE alone allows a claim of LIVE plus FILLING.
+Registration changes LIVE independently of the writer. Each writer releases its own bit after its last
+access. The next owner acquires the word before touching the decoder or scratch space.
 The backend is stopped (`~audio_engine`, `select_device`, recovery) only when the callback is not running
 (`ma_device_stop` joins the device thread); the rings are then drained on the main thread.
 
@@ -763,8 +781,8 @@ Ownership: `engine::application` owns the `audio_engine` through `engine_service
 step 11 and destroys it in reverse order, after scene unload released every component voice and before the
 `asset_manager` (`06_engine_loop.md` 3.5). The engine owns its backend, mixer and preallocated rings; `pcm_buffer` is
 shared between clips and voices (A6); clips are owned by `asset_slot`s; `voice_id` and `group_id` are non-owning. No
-`std::thread` exists in this module: the device thread belongs to miniaudio (`ARCHITECTURE.md` 3) and decoding runs on
-`core::jobs`.
+`std::thread` exists in this module. The device thread belongs to miniaudio. Live refills use a
+`core::jobs::dedicated_thread` that joins after the device stops and before decoders close.
 
 ## 6. Failure handling
 
@@ -784,7 +802,7 @@ shared between clips and voices (A6); clips are owned by `asset_slot`s; `voice_i
 | Decode failure (import or load) | `DECODE_FAILED` naming the miniaudio result; importer failure keeps the previous blob (`05_assets.md` D14); loader failure -> FAILED slot, fallback silent clip |
 | Unsupported encoding (`.ogg` without stb_vorbis, exotic WAV codec) | `UNSUPPORTED_FORMAT`, message names the codec |
 | Blob header mismatch (magic, version, `dataBytes` vs payload size, channels not 1 or 2) | `INVALID_CLIP` |
-| Stream underrun (decode job late) | silence for the block, UNDERRUN event, `underruns++`; WARN once per voice per second in Development |
+| Stream underrun (late refill) | silence for the block, UNDERRUN event, `underruns++`; WARN once per voice per second in Development |
 | NaN or infinity in a setter | sanitised to the clamp range before leaving the API (A15); `CONJURE_ASSERT` in Debug |
 | `update()` / `end_frame()` from a worker | `CONJURE_ASSERT(core::jobs::is_main_thread())` |
 | Engine destroyed with live retained voices | voices stopped and released; INFO count in Development |

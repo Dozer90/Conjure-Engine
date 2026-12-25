@@ -195,6 +195,9 @@ Reopen the project for changes to **Doppler factor** and **Speed of sound** to t
 car with a looping engine sound past a camera with a listener. Moving the listener towards the car also
 raises the pitch. A jump faster than 343 metres per second counts as a teleport and adds no pitch change.
 
+Streamed music keeps playing while the game loads, though starting a clip or jumping to another point
+in it can still wait for the load to finish.
+
 **If the game goes quiet**, check the listeners in your scene. The game uses the first active, enabled listener on
 an enabled object whose parents are also on. A scene with listeners that are **all off** is silent, including
 music. Sounds already playing fade out briefly. Turn one listener back on to hear the game again.
