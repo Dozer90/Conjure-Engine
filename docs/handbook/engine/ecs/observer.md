@@ -30,7 +30,7 @@ enum class component_event : u8 {
 };
 ```
 
-Component lifecycle events observers can subscribe to. <code>ADDED</code> fires after the component data exists, <code>REMOVED</code> before it is destroyed.
+Component lifecycle events observers can subscribe to. <code>ADDED</code> fires after the component data exists, <code>REMOVED</code> before it is destroyed. They follow whether the component is on: switching it off (<code>world::set_component_enabled</code>) fires <code>REMOVED</code> while the value can still be read, switching it on fires <code>ADDED</code>, and creating, removing or destroying one that is off fires nothing for it. An observer that has to tell a switch from a removal asks <code>world::has_raw</code> once the operation has finished.
 
 ## Type Aliases
 

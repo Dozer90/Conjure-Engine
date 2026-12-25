@@ -94,12 +94,21 @@ void system_context::dispatch_chunks(
 
     const component_registry &registry = mWorld->registry();
     const u64 stamp = mRunVersion;
+    const bool includesSwitchedOff = target.desc().includeSwitchedOff;
     const auto runGrain = [&](usize grain) {
         const usize begin = grain * chunksPerGrain;
         const usize end = std::min(total, begin + chunksPerGrain);
         for (usize index = begin; index < end; ++index) {
             const chunk_ref &ref = chunks[index];
-            chunk_view view(*ref.owner, *ref.owner->mChunks[ref.chunkIndex], ref.chunkIndex, registry, stamp, this);
+            chunk_view view(
+              *ref.owner,
+              *ref.owner->mChunks[ref.chunkIndex],
+              ref.chunkIndex,
+              registry,
+              stamp,
+              this,
+              includesSwitchedOff
+            );
             visit(context, view, grains[grain]);
         }
     };

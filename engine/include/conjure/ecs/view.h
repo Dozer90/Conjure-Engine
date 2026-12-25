@@ -24,10 +24,11 @@
 // optional and arrives as a pointer that is null when the archetype lacks it. A tag has no column, so
 // a tag in the pack (plain or maybe<Tag>) does not compile. Builder methods narrow the match:
 // with<Tag>() requires a tag, without<T>() excludes a component, changed<T>(since) visits only chunks
-// whose T column changed after 'since'. On a named view they narrow it in place and may stand alone as
-// statements; on a temporary they return the narrowed view by value and must be used. A required type
-// (pack or builder) that is not registered asserts naming the type and makes the view match nothing; an
-// unregistered maybe<T> is simply absent everywhere.
+// whose T column changed after 'since'. including_off() widens it to entities whose components are switched
+// off (component_flags::SWITCHABLE), which a view skips otherwise. On a named view they change it in place
+// and may stand alone as statements; on a temporary they return the changed view by value and must be used.
+// A required type (pack or builder) that is not registered asserts naming the type and makes the view match
+// nothing; an unregistered maybe<T> is simply absent everywhere.
 
 namespace conjure::ecs {
 
@@ -165,8 +166,8 @@ namespace conjure::ecs {
             }
 
             /// <summary>
-            /// Excludes entities holding a component. Narrows this named view in place and returns it for
-            /// chaining.
+            /// Excludes entities holding a component, on or off. Narrows this named view in place and returns
+            /// it for chaining.
             /// </summary>
             template <typename OtherType>
             view &without() & {
@@ -175,8 +176,8 @@ namespace conjure::ecs {
             }
 
             /// <summary>
-            /// Excludes entities holding a component. Narrows this temporary view and returns it by value (a
-            /// move), so binding the chain to a reference cannot dangle; discarding the result warns.
+            /// Excludes entities holding a component, on or off. Narrows this temporary view and returns it by
+            /// value (a move), so binding the chain to a reference cannot dangle; discarding the result warns.
             /// </summary>
             template <typename OtherType>
             [[nodiscard]] view without() && {
@@ -202,6 +203,26 @@ namespace conjure::ecs {
             template <typename OtherType>
             [[nodiscard]] view changed(u64 sinceVersion) && {
                 filter_changed<OtherType>(sinceVersion);
+                return std::move(*this);
+            }
+
+            /// <summary>
+            /// Also visits the entities where a required component is switched off, and hands out an off
+            /// maybe&lt;T&gt; like one that is on. chunk_view::is_enabled tells them apart. Widens this named view
+            /// in place and returns it for chaining.
+            /// </summary>
+            view &including_off() & {
+                include_switched_off();
+                return *this;
+            }
+
+            /// <summary>
+            /// Also visits the entities where a required component is switched off. Widens this temporary view
+            /// and returns it by value (a move), so binding the chain to a reference cannot dangle; discarding
+            /// the result warns.
+            /// </summary>
+            [[nodiscard]] view including_off() && {
+                include_switched_off();
                 return std::move(*this);
             }
 
@@ -340,6 +361,12 @@ namespace conjure::ecs {
                 query_desc desc = mQuery.desc();
                 desc.changed.set(id);
                 desc.sinceVersion = sinceVersion;
+                mQuery.reset(std::move(desc));
+            }
+
+            void include_switched_off() {
+                query_desc desc = mQuery.desc();
+                desc.includeSwitchedOff = true;
                 mQuery.reset(std::move(desc));
             }
 

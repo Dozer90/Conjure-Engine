@@ -44,6 +44,7 @@ namespace conjure::ecs {
         SYSTEM_CYCLE,
         SYSTEM_NOT_FOUND,
         REGISTRY_BUSY,
+        COMPONENT_NOT_SWITCHABLE,
         COUNT
     };
 

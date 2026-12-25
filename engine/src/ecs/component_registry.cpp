@@ -101,9 +101,31 @@ namespace {
         return true;
     }
 
+    /// <summary>
+    /// The flags of a runtime-described type. One without fields is a tag, which has no value a switch could
+    /// keep, so it is never SWITCHABLE.
+    /// </summary>
+    component_flags dynamic_flags(const dynamic_component_desc &desc) noexcept {
+        const component_flags flags = desc.flags | component_flags::DYNAMIC | component_flags::TRIVIAL;
+        if (desc.size == 0) {
+            return (flags | component_flags::TAG) & ~component_flags::SWITCHABLE;
+        }
+        return flags;
+    }
+
+    /// <summary>
+    /// The name of the tag that switches the type 'name' off.
+    /// </summary>
+    core::string_id off_tag_name(core::string_id name) {
+        return core::string_id::intern(name.to_string() + std::string(OFF_TAG_SUFFIX));
+    }
+
     bool same_layout(const component_info &existing, const component_info &candidate) noexcept {
+        // SWITCHABLE says what may be done with the type; its bytes are the same with and without it.
+        const component_flags existingFlags = existing.flags & ~component_flags::SWITCHABLE;
+        const component_flags candidateFlags = candidate.flags & ~component_flags::SWITCHABLE;
         if (existing.size != candidate.size || existing.alignment != candidate.alignment ||
-          existing.flags != candidate.flags) {
+          existingFlags != candidateFlags) {
             return false;
         }
         // A runtime-described (C#) type is defined by its fields: the same name and size with reordered,
@@ -402,10 +424,7 @@ core::result<component_id> component_registry::register_dynamic(const dynamic_co
     info.name = desc.name;
     info.size = desc.size;
     info.alignment = desc.alignment;
-    info.flags = desc.flags | component_flags::DYNAMIC | component_flags::TRIVIAL;
-    if (desc.size == 0) {
-        info.flags |= component_flags::TAG;
-    }
+    info.flags = dynamic_flags(desc);
     info.reflection = type.get();
     info.defaultValue.assign(desc.defaultValue.begin(), desc.defaultValue.end());
     const core::result<component_id> registered = register_info(std::move(info));
@@ -445,15 +464,15 @@ core::result<void> component_registry::redefine_dynamic(component_id id, const d
     replacement.name = info(id).name;
     replacement.size = desc.size;
     replacement.alignment = desc.alignment;
-    replacement.flags = desc.flags | component_flags::DYNAMIC | component_flags::TRIVIAL;
-    if (desc.size == 0) {
-        replacement.flags |= component_flags::TAG;
-    }
+    replacement.flags = dynamic_flags(desc);
+    replacement.offTag = info(id).offTag;
     replacement.reflection = type.get();
     replacement.defaultValue.assign(desc.defaultValue.begin(), desc.defaultValue.end());
+    CONJURE_TRY(validate_layout(replacement));
     CONJURE_TRY(collect_field_offsets(replacement));
 
     std::vector<world *> worlds = {};
+    component_id newTag = {};
     {
         const std::scoped_lock lock(mMutex);
         // The quiescent point (01_ecs.md 2.2): every world is unlocked and owned by this thread, so no
@@ -473,10 +492,12 @@ core::result<void> component_registry::redefine_dynamic(component_id id, const d
               "redefine_dynamic while instances exist; remove_from_all first"
             );
         }
+        CONJURE_TRY(check_off_tag_room(replacement, count()));
         // The superseded description stays in mDynamicTypes: readers that kept its address (archives,
         // inspector caches, script mirrors) must not dangle.
         mDynamicTypes.push_back(std::move(type));
         mTypes[id.value] = std::move(replacement);
+        newTag = add_missing_off_tag(id);
         worlds = mWorlds;
     }
     // Empty archetypes that still carry the old layout must be laid out again before reuse; each world is
@@ -496,6 +517,9 @@ core::result<void> component_registry::redefine_dynamic(component_id id, const d
             CONJURE_LOG_ERROR(LOG_ECS, "component {} was redefined while a world was being iterated", id.value);
             break;
         }
+    }
+    if (newTag.is_valid()) {
+        mOnRegistered.emit(mTypes[newTag.value]);
     }
     mOnRedefined.emit(mTypes[id.value]);
     return core::result<void>::success();
@@ -519,6 +543,8 @@ core::result<void> component_registry::rebind_ops(component_id id, const compone
     replacement.size = desc.size;
     replacement.alignment = desc.alignment;
     replacement.flags = desc.flags;
+    replacement.offTag = current.offTag;
+    replacement.switches = current.switches;
     replacement.ops = desc.ops;
     replacement.serializer = desc.serializer;
     // The starting values come with the code: a module rebuilt with other member initialisers starts new
@@ -540,6 +566,9 @@ core::result<void> component_registry::rebind_ops(component_id id, const compone
     CONJURE_TRY(validate_layout(replacement));
     CONJURE_TRY(collect_field_offsets(replacement));
 
+    const bool switchLost = current.is_switchable() && !replacement.is_switchable();
+    std::vector<world *> worlds = {};
+    component_id newTag = {};
     {
         const std::scoped_lock lock(mMutex);
         if (!is_quiescent_locked()) {
@@ -556,6 +585,7 @@ core::result<void> component_registry::rebind_ops(component_id id, const compone
               "rebind_ops of an unavailable, non-trivial type while instances exist; remove_from_all first"
             );
         }
+        CONJURE_TRY(check_off_tag_room(replacement, count()));
         // The superseded description stays alive: archives and inspector caches may still point at it.
         for (std::unique_ptr<core::reflect::type_info> &copy : copiedTypes) {
             mDynamicTypes.push_back(std::move(copy));
@@ -564,10 +594,31 @@ core::result<void> component_registry::rebind_ops(component_id id, const compone
             mDynamicEnums.push_back(std::move(copy));
         }
         mTypes[id.value] = std::move(replacement);
+        newTag = add_missing_off_tag(id);
         if (mUnavailable.test(id)) {
             mUnavailable.clear(id);
             mUnavailableCount.fetch_sub(1, std::memory_order_release);
         }
+        if (switchLost) {
+            worlds = mWorlds;
+        }
+    }
+    // A type that lost its switch is on everywhere: an entity left off could not be switched on again. The
+    // worlds are unlocked and owned by this thread, as checked above.
+    for (world *target : worlds) {
+        const core::result<void> switchedOn = target->remove_from_all(mTypes[id.value].offTag);
+        if (!switchedOn.has_value()) {
+            CONJURE_LOG_ERROR(
+              LOG_ECS,
+              "component '{}' can no longer be switched, but stays off on some entities of world '{}': {}",
+              mTypes[id.value].name,
+              target->name(),
+              switchedOn.get_error().message()
+            );
+        }
+    }
+    if (newTag.is_valid()) {
+        mOnRegistered.emit(mTypes[newTag.value]);
     }
     CONJURE_LOG_DEBUG(LOG_ECS, "component '{}' (id {}) rebound to new code", mTypes[id.value].name, id.value);
     mOnRedefined.emit(mTypes[id.value]);
@@ -632,6 +683,30 @@ component_id component_registry::first_unavailable(const component_mask &mask) c
         }
     }
     return component_id{};
+}
+
+component_mask component_registry::tidied(const component_mask &mask) const noexcept {
+    component_mask result = mask;
+    mask.for_each_set([&](component_id id) {
+        if (!is_registered(id)) {
+            return;
+        }
+        const component_id switched = info(id).switches;
+        if (switched.is_valid() && !(mask.test(switched) && info(switched).is_switchable())) {
+            result.clear(id);
+        }
+    });
+    return result;
+}
+
+component_mask component_registry::active_mask(const component_mask &mask) const noexcept {
+    component_mask result = mask;
+    mask.for_each_set([&](component_id id) {
+        if (is_registered(id) && info(id).switches.is_valid()) {
+            result.clear(info(id).switches);
+        }
+    });
+    return result;
 }
 
 component_id component_registry::find(core::string_id name) const noexcept {
@@ -722,12 +797,18 @@ core::result<component_id> component_registry::register_info(component_info info
             if (count >= MAX_COMPONENTS) {
                 return core::make_error(ecs_error::COMPONENT_LIMIT_REACHED, "MAX_COMPONENTS types are registered");
             }
+            CONJURE_TRY(check_off_tag_room(info, count + 1));
             created = component_id{static_cast<u16>(count)};
             info.id = created;
             mTypes.push_back(std::move(info));
             registered = &mTypes.back();
             mByName.emplace(registered->name, registered->id);
-            mCount.store(count + 1, std::memory_order_release);
+            // One store publishes the type and its off tag, so no reader sees the one without the other.
+            const u32 added = registered->is_switchable() ? 2 : 1;
+            if (added == 2) {
+                push_off_tag(mTypes.back());
+            }
+            mCount.store(count + added, std::memory_order_release);
         }
     }
     if (known.is_valid()) {
@@ -747,7 +828,52 @@ core::result<component_id> component_registry::register_info(component_info info
 
     CONJURE_LOG_TRACE(LOG_ECS, "registered component '{}' as id {}", registered->name, registered->id.value);
     mOnRegistered.emit(*registered);
+    if (registered->offTag.is_valid()) {
+        mOnRegistered.emit(mTypes[registered->offTag.value]);
+    }
     return created;
+}
+
+core::result<void> component_registry::check_off_tag_room(const component_info &info, u32 firstFreeId) const {
+    if (!info.is_switchable() || info.offTag.is_valid()) {
+        return core::result<void>::success();
+    }
+    if (firstFreeId >= MAX_COMPONENTS) {
+        return core::make_error(
+          ecs_error::COMPONENT_LIMIT_REACHED,
+          "component '" + info.name.to_string() + "' can be switched off, which takes a second id, and none is left"
+        );
+    }
+    const core::string_id tagName = off_tag_name(info.name);
+    if (mByName.contains(tagName)) {
+        return core::make_error(
+          ecs_error::NAME_CONFLICT,
+          "component '" + tagName.to_string() + "' is registered, but the registry needs that name for itself"
+        );
+    }
+    return core::result<void>::success();
+}
+
+void component_registry::push_off_tag(component_info &type) {
+    component_info tag = {};
+    tag.id = component_id{static_cast<u16>(mTypes.size())};
+    tag.name = off_tag_name(type.name);
+    tag.flags = component_flags::TAG | component_flags::TRIVIAL | component_flags::EDITOR_HIDDEN;
+    tag.switches = type.id;
+    type.offTag = tag.id;
+    mByName.emplace(tag.name, tag.id);
+    // mTypes is reserved to MAX_COMPONENTS, so 'type', which lives in it, stays where it is.
+    mTypes.push_back(std::move(tag));
+}
+
+component_id component_registry::add_missing_off_tag(component_id id) {
+    component_info &type = mTypes[id.value];
+    if (!type.is_switchable() || type.offTag.is_valid()) {
+        return component_id{};
+    }
+    push_off_tag(type);
+    mCount.store(static_cast<u32>(mTypes.size()), std::memory_order_release);
+    return type.offTag;
 }
 
 core::result<void> component_registry::validate_layout(const component_info &info) const {
@@ -780,6 +906,12 @@ core::result<void> component_registry::validate_layout(const component_info &inf
         return core::error(
           core::error_code::INVALID_ARGUMENT,
           "component '" + info.name.to_string() + "': a component with size 0 must be a TAG"
+        );
+    }
+    if (info.is_switchable() && (info.is_tag() || info.is_transient())) {
+        return core::error(
+          core::error_code::INVALID_ARGUMENT,
+          "component '" + info.name.to_string() + "': a TAG or TRANSIENT component cannot be SWITCHABLE"
         );
     }
     if (!info.defaultValue.empty() && info.defaultValue.size() != info.size) {

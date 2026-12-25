@@ -73,7 +73,7 @@ class CONJURE_API command_buffer
     <a href="../entity/entity.html">entity</a> target,
     ComponentType value = {});</code></pre></div>
 
-<p>Records adding a component with an initial value (moved in). On an entity that already has it the value is applied like <code><a href="#function-set-1">set</a>()</code>. An unregistered type asserts and records nothing.</p>
+<p>Records adding a component with an initial value (moved in). On an entity that already has it the value is applied like <code><a href="#function-set-1">set</a>()</code>, and a component that is switched off stays off. An unregistered type asserts and records nothing.</p>
 
 #### `add_raw` {#function-add-raw}
 
@@ -149,7 +149,7 @@ class CONJURE_API command_buffer
     <a href="../entity/entity.html">entity</a> target,
     <a href="../component/component-id.html">component_id</a> id);</code></pre></div>
 
-<p>Untyped remove.</p>
+<p>Untyped remove. Cancels a pending add of the component and its switch: a component removed and added again in one buffer is on.</p>
 
 #### `reserved_count` {#function-reserved-count}
 
@@ -164,6 +164,15 @@ class CONJURE_API command_buffer
     ComponentType value);</code></pre></div>
 
 <p>Records replacing the value of a component the entity has at flush (a missing component is skipped and counted). An unregistered type asserts and records nothing.</p>
+
+#### `set_component_enabled` {#function-set-component-enabled}
+
+<div class="function-declaration" id="function-set-component-enabled-1"><pre><code><span class="k">void</span> set_component_enabled(
+    <a href="../entity/entity.html">entity</a> target,
+    <a href="../component/component-id.html">component_id</a> id,
+    <span class="k">bool</span> enabled);</code></pre></div>
+
+<p>Records switching a component on or off (<code>world::set_component_enabled</code>). The last switch of the buffer wins. One recorded for an entity that does not hold the component once the buffer has been applied has no effect. A type that is not <code>SWITCHABLE</code> asserts and records nothing.</p>
 
 #### `set_raw` {#function-set-raw}
 

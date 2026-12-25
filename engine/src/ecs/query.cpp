@@ -86,7 +86,15 @@ chunk_view query::chunk(u32 index) {
                 continue;
             }
             if (seen == index) {
-                return chunk_view(*owner, *owner->mChunks[chunkIndex], chunkIndex, *mRegistry, stamp, mContext);
+                return chunk_view(
+                  *owner,
+                  *owner->mChunks[chunkIndex],
+                  chunkIndex,
+                  *mRegistry,
+                  stamp,
+                  mContext,
+                  mDesc.includeSwitchedOff
+                );
             }
             ++seen;
         }
@@ -109,8 +117,13 @@ void query::refresh() {
     const std::span<archetype *const> archetypes = mWorld->archetypes();
     for (usize index = mSeenArchetypeCount; index < archetypes.size(); ++index) {
         archetype *candidate = archetypes[index];
-        const component_mask &mask = candidate->mask();
-        if (mask.contains_all(mDesc.with) && !mask.contains_any(mDesc.without)) {
+        // The one place that decides whether a switched off component counts: 'with' wants it on, 'without'
+        // excludes it even when it is off, and only 'withoutEnabled' looks past an off one.
+        const component_mask &held = candidate->mask();
+        const component_mask &active = candidate->active_mask();
+        const component_mask &present = mDesc.includeSwitchedOff ? held : active;
+        if (present.contains_all(mDesc.with) && !held.contains_any(mDesc.without) &&
+          !active.contains_any(mDesc.withoutEnabled)) {
             mMatches.push_back(candidate);
         }
     }
@@ -145,7 +158,15 @@ void query::visit_chunks(void (*visit)(void *context, chunk_view &view), void *c
             if (!chunk_passes(*owner, chunkIndex)) {
                 continue;
             }
-            chunk_view view(*owner, *owner->mChunks[chunkIndex], chunkIndex, *mRegistry, stamp, mContext);
+            chunk_view view(
+              *owner,
+              *owner->mChunks[chunkIndex],
+              chunkIndex,
+              *mRegistry,
+              stamp,
+              mContext,
+              mDesc.includeSwitchedOff
+            );
             visit(context, view);
         }
     }

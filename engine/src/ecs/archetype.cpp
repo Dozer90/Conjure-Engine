@@ -122,8 +122,14 @@ u32 chunk_layout::block_end() const noexcept {
 /*===========================================================================*/
 // archetype: constructors and destructors
 
-archetype::archetype(const component_mask &mask, chunk_layout layout, u32 index) :
+archetype::archetype(
+  const component_mask &mask,
+  const component_mask &activeMask,
+  chunk_layout layout,
+  u32 index
+) :
     mMask(mask),
+    mActiveMask(activeMask),
     mLayout(std::move(layout)),
     mIndex(index) {}
 

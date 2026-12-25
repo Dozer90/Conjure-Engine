@@ -130,6 +130,14 @@ component_mask world::mask_of(entity target) const noexcept {
     return record->owner->mask();
 }
 
+component_mask world::active_mask_of(entity target) const noexcept {
+    const entity_record *record = find_alive(target);
+    if (record == nullptr) {
+        return component_mask{};
+    }
+    return record->owner->active_mask();
+}
+
 
 /*===========================================================================*/
 /*===========================================================================*/
@@ -168,6 +176,11 @@ const void *world::get_raw(entity target, component_id id) const noexcept {
 bool world::has_raw(entity target, component_id id) const noexcept {
     const entity_record *record = find_alive(target);
     return record != nullptr && record->owner->has(id);
+}
+
+bool world::is_component_enabled(entity target, component_id id) const noexcept {
+    const entity_record *record = find_alive(target);
+    return record != nullptr && record->owner->is_enabled(id);
 }
 
 u32 world::instance_count(component_id id) const noexcept {
@@ -271,6 +284,12 @@ core::result<void> world::validate() const {
         const auto found = mArchetypeByMask.find(owner.mask());
         if (found == mArchetypeByMask.end() || found->second != &owner) {
             return fail(std::format("archetype {} mask does not map back to it", index));
+        }
+        if (owner.active_mask() != mRegistry->active_mask(owner.mask())) {
+            return fail(std::format("archetype {} disagrees with its off tags about what is on", index));
+        }
+        if (owner.entity_count() > 0 && mRegistry->tidied(owner.mask()) != owner.mask()) {
+            return fail(std::format("archetype {} holds an off tag without a component to switch off", index));
         }
 
         // Column offsets aligned and inside the block.
@@ -527,12 +546,25 @@ core::result<archetype *> world::find_or_create_archetype(const component_mask &
         return mEmptyArchetype;
     }
     const auto found = mArchetypeByMask.find(mask);
+    if (found != mArchetypeByMask.end() && found->second->active_mask() == mask) {
+        return found->second;
+    }
+    // Nothing leaves this function with an off tag that has nothing to switch off (component_registry::tidied).
+    // Every structural path resolves its archetype here, so it is the only place that has to look. An
+    // archetype without off tags, found above, needs no look; one with them is checked again, because its
+    // type may have lost the switch in a module reload since.
+    const component_mask tidy = mRegistry->tidied(mask);
+    if (tidy != mask) {
+        return find_or_create_archetype(tidy);
+    }
     if (found != mArchetypeByMask.end()) {
         return found->second;
     }
     CONJURE_TRY_ASSIGN(chunk_layout layout, chunk_layout::compute(mask, *mRegistry));
     const u32 index = static_cast<u32>(mArchetypes.size());
-    mArchetypes.push_back(std::make_unique<archetype>(mask, std::move(layout), index));
+    mArchetypes.push_back(
+      std::make_unique<archetype>(mask, mRegistry->active_mask(mask), std::move(layout), index)
+    );
     archetype *created = mArchetypes.back().get();
     mArchetypePointers.push_back(created);
     mArchetypeByMask.emplace(mask, created);

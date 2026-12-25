@@ -188,7 +188,8 @@ core::result<void> world::instantiate_now(const entity_archive &archive, std::sp
 
     for (u32 copy = 0; copy < copies; ++copy) {
         for (u32 entry = 0; entry < count; ++entry) {
-            fire_added(ids[static_cast<usize>(copy) * count + entry], entries[entry].mask);
+            // The archetype's mask, not the entry's: a component that arrives switched off is not announced.
+            fire_added(ids[static_cast<usize>(copy) * count + entry], targets[entry]->active_mask());
         }
     }
     return core::result<void>::success();

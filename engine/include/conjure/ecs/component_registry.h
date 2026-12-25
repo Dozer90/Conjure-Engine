@@ -33,6 +33,11 @@
 // it. Ids are assigned per name in registration order and never reused, so re-registering a name
 // yields the same id (or NAME_CONFLICT when the layout differs). The constructor registers
 // unresolved_components as id 0.
+//
+// A type registered with component_flags::SWITCHABLE brings a second entry, the tag "<name>:off" (TAG |
+// EDITOR_HIDDEN, saved like any tag). component_info::offTag and component_info::switches link the two.
+// Both appear at once, or neither when only one id is left. SWITCHABLE is not part of the layout: a
+// registration that differs only there returns the existing id, and the type keeps what it has.
 
 namespace conjure::ecs {
 
@@ -179,6 +184,8 @@ namespace conjure::ecs {
             /// registration would start a component from other values (other member initialisers), a
             /// WARN names the component, on every registration path. COMPONENT_LIMIT_REACHED,
             /// COMPONENT_TOO_LARGE, BAD_ALIGNMENT and UNSUPPORTED_FIELD as documented in 01_ecs.md 6.
+            /// INVALID_ARGUMENT for a tag or a TRANSIENT type that is SWITCHABLE (a tag has no value to
+            /// keep, and the state of a type that is never saved would be saved alone).
             /// </summary>
             template <named_component ComponentType>
             [[nodiscard]] core::result<component_id> register_component(component_flags flags = component_flags::NONE) {
@@ -225,7 +232,8 @@ namespace conjure::ecs {
             /// and limit rules as register_component; for a dynamic type the fields are part of the
             /// layout, so re-registering a known name whose fields differ (order, name, type or offset)
             /// is NAME_CONFLICT even with the same size and alignment. redefine_dynamic replaces the
-            /// description of such a type.
+            /// description of such a type. A description without fields (size 0) is a tag and is never
+            /// SWITCHABLE, whatever its flags say.
             /// </summary>
             [[nodiscard]] core::result<component_id> register_dynamic(const dynamic_component_desc &desc);
 
@@ -242,7 +250,9 @@ namespace conjure::ecs {
             /// new description carries a different name. The worlds re-lay out their empty archetypes
             /// that contain the type, then on_redefined fires. The superseded reflection description is
             /// kept for the registry's lifetime (archives, inspector caches and script mirrors may still
-            /// point at it), so every redefinition keeps one description alive.
+            /// point at it), so every redefinition keeps one description alive. A type that becomes
+            /// SWITCHABLE gets its off tag here (COMPONENT_LIMIT_REACHED, and nothing changes, when no id
+            /// is left for it), and one that stops being it keeps the tag's id for a later return.
             /// </summary>
             [[nodiscard]] core::result<void> redefine_dynamic(component_id id, const dynamic_component_desc &desc);
 
@@ -264,6 +274,9 @@ namespace conjure::ecs {
             /// TRIVIAL and a live world holds an instance (bytes no code made); the layout errors of
             /// register_described (UNSUPPORTED_FIELD, BAD_ALIGNMENT, INVALID_ARGUMENT) for 'desc'. The caller
             /// vouches that the new code reads values the old code made: the layout is the same.
+            /// SWITCHABLE may differ. A type that gains it gets its off tag (COMPONENT_LIMIT_REACHED, and
+            /// nothing changes, when no id is left). A type that loses it is switched on again wherever it is
+            /// off, in every world on this registry, so nothing stays off that nobody can switch on.
             /// </summary>
             [[nodiscard]] core::result<void> rebind_ops(component_id id, const component_type_desc &desc);
 
@@ -292,6 +305,18 @@ namespace conjure::ecs {
             /// Lock-free while no type is unavailable.
             /// </summary>
             [[nodiscard]] component_id first_unavailable(const component_mask &mask) const;
+
+            /// <summary>
+            /// 'mask' without the off tags that say nothing: those whose type is not in the mask, and those
+            /// whose type is not SWITCHABLE any more. Worlds place entities only in archetypes of tidied
+            /// masks. Lock-free.
+            /// </summary>
+            [[nodiscard]] component_mask tidied(const component_mask &mask) const noexcept;
+
+            /// <summary>
+            /// The types of 'mask' that are on: 'mask' without every type whose off tag is in it. Lock-free.
+            /// </summary>
+            [[nodiscard]] component_mask active_mask(const component_mask &mask) const noexcept;
 
             /// <summary>
             /// The id of a C++ type, INVALID when it is not registered here. Cached per type and
@@ -401,6 +426,9 @@ namespace conjure::ecs {
 
         private:
             [[nodiscard]] core::result<component_id> register_info(component_info info);
+            [[nodiscard]] core::result<void> check_off_tag_room(const component_info &info, u32 firstFreeId) const;
+            void push_off_tag(component_info &type);
+            component_id add_missing_off_tag(component_id id);
             [[nodiscard]] core::result<void> validate_layout(const component_info &info) const;
             [[nodiscard]] core::result<void> collect_field_offsets(component_info &info) const;
             [[nodiscard]] core::result<std::unique_ptr<core::reflect::type_info>> build_dynamic_type(

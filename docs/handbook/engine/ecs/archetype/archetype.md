@@ -29,6 +29,7 @@ class CONJURE_API archetype
 <tbody>
 <tr><td>public</td><td><code class="signature">archetype(
     <span class="k">const</span> <a href="../component/component-mask.html">component_mask</a> &amp;mask,
+    <span class="k">const</span> <a href="../component/component-mask.html">component_mask</a> &amp;activeMask,
     <a href="chunk-layout.html">chunk_layout</a> layout,
     <a href="../../core/types.html#symbol-u32">u32</a> index);</code></td><td></td></tr>
 </tbody>
@@ -50,6 +51,7 @@ class CONJURE_API archetype
 <table class="variable-table">
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
+<tr><td>private</td><td><code class="signature">mActiveMask</code></td><td><code class="signature"><a href="../component/component-mask.html">component_mask</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mChunks</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr>std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../archetype.html">chunk</a>&gt;&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mEdges</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="archetype-archetype-edge.html">archetype_<wbr>edge</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mEntityCount</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
@@ -63,6 +65,12 @@ class CONJURE_API archetype
 ## Functions
 
 ### Public
+
+#### `active_mask` {#function-active-mask}
+
+<div class="function-declaration" id="function-active-mask-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> <a href="../component/component-mask.html">component_mask</a> &amp;active_mask() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The components that are on here: <code><a href="#function-mask-1">mask</a>()</code> without the types that are switched off. An off type is still in <code><a href="#function-mask-1">mask</a>()</code> and still has its column.</p>
 
 #### `chunk_column` {#function-chunk-column}
 
@@ -111,13 +119,20 @@ class CONJURE_API archetype
 <div class="function-declaration" id="function-has-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> has(
     <a href="../component/component-id.html">component_id</a> id) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>True when the set contains <code>id</code>.</p>
+<p>True when the set contains <code>id</code>, switched on or off.</p>
 
 #### `index` {#function-index}
 
 <div class="function-declaration" id="function-index-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/types.html#symbol-u32">u32</a> index() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 <p>Position in <code>world::archetypes()</code>.</p>
+
+#### `is_enabled` {#function-is-enabled}
+
+<div class="function-declaration" id="function-is-enabled-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> is_enabled(
+    <a href="../component/component-id.html">component_id</a> id) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>True when the set contains <code>id</code> and it is not switched off here.</p>
 
 #### `layout` {#function-layout}
 

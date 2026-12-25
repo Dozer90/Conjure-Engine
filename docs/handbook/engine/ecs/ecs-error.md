@@ -40,6 +40,7 @@ enum class ecs_error : u16 {
     SYSTEM_CYCLE,
     SYSTEM_NOT_FOUND,
     REGISTRY_BUSY,
+    COMPONENT_NOT_SWITCHABLE,
     COUNT
 };
 ```

@@ -165,6 +165,15 @@ void command_buffer::remove_raw(entity target, component_id id) {
     push_plain_record(opcode::REMOVE, target, id);
 }
 
+void command_buffer::set_component_enabled(entity target, component_id id, bool enabled) {
+    if (!mRegistry->is_registered(id) || !mRegistry->info(id).is_switchable()) {
+        CONJURE_ASSERT(false, "command_buffer::set_component_enabled with a component that has no switch");
+        return;
+    }
+    // The state is a tag, and the flush drops one that ends up without its component.
+    push_plain_record(enabled ? opcode::REMOVE : opcode::ADD, target, mRegistry->info(id).offTag);
+}
+
 core::result<entity> command_buffer::instantiate(std::shared_ptr<const entity_archive> archive) {
     CONJURE_TRY_ASSIGN(const std::span<const entity> ids, instantiate_entities(std::move(archive)));
     if (ids.empty()) {

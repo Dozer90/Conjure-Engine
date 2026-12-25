@@ -1248,6 +1248,64 @@ TEST_SUITE("engine/module_consumers") {
         consumer.detach(fixture.id, nullptr);
     }
 
+    TEST_CASE("ecs_module_consumer - a reload keeps a component off, and a module that drops the switch turns it on") {
+        const auto set_of = [](bool switchable) {
+            modules::module_registration_set set = {};
+            modules::module_registrar registrar(set);
+            registrar.register_extension(ecs::describe_component<dial>(
+              switchable ? ecs::component_flags::SWITCHABLE : ecs::component_flags::NONE
+            ));
+            return set;
+        };
+        consumer_fixture fixture = {};
+        ecs_module_consumer consumer(fixture.registry, fixture.world, fixture.scheduler);
+        const auto reload = [&](bool switchable) {
+            modules::reload_context snapshot = {};
+            CONJURE_REQUIRE_OK(consumer.can_detach(fixture.id, modules::unload_policy::REMOVE_INSTANCES));
+            consumer.detach(fixture.id, &snapshot);
+            fixture.set = set_of(switchable);
+            CONJURE_REQUIRE_OK(consumer.validate(fixture.id, fixture.set, fixture.moduleRegistry));
+            consumer.attach(fixture.id, *fixture.context, fixture.set);
+            consumer.restore(fixture.id, snapshot);
+        };
+        fixture.set = set_of(true);
+        CONJURE_REQUIRE_OK(consumer.validate(fixture.id, fixture.set, fixture.moduleRegistry));
+        consumer.attach(fixture.id, *fixture.context, fixture.set);
+        const ecs::component_id component = consumer.components_of(fixture.id).at(0);
+        const core::result<ecs::entity> holder = fixture.world.create_entity();
+        CONJURE_REQUIRE_OK(holder);
+        const std::array<f32, 2> values = {7.0f, 8.0f};
+        CONJURE_REQUIRE_OK(fixture.world.add_raw(holder.value(), component, std::as_bytes(std::span(values))));
+        CONJURE_REQUIRE_OK(fixture.world.set_component_enabled(holder.value(), component, false));
+
+        // The same module again: off stays off.
+        reload(true);
+        CHECK(fixture.world.has_raw(holder.value(), component));
+        CHECK_FALSE(fixture.world.is_component_enabled(holder.value(), component));
+
+        // Rebuilt without the flag: nothing stays off that nobody can switch on.
+        reload(false);
+        CHECK(fixture.world.is_component_enabled(holder.value(), component));
+        std::array<f32, 2> stored = {};
+        std::memcpy(stored.data(), fixture.world.get_raw(holder.value(), component, false), sizeof(stored));
+        CHECK(stored == values);
+        CONJURE_CHECK_ERROR(
+          fixture.world.set_component_enabled(holder.value(), component, false),
+          ecs::ecs_error::COMPONENT_NOT_SWITCHABLE
+        );
+
+        // And with it again, on the live instance.
+        reload(true);
+        CONJURE_REQUIRE_OK(fixture.world.set_component_enabled(holder.value(), component, false));
+        CHECK_FALSE(fixture.world.is_component_enabled(holder.value(), component));
+
+        // An unload takes the component and its switch.
+        CONJURE_REQUIRE_OK(consumer.can_detach(fixture.id, modules::unload_policy::REMOVE_INSTANCES));
+        consumer.detach(fixture.id, nullptr);
+        CHECK(fixture.world.mask_of(holder.value()).none());
+        CONJURE_CHECK_OK(fixture.world.validate());
+    }
+
     TEST_CASE("ecs_module_consumer - a module rebuilt with a renamed member keeps its old component until a restart") {
         // What a real rebuilt module does, which rebuilt_dial_set() does not: its describe_component finds the
         // name taken by the first build's description, so its record has none. This pins what happens today.

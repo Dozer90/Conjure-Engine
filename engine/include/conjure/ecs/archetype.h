@@ -158,6 +158,7 @@ namespace conjure::ecs {
             };
 
             component_mask mMask = {};
+            component_mask mActiveMask = {};    // mMask without the types an off tag of mMask switches off
             chunk_layout mLayout = {};
             std::vector<std::unique_ptr<chunk>> mChunks{};
             // Metadata of drained chunks whose blocks went back to the pool, re-attached by reserve_row
@@ -168,7 +169,12 @@ namespace conjure::ecs {
             u32 mIndex = 0;                     // position in the world's archetype list
 
         public:
-            archetype(const component_mask &mask, chunk_layout layout, u32 index);
+            archetype(
+              const component_mask &mask,
+              const component_mask &activeMask,
+              chunk_layout layout,
+              u32 index
+            );
             ~archetype();
 
             archetype(const archetype &) = delete;
@@ -182,6 +188,14 @@ namespace conjure::ecs {
             /// </summary>
             [[nodiscard]] const component_mask &mask() const noexcept {
                 return mMask;
+            }
+
+            /// <summary>
+            /// The components that are on here: mask() without the types that are switched off. An off type is
+            /// still in mask() and still has its column.
+            /// </summary>
+            [[nodiscard]] const component_mask &active_mask() const noexcept {
+                return mActiveMask;
             }
 
             /// <summary>
@@ -221,10 +235,17 @@ namespace conjure::ecs {
             }
 
             /// <summary>
-            /// True when the set contains 'id'.
+            /// True when the set contains 'id', switched on or off.
             /// </summary>
             [[nodiscard]] bool has(component_id id) const noexcept {
                 return mMask.test(id);
+            }
+
+            /// <summary>
+            /// True when the set contains 'id' and it is not switched off here.
+            /// </summary>
+            [[nodiscard]] bool is_enabled(component_id id) const noexcept {
+                return mActiveMask.test(id);
             }
 
             /// <summary>

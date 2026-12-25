@@ -69,6 +69,13 @@ class CONJURE_API component_registry
 
 ### Public
 
+#### `active_mask` {#function-active-mask}
+
+<div class="function-declaration" id="function-active-mask-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../component/component-mask.html">component_mask</a> active_mask(
+    <span class="k">const</span> <a href="../component/component-mask.html">component_mask</a> &amp;mask) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The types of <code>mask</code> that are on: <code>mask</code> without every type whose off tag is in it. Lock-free.</p>
+
 #### `count` {#function-count}
 
 <div class="function-declaration" id="function-count-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/types.html#symbol-u32">u32</a> count() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
@@ -166,7 +173,7 @@ class CONJURE_API component_registry
     <a href="../component/component-id.html">component_id</a> id,
     <span class="k">const</span> <a href="../component-type-desc/component-type-desc.html">component_type_desc</a> &amp;desc);</code></pre></div>
 
-<p>Gives a type registered from a module record (<code>register_described</code>) the code of another binary while keeping its id: the lifecycle ops, the serializer hooks, the reflection description and the starting values of <code>desc</code> replace the type&#x27;s own. The engine&#x27;s module consumer calls it when a module loads a type whose supplier has closed, so a module rebuilt with other member initialisers starts new components from the new values after its reload; components that exist keep the values they have. A module loaded again, by a hot reload or after an unload, brings that code at new addresses, and a re-registration of the name keeps the old ones. The description is deep-copied as <code>register_described</code> copies it; the superseded copy stays alive for the registry&#x27;s lifetime. A type <code>detach_ops</code> made unavailable is available again afterwards, then <code>on_redefined</code> fires with the new description. It overwrites the <code><a href="../component/component-info.html">component_info</a></code> in place, so it runs only at a quiescent point, as <code>redefine_dynamic</code> does: <code>REGISTRY_BUSY</code>, and nothing changes, otherwise. <code>UNKNOWN_COMPONENT</code> for an id that is not registered, is <code><a href="../serialization/unresolved-components.html">unresolved_components</a></code> or is <code>DYNAMIC</code>; <code>NAME_CONFLICT</code> when <code>desc</code> names another type or differs in size, alignment or flags; <code>COMPONENT_IN_USE</code> when the type is unavailable, is not <code>TRIVIAL</code> and a live world holds an instance (bytes no code made); the layout errors of <code>register_described</code> (<code>UNSUPPORTED_FIELD</code>, <code>BAD_ALIGNMENT</code>, <code>INVALID_ARGUMENT</code>) for <code>desc</code>. The caller vouches that the new code reads values the old code made: the layout is the same.</p>
+<p>Gives a type registered from a module record (<code>register_described</code>) the code of another binary while keeping its id: the lifecycle ops, the serializer hooks, the reflection description and the starting values of <code>desc</code> replace the type&#x27;s own. The engine&#x27;s module consumer calls it when a module loads a type whose supplier has closed, so a module rebuilt with other member initialisers starts new components from the new values after its reload; components that exist keep the values they have. A module loaded again, by a hot reload or after an unload, brings that code at new addresses, and a re-registration of the name keeps the old ones. The description is deep-copied as <code>register_described</code> copies it; the superseded copy stays alive for the registry&#x27;s lifetime. A type <code>detach_ops</code> made unavailable is available again afterwards, then <code>on_redefined</code> fires with the new description. It overwrites the <code><a href="../component/component-info.html">component_info</a></code> in place, so it runs only at a quiescent point, as <code>redefine_dynamic</code> does: <code>REGISTRY_BUSY</code>, and nothing changes, otherwise. <code>UNKNOWN_COMPONENT</code> for an id that is not registered, is <code><a href="../serialization/unresolved-components.html">unresolved_components</a></code> or is <code>DYNAMIC</code>; <code>NAME_CONFLICT</code> when <code>desc</code> names another type or differs in size, alignment or flags; <code>COMPONENT_IN_USE</code> when the type is unavailable, is not <code>TRIVIAL</code> and a live world holds an instance (bytes no code made); the layout errors of <code>register_described</code> (<code>UNSUPPORTED_FIELD</code>, <code>BAD_ALIGNMENT</code>, <code>INVALID_ARGUMENT</code>) for <code>desc</code>. The caller vouches that the new code reads values the old code made: the layout is the same. <code>SWITCHABLE</code> may differ. A type that gains it gets its off tag (<code>COMPONENT_LIMIT_REACHED</code>, and nothing changes, when no id is left). A type that loses it is switched on again wherever it is off, in every world on this registry, so nothing stays off that nobody can switch on.</p>
 
 #### `redefine_dynamic` {#function-redefine-dynamic}
 
@@ -174,14 +181,14 @@ class CONJURE_API component_registry
     <a href="../component/component-id.html">component_id</a> id,
     <span class="k">const</span> <a href="dynamic-component-desc.html">dynamic_component_desc</a> &amp;desc);</code></pre></div>
 
-<p>Replaces the layout of a dynamic type while keeping its id (hot reload). It overwrites the type&#x27;s <code><a href="../component/component-info.html">component_info</a></code> in place, which <code><a href="#function-info-1">info</a>()</code> and <code><a href="#function-types-1">types</a>()</code> hand out lock-free, so it runs only at a quiescent point: on the owner thread of every world created on this registry, with each of them unlocked, and while no other thread holds or reads a <code><a href="../component/component-info.html">component_info</a></code> of the type. <code>REGISTRY_BUSY</code>, and nothing changes, when a live world is locked for iteration or owned by another thread, while a <code><a href="registry-read-scope.html">registry_read_scope</a></code> is open, or while another thread holds a <code><a href="registry-redefinition-scope.html">registry_redefinition_scope</a></code>. <code>COMPONENT_IN_USE</code> while any live world holds an instance (checked under the registry lock together with the quiescent check, right before the swap), <code>UNKNOWN_COMPONENT</code> for an id that is not dynamic, <code>NAME_CONFLICT</code> when the new description carries a different name. The worlds re-lay out their empty archetypes that contain the type, then <code>on_redefined</code> fires. The superseded reflection description is kept for the registry&#x27;s lifetime (archives, inspector caches and script mirrors may still point at it), so every redefinition keeps one description alive.</p>
+<p>Replaces the layout of a dynamic type while keeping its id (hot reload). It overwrites the type&#x27;s <code><a href="../component/component-info.html">component_info</a></code> in place, which <code><a href="#function-info-1">info</a>()</code> and <code><a href="#function-types-1">types</a>()</code> hand out lock-free, so it runs only at a quiescent point: on the owner thread of every world created on this registry, with each of them unlocked, and while no other thread holds or reads a <code><a href="../component/component-info.html">component_info</a></code> of the type. <code>REGISTRY_BUSY</code>, and nothing changes, when a live world is locked for iteration or owned by another thread, while a <code><a href="registry-read-scope.html">registry_read_scope</a></code> is open, or while another thread holds a <code><a href="registry-redefinition-scope.html">registry_redefinition_scope</a></code>. <code>COMPONENT_IN_USE</code> while any live world holds an instance (checked under the registry lock together with the quiescent check, right before the swap), <code>UNKNOWN_COMPONENT</code> for an id that is not dynamic, <code>NAME_CONFLICT</code> when the new description carries a different name. The worlds re-lay out their empty archetypes that contain the type, then <code>on_redefined</code> fires. The superseded reflection description is kept for the registry&#x27;s lifetime (archives, inspector caches and script mirrors may still point at it), so every redefinition keeps one description alive. A type that becomes <code>SWITCHABLE</code> gets its off tag here (<code>COMPONENT_LIMIT_REACHED</code>, and nothing changes, when no id is left for it), and one that stops being it keeps the tag&#x27;s id for a later return.</p>
 
 #### `register_component` {#function-register-component}
 
 <div class="function-declaration" id="function-register-component-1"><pre><code><span class="k">template</span> &lt;<a href="../component.html#symbol-named-component">named_component</a> ComponentType&gt; [[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<a href="../component/component-id.html">component_id</a>&gt; register_component(
     <a href="../component.html#symbol-component-flags">component_flags</a> flags = component_flags::NONE);</code></pre></div>
 
-<p>Registers a C++ type named with <code><a href="../../physics/character-controller.html#symbol-conjure-component">CONJURE_COMPONENT</a></code>. Size, alignment, <code>TAG</code>/TRIVIAL flags and the lifecycle hooks come from the type, the reflection description from <code>core::reflect::type_info_of</code> (required unless the type is <code>TRANSIENT</code> or a tag), the entity and asset-reference field offsets and the default serializer from the description. Re-registering a name with the same layout and flags returns the existing id; <code>NAME_CONFLICT</code> otherwise. The registered type keeps its default bytes: when the second registration would start a component from other values (other member initialisers), a <code>WARN</code> names the component, on every registration path. <code>COMPONENT_LIMIT_REACHED</code>, <code>COMPONENT_TOO_LARGE</code>, <code>BAD_ALIGNMENT</code> and <code>UNSUPPORTED_FIELD</code> as documented in.</p>
+<p>Registers a C++ type named with <code><a href="../../physics/character-controller.html#symbol-conjure-component">CONJURE_COMPONENT</a></code>. Size, alignment, <code>TAG</code>/TRIVIAL flags and the lifecycle hooks come from the type, the reflection description from <code>core::reflect::type_info_of</code> (required unless the type is <code>TRANSIENT</code> or a tag), the entity and asset-reference field offsets and the default serializer from the description. Re-registering a name with the same layout and flags returns the existing id; <code>NAME_CONFLICT</code> otherwise. The registered type keeps its default bytes: when the second registration would start a component from other values (other member initialisers), a <code>WARN</code> names the component, on every registration path. <code>COMPONENT_LIMIT_REACHED</code>, <code>COMPONENT_TOO_LARGE</code>, <code>BAD_ALIGNMENT</code> and <code>UNSUPPORTED_FIELD</code> as documented in. <code>INVALID_ARGUMENT</code> for a tag or a <code>TRANSIENT</code> type that is <code>SWITCHABLE</code> (a tag has no value to keep, and the state of a type that is never saved would be saved alone).</p>
 
 #### `register_described` {#function-register-described}
 
@@ -195,13 +202,20 @@ class CONJURE_API component_registry
 <div class="function-declaration" id="function-register-dynamic-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<a href="../component/component-id.html">component_id</a>&gt; register_dynamic(
     <span class="k">const</span> <a href="dynamic-component-desc.html">dynamic_component_desc</a> &amp;desc);</code></pre></div>
 
-<p>Registers a runtime-described type. Builds a reflection description from the fields, forces <code>DYNAMIC</code> | <code>TRIVIAL</code> and accepts an alignment in {1, 2, 4, 8, 16}. Same conflict and limit rules as <code>register_component</code>; for a dynamic type the fields are part of the layout, so re-registering a known name whose fields differ (order, name, type or offset) is <code>NAME_CONFLICT</code> even with the same size and alignment. <code>redefine_dynamic</code> replaces the description of such a type.</p>
+<p>Registers a runtime-described type. Builds a reflection description from the fields, forces <code>DYNAMIC</code> | <code>TRIVIAL</code> and accepts an alignment in {1, 2, 4, 8, 16}. Same conflict and limit rules as <code>register_component</code>; for a dynamic type the fields are part of the layout, so re-registering a known name whose fields differ (order, name, type or offset) is <code>NAME_CONFLICT</code> even with the same size and alignment. <code>redefine_dynamic</code> replaces the description of such a type. A description without fields (size 0) is a tag and is never <code>SWITCHABLE</code>, whatever its flags say.</p>
 
 #### `serial` {#function-serial}
 
 <div class="function-declaration" id="function-serial-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/types.html#symbol-u32">u32</a> serial() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 <p>The process-unique serial of this registry (never 0).</p>
+
+#### `tidied` {#function-tidied}
+
+<div class="function-declaration" id="function-tidied-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../component/component-mask.html">component_mask</a> tidied(
+    <span class="k">const</span> <a href="../component/component-mask.html">component_mask</a> &amp;mask) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p><code>mask</code> without the off tags that say nothing: those whose type is not in the mask, and those whose type is not <code>SWITCHABLE</code> any more. Worlds place entities only in archetypes of tidied masks. Lock-free.</p>
 
 #### `types` {#function-types}
 
@@ -210,6 +224,11 @@ class CONJURE_API component_registry
 <p>Every registered type in id order (editor and test enumeration). The view stays valid for the registry&#x27;s lifetime; it grows with later registrations.</p>
 
 ### Private
+
+#### `add_missing_off_tag` {#function-add-missing-off-tag}
+
+<div class="function-declaration" id="function-add-missing-off-tag-1"><pre><code><a href="../component/component-id.html">component_id</a> add_missing_off_tag(
+    <a href="../component/component-id.html">component_id</a> id);</code></pre></div>
 
 #### `attach_world` {#function-attach-world}
 
@@ -220,6 +239,12 @@ class CONJURE_API component_registry
 
 <div class="function-declaration" id="function-build-dynamic-type-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;std::unique_ptr&lt;<a href="../../core/reflect/type-info/reflect-type-info.html">core::reflect::type_info</a>&gt;&gt; build_dynamic_type(
     <span class="k">const</span> <a href="dynamic-component-desc.html">dynamic_component_desc</a> &amp;desc) <span class="k">const</span>;</code></pre></div>
+
+#### `check_off_tag_room` {#function-check-off-tag-room}
+
+<div class="function-declaration" id="function-check-off-tag-room-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; check_off_tag_room(
+    <span class="k">const</span> <a href="../component/component-info.html">component_info</a> &amp;info,
+    <a href="../../core/types.html#symbol-u32">u32</a> firstFreeId) <span class="k">const</span>;</code></pre></div>
 
 #### `close_read_scope` {#function-close-read-scope}
 
@@ -247,6 +272,11 @@ class CONJURE_API component_registry
 #### `open_read_scope` {#function-open-read-scope}
 
 <div class="function-declaration" id="function-open-read-scope-1"><pre><code><span class="k">void</span> open_read_scope() <span class="k">const</span>;</code></pre></div>
+
+#### `push_off_tag` {#function-push-off-tag}
+
+<div class="function-declaration" id="function-push-off-tag-1"><pre><code><span class="k">void</span> push_off_tag(
+    <a href="../component/component-info.html">component_info</a> &amp;type);</code></pre></div>
 
 #### `register_info` {#function-register-info}
 

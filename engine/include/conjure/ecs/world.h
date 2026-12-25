@@ -276,9 +276,14 @@ namespace conjure::ecs {
             }
 
             /// <summary>
-            /// The component set of an entity; empty for a dead one.
+            /// The component set of an entity, switched off ones included; empty for a dead one.
             /// </summary>
             [[nodiscard]] component_mask mask_of(entity target) const noexcept;
+
+            /// <summary>
+            /// The components of an entity that are on; empty for a dead one.
+            /// </summary>
+            [[nodiscard]] component_mask active_mask_of(entity target) const noexcept;
 
             /*---------------------------------------------------------------*/
             // Typed components. Pointers are valid until the next structural change.
@@ -363,7 +368,20 @@ namespace conjure::ecs {
             }
 
             /// <summary>
-            /// True when the entity is alive and holds the component.
+            /// The component for reading when it is on: nullptr when dead, absent or switched off, where get()
+            /// still hands out the value of an off component. Never stamps.
+            /// </summary>
+            template <typename ComponentType>
+            [[nodiscard]] const ComponentType *get_enabled(entity target) const noexcept {
+                const component_id id = mRegistry->id_of<ComponentType>();
+                if (!is_component_enabled(target, id)) {
+                    return nullptr;
+                }
+                return static_cast<const ComponentType *>(get_raw(target, id));
+            }
+
+            /// <summary>
+            /// True when the entity is alive and holds the component, on or off.
             /// </summary>
             template <typename ComponentType>
             [[nodiscard]] bool has(entity target) const noexcept {
@@ -376,7 +394,8 @@ namespace conjure::ecs {
             /// <summary>
             /// Adds a component from bytes (ops.copy or memcpy; empty = default value) and returns the
             /// stored data: nullptr for a tag, and also when an ADDED observer's deferred work removed
-            /// the component again or destroyed the entity, as with add(). Same errors as add().
+            /// the component again or destroyed the entity, as with add(). Same errors as add(). Adding the off
+            /// tag of a type switches it off, with the errors of set_component_enabled for the type.
             /// </summary>
             [[nodiscard]] core::result<void *> add_raw(
               entity target,
@@ -385,9 +404,28 @@ namespace conjure::ecs {
             );
 
             /// <summary>
-            /// Removes a component by id.
+            /// Removes a component by id. Its switch goes with it, so the component is on when it is added
+            /// again. Removing the off tag of a type switches it on.
             /// </summary>
             [[nodiscard]] core::result<void> remove_raw(entity target, component_id id);
+
+            /*---------------------------------------------------------------*/
+            // The switch of a component (component_flags::SWITCHABLE).
+
+            /// <summary>
+            /// Switches a component of the entity on or off. Off, it keeps its value, and get, set and has work
+            /// as before, but queries skip it and observers hear REMOVED; switching it on fires ADDED.
+            /// Structural, like adding a tag: the entity moves to another archetype. The state it already has
+            /// is a success that changes nothing. UNKNOWN_COMPONENT, COMPONENT_NOT_SWITCHABLE,
+            /// ENTITY_NOT_ALIVE, COMPONENT_NOT_PRESENT, structural errors.
+            /// </summary>
+            [[nodiscard]] core::result<void> set_component_enabled(entity target, component_id id, bool enabled);
+
+            /// <summary>
+            /// True when the entity is alive, holds 'id' and it is on. A type that cannot be switched is on
+            /// wherever it is held. Any thread while locked.
+            /// </summary>
+            [[nodiscard]] bool is_component_enabled(entity target, component_id id) const noexcept;
 
             /// <summary>
             /// Component data by id; forWrite stamps the column. nullptr when dead, absent or a tag.
@@ -404,12 +442,12 @@ namespace conjure::ecs {
             [[nodiscard]] const void *get_raw(entity target, component_id id) const noexcept;
 
             /// <summary>
-            /// True when the entity is alive and its archetype holds 'id'.
+            /// True when the entity is alive and its archetype holds 'id', on or off.
             /// </summary>
             [[nodiscard]] bool has_raw(entity target, component_id id) const noexcept;
 
             /// <summary>
-            /// Number of alive entities holding 'id'.
+            /// Number of alive entities holding 'id', on or off.
             /// </summary>
             [[nodiscard]] u32 instance_count(component_id id) const noexcept;
 
@@ -620,6 +658,12 @@ namespace conjure::ecs {
             void destroy_alive(entity target, entity_record &record, bool fireObservers);
             [[nodiscard]] core::result<void *> add_storage(entity target, component_id id);
             void finish_add(entity target, component_id id);
+            // Moves the row and fires ADDED for what is on only in the destination (a component switched on).
+            [[nodiscard]] core::result<void> move_and_announce(
+              entity target,
+              entity_record &record,
+              archetype &destination
+            );
             void fire_added(entity target, const component_mask &added);
             void fire_removed(entity target, const component_mask &removed);
             void fire_destroyed(entity target);
