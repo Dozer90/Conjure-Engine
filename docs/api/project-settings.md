@@ -187,9 +187,23 @@ edit.
 | **Sample rate** | samples a second | 48000 Hz |
 | **Device** | the sound device by name; empty for the system's default | empty |
 | **Master gain** | the volume of everything | 1 |
-| **Doppler factor** | how strongly moving sounds change pitch; 0 for none. It has no effect yet | 0 |
-| **Speed of sound** | used for that pitch change, so it has no effect yet either | 343 m/s |
+| **Doppler factor** | how much a 3D sound rises in pitch as it approaches and falls as it moves away. Use 1 for the natural shift or 0 to turn it off | 0 |
+| **Speed of sound** | how fast sound travels. With Doppler on, a lower speed makes the pitch change more noticeable | 343 m/s |
 | **Groups** | the mixing groups, each with its name, parent and gain; read only | none |
+
+Reopen the project for changes to **Doppler factor** and **Speed of sound** to take effect. Try moving a
+car with a looping engine sound past a camera with a listener. Moving the listener towards the car also
+raises the pitch. A jump faster than 343 metres per second counts as a teleport and adds no pitch change.
+
+**If the game goes quiet**, check the listeners in your scene. The game uses the first active, enabled listener on
+an enabled object whose parents are also on. A scene with listeners that are **all off** is silent, including
+music. Sounds already playing fade out briefly. Turn one listener back on to hear the game again.
+A scene with **no listener** keeps the previous listening position and volume, or uses the origin and
+normal volume if you have never set them.
+
+Switching off an object also stops its audio sources and those of its children. You can switch off a
+single source instead. When it comes back on, **Play on start** starts the clip from the beginning.
+For other sources, call `Play()` again.
 
 While your game runs, a change of the master volume or of a group's volume glides over 5 milliseconds, so moving a
 volume slider does not click. Pausing a sound fades it out over 5 milliseconds and resuming fades it back in. A

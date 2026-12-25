@@ -416,11 +416,9 @@ namespace conjure::audio {
             /// parent changes group_info::paused but not
             /// group_info::effectivePaused. set_group_paused(MASTER_GROUP, true) therefore freezes
             /// every voice; it is a flag of its own, independent of set_paused() and is_paused().
-            /// The flags reach the mixer as one command per group, so groups of one subtree may
-            /// freeze or resume at different times: normally at most one MIX_BLOCK_FRAMES block
-            /// apart, and with no upper bound when the main thread is interrupted in the middle of
-            /// the call or the command ring spills. Voices that must stay sample-synchronised belong
-            /// in the same group, or are held with set_paused(). Stale id: no-op with a TRACE.
+            /// All affected groups begin pausing or resuming on the same mixer block. If the
+            /// command ring fills, the whole change waits for its last command to reach the mixer.
+            /// A stale id does nothing and logs a TRACE.
             /// </summary>
             void set_group_paused(group_id group, bool paused);
 
