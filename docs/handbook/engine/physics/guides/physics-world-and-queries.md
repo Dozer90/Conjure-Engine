@@ -80,8 +80,8 @@ Types, fields, and state are described in the reference sections below.
 `physics_world(settings, jobs)` builds the Jolt system from validated `physics_settings` (call `validate()`
 first; invalid settings are replaced by the defaults, keeping their layer table when it is valid, with one ERROR)
 and runs Jolt's jobs on the engine `job_system` (0 workers =
-everything inline, same results). `attach(ecsWorld)` installs the component observers and queues every entity
-that already carries a body component; it fails with `ALREADY_ATTACHED`, with `INVALID_STATE` when the registry
+everything inline, same results). `attach(ecsWorld)` installs the component observers and queues each active
+entity that already carries a body component. It fails with `ALREADY_ATTACHED`, with `INVALID_STATE` when the registry
 lacks the scene or physics components, and with `WRONG_THREAD` (after an assert) off the thread that built the
 world. `detach()` removes the observers, destroys every body and removes the `scene::interpolated_transform`
 physics added to dynamic and kinematic bodies and characters (one you added to a static body stays); call it
@@ -150,7 +150,9 @@ The call therefore reads the target's `rigid_body` and `character_controller`: a
 declares both as reads (or is `EXCLUSIVE`), so the scheduler keeps it apart from a system that writes them.
 
 > [!NOTE]
-> An entity whose body is still pending (its components were added since the last push, or its colliders or
+> A native command can reach a pending prefab child before the scene marks it inactive under a disabled
+> parent. The C# bindings already check its parents. An entity whose body is still pending
+> (its components were added since the last push, or its colliders or
 > collision assets are not there yet) has no kind to refuse by, so every command on it is accepted. The push
 > that creates the body applies the command, or drops it and counts it in `physics_stats::droppedCommands` when
 > the new body cannot take it. The same late, counted drop meets a command whose entity changed kind between
@@ -220,6 +222,31 @@ pairs are reported once a contact has ended, and a WARN names `maxBodyPairs`. Wh
 the world.
 
 ## Queries
+
+> [!WARNING]
+> Rays, shape casts, and overlaps stop hitting a wall as soon as you
+> [switch it off](bodies-and-colliders.md#switching-an-object-off-and-on).
+> After you enable it, the next `push_transforms` puts it back at its current pose.
+
+In an attached world you can open a gate and cast straight away.
+
+```cpp
+#include "conjure/physics/physics_world.h"
+#include "conjure/scene/scene.h"
+
+using namespace conjure;
+
+core::result<bool> path_clear_after_opening(
+  scene::scene &level,
+  physics::physics_world &simulation,
+  ecs::entity gate,
+  const math::ray &path,
+  f32 distance
+) {
+    CONJURE_TRY(level.set_enabled(gate, false));
+    return !simulation.raycast(path, distance).has_value();
+}
+```
 
 A `query_filter` has `layers` (a `physics_layer_mask`, default all), `includeTriggers` (off), `includeStatic` (on)
 and `ignore` (one entity, usually the caster).
@@ -317,7 +344,7 @@ drawn while a step is in progress. The renderer's `debug_draw_buffer` is the nat
 | `result<void> set_linear_velocity(entity, const vec3 &)`, `set_angular_velocity(entity, const vec3 &)` | queued velocities (dynamic and kinematic bodies) |
 | `result<void> teleport(entity, const math::transform &)`, `move_kinematic(entity, const math::transform &)` | poses (`teleport`: every kind; `move_kinematic`: kinematic bodies that do not follow their transform) |
 | `result<void> set_gravity(const vec3 &)`, `vec3 gravity() const` | gravity; `INVALID_ARGUMENT` beyond `MAX_GRAVITY_MAGNITUDE` |
-| `result<void> wake(entity)`, `sleep(entity)`, `bool is_sleeping(entity) const` | sleeping (`wake` and `sleep` are no-ops on static bodies and characters; `is_sleeping` is true for every static body) |
+| `result<void> wake(entity)`, `sleep(entity)`, `bool is_sleeping(entity) const` | `wake` and `sleep` do nothing on static bodies and characters. `is_sleeping` is true for a static body and false for any object switched off directly or through an ancestor. |
 | `result<void> character_move(entity, const vec3 &velocity)`, `optional<ground_state> character_ground(entity) const` | characters; the velocity is the character's own, [moving ground carries it](bodies-and-colliders.md#the-character-controller) |
 | `optional<raycast_hit> raycast(const ray &, f32 maxDistance, const query_filter & = {}) const` | rays |
 | `u32 raycast_all(const ray &, f32, span<raycast_hit> out, const query_filter & = {}) const` | the nearest hits |
