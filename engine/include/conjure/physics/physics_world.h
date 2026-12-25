@@ -43,6 +43,14 @@ namespace conjure::physics {
     struct body_command;
 
     /// <summary>
+    /// What is switched off when a request about an entity is dropped (physics_world::first_dropped_request).
+    /// </summary>
+    enum class switched_off_part : u8 {
+        RIGID_BODY = 0,
+        CHARACTER
+    };
+
+    /// <summary>
     /// Counters for the profiler and tests.
     /// </summary>
     struct physics_stats {
@@ -192,6 +200,13 @@ namespace conjure::physics {
             /// True when the entity has a body or a character now; false while it is still pending.
             /// </summary>
             [[nodiscard]] bool has_body(ecs::entity target) const noexcept;
+
+            /// <summary>
+            /// For a caller that drops what is asked of an entity because 'part' of it is switched off: true
+            /// when the log should say so, which is once until the part was on again or the entity is gone. A
+            /// script may ask in every fixed step.
+            /// </summary>
+            [[nodiscard]] bool first_dropped_request(ecs::entity target, switched_off_part part);
 
             /// <summary>
             /// A force at the centre of mass for the next fixed step. DYNAMIC bodies only: WRONG_BODY_KIND for
