@@ -286,6 +286,23 @@ set_tests_properties(build.managed_project_references PROPERTIES
     PASS_REGULAR_EXPRESSION "managed build outputs in the source tree:.*/managed_reference_probe/Lib/obj"
 )
 
+# Mirror Conjure.Bootstrap -> Conjure.Managed -> Conjure.Ui with stray outputs only at the second hop.
+# Start a level deeper so the second reference must be resolved relative to App.
+file(WRITE "${managedProbeRoot}/Sdk/Bootstrap/Bootstrap.csproj"
+    "<Project><ItemGroup><ProjectReference Include=\"../../App/App.csproj\" /></ItemGroup></Project>\n"
+)
+add_test(NAME build.managed_transitive_project_references
+    COMMAND "${CMAKE_COMMAND}"
+        "-DCONJURE_MANAGED_CHECK_PROJECT=${managedProbeRoot}/Sdk/Bootstrap/Bootstrap.csproj"
+        -DCONJURE_MANAGED_CHECK_CLEAN=ON
+        -P "${PROJECT_SOURCE_DIR}/cmake/ConjureManaged.cmake"
+)
+set_tests_properties(build.managed_transitive_project_references PROPERTIES
+    LABELS "build"
+    TIMEOUT 60
+    PASS_REGULAR_EXPRESSION "managed build outputs in the source tree:.*/managed_reference_probe/Lib/obj"
+)
+
 # The managed/ rule of the editor package (cmake/ConjurePackagingChecks.cmake, ticket #101): a tree whose binaries ship
 # stops its configure when the package would have no managed SDK, any other tree only says so. The rule is string
 # handling, so its probe runs in script mode on every platform.

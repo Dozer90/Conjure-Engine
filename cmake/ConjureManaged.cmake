@@ -36,7 +36,7 @@
 #     one directory per managed target of this build tree, so concurrent build trees of one checkout
 #     (AGENTS.md 4) and the variants of one project never share an obj/ and nothing lands in the source
 #     tree. The CTest entry conjure_managed_source_tree_clean.<n> (label "managed", once per csproj) fails
-#     when an obj/ or bin/ exists beside the project or one of its <ProjectReference>s.
+#     when an obj/ or bin/ exists beside the project or any project it reaches through <ProjectReference> items.
 #
 #     On a multi-config generator the configuration follows $<CONFIG> and so does the stamp. The OUTPUT directory
 #     is the caller's choice: a caller that wants one folder per configuration puts $<CONFIG> in it (managed/
@@ -71,8 +71,7 @@
 # conjure_add_managed_project registers both invocations as CTest entries.
 
 # Sets <outReferences> to the absolute paths of the projects <project> names in its <ProjectReference Include>
-# items (direct references only), resolved against the directory of <project>. Shared by the source-tree check
-# below and by the stamp dependencies of conjure_add_managed_project.
+# items (direct references only), resolved against the directory of <project>.
 function(conjure_managed_project_references project outReferences)
     file(READ "${project}" projectText)
     get_filename_component(projectDirectory "${project}" DIRECTORY)
@@ -87,20 +86,39 @@ function(conjure_managed_project_references project outReferences)
     set(${outReferences} "${references}" PARENT_SCOPE)
 endfunction()
 
+# The clean check and the build stamp must cover the same projects. Start with the root in the visited list
+# so shared references and cycles never queue a project twice. Script mode also reads the current project files.
+function(conjure_managed_project_files project context outProjects)
+    get_filename_component(projectPath "${project}" ABSOLUTE)
+    set(projects "${projectPath}")
+    set(pendingProjects "${projectPath}")
+    while(pendingProjects)
+        list(POP_FRONT pendingProjects visitedProject)
+        conjure_managed_project_references("${visitedProject}" directReferences)
+        foreach(referenced IN LISTS directReferences)
+            if(NOT EXISTS "${referenced}")
+                message(FATAL_ERROR "${context}: '${referenced}', referenced by '${visitedProject}', does not exist")
+            endif()
+            list(FIND projects "${referenced}" index)
+            if(index EQUAL -1)
+                list(APPEND projects "${referenced}")
+                list(APPEND pendingProjects "${referenced}")
+            endif()
+        endforeach()
+    endwhile()
+    set(${outProjects} "${projects}" PARENT_SCOPE)
+endfunction()
+
 if(CMAKE_SCRIPT_MODE_FILE AND CMAKE_SCRIPT_MODE_FILE STREQUAL CMAKE_CURRENT_LIST_FILE)
     if(NOT CONJURE_MANAGED_CHECK_PROJECT)
         message(FATAL_ERROR "ConjureManaged.cmake -P needs -DCONJURE_MANAGED_CHECK_PROJECT=<csproj>")
     endif()
     get_filename_component(projectDirectory "${CONJURE_MANAGED_CHECK_PROJECT}" DIRECTORY)
     if(CONJURE_MANAGED_CHECK_CLEAN)
-        set(projectDirectories "${projectDirectory}")
-        conjure_managed_project_references("${CONJURE_MANAGED_CHECK_PROJECT}" referencedProjects)
-        foreach(referenced IN LISTS referencedProjects)
-            get_filename_component(referencedDirectory "${referenced}" DIRECTORY)
-            list(APPEND projectDirectories "${referencedDirectory}")
-        endforeach()
+        conjure_managed_project_files("${CONJURE_MANAGED_CHECK_PROJECT}" "managed source tree check" projectFiles)
         set(polluted "")
-        foreach(directory IN LISTS projectDirectories)
+        foreach(projectFile IN LISTS projectFiles)
+            get_filename_component(directory "${projectFile}" DIRECTORY)
             foreach(name IN ITEMS obj bin)
                 if(EXISTS "${directory}/${name}")
                     list(APPEND polluted "${directory}/${name}")
@@ -108,6 +126,7 @@ if(CMAKE_SCRIPT_MODE_FILE AND CMAKE_SCRIPT_MODE_FILE STREQUAL CMAKE_CURRENT_LIST
             endforeach()
         endforeach()
         if(polluted)
+            list(REMOVE_DUPLICATES polluted)
             message(FATAL_ERROR
                 "managed build outputs in the source tree: ${polluted}\n"
                 "dotnet writes beside the project unless it gets an ArtifactsPath; the engine's build trees and tests "
@@ -289,25 +308,8 @@ function(conjure_add_managed_project)
     # dotnet build compiles every project reachable through <ProjectReference> items, so each of their project
     # files is an input of the stamp. Every project file visited is a configure dependency as well: a reference
     # added or removed in any of them re-runs configure and with it this walk.
-    set(referencedProjects "")
-    set(pendingProjects "${projectPath}")
-    while(pendingProjects)
-        list(POP_FRONT pendingProjects visitedProject)
-        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${visitedProject}")
-        conjure_managed_project_references("${visitedProject}" directReferences)
-        foreach(referenced IN LISTS directReferences)
-            if(NOT EXISTS "${referenced}")
-                message(FATAL_ERROR
-                    "conjure_add_managed_project(${ARG_NAME}): '${referenced}', referenced by "
-                    "'${visitedProject}', does not exist"
-                )
-            endif()
-            if(NOT referenced IN_LIST referencedProjects AND NOT referenced STREQUAL projectPath)
-                list(APPEND referencedProjects "${referenced}")
-                list(APPEND pendingProjects "${referenced}")
-            endif()
-        endforeach()
-    endwhile()
+    conjure_managed_project_files("${projectPath}" "conjure_add_managed_project(${ARG_NAME})" projectFiles)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${projectFiles})
     set(sources "")
     foreach(source IN LISTS ARG_SOURCES)
         get_filename_component(absolute "${source}" ABSOLUTE)
@@ -350,10 +352,7 @@ function(conjure_add_managed_project)
         endif()
     endforeach()
     # A referenced project file may also be listed in SOURCES; each input is named once.
-    set(stampInputs
-        ${sources} "${projectPath}" ${referencedProjects} "${propsFile}" ${CONJURE_DOTNET_GLOBAL_JSON}
-        ${dependencyStamps}
-    )
+    set(stampInputs ${sources} ${projectFiles} "${propsFile}" ${CONJURE_DOTNET_GLOBAL_JSON} ${dependencyStamps})
     list(REMOVE_DUPLICATES stampInputs)
 
     set(cleanOutputCommand "")
