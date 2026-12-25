@@ -1704,8 +1704,10 @@ TEST_SUITE("editor/kit/containers") {
         kit_test::kit_test_frame frame(math::vec2(INSPECTOR, 400.0f));
         u32 rowAsked = 0;
         u32 groupAsked = 0;
+        u32 nestedAsked = 0;
         rect label = {};
         rect status = {};
+        rect nestedLabel = {};
         std::string value = "8";
         const std::function<void()> body = [&] {
             property_grid grid("inspector");
@@ -1717,21 +1719,33 @@ TEST_SUITE("editor/kit/containers") {
                 (void) text_field("value", value);
                 rowAsked += row.menu_requested() ? 1u : 0u;
             }
-            const property_group group(section, "group", {.label = "Group"});
+            const property_group group(section, "group", {.label = "Group", .defaultOpen = true});
             groupAsked += group.menu_requested() ? 1u : 0u;
+            if (group.open()) {
+                const property_row nested(section, "nested", {.label = "Nested"});
+                nestedLabel = nested.slots().label;
+                nestedAsked += nested.menu_requested() ? 1u : 0u;
+            }
         };
         (void) frame.frame(body);
         right_click(frame, label.centre(), body);
         CHECK(rowAsked == 1);
-        right_click(frame, recorded(frame, "value").bounds.centre(), body);
+        right_click(frame, recorded(frame, "##value").bounds.centre(), body);
         CHECK(rowAsked == 2);
         CHECK(groupAsked == 0);
         right_click(frame, recorded(frame, "group").bounds.centre(), body);
         CHECK(groupAsked == 1);
-        // A left click asks for nothing, nor does the status column, whose pin has its own use.
+        // The row inside answers in its indent too, as the group's own row does.
+        REQUIRE(nestedLabel.min.x - status.max.x > 12.0f);
+        right_click(frame, math::vec2(status.max.x + 2.0f, nestedLabel.centre().y), body);
+        CHECK(nestedAsked == 1);
+        // A left click asks for nothing, nor does the status column of a row or a group, whose pin has its own use.
         click(frame, label.centre(), body);
         right_click(frame, status.centre(), body);
+        right_click(frame, math::vec2(status.centre().x, recorded(frame, "group").bounds.centre().y), body);
         CHECK(rowAsked == 2);
+        CHECK(groupAsked == 1);
+        CHECK(nestedAsked == 1);
         // Pressed on one row and released on another: neither was clicked.
         frame.set_mouse(label.centre(), false);
         (void) frame.frame(body);
@@ -1743,6 +1757,91 @@ TEST_SUITE("editor/kit/containers") {
         (void) frame.frame(body);
         CHECK(rowAsked == 2);
         CHECK(groupAsked == 1);
+    }
+
+    TEST_CASE("property_row - a right click opens the menu while a text is typed and keeps the text once, never in a "
+              "drag") {
+        kit_test::kit_test_frame frame(math::vec2(INSPECTOR, 400.0f));
+        f32 value = 8.0f;
+        u32 commits = 0;
+        u32 rowAsked = 0;
+        u32 groupAsked = 0;
+        bool menuOpen = false;
+        rect label = {};
+        rect slot = {};
+        const std::function<void()> body = [&] {
+            property_grid grid("inspector");
+            property_section section(grid, "light", {.title = "Light"});
+            {
+                const property_row row(section, "range", {.label = "Range"});
+                label = row.slots().label;
+                slot = row.line(0);
+                commits += number_field("value", value, {}, slot).committed ? 1u : 0u;
+                if (row.menu_requested()) {
+                    ++rowAsked;
+                    open_popup("menu");
+                }
+                const context_menu menu("menu", {.target = context_target::NONE});
+                menuOpen = menu.open();
+            }
+            const property_group group(section, "group", {.label = "Group"});
+            groupAsked += group.menu_requested() ? 1u : 0u;
+        };
+        (void) frame.frame(body);
+        // Longer than ImGui's double-click time, so the next press is a click or a drag of its own.
+        const auto wait = [&] {
+            for (u32 passed = 0; passed < 25; ++passed) {
+                (void) frame.frame(body);
+            }
+        };
+        // Typing: a click into the field, then a number instead of the old one.
+        const auto type = [&](const char *text) {
+            wait();
+            click(frame, slot.centre(), body);
+            (void) frame.frame(body);
+            REQUIRE(ImGui::GetActiveID() != 0);
+            kit_test::key(ImGuiMod_Ctrl, true);
+            press_key(frame, ImGuiKey_A, body);
+            kit_test::key(ImGuiMod_Ctrl, false);
+            kit_test::type_text(text);
+            (void) frame.frame(body);
+            REQUIRE(ImGui::GetActiveID() != 0);
+        };
+        type("42");
+        CHECK(commits == 0);
+        right_click(frame, label.centre(), body);
+        CHECK(rowAsked == 1);
+        for (u32 settle = 0; settle < 3; ++settle) {
+            (void) frame.frame(body);
+        }
+        CHECK(menuOpen);
+        CHECK(value == 42.0f);
+        CHECK(commits == 1);
+        ImGui::ClosePopupToLevel(0, false);
+        (void) frame.frame(body);
+        // A group's row answers as well.
+        type("43");
+        right_click(frame, recorded(frame, "group").bounds.centre(), body);
+        CHECK(groupAsked == 1);
+        press_key(frame, ImGuiKey_Enter, body);
+        CHECK(value == 43.0f);
+        CHECK(commits == 2);
+        // A number being dragged is no text: the right button in the middle of the drag asks for nothing.
+        const math::vec2 from = slot.centre();
+        frame.set_mouse(from, false);
+        wait();
+        frame.set_mouse(from, true);
+        (void) frame.frame(body);
+        frame.set_mouse(from + math::vec2(20.0f, 0.0f), true);
+        (void) frame.frame(body);
+        REQUIRE(ImGui::GetActiveID() != 0);
+        ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, true);
+        (void) frame.frame(body);
+        ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, false);
+        (void) frame.frame(body);
+        CHECK(rowAsked == 1);
+        frame.set_mouse(from + math::vec2(20.0f, 0.0f), false);
+        (void) frame.frame(body);
     }
 
     TEST_CASE("property_row - a value with a menu of its own keeps the right click, the row's menu stays closed") {

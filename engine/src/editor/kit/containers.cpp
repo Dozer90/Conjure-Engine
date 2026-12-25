@@ -3,6 +3,7 @@
 #include "conjure/editor/kit/controls.h"
 #include "conjure/editor/kit/kit_context.h"
 #include "conjure/editor/kit/popups.h"
+#include "editor/kit/edit_session.h"
 #include "editor/kit/item_probe.h"
 #include "editor/kit/typography.h"
 #include "editor/kit/view_frame.h"
@@ -2126,18 +2127,32 @@ namespace conjure::editor::kit {
         }
 
         /// <summary>
-        /// True in the frame the right button is released over 'area' after it went down there too, with no item active
-        /// (a drag that began elsewhere asks for nothing): a header, a row or a group asks for its menu then. Whether
-        /// something lies over the area is the caller's to ask.
+        /// True in the frame the right button is released over 'area' after it went down there too: a header, a row or
+        /// a group asks for its menu then. An active item stops it (a drag asks for nothing), but not a text being
+        /// typed: the menu opens, and the field lets go of its text as after a click elsewhere. Whether something lies
+        /// over the area is the caller's to ask.
         /// </summary>
         [[nodiscard]] bool menu_clicked(const rect &area) {
-            if (!ImGui::IsMouseReleased(ImGuiMouseButton_Right) || ImGui::GetCurrentContext()->ActiveId != 0) {
+            if (!ImGui::IsMouseReleased(ImGuiMouseButton_Right)) {
+                return false;
+            }
+            if (ImGui::GetCurrentContext()->ActiveId != 0 && !require_kit().edits().typing_area().has_value()) {
                 return false;
             }
             const ImGuiIO &io = ImGui::GetIO();
             const ImVec2 pressedAt = io.MouseClickedPos[ImGuiMouseButton_Right];
             return area.contains(math::vec2(io.MousePos.x, io.MousePos.y)) &&
               area.contains(math::vec2(pressedAt.x, pressedAt.y));
+        }
+
+        /// <summary>
+        /// menu_clicked() for a property row or a group of rows, whose lines are 'bounds': everywhere right of its
+        /// status column (whose marks have clicks of their own), a nested row's indent as well, with nothing over the
+        /// window there.
+        /// </summary>
+        [[nodiscard]] bool row_menu_clicked(const rect &bounds, const rect &status) {
+            return menu_clicked(rect{math::vec2(status.max.x, bounds.min.y), bounds.max}) &&
+              ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
         }
 
         /// <summary>
@@ -2953,8 +2968,7 @@ namespace conjure::editor::kit {
     }
 
     bool property_row::menu_requested() const {
-        const math::vec2 end(mSlots.values.max.x, mBounds.max.y);
-        if (!menu_clicked(rect{mSlots.label.min, end}) || !ImGui::IsWindowHovered()) {
+        if (!row_menu_clicked(mBounds, mSlots.status)) {
             return false;
         }
         // A popup a value of the row opened in this frame, at this window's level, is the menu this click asked for.
@@ -3024,8 +3038,8 @@ namespace conjure::editor::kit {
                 mOpen = !mOpen;
                 store_open(id, mOpen);
             }
-            mMenuRequested = scope.hovered() && menu_clicked(area);
             const bool disabled = scope.disabled();
+            mMenuRequested = !disabled && row_menu_clicked(area, slots.status);
             const colour_token fill = disabled ? colour_token::CLEAR : header_fill(colour_token::CLEAR, scope.look());
             const colour_token rest = lit ? colour_token::BODY_TEXT : colour_token::MUTED;
             const colour_token chevron = disabled ? colour_token::DISABLED_TEXT : rest;

@@ -1556,8 +1556,8 @@ namespace conjure::editor::kit {
     /// </summary>
     struct property_row_props {
         std::string_view label = {};
-        std::string_view hint = {};             // the row's tooltip (a field's tooltip attribute), shown over its
-                                                // label and its values; empty: none
+        std::string_view hint = {};             // the row's tooltip (what the property does), shown over its label
+                                                // and its values; empty: none
         row_marks marks = {};                   // the status column's pin or change dot, the persisted mark
         std::string_view pinLabel = {};         // the status pin's accessible name and tooltip
         std::string_view changeLabel = {};      // the change dot's tooltip
@@ -1593,8 +1593,8 @@ namespace conjure::editor::kit {
     /// the first line in a row's first frame). The Alt press and release around it do not move the keyboard to a menu
     /// bar. Without marks.pinnable an Alt + left click is an ordinary click.
     ///
-    /// A right click on the row's label or values asks for the row's own menu (menu_requested()), unless the value
-    /// under the pointer opened one (a colour swatch's Copy and Paste).
+    /// A right click on the row right of its status column asks for the row's own menu (menu_requested()), unless the
+    /// value under the pointer opened one (a colour swatch's Copy and Paste).
     ///
     /// The ids of what is submitted inside are scoped under the row's key, so a row's own value may be keyed "value".
     /// A pending reveal of this row, or of a part of its value (a key that extends the row's as a path does:
@@ -1681,10 +1681,12 @@ namespace conjure::editor::kit {
             }
 
             /// <summary>
-            /// True in the frame the right button is released over the row's label or values after it went down there
-            /// too, with no item active and nothing opened over the row by a value of it: open the row's context menu
-            /// (open_popup() and a context_menu of the same key whose target is NONE). Ask after the row's values are
-            /// submitted, so a value with a menu of its own keeps the click.
+            /// True in the frame the right button is released over the row (its label and its values, the indent of a
+            /// row in a group too, but not the status column) after it went down there too, with no item active but a
+            /// text being typed and nothing opened over the row by a value of it: open the row's context menu
+            /// (open_popup() and a context_menu of the same key whose target is NONE), which ends the typing as a
+            /// click elsewhere does. Ask after the row's values are submitted, so a value with a menu of its own keeps
+            /// the click.
             /// </summary>
             [[nodiscard]] bool menu_requested() const;
 
@@ -1721,9 +1723,10 @@ namespace conjure::editor::kit {
     /// and its gap so they line up with the group's label. Its status column shows the pin or the change dot as a
     /// property_row's does (the label in persist while the pin shows), and an Alt + left click on it while
     /// marks.pinnable pins the whole (pin_pressed(), alt_pin_at()) without toggling it, as on a row. A right click on
-    /// it asks for its menu (menu_requested()). A click, Enter or Space toggles it, Left closes and Right opens it; its
-    /// open state is kept per id. A pending reveal of a row inside opens it. Its key scopes the ids of what is inside.
-    /// Recorded as a PROPERTY_GROUP (interactive) keyed by 'key', its label as text. Cannot be copied or moved.
+    /// it, right of that column, asks for its menu (menu_requested()). A click, Enter or Space toggles it, Left closes
+    /// and Right opens it; its open state is kept per id. A pending reveal of a row inside opens it. Its key scopes the
+    /// ids of what is inside. Recorded as a PROPERTY_GROUP (interactive) keyed by 'key', its label as text. Cannot be
+    /// copied or moved.
     /// </summary>
     class CONJURE_API property_group final {
         private:
@@ -1774,8 +1777,9 @@ namespace conjure::editor::kit {
             }
 
             /// <summary>
-            /// True in the frame the right button is released over the group's row after it went down there too, with
-            /// no item active: open the group's context menu, as a property_row's.
+            /// True in the frame the right button is released over the group's row, right of its status column, after
+            /// it went down there too, with no item active but a text being typed: open the group's context menu, as a
+            /// property_row's. Never of a disabled group.
             /// </summary>
             [[nodiscard]] bool menu_requested() const noexcept {
                 return mMenuRequested;

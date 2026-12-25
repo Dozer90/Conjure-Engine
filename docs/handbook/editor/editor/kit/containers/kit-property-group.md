@@ -72,7 +72,7 @@ class CONJURE_API property_group final
 
 <div class="function-declaration" id="function-menu-requested-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> menu_requested() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>True in the frame the right button is released over the group&#x27;s row after it went down there too, with no item active: open the group&#x27;s context menu, as a <code><a href="kit-property-row.html">property_row</a></code>&#x27;s.</p>
+<p>True in the frame the right button is released over the group&#x27;s row, right of its status column, after it went down there too, with no item active but a text being typed: open the group&#x27;s context menu, as a <code><a href="kit-property-row.html">property_row</a></code>&#x27;s. Never of a disabled group.</p>
 
 #### `open` {#function-open}
 
