@@ -3,7 +3,8 @@
 // same again with 1,000 static triggers over the sleeping boxes (each an active body to Jolt, 14_physics.md
 // P21), the Jolt -> transform sync of 10,000 awake bodies as the engine's FIXED_END phase runs it (the PARALLEL
 // physics.pull_transforms over chunks, then physics.contact_events) and one fixed step over 2,000
-// settling boxes stacked two high. The step scenarios run the pipeline physics.push_transforms /
+// settling boxes stacked two high. Two more rows cover calm stacks and simultaneous sleep (#361).
+// The step scenarios run the pipeline physics.push_transforms /
 // physics.step / physics.pull_transforms / physics.contact_events inline: push, step, pull, collect.
 
 #include "conjure/bench/benchmark.h"
@@ -20,6 +21,7 @@
 #include "conjure/ecs/system_phase.h"
 #include "conjure/ecs/world.h"
 #include "conjure/physics/components.h"
+#include "conjure/physics/contact_events.h"
 #include "conjure/physics/physics_settings.h"
 #include "conjure/physics/physics_world.h"
 #include "conjure/physics/register.h"
@@ -466,4 +468,116 @@ CONJURE_BENCHMARK(physics.step_2k_settling) {
     fixture.run_steps(30);
     context.set_items(SETTLING_BOX_COUNT);
     measure_step_with_collect_phase(context, fixture);
+}
+
+CONJURE_BENCHMARK(physics.step_10k_calm_stacks) {
+    const u32 count = context.entity_count();
+    physics_fixture fixture(context.jobs(), bench_settings(true));
+    const ecs::entity plate = fixture.spawn_box(
+      math::vec3(0.0f, -0.5f, 0.0f),
+      physics::motion_type::KINEMATIC,
+      math::vec3(GROUND_HALF_EXTENT, 0.5f, GROUND_HALF_EXTENT),
+      physics::rigid_body_flags::NONE
+    );
+    if (count < 2 || count % 2 != 0 || plate == ecs::NULL_ENTITY
+      || fixture.spawn_grid(count, 2, 0.5f, physics::rigid_body_flags::ALLOW_SLEEPING) != count) {
+        context.fail("the calm stacks need a plate and an even number of boxes");
+        return;
+    }
+    // Sleeping is on. Only the plate keeps each two-box column awake after its timer expires.
+    fixture.run_steps(180);
+    const auto calm = [&]() {
+        return fixture.physics.active_body_count() == count + 1 && fixture.physics.contact_events().size() == count
+          && fixture.physics.stats().droppedContactEvents == 0;
+    };
+    if (!calm()) {
+        context.fail("expected every box awake and in contact after settling");
+        return;
+    }
+    context.set_items(count);
+    measure_step_with_collect_phase(context, fixture);
+    if (!calm()) {
+        context.fail("a column stopped resting on the plate during measurement");
+    }
+}
+
+CONJURE_BENCHMARK(physics.step_10k_sleep_together) {
+    // All the boxes fall asleep in the same step. Jolt reports their contact removals in
+    // the next one. Time both, and report the removal step on its own as well.
+    const u32 count = context.entity_count();
+    physics::physics_settings settings = bench_settings(true);
+    settings.timeBeforeSleepSeconds = STEP_SECONDS;
+    settings.maxQueuedCommands = count;
+    physics_fixture fixture(context.jobs(), settings);
+    if (fixture.spawn_ground() == ecs::NULL_ENTITY) {
+        context.fail("the physics world refused the floor");
+        return;
+    }
+    std::vector<ecs::entity> boxes = {};
+    boxes.reserve(count);
+    const u32 side = static_cast<u32>(std::ceil(std::sqrt(static_cast<f32>(count))));
+    const f32 origin = -static_cast<f32>(side - 1) * GRID_SPACING * 0.5f;
+    for (u32 index = 0; index < count; ++index) {
+        const f32 x = origin + static_cast<f32>(index % side) * GRID_SPACING;
+        const f32 z = origin + static_cast<f32>(index / side) * GRID_SPACING;
+        const ecs::entity box = fixture.spawn_box(
+          math::vec3(x, 0.5f, z),
+          physics::motion_type::DYNAMIC,
+          math::vec3(0.5f),
+          physics::rigid_body_flags::ALLOW_SLEEPING
+        );
+        if (box == ecs::NULL_ENTITY) {
+            context.fail("the physics world refused a box");
+            return;
+        }
+        boxes.push_back(box);
+    }
+    fixture.run_steps(30);
+    const auto prepare = [&]() {
+        for (const ecs::entity box : boxes) {
+            if (!fixture.physics.wake(box).has_value()) {
+                context.fail("could not wake the whole field");
+                return;
+            }
+        }
+        fixture.physics.push_transforms(STEP_SECONDS);
+        if (fixture.physics.active_body_count() != count) {
+            context.fail("expected every box awake before the sleep step");
+        }
+    };
+    prepare();
+    const u32 measured = context.options().measuredIterations;
+    std::vector<f64> removals = {};
+    removals.reserve(measured + 1);
+    bool slept = false;
+    context.set_items(count);
+    context.measure_fastest(
+      measured,
+      measured,
+      [&]() {
+          fixture.run_step();
+          slept = fixture.physics.active_body_count() == 0 && fixture.physics.contact_events().size() == count;
+          const u64 start = core::ticks_now();
+          fixture.run_step();
+          const u64 end = core::ticks_now();
+          removals.push_back(core::ticks_to_seconds(end - start) * 1000.0);
+      },
+      [&]() {
+          const auto events = fixture.physics.contact_events();
+          if (!slept || fixture.physics.active_body_count() != 0 || events.size() != count) {
+              context.fail("the field did not sleep together or lost a contact removal");
+              return;
+          }
+          for (const physics::contact_event &event : events) {
+              if (event.kind != physics::contact_kind::EXIT) {
+                  context.fail("expected one exit per sleeping box");
+                  return;
+              }
+          }
+          prepare();
+      }
+    );
+    if (removals.size() > measured) {
+        context.add_phase("physics.sleep_removals", physics_schedule::tail(removals, measured));
+    }
 }

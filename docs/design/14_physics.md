@@ -976,12 +976,25 @@ than they have held.
   frame keeps every body in its box awake. A body the pass wakes reports its contacts as any body that wakes does:
   `ENTER` when it wakes, `EXIT` when it sleeps again. A `sleep()` queued in the push that changes a body's support, or
   the gravity, is undone, because the pass runs after the commands.
+- **A dynamic support moves away (#361).** Shooting the bottom crate out of a stack can leave the others
+  asleep in mid-air. The solver itself can supply the speed, for instance when a ball hits the crate.
+  `OnContactRemoved` saves just the two full body ids in the caller's slot. After all jobs join, the owner
+  sorts and deduplicates the pairs. It skips stale ids, triggers, non-dynamic bodies, two sleeping bodies,
+  and any pair still in Jolt's final contact cache, even on a different part of a compound.
+  An active support can leave sideways or turn away. Test the point of its oriented bounds nearest the
+  other body's centre. It must be level with or below that centre along the load's gravity. A negative
+  `gravityFactor` reverses this direction. Zero keeps the world's direction. Its speed and its rate
+  of separation from the centre must both exceed twice `pointVelocitySleepThreshold` (0.06 m/s by default).
+  The owner wakes the loads in body id order before the pull. This restarts an awake body's timer too.
+  The owner checks empty slot lists when nothing ends. Each slot and the merged list have room for
+  `maxContactConstraints` removals, independent of the event budget. Above that total in one update,
+  including all collision steps, the owner warns and skips this wake pass for the whole batch.
 - **Not covered.** A new body is not noted, so a static body created where a body sleeps leaves it asleep inside (a note
   per new body would wake every `START_ASLEEP` body at scene load). A body that changes motion type notes nothing. A
-  sleeping KINEMATIC body is left asleep. Only kinematic bodies are
-  watched for their start, so a DYNAMIC body shot away from under bodies that are calm and awake leaves them hanging.
-  Nor is a kinematic body that shakes within about 3 cm and then drops: it counts as moving while what rides on it goes
-  calm, so its drop is no start.
+  sleeping KINEMATIC body is left asleep. A kinematic body that shakes within about 3 cm and then drops
+  counts as moving while what rides on it goes calm, so its drop is no start. The dynamic check can miss
+  a support that has already stopped when the last contact ends. A neighbouring body that was level
+  with the support can get an extra sleep interval.
 
 ### 3.10 Debug draw
 
@@ -1407,6 +1420,12 @@ Benchmarks (`tests/benchmarks/bench_physics.cpp`, not in ctest, thresholds of `0
 `physics.step_10k_active` (8.0 ms, 0 allocations), `physics.step_10k_sleeping` (0.8 ms, 0 allocations),
 `physics.step_10k_sleeping_1k_triggers` (the sleeping field under 1,000 static triggers, P21: 1.5 ms, 0 allocations),
 `physics.sync_10k` (0.3 ms, 0 allocations).
+
+Two additional rows measure #361. `physics.step_10k_calm_stacks` runs 5,000 two-crate columns on a
+kinematic plate that cannot sleep. `physics.step_10k_sleep_together` times 10,000 boxes going to sleep
+on a static floor and the following update, when Jolt reports their removals. The
+`physics.sleep_removals` phase also reports that second step separately.
+
 The `feature_test` entities of `08_testing.md` 7.2 (`Ground`, `Stack_0..9`, `BouncySphere`, `Capsule`, `ConvexProp`,
 `Terrain`, `ForceApplier`) exercise every component type and the force/impulse/velocity bindings.
 

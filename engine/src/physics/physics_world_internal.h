@@ -35,6 +35,7 @@
 #include <limits>
 #include <optional>
 #include <memory>
+#include <span>
 #include <string_view>
 #include <thread>
 #include <utility>
@@ -412,7 +413,8 @@ namespace conjure::physics {
         // #348: where a solid body was taken away, moved, reshaped, made a trigger or put on another layer,
         // or where a kinematic one starts to move, since the bodies resting there were last woken
         // (wake_resting_bodies), and the bodies that pass found. Both are emptied by the pass; a push adds
-        // at most a few entries for each body it changes.
+        // at most a few entries for each body it changes. The step reuses wakeScratch only after
+        // Jolt joins, with at most maxContactConstraints entries for lost dynamic supports (#361).
         std::vector<support_change> supportChanges = {};
         std::vector<JPH::BodyID> wakeScratch = {};
         // push_transforms is running: it wakes for all of its changes at once, at its end. A body destroyed
@@ -697,6 +699,17 @@ namespace conjure::physics {
         /// allocated once the two lists have grown to the most a push changes.
         /// </summary>
         void wake_resting_bodies();
+
+        /// <summary>
+        /// After Update joins, restart sleep timers of bodies left behind by a departing dynamic
+        /// support. No contact callback may inspect a removed pair's bodies.
+        /// </summary>
+        void wake_after_separation(std::span<const u64> pairs);
+
+        /// <summary>
+        /// Wake every body in wakeScratch once, in body ID order, then empty it.
+        /// </summary>
+        void activate_wake_list();
 
         /// <summary>
         /// Wakes one body whose own state changed so that it may have to move (#348). A body that is awake
