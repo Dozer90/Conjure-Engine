@@ -262,6 +262,9 @@ the scene, press **Apply** again or select something else. One reason is a prefa
 that came into the scene as part of a car. The wheel cannot be applied there. Apply the car instead, which keeps your
 change in the car's prefab, or change a wheel that you placed in the scene on its own.
 
+A prefab can't contain itself, directly or through another prefab. If you put a car, which has wheels in it, below a wheel
+and press **Apply** on that wheel, nothing is written. The reason names both prefabs and the one to take out first.
+
 The Inspector shows your scripts and their fields as well. [Your first C# script](first-csharp-script.md) covers
 them.
 

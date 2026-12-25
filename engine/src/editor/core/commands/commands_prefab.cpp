@@ -32,6 +32,7 @@
 #include <functional>
 #include <memory>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -828,6 +829,58 @@ namespace conjure::editor::support {
         }
 
         /// <summary>
+        /// INVALID_ARGS when 'document', written as the file of prefab 'id', would put that prefab inside itself: it
+        /// holds an instance of 'id', or of a prefab that already contains 'id', directly or through others. The
+        /// second kind makes the prefabs depend on each other, and none of them would load again.
+        /// </summary>
+        [[nodiscard]] core::result<void> check_prefab_cycle(
+          const assets::asset_database &database,
+          const assets::asset_id &id,
+          const ecs::entity_archive &document
+        ) {
+            const ecs::component_id marker = scene::scene_component_ids::resolve(document.registry()).prefabInstance;
+            std::unordered_set<assets::asset_id> seen = {};
+            for (u32 entry = 0; entry < document.entity_count(); ++entry) {
+                scene::prefab_instance instance = {};
+                const std::span<const std::byte> bytes = document.component_bytes(entry, marker);
+                if (bytes.size() != sizeof(instance)) {
+                    continue;
+                }
+                std::memcpy(&instance, bytes.data(), sizeof(instance));
+                const assets::asset_id inner = instance.prefab.id();
+                if (inner == id) {
+                    if (entry == 0) {
+                        continue;   // the instance a missing prefab is made from again
+                    }
+                    return invalid_args(std::format(
+                      "'{0}' cannot contain itself. Take the '{0}' inside it out first.", prefab_name(database, id)
+                    ));
+                }
+                if (inner.is_null() || !seen.insert(inner).second) {
+                    continue;
+                }
+                std::vector<assets::asset_id> pending = {inner};
+                while (!pending.empty()) {
+                    const assets::asset_id current = pending.back();
+                    pending.pop_back();
+                    for (const assets::asset_id &used : database.dependencies_of(current)) {
+                        if (used == id) {
+                            return invalid_args(std::format(
+                              "'{0}' already contains '{1}', so '{1}' cannot contain '{0}'. Take '{0}' out of '{1}' "
+                              "first.",
+                              prefab_name(database, inner), prefab_name(database, id)
+                            ));
+                        }
+                        if (seen.insert(used).second) {
+                            pending.push_back(used);
+                        }
+                    }
+                }
+            }
+            return core::result<void>::success();
+        }
+
+        /// <summary>
         /// Writes the instance holding 'entity' back into prefab 'id' as the instance is now, unless the entity
         /// was destroyed or no longer belongs to an instance of that prefab (STALE_STATE).
         /// </summary>
@@ -873,6 +926,7 @@ namespace conjure::editor::support {
             if (!document.has_value()) {
                 return wrap(document.get_error());
             }
+            CONJURE_TRY(check_prefab_cycle(*database, id, *document.value().archive));
             const std::optional<std::string> filePath = database->file_path_of(id);
             const std::optional<std::string> assetPath = database->asset_path_of(id);
             if (!filePath.has_value() || !assetPath.has_value()) {
@@ -1042,6 +1096,10 @@ namespace conjure::editor::support {
             const core::result<scene::prefab_document> document = scene::prefab::build_document(scene, root, name);
             if (!document.has_value()) {
                 return wrap(document.get_error());
+            }
+            if (wanted.has_value()) {
+                // A new uuid is inside nothing yet. A chosen one can be that of a missing prefab the subtree holds.
+                CONJURE_TRY(check_prefab_cycle(*database, *wanted, *document.value().archive));
             }
             CONJURE_TRY_ASSIGN(const std::string text, prefab_text(document.value()));
             const std::span<const std::byte> bytes(reinterpret_cast<const std::byte *>(text.data()), text.size());

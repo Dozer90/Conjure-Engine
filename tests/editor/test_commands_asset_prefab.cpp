@@ -8947,6 +8947,116 @@ TEST_SUITE("editor/commands_asset_prefab") {
         }
     }
 
+    TEST_CASE("regression - #395 Apply does not write a prefab into one that it already contains") {
+        for (const bool deeper : {false, true}) {
+            CAPTURE(deeper);
+            editor_test::headless_editor editor = {};
+            const auto files = editor.project_directory() / "assets";
+            const auto source = editor.create_entity("wheel");
+            (void) editor.create_entity("rim", source);
+            const auto place = [&](std::string_view prefab, std::string_view parent) {
+                auto args = core::json::object({{"prefab", prefab}});
+                if (!parent.empty()) {
+                    args.set("parent", parent);
+                }
+                const auto placed = editor.ok("prefab.instantiate", std::move(args));
+                REQUIRE(placed.root()["guids"].size() == 1);
+                return std::string(placed.root()["guids"][0].as_string());
+            };
+            const auto create = [&](std::string_view root, std::string_view path) {
+                const auto created = editor.ok(
+                  "prefab.create",
+                  core::json::object({{"entity", root}, {"path", path}})
+                );
+                return std::string(created.root()["uuid"].as_string());
+            };
+            const auto wheelId = create(source, "wheel");
+            const auto car = editor.create_entity("car");
+            (void) place(wheelId, car);
+            auto outer = create(car, "car");
+            std::string_view name = "car";
+            if (deeper) {
+                // The garage holds the wheel only through the car.
+                const auto garage = editor.create_entity("garage");
+                (void) place(outer, garage);
+                outer = create(garage, "garage");
+                name = "garage";
+            }
+            const auto holder = place(wheelId, {});
+            const auto inside = place(outer, holder);
+
+            const auto text = editor_test::read_text_file(files / "wheel.prefab.json");
+            const auto before = editor_test::capture_snapshot(editor);
+            const auto size = editor.context().undo().size();
+            const auto refused = editor.send("prefab.apply", core::json::object({{"entity", holder}}));
+            CHECK_FALSE(refused.ok);
+            CHECK(refused.errorCode == protocol_error_code::INVALID_ARGS);
+            const auto expected = std::format("'{0}' already contains 'wheel', so 'wheel' cannot contain '{0}'", name);
+            CHECK_MESSAGE(refused.errorMessage.find(expected) != std::string::npos, refused.errorMessage);
+            CHECK(editor_test::read_text_file(files / "wheel.prefab.json") == text);
+            CHECK(editor.context().undo().size() == size);
+            const auto after = editor_test::capture_snapshot(editor);
+            CHECK_MESSAGE(before == after, editor_test::describe_difference(before, after));
+            // None of the files is marked as a cycle.
+            (void) place(wheelId, {});
+            (void) place(outer, {});
+
+            // What the message asks for lifts the refusal.
+            (void) editor.ok("entity.destroy", core::json::object({{"entity", inside}}));
+            (void) editor.create_entity("hub", holder);
+            (void) editor.ok("prefab.apply", core::json::object({{"entity", holder}}));
+            CHECK(prefab_entry_guids(editor_test::read_text_file(files / "wheel.prefab.json")).size() == 3);
+            (void) place(outer, {});
+        }
+    }
+
+    TEST_CASE("regression - #395 a prefab is not written with itself inside") {
+        editor_test::headless_editor editor = {};
+        const auto files = editor.project_directory() / "assets";
+        const auto source = editor.create_entity("wheel");
+        const auto created = editor.ok("prefab.create", core::json::object({{"entity", source}, {"path", "wheel"}}));
+        const auto wheelId = std::string(created.root()["uuid"].as_string());
+
+        SUBCASE("Apply on an instance that holds another one") {
+            const auto arm = editor.create_entity("arm", source);
+            const auto placed = editor.ok(
+              "prefab.instantiate",
+              core::json::object({{"prefab", wheelId}, {"parent", arm}})
+            );
+            const auto inside = std::string(placed.root()["guids"][0].as_string());
+            const auto text = editor_test::read_text_file(files / "wheel.prefab.json");
+            const auto before = editor_test::capture_snapshot(editor);
+            const auto refused = editor.send("prefab.apply", core::json::object({{"entity", source}}));
+            CHECK_FALSE(refused.ok);
+            CHECK(refused.errorCode == protocol_error_code::INVALID_ARGS);
+            CHECK_MESSAGE(refused.errorMessage.find("'wheel' cannot contain itself") != std::string::npos,
+              refused.errorMessage);
+            CHECK(editor_test::read_text_file(files / "wheel.prefab.json") == text);
+            const auto after = editor_test::capture_snapshot(editor);
+            CHECK_MESSAGE(before == after, editor_test::describe_difference(before, after));
+
+            (void) editor.ok("entity.destroy", core::json::object({{"entity", inside}}));
+            (void) editor.ok("prefab.apply", core::json::object({{"entity", source}}));
+            CHECK(prefab_entry_guids(editor_test::read_text_file(files / "wheel.prefab.json")).size() == 2);
+        }
+
+        SUBCASE("Create with the uuid of a missing prefab that the entity holds") {
+            const auto car = editor.create_entity("car");
+            (void) editor.ok("prefab.instantiate", core::json::object({{"prefab", wheelId}, {"parent", car}}));
+            (void) editor.ok("asset.delete", core::json::object({{"asset", wheelId}}));
+            const auto refused = editor.send(
+              "prefab.create",
+              core::json::object({{"entity", car}, {"path", "car"}, {"uuid", wheelId}})
+            );
+            CHECK_FALSE(refused.ok);
+            CHECK(refused.errorCode == protocol_error_code::INVALID_ARGS);
+            CHECK_MESSAGE(refused.errorMessage.find("cannot contain itself") != std::string::npos,
+              refused.errorMessage);
+            CHECK_FALSE(std::filesystem::exists(files / "car.prefab.json"));
+            CHECK_FALSE(std::filesystem::exists(files / "car.prefab.json.meta"));
+        }
+    }
+
     TEST_CASE("regression - #379 undo of prefab.create restores the entry guids of a nested wheel") {
         editor_test::headless_editor editor = {};
         const auto source = editor.create_entity("Wheel");
