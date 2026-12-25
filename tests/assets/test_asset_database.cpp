@@ -1033,7 +1033,9 @@ TEST_SUITE("assets/asset_database") {
         const auto before = file_contents(files);
         const auto revision = database.revision();
         fixture.probe.fail_call(operation::WRITE_FILE_ATOMIC, "robot.ta.meta", 1);
-        CONJURE_CHECK_ERROR(database.add_file("assets://robot.ta", false), assets_error::IO_ERROR);
+        CONJURE_CHECK_ERROR(
+          database.add_file("assets://robot.ta", meta_policy::REQUIRE_EXISTING), assets_error::IO_ERROR
+        );
         CHECK(database.revision() == revision);
         CHECK(file_contents(files) == before);
         CHECK(fixture.id_of("robot.ta") == transient);
@@ -1051,7 +1053,7 @@ TEST_SUITE("assets/asset_database") {
         CONJURE_REQUIRE_OK(restarted.scan());
         CONJURE_REQUIRE_OK(restarted.import_stale(fixture.jobs));
 
-        const auto added = database.add_file("assets://robot.ta", false);
+        const auto added = database.add_file("assets://robot.ta", meta_policy::REQUIRE_EXISTING);
         CONJURE_REQUIRE_OK(added);
         CHECK(added.value() == repaired.value().id);
         CONJURE_REQUIRE_OK(database.import(std::array{added.value()}, fixture.jobs));
@@ -1094,7 +1096,9 @@ TEST_SUITE("assets/asset_database") {
             fixture.probe.before_call(operation::READ_FILE, 1, [&files]() {
                 CONJURE_REQUIRE_OK(files.remove("assets/robot.ta.meta"));
             });
-            CONJURE_CHECK_ERROR(database.add_file("assets://robot.ta", false), assets_error::NOT_FOUND);
+            CONJURE_CHECK_ERROR(
+              database.add_file("assets://robot.ta", meta_policy::REQUIRE_EXISTING), assets_error::NOT_FOUND
+            );
             CHECK_FALSE(files.exists("assets/robot.ta.meta"));
         }
         SUBCASE("a different repair takes its place") {
@@ -1103,7 +1107,9 @@ TEST_SUITE("assets/asset_database") {
             fixture.probe.before_call(operation::READ_FILE, 1, [&files, &replacement]() {
                 CONJURE_REQUIRE_OK(write_asset_meta(files, "assets/robot.ta.meta", replacement));
             });
-            CONJURE_CHECK_ERROR(database.add_file("assets://robot.ta", false), assets_error::IO_ERROR);
+            CONJURE_CHECK_ERROR(
+              database.add_file("assets://robot.ta", meta_policy::REQUIRE_EXISTING), assets_error::IO_ERROR
+            );
             const auto current = files.read_text_file("assets/robot.ta.meta");
             CONJURE_REQUIRE_OK(current);
             CHECK(current.value() == serialize_asset_meta(replacement));

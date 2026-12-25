@@ -2005,7 +2005,9 @@ namespace conjure::editor::support {
                     return id;
                 }
             }
-            const auto added = database.add_file(*path, createMissingMeta);
+            const auto policy = createMissingMeta ? assets::meta_policy::CREATE_IF_MISSING
+                                                  : assets::meta_policy::REQUIRE_EXISTING;
+            const auto added = database.add_file(*path, policy);
             if (!added.has_value()) {
                 const auto &failure = added.get_error();
                 if (failure.is(assets::assets_error::NOT_FOUND)) {

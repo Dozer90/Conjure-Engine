@@ -1058,6 +1058,7 @@ core::result<scan_report> asset_database::scan() {
         return std::nullopt;   // its meta gave the uuid up
     };
     core::flat_hash_map<asset_id, sub_asset_claim> subAssetClaims = {};   // becomes mSubAssetClaims
+    core::flat_hash_map<std::string, left_out_file> leftOutCopies = {};
 
     for (const scanned_source &source : sources) {
         const asset_mount &mount = mMounts[source.mountIndex];
@@ -1219,6 +1220,10 @@ core::result<scan_report> asset_database::scan() {
             primary.record.id = keepTransient ? old->record.id : transient_id();
             primary.record.status = asset_record_status::DUPLICATE_UUID;
             primary.record.importerId = meta->importerId;
+            leftOutCopies.try_emplace(
+              assetPath,
+              left_out_file{primary.record.sourceSize, primary.record.sourceWriteTime, meta->id}
+            );
             ++report.duplicateUuids;
             next.push_back(std::move(primary));
             continue;
@@ -1506,7 +1511,7 @@ core::result<scan_report> asset_database::scan() {
         detect_cycles_locked();
     }
     mSubAssetClaims = std::move(subAssetClaims);
-    mLeftOut.clear();   // each has a record that says so now
+    mLeftOut = std::move(leftOutCopies);
     // A taken uuid without a record was deleted, and one whose asset is at its old path is where it belongs.
     std::erase_if(mTaken, [this](const taken_uuid &item) { return !contains(item.id); });
     for (const taken_uuid &item : std::vector<taken_uuid>(mTaken)) {
@@ -2535,7 +2540,7 @@ core::result<void> asset_database::write_import_log(const import_report &report)
 /*===========================================================================*/
 // Editing
 
-core::result<asset_id> asset_database::add_file(std::string_view assetPath, bool createMissingMeta) {
+core::result<asset_id> asset_database::add_file(std::string_view assetPath, meta_policy policy) {
     CONJURE_ASSERT(core::jobs::is_main_thread(), "asset_database::add_file is main-thread only");
     CONJURE_TRY(ensure_open());
 
@@ -2579,7 +2584,7 @@ core::result<asset_id> asset_database::add_file(std::string_view assetPath, bool
         return core::make_error(assets_error::NOT_FOUND, std::format("no source file at '{}'", assetPath));
     }
 
-    core::result<asset_id> registered = register_source(*mountIndex, relative, createMissingMeta);
+    core::result<asset_id> registered = register_source(*mountIndex, relative, policy);
     if (!registered.has_value()) {
         return registered;
     }
@@ -2765,7 +2770,7 @@ core::result<asset_id> asset_database::create_asset(
         return metaWritten.get_error();
     }
 
-    core::result<asset_id> registered = register_source(*mountIndex, relative, true);
+    core::result<asset_id> registered = register_source(*mountIndex, relative, meta_policy::CREATE_IF_MISSING);
     if (!registered.has_value()) {
         return registered;
     }
@@ -2779,7 +2784,7 @@ core::result<asset_id> asset_database::create_asset(
 core::result<asset_id> asset_database::register_source(
   u32 mountIndex,
   std::string_view relativePath,
-  bool createMissingMeta
+  meta_policy policy
 ) {
     const std::string filePath = file_path_for(mountIndex, relativePath);
     const std::string metaPath = meta_path_of(filePath);
@@ -2807,6 +2812,14 @@ core::result<asset_id> asset_database::register_source(
             firstMissing = found->second;
         }
     }
+    // A delayed source event can overtake the watcher debounce for this sidecar. Test the same
+    // bytes we will register, so even a valid intermediate uuid must wait for a stable meta event.
+    if (retry && policy == meta_policy::MATCH_REFUSED_UUID) {
+        const auto refused = mLeftOut.find(assetPath);
+        if (!metaRead.has_value() || refused == mLeftOut.end() || metaRead.value().id != refused->second.uuid) {
+            return core::error(core::error_code::ALREADY_EXISTS, std::format("'{}' awaits a stable meta", assetPath));
+        }
+    }
     asset_meta meta = {};
     if (metaRead.has_value()) {
         meta = std::move(metaRead).value();
@@ -2820,7 +2833,7 @@ core::result<asset_id> asset_database::register_source(
             metaRead.get_error().message()
           )
         );
-    } else if (createMissingMeta && metaRead.get_error().is(assets_error::NOT_FOUND)) {
+    } else if (policy == meta_policy::CREATE_IF_MISSING && metaRead.get_error().is(assets_error::NOT_FOUND)) {
         // As in scan(): a file under a name another platform cannot hold gets no meta. A bad argument, the
         // answer create_asset and move_asset give, instead of the failed write of a meta.
         const std::string_view unportable = first_unportable_name(relativePath);
@@ -2929,7 +2942,7 @@ core::result<asset_id> asset_database::register_source(
                 }
                 mLeftOut.insert_or_assign(
                   make_asset_path(mMounts[mountIndex].name, relativePath),
-                  left_out_file{stat.value().size, static_cast<i64>(stat.value().writeTimeNanoseconds)}
+                  left_out_file{stat.value().size, static_cast<i64>(stat.value().writeTimeNanoseconds), meta.id}
                 );
                 if (existing->is_sub_asset() || mMounts[existing->mountIndex].readOnly) {
                     // The engine's own font, copied with its .meta to change it, or another asset's source.

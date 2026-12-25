@@ -63,42 +63,38 @@ namespace {
     /// importer or the settings leaves the owner stale (asset_database tracks an importer switch
     /// itself) and re-imports it. 'kind' is what the watcher reported for the meta.
     /// </summary>
-    bool meta_needs_import(const asset_database &database, const asset_id &owner, file_change_kind kind) {
-        const core::result<asset_meta> meta = database.read_meta(owner);
+    bool meta_needs_import(const asset_database &database, const asset_record &record, file_change_kind kind) {
+        const core::result<asset_meta> meta = database.read_meta(record.id);
         if (!meta.has_value()) {
             return true;
         }
-        const std::optional<asset_record> record = database.find(owner);
-        if (!record.has_value()) {
+        if (meta.value().importerId != record.importerId) {
             return true;
         }
-        if (meta.value().importerId != record->importerId) {
+        if (canonical_settings_hash(meta.value().settings.root()) != record.settingsHash) {
             return true;
         }
-        if (canonical_settings_hash(meta.value().settings.root()) != record->settingsHash) {
-            return true;
-        }
-        if (record->status == asset_record_status::IMPORT_FAILED && kind == file_change_kind::ADDED) {
+        if (record.status == asset_record_status::IMPORT_FAILED && kind == file_change_kind::ADDED) {
             // The meta appeared: the scan or add_file() wrote it when it registered the source, just before the
             // import that failed. Run again, that import fails the same way and says so a second time. A meta
             // that was changed is another matter (below): the import may have been refused for what it said. So
             // is one that is back after it was removed, which the caller knows: the import failed without it.
             return false;
         }
-        if (record->status == asset_record_status::NO_IMPORTER) {
+        if (record.status == asset_record_status::NO_IMPORTER) {
             // Nothing can import it, unless the importer the meta names has been registered since the scan.
             return database.importers().find(meta.value().importerId) != nullptr;
         }
         // A source in a dependency cycle was imported, and that import is how the cycle was found. A meta that
         // appears beside it asks as it would beside any imported source. A meta that was changed asks, as ever.
-        const bool imported = record->status == asset_record_status::OK ||
-          (record->status == asset_record_status::CYCLIC_DEPENDENCY && kind == file_change_kind::ADDED);
+        const bool imported = record.status == asset_record_status::OK ||
+          (record.status == asset_record_status::CYCLIC_DEPENDENCY && kind == file_change_kind::ADDED);
         if (!imported) {
             return true;
         }
         // The scan of the editor's start writes the metas of new files, and the first look reports them all. Their
         // imports are on the deferred list, which this meta gives no reason to overtake.
-        return database.is_stale(owner) && !database.is_import_deferred(owner);
+        return database.is_stale(record.id) && !database.is_import_deferred(record.id);
     }
 
     /// <summary>
@@ -658,19 +654,40 @@ void hot_reload_controller::collect_change(
     // A file that appears where a scan had left out a copy, or takes its place, is a file like any other: that
     // copy went, and an asset can have been moved to its path.
     const bool isSource = !isMeta && change.kind != file_change_kind::REMOVED;
-    const std::optional<asset_id> owner = isSource || change.kind == file_change_kind::ADDED
-      ? asset_at(*mDatabase, path)
-      : mDatabase->find_by_file_path(path);
+    const auto owner = isSource ? asset_at(*mDatabase, path) : mDatabase->find_by_file_path(path);
     if (owner.has_value()) {
         const bool metaChanged = isMeta && change.kind != file_change_kind::REMOVED;
         if (isMeta && !metaChanged && mDatabase->vfs().exists(path) &&
             std::find(mLostMetas.begin(), mLostMetas.end(), path) == mLostMetas.end()) {
             mLostMetas.emplace_back(path);
         }
-        const bool metaBack = metaChanged && std::erase(mLostMetas, path) != 0 &&
-          mDatabase->status_of(*owner) == asset_record_status::IMPORT_FAILED;
-        if (metaChanged && !metaBack && !meta_needs_import(*mDatabase, *owner, change.kind)) {
-            return;
+        if (metaChanged) {
+            const auto record = mDatabase->find(*owner);
+            const bool metaBack = std::erase(mLostMetas, path) != 0 && record.has_value() &&
+              record->status == asset_record_status::IMPORT_FAILED;
+            if (record.has_value() && (record->status == asset_record_status::META_INVALID ||
+              record->status == asset_record_status::DUPLICATE_UUID)) {
+                // A stable change can repair a sidecar the startup scan set aside. Its transient id
+                // cannot be imported. Never create a replacement if the file has already gone again.
+                const auto assetPath = asset_path_of(*mDatabase, path);
+                const auto restored = mDatabase->add_file(assetPath, meta_policy::REQUIRE_EXISTING);
+                if (restored.has_value()) {
+                    outDirty.push_back(restored.value());
+                    mMustImport.push_back(restored.value());
+                    mReturned.push_back(restored.value());
+                } else if (!restored.get_error().is(assets_error::NOT_FOUND)) {
+                    CONJURE_LOG_ERROR(
+                      LOG_ASSETS,
+                      "hot reload cannot restore '{}': {}",
+                      assetPath,
+                      restored.get_error().message()
+                    );
+                }
+                return;
+            }
+            if (record.has_value() && !metaBack && !meta_needs_import(*mDatabase, *record, change.kind)) {
+                return;
+            }
         }
         // A source that is reported and is the file its record was imported from is not imported. The sources
         // that read it as a side file are told below all the same, since their imports may be older than the
@@ -705,7 +722,7 @@ void hot_reload_controller::collect_change(
             // (A file that was away only while a scan listed its folder is reported as changed.)
             const bool isBack = change.kind == file_change_kind::ADDED ||
               mDatabase->status_of(*owner) == asset_record_status::MISSING_SOURCE;
-            if (isBack && !isMeta) {
+            if (isBack && !isMeta && mDatabase->status_of(*owner) != asset_record_status::META_INVALID) {
                 // The file is back (moved back or re-created): the record returns to service and
                 // is re-imported like any other dirty source.
                 core::result<void> restored = mDatabase->mark_source_present(*owner);
@@ -725,7 +742,11 @@ void hot_reload_controller::collect_change(
     } else if (!isMeta && asks_for_a_record(change)) {
         std::string assetPath = asset_path_of(*mDatabase, path);
         if (!assetPath.empty()) {
-            core::result<asset_id> added = mDatabase->add_file(assetPath);
+            // A scan can have set a copy aside since the watcher saw this source arrive. A different
+            // uuid waits for the sidecar event. The same one can still be the original, moved here.
+            const bool newSource = !mDatabase->find_by_path(assetPath).has_value();
+            const auto policy = newSource ? meta_policy::CREATE_IF_MISSING : meta_policy::MATCH_REFUSED_UUID;
+            core::result<asset_id> added = mDatabase->add_file(assetPath, policy);
             // A file refused for its uuid can be the asset itself, back at the path it had before a copy took
             // the uuid. Then nothing was refused.
             const bool cameBack = !added.has_value() && added.get_error().is(assets_error::DUPLICATE_UUID) &&
@@ -733,8 +754,8 @@ void hot_reload_controller::collect_change(
             if (added.has_value()) {
                 note_added(*mDatabase, added.value(), outDirty, outCurrent);
                 mReturned.push_back(added.value());
-            } else if (!cameBack && (!added.get_error().is_category<assets_error>() ||
-                                     !added.get_error().is(assets_error::NOT_FOUND))) {
+            } else if (!cameBack && !added.get_error().is(core::error_code::ALREADY_EXISTS) &&
+                       !added.get_error().is(assets_error::NOT_FOUND)) {
                 CONJURE_LOG_WARN(
                   LOG_ASSETS,
                   "hot reload cannot add '{}': {}",
@@ -843,7 +864,14 @@ void hot_reload_controller::retry_refused(std::vector<asset_id> &outDirty, std::
             }
             originalPath = std::move(*owner);
         }
-        core::result<asset_id> added = mDatabase->add_file(copy.assetPath);
+        // A copy with no record can become a new asset when its meta is deleted. Once a scan has
+        // set it aside, leave any changed identity for the next stable meta change.
+        const bool newSource = !mDatabase->find_by_path(copy.assetPath).has_value();
+        if (!newSource && !sameUuid) {
+            continue;
+        }
+        const auto policy = newSource ? meta_policy::CREATE_IF_MISSING : meta_policy::MATCH_REFUSED_UUID;
+        core::result<asset_id> added = mDatabase->add_file(copy.assetPath, policy);
         if (added.has_value()) {
             note_added(*mDatabase, added.value(), outDirty, outCurrent);
             mReturned.push_back(added.value());
@@ -892,7 +920,7 @@ bool hot_reload_controller::give_back(
     if (!released.has_value()) {
         return false;
     }
-    const core::result<asset_id> returned = mDatabase->add_file(assetPath);
+    const core::result<asset_id> returned = mDatabase->add_file(assetPath, meta_policy::MATCH_REFUSED_UUID);
     if (!returned.has_value()) {
         const core::result<void> kept = mDatabase->mark_source_present(uuid);   // the copy keeps the uuid
         if (!kept.has_value()) {

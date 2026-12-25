@@ -50,6 +50,16 @@ namespace conjure::assets {
     [[nodiscard]] CONJURE_API std::string_view to_string(asset_record_status status) noexcept;
 
     /// <summary>
+    /// What a source registration may assume about its sidecar. A source event alone says nothing
+    /// about a new uuid in a sidecar that may still be changing.
+    /// </summary>
+    enum class meta_policy : u8 {
+        CREATE_IF_MISSING = 0,   // explicit import or a source the database has never seen
+        REQUIRE_EXISTING,        // reimport or a stable sidecar change
+        MATCH_REFUSED_UUID       // a source event can take up a copy only under its last refused uuid
+    };
+
+    /// <summary>
     /// One asset or sub-asset known to the database.
     /// </summary>
     struct asset_record {
@@ -276,11 +286,12 @@ namespace conjure::assets {
             };
 
             /// <summary>
-            /// Size and write time of a file that add_file() refused as a copy.
+            /// Size, write time and declared uuid of a file that a scan or add_file() refused as a copy.
             /// </summary>
             struct left_out_file {
                 u64 size = 0;
                 i64 writeTime = 0;
+                asset_id uuid = {};
             };
 
             struct source_job;
@@ -307,7 +318,7 @@ namespace conjure::assets {
             core::flat_hash_map<asset_id, sub_asset_claim> mSubAssetClaims = {};   // by sub-asset uuid; main thread
             u64 mStaleFingerprint = 0;   // the importers and types the last full stale pass saw; main thread
             std::vector<taken_uuid> mTaken = {};   // of one uuid in the order it was taken; saved; main thread
-            core::flat_hash_map<std::string, left_out_file> mLeftOut = {};   // refused since the scan; main thread
+            core::flat_hash_map<std::string, left_out_file> mLeftOut = {};   // refused copies, main thread
             u32 mSnapshotHolds = 0;      // open hold_snapshot() calls; main thread
             bool mSnapshotDue = false;   // an edit asked for the snapshot while a hold was open; main thread
             core::flat_hash_set<std::string> mSharedPaths = {};   // paths of two records or more; with mMutex
@@ -557,8 +568,9 @@ namespace conjure::assets {
             /// <summary>
             /// Registers a source that exists on disk but was not scanned yet, or retries a source that
             /// a scan excluded as META_INVALID or DUPLICATE_UUID. A repair keeps the family whose uuid
-            /// the sidecar names. The transient record goes only on success. With createMissingMeta false
-            /// a missing sidecar gives NOT_FOUND instead of creating a new identity.
+            /// the sidecar names. The transient record goes only on success. REQUIRE_EXISTING gives NOT_FOUND
+            /// for a missing sidecar. MATCH_REFUSED_UUID gives ALREADY_EXISTS if a scan set the file aside
+            /// and its sidecar is unreadable or no longer declares the same uuid.
             /// NOT_FOUND when the file is missing, ALREADY_EXISTS when it is known, INVALID_ARGUMENT
             /// when the path leaves its mount ("assets://../x", an absolute path), is inside the cache, or
             /// has no .meta and a name that is not portable (the answer create_asset and move_asset give).
@@ -576,7 +588,10 @@ namespace conjure::assets {
             /// since the next scan() tells them apart. A source whose .meta a scan could not read still
             /// keeps its uuid against copies, also once the .meta is repaired.
             /// </summary>
-            [[nodiscard]] core::result<asset_id> add_file(std::string_view assetPath, bool createMissingMeta = true);
+            [[nodiscard]] core::result<asset_id> add_file(
+              std::string_view assetPath,
+              meta_policy policy = meta_policy::CREATE_IF_MISSING
+            );
 
             /// <summary>
             /// Writes a new source and its .meta with the given importer, then registers it. The
@@ -950,7 +965,7 @@ namespace conjure::assets {
             [[nodiscard]] core::result<asset_id> register_source(
               u32 mountIndex,
               std::string_view relativePath,
-              bool createMissingMeta
+              meta_policy policy
             );
 
             /// <summary>
