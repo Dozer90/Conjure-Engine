@@ -129,12 +129,13 @@ namespace conjure::editor::ui {
 
     /// <summary>
     /// What a field's row shows during play: its marks (the change dot, the persisted mark of its values, its pin), the
-    /// pin's and the dot's tooltips and, for a vector kept in part, the components a pin keeps (bit k: component k
-    /// shows the persisted mark alone). The texts must outlive the draw.
+    /// pin's and the dot's tooltips, the menu entry that pins and, for a vector kept in part, the components a pin
+    /// keeps (bit k: component k shows the persisted mark alone). The texts must outlive the draw.
     /// </summary>
     struct property_field_marks {
         kit::row_marks marks = {};
         std::string_view pinLabel = {};
+        std::string_view pinItem = {};          // the entry that pins in the row's menu; empty: "Pin value"
         std::string_view changeLabel = {};
         u8 persistedComponents = 0;
     };
@@ -145,8 +146,9 @@ namespace conjure::editor::ui {
     using field_marks_fn = std::function<property_field_marks(const property_field &field)>;
 
     /// <summary>
-    /// Called in the frame a field's pin (on its row or its group) is pressed, or its row Alt + clicked: the field's
-    /// 'component' names the vector component the click landed on, nullopt for the whole value.
+    /// Called in the frame a field's pin (on its row or its group) is pressed, its row's menu pins or unpins the value,
+    /// or its row is Alt + clicked: the field's 'component' names the vector component that click landed on, nullopt
+    /// for the whole value.
     /// </summary>
     using field_pin_fn = std::function<void(const property_field &field)>;
 

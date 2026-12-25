@@ -1299,6 +1299,7 @@ namespace conjure::editor::ui {
         props.hint = own_field_help(context.components(), scene.ids().layer, "index");
         props.changeLabel = CHANGED_TEXT;
         pin_state state = pin_state::OFF;
+        std::string_view pinItem = {};
         if (playing && live != nullptr) {
             const component_marker &marker = marker_of(context, guid, layerName, live);
             props.marks.changedByPlay = field_changed(context, layerName, *live, marker.before, pointer);
@@ -1309,13 +1310,12 @@ namespace conjure::editor::ui {
                 props.marks.pinnable = true;
                 props.marks.pin = state;
                 props.marks.persisted = state == pin_state::PINNED || state == pin_state::COVERED;
-                props.pinLabel = value_pin_text(state, added_in_play(context, guid, scene.ids().layer));
+                const bool added = added_in_play(context, guid, scene.ids().layer);
+                props.pinLabel = value_pin_text(state, added);
+                pinItem = added ? PIN_COMPONENT_ITEM : PIN_VALUE_ITEM;
             }
         }
         const kit::property_row row(section, LAYER_KEY, props);
-        if (row.pin_pressed()) {
-            toggle_pin(context, guid, state, layerName, path);
-        }
 
         // Every layer, by its name in the project's layer table, or "Layer N" where the table names none.
         std::array<std::string, scene::layer_table::LAYER_COUNT> names = {};
@@ -1328,7 +1328,11 @@ namespace conjure::editor::ui {
         const kit::id_scope values(guid.to_string());
         const kit::enum_field_props field = {.names = shown, .marks = row.field_marks()};
         const kit::edit_result chosen = kit::enum_field(INSPECTOR_PANEL_VALUE_KEY, selected, field, row.line(0));
-        draw_copy_name_menu(row.menu_requested(), COPY_FIELD_NAME_ITEM, "layer.index");
+        const property_field_marks menuMarks = {.marks = props.marks, .pinLabel = props.pinLabel, .pinItem = pinItem};
+        const bool pinChosen = draw_field_menu(row.menu_requested(), "layer.index", menuMarks);
+        if (row.pin_pressed() || pinChosen) {
+            toggle_pin(context, guid, state, layerName, path);
+        }
         if (!chosen.committed || selected == current || entity.is_null() || selected >= shown.size()) {
             return;
         }
@@ -1574,6 +1578,7 @@ namespace conjure::editor::ui {
                           persisted_components(context, guid, componentState, typeName, field.pointer);
                     }
                     out.pinLabel = value_pin_text(state, added);
+                    out.pinItem = added ? PIN_COMPONENT_ITEM : PIN_VALUE_ITEM;
                 }
                 return out;
             };
@@ -1719,6 +1724,7 @@ namespace conjure::editor::ui {
                               persisted_components(context, guid, componentState, typeName, field.pointer);
                         }
                         out.pinLabel = value_pin_text(fieldState, added);
+                        out.pinItem = added ? PIN_COMPONENT_ITEM : PIN_VALUE_ITEM;
                     }
                     return out;
                 };

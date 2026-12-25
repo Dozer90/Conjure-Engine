@@ -4076,6 +4076,26 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         // The transform was there when play started: a pin of a value in it keeps that value.
         CHECK(text_of(offered_on(TRANSFORM, "/position")).starts_with("Pin: keep this value"));
         CHECK(text_of(offered_on(ENTITY_SECTION, inspector_panel::LAYER_KEY)).starts_with(ADDED));
+        // The row's menu says the same, in the component added and only there.
+        const auto menu_offers = [&](std::string_view section, std::string_view row, std::string_view item) {
+            const kit::record_item *found = row_in(section, row);
+            REQUIRE_MESSAGE(found != nullptr, row);
+            right_click(
+              editor,
+              panel,
+              scope,
+              math::vec2(found->bounds.min.x + 60.0f, found->bounds.min.y + 11.0f)
+            );
+            CHECK_MESSAGE((menu_item(PIN_COMPONENT_ITEM) != nullptr) == (item == PIN_COMPONENT_ITEM), row);
+            CHECK_MESSAGE((menu_item(PIN_VALUE_ITEM) != nullptr) == (item == PIN_VALUE_ITEM), row);
+            kit_test::key(ImGuiKey_Escape, true);
+            draw(editor, panel, scope);
+            kit_test::key(ImGuiKey_Escape, false);
+            draw(editor, panel, scope);
+        };
+        menu_offers(TRANSFORM, "/position", PIN_VALUE_ITEM);
+        menu_offers(SPRITE, "/size", PIN_COMPONENT_ITEM);
+        menu_offers(ENTITY_SECTION, inspector_panel::LAYER_KEY, PIN_COMPONENT_ITEM);
         const kit::record_item offered = offered_on(SPRITE, "/size");
         CHECK(text_of(offered).starts_with(ADDED));
         const math::vec2 at = centre_of(offered);
@@ -4093,6 +4113,98 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         (void) editor.ok("play.start");
         select(editor, editor.create_entity("Newcomer"));
         CHECK(text_of(offered_on(TRANSFORM, "/position")).starts_with("Pin: keep this value"));
+        (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("inspector_panel - #420 a row's menu pins and unpins its whole value while the game runs, greyed under a "
+      "wider pin") {
+        editor_test::headless_editor editor = {};
+        register_mixer(editor);
+        const std::string guid = editor.create_entity("Mixer");
+        (void) editor.ok("component.add", core::json::object({{"entity", guid}, {"type", std::string(MIXER)}}));
+        // An entity with a layer of its own: only then is the Layer row's value there to pin.
+        (void) editor.ok(
+          "component.add",
+          core::json::object({{"entity", guid}, {"type", "layer"}, {"value", core::json::object({{"index", 2}})}})
+        );
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        activate(editor, panel, scope, in_section(MIXER, kit::widget_kind::PROPERTY_GROUP, "/stages")->id);
+        const auto close_menu = [&]() {
+            kit_test::key(ImGuiKey_Escape, true);
+            draw(editor, panel, scope);
+            kit_test::key(ImGuiKey_Escape, false);
+            draw(editor, panel, scope);
+        };
+        const auto open_menu = [&](std::string_view section, kit::widget_kind kind, std::string_view key) {
+            const kit::record_item *item = in_section(section, kind, key);
+            REQUIRE_MESSAGE(item != nullptr, key);
+            right_click(
+              editor,
+              panel,
+              scope,
+              math::vec2(item->bounds.min.x + 60.0f, item->bounds.min.y + 11.0f)
+            );
+            REQUIRE(menu_item(COPY_FIELD_NAME_ITEM) != nullptr);
+        };
+        // Editing: the menu copies the name and offers no pin.
+        open_menu(TRANSFORM, kit::widget_kind::PROPERTY_ROW, "/position");
+        CHECK(menu_item(PIN_VALUE_ITEM) == nullptr);
+        CHECK(menu_item(UNPIN_VALUE_ITEM) == nullptr);
+        close_menu();
+
+        (void) editor.ok("play.start");
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        struct target {
+            std::string_view section = {};
+            kit::widget_kind kind = kit::widget_kind::PROPERTY_ROW;
+            std::string_view key = {};
+            std::string_view pointer = {};
+        };
+        const std::array<target, 4> targets = {{
+            {TRANSFORM, kit::widget_kind::PROPERTY_ROW, "/position", "/position"},
+            {MIXER, kit::widget_kind::PROPERTY_GROUP, "/stages", "/stages"},
+            {MIXER, kit::widget_kind::PROPERTY_GROUP, "/stages/1", "/stages/1"},
+            {ENTITY_SECTION, kit::widget_kind::PROPERTY_ROW, inspector_panel::LAYER_KEY, "/index"},
+        }};
+        for (const target &each : targets) {
+            CAPTURE(each.key);
+            open_menu(each.section, each.kind, each.key);
+            CHECK(menu_item(UNPIN_VALUE_ITEM) == nullptr);
+            click_menu_item(editor, panel, scope, PIN_VALUE_ITEM);
+            REQUIRE(pins(editor).size() == 1);
+            CHECK(pins(editor)[0].scope == persist_scope::FIELD);
+            CHECK(pins(editor)[0].pointer == each.pointer);
+            open_menu(each.section, each.kind, each.key);
+            CHECK(menu_item(PIN_VALUE_ITEM) == nullptr);
+            click_menu_item(editor, panel, scope, UNPIN_VALUE_ITEM);
+            CHECK(pins(editor).empty());
+        }
+        // One number pinned alone: the row's menu keeps all of the value.
+        alt_click(editor, panel, scope, centre_of(number_in(TRANSFORM, "/position", 1)));
+        REQUIRE(pins(editor).size() == 1);
+        CHECK(pins(editor)[0].pointer == "/position/1");
+        open_menu(TRANSFORM, kit::widget_kind::PROPERTY_ROW, "/position");
+        click_menu_item(editor, panel, scope, PIN_VALUE_ITEM);
+        REQUIRE(pins(editor).size() == 1);
+        CHECK(pins(editor)[0].pointer == "/position");
+        // The whole component pinned: a value of it cannot be let go here, and activating the entry does nothing.
+        activate(editor, panel, scope, header_pin(TRANSFORM));
+        REQUIRE(pins(editor).size() == 1);
+        REQUIRE(pins(editor)[0].scope == persist_scope::COMPONENT);
+        open_menu(TRANSFORM, kit::widget_kind::PROPERTY_ROW, "/position");
+        const kit::record_item *covered = menu_item(UNPIN_VALUE_ITEM);
+        REQUIRE(covered != nullptr);
+        CHECK(covered->has(kit::item_state_flags::DISABLED));
+        activate(editor, panel, scope, covered->id);
+        REQUIRE(pins(editor).size() == 1);
+        CHECK(pins(editor)[0].scope == persist_scope::COMPONENT);
         (void) editor.ok("play.stop");
     }
 

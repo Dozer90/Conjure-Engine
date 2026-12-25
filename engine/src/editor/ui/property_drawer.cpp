@@ -1161,10 +1161,10 @@ namespace conjure::editor::ui {
             core::json::document shown = core::json::document::from_value(value.root());
             (void) module->draw(&row, &shown, module->userData);
         }
-        if (!context.name.empty()) {
-            draw_copy_name_menu(row.menu_requested(), COPY_FIELD_NAME_ITEM, context.name);
-        }
         reply.pinPressed = row.pin_pressed();
+        if (!context.name.empty() && draw_field_menu(row.menu_requested(), context.name, marks)) {
+            reply.pinPressed = true;
+        }
         // An Alt + left click on one component of a plain vector the built-in drawer drew pins that component alone.
         const usize kindIndex = static_cast<usize>(kind);
         const bool builtIn = module == nullptr && kindIndex < static_cast<usize>(field_kind::COUNT) &&
@@ -1274,8 +1274,8 @@ namespace conjure::editor::ui {
                 props.changeLabel = marks.changeLabel;
                 props.defaultOpen = true;
                 const kit::property_group group(*walk.section, walk.pointer, props);
-                draw_copy_name_menu(group.menu_requested(), COPY_FIELD_NAME_ITEM, walk.field_name());
-                if (group.pin_pressed()) {
+                const bool pinChosen = draw_field_menu(group.menu_requested(), walk.field_name(), marks);
+                if (group.pin_pressed() || pinChosen) {
                     walk.pin_pressed(&field, true);
                 }
                 if (group.open()) {
@@ -1299,8 +1299,8 @@ namespace conjure::editor::ui {
                 props.changeLabel = marks.changeLabel;
                 props.defaultOpen = false;
                 const kit::property_group group(*walk.section, walk.pointer, props);
-                draw_copy_name_menu(group.menu_requested(), COPY_FIELD_NAME_ITEM, walk.field_name());
-                if (group.pin_pressed()) {
+                const bool pinChosen = draw_field_menu(group.menu_requested(), walk.field_name(), marks);
+                if (group.pin_pressed() || pinChosen) {
                     walk.pin_pressed(&field, true);
                 }
                 if (group.open()) {
@@ -1350,8 +1350,8 @@ namespace conjure::editor::ui {
                 props.changeLabel = marks.changeLabel;
                 props.defaultOpen = true;
                 const kit::property_group group(*walk.section, walk.pointer, props);
-                draw_copy_name_menu(group.menu_requested(), COPY_FIELD_NAME_ITEM, walk.field_name());
-                if (group.pin_pressed()) {
+                const bool pinChosen = draw_field_menu(group.menu_requested(), walk.field_name(), marks);
+                if (group.pin_pressed() || pinChosen) {
                     walk.pin_pressed(&field, true);
                 }
                 if (group.open()) {
@@ -1436,8 +1436,8 @@ namespace conjure::editor::ui {
         props.changeLabel = marks.changeLabel;
         props.defaultOpen = true;
         const kit::property_group group(*walk.section, walk.pointer, props);
-        draw_copy_name_menu(group.menu_requested(), COPY_FIELD_NAME_ITEM, walk.field_name());
-        if (group.pin_pressed()) {
+        const bool pinChosen = draw_field_menu(group.menu_requested(), walk.field_name(), marks);
+        if (group.pin_pressed() || pinChosen) {
             walk.pin_pressed(nullptr, true);
         }
         if (!group.open()) {

@@ -2733,7 +2733,8 @@ date below, and since then the approved editor, not the mockup, is the reference
   - the texts are one table in the editor (`editor/core/property_help_texts.h`), so no exported game carries them. A
     field of a game's own module shows its tooltip attribute. A script's fields have no text;
   - the exact name is in the row's context menu: "Copy field name" in the Inspector ("cameraData.nearPlane"), "Copy name
-    in project.json" in the Project settings ("window.width");
+    in project.json" in the Project settings ("window.width"). While the game runs the Inspector's menu also has "Pin
+    value" or "Unpin value" with "Alt+click" beside it (#420, 2026-12-26), greyed where a wider pin keeps the value;
   - a right click anywhere on a row or a group right of its status column opens the menu
     (`menu_requested()`), the indent of a nested row included, also while a text is typed, whose edit then ends as at a
     click elsewhere. A value with a menu of its own (a colour swatch) keeps the click, and a drag asks for none.

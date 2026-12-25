@@ -873,10 +873,10 @@ While playing, the Inspector shows:
   section's header shows one while the section is collapsed, or when the change is to a value none of its rows shows.
   Its tooltip says that Stop puts back the value of before play, and that a pin keeps it.
 
-You can also hold Alt and click anywhere on a row to pin or unpin its value. Alt+click on one number of a vector, such
-as the Y of a position, pins that number alone. Of a script, only its fields can be pinned. On an entity
-created during play, any pin keeps the whole entity, and on a component added during play, any pin keeps the whole
-component.
+You can also hold Alt and click anywhere on a row to pin or unpin its value, or right-click the row and choose **Pin
+value** or **Unpin value**. Alt+click on one number of a vector, such as the Y of a position, pins that number alone.
+Of a script, only its fields can be pinned. On an entity created during play, any pin keeps the whole entity, and on a
+component added during play, any pin keeps the whole component; the menu there says **Pin component**.
 
 The Hierarchy shows two marks at the right edge of each row while playing. The pin means something on the entity is
 pinned, and the dot means it has a change you made that no pin keeps. Hover over them for what they mean.

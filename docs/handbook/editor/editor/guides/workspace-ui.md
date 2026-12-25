@@ -541,8 +541,9 @@ whose field or setting is gone. When you add either, write its text: what the pe
 limits and default where they matter, then when it takes effect, without a name from the code or the file.
 
 The exact name is in the row's context menu instead. "Copy field name" copies the field's path in its component
-("cameraData.nearPlane"). A row of the Inspector's Entity section names the component as well ("layer.index",
-"parent.value"), because that section holds several.
+("cameraData.nearPlane"). While the game runs, the same menu pins or unpins the row's whole value. A row of the
+Inspector's Entity section names the component as well ("layer.index", "parent.value"), because that section holds
+several.
 
 ## Property drawers, gizmo, hierarchy cache
 
@@ -596,9 +597,10 @@ value does not draw as a number:
 For tools of your own, `draw_object(type, object, readOnly, section, walk)` and `draw_json(label, value, readOnly,
 section, walk)` draw a whole value into an open `kit::property_section`. The `property_walk` gives the base path and
 pointer, and its `property_marks` ask the caller for each field's row marks (`property_field { field, path, pointer,
-container, component }`) and report a pin press: the row's status pin, or an Alt+click on the row. An Alt+click on
-one component of a plain vector names that component (`property_field::component`, 0 for x to 3 for w), so the
-caller can pin it alone. The inspector's pins and change dots are drawn this way.
+container, component }`) and report a pin press: the row's status pin, Pin value or Unpin value in its menu, or an
+Alt+click on the row. An Alt+click on one component of a plain vector names that component
+(`property_field::component`, 0 for x to 3 for w), so the caller can pin it alone. The inspector's pins and change
+dots are drawn this way.
 
 `gizmo_controller` drives ImGuizmo: the first manipulated frame opens an undo transaction and caches the selected
 entities' world matrices, every frame with a delta dispatches `component.set_many` on the local transforms
@@ -646,9 +648,11 @@ any panel or client, brings the Persist panel forward without taking the focus (
   value shows the persisted mark. Of a script, only its fields take a pin: the script entry's class and hash and its
   `started` and `created` flags are not values, so they have no toggle. On an entity created during play any pin keeps
   the whole entity, and the entity block says so.
-- **Alt+click.** An Alt+click on a row pins its whole value, or unpins it. On one component of a plain vector
-  (Position's Y; not a colour swatch or a UV rect) it pins that component alone (`transform.position.y`), and only
-  that component shows the persisted mark.
+- **Alt+click.** An Alt+click on a row pins its whole value, or unpins it, as Pin value and Unpin value in the row's
+  menu do; a wider pin greys the entry. In a component added during play, any pin keeps the whole component: the
+  offered pin's tooltip says so and the entry reads Pin component. On one component of a plain vector (Position's Y;
+  not a colour swatch or a UV rect) an Alt+click pins that component alone (`transform.position.y`), and only that
+  component shows the persisted mark.
 - **Changed in play.** The dots compare the component with the scene of before play, for the selected entity only,
   collapsed components included. A running script's `started` and `created` flags, and the class defaults its
   edited form leaves out, do not count.
