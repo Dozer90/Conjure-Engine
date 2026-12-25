@@ -1,6 +1,9 @@
 #include "bindings/entry_support.h"
 
+#include "conjure/bindings/log_category.h"
+
 #include "conjure/core/enum_flags.h"
+#include "conjure/core/log.h"
 #include "conjure/core/math/glm_types.h"
 #include "conjure/core/math/ray.h"
 #include "conjure/core/math/transform.h"
@@ -18,6 +21,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <type_traits>
 #include <variant>
 #include <vector>
 
@@ -25,13 +29,17 @@
 // of physics_world. Every query takes conjure_query_flags (triggers skipped and static bodies hit unless a flag
 // says otherwise) and an entity to ignore. Velocities are read from the rigid_body mirror (the pull writes them),
 // forces queue for the next push, and characters go through character_move /
-// character_ground. This file is built only with CONJURE_WITH_PHYSICS; the stubs cover the group otherwise.
+// character_ground. What is asked of a rigid_body or character_controller that is switched off is dropped
+// with no error and one WARN until it is on again; a velocity set on one stays in the component for then.
+// This file is built only with CONJURE_WITH_PHYSICS; the stubs cover the group otherwise.
 
 using namespace conjure;
 using namespace conjure::bindings;
 using namespace conjure::bindings::detail;
 
 namespace {
+
+    using physics::switched_off_part;
 
     constexpr std::string_view RIGID_BODY = "rigid_body";
     constexpr std::string_view CHARACTER_CONTROLLER = "character_controller";
@@ -146,6 +154,45 @@ namespace {
         return true;
     }
 
+    /// <summary>
+    /// True when physics has the entity's component: it is there and switched on.
+    /// </summary>
+    template <typename ComponentType>
+    [[nodiscard]] bool is_on(ecs::entity target) noexcept {
+        const ecs::world &entities = *active_world();
+        return entities.get_enabled<ComponentType>(target) != nullptr;
+    }
+
+    /// <summary>
+    /// Whether what is asked of a component the entity has can reach physics. False when the component is
+    /// switched off: the entry then does nothing and reports success, so that a script need not look at the
+    /// switch before every call. A WARN names the entity, once until the component is on again, because such a
+    /// script goes on calling. Asked before physics_world, which has another body for such an entity, or none,
+    /// and would refuse the command for that.
+    /// </summary>
+    template <typename ComponentType>
+    [[nodiscard]] bool takes_part(native_function_id id, ecs::entity target, std::string_view componentName) {
+        if (is_on<ComponentType>(target)) {
+            return true;
+        }
+        constexpr bool ASKS_BODY = std::is_same_v<ComponentType, physics::rigid_body>;
+        constexpr switched_off_part PART = ASKS_BODY ? switched_off_part::RIGID_BODY : switched_off_part::CHARACTER;
+        if (!world()->first_dropped_request(target, PART)) {
+            return false;
+        }
+        const ecs::world &entities = *active_world();
+        const scene::name *named = entities.get<scene::name>(target);
+        CONJURE_LOG_WARN(
+          LOG_BINDINGS,
+          "{} does nothing: the {} of '{}' (entity {}) is switched off. This is said once until it is on again.",
+          function_name(id),
+          componentName,
+          named != nullptr ? named->value.to_string() : std::string(),
+          target
+        );
+        return false;
+    }
+
     [[nodiscard]] int32_t finish(native_function_id id, const core::result<void> &outcome) noexcept {
         if (!outcome.has_value()) {
             return fail_entry(id, outcome.get_error());
@@ -175,6 +222,9 @@ namespace {
         const physics::rigid_body *body = entities.get<physics::rigid_body>(target);
         if (body == nullptr) {
             return fail_entry(id, bindings_error::COMPONENT_MISSING, RIGID_BODY);
+        }
+        if (!takes_part<physics::rigid_body>(id, target, RIGID_BODY)) {
+            return 0;
         }
         math::vec3 value = marshal::to_vec3(*force);
         const conjure_force_mode forceMode = static_cast<conjure_force_mode>(mode);
@@ -457,6 +507,13 @@ int32_t conjure::bindings::entries::physics_set_linear_velocity(uint64_t entity,
     // The queued command reaches Jolt at the push; the mirror field answers reads until the next pull. The mirror
     // is written only once the command is queued: the push diffs it, so a refused request must leave it alone.
     const math::vec3 velocity = marshal::to_vec3(*value);
+    if (!is_on<physics::rigid_body>(marshal::to_entity(entity))) {
+        if (!finite_vec3(*value)) {
+            return refuse_vector(ID, "value", *value);
+        }
+        body->linearVelocity = velocity;
+        return 0;
+    }
     const core::result<void> queued = world()->set_linear_velocity(marshal::to_entity(entity), velocity);
     if (!queued.has_value()) {
         return fail_entry(ID, queued.get_error());
@@ -496,6 +553,13 @@ int32_t conjure::bindings::entries::physics_set_angular_velocity(uint64_t entity
     }
     // Mirror after the queue, as in physics_set_linear_velocity.
     const math::vec3 velocity = marshal::to_vec3(*value);
+    if (!is_on<physics::rigid_body>(marshal::to_entity(entity))) {
+        if (!finite_vec3(*value)) {
+            return refuse_vector(ID, "value", *value);
+        }
+        body->angularVelocity = velocity;
+        return 0;
+    }
     const core::result<void> queued = world()->set_angular_velocity(marshal::to_entity(entity), velocity);
     if (!queued.has_value()) {
         return fail_entry(ID, queued.get_error());
@@ -554,6 +618,9 @@ int32_t conjure::bindings::entries::physics_add_torque(uint64_t entity, const co
     if (!active_world()->has<physics::rigid_body>(target)) {
         return fail_entry(ID, bindings_error::COMPONENT_MISSING, RIGID_BODY);
     }
+    if (!takes_part<physics::rigid_body>(ID, target, RIGID_BODY)) {
+        return 0;
+    }
     const math::vec3 value = marshal::to_vec3(*torque);
     if (mode == static_cast<uint8_t>(conjure_force_mode::IMPULSE)) {
         return finish(ID, world()->add_angular_impulse(target, value));
@@ -580,7 +647,13 @@ int32_t conjure::bindings::entries::physics_move_kinematic(uint64_t entity, cons
     }
     conjure_transform scratch = {};
     const auto *pose = storable_pose(ID, *target, scratch, status);
-    return pose != nullptr ? finish(ID, world()->move_kinematic(body, marshal::to_transform(*pose))) : status;
+    if (pose == nullptr) {
+        return status;
+    }
+    if (!takes_part<physics::rigid_body>(ID, body, RIGID_BODY)) {
+        return 0;
+    }
+    return finish(ID, world()->move_kinematic(body, marshal::to_transform(*pose)));
 }
 
 int32_t conjure::bindings::entries::physics_teleport(uint64_t entity, const conjure_transform *target) {
@@ -602,7 +675,13 @@ int32_t conjure::bindings::entries::physics_teleport(uint64_t entity, const conj
     }
     conjure_transform scratch = {};
     const auto *pose = storable_pose(ID, *target, scratch, status);
-    return pose != nullptr ? finish(ID, world()->teleport(body, marshal::to_transform(*pose))) : status;
+    if (pose == nullptr) {
+        return status;
+    }
+    if (!takes_part<physics::rigid_body>(ID, body, RIGID_BODY)) {
+        return 0;
+    }
+    return finish(ID, world()->teleport(body, marshal::to_transform(*pose)));
 }
 
 int32_t conjure::bindings::entries::physics_is_sleeping(uint64_t entity) {
@@ -635,6 +714,9 @@ int32_t conjure::bindings::entries::physics_wake(uint64_t entity) {
     }
     if (!active_world()->has<physics::rigid_body>(body)) {
         return fail_entry(ID, bindings_error::COMPONENT_MISSING, RIGID_BODY);
+    }
+    if (!takes_part<physics::rigid_body>(ID, body, RIGID_BODY)) {
+        return 0;
     }
     return finish(ID, world()->wake(body));
 }
@@ -735,6 +817,9 @@ int32_t conjure::bindings::entries::physics_character_move(uint64_t entity, cons
     if (controller == nullptr) {
         return status;
     }
+    if (!takes_part<physics::character_controller>(ID, marshal::to_entity(entity), CHARACTER_CONTROLLER)) {
+        return 0;
+    }
     // The component velocity is written only once the move is queued: the step feeds it to Jolt whenever no
     // move is waiting, so a refused request (non-finite, queue full, not a character) must leave it alone.
     const math::vec3 desired = marshal::to_vec3(*velocity);
@@ -757,6 +842,10 @@ int32_t conjure::bindings::entries::physics_character_is_grounded(uint64_t entit
       component_for_read<physics::character_controller>(ID, entity, CHARACTER_CONTROLLER, status);
     if (controller == nullptr) {
         return status;
+    }
+    if (!is_on<physics::character_controller>(marshal::to_entity(entity))) {
+        // There is no character, so it stands on nothing. The component still says where it stood last.
+        return 0;
     }
     const std::optional<physics::ground_state> ground = world()->character_ground(marshal::to_entity(entity));
     const physics::ground_state state = ground.has_value() ? *ground : controller->ground;

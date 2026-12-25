@@ -202,6 +202,14 @@ class CONJURE_API physics_world
 
 <p>Removes the observers, destroys every body and removes the <code><a href="../../scene/components/interpolated-transform.html">interpolated_transform</a></code> components physics added; pending synthesised exits are discarded. The ECS world must not be locked.</p>
 
+#### `first_dropped_request` {#function-first-dropped-request}
+
+<div class="function-declaration" id="function-first-dropped-request-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> first_dropped_request(
+    <a href="../../ecs/entity/entity.html">ecs::entity</a> target,
+    <a href="../physics-world.html#symbol-switched-off-part">switched_off_part</a> part);</code></pre></div>
+
+<p>For a caller that drops what is asked of an entity because <code>part</code> of it is switched off: <code>true</code> when the log should say so, which is once until the part was on again or the entity is gone. A script may ask in every fixed step.</p>
+
 #### `gravity` {#function-gravity}
 
 <div class="function-declaration" id="function-gravity-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/math/glm-types.html#symbol-vec3">math::vec3</a> gravity() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>

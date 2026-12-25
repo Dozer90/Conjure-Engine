@@ -25,6 +25,19 @@ kind: header
 |---|---|
 | [`physics_world`](physics-world/physics-world.md) | One Jolt world bound to one <code><a href="../ecs/world/world.html">ecs::world</a></code>. Non-copyable and non-movable: the Jolt listeners hold its address. Owner-thread calls (the thread that constructed the world) are attach, detach, the step pipeline and the queued body API; queries run from any thread while no step runs. |
 
+## Enumerations
+
+### `switched_off_part` {#symbol-switched-off-part}
+
+```cpp
+enum class switched_off_part : u8 {
+    RIGID_BODY = 0,
+    CHARACTER
+};
+```
+
+What is switched off when a request about an entity is dropped (<code>physics_world::first_dropped_request</code>).
+
 ## Forward Declarations
 
 ### `body_command` {#symbol-body-command}

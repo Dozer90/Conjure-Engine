@@ -35,14 +35,15 @@ namespace {
 }
 
 core::result<void> register_components(ecs::component_registry &registry) {
-    CONJURE_TRY(registry.register_component<rigid_body>());
-    CONJURE_TRY(registry.register_component<box_collider>());
-    CONJURE_TRY(registry.register_component<sphere_collider>());
-    CONJURE_TRY(registry.register_component<capsule_collider>());
-    CONJURE_TRY(registry.register_component<convex_collider>());
-    CONJURE_TRY(registry.register_component<mesh_collider>());
-    CONJURE_TRY(registry.register_component<physics_material>());
-    CONJURE_TRY(registry.register_component<character_controller>());
+    constexpr ecs::component_flags SWITCHABLE = ecs::component_flags::SWITCHABLE;
+    CONJURE_TRY(registry.register_component<rigid_body>(SWITCHABLE));
+    CONJURE_TRY(registry.register_component<box_collider>(SWITCHABLE));
+    CONJURE_TRY(registry.register_component<sphere_collider>(SWITCHABLE));
+    CONJURE_TRY(registry.register_component<capsule_collider>(SWITCHABLE));
+    CONJURE_TRY(registry.register_component<convex_collider>(SWITCHABLE));
+    CONJURE_TRY(registry.register_component<mesh_collider>(SWITCHABLE));
+    CONJURE_TRY(registry.register_component<physics_material>(SWITCHABLE));
+    CONJURE_TRY(registry.register_component<character_controller>(SWITCHABLE));
     return core::result<void>::success();
 }
 

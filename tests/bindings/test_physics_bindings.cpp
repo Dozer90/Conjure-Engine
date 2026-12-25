@@ -22,12 +22,15 @@
 #include "conjure/scene/components.h"
 #include "conjure/scene/scene.h"
 #include "conjure/scene/scene_manager.h"
+#include "conjure/scene/scene_snapshot.h"
 #include "conjure/scripting/script_component.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <limits>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -1093,6 +1096,246 @@ TEST_SUITE("bindings/physics_bindings") {
         // An unknown layer is NOT_FOUND in every layer entry (15_bindings.md 2.2), as in physics_layer_name.
         CHECK(api.physics_layers_collide(0, 3) == to_status(bindings_error::NOT_FOUND));
         CHECK(api.physics_layers_collide(-1, 0) == to_status(bindings_error::NOT_FOUND));
+    }
+
+    TEST_CASE("physics - what is asked of a component that is switched off does nothing and says so") {
+        log_capture logs = {};
+        physics_fixture fixture = {};
+        conjure_native_api &api = fixture.base.api();
+        ecs::world &world = fixture.base.world;
+        const ecs::component_id rigidBody = world.registry().id_of<physics::rigid_body>();
+        const ecs::component_id controller = world.registry().id_of<physics::character_controller>();
+        const ecs::entity crate = fixture.spawn_box(math::vec3(0.0f, 10.0f, 0.0f));
+        const ecs::entity lift = fixture.spawn_box(math::vec3(5.0f, 10.0f, 0.0f), physics::motion_type::KINEMATIC);
+        const ecs::entity walker = fixture.spawn_character(math::vec3(10.0f, 10.0f, 0.0f));
+        const std::array<ecs::entity, 3> targets = {crate, lift, walker};
+        bool pushed = false;
+        SUBCASE("before its first step") {
+        }
+        SUBCASE("while it is simulated") {
+            fixture.run_steps(1);
+            pushed = true;
+        }
+        CAPTURE(pushed);
+        CONJURE_REQUIRE_OK(world.set_component_enabled(crate, rigidBody, false));
+        CONJURE_REQUIRE_OK(world.set_component_enabled(lift, rigidBody, false));
+        CONJURE_REQUIRE_OK(world.set_component_enabled(walker, controller, false));
+        std::array<math::vec3, 3> places = {};
+        const auto place_of = [&world](ecs::entity target) {
+            const scene::local_transform *local = world.get<scene::local_transform>(target);
+            REQUIRE(local != nullptr);
+            return local->position;
+        };
+        for (usize index = 0; index < targets.size(); ++index) {
+            places[index] = place_of(targets[index]);
+        }
+
+        const auto said = [&logs](std::string_view entry, std::string_view component) {
+            u32 count = 0;
+            for (const std::string &message : logs.messages(core::log_level::WARN)) {
+                if (message.starts_with(entry) && message.find(component) != std::string::npos
+                  && message.find("is switched off") != std::string::npos) {
+                    ++count;
+                }
+            }
+            logs.clear();
+            return count;
+        };
+        // Each call below is the first since the component was on, so each says what it does.
+        const auto renew = [&](ecs::entity target, ecs::component_id component) {
+            CONJURE_REQUIRE_OK(world.set_component_enabled(target, component, true));
+            CONJURE_REQUIRE_OK(world.set_component_enabled(target, component, false));
+        };
+        logs.clear();
+        const conjure_vec3 push = {50.0f, 0.0f, 0.0f};
+        const conjure_vec3 point = {0.0f, 10.0f, 0.5f};
+        const uint8_t impulse = static_cast<uint8_t>(conjure_force_mode::IMPULSE);
+        const uint8_t change = static_cast<uint8_t>(conjure_force_mode::VELOCITY_CHANGE);
+        conjure_transform away = {};
+        away.position = {100.0f, 100.0f, 100.0f};
+        away.rotation = {0.0f, 0.0f, 0.0f, 1.0f};
+        away.scale = {1.0f, 1.0f, 1.0f};
+        CHECK(api.physics_add_force(crate.to_u64(), &push, impulse) == 0);
+        CHECK(said("physics_add_force ", "rigid_body") == 1);
+        renew(crate, rigidBody);
+        CHECK(api.physics_add_force(crate.to_u64(), &push, change) == 0);
+        CHECK(said("physics_add_force ", "rigid_body") == 1);
+        renew(crate, rigidBody);
+        CHECK(api.physics_add_force_at(crate.to_u64(), &push, &point, impulse) == 0);
+        CHECK(said("physics_add_force_at ", "rigid_body") == 1);
+        renew(crate, rigidBody);
+        CHECK(api.physics_add_torque(crate.to_u64(), &push, impulse) == 0);
+        CHECK(said("physics_add_torque ", "rigid_body") == 1);
+        renew(crate, rigidBody);
+        CHECK(api.physics_wake(crate.to_u64()) == 0);
+        CHECK(said("physics_wake ", "rigid_body") == 1);
+        renew(crate, rigidBody);
+        CHECK(api.physics_teleport(crate.to_u64(), &away) == 0);
+        CHECK(said("physics_teleport ", "rigid_body") == 1);
+        CHECK(api.physics_move_kinematic(lift.to_u64(), &away) == 0);
+        CHECK(said("physics_move_kinematic ", "rigid_body") == 1);
+        CHECK(api.physics_character_move(walker.to_u64(), &push) == 0);
+        CHECK(said("physics_character_move ", "character_controller") == 1);
+        // The kind of body does not come into it: a crate that is off is no wrong target of a kinematic move.
+        renew(crate, rigidBody);
+        CHECK(api.physics_move_kinematic(crate.to_u64(), &away) == 0);
+        CHECK(said("physics_move_kinematic ", "rigid_body") == 1);
+        CHECK(api.physics_character_is_grounded(walker.to_u64()) == 0);
+        // What a script got wrong is still an error.
+        CHECK(api.physics_add_force(crate.to_u64(), nullptr, impulse) == to_status(bindings_error::INVALID_ARGUMENT));
+        CHECK(api.physics_character_move(crate.to_u64(), &push) == to_status(bindings_error::COMPONENT_MISSING));
+
+        fixture.run_steps(5);
+        for (usize index = 0; index < targets.size(); ++index) {
+            CAPTURE(index);
+            CHECK(place_of(targets[index]) == places[index]);
+        }
+        CHECK(fixture.base.physics->stats().droppedCommands == 0);
+    }
+
+    TEST_CASE("physics - calls on a component that is off are told once until it is on again") {
+        // A script pushes in every fixed step while somebody switches the Rigid Body off in the running game.
+        log_capture logs = {};
+        physics_fixture fixture = {};
+        conjure_native_api &api = fixture.base.api();
+        ecs::world &world = fixture.base.world;
+        scene::scene &active = fixture.base.active();
+        const ecs::component_id rigidBody = world.registry().id_of<physics::rigid_body>();
+        const ecs::component_id controller = world.registry().id_of<physics::character_controller>();
+        const auto add_crate = [&](std::string_view name) {
+            const ecs::entity crate = fixture.base.create(name);
+            CONJURE_REQUIRE_OK(world.add<physics::rigid_body>(crate));
+            CONJURE_REQUIRE_OK(world.add<physics::box_collider>(crate));
+            return crate;
+        };
+        const ecs::entity crate = add_crate("crate");
+        const ecs::entity barrel = add_crate("barrel");
+        const core::result<scene::scene_snapshot> before = scene::capture(active);
+        CONJURE_REQUIRE_OK(before);
+        const conjure_vec3 push = {0.0f, 5.0f, 0.0f};
+        const uint8_t force = static_cast<uint8_t>(conjure_force_mode::FORCE);
+        const auto push_often = [&](ecs::entity target, u32 steps) {
+            for (u32 step = 0; step < steps; ++step) {
+                CHECK(api.physics_add_force(target.to_u64(), &push, force) == 0);
+                fixture.run_steps(1);
+            }
+        };
+        const auto told = [&logs](std::string_view text) {
+            const std::vector<std::string> warnings = logs.messages(core::log_level::WARN);
+            return std::count_if(warnings.begin(), warnings.end(), [text](const std::string &line) {
+                return line.find(text) != std::string::npos;
+            });
+        };
+        const auto enable = [&world](ecs::entity target, ecs::component_id component, bool enabled) {
+            CONJURE_REQUIRE_OK(world.set_component_enabled(target, component, enabled));
+        };
+        constexpr std::string_view CRATE = "the rigid_body of 'crate'";
+        constexpr std::string_view BARREL = "the rigid_body of 'barrel'";
+        fixture.run_steps(1);
+        logs.clear();
+        enable(crate, rigidBody, false);
+        enable(barrel, rigidBody, false);
+        push_often(crate, 100);
+        CHECK(api.physics_wake(crate.to_u64()) == 0);
+        CHECK(told(CRATE) == 1);
+        CHECK(told("is switched off. This is said once until it is on again.") == 1);
+        push_often(barrel, 10);
+        push_often(crate, 10);
+        CHECK(told(BARREL) == 1);
+        CHECK(told(CRATE) == 1);
+
+        SUBCASE("on for some steps in between") {
+            enable(crate, rigidBody, true);
+            push_often(crate, 3);
+            enable(crate, rigidBody, false);
+            push_often(crate, 10);
+            push_often(barrel, 10);
+            CHECK(told(CRATE) == 2);
+            CHECK(told(BARREL) == 1);
+        }
+        SUBCASE("on and off between two calls") {
+            enable(crate, rigidBody, true);
+            enable(crate, rigidBody, false);
+            push_often(crate, 10);
+            CHECK(told(CRATE) == 2);
+        }
+        SUBCASE("the character beside it has a line of its own") {
+            CONJURE_REQUIRE_OK(world.add<physics::character_controller>(crate));
+            enable(crate, controller, false);
+            for (u32 step = 0; step < 10; ++step) {
+                CHECK(api.physics_character_move(crate.to_u64(), &push) == 0);
+                push_often(crate, 1);
+            }
+            CHECK(told("the character_controller of 'crate'") == 1);
+            CHECK(told(CRATE) == 1);
+        }
+        SUBCASE("in the next run of the game, which starts with the scene that is restored") {
+            CONJURE_REQUIRE_OK(scene::restore(active, before.value()));
+            const ecs::entity again = active.find_path("crate");
+            REQUIRE_FALSE(again.is_null());
+            enable(again, rigidBody, false);
+            push_often(again, 10);
+            CHECK(told(CRATE) == 2);
+        }
+    }
+
+    TEST_CASE("physics - a character that is off stands on nothing") {
+        physics_fixture fixture = {};
+        conjure_native_api &api = fixture.base.api();
+        ecs::world &world = fixture.base.world;
+        const ecs::component_id controller = world.registry().id_of<physics::character_controller>();
+        static_cast<void>(fixture.spawn_ground());
+        const ecs::entity walker = fixture.spawn_character(math::vec3(0.0f, 0.05f, 0.0f));
+        fixture.run_steps(30);
+        REQUIRE(api.physics_character_is_grounded(walker.to_u64()) == 1);
+        CONJURE_REQUIRE_OK(world.set_component_enabled(walker, controller, false));
+        CHECK(api.physics_character_is_grounded(walker.to_u64()) == 0);
+        fixture.run_steps(2);
+        CHECK(api.physics_character_is_grounded(walker.to_u64()) == 0);
+        CONJURE_REQUIRE_OK(world.set_component_enabled(walker, controller, true));
+        fixture.run_steps(5);
+        CHECK(api.physics_character_is_grounded(walker.to_u64()) == 1);
+    }
+
+    TEST_CASE("physics - a velocity set on a rigid_body that is off is kept for when it is on again") {
+        log_capture logs = {};
+        physics_fixture fixture = {};
+        conjure_native_api &api = fixture.base.api();
+        ecs::world &world = fixture.base.world;
+        const ecs::component_id rigidBody = world.registry().id_of<physics::rigid_body>();
+        const ecs::entity crate = fixture.spawn_box(math::vec3(0.0f, 10.0f, 0.0f));
+        fixture.run_steps(1);
+        CONJURE_REQUIRE_OK(world.set_component_enabled(crate, rigidBody, false));
+        fixture.run_steps(1);
+        logs.clear();
+        const conjure_vec3 velocity = {3.0f, 0.0f, 0.0f};
+        const conjure_vec3 spin = {0.0f, 2.0f, 0.0f};
+        const conjure_vec3 poisoned = {std::numeric_limits<f32>::quiet_NaN(), 0.0f, 0.0f};
+        CHECK(api.physics_set_linear_velocity(crate.to_u64(), &velocity) == 0);
+        CHECK(api.physics_set_angular_velocity(crate.to_u64(), &spin) == 0);
+        CHECK(
+          api.physics_set_linear_velocity(crate.to_u64(), &poisoned) == to_status(bindings_error::INVALID_ARGUMENT)
+        );
+        CHECK(
+          api.physics_set_angular_velocity(crate.to_u64(), &poisoned) == to_status(bindings_error::INVALID_ARGUMENT)
+        );
+        fixture.run_steps(5);
+        conjure_vec3 read = {};
+        CHECK(api.physics_get_linear_velocity(crate.to_u64(), &read) == 0);
+        CHECK(read.x == 3.0f);
+        CHECK(api.physics_get_angular_velocity(crate.to_u64(), &read) == 0);
+        CHECK(read.y == 2.0f);
+        // What stands still is asleep, as an object with colliders and no rigid_body is.
+        CHECK(api.physics_is_sleeping(crate.to_u64()) == 1);
+        CHECK(logs.count(core::log_level::WARN) == 0);
+
+        CONJURE_REQUIRE_OK(world.set_component_enabled(crate, rigidBody, true));
+        fixture.run_steps(1);
+        CHECK(api.physics_get_linear_velocity(crate.to_u64(), &read) == 0);
+        CHECK(read.x == doctest::Approx(3.0f).epsilon(0.05));
+        CHECK(api.physics_get_angular_velocity(crate.to_u64(), &read) == 0);
+        CHECK(read.y == doctest::Approx(2.0f).epsilon(0.1));
+        CHECK(api.physics_is_sleeping(crate.to_u64()) == 0);
     }
 
     TEST_CASE("physics - character move and grounded") {

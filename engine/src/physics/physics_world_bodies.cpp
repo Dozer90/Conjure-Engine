@@ -245,7 +245,7 @@ void physics_world::state::on_component_added(ecs::entity target, ecs::component
         // also writes that body's first poses, and a component queued by the same push would not be there
         // for them. The push takes it away again from an entity it finds no body for (#349: park, and
         // create_body and create_character where they return without one).
-        const rigid_body *body = read<rigid_body>(target);
+        const rigid_body *body = read_counting<rigid_body>(target);
         if (body != nullptr && body->motionType != motion_type::STATIC) {
             add_interpolated(target, deferred);
         }
@@ -257,6 +257,12 @@ void physics_world::state::on_component_removed(
   ecs::component_id id,
   ecs::command_buffer &deferred
 ) {
+    // Only what is on can go, or be switched off.
+    if (id == ids.rigidBody) {
+        forget_told_off(target, switched_off_part::RIGID_BODY);
+    } else if (id == ids.character) {
+        forget_told_off(target, switched_off_part::CHARACTER);
+    }
     body_record *row = find_row(target);
     if (id == ids.parent) {
         if (row != nullptr) {
@@ -271,7 +277,7 @@ void physics_world::state::on_component_removed(
         }
         return;
     }
-    ecs::component_mask remaining = world->mask_of(target);
+    ecs::component_mask remaining = world->active_mask_of(target);
     remaining.clear(id);
     const bool bodyRemains = remaining.test(ids.rigidBody) || remaining.test(ids.character) || remaining.test(ids.box)
       || remaining.test(ids.sphere) || remaining.test(ids.capsule) || remaining.test(ids.convex)
@@ -294,7 +300,7 @@ void physics_world::state::on_component_removed(
         // when the push makes no body.
         destroy_body(static_cast<u32>(row - records.data()), nullptr, true);
         mark_pending_create(target);
-        const rigid_body *body = read<rigid_body>(target);
+        const rigid_body *body = read_counting<rigid_body>(target);
         if (body == nullptr || body->motionType == motion_type::STATIC) {
             remove_interpolated(target, deferred);
         }
@@ -307,8 +313,20 @@ void physics_world::state::on_component_removed(
     mark_rebuild(target, record_dirty_flags::SHAPE | record_dirty_flags::PROPERTIES | record_dirty_flags::MOTION);
 }
 
+void physics_world::state::forget_told_off(ecs::entity target, switched_off_part part) noexcept {
+    if (toldOff.empty()) {
+        return;
+    }
+    if (const auto told = toldOff.find(target); told != toldOff.end()) {
+        told->second &= ~(1u << static_cast<u32>(part));
+    }
+}
+
 void physics_world::state::on_entity_destroyed(ecs::entity target, ecs::command_buffer &deferred) {
     CONJURE_UNUSED(deferred);
+    if (!toldOff.empty()) {
+        toldOff.erase(target);
+    }
     body_record *row = find_row(target);
     if (row != nullptr) {
         // The entity dies right after this callback, so no interpolated_transform edit is queued.
@@ -555,11 +573,11 @@ shape_build_input physics_world::state::gather_colliders(
     input.entity = target;
     input.motion = motion;
     input.scale = scale;
-    input.box = read<box_collider>(target);
-    input.sphere = read<sphere_collider>(target);
-    input.capsule = read<capsule_collider>(target);
-    input.convex = read<convex_collider>(target);
-    input.mesh = read<mesh_collider>(target);
+    input.box = read_counting<box_collider>(target);
+    input.sphere = read_counting<sphere_collider>(target);
+    input.capsule = read_counting<capsule_collider>(target);
+    input.convex = read_counting<convex_collider>(target);
+    input.mesh = read_counting<mesh_collider>(target);
     return input;
 }
 
@@ -600,8 +618,8 @@ math::transform physics_world::state::compose_world_pose(ecs::entity target) con
 }
 
 bool physics_world::state::create_body(ecs::entity target, ecs::command_buffer &deferred) {
-    const character_controller *controller = read<character_controller>(target);
-    const rigid_body *body = read<rigid_body>(target);
+    const character_controller *controller = read_counting<character_controller>(target);
+    const rigid_body *body = read_counting<rigid_body>(target);
     if (controller != nullptr) {
         if (body != nullptr) {
             CONJURE_LOG_WARN(
@@ -620,7 +638,10 @@ bool physics_world::state::create_body(ecs::entity target, ecs::command_buffer &
     const shape_build_result built = build_shape(input, shapes);
     if (!built.hasCollider) {
         if (body == nullptr) {
-            // Nothing defines a body any more: the pending entry is dropped.
+            // Nothing defines a body any more: the pending entry is dropped, and what its rigid_body or
+            // character_controller brought goes with it, or the entity would be drawn from a pose that nothing
+            // writes again.
+            remove_interpolated(target, deferred);
             rowOfEntity.erase(target);
             return false;
         }
@@ -648,7 +669,7 @@ bool physics_world::state::create_body(ecs::entity target, ecs::command_buffer &
     const rigid_body defaults = implicit_static_defaults();
     const rigid_body &authored = body == nullptr ? defaults : *body;
     const u8 layer = resolve_layer(target, authored.layer);
-    const physics_material *material = read<physics_material>(target);
+    const physics_material *material = read_counting<physics_material>(target);
     const physics_material surface = material == nullptr ? physics_material() : *material;
 
     // A static trigger is a kinematic body to Jolt but keeps the static object layer: the layer table never
@@ -1045,7 +1066,7 @@ void physics_world::state::destroy_all_bodies() {
 
 void physics_world::state::apply_body_properties(body_record &row, const rigid_body &body) {
     JPH::BodyInterface &bodies = physicsSystem->GetBodyInterface();
-    const physics_material *material = read<physics_material>(row.entity);
+    const physics_material *material = read_counting<physics_material>(row.entity);
     const physics_material surface = material == nullptr ? physics_material() : *material;
     bodies.SetFriction(row.bodyId, surface.friction);
     bodies.SetRestitution(row.bodyId, surface.restitution);
@@ -1246,14 +1267,14 @@ void physics_world::state::apply_rebuilds(ecs::command_buffer &deferred) {
         row->dirty = record_dirty_flags::NONE;
 
         if (row->kind == record_kind::CHARACTER) {
-            const character_controller *controller = read<character_controller>(target);
+            const character_controller *controller = read_counting<character_controller>(target);
             if (controller != nullptr) {
                 rebuild_character(*row, *controller);
             }
             continue;
         }
 
-        const rigid_body *body = read<rigid_body>(target);
+        const rigid_body *body = read_counting<rigid_body>(target);
         const rigid_body defaults = implicit_static_defaults();
         const rigid_body &authored = body == nullptr ? defaults : *body;
         if (body == nullptr && !row->implicitStatic) {

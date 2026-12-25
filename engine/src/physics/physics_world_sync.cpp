@@ -1032,7 +1032,7 @@ void physics_world::state::pull_parented_rows() {
         if (row.movesWithTransform) {
             // As in pull_chunk: only the velocity of its last move (#358).
             const JPH::Body *carried = joltBodies.TryGetBody(row.bodyId);
-            const rigid_body *shownNow = carried != nullptr ? read<rigid_body>(row.entity) : nullptr;
+            const rigid_body *shownNow = carried != nullptr ? read_counting<rigid_body>(row.entity) : nullptr;
             if (shownNow != nullptr && carried_velocity_differs(*carried, *shownNow)) {
                 rigid_body *shown = write<rigid_body>(row.entity);
                 if (shown != nullptr) {
@@ -1049,7 +1049,9 @@ void physics_world::state::pull_parented_rows() {
         if (joltBody == nullptr) {
             continue;
         }
-        rigid_body *body = write<rigid_body>(row.entity);
+        // Null too for a rigid_body that a system switched off since the push: its entity stays where it is, and
+        // the next push replaces the body.
+        rigid_body *body = write_counting<rigid_body>(row.entity);
         if (body == nullptr || !world->has_raw(row.entity, ids.localTransform)) {
             continue;
         }
@@ -1100,7 +1102,7 @@ void physics_world::state::clear_frozen_velocities() {
             continue;
         }
         const math::vec3 none = math::vec3(0.0f);
-        const rigid_body *shown = read<rigid_body>(target);
+        const rigid_body *shown = read_counting<rigid_body>(target);
         if (shown == nullptr || (shown->linearVelocity == none && shown->angularVelocity == none)) {
             // Nothing to take back: writing would only stamp the chunk.
             continue;

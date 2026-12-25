@@ -39,6 +39,7 @@ conjure_add_test_module(physics
         test_register.cpp
         test_resting_bodies.cpp
         test_rigid_body.cpp
+        test_switched_off.cpp
     # The bridge cases (#298, test_jolt_job_system) and the collector cases drive Jolt types directly.
     DEPS conjure::thirdparty::jolt
     TIMEOUT 300

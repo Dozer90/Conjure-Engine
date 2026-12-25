@@ -11,6 +11,7 @@
 #include "conjure/assets/assets_error.h"
 #include "conjure/assets/cooked_blob.h"
 #include "conjure/core/json/document.h"
+#include "conjure/core/math/ray.h"
 #include "conjure/core/vfs/memory_file_system.h"
 #include "conjure/physics/collision_mesh_asset.h"
 #include "conjure/physics/components.h"
@@ -23,6 +24,7 @@
 #include <cmath>
 #include <cstring>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -700,6 +702,41 @@ TEST_SUITE("physics/collision_mesh_asset") {
         REQUIRE(mesh != nullptr);
         CHECK(mesh->has_shapes());
         CHECK(mesh->triangle_count() == 12);
+    }
+
+    TEST_CASE("switched off - a mesh_collider is solid while the rigid_body beside it is off") {
+        // Jolt has no moving mesh, so on a DYNAMIC body the collider is left out and there is no body at all.
+        const loaded_mesh loaded(box_mesh(math::vec3(0.5f)));
+        core::jobs::job_system jobs = {};
+        physics_fixture fixture(jobs);
+        const ecs::entity prop = fixture.create_at(math::vec3(0.0f, 2.0f, 0.0f));
+        CONJURE_REQUIRE_OK(fixture.world.add<physics::rigid_body>(prop));
+        physics::mesh_collider mesh = {};
+        mesh.mesh = loaded.ref();
+        CONJURE_REQUIRE_OK(fixture.world.add<physics::mesh_collider>(prop, mesh));
+        const ecs::component_id rigidBody = fixture.registry.id_of<physics::rigid_body>();
+        testing::log_capture logs = {};
+        fixture.run_steps(2);
+        REQUIRE_FALSE(fixture.physics.has_body(prop));
+        REQUIRE(warnings_with(logs, "UNSUPPORTED_SHAPE_FOR_MOTION") == 1);
+
+        CONJURE_REQUIRE_OK(fixture.world.set_component_enabled(prop, rigidBody, false));
+        fixture.run_steps(5);
+        CHECK(fixture.physics.has_body(prop));
+        math::ray down = {};
+        down.origin = math::vec3(0.1f, 10.0f, 0.2f);
+        down.direction = math::vec3(0.0f, -1.0f, 0.0f);
+        const std::optional<physics::raycast_hit> hit = fixture.physics.raycast(down, 100.0f);
+        REQUIRE(hit.has_value());
+        CHECK(hit->entity == prop);
+        CHECK(hit->point.y == doctest::Approx(2.5f));
+        CHECK(fixture.transform_position(prop) == math::vec3(0.0f, 2.0f, 0.0f));
+        CHECK(warnings_with(logs, "UNSUPPORTED_SHAPE_FOR_MOTION") == 1);
+
+        CONJURE_REQUIRE_OK(fixture.world.set_component_enabled(prop, rigidBody, true));
+        fixture.run_steps(2);
+        CHECK_FALSE(fixture.physics.has_body(prop));
+        CHECK(warnings_with(logs, "UNSUPPORTED_SHAPE_FOR_MOTION") == 2);
     }
 
     TEST_CASE("collision_mesh_asset - a sphere dropped on a ramp mesh slides and lands at the analytic x") {

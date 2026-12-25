@@ -287,11 +287,11 @@ bool physics_world::state::is_awake(const body_record &row) const noexcept {
 }
 
 command_target physics_world::state::target_of_components(ecs::entity target) const noexcept {
-    if (read<character_controller>(target) != nullptr) {
+    if (read_counting<character_controller>(target) != nullptr) {
         // The character wins over a rigid_body on the same entity (CONFLICTING_BODY_COMPONENTS).
         return command_target::CHARACTER;
     }
-    const rigid_body *body = read<rigid_body>(target);
+    const rigid_body *body = read_counting<rigid_body>(target);
     if (body == nullptr) {
         return command_target::STATIC_BODY;
     }
@@ -463,7 +463,7 @@ core::result<void> physics_world::attach(ecs::world &target) {
         ecs::query_desc colliderDesc = {};
         colliderDesc.with.set(colliderKinds[kind]);
         for (usize earlier = 0; earlier < kind; ++earlier) {
-            colliderDesc.without.set(colliderKinds[earlier]);
+            colliderDesc.withoutEnabled.set(colliderKinds[earlier]);
         }
         for (const ecs::component_id collider : colliderKinds) {
             colliderDesc.changed.set(collider);
@@ -479,7 +479,7 @@ core::result<void> physics_world::attach(ecs::world &target) {
     // Entities that already carry body components (a scene loaded before the attach) are created at
     // the next push like everything else.
     for (ecs::archetype *archetype : target.archetypes()) {
-        const ecs::component_mask &mask = archetype->mask();
+        const ecs::component_mask &mask = archetype->active_mask();
         const bool defining = mask.test(ids.rigidBody) || mask.test(ids.character) || mask.test(ids.box)
           || mask.test(ids.sphere) || mask.test(ids.capsule) || mask.test(ids.convex) || mask.test(ids.mesh);
         if (!defining) {
@@ -533,6 +533,7 @@ void physics_world::detach() {
     mState->kinematicMoves.clear();
     mState->endedMoves.clear();
     mState->frozenVelocities.clear();
+    mState->toldOff.clear();
 }
 
 bool physics_world::is_attached() const noexcept {
@@ -546,6 +547,18 @@ bool physics_world::is_attached() const noexcept {
 
 bool physics_world::has_body(ecs::entity target) const noexcept {
     return mState->find_row(target) != nullptr;
+}
+
+bool physics_world::first_dropped_request(ecs::entity target, switched_off_part part) {
+    if (mState->world == nullptr) {
+        // Nothing would hear that the part is on again.
+        return true;
+    }
+    const u32 bit = 1u << static_cast<u32>(part);
+    u32 &told = mState->toldOff[target];
+    const bool first = (told & bit) == 0;
+    told |= bit;
+    return first;
 }
 
 core::result<void> physics_world::add_force(ecs::entity target, const math::vec3 &force) {
@@ -888,7 +901,7 @@ core::result<void> physics_world::validate() const {
             }
         }
         if (s.world != nullptr && row.kind == record_kind::BODY) {
-            const rigid_body *body = s.read<rigid_body>(row.entity);
+            const rigid_body *body = s.read_counting<rigid_body>(row.entity);
             if (body != nullptr && body->layer >= s.settings.layers.count()) {
                 return core::make_error(
                   physics_error::UNKNOWN_LAYER,

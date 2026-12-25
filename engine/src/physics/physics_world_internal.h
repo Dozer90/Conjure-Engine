@@ -46,6 +46,11 @@
 // ROW_BLOCK entity-index steps when a body lands on an index beyond the table (body creation, where Jolt
 // allocates the body anyway), and the pull never grows it. A reserve by body count would buy nothing, and
 // the ecs world exposes no entity capacity to reserve from, so the table starts empty.
+//
+// A physics component that is switched off (component_flags::SWITCHABLE) is to physics as if the entity did
+// not have it: a rigid_body that is off leaves colliders that make a static body, a collider that is off is
+// not in the shape, a character that is off is gone. The observers get REMOVED and ADDED for the switch, the
+// queries leave out what is off, and every other read goes through read_counting() or write_counting().
 
 namespace conjure::physics {
 
@@ -339,8 +344,8 @@ namespace conjure::physics {
         std::optional<ecs::query> characterChangeQuery = std::nullopt;
         // Code sweep F058: the chunks whose colliders, physics_material or local_transform were stamped. A
         // query asks for all of its 'with' components, so "any collider" takes one query per collider kind:
-        // query k asks for kind k without the kinds before it (box, sphere, capsule, convex, mesh), which
-        // makes the five disjoint and visits a chunk once however many colliders its entities carry.
+        // query k asks for kind k without the kinds before it (box, sphere, capsule, convex, mesh) being on,
+        // which makes the five disjoint and visits a chunk once however many colliders its entities carry.
         std::array<std::optional<ecs::query>, COLLIDER_KIND_COUNT> colliderChangeQueries = {};
 
         // Records. rowOfEntity holds every entity the world knows (live rows and the three markers);
@@ -355,6 +360,9 @@ namespace conjure::physics {
         // The PARKED_ROW entities and what each failed with. Nothing walks it in a push: an entry leaves when
         // its entity's components, a collider or motion type edit or an asset reload change what it holds.
         core::flat_hash_map<ecs::entity, parked_body> parked = {};
+        // What first_dropped_request has answered for, one bit for each switched_off_part. The observers clear a
+        // bit when its part is on again, so nobody looks here for an entity whose parts are on.
+        core::flat_hash_map<ecs::entity, u32> toldOff = {};
         std::vector<ecs::entity> pendingRebuild = {};   // rows with dirty != NONE (the row is the truth)
         u32 liveRows = 0;                                // rows holding a body or character
         std::vector<body_command> commands = {};
@@ -478,6 +486,23 @@ namespace conjure::physics {
             return world->get<ComponentType>(target);
         }
 
+        /// <summary>
+        /// Reads a physics component as far as it counts: null when the entity does not have it and when it is
+        /// switched off. Never stamps.
+        /// </summary>
+        template <typename ComponentType>
+        [[nodiscard]] const ComponentType *read_counting(ecs::entity target) const noexcept {
+            return std::as_const(*world).get_enabled<ComponentType>(target);
+        }
+
+        /// <summary>
+        /// A physics component for writing, null (and nothing stamped) where read_counting() gives null.
+        /// </summary>
+        template <typename ComponentType>
+        [[nodiscard]] ComponentType *write_counting(ecs::entity target) noexcept {
+            return read_counting<ComponentType>(target) != nullptr ? write<ComponentType>(target) : nullptr;
+        }
+
         [[nodiscard]] const body_record *find_row(ecs::entity target) const noexcept;
         [[nodiscard]] body_record *find_row(ecs::entity target) noexcept;
 
@@ -526,6 +551,11 @@ namespace conjure::physics {
         void on_component_added(ecs::entity target, ecs::component_id id, ecs::command_buffer &deferred);
         void on_component_removed(ecs::entity target, ecs::component_id id, ecs::command_buffer &deferred);
         void on_entity_destroyed(ecs::entity target, ecs::command_buffer &deferred);
+
+        /// <summary>
+        /// The part was on: the next request that is dropped because it is off is a first one again.
+        /// </summary>
+        void forget_told_off(ecs::entity target, switched_off_part part) noexcept;
 
         /// <summary>
         /// Puts the entity in pendingCreate: the next flush builds its body from its components. An entity
