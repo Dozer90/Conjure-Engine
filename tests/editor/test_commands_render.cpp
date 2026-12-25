@@ -500,6 +500,29 @@ TEST_SUITE("editor/commands_render") {
         CHECK(source("editor") == "scene");
     }
 
+    TEST_CASE("regression - #213 render.resolved_settings reports the 2D skip only for the editor camera") {
+        editor_test::headless_editor editor = {};
+        const std::string camera =
+          create_entity_with(editor, "Main", core::json::object({{"camera", core::json::object({{"isMain", true}})}}));
+        const core::json::document threeD = resolved(editor, "editor");
+        CHECK_FALSE(threeD.root()["postProcessDisabled"].as_bool(true));
+        const core::json::document game = resolved(editor, "game");
+        CHECK_FALSE(game.root()["postProcessDisabled"].as_bool(true));
+
+        (void) editor.ok("view.set_mode", core::json::object({{"mode", "2d"}}));
+        // Changing the view leaves the configured values and their sources intact.
+        core::json::document twoD = threeD;
+        twoD.set("postProcessDisabled", true);
+        CHECK(resolved(editor) == twoD);
+        CHECK(resolved(editor, "editor") == twoD);
+        CHECK(resolved(editor, "game") == game);
+        CHECK(resolved(editor, camera) == game);
+
+        (void) editor.ok("view.set_mode", core::json::object({{"mode", "3d"}}));
+        CHECK(resolved(editor) == threeD);
+        CHECK(resolved(editor, "editor") == threeD);
+    }
+
     TEST_CASE("render.resolved_settings - postProcessDisabled keeps the configured values") {
         editor_test::headless_editor editor = {};
         const std::string camera = create_entity_with(
