@@ -14,8 +14,8 @@
 
 namespace conjure::audio::detail {
     /// <summary>
-    /// One of the MAX_STREAMING_VOICES decode pipelines: the ring the mixer reads, the decoder a job
-    /// drives, and the flags that make "one producer at a time" true.
+    /// One of the MAX_STREAMING_VOICES decode pipelines. The mixer only reads the ring. A job or
+    /// the live refill thread writes it, never both. Only the main thread opens or closes the decoder.
     /// </summary>
     struct stream_slot {
         stream_ring ring{STREAM_RING_FRAMES};
@@ -25,7 +25,7 @@ namespace conjure::audio::detail {
         std::atomic<bool> loop = false;
         core::jobs::job_handle job = {};
         bool inUse = false;
-        bool releasing = false;              // freed once the job in flight has finished
+        bool releasing = false;              // freed once the writer has returned
         u32 ownerEntry = std::numeric_limits<u32>::max();
         u64 clipFrames = 0;
         u16 channels = 1;
@@ -38,12 +38,14 @@ namespace conjure::audio::detail {
         u64 decoderStart = 0;
 
         private:
-            enum class writer : u8 {
-                MAIN,
-                JOB
-            };
-
-            std::atomic<writer> mWriter = writer::MAIN;
+            // One word so registration cannot lose a concurrent job completion or withdrawal lose
+            // a claim. Zero belongs to the main thread. JOB and FILLING are mutually exclusive.
+            // LIVE alone means ready. JOB | LIVE lets an existing null job finish during handover.
+            // Clearing LIVE during a visit leaves FILLING until the worker's last decoder access.
+            static constexpr u8 JOB = 1;
+            static constexpr u8 LIVE = 2;
+            static constexpr u8 FILLING = 4;
+            std::atomic<u8> mWriter = 0;
 
         public:
             /// <summary>
@@ -60,6 +62,37 @@ namespace conjure::audio::detail {
             /// Seek if requested, then fill up to one ring and return ownership.
             /// </summary>
             void run_decode_job() noexcept;
+
+            /// <summary>
+            /// A null device can start once one chunk is available. Live playback needs the whole
+            /// priming job to have returned before handing the decoder to the refill thread.
+            /// </summary>
+            [[nodiscard]] bool primed(bool live) const noexcept;
+
+            /// <summary>
+            /// Publish the slot for live playback. Any remaining stand-in job finishes first.
+            /// </summary>
+            void register_refills() noexcept;
+
+            /// <summary>
+            /// Prevent further claims. An existing claim must still return before reset or reuse.
+            /// </summary>
+            void withdraw_refills() noexcept;
+
+            /// <summary>
+            /// True for slots that need periodic attention, even during a device handover.
+            /// </summary>
+            [[nodiscard]] bool registered() const noexcept;
+
+            /// <summary>
+            /// Claim one visit if the slot is registered and no job is using it.
+            /// </summary>
+            [[nodiscard]] bool try_begin_refill() noexcept;
+
+            /// <summary>
+            /// Decode at most one chunk, return the claim and report whether another chunk fits.
+            /// </summary>
+            [[nodiscard]] bool refill_chunk() noexcept;
 
         private:
             [[nodiscard]] u32 decode_chunk() noexcept;

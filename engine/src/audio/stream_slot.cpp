@@ -11,12 +11,44 @@ using namespace conjure::audio;
 using namespace conjure::audio::detail;
 
 bool stream_slot::idle() const noexcept {
-    return mWriter.load(std::memory_order_acquire) == writer::MAIN;
+    return mWriter.load(std::memory_order_acquire) == 0;
 }
 
 bool stream_slot::try_begin_job() noexcept {
-    writer expected = writer::MAIN;
-    return mWriter.compare_exchange_strong(expected, writer::JOB, std::memory_order_acq_rel);
+    u8 expected = 0;
+    return mWriter.compare_exchange_strong(expected, JOB, std::memory_order_acq_rel);
+}
+
+bool stream_slot::primed(bool live) const noexcept {
+    return (!live || idle()) && (ring.available_frames() >= STREAM_CHUNK_FRAMES || ring.end_of_stream());
+}
+
+void stream_slot::register_refills() noexcept {
+    mWriter.fetch_or(LIVE, std::memory_order_acq_rel);
+}
+
+void stream_slot::withdraw_refills() noexcept {
+    mWriter.fetch_and(static_cast<u8>(~LIVE), std::memory_order_acq_rel);
+}
+
+bool stream_slot::registered() const noexcept {
+    return (mWriter.load(std::memory_order_acquire) & LIVE) != 0;
+}
+
+bool stream_slot::try_begin_refill() noexcept {
+    u8 expected = LIVE;
+    return mWriter.compare_exchange_strong(expected, LIVE | FILLING, std::memory_order_acq_rel);
+}
+
+bool stream_slot::refill_chunk() noexcept {
+    bool again = false;
+    if (!ring.end_of_stream() && ring.free_frames() >= STREAM_CHUNK_FRAMES) {
+        // A short loop may produce less than one chunk. Give every other stream a turn before
+        // trying again, even when there is room for much more.
+        again = decode_chunk() != 0 && ring.free_frames() >= STREAM_CHUNK_FRAMES;
+    }
+    mWriter.fetch_and(static_cast<u8>(~FILLING), std::memory_order_release);
+    return again;
 }
 
 /// <summary>
@@ -78,5 +110,5 @@ void stream_slot::run_decode_job() noexcept {
     while (decoded < STREAM_RING_FRAMES && !ring.end_of_stream() && ring.free_frames() >= STREAM_CHUNK_FRAMES) {
         decoded += decode_chunk();
     }
-    mWriter.store(writer::MAIN, std::memory_order_release);
+    mWriter.fetch_and(static_cast<u8>(~JOB), std::memory_order_release);
 }

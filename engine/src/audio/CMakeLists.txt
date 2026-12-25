@@ -45,6 +45,7 @@ conjure_add_module(audio
         components.cpp
         decoder_impl.cpp
         device_notification.h
+        device_restart.h
         device_watch.h
         group_table.cpp
         group_table.h
@@ -57,6 +58,8 @@ conjure_add_module(audio
         null_backend.cpp
         spatialisation.cpp
         spsc_ring.h
+        stream_refills.cpp
+        stream_refills.h
         stream_ring.cpp
         stream_ring.h
         stream_slot.cpp
