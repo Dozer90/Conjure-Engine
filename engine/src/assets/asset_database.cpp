@@ -1065,6 +1065,8 @@ core::result<scan_report> asset_database::scan() {
     };
     core::flat_hash_map<asset_id, sub_asset_claim> subAssetClaims = {};   // becomes mSubAssetClaims
     core::flat_hash_map<std::string, left_out_file> leftOutCopies = {};
+    core::flat_hash_set<asset_id> reclaimedSources = {};
+    core::flat_hash_set<asset_id> reclaimedBlobs = {};
 
     for (const scanned_source &source : sources) {
         const asset_mount &mount = mMounts[source.mountIndex];
@@ -1310,6 +1312,8 @@ core::result<scan_report> asset_database::scan() {
         const bool reclaimed = !mount.readOnly && source.access == meta_access::READ_ONLY && old != nullptr &&
           (old->record.mountIndex != source.mountIndex || old->record.relativePath != source.relativePath);
         if (reclaimed) {
+            reclaimedSources.insert(meta->id);
+            reclaimedBlobs.insert(meta->id);
             old = nullptr;
         }
         const bool primaryImported = old != nullptr && old->record.type != asset_type_id::INVALID;
@@ -1332,7 +1336,9 @@ core::result<scan_report> asset_database::scan() {
             }
             // The (size, write time) fast path covers the source file only; a source with side
             // files is always re-hashed because their changes are invisible in its own stat.
-            const bool unchanged = old->record.sourceSize == primary.record.sourceSize &&
+            // A copy at another path can have the same size and time but different contents.
+            const bool unchanged = old->record.mountIndex == source.mountIndex &&
+              old->record.relativePath == source.relativePath && old->record.sourceSize == primary.record.sourceSize &&
               old->record.sourceWriteTime == primary.record.sourceWriteTime && old->record.sourceHash != 0 &&
               old->record.status != asset_record_status::MISSING_SOURCE && old->sideFiles.empty();
             needsHash = !unchanged;
@@ -1409,6 +1415,9 @@ core::result<scan_report> asset_database::scan() {
                 continue;
             }
             claimed.try_emplace(sub.id, subAssetPath);
+            if (reclaimed) {
+                reclaimedBlobs.insert(sub.id);
+            }
 
             // The meta is append-only, the record table is not: a sub-asset the importer dropped
             // at its last import has neither a record nor a blob, and gets neither back until an
@@ -1460,6 +1469,9 @@ core::result<scan_report> asset_database::scan() {
     // references stay meaningful.
     u32 ownRecordsDropped = 0;
     for (const entry &old : previous) {
+        if (!reclaimedSources.empty() && reclaimedSources.contains(old.record.parentId)) {
+            reclaimedBlobs.insert(old.record.id);
+        }
         if (claimed.contains(old.record.id)) {
             continue;
         }
@@ -1486,6 +1498,15 @@ core::result<scan_report> asset_database::scan() {
           ownRecordsDropped,
           detail::STATE_FOLDER
         );
+    }
+
+    // Even a failed first import can serve a cached blob. A plugin taking its id back cannot use the
+    // displaced copy's bytes. Include parts that only the old records or only the new meta know about.
+    for (const asset_id &id : reclaimedBlobs) {
+        const auto removed = mCache->remove(id);
+        if (!removed.has_value()) {
+            CONJURE_LOG_WARN(LOG_ASSETS, "{}", removed.get_error().message());
+        }
     }
 
     // Hash changed sources (plus their side files); jobs when a job system is available.
@@ -2380,8 +2401,13 @@ core::result<void> asset_database::apply_import_results(std::vector<source_job> 
         if (job.access == meta_access::CREATE_MISSING) {
             const auto pending = mNewLinkedMetas.find(job.assetPath);
             if (pending != mNewLinkedMetas.end()) {
-                created = std::move(pending->second);
-                mNewLinkedMetas.erase(pending);
+                // A source fixed after a failed first import still needs its part ids saved.
+                if (job.failure.has_value()) {
+                    created = pending->second;
+                } else {
+                    created = std::move(pending->second);
+                    mNewLinkedMetas.erase(pending);
+                }
             }
         }
         const bool mayCompleteMeta = job.access == meta_access::WRITABLE || !created.empty();
@@ -2495,10 +2521,10 @@ core::result<void> asset_database::apply_import_results(std::vector<source_job> 
             } else {
                 target = find_entry_locked(item.id);
                 if (target == nullptr) {
-                    entry created = {};
-                    created.record.id = item.id;
-                    created.record.parentId = job.id;
-                    mEntries.push_back(std::move(created));
+                    entry newPart = {};
+                    newPart.record.id = item.id;
+                    newPart.record.parentId = job.id;
+                    mEntries.push_back(std::move(newPart));
                     target = &mEntries.back();
                 }
             }
@@ -2960,6 +2986,51 @@ core::result<asset_id> asset_database::register_source(
     // That asset is where it was, and one bad merge must not hand what refers to it to a copy.
     // A sub-asset's uuid, a transient one and a read-only mount's are never taken over.
     {
+        const auto refuse_copy = [&](std::string_view holder, bool reserved) {
+            // A restored external plugin can displace a project copy at the next scan. It is never the
+            // project copy to mark as left out, and the user must keep its supplied sidecar.
+            if (mMounts[mountIndex].access_for(relativePath) == meta_access::READ_ONLY) {
+                return core::make_error(
+                  assets_error::DUPLICATE_UUID,
+                  std::format(
+                    "'{}' is not added yet: its .meta carries uuid {}, which {} has. Keep both files and "
+                    "their .meta files, and restart the editor",
+                    assetPath,
+                    meta.id,
+                    holder
+                  )
+                );
+            }
+            mLeftOut.insert_or_assign(
+              assetPath,
+              left_out_file{stat.value().size, static_cast<i64>(stat.value().writeTimeNanoseconds), meta.id}
+            );
+            if (reserved) {
+                return core::make_error(
+                  assets_error::DUPLICATE_UUID,
+                  std::format(
+                    "'{}' is left out: its .meta carries uuid {}, which {} has. Delete the .meta beside this "
+                    "file to make it an asset of its own",
+                    filePath,
+                    meta.id,
+                    holder
+                  )
+                );
+            }
+            // Either file can be the one to keep: a copy that took the uuid while the asset was away has it now,
+            // and the asset may be this file, back at another path.
+            return core::make_error(
+              assets_error::DUPLICATE_UUID,
+              std::format(
+                "'{}' is left out: its .meta carries uuid {}, which {} has, so the project uses that file. If "
+                "this file is the copy, delete it, or delete its .meta to make it an asset of its own. If this "
+                "file is the one to keep, remove the other file and its .meta instead",
+                filePath,
+                meta.id,
+                holder
+              )
+            );
+        };
         std::optional<asset_record> existing = std::nullopt;
         bool setAside = false;   // a scan could not read the meta at the record's path
         {
@@ -2967,6 +3038,9 @@ core::result<asset_id> asset_database::register_source(
             if (const entry *known = find_entry_locked(meta.id); known != nullptr) {
                 existing = known->record;
                 setAside = meta_unreadable_locked(known->record);
+            } else if (const auto held = sub_asset_owner_locked(meta.id, meta.id)) {
+                // The owner stopped producing the part, but its meta still reserves the uuid.
+                return refuse_copy(held->assetPath, true);
             }
         }
         if (existing.has_value()) {
@@ -3015,37 +3089,9 @@ core::result<asset_id> asset_database::register_source(
                       )
                     );
                 }
-                mLeftOut.insert_or_assign(
-                  make_asset_path(mMounts[mountIndex].name, relativePath),
-                  left_out_file{stat.value().size, static_cast<i64>(stat.value().writeTimeNanoseconds), meta.id}
-                );
-                if (existing->is_sub_asset() ||
-                    mMounts[existing->mountIndex].access_for(existing->relativePath) == meta_access::READ_ONLY) {
-                    // The engine's own font, copied with its .meta to change it, or another asset's source.
-                    return core::make_error(
-                      assets_error::DUPLICATE_UUID,
-                      std::format(
-                        "'{}' is left out: its .meta carries uuid {}, which {} has. Delete the .meta beside this "
-                        "file to make it an asset of its own",
-                        filePath,
-                        meta.id,
-                        holder
-                      )
-                    );
-                }
-                // Either file can be the one to keep: a copy that took the uuid while the asset was away has it now,
-                // and the asset may be this file, back at another path.
-                return core::make_error(
-                  assets_error::DUPLICATE_UUID,
-                  std::format(
-                    "'{}' is left out: its .meta carries uuid {}, which {} has, so the project uses that file. If "
-                    "this file is the copy, delete it, or delete its .meta to make it an asset of its own. If this "
-                    "file is the one to keep, remove the other file and its .meta instead",
-                    filePath,
-                    meta.id,
-                    holder
-                  )
-                );
+                const bool reserved = existing->is_sub_asset() ||
+                  mMounts[existing->mountIndex].access_for(existing->relativePath) == meta_access::READ_ONLY;
+                return refuse_copy(holder, reserved);
             }
             return rebind_source(meta.id, mountIndex, relativePath, stat.value(), meta, beforePin);
         }
@@ -3319,7 +3365,8 @@ core::result<asset_id> asset_database::rebind_source(
             item.standInHash = 0;
         }
     }
-    if (beforePin.empty() && completed.subAssets.size() != meta.subAssets.size()) {
+    if (beforePin.empty() && completed.subAssets.size() != meta.subAssets.size() &&
+        mMounts[mountIndex].access_for(relativePath) == meta_access::WRITABLE) {
         const std::string metaPath = meta_path_of(file_path_for(mountIndex, relativePath));
         const core::result<void> written = write_asset_meta(file_system_of(mountIndex), metaPath, completed);
         if (!written.has_value()) {

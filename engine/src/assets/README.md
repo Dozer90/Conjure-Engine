@@ -191,8 +191,8 @@ own asset and the lost request. The next import or start repairs the source once
 that repair can request another import at the following start. Scans still read only blob headers and sizes.
 
 The size and write time in a record are those the source file had when the record's hash was taken: by a scan, by
-`add_file()`, by a move, or by an import, which takes them before it reads the bytes. A scan does not read a source
-that still has both (one with side files is always read) and keeps the record's hash. An import used to set the hash
+`add_file()`, by a move, or by an import, which takes them before it reads the bytes. A scan keeps the record's hash
+when the size, write time, mount and path match and the source has no side files. An import used to set the hash
 alone, which left the size and time of the last scan beside it: a file put back as it was at that scan, with its old
 write time (a copy keeps it), was then taken for the version that had been imported. Hot reload uses the same test
 for a source the watcher reports as added or changed: when no import is owed (the record is `OK`, has a type and is
@@ -217,6 +217,10 @@ mounted that way as `engine://`, read-only, so its metas are committed, every ed
 mounted as `modules://`. Its `pathAccess` callback distinguishes writable project modules, linked plugins that can
 create missing sidecars, and external plugins whose committed primary and part ids take precedence over writable
 copies. A plugin taking back an id from a project copy gets a fresh import even when size and write time agree.
+The scan removes the copy's cached model and parts before the import and warns if a file could not be removed.
+A part that the plugin no longer produces keeps its id while the sidecar lists it. A repaired plugin sidecar
+that meets a project copy asks for a restart. A linked model can finish a sidecar it created after a failed
+first import, while a move into the linked folder leaves a supplied sidecar alone.
 The scan warns which file scenes will show and how to give the copy its own id. The cook includes that warning
 even if the copy is outside the pack, or gives it as the failure if the cook requires the copy. This is the last mount:
 `open()` uses a snapshot whose mounts are the first ones configured, in their order, so a mount added after them costs

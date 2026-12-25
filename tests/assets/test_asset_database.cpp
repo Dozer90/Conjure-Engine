@@ -3418,6 +3418,295 @@ TEST_SUITE("assets/asset_database") {
         CHECK(database.find_by_path("modules://outside/model.ta") == test_id(1));
     }
 
+    TEST_CASE("regression - #389 a retry cannot take the id of a dropped plugin part") {
+        pipeline_fixture fixture = {};
+        conjure::testing::log_capture logs = {};
+        core::vfs::memory_file_system plugins = {};
+        asset_database database(*fixture.fileSystem, fixture.importers, fixture.manager->types(), &fixture.jobs);
+        CONJURE_REQUIRE_OK(database.add_mount("assets", "assets"));
+        CONJURE_REQUIRE_OK(database.add_mount("modules", "", plugins, false, [](std::string_view) {
+            return meta_access::READ_ONLY;
+        }));
+        CONJURE_REQUIRE_OK(database.open(".conjure/cache", "test"));
+        asset_meta supplied = {};
+        supplied.id = test_id(1);
+        supplied.importerId = std::string(test_importer::ID);
+        supplied.importerVersion = 1;
+        supplied.subAssets = {sub_asset_entry{"Body", test_id(2)}};
+        CONJURE_REQUIRE_OK(plugins.write_file("outside/model.ta", bytes_of("model")));
+        CONJURE_REQUIRE_OK(write_asset_meta(plugins, "outside/model.ta.meta", supplied));
+        fixture.write_source("copy.ta", "copy");
+        asset_meta copy = {};
+        copy.id = test_id(2);   // no importer pinned on a refused retry
+        CONJURE_REQUIRE_OK(write_asset_meta(*fixture.fileSystem, "assets/copy.ta.meta", copy));
+        const auto before = fixture.fileSystem->read_file("assets/copy.ta.meta");
+        CONJURE_REQUIRE_OK(before);
+        CONJURE_REQUIRE_OK(database.scan());
+        const auto refused = database.find_by_path("assets://copy.ta");
+        REQUIRE(refused.has_value());
+        REQUIRE(database.status_of(*refused) == asset_record_status::DUPLICATE_UUID);
+        CONJURE_REQUIRE_OK(database.import_stale(fixture.jobs));
+        REQUIRE_FALSE(database.find(test_id(2)).has_value());
+        const auto retried = database.add_file("assets://copy.ta");
+        CONJURE_CHECK_ERROR(retried, assets_error::DUPLICATE_UUID);
+        REQUIRE_FALSE(retried.has_value());
+        CHECK(retried.get_error().message().find("modules://outside/model.ta#Body") != std::string::npos);
+        CHECK(retried.get_error().message().find("Delete the .meta beside this file") != std::string::npos);
+        CHECK(database.find_by_path("assets://copy.ta") == refused);
+        CHECK(database.status_of(*refused) == asset_record_status::DUPLICATE_UUID);
+        const auto after = fixture.fileSystem->read_file("assets/copy.ta.meta");
+        CONJURE_REQUIRE_OK(after);
+        CHECK(*after == *before);
+        CONJURE_REQUIRE_OK(plugins.write_file("outside/model.ta", bytes_of("sub Body\nmodel")));
+        const auto restored = database.import(std::array{test_id(1)}, fixture.jobs);
+        CONJURE_REQUIRE_OK(restored);
+        REQUIRE(restored->sourcesImported == 1);
+        CHECK(database.find_by_path("modules://outside/model.ta#Body") == test_id(2));
+        const auto body = database.cache()->read(test_id(2));
+        CONJURE_REQUIRE_OK(body);
+        CHECK(text_of(body->payload) == "Body:model");
+    }
+
+    TEST_CASE("regression - #389 a repaired plugin sidecar that meets a project copy asks for a restart") {
+        pipeline_fixture fixture = {};
+        conjure::testing::log_capture logs = {};
+        core::vfs::memory_file_system plugins = {};
+        const auto mount = [&](asset_database &database) {
+            CONJURE_REQUIRE_OK(database.add_mount("assets", "assets"));
+            CONJURE_REQUIRE_OK(database.add_mount("modules", "", plugins, false, [](std::string_view) {
+                return meta_access::READ_ONLY;
+            }));
+            CONJURE_REQUIRE_OK(database.open(".conjure/cache", "test"));
+        };
+        fixture.write_source("copy.ta", "edited");
+        write_committed_meta(*fixture.fileSystem, "assets/copy.ta", 1);
+        const auto before = fixture.fileSystem->read_file("assets/copy.ta.meta");
+        CONJURE_REQUIRE_OK(before);
+        CONJURE_REQUIRE_OK(plugins.write_file("outside/model.ta", bytes_of("plugin")));
+        CONJURE_REQUIRE_OK(plugins.write_file("outside/model.ta.meta", bytes_of("<<<<<<<")));
+        constexpr std::string_view OWNER = "modules://outside/model.ta";
+        {
+            asset_database database(*fixture.fileSystem, fixture.importers, fixture.manager->types(), &fixture.jobs);
+            mount(database);
+            CONJURE_REQUIRE_OK(database.scan());
+            CONJURE_REQUIRE_OK(database.import_stale(fixture.jobs));
+            const auto invalid = database.find_by_path(OWNER);
+            REQUIRE(invalid.has_value());
+            REQUIRE(database.status_of(*invalid) == asset_record_status::META_INVALID);
+            write_committed_meta(plugins, "outside/model.ta", 1);
+            const auto supplied = file_contents(plugins);
+            const auto retried = database.add_file(OWNER);
+            CONJURE_CHECK_ERROR(retried, assets_error::DUPLICATE_UUID);
+            REQUIRE_FALSE(retried.has_value());
+            const std::string message(retried.get_error().message());
+            CHECK(message.find("outside/model.ta") != std::string::npos);
+            CHECK(message.find("assets://copy.ta") != std::string::npos);
+            CHECK(message.find("Keep both files and their .meta files") != std::string::npos);
+            CHECK(message.find("restart the editor") != std::string::npos);
+            CHECK(message.find("delete") == std::string::npos);
+            CHECK(message.find("Delete") == std::string::npos);
+            CHECK(database.find_by_path("assets://copy.ta") == test_id(1));
+            CHECK(database.find_by_path(OWNER) == invalid);
+            CHECK(file_contents(plugins) == supplied);
+            CONJURE_CHECK_ERROR(
+              database.add_file(OWNER, meta_policy::MATCH_REFUSED_UUID),
+              core::error_code::ALREADY_EXISTS
+            );
+        }
+        const auto supplied = file_contents(plugins);
+        asset_database reopened(*fixture.fileSystem, fixture.importers, fixture.manager->types(), &fixture.jobs);
+        mount(reopened);
+        CONJURE_REQUIRE_OK(reopened.scan());
+        CONJURE_REQUIRE_OK(reopened.import_stale(fixture.jobs));
+        CHECK(reopened.find_by_path(OWNER) == test_id(1));
+        const auto excluded = reopened.find_by_path("assets://copy.ta");
+        REQUIRE(excluded.has_value());
+        CHECK(reopened.status_of(*excluded) == asset_record_status::DUPLICATE_UUID);
+        const auto blob = reopened.cache()->read(test_id(1));
+        CONJURE_REQUIRE_OK(blob);
+        CHECK(text_of(blob->payload) == "plugin");
+        CHECK(file_contents(plugins) == supplied);
+        const auto after = fixture.fileSystem->read_file("assets/copy.ta.meta");
+        CONJURE_REQUIRE_OK(after);
+        CHECK(*after == *before);
+    }
+
+    TEST_CASE("regression - #389 an edited copy and a plugin exchange their model and part without sharing bytes") {
+        pipeline_fixture fixture = {};
+        conjure::testing::log_capture logs = {};
+        core::vfs::memory_file_system project = {};
+        core::vfs::memory_file_system plugins = {};
+        core::vfs::memory_file_system absent = {};
+        // These file systems have separate clocks. The first write to each has the same timestamp.
+        CONJURE_REQUIRE_OK(project.write_file("assets/model.ta", bytes_of("sub Body\nedited")));
+        CONJURE_REQUIRE_OK(plugins.write_file("outside/model.ta", bytes_of("sub Body\nplugin")));
+        const auto copy = project.stat("assets/model.ta");
+        const auto supplied = plugins.stat("outside/model.ta");
+        CONJURE_REQUIRE_OK(copy);
+        CONJURE_REQUIRE_OK(supplied);
+        REQUIRE(copy->writeTimeNanoseconds == supplied->writeTimeNanoseconds);
+        REQUIRE(copy->size == supplied->size);
+        asset_meta meta = {};
+        meta.id = test_id(1);
+        meta.importerId = std::string(test_importer::ID);
+        meta.importerVersion = 1;
+        meta.subAssets = {sub_asset_entry{"Body", test_id(2)}};
+        CONJURE_REQUIRE_OK(write_asset_meta(project, "assets/model.ta.meta", meta));
+        CONJURE_REQUIRE_OK(write_asset_meta(plugins, "outside/model.ta.meta", meta));
+        const auto projectBefore = file_contents(project);
+        const auto pluginBefore = file_contents(plugins);
+
+        const auto restart = [&](bool mounted) {
+            asset_database database(*fixture.fileSystem, fixture.importers, fixture.manager->types(), &fixture.jobs);
+            CONJURE_REQUIRE_OK(database.add_mount("assets", "assets", project, false));
+            auto &modules = mounted ? plugins : absent;
+            CONJURE_REQUIRE_OK(database.add_mount("modules", "", modules, false, [](std::string_view) {
+                return meta_access::READ_ONLY;
+            }));
+            CONJURE_REQUIRE_OK(database.open(".conjure/cache", "test"));
+            const auto scanned = database.scan();
+            CONJURE_REQUIRE_OK(scanned);
+            CHECK(scanned->hashed == 1);
+            const std::string owner = mounted ? "modules://outside/model.ta" : "assets://model.ta";
+            CHECK(database.find_by_path(owner) == test_id(1));
+            CHECK(database.find_by_path(owner + "#Body") == test_id(2));
+            const auto imported = database.import_stale(fixture.jobs);
+            CONJURE_REQUIRE_OK(imported);
+            CHECK(imported->sourcesImported == 1);
+            CHECK(imported->sourcesFailed == 0);
+            const cache_asset_source source(*database.cache(), database);
+            const auto model = source.read(test_id(1));
+            const auto body = source.read(test_id(2));
+            CONJURE_REQUIRE_OK(model);
+            CONJURE_REQUIRE_OK(body);
+            CHECK(text_of(model->payload) == (mounted ? "plugin" : "edited"));
+            CHECK(text_of(body->payload) == (mounted ? "Body:plugin" : "Body:edited"));
+            CHECK(file_contents(project) == projectBefore);
+            CHECK(file_contents(plugins) == pluginBefore);
+        };
+        restart(false);
+        restart(true);
+        restart(false);
+        restart(true);
+    }
+
+    TEST_CASE("regression - #389 a failed plugin takeover cannot load a displaced model or its parts") {
+        using operation = probe_file_system::operation;
+        pipeline_fixture fixture(PROBED_DATABASE);
+        conjure::testing::log_capture logs = {};
+        logs.allow_errors();
+        core::vfs::memory_file_system plugins = {};
+        const auto open = [&](asset_database &database) {
+            CONJURE_REQUIRE_OK(database.add_mount("assets", "assets"));
+            CONJURE_REQUIRE_OK(database.add_mount("modules", "", plugins, false, [](std::string_view) {
+                return meta_access::READ_ONLY;
+            }));
+            CONJURE_REQUIRE_OK(database.open(".conjure/cache", "test"));
+        };
+        const asset_id model = test_id(1);
+        const asset_id body = test_id(2);
+        const asset_id oldPart = test_id(3);
+        const asset_id newPart = test_id(4);
+        asset_meta meta = {};
+        meta.id = model;
+        meta.importerId = std::string(test_importer::ID);
+        meta.importerVersion = 1;
+        meta.subAssets = {sub_asset_entry{"Body", body}, sub_asset_entry{"Old", oldPart}};
+        fixture.write_source("model.ta", "sub Body\nsub Old\nedited");
+        CONJURE_REQUIRE_OK(write_asset_meta(*fixture.fileSystem, "assets/model.ta.meta", meta));
+        {
+            asset_database database(fixture.probe, fixture.importers, fixture.manager->types(), &fixture.jobs);
+            open(database);
+            CONJURE_REQUIRE_OK(database.scan());
+            CONJURE_REQUIRE_OK(database.import_stale(fixture.jobs));
+            REQUIRE(database.cache()->contains(model));
+            REQUIRE(database.cache()->contains(body));
+            REQUIRE(database.cache()->contains(oldPart));
+            // A blob can exist even when the snapshot does not yet know a part.
+            CONJURE_REQUIRE_OK(database.cache()->write(make_test_blob(newPart, "orphan")));
+            CONJURE_REQUIRE_OK(database.cache()->write(make_test_blob(test_id(5), "unrelated")));
+        }
+        meta.subAssets.back() = sub_asset_entry{"New", newPart};
+        CONJURE_REQUIRE_OK(plugins.write_file("outside/model.ta", bytes_of("fail")));
+        CONJURE_REQUIRE_OK(write_asset_meta(plugins, "outside/model.ta.meta", meta));
+        bool deferred = false;
+        bool denied = false;
+        SUBCASE("immediate import") {}
+        SUBCASE("deferred import") {
+            deferred = true;
+        }
+        SUBCASE("one cache removal is refused") {
+            denied = true;
+            fixture.probe.fail_call(operation::REMOVE, model.to_string(), 1);
+        }
+        fixture.probe.reset_counts();
+        {
+            asset_database database(fixture.probe, fixture.importers, fixture.manager->types(), &fixture.jobs);
+            open(database);
+            CONJURE_REQUIRE_OK(database.scan());
+            REQUIRE(database.find_by_path("modules://outside/model.ta") == model);
+            const cache_asset_source source(*database.cache(), database);
+            for (const asset_id &id : std::array{model, body, oldPart, newPart}) {
+                CHECK(fixture.probe.count(operation::REMOVE, id.to_string()) == 1);
+                if (!denied || id != model) {
+                    CHECK_FALSE(database.cache()->contains(id));
+                }
+            }
+            const auto warnings = logs.messages(core::log_level::WARN);
+            const auto removal_warning = [](const std::string &message) {
+                return message.find("remove blob") != std::string::npos;
+            };
+            CHECK(std::count_if(warnings.begin(), warnings.end(), removal_warning) == (denied ? 1 : 0));
+            CHECK(database.cache()->contains(test_id(5)));
+            if (deferred) {
+                database.defer_stale_imports();
+                CONJURE_CHECK_ERROR(source.read(model), assets_error::CACHE_MISS);
+                CONJURE_CHECK_ERROR(source.read(body), assets_error::CACHE_MISS);
+            }
+            const auto failed = deferred ? database.import_deferred_for(std::array{model}, fixture.jobs)
+                                         : database.import_stale(fixture.jobs);
+            CONJURE_REQUIRE_OK(failed);
+            CHECK(failed->sourcesFailed == 1);
+            if (!denied) {
+                CONJURE_CHECK_ERROR(source.read(model), assets_error::CACHE_MISS);
+            }
+            CONJURE_CHECK_ERROR(source.read(body), assets_error::CACHE_MISS);
+            CONJURE_CHECK_ERROR(source.read(newPart), assets_error::CACHE_MISS);
+        }
+        asset_database reopened(fixture.probe, fixture.importers, fixture.manager->types(), &fixture.jobs);
+        open(reopened);
+        CONJURE_REQUIRE_OK(reopened.scan());
+        const cache_asset_source source(*reopened.cache(), reopened);
+        if (!denied) {
+            CONJURE_CHECK_ERROR(source.read(model), assets_error::CACHE_MISS);
+        }
+        CONJURE_CHECK_ERROR(source.read(body), assets_error::CACHE_MISS);
+        CONJURE_REQUIRE_OK(plugins.write_file("outside/model.ta", bytes_of("sub Body\nsub New\nplugin")));
+        const auto repaired = reopened.import(std::array{model}, fixture.jobs);
+        CONJURE_REQUIRE_OK(repaired);
+        REQUIRE(repaired->sourcesImported == 1);
+        const auto check_plugin = [&]() {
+            const auto primary = source.read(model);
+            const auto common = source.read(body);
+            const auto added = source.read(newPart);
+            CONJURE_REQUIRE_OK(primary);
+            CONJURE_REQUIRE_OK(common);
+            CONJURE_REQUIRE_OK(added);
+            CHECK(text_of(primary->payload) == "plugin");
+            CHECK(text_of(common->payload) == "Body:plugin");
+            CHECK(text_of(added->payload) == "New:plugin");
+        };
+        check_plugin();
+
+        // A later failure by the same owner keeps that owner's last good import.
+        CONJURE_REQUIRE_OK(plugins.write_file("outside/model.ta", bytes_of("fail")));
+        CONJURE_REQUIRE_OK(reopened.scan());
+        const auto failed = reopened.import_stale(fixture.jobs);
+        CONJURE_REQUIRE_OK(failed);
+        CHECK(failed->sourcesFailed == 1);
+        check_plugin();
+    }
+
     TEST_CASE("regression - #389 the first import completes a linked model's newly created sidecar") {
         pipeline_fixture fixture = {};
         conjure::testing::log_capture logs = {};
@@ -3465,8 +3754,110 @@ TEST_SUITE("assets/asset_database") {
         meta->subAssets = {sub_asset_entry{"Arm", test_id(3)}};
         CONJURE_REQUIRE_OK(write_asset_meta(plugins, "linked/model.ta.meta", *meta));
         const auto before = file_contents(plugins);
-        CONJURE_REQUIRE_OK(database.import_deferred({}, fixture.jobs));
+        const auto imported = database.import_deferred({}, fixture.jobs);
+        CONJURE_REQUIRE_OK(imported);
+        CHECK(imported->sourcesImported == 1);
+        CHECK(imported->sourcesFailed == 0);
+        CHECK(database.find_by_path("modules://linked/model.ta") == meta->id);
+        const auto body = database.find_by_path("modules://linked/model.ta#Body");
+        REQUIRE(body.has_value());
+        CHECK(*body != test_id(3));
+        const auto blob = database.cache()->read(*body);
+        CONJURE_REQUIRE_OK(blob);
+        CHECK(text_of(blob->payload) == "Body:model");
         CHECK(file_contents(plugins) == before);
+    }
+
+    TEST_CASE("regression - #389 a linked model gets durable part ids after its first import failed") {
+        pipeline_fixture fixture = {};
+        conjure::testing::log_capture logs = {};
+        logs.allow_errors();
+        core::vfs::memory_file_system plugins = {};
+        const auto open = [&](asset_database &database) {
+            CONJURE_REQUIRE_OK(database.add_mount("modules", "", plugins, false, [](std::string_view) {
+                return meta_access::CREATE_MISSING;
+            }));
+            CONJURE_REQUIRE_OK(database.open(".conjure/cache", "test"));
+        };
+        CONJURE_REQUIRE_OK(plugins.write_file("linked/model.ta", bytes_of("fail")));
+        asset_id body = {};
+        {
+            asset_database database(*fixture.fileSystem, fixture.importers, fixture.manager->types(), &fixture.jobs);
+            open(database);
+            CONJURE_REQUIRE_OK(database.scan());
+            const auto initial = read_asset_meta(plugins, "linked/model.ta.meta");
+            CONJURE_REQUIRE_OK(initial);
+            const auto failed = database.import_stale(fixture.jobs);
+            CONJURE_REQUIRE_OK(failed);
+            REQUIRE(failed->sourcesFailed == 1);
+            CONJURE_REQUIRE_OK(plugins.write_file("linked/model.ta", bytes_of("sub Body\nmodel")));
+            const auto retried = database.import(std::array{initial->id}, fixture.jobs);
+            CONJURE_REQUIRE_OK(retried);
+            REQUIRE(retried->sourcesImported == 1);
+            const auto found = database.find_by_path("modules://linked/model.ta#Body");
+            REQUIRE(found.has_value());
+            body = *found;
+            const auto saved = read_asset_meta(plugins, "linked/model.ta.meta");
+            CONJURE_REQUIRE_OK(saved);
+            CHECK(saved->id == initial->id);
+            REQUIRE(saved->subAssets.size() == 1);
+            CHECK(saved->subAssets.front().id == body);
+        }
+        const auto before = file_contents(plugins);
+        asset_database reopened(*fixture.fileSystem, fixture.importers, fixture.manager->types(), &fixture.jobs);
+        open(reopened);
+        CONJURE_REQUIRE_OK(reopened.scan());
+        CHECK(reopened.find_by_path("modules://linked/model.ta#Body") == body);
+        CHECK(reopened.stale_ids().empty());
+        const auto blob = reopened.cache()->read(body);
+        CONJURE_REQUIRE_OK(blob);
+        CHECK(text_of(blob->payload) == "Body:model");
+        CHECK(file_contents(plugins) == before);
+    }
+
+    TEST_CASE("regression - #389 moving a model to a linked plugin cannot fill in an existing sidecar") {
+        pipeline_fixture fixture = {};
+        conjure::testing::log_capture logs = {};
+        core::vfs::memory_file_system plugins = {};
+        asset_database database(*fixture.fileSystem, fixture.importers, fixture.manager->types(), &fixture.jobs);
+        CONJURE_REQUIRE_OK(database.add_mount("assets", "assets"));
+        CONJURE_REQUIRE_OK(database.add_mount("modules", "", plugins, false, [](std::string_view) {
+            return meta_access::CREATE_MISSING;
+        }));
+        CONJURE_REQUIRE_OK(database.open(".conjure/cache", "test"));
+        fixture.write_source("model.ta", "sub Body\nmodel");
+        write_committed_meta(*fixture.fileSystem, "assets/model.ta", 1);
+        CONJURE_REQUIRE_OK(database.scan());
+        CONJURE_REQUIRE_OK(database.import_stale(fixture.jobs));
+        const auto body = database.find_by_path("assets://model.ta#Body");
+        REQUIRE(body.has_value());
+        CONJURE_REQUIRE_OK(fixture.fileSystem->remove("assets/model.ta"));
+        CONJURE_REQUIRE_OK(plugins.write_file("linked/model.ta", bytes_of("sub Body\nmodel")));
+        bool complete = false;
+        SUBCASE("the destination already has the whole table") {
+            complete = true;
+            const auto saved = read_asset_meta(*fixture.fileSystem, "assets/model.ta.meta");
+            CONJURE_REQUIRE_OK(saved);
+            CONJURE_REQUIRE_OK(write_asset_meta(plugins, "linked/model.ta.meta", *saved));
+        }
+        SUBCASE("the destination is missing a part") {
+            write_committed_meta(plugins, "linked/model.ta", 1);
+        }
+        const auto before = file_contents(plugins);
+        const auto stamp = plugins.stat("linked/model.ta.meta");
+        CONJURE_REQUIRE_OK(stamp);
+        const auto added = database.add_file("modules://linked/model.ta");
+        CONJURE_REQUIRE_OK(added);
+        CHECK(*added == test_id(1));
+        CHECK(database.find_by_path("modules://linked/model.ta#Body") == body);
+        CHECK_FALSE(database.find_by_path("assets://model.ta").has_value());
+        const auto after = read_asset_meta(plugins, "linked/model.ta.meta");
+        CONJURE_REQUIRE_OK(after);
+        CHECK(after->subAssets.empty() == !complete);
+        CHECK(file_contents(plugins) == before);
+        const auto current = plugins.stat("linked/model.ta.meta");
+        CONJURE_REQUIRE_OK(current);
+        CHECK(current->writeTimeNanoseconds == stamp->writeTimeNanoseconds);
     }
 
     TEST_CASE("regression - #389 a new part id at import belongs to the external plugin first") {
