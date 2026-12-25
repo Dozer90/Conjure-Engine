@@ -400,6 +400,27 @@ TEST_SUITE("editor/editor_application") {
         CHECK(desc.value().config.headless);
     }
 
+    TEST_CASE("regression - #406 editor_application::make_engine_desc - a project with rendering off opens an editor "
+              "that draws") {
+        // One check box in the Project settings left an empty window from the next opening on.
+        testing::temp_directory directory = {};
+        write_project(directory.path(), "undrawn", R"("rendering": {"enabled": false})");
+        const auto rendersWith = [&directory](bool headless, std::vector<std::string> arguments) {
+            editor_options options = {};
+            options.headless = headless;
+            options.engineArguments = std::move(arguments);
+            const core::result<engine::application_desc> desc =
+              editor_application::make_engine_desc(options, directory.path());
+            CONJURE_REQUIRE_OK(desc);
+            CHECK(desc.value().config.headless == headless);
+            return desc.value().config.rendering.enabled;
+        };
+        CHECK(rendersWith(false, {}));
+        // Asked for on the command line, it is off, and a headless editor still has nothing to draw.
+        CHECK_FALSE(rendersWith(false, {"--no-render"}));
+        CHECK_FALSE(rendersWith(true, {}));
+    }
+
     TEST_CASE("editor_application - initialise, run frames, quit through the host and shut down") {
         testing::log_capture logs = {};
         testing::temp_directory directory = {};

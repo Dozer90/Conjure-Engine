@@ -255,6 +255,11 @@ namespace conjure::editor {
             if (options.noScripting) {
                 desc.config.scripting.enabled = false;
             }
+            // The project's rendering.enabled is about its exported game. The editor draws itself with the renderer: a
+            // project that turns it off would open as an empty window, with no way back to the setting.
+            if (!parsed.noRender) {
+                desc.config.rendering.enabled = true;
+            }
         }
         CONJURE_TRY(desc.config.validate());
         return desc;

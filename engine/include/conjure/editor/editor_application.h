@@ -266,9 +266,10 @@ namespace conjure::editor {
             /// The engine configuration the options produce for a project directory (empty = none): the
             /// merge of engine_config::defaults() (editor = true), --headless, project.json and the engine
             /// arguments, plus the editor's scripting policy and, for a headless session that serves the AI
-            /// protocol (--ai-stdio or a TCP server, without --exec and --export), pacing.paceForcedDelta. Fails
-            /// with BAD_ARGUMENTS naming every option neither the editor nor the engine knows, before the project
-            /// is loaded. Exposed for tests.
+            /// protocol (--ai-stdio or a TCP server, without --exec and --export), pacing.paceForcedDelta. An editor
+            /// with a window renders whatever the project's rendering.enabled says (that is its exported game's), and
+            /// only --no-render turns it off. Fails with BAD_ARGUMENTS naming every option neither the editor nor the
+            /// engine knows, before the project is loaded. Exposed for tests.
             /// </summary>
             [[nodiscard]] static core::result<engine::application_desc> make_engine_desc(
               const editor_options &options,
