@@ -10,8 +10,10 @@
 #include "conjure/assets/asset_types.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/executable_path.h"
+#include "conjure/core/string_utils.h"
 #include "conjure/core/types.h"
 #include "conjure/core/vfs/file_system.h"
+#include "conjure/core/vfs/path_utils.h"
 #include "conjure/editor/editor_context.h"
 #include "conjure/editor/editor_error.h"
 #include "conjure/editor/protocol/protocol_message.h"
@@ -752,8 +754,8 @@ TEST_SUITE("editor/game_ui/commands") {
         options.withScene = false;
         editor_test::headless_editor editor(options);
         const std::filesystem::path root = editor.project_directory();
-        const std::filesystem::path project = root / "scripts" / "Game.csproj";
-        const std::filesystem::path folder = root / "scripts" / std::filesystem::path(game_ui::GENERATED_UI_FOLDER);
+        const std::filesystem::path project = root / "Game.csproj";
+        const std::filesystem::path folder = root / "assets" / std::filesystem::path(game_ui::GENERATED_UI_FOLDER);
         write_file(project, GAME_PROJECT);
         (void) editor.ok("ui.create", core::json::object({{"path", "ui/hud"}, {"kind", "SCREEN"}}));
         const usize entries = editor.context().undo().size();
@@ -763,7 +765,7 @@ TEST_SUITE("editor/game_ui/commands") {
         CHECK(generated.root()["referenceAdded"].as_bool());
         CHECK(generated.root()["written"].size() > 0);
         CHECK(std::filesystem::is_regular_file(folder / "Hud.g.cs"));
-        CHECK(std::filesystem::is_regular_file(folder / "ui_contracts.json"));
+        CHECK(std::filesystem::is_regular_file(folder / "ui.contracts.json"));
         const std::string withReference = editor_test::read_text_file(project);
         CHECK(contains(
           withReference,
@@ -782,7 +784,7 @@ TEST_SUITE("editor/game_ui/commands") {
 
         (void) editor.ok("history.undo");
         CHECK_FALSE(std::filesystem::exists(folder / "Hud.g.cs"));
-        CHECK_FALSE(std::filesystem::exists(folder / "ui_contracts.json"));
+        CHECK_FALSE(std::filesystem::exists(folder / "ui.contracts.json"));
         CHECK(editor_test::read_text_file(project) == GAME_PROJECT);
 
         (void) editor.ok("history.redo");
@@ -795,10 +797,11 @@ TEST_SUITE("editor/game_ui/commands") {
         editor_test::headless_editor_options options = {};
         options.withScene = false;
         editor_test::headless_editor editor(options);
-        const std::filesystem::path scripts = editor.project_directory() / "scripts";
-        const std::filesystem::path project = scripts / "Game.csproj";
-        const std::filesystem::path facade = scripts / std::filesystem::path(game_ui::GENERATED_UI_FOLDER) / "Hud.g.cs";
-        const std::filesystem::path manifest = facade.parent_path() / "ui_contracts.json";
+        const std::filesystem::path project = editor.project_directory() / "Game.csproj";
+        const std::filesystem::path folder =
+          editor.project_directory() / "assets" / std::filesystem::path(game_ui::GENERATED_UI_FOLDER);
+        const std::filesystem::path facade = folder / "Hud.g.cs";
+        const std::filesystem::path manifest = folder / "ui.contracts.json";
         write_file(project, GAME_PROJECT);
         (void) editor.ok("ui.create", core::json::object({{"path", "ui/hud"}, {"kind", "SCREEN"}}));
         (void) editor.ok("ui.generate");
@@ -837,6 +840,159 @@ TEST_SUITE("editor/game_ui/commands") {
         CHECK(editor_test::read_text_file(facade) == facadeText);
     }
 
+    TEST_CASE("ui.generate - writes where the generated code lies, wherever that was moved to") {
+        editor_test::headless_editor_options options = {};
+        options.withScene = false;
+        editor_test::headless_editor editor(options);
+        const std::filesystem::path assetsFolder = editor.project_directory() / "assets";
+        const std::filesystem::path made = assetsFolder / std::filesystem::path(game_ui::GENERATED_UI_FOLDER);
+        write_file(editor.project_directory() / "Game.csproj", GAME_PROJECT);
+        (void) editor.ok("ui.create", core::json::object({{"path", "ui/hud"}, {"kind", "SCREEN"}}));
+        (void) editor.ok("ui.generate");
+        // Every generated file is an asset with its own .meta, which goes and comes with it.
+        CHECK(std::filesystem::is_regular_file(made / "Hud.g.cs.meta"));
+        CHECK(std::filesystem::is_regular_file(made / "ui.contracts.json.meta"));
+        const std::string meta = editor_test::read_text_file(made / "Hud.g.cs.meta");
+        (void) editor.ok("history.undo");
+        CHECK_FALSE(std::filesystem::exists(made / "Hud.g.cs.meta"));
+        (void) editor.ok("history.redo");
+        CHECK(editor_test::read_text_file(made / "Hud.g.cs.meta") == meta);
+
+        const std::filesystem::path moved = assetsFolder / "screens" / "code";
+        std::error_code error = {};
+        std::filesystem::create_directories(moved.parent_path(), error);
+        std::filesystem::rename(made, moved, error);
+        REQUIRE_FALSE(error);
+        REQUIRE(editor.context().asset_database()->scan().has_value());
+        (void) editor.ok("ui.create", core::json::object({{"path", "ui/menu"}, {"kind", "SCREEN"}}));
+        const core::json::document generated = editor.ok("ui.generate");
+        CHECK(generated.root()["written"].size() > 0);
+        CHECK(std::filesystem::is_regular_file(moved / "Menu.g.cs"));
+        CHECK_FALSE(std::filesystem::exists(made));
+
+        // A class whose document went goes with its .meta, and undo brings back the same asset.
+        (void) editor.ok("asset.delete", core::json::object({{"asset", "assets://ui/hud.ui.json"}}));
+        (void) editor.ok("ui.generate");
+        CHECK_FALSE(std::filesystem::exists(moved / "Hud.g.cs"));
+        CHECK_FALSE(std::filesystem::exists(moved / "Hud.g.cs.meta"));
+        (void) editor.ok("history.undo");
+        CHECK(editor_test::read_text_file(moved / "Hud.g.cs.meta") == meta);
+
+        // Two such folders would compile every class twice.
+        std::filesystem::create_directories(made, error);
+        std::filesystem::copy_file(moved / "ui.contracts.json", made / "ui.contracts.json", error);
+        REQUIRE_FALSE(error);
+        REQUIRE(editor.context().asset_database()->scan().has_value());
+        const protocol_response refused = editor.send("ui.generate");
+        REQUIRE_FALSE(refused.ok);
+        CAPTURE(refused.errorMessage);
+        CHECK(contains(refused.errorMessage, "Two folders hold generated UI code"));
+        CHECK(contains(refused.errorMessage, "assets://screens/code"));
+        CHECK(contains(refused.errorMessage, "assets://scripts/Generated/UI"));
+    }
+
+    TEST_CASE("ui.generate - refuses a manifest that was moved without its files, and undo stays for another try") {
+        editor_test::headless_editor_options options = {};
+        options.withScene = false;
+        editor_test::headless_editor editor(options);
+        const std::filesystem::path assetsFolder = editor.project_directory() / "assets";
+        const std::filesystem::path made = assetsFolder / std::filesystem::path(game_ui::GENERATED_UI_FOLDER);
+        write_file(editor.project_directory() / "Game.csproj", GAME_PROJECT);
+        (void) editor.ok("ui.create", core::json::object({{"path", "ui/hud"}, {"kind", "SCREEN"}}));
+        (void) editor.ok("ui.generate");
+        const std::filesystem::path elsewhere = assetsFolder / "ui.contracts.json";
+        std::error_code error = {};
+        std::filesystem::rename(made / "ui.contracts.json", elsewhere, error);
+        REQUIRE_FALSE(error);
+        std::filesystem::rename(made / "ui.contracts.json.meta", assetsFolder / "ui.contracts.json.meta", error);
+        REQUIRE_FALSE(error);
+        REQUIRE(editor.context().asset_database()->scan().has_value());
+
+        const protocol_response refused = editor.send("ui.generate");
+        REQUIRE_FALSE(refused.ok);
+        CHECK(refused.errorMessage ==
+              "ui.contracts.json was moved without its files. Move it back to the folder of UiInstances.g.cs.");
+        CHECK_FALSE(std::filesystem::exists(assetsFolder / "Hud.g.cs"));
+        const usize entries = editor.context().undo().size();
+        const protocol_response kept = editor.send("history.undo");
+        REQUIRE_FALSE(kept.ok);
+        CHECK(contains(kept.errorMessage, "was moved without its files"));
+        CHECK(kept.errorDetails.root()["willSkip"].as_bool());
+        CHECK(editor.context().undo().size() == entries);
+        CHECK(std::filesystem::exists(made / "Hud.g.cs"));
+
+        std::filesystem::rename(elsewhere, made / "ui.contracts.json", error);
+        REQUIRE_FALSE(error);
+        std::filesystem::rename(assetsFolder / "ui.contracts.json.meta", made / "ui.contracts.json.meta", error);
+        REQUIRE_FALSE(error);
+        REQUIRE(editor.context().asset_database()->scan().has_value());
+        (void) editor.ok("history.undo");
+        CHECK_FALSE(std::filesystem::exists(made / "Hud.g.cs"));
+    }
+
+    TEST_CASE("ui.generate - generated code in a folder with # in its name is written, undone and redone there") {
+        editor_test::headless_editor_options options = {};
+        options.withScene = false;
+        editor_test::headless_editor editor(options);
+        const std::filesystem::path assetsFolder = editor.project_directory() / "assets";
+        const std::filesystem::path made = assetsFolder / std::filesystem::path(game_ui::GENERATED_UI_FOLDER);
+        const std::filesystem::path moved = assetsFolder / "C#";
+        write_file(editor.project_directory() / "Game.csproj", GAME_PROJECT);
+        (void) editor.ok("ui.create", core::json::object({{"path", "ui/hud"}, {"kind", "SCREEN"}}));
+        (void) editor.ok("ui.generate");
+        std::error_code error = {};
+        std::filesystem::rename(made, moved, error);
+        REQUIRE_FALSE(error);
+        REQUIRE(editor.context().asset_database()->scan().has_value());
+        (void) editor.ok("ui.create", core::json::object({{"path", "ui/menu"}, {"kind", "SCREEN"}}));
+        (void) editor.ok("ui.generate");
+        CHECK(std::filesystem::is_regular_file(moved / "Menu.g.cs"));
+        CHECK_FALSE(std::filesystem::exists(made));
+        CHECK_FALSE(std::filesystem::exists(assetsFolder / "C"));
+        (void) editor.ok("history.undo");
+        CHECK_FALSE(std::filesystem::exists(moved / "Menu.g.cs"));
+        CHECK(std::filesystem::is_regular_file(moved / "Hud.g.cs"));
+        (void) editor.ok("history.redo");
+        CHECK(std::filesystem::is_regular_file(moved / "Menu.g.cs"));
+    }
+
+    TEST_CASE("ui.generate - a facade renamed only in case has one record and its .meta") {
+        editor_test::headless_editor_options options = {};
+        options.withScene = false;
+        editor_test::headless_editor editor(options);
+        const std::filesystem::path folder =
+          editor.project_directory() / "assets" / std::filesystem::path(game_ui::GENERATED_UI_FOLDER);
+        write_file(editor.project_directory() / "Game.csproj", GAME_PROJECT);
+        (void) editor.ok(
+          "ui.create",
+          core::json::object({{"path", "ui/first"}, {"kind", "SCREEN"}, {"contract", "HUD"}})
+        );
+        (void) editor.ok("ui.generate");
+        (void) editor.ok("asset.delete", core::json::object({{"asset", "assets://ui/first.ui.json"}}));
+        (void) editor.ok(
+          "ui.create",
+          core::json::object({{"path", "ui/second"}, {"kind", "SCREEN"}, {"contract", "Hud"}})
+        );
+        const auto facades = [&editor]() {
+            std::vector<std::string> names = {};
+            for (const assets::asset_record &record : editor.context().asset_database()->records()) {
+                const std::string name(core::vfs::path_utils::filename(record.relativePath));
+                if (core::str::iequals(name, "hud.g.cs") &&
+                    record.status != assets::asset_record_status::MISSING_SOURCE) {
+                    names.push_back(name);
+                }
+            }
+            return names;
+        };
+        (void) editor.ok("ui.generate");
+        CHECK(facades() == std::vector<std::string>{"Hud.g.cs"});
+        CHECK(std::filesystem::is_regular_file(folder / "Hud.g.cs"));
+        CHECK(std::filesystem::is_regular_file(folder / "Hud.g.cs.meta"));
+        (void) editor.ok("history.undo");
+        CHECK(facades() == std::vector<std::string>{"HUD.g.cs"});
+        CHECK(std::filesystem::is_regular_file(folder / "HUD.g.cs.meta"));
+    }
+
     TEST_CASE("ui.generate - two documents with one contract name are refused naming both files, writing nothing") {
         editor_test::headless_editor_options options = {};
         options.withScene = false;
@@ -863,6 +1019,6 @@ TEST_SUITE("editor/game_ui/commands") {
         const editor_test::editor_snapshot after = editor_test::capture_snapshot(editor);
         CHECK_MESSAGE(after == before, editor_test::describe_difference(before, after));
         CHECK(editor.context().undo().size() == entries);
-        CHECK_FALSE(std::filesystem::exists(root / "scripts" / std::filesystem::path(game_ui::GENERATED_UI_FOLDER)));
+        CHECK_FALSE(std::filesystem::exists(root / "assets" / std::filesystem::path(game_ui::GENERATED_UI_FOLDER)));
     }
 }

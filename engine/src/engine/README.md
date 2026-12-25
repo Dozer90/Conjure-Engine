@@ -335,7 +335,10 @@ steps that did work and `skippedSteps` the rest (code sweep F080 (e)), and step 
 `managed/` once step 3 published the game's assembly (F080 (d)). Before it builds, step 3 adds the `Conjure.Ui`
 reference to a scripts project written before Conjure.Ui existed (`add_ui_reference_to_game_project` in
 `dotnet_sdk.cpp`, which the editor's `script.compile` and `ui.generate` share), with a report note; one it cannot update
-is built as it is, with a warning. `export_pipeline::runtime_component_files()` names what step 5 takes from a
+is built as it is, with a warning. The export finds the scripts itself (`project_scripts.h`): every `.cs` in the
+project's assets, built with `<project>/Game.csproj`, which it writes when it is missing. C# files left in the old
+`<project>/scripts` refuse the export in `begin`, a script the build took from outside the assets refuses it after the
+build, and one the project file leaves out is a warning. `export_pipeline::runtime_component_files()` names what step 5 takes from a
 distribution directory for each runtime component, which the editor's check of its player folder uses.
 
 What scripts name (05 3.8, #267): a script's fields are no dependencies of its scene, so step 2 reads them in every
@@ -443,7 +446,7 @@ renderer runs, its `render_frame` verdict is replaced for the next `frames` fram
   and the resolved managed SDK directory (absolute; `scripting.managedDirectory` when set, else
   `<executable>/managed`). The scripting subsystem and the editor's `script.compile` both take the SDK from
   `managed_directory()`, so the host and the build never disagree (code sweep F084: the editor passed the
-  relative `managed` to MSBuild, which resolved it against `<project>/scripts`).
+  relative `managed` to MSBuild, which resolved it against the game's project file).
 - `layer::on_imgui_end` was added so the ImGui frame can end after every layer drew (R9) without the
   frame loop knowing about ImGui.
 - `layer::on_close_request` lets a layer keep the window open when it is asked to close, so the editor can ask

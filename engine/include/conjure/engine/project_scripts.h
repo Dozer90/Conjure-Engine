@@ -1,5 +1,6 @@
 #pragma once
 
+#include "conjure/assets/asset_types.h"
 #include "conjure/core/api.h"
 #include "conjure/core/result.h"
 #include "conjure/core/types.h"
@@ -8,18 +9,31 @@
 #include <filesystem>
 #include <optional>
 #include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 
 // Where a project keeps its C# scripts, the project file that compiles them and the assembly that build writes. The
 // editor's script commands, ui.generate and the export all ask here, so a folder name stands in one place.
 //
+//   <project>/Game.csproj                  compiles every script below the assets folder
+//   <project>/assets/any folder/Swing.cs   a script, an asset like any other
+//   <project>/.conjure/scripts/            what a build writes; not committed
+//
+// A script is a C# file the asset database lists in the project's assets. Everything that shows, compiles or exports
+// scripts takes that one list.
+//
 // Also what a build of the scripts was made from. The note build.json beside the assembly holds a hash of every input,
 // and comparing it with the files of now says whether the assembly still belongs to them. No file time makes a build
 // current.
 //
 //   const std::filesystem::path file = engine::game_project_file(project.root_directory());
-//   CONJURE_TRY_ASSIGN(const auto scripts, engine::find_scripts(engine::scripts_folder(project.root_directory())));
+//   const std::vector<engine::project_script> scripts =
+//     engine::find_project_scripts(database, project.assets_directory());
+
+namespace conjure::assets {
+    class asset_database;
+}
 
 namespace conjure::engine {
 
@@ -29,14 +43,52 @@ namespace conjure::engine {
     inline constexpr std::string_view GAME_PROJECT_FILE_NAME = "Game.csproj";
 
     /// <summary>
-    /// The folder of a project's scripts, which is also the folder dotnet runs in.
+    /// The project's assets folder relative to its own, with forward slashes ("assets"). 'assetsRoot' is what
+    /// project.json names, relative or absolute. INVALID_STATE (core) naming it when that is not a folder inside the
+    /// project's folder: the project file could not name the scripts there.
     /// </summary>
-    [[nodiscard]] CONJURE_API std::filesystem::path scripts_folder(const std::filesystem::path &projectRoot);
+    [[nodiscard]] CONJURE_API core::result<std::string> script_assets_folder(
+      const std::filesystem::path &projectRoot,
+      const std::filesystem::path &assetsRoot
+    );
+
+    /// <summary>
+    /// The folder new scripts go to when nothing names another: scripts/ in the project's assets folder.
+    /// </summary>
+    [[nodiscard]] CONJURE_API std::filesystem::path default_scripts_folder(
+      const std::filesystem::path &assetsDirectory
+    );
+
+    /// <summary>
+    /// The folder beside project.json that held the scripts before they were assets. Nothing in it is compiled.
+    /// </summary>
+    [[nodiscard]] CONJURE_API std::filesystem::path old_scripts_folder(const std::filesystem::path &projectRoot);
 
     /// <summary>
     /// The project file of a project's scripts. It need not exist: a project without scripts has none.
     /// </summary>
     [[nodiscard]] CONJURE_API std::filesystem::path game_project_file(const std::filesystem::path &projectRoot);
+
+    /// <summary>
+    /// The text of a new project file that compiles the scripts below 'assetsFolder' (script_assets_folder()):
+    /// managed/Conjure.Templates/Game/Game.csproj with that folder's name.
+    /// </summary>
+    [[nodiscard]] CONJURE_API std::string game_project_text(std::string_view assetsFolder);
+
+    /// <summary>
+    /// Writes game_project_text() to game_project_file() unless something of that name is there; true when it wrote
+    /// the file. The errors are those of core::vfs::write_native_file_atomic.
+    /// </summary>
+    [[nodiscard]] CONJURE_API core::result<bool> write_missing_game_project(
+      const std::filesystem::path &projectRoot,
+      std::string_view assetsFolder
+    );
+
+    /// <summary>
+    /// The folder a build of the scripts writes into, with its intermediate files in obj/ there: .conjure/scripts in
+    /// the project's folder.
+    /// </summary>
+    [[nodiscard]] CONJURE_API std::filesystem::path script_artifacts_folder(const std::filesystem::path &projectRoot);
 
     /// <summary>
     /// The folder script.compile has dotnet put the build of 'configuration' in ("Debug"). 'configuration' is a plain
@@ -56,10 +108,86 @@ namespace conjure::engine {
     );
 
     /// <summary>
-    /// True for a path relative to the scripts folder that lies inside one of MSBuild's own folders there, bin/ and
-    /// obj/ at the top. The project file leaves both out of its compile glob, so a source in them is no script.
+    /// Writes Conjure.props into script_artifacts_folder(), which the project file imports: it names the folder of
+    /// Conjure's DLLs for an IDE or a build by hand. A file that holds just that text is not written again.
     /// </summary>
-    [[nodiscard]] CONJURE_API bool is_script_build_output(const std::filesystem::path &relative);
+    [[nodiscard]] CONJURE_API core::result<void> write_script_build_props(
+      const std::filesystem::path &projectRoot,
+      const std::filesystem::path &managedDirectory
+    );
+
+    /*=======================================================================*/
+    // The scripts
+
+    /// <summary>
+    /// What a build does with a script, as far as its place and name decide.
+    /// </summary>
+    enum class script_use : u8 {
+        COMPILED,
+        IN_BUILD_FOLDER,            // in a folder named bin or obj, where MSBuild writes its output
+        ENDING_NOT_LOWER_CASE,      // .CS and the like, which MSBuild does not match except on Windows
+    };
+
+    /// <summary>
+    /// One C# file in the project's assets.
+    /// </summary>
+    struct project_script {
+        assets::asset_id id = {};
+        std::string assetPath = {};             // assets://scripts/Swing.cs
+        std::filesystem::path file = {};        // below the assets folder as the caller spelled it
+        // Of its bytes when the asset database last read it. The database reads no script whose .meta is damaged or
+        // carries another asset's uuid: for one of those, of the bytes there now. 0 when it cannot be read.
+        u64 hash = 0;
+        script_use use = script_use::COMPILED;
+    };
+
+    /// <summary>
+    /// Every file ending in .cs, in any letter case, that 'database' lists in the mount assets:// and has not lost,
+    /// sorted by asset path. 'assetsDirectory' is the folder of that mount. Reads only the files the database has no
+    /// hash of.
+    /// </summary>
+    [[nodiscard]] CONJURE_API std::vector<project_script> find_project_scripts(
+      const assets::asset_database &database,
+      const std::filesystem::path &assetsDirectory
+    );
+
+    /// <summary>
+    /// Why a build leaves a script out, to follow its name; empty for script_use::COMPILED.
+    /// </summary>
+    [[nodiscard]] CONJURE_API std::string_view script_use_reason(script_use use) noexcept;
+
+    /// <summary>
+    /// Why the file at 'relativePath', relative to the assets folder with forward slashes, can't be a script of the
+    /// project, in a sentence that names it and says what to do; empty when it can. The names of the file and of every
+    /// folder on the way must be ones every system can store, without '#', which begins a sub-asset's name in an asset
+    /// path, and the asset database must not leave the file out (assets::is_left_out_of_scan()). Decides by the path
+    /// alone. 'assetsFolder' is script_assets_folder(), for the sentence.
+    /// </summary>
+    [[nodiscard]] CONJURE_API std::string script_path_problem(
+      std::string_view relativePath,
+      std::string_view assetsFolder
+    );
+
+    /// <summary>
+    /// Whether a build would compile only scripts that can be assets. Ask before the build starts: the one before stays
+    /// in place then. INVALID_STATE (core) with the sentences to show for what is on disk now: a script with a
+    /// script_path_problem(), a linked folder that leads to scripts, and a link to a file outside the assets folder.
+    /// The asset database lists nothing in a linked folder. A folder that cannot be listed is passed over.
+    /// </summary>
+    [[nodiscard]] CONJURE_API core::result<void> check_script_places(
+      const std::filesystem::path &assetsDirectory,
+      std::string_view assetsFolder
+    );
+
+    /// <summary>
+    /// The C# files a person may take for scripts of the game although they lie outside its assets: those directly in
+    /// the project's folder and those in old_scripts_folder(). A file that a link leads to inside the assets is none.
+    /// Sorted; a folder that cannot be listed is left out.
+    /// </summary>
+    [[nodiscard]] CONJURE_API std::vector<std::filesystem::path> find_stray_scripts(
+      const std::filesystem::path &projectRoot,
+      const std::filesystem::path &assetsDirectory
+    );
 
     /// <summary>
     /// What find_scripts() does about a folder it may not list.
@@ -70,14 +198,27 @@ namespace conjure::engine {
     };
 
     /// <summary>
-    /// Every .cs file below 'folder', sorted and spelled below 'folder' as it was given, without what
-    /// is_script_build_output() names. The ending is matched in lower case only, as MSBuild's glob does on Linux, and
-    /// a link to a folder is not followed. Empty when there is no such folder. IO_FAILURE (core) naming
-    /// 'folder' and the folder below it that cannot be listed.
+    /// The C# files on disk that a build of the assets folder 'folder' takes, sorted and spelled below 'folder' as it
+    /// was given. For the scripts of a project, ask find_project_scripts(). Leaves out every folder named bin or obj,
+    /// and outside Windows an ending that is not in lower case. A link to a folder is not followed. Empty when there is
+    /// no such folder. IO_FAILURE (core) naming 'folder' and the folder below it that cannot be listed.
     /// </summary>
     [[nodiscard]] CONJURE_API core::result<std::vector<std::filesystem::path>> find_scripts(
       const std::filesystem::path &folder,
       unreadable_folders unreadable = unreadable_folders::REFUSE
+    );
+
+    /// <summary>
+    /// The names of 'files' for a sentence: "Swing.cs, Door.cs and 3 more".
+    /// </summary>
+    [[nodiscard]] CONJURE_API std::string name_files(std::span<const std::filesystem::path> files);
+
+    /// <summary>
+    /// The sentence for C# files of find_stray_scripts(): "Swing.cs is outside assets, so it isn't compiled."
+    /// </summary>
+    [[nodiscard]] CONJURE_API std::string stray_scripts_message(
+      std::span<const std::filesystem::path> strays,
+      std::string_view assetsFolder
     );
 
     /*=======================================================================*/
@@ -124,6 +265,27 @@ namespace conjure::engine {
     /// </summary>
     [[nodiscard]] CONJURE_API core::result<script_build_list> read_script_build_list(
       const std::filesystem::path &file
+    );
+
+    /// <summary>
+    /// How the files a build compiled differ from the project's scripts.
+    /// </summary>
+    struct script_build_difference {
+        std::vector<std::string> unknown = {};      // asset paths that were compiled and are not in the list
+        // Those of the list that were not compiled. The project file removes one whose use is COMPILED.
+        std::vector<project_script> leftOut = {};
+    };
+
+    /// <summary>
+    /// Compares the files a finished build compiled with 'scripts', the list of find_project_scripts() from before it.
+    /// INVALID_STATE (core) naming each compiled file that lies outside 'assetsDirectory' behind a link: no asset
+    /// stands for it. 'assetsFolder' is script_assets_folder(), for that message.
+    /// </summary>
+    [[nodiscard]] CONJURE_API core::result<script_build_difference> compare_compiled_scripts(
+      std::span<const std::filesystem::path> compiled,
+      std::span<const project_script> scripts,
+      const std::filesystem::path &assetsDirectory,
+      std::string_view assetsFolder
     );
 
     /*=======================================================================*/

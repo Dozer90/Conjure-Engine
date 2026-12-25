@@ -104,6 +104,12 @@ namespace conjure::assets {
     [[nodiscard]] CONJURE_API std::optional<asset_path_parts> split_asset_path(std::string_view assetPath) noexcept;
 
     /// <summary>
+    /// True for a path relative to a mount's root that no scan lists, whatever lies there: anything in the folder
+    /// .conjure at the root, which holds the editor's own files, and a name an atomic write gives its temporary.
+    /// </summary>
+    [[nodiscard]] CONJURE_API bool is_left_out_of_scan(std::string_view relativePath) noexcept;
+
+    /// <summary>
     /// Builds "mount://relative#sub" (the '#' part only when subPath is not empty).
     /// </summary>
     [[nodiscard]] CONJURE_API std::string make_asset_path(

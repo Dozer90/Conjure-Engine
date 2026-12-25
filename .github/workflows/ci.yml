@@ -215,7 +215,7 @@ jobs:
 
       # The Development leg exports samples/feature_test with the editor and boots the result with the runtime for
       # 120 frames (ARCHITECTURE.md 11 "Wave 4 exit", 08_testing.md 7.2). The sample is copied first, because opening
-      # a project writes .meta sidecars, .conjure/ and scripts/obj/ into it, and the copy gets the downloaded assets
+      # a project writes .meta sidecars and .conjure/ into it, and the copy gets the downloaded assets
       # its downloaded_assets.json lists: each source from tests/.downloaded below the copy's assets root, with its
       # committed .meta from the sample beside it. sample_plugin is not staged (it is a test fixture), so PluginProbe
       # records only its informational PluginProbe.sample_plugin_not_loaded. Nobody on the runner answered for the

@@ -107,10 +107,10 @@ TEST_SUITE("scripting/managed_build_scripts") {
     TEST_CASE(
       "managed_build_runner - builds the game template's project file with C# 14 [dotnet][slow]" * doctest::timeout(600)
     ) {
-        // The template's Game.csproj pins LangVersion 14 and compiles every .cs file below it but bin/ and obj/. A copy
-        // of the project file is built against the SDK of this tree in a folder that holds only the C# 14 probe of the
-        // test scripts, as Player.cs (managed/Conjure.TestScripts/LanguageVersionProbe.cs), which compiles only under
-        // a pin of 14 or above. The export cases of tests/engine build the template's own Player.cs.
+        // The template's Game.csproj pins LangVersion 14 and compiles every .cs file in the assets. A copy of the
+        // project file is built against the SDK of this tree with only the C# 14 probe of the test scripts in its
+        // assets, as Player.cs (managed/Conjure.TestScripts/LanguageVersionProbe.cs), which compiles only under a pin
+        // of 14 or above. The export cases of tests/engine build the template's own Player.cs.
         CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
         temp_directory directory = {};
         const std::filesystem::path project = directory.file("game/Game.csproj");
@@ -121,7 +121,10 @@ TEST_SUITE("scripting/managed_build_scripts") {
         REQUIRE_MESSAGE(!copyError, copyError.message());
         std::filesystem::copy_file(game_template_project(), project, copyError);
         REQUIRE_MESSAGE(!copyError, copyError.message());
-        std::filesystem::copy_file(probe, project.parent_path() / "Player.cs", copyError);
+        const std::filesystem::path scripts = project.parent_path() / "assets" / "scripts";
+        std::filesystem::create_directories(scripts, copyError);
+        REQUIRE_MESSAGE(!copyError, copyError.message());
+        std::filesystem::copy_file(probe, scripts / "Player.cs", copyError);
         REQUIRE_MESSAGE(!copyError, copyError.message());
 
         build_request request = {};

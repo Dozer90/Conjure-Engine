@@ -54,8 +54,9 @@ The game template is also the one copy of the `Game.csproj` the editor's `script
 `script.write` write when a project has none, and `Conjure.Templates/Scripts` holds the `Behaviour` and
 `Empty` texts `script.create` fills in. `engine/src/editor/CMakeLists.txt` embeds the three files into the
 generated header `editor/script_templates.h` at configure time. The template compiles every `.cs` file
-below its folder but its top-level `bin/` and `obj/` (`Include="**/*.cs" Exclude="bin/**;obj/**"`), the
-one wildcard item the `conjure_managed_sources_match` check expands; every other project lists its files.
+in the project's assets but those below a folder named `bin` or `obj`
+(`Include="assets/**/*.cs" Exclude="assets/**/bin/**;assets/**/obj/**"`), the one wildcard item the
+`conjure_managed_sources_match` check expands; every other project lists its files.
 
 Mirror and `[EcsComponent]` layouts (`LayoutHash.cs`) are the managed layouts `sizeof(T)` and `Span<T>`
 use: fields at their natural alignment in declaration order (or their `[FieldOffset]`), checked against

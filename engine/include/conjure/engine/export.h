@@ -39,7 +39,8 @@
 //      the game scripts against it, so a project without game scripts needs no .NET SDK at all. A scripts project
 //      that references Conjure.Managed.dll but not Conjure.Ui.dll (one written before Conjure.Ui existed) gains that
 //      reference in place first (add_ui_reference_to_game_project() below, with a note in the report); one that
-//      cannot be updated is built as it is, with a warning. Either way the step
+//      cannot be updated is built as it is, with a warning. C# files in the project's old scripts folder refuse the
+//      export before step 1, and so does a script the build takes from outside the assets folder. Either way the step
 //      leaves the XML documentation files of the assemblies (<stem>.xml beside <stem>.dll) out of managed/,
 //      since only IDEs read them (code sweep B3-DL1-EXPORT-XML). Before the first
 //      dotnet command the step asks dotnet for its SDK (find_dotnet_sdk() below) and fails
@@ -254,7 +255,8 @@ namespace conjure::engine {
         // framework-dependent and portable, so runtimeIdentifier does not apply to it and a self-contained export
         // (scripting.exportMode) is refused. A relative path is resolved against the working directory.
         std::filesystem::path prebuiltManagedDirectory = {};
-        // <project>/scripts/Game.csproj as script.create writes it; empty = no game scripts.
+        // The project file of the game's scripts. Empty = the export finds the scripts in the project's assets and
+        // builds them with game_project_file(), which it writes when it is missing (project_scripts.h).
         std::filesystem::path scriptsProject = {};
         // Where both dotnet commands of step 3 compile (--artifacts-path: their obj/ and bin/ trees, never the
         // assemblies that ship). Empty = a folder of the step's own staging directory below the system's temporary

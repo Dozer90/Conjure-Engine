@@ -1043,7 +1043,9 @@ nav:
                   - "ui_text_settings": handbook/engine/engine/project/ui-text-settings.md
               - "project_scripts.h":
                   - handbook/engine/engine/project-scripts.md
+                  - "project_script": handbook/engine/engine/project-scripts/project-script.md
                   - "script_build_changes": handbook/engine/engine/project-scripts/script-build-changes.md
+                  - "script_build_difference": handbook/engine/engine/project-scripts/script-build-difference.md
                   - "script_build_input": handbook/engine/engine/project-scripts/script-build-input.md
                   - "script_build_inputs": handbook/engine/engine/project-scripts/script-build-inputs.md
                   - "script_build_list": handbook/engine/engine/project-scripts/script-build-list.md

@@ -612,6 +612,17 @@ namespace conjure::editor::support {
     [[nodiscard]] core::result<void> require_writable(editor_context &context, std::string_view assetPath);
 
     /// <summary>
+    /// For an asset whose file is there again after its record was marked MISSING_SOURCE (deleted outside the
+    /// editor, or by an undo): marks the source present, so an import takes it up instead of passing it over. A
+    /// .meta that went with the file is written again with the record's uuid, its importer (default settings) and
+    /// its sub-assets' uuids, which the scenes name. Nothing for any other record.
+    /// </summary>
+    [[nodiscard]] core::result<void> take_up_returned_source(
+      assets::asset_database &database,
+      const assets::asset_id &id
+    );
+
+    /// <summary>
     /// Refreshes a slot after a successful import. Retries a failed load even when its type is unchanged.
     /// </summary>
     void refresh_imported_asset(editor_context &context, const assets::asset_id &id);

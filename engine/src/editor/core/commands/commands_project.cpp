@@ -132,7 +132,8 @@ namespace conjure::editor::support {
               std::filesystem::create_directories(core::native_path(folder), createFailure) && !createFailure;
             std::filesystem::create_directories(core::native_path(root / "assets" / "scenes"), ignored);
             std::filesystem::create_directories(core::native_path(root / "assets" / "prefabs"), ignored);
-            std::filesystem::create_directories(core::native_path(engine::scripts_folder(root)), ignored);
+            const std::filesystem::path scripts = engine::default_scripts_folder(root / "assets");
+            std::filesystem::create_directories(core::native_path(scripts), ignored);
             if (!std::filesystem::is_directory(core::native_path(root), ignored)) {
                 return io_error(std::format("cannot create '{}'", root.generic_string()));
             }
@@ -723,19 +724,6 @@ namespace conjure::editor::support {
         }
 
         /// <summary>
-        /// The game's scripts/Game.csproj (the file script.create writes and script.compile builds), or an empty path
-        /// when the project has none.
-        /// </summary>
-        [[nodiscard]] std::filesystem::path game_scripts_project(editor_context &context) {
-            const std::filesystem::path scripts = engine::game_project_file(context.project()->root_directory());
-            std::error_code probe = {};
-            if (!std::filesystem::is_regular_file(core::native_path(scripts), probe)) {
-                return {};
-            }
-            return scripts;
-        }
-
-        /// <summary>
         /// The path with '/' separators as UTF-8, for messages: generic_string() would give the ANSI code page on
         /// Windows.
         /// </summary>
@@ -745,15 +733,14 @@ namespace conjure::editor::support {
         }
 
         /// <summary>
-        /// Names where export step 3 takes the engine's managed code from, and the game's scripts/Game.csproj when the
-        /// project has one (the file script.create writes and script.compile builds). An installed editor copies the
-        /// prebuilt SDK of its install layout (owner decision OWN-INSTALL): the managed/ folder beside it,
-        /// editor_context::prebuilt_managed_directory(), when it holds the manifest the build target
+        /// Names where export step 3 takes the engine's managed code from. The export finds the game's scripts itself.
+        /// An installed editor copies the prebuilt SDK of its install layout (owner decision OWN-INSTALL): the managed/
+        /// folder beside it, editor_context::prebuilt_managed_directory(), when it holds the manifest the build target
         /// conjure_managed_sdk_export writes; the pipeline checks the rest of that folder, the native API hash
-        /// included, before it writes anything. That folder wins even when the bootstrap project exists too (an
-        /// editor packaged on the machine that built it): publishing whatever revision that source holds now would
-        /// skip the hash check. Only a folder without the manifest, which a build tree's bin/managed always is, lets
-        /// an editor run from its build tree publish Conjure.Bootstrap from the engine source it was built from
+        /// included, before it writes anything. That folder wins even when the bootstrap project exists too (an editor
+        /// packaged on the machine that built it): publishing whatever revision that source holds now would skip the
+        /// hash check. Only a folder without the manifest, which a build tree's bin/managed always is, lets an editor
+        /// run from its build tree publish Conjure.Bootstrap from the engine source it was built from
         /// (editor_context::bootstrap_project(), follow-up FU-PDB). An editor with neither is NOT_AVAILABLE naming
         /// both: exporting anyway would ship a game whose runtime starts the .NET host and finds no managed code.
         /// </summary>
@@ -767,7 +754,6 @@ namespace conjure::editor::support {
               prebuilt / std::filesystem::path(engine::export_pipeline::MANAGED_SDK_MANIFEST_NAME);
             if (!prebuilt.empty() && std::filesystem::is_regular_file(core::native_path(manifest), probe)) {
                 settings.prebuiltManagedDirectory = prebuilt;
-                settings.scriptsProject = game_scripts_project(context);
                 return core::result<void>::success();
             }
             const std::filesystem::path &bootstrap = context.bootstrap_project();
@@ -775,7 +761,6 @@ namespace conjure::editor::support {
               !bootstrap.empty() && std::filesystem::is_regular_file(core::native_path(bootstrap), probe);
             if (fromSource) {
                 settings.bootstrapProject = bootstrap;
-                settings.scriptsProject = game_scripts_project(context);
                 return core::result<void>::success();
             }
             constexpr std::string_view UNKNOWN_SOURCE =
@@ -1161,13 +1146,8 @@ namespace conjure::editor::support {
             }
             settings.publishManaged =
               bool_or(invocation.args, "publishManaged", context.project()->description().scripting.enabled);
-            if (settings.publishManaged) {
-                if (config->scripting.enabled) {
-                    CONJURE_TRY(name_managed_projects(context, settings));
-                } else {
-                    // Only so that the pipeline's refusal names the scripts that would be missing.
-                    settings.scriptsProject = game_scripts_project(context);
-                }
+            if (settings.publishManaged && config->scripting.enabled) {
+                CONJURE_TRY(name_managed_projects(context, settings));
             }
             settings.dotnetExecutable = context.dotnet_executable();
 
@@ -1234,7 +1214,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "project.create",
-            "Creates a project directory with project.json, assets/ and scripts/. A project created in a folder "
+            "Creates a project directory with project.json and assets/. A project created in a folder "
             "that did not exist is trusted (result.trust); one created in an existing folder, even an empty one, "
             "is not, see project.trust.",
             R"({"type":"object","properties":{"path":{"type":"string"},"name":{"type":"string"}},)"
@@ -1387,7 +1367,8 @@ namespace conjure::editor::support {
             "publishManaged (default: the project enables scripting) copies the "
             "prebuilt SDK of the editor's managed/ folder when that folder holds its manifest (an installed editor), "
             "otherwise publishes Conjure.Bootstrap from the engine source the editor was built from, and builds "
-            "scripts/Game.csproj when present. "
+            "the scripts in the project's assets, writing a missing Game.csproj first; scripts still lying in the "
+            "project's scripts folder refuse the export. "
             "Publishing and building need a .NET SDK: without a usable one the export fails naming the version "
             "global.json asks for and Microsoft's download page. An editor with neither the source nor the prebuilt "
             "SDK answers NOT_AVAILABLE, and an editor run with --no-scripting refuses a project that enables "

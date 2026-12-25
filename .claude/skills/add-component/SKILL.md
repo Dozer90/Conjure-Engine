@@ -120,7 +120,7 @@ Scripts and the editor pick the type up from those; a C# mirror is extra work on
    `test_feature_test_replay` green (`tests/downloaded/test_feature_test_scene.cpp` fails while a registered type
    that is not EDITOR_HIDDEN is carried by no alive entity after 600 frames). A native binding entry the change
    adds that no feature_test script can reach goes in `tests/binding_exclusions.json` with a one-line reason
-   (D8b); every other one gets a call in a script under `samples/feature_test/scripts`.
+   (D8b); every other one gets a call in a script under `samples/feature_test/assets/scripts`.
 
 8. **Tests**, in `tests/<module>/test_components.cpp` (audio and renderer registration:
    `tests/engine/test_audio_subsystem.cpp`, `test_renderer_subsystem.cpp`), cases named

@@ -392,13 +392,13 @@ if(CONJURE_BUILD_TESTS)
 endif()
 
 # The game template is checked but not built: it needs a project to point ConjureManagedDir at. It compiles every .cs
-# below its folder except bin/ and obj/ (the glob script.create's copies rely on), which the check expands, so the
-# entry proves the folder holds exactly Player.cs, the one script the export cases build when they copy the folder.
+# below its assets folder outside bin/ and obj/ (the glob the editor's copies rely on), which the check expands, so
+# the entry proves the folder holds exactly Player.cs, the one script the export cases build when they copy the folder.
 if(CONJURE_BUILD_TESTS)
     add_test(NAME conjure_managed_sources_match.template
         COMMAND "${CMAKE_COMMAND}"
             "-DCONJURE_MANAGED_CHECK_PROJECT=${CMAKE_CURRENT_SOURCE_DIR}/Conjure.Templates/Game/Game.csproj"
-            "-DCONJURE_MANAGED_CHECK_SOURCES=${CMAKE_CURRENT_SOURCE_DIR}/Conjure.Templates/Game/Player.cs"
+            "-DCONJURE_MANAGED_CHECK_SOURCES=${CMAKE_CURRENT_SOURCE_DIR}/Conjure.Templates/Game/assets/scripts/Player.cs"
             -P "${CONJURE_MANAGED_CMAKE_FILE}"
     )
     set_tests_properties(conjure_managed_sources_match.template PROPERTIES LABELS "managed" TIMEOUT 60)

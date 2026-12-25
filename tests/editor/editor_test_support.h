@@ -487,7 +487,7 @@ namespace editor_test {
     [[nodiscard]] std::vector<conjure::core::json::document> read_json_lines(const std::filesystem::path &path);
 
     /// <summary>
-    /// The arguments of script.write for a file under scripts/: {path, source}.
+    /// The arguments of script.write for a file under assets/scripts/: {path, source}.
     /// </summary>
     [[nodiscard]] conjure::core::json::document script_write_args(std::string_view path, std::string_view source);
 
@@ -620,6 +620,18 @@ namespace editor_test {
       const conjure::testing::temp_directory &tools,
       std::string_view replay
     );
+
+    /// <summary>
+    /// use_fake_dotnet() with a dotnet whose build succeeds without compiling: like the real one it leaves the list of
+    /// what it compiled, which write_build_list() gives it. It writes no assembly.
+    /// </summary>
+    void use_building_dotnet(headless_editor &editor, const conjure::testing::temp_directory &tools);
+
+    /// <summary>
+    /// Sets what the next build of use_building_dotnet() says it compiled: 'scripts', or without any those that lie
+    /// in the project's assets now and that the template's Game.csproj takes.
+    /// </summary>
+    void write_build_list(headless_editor &editor, std::vector<std::filesystem::path> scripts = {});
 
     /// <summary>
     /// Lets INFO lines through for its lifetime (the headless editor logs from WARN up) and puts the previous global

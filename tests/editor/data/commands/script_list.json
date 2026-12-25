@@ -16,7 +16,7 @@
     "result": {
       "scripts": [
         {
-          "path": "CellBehaviour.cs",
+          "path": "assets://scripts/CellBehaviour.cs",
           "classes": [
             {
               "className": "Game.CellBehaviour",
@@ -26,7 +26,7 @@
           ]
         }
       ],
-      "project": "${project}/scripts/Game.csproj"
+      "project": "${project}/Game.csproj"
     }
   }
 }

@@ -74,6 +74,11 @@ namespace conjure::engine {
             /// directory().
             /// </summary>
             [[nodiscard]] std::filesystem::path artifacts_directory() const;
+
+            /// <summary>
+            /// The file inside directory() that takes the list of what the build of the game's scripts compiled.
+            /// </summary>
+            [[nodiscard]] std::filesystem::path compiled_scripts() const;
     };
 
     /// <summary>
@@ -84,6 +89,14 @@ namespace conjure::engine {
     /// (managed_build_runner::command_line in engine/src/scripting/managed_build.cpp).
     /// </summary>
     [[nodiscard]] std::vector<std::pair<std::string, std::string>> managed_export_environment();
+
+    /// <summary>
+    /// What the build of the game's scripts is checked against; without an assets folder nothing is checked.
+    /// </summary>
+    struct script_check {
+        std::string assetsFolder = {};              // script_assets_folder()
+        std::filesystem::path compiledList = {};    // takes the list read_script_build_list() reads; absolute
+    };
 
     /// <summary>
     /// The argument lists (without the dotnet executable) export step 3 runs, in order: the publish of
@@ -116,7 +129,8 @@ namespace conjure::engine {
     /// itself instead of splitting the property. A global property overrides the value a project sets, so during the
     /// export's builds the import replaces any CustomAfterMicrosoftCommonTargets the game's project sets itself; a
     /// project that needs a file of its own imported after the common targets uses a Directory.Build.targets, which the
-    /// export leaves alone.
+    /// export leaves alone. 'scripts' has the build of the game check where its C# files come from
+    /// (managed_build_targets()).
     /// </summary>
     [[nodiscard]] std::vector<std::vector<std::string>> managed_export_commands(
       const export_settings &settings,
@@ -124,7 +138,8 @@ namespace conjure::engine {
       const std::filesystem::path &managedDirectory,
       const std::filesystem::path &sourceRootsTargets,
       const std::filesystem::path &artifactsDirectory,
-      const std::filesystem::path &prebuiltSdkDirectory
+      const std::filesystem::path &prebuiltSdkDirectory,
+      const script_check &scripts = {}
     );
 
     /// <summary>

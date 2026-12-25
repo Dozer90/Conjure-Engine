@@ -13,7 +13,7 @@ map's values `parent.<key>.child`; Required is relative to the parent. A note le
 about each element or value; `Notes:` before a table or list is about the arguments or the result as a whole.
 
 - protocolVersion: `1`
-- schemaHash: `ffc04e676b2d9daa`
+- schemaHash: `799518890384340b`
 - commands: 130
 
 ## `asset.create_folder`
@@ -1724,8 +1724,8 @@ Result:
 
 Flags: `mutates`, `not_in_batch`, `no_undo`
 
-Creates a project directory with project.json, assets/ and scripts/. A project created in a folder that did not
-exist is trusted (result.trust); one created in an existing folder, even an empty one, is not, see project.trust.
+Creates a project directory with project.json and assets/. A project created in a folder that did not exist is
+trusted (result.trust); one created in an existing folder, even an empty one, is not, see project.trust.
 
 Arguments:
 
@@ -1757,7 +1757,8 @@ a second one meanwhile answers BUSY. project.cancel_export stops it: CANCELLED, 
 An editor.quit or project.open sent meanwhile waits until it has ended. It goes on when its client leaves, and the
 log then has the result. publishManaged (default: the project enables scripting) copies the prebuilt SDK of the
 editor's managed/ folder when that folder holds its manifest (an installed editor), otherwise publishes
-Conjure.Bootstrap from the engine source the editor was built from, and builds scripts/Game.csproj when present.
+Conjure.Bootstrap from the engine source the editor was built from, and builds the scripts in the project's assets,
+writing a missing Game.csproj first; scripts still lying in the project's scripts folder refuse the export.
 Publishing and building need a .NET SDK: without a usable one the export fails naming the version global.json asks
 for and Microsoft's download page. An editor with neither the source nor the prebuilt SDK answers NOT_AVAILABLE, and
 an editor run with --no-scripting refuses a project that enables scripting.
@@ -2207,10 +2208,13 @@ Result:
 
 Flags: `requires_project`, `async`, `not_in_batch`
 
-Runs dotnet build on \<project>/scripts/Game.csproj and answers with the diagnostics. A Game.csproj that references
-Conjure.Managed but not Conjure.Ui (one written before Conjure.Ui existed) gains the Conjure.Ui reference first;
-that edit is not an undo entry. Without a usable .NET SDK it answers NOT_AVAILABLE naming the version global.json
-asks for and Microsoft's download page.
+Compiles the C# files in the project's assets with dotnet build and answers with the diagnostics. It writes a
+missing Game.csproj into the project's folder, and the build goes to .conjure/scripts. A C# file from outside the
+assets folder stops it. A script the Assets panel can't list is refused by name before the build starts: one in a
+linked folder, or with # or another letter in its path that not every system allows. BUSY while another editor
+compiles the project. A Game.csproj that references Conjure.Managed but not Conjure.Ui (one written before
+Conjure.Ui existed) gains the Conjure.Ui reference first. Neither edit is an undo entry. Without a usable .NET SDK
+it answers NOT_AVAILABLE naming the version global.json asks for and Microsoft's download page.
 
 Arguments:
 
@@ -2228,7 +2232,8 @@ Result:
 
 Flags: `mutates`, `requires_project`, `on_disk`
 
-Creates \<project>/scripts/\<Name>.cs from a template (Behaviour or Empty) and the Game.csproj when missing.
+Creates assets://scripts/\<Name>.cs from a template (Behaviour or Empty), and Game.csproj in the project's folder
+when it is missing.
 
 Arguments:
 
@@ -2248,7 +2253,8 @@ Result:
 
 Flags: `mutates`, `requires_project`, `on_disk`, `deletes`
 
-Deletes a script source (undo writes it back); project=true also removes the project file when no source is left.
+Deletes a script with its .meta (undo writes both back). path is an asset path or relative to assets://scripts;
+project=true also removes an unchanged Game.csproj when no script is left.
 
 Arguments:
 
@@ -2282,12 +2288,13 @@ Result:
 
 Flags: `requires_project`, `read_only`
 
-The project's C# files, each with the classes it declares, read from the text: className as the runtime names it
-(Game.Swing, Game.Board+Cell for a class in a class), its line, whether it is partial, whether it is a script (a
-component can name it), and the fields the runtime knows of it. A script whose base class comes from a library
-counts once the runtime has loaded it. Constructors aren't checked: the runtime skips a class without a public one
-that takes no parameters. Classes in every branch of an #if are listed. A file that cannot be read has an error and
-no classes. loadedClasses are the script classes the runtime has loaded.
+The C# files in the project's assets, each with its asset path and the classes it declares, read from the text:
+className as the runtime names it (Game.Swing, Game.Board+Cell for a class in a class), its line, whether it is
+partial, whether it is a script (a component can name it), and the fields the runtime knows of it. A script whose
+base class comes from a library counts once the runtime has loaded it. Constructors aren't checked: the runtime
+skips a class without a public one that takes no parameters. Classes in every branch of an #if are listed. A file
+that cannot be read has an error and no classes, and one that a build leaves out says why in notCompiled.
+loadedClasses are the script classes the runtime has loaded.
 
 Arguments:
 
@@ -2304,6 +2311,7 @@ Result:
 - `scripts[].classes[].script`: `boolean`
 - `scripts[].classes[].fields`: `array<any>`
 - `scripts[].error`: `string`
+- `scripts[].notCompiled`: `string`
 - `loadedClasses`: `array<any>`
 - `project`: `string`
 
@@ -2311,7 +2319,7 @@ Result:
 
 Flags: `requires_project`, `read_only`
 
-Reads a script source (path relative to \<project>/scripts).
+Reads a script: an asset path (assets://enemies/Slime.cs), or a path relative to assets://scripts.
 
 Arguments:
 
@@ -2330,8 +2338,8 @@ Flags: `requires_project`
 
 Reloads the game assembly (hot reload) through the script runtime; a relative assembly path is relative to the
 project root. Without one it loads the output of the last script.compile that succeeded
-(scripts/bin/\<configuration>/Game.dll); before any such build it reloads the assembly already loaded, or the Debug
-output when none is.
+(.conjure/scripts/bin/\<configuration>/Game.dll); before any such build it reloads the assembly already loaded, or
+the Debug output when none is.
 
 Arguments:
 
@@ -2349,7 +2357,9 @@ Result:
 
 Flags: `mutates`, `requires_project`, `on_disk`
 
-Writes a script source inside \<project>/scripts (creating it when new).
+Writes a script anywhere in the project's assets, creating it when new: path is an asset path
+(assets://enemies/Slime.cs) or relative to assets://scripts. A new script gets its .meta like any asset; meta is the
+text of the .meta to give it, which the undo of script.delete sends.
 
 Arguments:
 
@@ -2357,6 +2367,7 @@ Arguments:
 |---|---|---|---|
 | `path` | `string` | yes | |
 | `source` | `string` | yes | |
+| `meta` | `string` | no | |
 
 Result:
 
@@ -2572,12 +2583,12 @@ Result:
 
 Flags: `mutates`, `requires_project`, `on_disk`
 
-Writes the C# of the project's UI documents into scripts/Generated/UI (a facade per contract, UiInstances.g.cs,
-GlobalUsings.g.cs, ui_contracts.json) and removes generated files no document makes any more; an existing
-scripts/Game.csproj without a Conjure.Ui reference gains one. All or nothing: any problem (two documents with one
-contract name is UI_CONTRACT_NAME_TAKEN, naming both files) writes nothing and lists every problem in
-details.diagnostics. One undo entry; a generation that changes nothing records none. restore is the form undo and
-redo send.
+Writes the C# of the project's UI documents (a facade per contract, UiInstances.g.cs, GlobalUsings.g.cs,
+ui.contracts.json) and removes generated files no document makes any more. The files go where the last generation's
+ui.contracts.json lies, or into assets://scripts/Generated/UI; two such files are refused. An existing Game.csproj
+without a Conjure.Ui reference gains one. All or nothing: any problem (two documents with one contract name is
+UI_CONTRACT_NAME_TAKEN, naming both files) writes nothing and lists every problem in details.diagnostics. One undo
+entry; a generation that changes nothing records none. restore is the form undo and redo send.
 
 Arguments:
 

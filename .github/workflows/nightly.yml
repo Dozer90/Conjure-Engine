@@ -477,7 +477,7 @@ jobs:
       # is the export path a user takes: step 5 copies the Distribution runtime, conjure_shared, nethost.dll when
       # present, the Visual C++ runtime DLLs (06_engine_loop.md D14), the licence notices (D15) and shaders/
       # (engine/src/engine/export_pipeline.cpp), and step 3 publishes Conjure.Bootstrap from this checkout and builds
-      # the project's scripts/Game.csproj into managed/ (follow-up FU-PDB). The project is copied below RUNNER_TEMP,
+      # the project's Game.csproj into managed/ (follow-up FU-PDB). The project is copied below RUNNER_TEMP,
       # outside the checkout's git repository: source control gives it no source root, so the export's source roots file
       # has to map its paths. The step checks that the notices, vcruntime140.dll and the four assemblies arrived, then
       # runs that runtime headless with scripting for 300 frames (08_testing.md 7.3 nightly table), requires the log

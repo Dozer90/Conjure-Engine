@@ -6,7 +6,7 @@ namespace Game;
 /// <summary>
 /// The one script of the scripted export project: it logs a line when the runtime creates it, which the export cases
 /// and the nightly export look for in the exported runtime's log to tell that the shipped scripts ran. It also uses
-/// features of C# 14, the language version scripts/Game.csproj pins (an older one fails the export's build of the
+/// features of C# 14, the language version Game.csproj pins (an older one fails the export's build of the
 /// scripts), and logs what they computed, which the editor's export case checks.
 /// </summary>
 public sealed class ExportProbe : ScriptBehaviour

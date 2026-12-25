@@ -665,7 +665,8 @@ TEST_SUITE("editor/commands_scene_project") {
         CHECK(created.root()["name"].as_string() == "Other");
         CHECK(std::filesystem::is_regular_file(other / "project.json"));
         CHECK(std::filesystem::is_directory(other / "assets" / "scenes"));
-        CHECK(std::filesystem::is_directory(other / "scripts"));
+        CHECK(std::filesystem::is_directory(other / "assets" / "scripts"));
+        CHECK_FALSE(std::filesystem::exists(other / "scripts"));
         CHECK(editor.fail(
           "project.create",
           core::json::object({{"path", other.generic_string()}, {"name", "Again"}})
@@ -1678,15 +1679,9 @@ TEST_SUITE("editor/commands_scene_project") {
         args.set("directory", output.generic_string());
         std::string scriptsNamed = "names no game scripts";
         SUBCASE("the project has game scripts") {
-            const std::filesystem::path scripts = editor.context().project()->root_directory() / "scripts";
-            std::error_code error = {};
-            std::filesystem::create_directories(scripts, error);
-            REQUIRE_FALSE(error);
-            std::ofstream stream(scripts / "Game.csproj", std::ios::binary | std::ios::trunc);
-            REQUIRE(stream.is_open());
-            stream << "<Project Sdk=\"Microsoft.NET.Sdk\" />\n";
-            stream.close();
-            const std::u8string text = (scripts / "Game.csproj").generic_u8string();
+            (void) editor.ok("script.write", editor_test::script_write_args("Mover.cs", "class Mover {}"));
+            const std::u8string text =
+              (editor.context().project()->root_directory() / "Game.csproj").generic_u8string();
             scriptsNamed = std::string(text.begin(), text.end());
         }
         SUBCASE("the project has no game scripts") {
@@ -1877,14 +1872,7 @@ TEST_SUITE("editor/commands_scene_project") {
         }
         editor.context().set_bootstrap_project({});
         editor.context().set_prebuilt_managed_directory(installed);
-        const std::filesystem::path scripts = editor.project_directory() / "scripts";
-        std::error_code error = {};
-        std::filesystem::create_directories(scripts, error);
-        REQUIRE_FALSE(error);
-        std::ofstream stream(scripts / "Game.csproj", std::ios::binary | std::ios::trunc);
-        REQUIRE(stream.is_open());
-        stream << "<Project Sdk=\"Microsoft.NET.Sdk\" />\n";
-        stream.close();
+        (void) editor.ok("script.write", editor_test::script_write_args("Mover.cs", "class Mover {}"));
         (void) editor.ok("scene.save");
         const std::filesystem::path output = directory.path() / "exported";
         const protocol_response response = editor.send(
@@ -1906,7 +1894,7 @@ TEST_SUITE("editor/commands_scene_project") {
   CONJURE_EDITOR_TEST_KNOWS_ENGINE_SOURCE
     TEST_CASE("regression - follow-up FU-PDB and code sweep OWN-INSTALL project.export of a scripted project ships "
       "managed code that the exported runtime runs [dotnet][slow]" * doctest::timeout(1800.0)) {
-        // tests/assets/projects/scripted (the project the nightly exports) holds scripts/Game.csproj as a byte copy of
+        // tests/assets/projects/scripted (the project the nightly exports) holds Game.csproj as a byte copy of
         // managed/Conjure.Templates/Game/Game.csproj, which script.create writes, and a startup scene whose one entity
         // carries Game.ExportProbe, which logs a line when it is created. The editor exports a copy with the real
         // dotnet and the runtime of this tree; the exported runtime, started headless with scripting, runs the script

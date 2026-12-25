@@ -165,7 +165,7 @@ target_compile_definitions(conjure_engine_tests PRIVATE
 # FU-MANAGEDDIR) exports the scripts project the editor's script.create writes, built from
 # managed/Conjure.Templates/Game/Game.csproj and Scripts/Behaviour.cs.template, the files the editor embeds; the third
 # (follow-up FU-ARTIFACTS) exports the game template into the default artifacts directory and into one the caller names,
-# and checks that nothing lands in the staged engine's build/managed_artifacts or the game's scripts/obj and bin. They
+# and checks that nothing lands in the staged engine's build/managed_artifacts or in the game's own folder. They
 # are compiled only where the build has a .NET SDK (the managed SDK target), so no build registers an entry that could
 # only skip; without Python the FU-PDB case checks the assemblies' own bytes and says that the .pdb documents went
 # unchecked, and without git it says that the repository SUBCASE went unchecked.

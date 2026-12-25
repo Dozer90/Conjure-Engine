@@ -7,6 +7,8 @@
 #include "conjure/testing/temp_directory.h"
 #include "conjure/testing/test_assets.h"
 
+#include "conjure/assets/asset_database.h"
+#include "conjure/core/file_lock.h"
 #include "conjure/core/jobs/job_system.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/platform_detect.h"
@@ -44,7 +46,7 @@
 #include <utility>
 #include <vector>
 
-// script.* (docs/design/04_editor.md 4.4, R15): sources under <project>/scripts, the managed build and the
+// script.* (docs/design/04_editor.md 4.4, R15): sources in the project's assets, the managed build and the
 // script component. The null host stands in for .NET.
 
 using namespace conjure;
@@ -102,6 +104,36 @@ namespace {
     }
 
     /// <summary>
+    /// Where script.create puts a new script.
+    /// </summary>
+    [[nodiscard]] std::filesystem::path scripts_folder(const editor_test::headless_editor &editor) {
+        return editor.project_directory() / "assets" / "scripts";
+    }
+
+    [[nodiscard]] std::filesystem::path game_project(const editor_test::headless_editor &editor) {
+        return editor.project_directory() / "Game.csproj";
+    }
+
+    /// <summary>
+    /// Where script.compile leaves the assembly of a configuration.
+    /// </summary>
+    [[nodiscard]] std::filesystem::path built_game(
+      const editor_test::headless_editor &editor,
+      std::string_view configuration
+    ) {
+        return editor.project_directory() / ".conjure" / "scripts" / "bin" / configuration / "Game.dll";
+    }
+
+    /// <summary>
+    /// Finds what was written straight to disk, as the file watcher does in a window.
+    /// </summary>
+    void scan_assets(editor_test::headless_editor &editor) {
+        assets::asset_database *database = editor.context().asset_database();
+        REQUIRE(database != nullptr);
+        CONJURE_REQUIRE_OK(database->scan());
+    }
+
+    /// <summary>
     /// How many times needle occurs in text, counting occurrences that do not overlap.
     /// </summary>
     usize count_occurrences(std::string_view text, std::string_view needle) {
@@ -115,6 +147,21 @@ namespace {
     }
 
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    /// <summary>
+    /// The project file of before Conjure.Ui, compiling the scripts where they lie now.
+    /// </summary>
+    [[nodiscard]] std::string moved_pre_ui_project() {
+        const std::string old =
+          editor_test::read_text_file(testing::repo_asset("legacy/pre_ui_scripts/Game.csproj"));
+        constexpr std::string_view OLD_GLOB = "Include=\"**/*.cs\" Exclude=\"bin/**;obj/**\"";
+        REQUIRE(count_occurrences(old, OLD_GLOB) == 1);
+        return core::str::replace_all(
+          old,
+          OLD_GLOB,
+          "Include=\"assets/**/*.cs\" Exclude=\"assets/**/bin/**;assets/**/obj/**\""
+        );
+    }
+
     /// <summary>
     /// Creates and returns a folder below 'directory' whose path has exactly 'length' characters.
     /// </summary>
@@ -138,11 +185,11 @@ TEST_SUITE("editor/commands_script") {
           "script.create",
           core::json::object({{"name", "CellBehaviour"}})
         );
-        CHECK(created.root()["path"].as_string() == "CellBehaviour.cs");
+        CHECK(created.root()["path"].as_string() == "assets://scripts/CellBehaviour.cs");
         CHECK(created.root()["className"].as_string() == "Game.CellBehaviour");
-        const std::filesystem::path file = editor.project_directory() / "scripts" / "CellBehaviour.cs";
+        const std::filesystem::path file = scripts_folder(editor) / "CellBehaviour.cs";
         CHECK(std::filesystem::is_regular_file(file));
-        CHECK(std::filesystem::is_regular_file(editor.project_directory() / "scripts" / "Game.csproj"));
+        CHECK(std::filesystem::is_regular_file(game_project(editor)));
         const std::string source = editor_test::read_text_file(file);
         CHECK(source.find("class CellBehaviour : ScriptBehaviour") != std::string::npos);
         CHECK(source.find("namespace Game;") != std::string::npos);
@@ -165,22 +212,22 @@ TEST_SUITE("editor/commands_script") {
           core::json::object({{"name", "X"}, {"template", "Weird"}})
         ) == protocol_error_code::INVALID_ARGS);
         (void) editor.ok("history.undo");
-        CHECK(std::filesystem::is_regular_file(editor.project_directory() / "scripts" / "Game.csproj"));
+        CHECK(std::filesystem::is_regular_file(game_project(editor)));
         (void) editor.ok("history.undo");
         CHECK_FALSE(std::filesystem::exists(file));
         // The first script created the project file: its undo removes it with the last source.
-        CHECK_FALSE(std::filesystem::exists(editor.project_directory() / "scripts" / "Game.csproj"));
+        CHECK_FALSE(std::filesystem::exists(game_project(editor)));
         (void) editor.ok("history.redo");
         CHECK(editor_test::read_text_file(file) == source);
-        CHECK(std::filesystem::is_regular_file(editor.project_directory() / "scripts" / "Game.csproj"));
+        CHECK(std::filesystem::is_regular_file(game_project(editor)));
         // A plain script.delete keeps the project file.
         (void) editor.ok("script.delete", core::json::object({{"path", "CellBehaviour.cs"}}));
-        CHECK(std::filesystem::is_regular_file(editor.project_directory() / "scripts" / "Game.csproj"));
+        CHECK(std::filesystem::is_regular_file(game_project(editor)));
     }
 
     TEST_CASE("regression - #379 script.create and script.write keep code edited in an IDE") {
         editor_test::headless_editor editor = {};
-        const std::filesystem::path scripts = editor.project_directory() / "scripts";
+        const std::filesystem::path scripts = scripts_folder(editor);
         const std::filesystem::path file = scripts / "Mover.cs";
         SUBCASE("a new script from a template") {
             (void) editor.ok("script.create", core::json::object({{"name", "Mover"}}));
@@ -192,13 +239,13 @@ TEST_SUITE("editor/commands_script") {
             write_file(file, "// old");
             (void) editor.ok("script.write", core::json::object({{"path", "Mover.cs"}, {"source", "// new"}}));
         }
-        const std::string project = editor_test::read_text_file(scripts / "Game.csproj");
+        const std::string project = editor_test::read_text_file(game_project(editor));
         write_file(file, "// IDE");
         const testing::log_capture logs = {};
         for (std::string_view step : {"history.undo", "history.redo", "history.undo"}) {
             (void) editor.ok(step);
             CHECK(editor_test::read_text_file(file) == "// IDE");
-            CHECK(editor_test::read_text_file(scripts / "Game.csproj") == project);
+            CHECK(editor_test::read_text_file(game_project(editor)) == project);
         }
         CHECK(logs.contains(core::log_level::WARN, "Mover.cs"));
         CHECK(logs.count(core::log_level::WARN) == 1);
@@ -210,9 +257,9 @@ TEST_SUITE("editor/commands_script") {
         editor_test::headless_editor editor(options);
         REQUIRE(editor.project_directory().native().size() >= testing::PAST_MAX_PATH);
         (void) editor.ok("script.create", core::json::object({{"name", "Mover"}}));
-        const auto scripts = editor.project_directory() / "scripts";
+        const auto scripts = scripts_folder(editor);
         const auto file = scripts / "Mover.cs";
-        const auto projectFile = scripts / "Game.csproj";
+        const auto projectFile = game_project(editor);
         const auto project = editor_test::read_text_file(projectFile);
         REQUIRE_FALSE(project.empty());
 
@@ -238,7 +285,7 @@ TEST_SUITE("editor/commands_script") {
 
     TEST_CASE("regression - #379 script.write redo keeps later code at both new and restored paths") {
         editor_test::headless_editor editor = {};
-        const std::filesystem::path file = editor.project_directory() / "scripts" / "Mover.cs";
+        const std::filesystem::path file = scripts_folder(editor) / "Mover.cs";
         SUBCASE("a new file appeared") {
             REQUIRE_FALSE(std::filesystem::exists(file));
         }
@@ -258,8 +305,8 @@ TEST_SUITE("editor/commands_script") {
     TEST_CASE("regression - #379 the last script takes back only an unchanged generated project") {
         editor_test::headless_editor editor = {};
         (void) editor.ok("script.create", core::json::object({{"name", "Mover"}}));
-        const std::filesystem::path scripts = editor.project_directory() / "scripts";
-        const std::filesystem::path project = scripts / "Game.csproj";
+        const std::filesystem::path scripts = scripts_folder(editor);
+        const std::filesystem::path project = game_project(editor);
         write_file(project, "<Project />");
         const testing::log_capture logs = {};
         (void) editor.ok("history.undo");
@@ -275,8 +322,8 @@ TEST_SUITE("editor/commands_script") {
         editor_test::headless_editor editor = {};
         (void) editor.ok("script.create", core::json::object({{"name", "Mover"}}));
         (void) editor.ok("history.undo");
-        const auto scripts = editor.project_directory() / "scripts";
-        const auto project = scripts / "Game.csproj";
+        const auto scripts = scripts_folder(editor);
+        const auto project = game_project(editor);
         REQUIRE_FALSE(std::filesystem::exists(project));
         std::error_code error = {};
         std::filesystem::create_symlink(scripts / "missing.csproj", project, error);
@@ -292,7 +339,7 @@ TEST_SUITE("editor/commands_script") {
 
     TEST_CASE("regression - #379 a blocked script.delete undo can restore the source once the name is free") {
         editor_test::headless_editor editor = {};
-        const std::filesystem::path file = editor.project_directory() / "scripts" / "Mover.cs";
+        const std::filesystem::path file = scripts_folder(editor) / "Mover.cs";
         write_file(file, "// old");
         (void) editor.ok("script.delete", core::json::object({{"path", "Mover.cs"}}));
         write_file(file, "// IDE");
@@ -313,7 +360,7 @@ TEST_SUITE("editor/commands_script") {
 
     TEST_CASE("regression - #379 script history follows the resolved path when a link changes target") {
         editor_test::headless_editor editor = {};
-        const std::filesystem::path scripts = editor.project_directory() / "scripts";
+        const std::filesystem::path scripts = scripts_folder(editor);
         const std::filesystem::path link = scripts / "alias";
         const std::filesystem::path original = scripts / "first" / "Mover.cs";
         const std::filesystem::path other = scripts / "second" / "Mover.cs";
@@ -346,9 +393,12 @@ TEST_SUITE("editor/commands_script") {
     TEST_CASE("script.create - the generated Game.csproj leaves bin/ and obj/ out of the compile glob") {
         editor_test::headless_editor editor = {};
         (void) editor.ok("script.create", core::json::object({{"name", "Mover"}}));
-        const std::filesystem::path projectFile = editor.project_directory() / "scripts" / "Game.csproj";
+        const std::filesystem::path projectFile = game_project(editor);
         const std::string project = editor_test::read_text_file(projectFile);
-        CHECK(project.find("<Compile Include=\"**/*.cs\" Exclude=\"bin/**;obj/**\" />") != std::string::npos);
+        CHECK(
+          project.find("<Compile Include=\"assets/**/*.cs\" Exclude=\"assets/**/bin/**;assets/**/obj/**\" />") !=
+          std::string::npos
+        );
     }
 
     TEST_CASE(
@@ -363,7 +413,7 @@ TEST_SUITE("editor/commands_script") {
           editor_test::read_text_file(std::filesystem::path(CONJURE_EDITOR_TEST_GAME_PROJECT_TEMPLATE));
         REQUIRE(expected.find("<Project Sdk=\"Microsoft.NET.Sdk\">") == 0);
         editor_test::headless_editor editor = {};
-        const std::filesystem::path projectFile = editor.project_directory() / "scripts" / "Game.csproj";
+        const std::filesystem::path projectFile = game_project(editor);
         SUBCASE("script.create") {
             (void) editor.ok("script.create", core::json::object({{"name", "Mover"}}));
             CHECK(editor_test::read_text_file(projectFile) == expected);
@@ -411,7 +461,7 @@ TEST_SUITE("editor/commands_script") {
         const core::json::document created = editor.ok("script.create", args);
         CHECK(created.root()["className"].as_string() == std::format("{}.{}", ns, name));
         const std::filesystem::path file =
-          editor.project_directory() / "scripts" / std::filesystem::path(std::format("{}.cs", name));
+          scripts_folder(editor) / std::filesystem::path(std::format("{}.cs", name));
         CHECK(editor_test::read_text_file(file) == expected);
     }
 
@@ -420,7 +470,7 @@ TEST_SUITE("editor/commands_script") {
         // project the editor generates must target the same framework as the Conjure.Managed it references.
         editor_test::headless_editor editor = {};
         (void) editor.ok("script.create", core::json::object({{"name", "Mover"}}));
-        const std::string project = editor_test::read_text_file(editor.project_directory() / "scripts" / "Game.csproj");
+        const std::string project = editor_test::read_text_file(game_project(editor));
         CHECK(project.find("<TargetFramework>net10.0</TargetFramework>") != std::string::npos);
         CHECK(project.find("net8.0") == std::string::npos);
     }
@@ -430,7 +480,7 @@ TEST_SUITE("editor/commands_script") {
         // [dotnet][slow] case below compiles the templates.
         editor_test::headless_editor editor = {};
         (void) editor.ok("script.create", core::json::object({{"name", "Mover"}}));
-        const std::string behaviour = editor_test::read_text_file(editor.project_directory() / "scripts" / "Mover.cs");
+        const std::string behaviour = editor_test::read_text_file(scripts_folder(editor) / "Mover.cs");
         CHECK(behaviour.find("Transform.Translate(") != std::string::npos);
         CHECK(behaviour.find("Transform.Position =") == std::string::npos);
         CHECK(behaviour.find("* 0.0f") == std::string::npos);
@@ -444,12 +494,12 @@ TEST_SUITE("editor/commands_script") {
         editor_test::headless_editor editor = {};
         (void) editor.ok("script.create", core::json::object({{"name", "Mover"}}));
         (void) editor.ok("script.create", core::json::object({{"name", "Marker"}, {"template", "Empty"}}));
-        const std::filesystem::path scripts = editor.project_directory() / "scripts";
-        const core::process_result first = build_scripts(scripts / "Game.csproj");
+        const std::filesystem::path scripts = scripts_folder(editor);
+        const core::process_result first = build_scripts(game_project(editor));
         CHECK_FALSE(first.timedOut);
         CHECK_MESSAGE(first.exitCode == 0, first.standardOutput);
         // A second build sees the first one's obj/ output: the project must not compile it again (CS2002).
-        const core::process_result second = build_scripts(scripts / "Game.csproj");
+        const core::process_result second = build_scripts(game_project(editor));
         CHECK_FALSE(second.timedOut);
         CHECK_MESSAGE(second.exitCode == 0, second.standardOutput);
         // MSBuild's output never counts as a script.
@@ -464,7 +514,7 @@ TEST_SUITE("editor/commands_script") {
         // that uses C# 14 in such a project.
         editor_test::headless_editor editor = {};
         (void) editor.ok("script.create", core::json::object({{"name", "Mover"}}));
-        const std::string project = editor_test::read_text_file(editor.project_directory() / "scripts" / "Game.csproj");
+        const std::string project = editor_test::read_text_file(game_project(editor));
         CHECK(project.find("<LangVersion>14</LangVersion>") != std::string::npos);
         CHECK(count_occurrences(project, "<LangVersion>") == 1);
     }
@@ -482,7 +532,7 @@ TEST_SUITE("editor/commands_script") {
         const std::string probe = editor_test::read_text_file(probeFile);
         REQUIRE(probe.find("class LanguageVersionProbe") != std::string::npos);
         (void) editor.ok("script.write", editor_test::script_write_args("LanguageVersionProbe.cs", probe));
-        const core::process_result built = build_scripts(editor.project_directory() / "scripts" / "Game.csproj");
+        const core::process_result built = build_scripts(game_project(editor));
         CHECK_FALSE(built.timedOut);
         CHECK_MESSAGE(
           built.exitCode == 0,
@@ -491,7 +541,7 @@ TEST_SUITE("editor/commands_script") {
     }
 #endif
 
-    TEST_CASE("script.write / read / delete - edit sources with undo and reject paths outside scripts/") {
+    TEST_CASE("script.write / read / delete - edit sources with undo and reject paths outside assets/") {
         editor_test::headless_editor editor = {};
         const core::json::document written = editor.ok(
           "script.write",
@@ -523,13 +573,14 @@ TEST_SUITE("editor/commands_script") {
           "script.write",
           core::json::object({{"path", "../escape.cs"}, {"source", "x"}})
         ) == protocol_error_code::INVALID_ARGS);
-        CHECK(editor.fail(
-          "script.write",
-          core::json::object({
-            {"path", (editor.project_directory() / "assets" / "x.cs").generic_string()},
-            {"source", "x"},
-          })
-        ) == protocol_error_code::INVALID_ARGS);
+        for (const std::filesystem::path &outside : {
+               editor.project_directory() / "x.cs", editor.project_directory() / "scripts" / "x.cs"
+             }) {
+            CHECK(editor.fail(
+              "script.write",
+              core::json::object({{"path", outside.generic_string()}, {"source", "x"}})
+            ) == protocol_error_code::INVALID_ARGS);
+        }
         CHECK(editor.fail(
           "script.write",
           core::json::object({{"path", "notes.txt"}, {"source", "x"}})
@@ -545,7 +596,7 @@ TEST_SUITE("editor/commands_script") {
       "IO_ERROR for a path that exists but is not a file") {
         editor_test::headless_editor editor = {};
         // A directory named like a script: it exists, so it is not PATH_NOT_FOUND, and it cannot be read.
-        const std::filesystem::path folder = editor.project_directory() / "scripts" / "Folder.cs";
+        const std::filesystem::path folder = scripts_folder(editor) / "Folder.cs";
         std::error_code ignored = {};
         REQUIRE(std::filesystem::create_directories(folder, ignored));
         const protocol_response read = editor.send("script.read", core::json::object({{"path", "Folder.cs"}}));
@@ -586,7 +637,7 @@ TEST_SUITE("editor/commands_script") {
 #endif
     }
 
-    TEST_CASE("script.write - an absolute path differing only in drive-letter case is inside scripts/ and a symlink "
+    TEST_CASE("script.write - an absolute path differing only in drive-letter case is inside assets/ and a symlink "
       "out of it is refused") {
         editor_test::headless_editor editor = {};
         const std::filesystem::path project = editor.project_directory();
@@ -599,23 +650,23 @@ TEST_SUITE("editor/commands_script") {
         // Drive letters exist only where paths have a root name such as "C:".
         const std::string rootName = project.root_name().generic_string();
         if (rootName.size() == 2 && rootName[1] == ':') {
-            std::string flipped = (project / "scripts" / "Flipped.cs").generic_string();
+            std::string flipped = (scripts_folder(editor) / "Flipped.cs").generic_string();
             const unsigned char letter = static_cast<unsigned char>(flipped[0]);
             flipped[0] = static_cast<char>(std::islower(letter) ? std::toupper(letter) : std::tolower(letter));
             const core::json::document written = editor.ok(
               "script.write",
               core::json::object({{"path", flipped}, {"source", "// flipped"}})
             );
-            CHECK(written.root()["path"].as_string() == "Flipped.cs");
-            CHECK(std::filesystem::is_regular_file(project / "scripts" / "Flipped.cs"));
+            CHECK(written.root()["path"].as_string() == "assets://scripts/Flipped.cs");
+            CHECK(std::filesystem::is_regular_file(scripts_folder(editor) / "Flipped.cs"));
         } else {
             MESSAGE("no drive letter on this platform: the case half runs on Windows only");
         }
 
         std::error_code linkError = {};
         std::filesystem::create_directories(project / "outside", linkError);
-        std::filesystem::create_directories(project / "scripts", linkError);
-        std::filesystem::create_directory_symlink(project / "outside", project / "scripts" / "link", linkError);
+        std::filesystem::create_directories(scripts_folder(editor), linkError);
+        std::filesystem::create_directory_symlink(project / "outside", scripts_folder(editor) / "link", linkError);
         if (linkError) {
             MESSAGE("the OS refused a directory symlink (" << linkError.message() << "): the link half is skipped");
             return;
@@ -628,7 +679,7 @@ TEST_SUITE("editor/commands_script") {
         // A link to a missing file outside: writing through it would create the target.
         std::filesystem::create_symlink(
           project / "outside" / "gone.cs",
-          project / "scripts" / "dangling.cs",
+          scripts_folder(editor) / "dangling.cs",
           linkError
         );
         if (linkError) {
@@ -647,16 +698,16 @@ TEST_SUITE("editor/commands_script") {
         editor_test::headless_editor_options options = {};
         options.projectFolder = [](const testing::temp_directory &directory) { return directory.deep(); };
         editor_test::headless_editor editor(options);
-        const std::filesystem::path scripts = editor.project_directory() / "scripts";
+        const std::filesystem::path scripts = scripts_folder(editor);
         (void) editor.ok("script.create", core::json::object({{"name", "Mover"}}));
-        CHECK(std::filesystem::is_regular_file(testing::extended_length_path(scripts / "Game.csproj")));
+        CHECK(std::filesystem::is_regular_file(testing::extended_length_path(game_project(editor))));
         (void) editor.ok("script.write", core::json::object({{"path", "Sub/New.cs"}, {"source", "// first"}}));
         CHECK(editor_test::read_text_file(scripts / "Sub" / "New.cs") == "// first");
 
         const core::json::document list = editor.ok("script.list");
         REQUIRE(list.root()["scripts"].size() == 2);
-        CHECK(list.root()["scripts"][0]["path"].as_string() == "Mover.cs");
-        CHECK(list.root()["scripts"][1]["path"].as_string() == "Sub/New.cs");
+        CHECK(list.root()["scripts"][0]["path"].as_string() == "assets://scripts/Mover.cs");
+        CHECK(list.root()["scripts"][1]["path"].as_string() == "assets://scripts/Sub/New.cs");
         CHECK(list.root()["project"].as_string().find('?') == std::string::npos);
         const core::json::document read = editor.ok("script.read", core::json::object({{"path", "Sub/New.cs"}}));
         CHECK(read.root()["source"].as_string() == "// first");
@@ -666,12 +717,12 @@ TEST_SUITE("editor/commands_script") {
         CHECK(editor_test::read_text_file(scripts / "Sub" / "New.cs") == "// first");
     }
 
-    TEST_CASE("regression - code sweep F190 script.write in a project past MAX_PATH refuses a link out of scripts/ and "
+    TEST_CASE("regression - code sweep F190 script.write in a project past MAX_PATH refuses a link out of assets/ and "
       "takes its folder in another letter case") {
         editor_test::headless_editor_options options = {};
         options.projectFolder = [](const testing::temp_directory &directory) { return directory.deep(); };
         editor_test::headless_editor editor(options);
-        const std::filesystem::path scripts = editor.project_directory() / "scripts";
+        const std::filesystem::path scripts = scripts_folder(editor);
         (void) editor.ok("script.create", core::json::object({{"name", "Mover"}}));
 
         const testing::temp_directory directory("editor_script_deep_link");
@@ -692,7 +743,7 @@ TEST_SUITE("editor/commands_script") {
               "script.write",
               core::json::object({{"path", otherCase}, {"source", "// flipped"}})
             );
-            CHECK(written.root()["path"].as_string() == "Flipped.cs");
+            CHECK(written.root()["path"].as_string() == "assets://scripts/Flipped.cs");
             CHECK(editor_test::read_text_file(scripts / "Flipped.cs") == "// flipped");
         }
     }
@@ -705,7 +756,7 @@ TEST_SUITE("editor/commands_script") {
         REQUIRE(list.root()["scripts"].size() == 2);
         REQUIRE(list.root()["scripts"][0]["classes"].size() == 1);
         CHECK(list.root()["scripts"][0]["classes"][0]["className"].as_string() == "Game.Alpha");
-        CHECK(list.root()["scripts"][1]["path"].as_string() == "Beta.cs");
+        CHECK(list.root()["scripts"][1]["path"].as_string() == "assets://scripts/Beta.cs");
         REQUIRE(list.root()["scripts"][1]["classes"].size() == 1);
         CHECK(list.root()["scripts"][1]["classes"][0]["script"].as_bool());
         CHECK(list.root()["scripts"][1]["classes"][0]["fields"].is_array());
@@ -713,35 +764,38 @@ TEST_SUITE("editor/commands_script") {
         CHECK(list.root()["project"].as_string().find("Game.csproj") != std::string::npos);
     }
 
-    TEST_CASE("script.list - MSBuild's bin/ and obj/ output is not listed and does not keep the project file alive") {
+    TEST_CASE("script.list - scripts in bin/ and obj/ say that no build takes them and do not keep the project file") {
         editor_test::headless_editor editor = {};
         (void) editor.ok("script.create", core::json::object({{"name", "Alpha"}}));
-        const std::filesystem::path scripts = editor.project_directory() / "scripts";
+        const std::filesystem::path scripts = scripts_folder(editor);
         write_file(scripts / "obj" / "Debug" / "Game.AssemblyInfo.cs", "// generated by MSBuild");
         write_file(scripts / "bin" / "Debug" / "Extra.cs", "// build output");
+        // However deep the folder lies.
+        write_file(scripts / "Sub" / "obj" / "Nested.cs", "// a script");
+        scan_assets(editor);
         const core::json::document list = editor.ok("script.list");
-        REQUIRE(list.root()["scripts"].size() == 1);
-        CHECK(list.root()["scripts"][0]["path"].as_string() == "Alpha.cs");
+        REQUIRE(list.root()["scripts"].size() == 4);
+        CHECK(list.root()["scripts"][0]["path"].as_string() == "assets://scripts/Alpha.cs");
+        CHECK_FALSE(list.root()["scripts"][0].contains("notCompiled"));
+        for (usize index = 1; index < 4; ++index) {
+            const std::string reason(list.root()["scripts"][index]["notCompiled"].as_string());
+            CHECK(reason.find("bin or obj") != std::string::npos);
+        }
         const core::json::document deleted = editor.ok(
           "script.delete",
           core::json::object({{"path", "Alpha.cs"}, {"project", true}})
         );
         CHECK(deleted.root()["projectRemoved"].as_bool());
-        CHECK_FALSE(std::filesystem::exists(scripts / "Game.csproj"));
-        // A nested directory that merely happens to be called obj is source, not build output.
-        write_file(scripts / "Sub" / "obj" / "Nested.cs", "// a script");
-        CHECK(editor.ok("script.list").root()["scripts"].size() == 1);
-        // Nor can a script be written into the output directories, where it would never build or show.
-        CHECK(editor.fail(
-          "script.write",
-          core::json::object({{"path", "obj/X.cs"}, {"source", "// x"}})
-        ) == protocol_error_code::INVALID_ARGS);
-        CHECK(editor.fail(
-          "script.write",
-          core::json::object({{"path", "bin/Debug/X.cs"}, {"source", "// x"}})
-        ) == protocol_error_code::INVALID_ARGS);
+        CHECK_FALSE(std::filesystem::exists(game_project(editor)));
+        // Nor can a script be written into such a folder, where it would never build.
+        for (const std::string_view path :
+             {"obj/X.cs", "bin/Debug/X.cs", "Sub/obj/Y.cs", "assets://enemies/bin/X.cs"}) {
+            CHECK(editor.fail(
+              "script.write",
+              core::json::object({{"path", path}, {"source", "// x"}})
+            ) == protocol_error_code::INVALID_ARGS);
+        }
         CHECK_FALSE(std::filesystem::exists(scripts / "obj" / "X.cs"));
-        (void) editor.ok("script.write", core::json::object({{"path", "Sub/obj/Y.cs"}, {"source", "// y"}}));
     }
 
     TEST_CASE("regression - script.list reads the namespace and class name from the source") {
@@ -764,12 +818,12 @@ TEST_SUITE("editor/commands_script") {
         (void) editor.ok("script.write", core::json::object({{"path", "Bare.cs"}, {"source", "// nothing declared"}}));
         const core::json::document list = editor.ok("script.list");
         REQUIRE(list.root()["scripts"].size() == 3);
-        CHECK(list.root()["scripts"][0]["path"].as_string() == "Bare.cs");
+        CHECK(list.root()["scripts"][0]["path"].as_string() == "assets://scripts/Bare.cs");
         CHECK(list.root()["scripts"][0]["classes"].is_array());
         CHECK(list.root()["scripts"][0]["classes"].size() == 0);
-        CHECK(list.root()["scripts"][1]["path"].as_string() == "Marker.cs");
+        CHECK(list.root()["scripts"][1]["path"].as_string() == "assets://scripts/Marker.cs");
         CHECK(list.root()["scripts"][1]["classes"][0]["className"].as_string() == "Sweeper.Marker");
-        CHECK(list.root()["scripts"][2]["path"].as_string() == "misc/odd_file.cs");
+        CHECK(list.root()["scripts"][2]["path"].as_string() == "assets://scripts/misc/odd_file.cs");
         CHECK(list.root()["scripts"][2]["classes"][0]["className"].as_string() == "Studio.Game.RealName");
     }
 
@@ -847,13 +901,14 @@ TEST_SUITE("editor/commands_script") {
       * doctest::timeout(120)) {
         CONJURE_TEST_REQUIRE(testing::precondition::DOTNET_RUNTIME);
         editor_test::headless_editor editor(editor_test::dotnet_test_scripts_options());
-        const std::filesystem::path scripts = editor.project_directory() / "scripts";
+        const std::filesystem::path scripts = scripts_folder(editor);
         std::filesystem::create_directories(scripts);
         for (const auto &entry : std::filesystem::directory_iterator(CONJURE_EDITOR_TEST_FEATURE_TEST_SCRIPTS)) {
             if (entry.path().extension() == ".cs") {
                 std::filesystem::copy_file(entry.path(), scripts / entry.path().filename());
             }
         }
+        scan_assets(editor);
         const std::filesystem::path assembly =
           std::filesystem::path(CONJURE_EDITOR_TEST_FEATURE_TEST_MANAGED) / "Game.dll";
         const auto loaded_classes = [](const core::json::document &answer) {
@@ -933,12 +988,20 @@ TEST_SUITE("editor/commands_script") {
 #endif
 
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
-    TEST_CASE("regression - code sweep F193 script.compile in a scripts folder Windows starts no tool in says so and "
+    TEST_CASE("regression - code sweep F193 script.compile in a project folder too long for the build says so and "
       "names no SDK") {
-        // The project's own folder is short enough for a tool; scripts/, where dotnet runs, is not.
+        // Two lengths at which dotnet could still start in the project's folder, but not write below it: at the first
+        // the path of Game.csproj is past MSBuild's limit too, which it names only in output that is no diagnostic.
+        usize length = 0;
+        SUBCASE("the longest folder a tool starts in") {
+            length = core::MAX_WINDOWS_WORKING_DIRECTORY - 4;
+        }
+        SUBCASE("a folder whose Game.csproj is within MSBuild's limit") {
+            length = 242;
+        }
         editor_test::headless_editor_options options = {};
-        options.projectFolder = [](const testing::temp_directory &directory) {
-            return folder_of_length(directory, core::MAX_WINDOWS_WORKING_DIRECTORY - 4);
+        options.projectFolder = [length](const testing::temp_directory &directory) {
+            return folder_of_length(directory, length);
         };
         editor_test::headless_editor editor(options);
         REQUIRE(core::can_start_process_in(editor.project_directory()));
@@ -952,44 +1015,15 @@ TEST_SUITE("editor/commands_script") {
         const bool namesSdk = response.errorMessage.find(engine::dotnet_sdk_download_page()) != std::string::npos;
         if constexpr (CONJURE_PLATFORM_WINDOWS == 1) {
             CHECK_FALSE(namesSdk);
-            CHECK(response.errorMessage.find("project's scripts folder is 262 characters long") != std::string::npos);
+            const std::string named = std::format(
+              "The folder .conjure/scripts/obj of this project is {} characters long",
+              length + std::string_view("/.conjure/scripts/obj").size()
+            );
+            CHECK(response.errorMessage.find(named) != std::string::npos);
             CHECK(response.errorMessage.find("Move the project to a shorter path") != std::string::npos);
         } else {
             CHECK(namesSdk);    // no such limit: the dotnet of these cases is not there
         }
-    }
-#endif
-
-#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
-    TEST_CASE("regression - code sweep F193 script.compile names the length of Game.csproj's path when dotnet refuses "
-      "it without a diagnostic") {
-        // dotnet starts in scripts/ (250 characters) but refuses the project file in it (262) on a PC where long paths
-        // are not turned on. The stand-in replays what MSBuild prints there, so the case holds on every PC.
-        editor_test::headless_editor_options options = {};
-        options.projectFolder = [](const testing::temp_directory &directory) {
-            return folder_of_length(directory, 242);
-        };
-        editor_test::headless_editor editor(options);
-        (void) editor.ok("script.create", core::json::object({{"name", "Compiled"}}));
-        const testing::temp_directory tools("editor_script_compile_long_path");
-        editor_test::use_fake_dotnet(
-          editor,
-          tools,
-          std::format(
-            "when build echo-exit 1 Path: C:\\deep\\scripts\\Game.csproj exceeds the OS max path limit. The fully "
-            "qualified file name must be less than 260 characters.\necho {}\n",
-            engine::required_dotnet_sdk_version()
-          )
-        );
-
-        const protocol_response response = editor.send("script.compile");
-        REQUIRE_FALSE(response.ok);
-        CAPTURE(response.errorMessage);
-        CHECK(response.errorCode == protocol_error_code::COMPILE_FAILED);
-        CHECK(response.errorMessage.starts_with("dotnet build exited with 1 (0 error(s))"));
-        const bool namesLength =
-          response.errorMessage.find("scripts/Game.csproj is 262 characters long") != std::string::npos;
-        CHECK(namesLength == (CONJURE_PLATFORM_WINDOWS == 1));
     }
 #endif
 
@@ -1051,12 +1085,12 @@ TEST_SUITE("editor/commands_script") {
 #endif
 
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
-    TEST_CASE("regression - code sweep OWN-INSTALL script.compile builds and asks dotnet for its SDK in the scripts "
-      "root") {
+    TEST_CASE("regression - code sweep OWN-INSTALL script.compile builds and asks dotnet for its SDK in the "
+      "project's folder") {
         // dotnet picks its SDK through the global.json in or above the directory it runs in. The build used to run in
-        // the editor's current directory and the probe in the scripts root, so the probe could find an SDK the failed
-        // build could not use and the reply was a COMPILE_FAILED without diagnostics. The fake dotnet fails the build
-        // without a diagnostic and answers --version with its current directory, which the message quotes.
+        // the editor's current directory and the probe in the scripts' folder, so the probe could find an SDK the
+        // failed build could not use and the reply was a COMPILE_FAILED without diagnostics. The fake dotnet fails the
+        // build without a diagnostic and answers --version with its current directory, which the message quotes.
         editor_test::headless_editor editor = {};
         (void) editor.ok("script.create", core::json::object({{"name", "Compiled"}}));
         const testing::temp_directory tools("editor_script_compile_probe_directory");
@@ -1074,7 +1108,7 @@ TEST_SUITE("editor/commands_script") {
         REQUIRE(end != std::string::npos);
         const std::filesystem::path probed(response.errorMessage.substr(first, end - first));
         std::error_code error = {};
-        CHECK(std::filesystem::equivalent(probed, editor.project_directory() / "scripts", error));
+        CHECK(std::filesystem::equivalent(probed, editor.project_directory(), error));
         CHECK_FALSE(error);
         CHECK_FALSE(editor.context().script_compile_pending());
     }
@@ -1117,7 +1151,7 @@ TEST_SUITE("editor/commands_script") {
         (void) editor.ok("script.create", core::json::object({{"name", "Compiled"}}));
         (void) editor.ok("script.create", core::json::object({{"name", "Marker"}, {"template", "Empty"}}));
         const protocol_response response = editor.send("script.compile");
-        // The build used to get ConjureManagedDir=managed, which MSBuild resolved against <project>/scripts,
+        // The build used to get ConjureManagedDir=managed, which MSBuild resolved against the project's folder,
         // and so answered COMPILE_FAILED whatever the scripts said.
         REQUIRE_MESSAGE(response.ok, response.errorMessage << " " << response.errorDetails.to_string());
         CHECK(response.result.root()["succeeded"].as_bool(false));
@@ -1127,9 +1161,9 @@ TEST_SUITE("editor/commands_script") {
         // Where script.reload looks for it, whatever the environment says: under a Visual Studio developer
         // prompt (which CTest runs in when tools/build.py starts it) Platform=x64 is set, and MSBuild left to
         // itself then writes bin/x64/Debug/Game.dll.
-        const std::filesystem::path scripts = editor.project_directory() / "scripts";
-        CHECK(std::filesystem::is_regular_file(scripts / "bin" / "Debug" / "Game.dll"));
-        CHECK_FALSE(std::filesystem::exists(scripts / "bin" / "x64", probe));
+        const std::filesystem::path output = editor.project_directory() / ".conjure" / "scripts" / "bin";
+        CHECK(std::filesystem::is_regular_file(output / "Debug" / "Game.dll"));
+        CHECK_FALSE(std::filesystem::exists(output / "x64", probe));
 
         // A source that does not compile is still the build's verdict, with its diagnostics.
         (void) editor.ok(
@@ -1150,11 +1184,11 @@ TEST_SUITE("editor/commands_script") {
         // the reference before it builds, even when the build then fails (here: no dotnet), and records no undo entry.
         editor_test::headless_editor editor = {};
         editor.context().set_dotnet_executable(editor_test::missing_dotnet_executable());
-        const std::filesystem::path project = editor.project_directory() / "scripts" / "Game.csproj";
-        const std::string old =
-          editor_test::read_text_file(testing::repo_asset("legacy/pre_ui_scripts/Game.csproj"));
+        const std::filesystem::path project = game_project(editor);
+        const std::string old = moved_pre_ui_project();
         REQUIRE(old.find("Conjure.Ui") == std::string::npos);
         write_file(project, old);
+        write_file(scripts_folder(editor) / "Mover.cs", "class Mover { }");
         const core::result<std::optional<std::string>> expected = engine::game_project_with_ui_reference(old);
         CONJURE_REQUIRE_OK(expected);
         REQUIRE(expected.value().has_value());
@@ -1185,20 +1219,21 @@ TEST_SUITE("editor/commands_script") {
         REQUIRE_MESSAGE(editor_test::dotnet_available(), "no dotnet answers --version: the [dotnet] case cannot run");
         editor_test::headless_editor editor = {};
         editor.context().set_dotnet_executable("dotnet");
-        const std::filesystem::path scripts = editor.project_directory() / "scripts";
-        for (const std::string_view name : {"Game.csproj", "PreUiProbe.cs"}) {
-            const std::string text = editor_test::read_text_file(
-              testing::repo_asset(std::format("legacy/pre_ui_scripts/{}", name))
-            );
-            write_file(scripts / name, text);
-        }
+        const std::filesystem::path scripts = scripts_folder(editor);
+        write_file(game_project(editor), moved_pre_ui_project());
+        write_file(
+          scripts / "PreUiProbe.cs",
+          editor_test::read_text_file(testing::repo_asset("legacy/pre_ui_scripts/PreUiProbe.cs"))
+        );
 
         const protocol_response response = editor.send("script.compile");
         REQUIRE_MESSAGE(response.ok, response.errorMessage << " " << response.errorDetails.to_string());
         CHECK(response.result.root()["succeeded"].as_bool(false));
         CHECK(response.result.root()["errors"].as_i64(-1) == 0);
-        CHECK(std::filesystem::is_regular_file(scripts / "bin" / "Debug" / "Game.dll"));
-        CHECK(editor_test::read_text_file(scripts / "Game.csproj").find("<Reference Include=\"Conjure.Ui\">") !=
+        CHECK(std::filesystem::is_regular_file(
+          built_game(editor, "Debug")
+        ));
+        CHECK(editor_test::read_text_file(game_project(editor)).find("<Reference Include=\"Conjure.Ui\">") !=
               std::string::npos);
     }
 #endif
@@ -1368,7 +1403,7 @@ TEST_SUITE("editor/commands_script") {
         editor_test::headless_editor editor = {};
         const core::json::document gc = editor.ok("script.gc");
         CHECK(gc.root().contains("zombies"));
-        const std::filesystem::path assembly = editor.project_directory() / "scripts" / "bin" / "Game.dll";
+        const std::filesystem::path assembly = editor.project_directory() / ".conjure" / "scripts" / "bin" / "Game.dll";
         const core::json::document args = core::json::object({{"assembly", assembly.generic_string()}});
         // No build output yet: the reply says so instead of blaming a compilation that never ran (F511, F702).
         const protocol_response missing = editor.send("script.reload", args);
@@ -1379,13 +1414,13 @@ TEST_SUITE("editor/commands_script") {
         const protocol_response defaulted = editor.send("script.reload");
         REQUIRE_FALSE(defaulted.ok);
         CHECK(defaulted.errorCode == protocol_error_code::PATH_NOT_FOUND);
-        CHECK(defaulted.errorMessage.find("scripts/bin/Debug/Game.dll") != std::string::npos);
+        CHECK(defaulted.errorMessage.find(".conjure/scripts/bin/Debug/Game.dll") != std::string::npos);
         // A compile that succeeded moves the default to its configuration's output.
         editor.context().set_last_script_configuration("Release");
         const protocol_response release = editor.send("script.reload");
         REQUIRE_FALSE(release.ok);
         CHECK(release.errorCode == protocol_error_code::PATH_NOT_FOUND);
-        CHECK(release.errorMessage.find("scripts/bin/Release/Game.dll") != std::string::npos);
+        CHECK(release.errorMessage.find(".conjure/scripts/bin/Release/Game.dll") != std::string::npos);
 
         // The null host loads any file that exists. The first load of a fresh runtime is not a reload.
         write_file(assembly, "not really an assembly");
@@ -1455,18 +1490,18 @@ TEST_SUITE("editor/commands_script") {
 
     TEST_CASE("regression - F188 script.read of a source that is not UTF-8 answers a parseable reply with U+FFFD") {
         editor_test::headless_editor editor = {};
-        write_file(editor.project_directory() / "scripts" / "Latin.cs", "// Jos\xE9\n");
+        write_file(scripts_folder(editor) / "Latin.cs", "// Jos\xE9\n");
         const protocol_response response = editor.send("script.read", core::json::object({{"path", "Latin.cs"}}));
         REQUIRE(response.ok);
         const core::result<protocol_response> parsed = parse_response(serialise(response));
         CONJURE_REQUIRE_OK(parsed);
         CHECK(parsed.value().result.root()["source"].as_string() == "// Jos\xEF\xBF\xBD\n");
-        CHECK(parsed.value().result.root()["path"].as_string() == "Latin.cs");
+        CHECK(parsed.value().result.root()["path"].as_string() == "assets://scripts/Latin.cs");
     }
 
     TEST_CASE("regression - code sweep F089 script.create and script.delete while playing are undone after play.stop") {
         editor_test::headless_editor editor = {};
-        const std::filesystem::path scripts = editor.project_directory() / "scripts";
+        const std::filesystem::path scripts = scripts_folder(editor);
         (void) editor.ok("script.create", core::json::object({{"name", "Old"}}));
         const std::string oldSource = editor_test::read_text_file(scripts / "Old.cs");
         const usize historyBefore = editor.context().undo().size();
@@ -1488,7 +1523,7 @@ TEST_SUITE("editor/commands_script") {
         (void) editor.ok("history.undo");
         CHECK_FALSE(std::filesystem::exists(scripts / "Live.cs"));
         CHECK(editor_test::read_text_file(scripts / "Old.cs") == oldSource);
-        CHECK(std::filesystem::is_regular_file(scripts / "Game.csproj"));
+        CHECK(std::filesystem::is_regular_file(game_project(editor)));
         (void) editor.ok("history.redo");
         CHECK(editor_test::read_text_file(scripts / "Live.cs") == liveSource);
         CHECK_FALSE(std::filesystem::exists(scripts / "Old.cs"));
@@ -1498,13 +1533,13 @@ TEST_SUITE("editor/commands_script") {
     TEST_CASE("regression - code sweep F187 script.reload reads a relative assembly path against the project root") {
         editor_test::headless_editor editor = {};
         const std::filesystem::path root = editor.context().project()->root_directory();
-        const core::json::document args = core::json::object({{"assembly", "scripts/bin/Game.dll"}});
+        const core::json::document args = core::json::object({{"assembly", ".conjure/scripts/bin/Game.dll"}});
         const protocol_response missing = editor.send("script.reload", args);
         REQUIRE_FALSE(missing.ok);
         CHECK(missing.errorCode == protocol_error_code::PATH_NOT_FOUND);
 
         // The null host loads any file that exists.
-        const std::filesystem::path assembly = root / "scripts" / "bin" / "Game.dll";
+        const std::filesystem::path assembly = root / ".conjure" / "scripts" / "bin" / "Game.dll";
         write_file(assembly, "not really an assembly");
         const core::json::document loaded = editor.ok("script.reload", args);
         CHECK(std::filesystem::path(std::string(loaded.root()["assembly"].as_string())) == assembly);
@@ -1534,14 +1569,14 @@ TEST_SUITE("editor/commands_script") {
         // A script.compile that succeeded records its configuration (compile_task; the null host has no SDK). The
         // next script.reload loads that build, not the stale assembly the engine loaded first, and WARNs that the
         // next start loads managed/Game.dll.
-        const std::filesystem::path debug = root / "scripts" / "bin" / "Debug" / "Game.dll";
+        const std::filesystem::path debug = built_game(editor, "Debug");
         write_file(debug, "the Debug build");
         editor.context().set_last_script_configuration("Debug");
         CHECK(loaded_path(editor.ok("script.reload")) == debug);
         CHECK(editor.log().contains(core::log_level::WARN, NOT_THE_BUILD));
 
         // A later Release build is loaded, not the Debug build loaded by the reload before it.
-        const std::filesystem::path release = root / "scripts" / "bin" / "Release" / "Game.dll";
+        const std::filesystem::path release = built_game(editor, "Release");
         write_file(release, "the Release build");
         editor.context().set_last_script_configuration("Release");
         CHECK(loaded_path(editor.ok("script.reload")) == release);
@@ -1553,7 +1588,7 @@ TEST_SUITE("editor/commands_script") {
     TEST_CASE("regression - code sweep L-hands-4 a script.compile that succeeds makes script.reload load its output") {
         // The case above records the build by hand; this one runs script.compile itself, so compile_task must record
         // a successful build and must not record a failed one. The fake dotnet stands in for the SDK: its build
-        // exits as the replay says and writes nothing, so the test writes each Game.dll a real build would.
+        // exits as the replay says and writes no assembly, so the test writes each Game.dll a real build would.
         editor_test::headless_editor_options options = {};
         options.extraProjectJson = "\"scripting\": {\"enabled\": true, \"assembly\": \"managed/Game.dll\"}";
         editor_test::headless_editor editor(options);
@@ -1567,10 +1602,11 @@ TEST_SUITE("editor/commands_script") {
         REQUIRE(loaded_path(editor.ok("script.reload", core::json::object({{"assembly", "managed/Game.dll"}}))) ==
                 configured);
 
-        const std::filesystem::path release = root / "scripts" / "bin" / "Release" / "Game.dll";
+        const std::filesystem::path release = built_game(editor, "Release");
         write_file(release, "the Release build");
         const testing::temp_directory built("editor_script_compile_succeeds");
-        editor_test::use_fake_dotnet(editor, built, "when build exit 0\necho 10.0.100\n");
+        editor_test::use_building_dotnet(editor, built);
+        editor_test::write_build_list(editor);
         const protocol_response compiled =
           editor.send("script.compile", core::json::object({{"configuration", "Release"}}));
         REQUIRE_MESSAGE(compiled.ok, compiled.errorMessage);
@@ -1580,7 +1616,7 @@ TEST_SUITE("editor/commands_script") {
         CHECK(loaded_path(editor.ok("script.reload")) == release);
 
         // A failed build records nothing: the next script.reload still loads the last good build.
-        const std::filesystem::path debug = root / "scripts" / "bin" / "Debug" / "Game.dll";
+        const std::filesystem::path debug = built_game(editor, "Debug");
         write_file(debug, "a stale Debug build");
         const testing::temp_directory failing("editor_script_compile_fails");
         editor_test::use_fake_dotnet(editor, failing, "when build exit 1\necho 10.0.100\n");
@@ -1596,9 +1632,9 @@ TEST_SUITE("editor/commands_script") {
               "names the build's output") {
         editor_test::headless_editor_options options = {};
         options.extraProjectJson =
-          "\"scripting\": {\"enabled\": true, \"assembly\": \"scripts/bin/Debug/Game.dll\"}";
+          "\"scripting\": {\"enabled\": true, \"assembly\": \".conjure/scripts/bin/Debug/Game.dll\"}";
         editor_test::headless_editor editor(options);
-        const std::filesystem::path debug = editor.project_directory() / "scripts" / "bin" / "Debug" / "Game.dll";
+        const std::filesystem::path debug = built_game(editor, "Debug");
         write_file(debug, "the Debug build");
         editor.context().set_last_script_configuration("Debug");
         const core::json::document reloaded = editor.ok("script.reload");
@@ -1627,11 +1663,381 @@ TEST_SUITE("editor/commands_script") {
     }
 #endif
 
+    TEST_CASE("script.write - a script may lie anywhere in the assets, and its path says so") {
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path assets = editor.project_directory() / "assets";
+        const core::json::document written = editor.ok(
+          "script.write",
+          editor_test::script_write_args("assets://enemies/Slime.cs", "namespace Game; class Slime { }\n")
+        );
+        CHECK(written.root()["path"].as_string() == "assets://enemies/Slime.cs");
+        CHECK(std::filesystem::is_regular_file(assets / "enemies" / "Slime.cs"));
+        CHECK(std::filesystem::is_regular_file(assets / "enemies" / "Slime.cs.meta"));
+        // The same file by its absolute path.
+        const core::json::document read = editor.ok(
+          "script.read",
+          core::json::object({{"path", (assets / "enemies" / "Slime.cs").generic_string()}})
+        );
+        CHECK(read.root()["path"].as_string() == "assets://enemies/Slime.cs");
+        CHECK(editor.ok("script.list").root()["scripts"][0]["path"].as_string() == "assets://enemies/Slime.cs");
+
+        // A relative path starts in assets/scripts. One that means another folder is answered with the form to use.
+        for (const std::string_view path : {"assets/enemies/Slime.cs", "../enemies/Slime.cs"}) {
+            CAPTURE(path);
+            const protocol_response refused = editor.send("script.write", editor_test::script_write_args(path, "// x"));
+            REQUIRE_FALSE(refused.ok);
+            CHECK(refused.errorCode == protocol_error_code::INVALID_ARGS);
+            CHECK(refused.errorMessage == std::format("Write assets://enemies/Slime.cs instead of {}.", path));
+        }
+        CHECK_FALSE(std::filesystem::exists(assets / "scripts" / "assets"));
+        CHECK(editor_test::read_text_file(assets / "enemies" / "Slime.cs") == "namespace Game; class Slime { }\n");
+    }
+
+    TEST_CASE("script.create / script.delete - the .meta file and the record come and go with the script") {
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path scripts = scripts_folder(editor);
+        const assets::asset_database *database = editor.context().asset_database();
+        REQUIRE(database != nullptr);
+        constexpr std::string_view MOVER = "assets://scripts/Mover.cs";
+
+        (void) editor.ok("script.create", core::json::object({{"name", "Mover"}}));
+        const std::string meta = editor_test::read_text_file(scripts / "Mover.cs.meta");
+        CHECK(database->find_by_path(MOVER).has_value());
+        (void) editor.ok("history.undo");
+        CHECK(tree_entries(scripts).empty());
+        CHECK_FALSE(database->find_by_path(MOVER).has_value());
+        (void) editor.ok("history.redo");
+        CHECK(editor_test::read_text_file(scripts / "Mover.cs.meta") == meta);
+        CHECK(database->find_by_path(MOVER).has_value());
+
+        // A deleted script comes back as the asset it was.
+        (void) editor.ok("script.delete", core::json::object({{"path", "Mover.cs"}}));
+        CHECK(tree_entries(scripts).empty());
+        CHECK_FALSE(database->find_by_path(MOVER).has_value());
+        (void) editor.ok("history.undo");
+        CHECK(editor_test::read_text_file(scripts / "Mover.cs.meta") == meta);
+        CHECK(database->find_by_path(MOVER).has_value());
+    }
+
+    TEST_CASE("script.create - Game.csproj compiles the folder project.json names as assets_root") {
+        editor_test::headless_editor editor = {};
+        const testing::temp_directory other = {};
+        const core::json::document where = core::json::object({{"path", other.path().generic_string()}});
+        (void) editor.ok(
+          "project.create",
+          core::json::object({{"path", other.path().generic_string()}, {"name", "Other"}})
+        );
+        const std::filesystem::path description = other.path() / "project.json";
+        const std::string text = editor_test::read_text_file(description);
+        const std::string named = R"("assets_root": "assets")";
+        REQUIRE(count_occurrences(text, named) == 1);
+        const auto open_with = [&](std::string_view folder) {
+            write_file(description, core::str::replace_all(text, named, std::format(R"("assets_root": "{}")", folder)));
+            editor.trust_project(other.path());
+            (void) editor.ok("project.open", where);
+            editor.pump(1);     // the engine restarts on the next frame
+            REQUIRE(editor.ok("project.info").root()["name"].as_string() == "Other");
+        };
+        SUBCASE("another name") {
+            open_with("content");
+            const core::json::document created = editor.ok("script.create", core::json::object({{"name", "Mover"}}));
+            CHECK(created.root()["path"].as_string() == "assets://scripts/Mover.cs");
+            CHECK(std::filesystem::is_regular_file(other.path() / "content" / "scripts" / "Mover.cs"));
+            const std::string project = editor_test::read_text_file(other.path() / "Game.csproj");
+            CHECK(project.find("Include=\"content/**/*.cs\"") != std::string::npos);
+            CHECK(project.find("assets/") == std::string::npos);
+        }
+        SUBCASE("a folder outside the project") {
+            open_with("../shared");
+            const protocol_response refused = editor.send("script.create", core::json::object({{"name", "Mover"}}));
+            REQUIRE_FALSE(refused.ok);
+            CAPTURE(refused.errorMessage);
+            CHECK(refused.errorCode == protocol_error_code::NOT_AVAILABLE);
+            CHECK(refused.errorMessage.find("assets_root") != std::string::npos);
+            CHECK_FALSE(std::filesystem::exists(other.path() / "Game.csproj"));
+        }
+    }
+
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    TEST_CASE("script.compile - the Console names the scripts no build takes, and why") {
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path scripts = scripts_folder(editor);
+        const testing::temp_directory tools("editor_script_compile_left_out");
+        editor_test::use_building_dotnet(editor, tools);
+        const editor_test::info_log_scope infoLines = {};
+        SUBCASE("only a script outside the assets") {
+            write_file(editor.project_directory() / "Swing.cs", "class Swing { }");
+            const protocol_response response = editor.send("script.compile");
+            REQUIRE_FALSE(response.ok);
+            CHECK(response.errorCode == protocol_error_code::PATH_NOT_FOUND);
+            CHECK(response.errorMessage == "There are no scripts in assets/.");
+            CHECK(editor.log().contains(
+              core::log_level::WARN,
+              "Swing.cs is outside assets, so it isn't compiled."
+            ));
+        }
+        SUBCASE("scripts written straight to disk") {
+            write_file(scripts / "Old.CS", "class Old { }");
+            scan_assets(editor);
+            write_file(scripts / "Mover.cs", "class Mover { }");
+            write_file(scripts / "obj" / "Made.cs", "class Made { }");
+            scan_assets(editor);
+            editor_test::write_build_list(editor);
+            REQUIRE(editor.ok("script.compile").root()["succeeded"].as_bool());
+            // Nothing had made the project file or the records.
+            CHECK(std::filesystem::is_regular_file(game_project(editor)));
+            CHECK(std::filesystem::is_regular_file(scripts / "Mover.cs.meta"));
+            CHECK(editor.log().contains(
+              core::log_level::WARN,
+              "Not compiled: Made.cs (in a folder named bin or obj, where builds write their output)."
+            ));
+            const bool isLeftOut = CONJURE_PLATFORM_WINDOWS == 0;    // Windows finds *.cs in either case
+            CHECK(editor.log().contains(
+              core::log_level::WARN,
+              "Not compiled: Old.CS (the ending is not .cs in lower case)."
+            ) == isLeftOut);
+            CHECK(editor.log().contains(
+              core::log_level::INFO,
+              isLeftOut ? "Compiling 1 script in assets/." : "Compiling 2 scripts in assets/."
+            ));
+        }
+        SUBCASE("a class in two files") {
+            write_file(scripts / "Mover.cs", "namespace Game; class Mover { } partial class Part { }");
+            write_file(scripts / "Copy.cs", "namespace Game; class Mover { } partial class Part { }");
+            editor_test::write_build_list(editor);
+            (void) editor.ok("script.compile");
+            CHECK(editor.log().contains(
+              core::log_level::WARN,
+              "Copy.cs and Mover.cs both declare Game.Mover. Delete or rename one."
+            ));
+            CHECK_FALSE(editor.log().contains(core::log_level::WARN, "Game.Part"));
+        }
+    }
+
+    TEST_CASE("script.compile - compiles scripts anywhere in the assets of a project without Game.csproj, and names "
+              "what changed since [dotnet][slow]" * doctest::timeout(600)) {
+        CONJURE_TEST_REQUIRE(testing::precondition::DOTNET_RUNTIME);
+        REQUIRE_MESSAGE(editor_test::dotnet_available(), "no dotnet answers --version: the [dotnet] case cannot run");
+        editor_test::headless_editor editor = {};
+        editor.context().set_dotnet_executable("dotnet");
+        const editor_test::info_log_scope infoLines = {};
+        const std::filesystem::path assets = editor.project_directory() / "assets";
+        write_file(assets / "enemies" / "Slime.cs", "namespace Game; public class Slime { }\n");
+        write_file(assets / "scripts" / "Swing.cs", "namespace Game; public class Swing { }\n");
+        const auto compile = [&editor]() {
+            const protocol_response response = editor.send("script.compile");
+            REQUIRE_MESSAGE(response.ok, response.errorMessage << " " << response.errorDetails.to_string());
+            return editor_test::read_text_file(built_game(editor, "Debug"));
+        };
+        const std::string first = compile();
+        CHECK(first.find("Slime") != std::string::npos);
+        CHECK(first.find("Swing") != std::string::npos);
+
+        write_file(assets / "enemies" / "Slime.cs", "namespace Game; public class Slime { public int Jumps; }\n");
+        write_file(assets / "scripts" / "Coin.cs", "namespace Game; public class Coin { }\n");
+        std::error_code error = {};
+        REQUIRE(std::filesystem::remove(assets / "scripts" / "Swing.cs", error));
+        const std::string second = compile();
+        CHECK(second.find("Jumps") != std::string::npos);
+        CHECK(second.find("Coin") != std::string::npos);
+        CHECK(second.find("Swing") == std::string::npos);
+        CHECK(editor.log().contains(
+          core::log_level::INFO,
+          "Compiling 2 scripts in assets/. Changed: Slime.cs. New: Coin.cs. Removed: Swing.cs."
+        ));
+        // Nothing of a build lies among the assets.
+        const std::vector<std::string> scripts = {"Coin.cs", "Coin.cs.meta", "Swing.cs.meta"};
+        CHECK(tree_entries(assets / "scripts") == scripts);
+    }
+
+    TEST_CASE("script.compile - refuses scripts in a linked folder before dotnet starts and keeps the last build "
+              "[dotnet][slow]" * doctest::timeout(600)) {
+        CONJURE_TEST_REQUIRE(testing::precondition::DOTNET_RUNTIME);
+        REQUIRE_MESSAGE(editor_test::dotnet_available(), "no dotnet answers --version: the [dotnet] case cannot run");
+        const testing::temp_directory shared("editor_script_compile_shared");
+        editor_test::headless_editor editor = {};
+        editor.context().set_dotnet_executable("dotnet");
+        editor.log().allow_errors();
+        (void) editor.ok("script.create", core::json::object({{"name", "Mover"}, {"template", "Empty"}}));
+        const protocol_response first = editor.send("script.compile");
+        REQUIRE_MESSAGE(first.ok, first.errorMessage << " " << first.errorDetails.to_string());
+        const std::string built = editor_test::read_text_file(built_game(editor, "Debug"));
+
+        write_file(shared.path() / "Tool.cs", "namespace Game; public class Tool { }\n");
+        REQUIRE(testing::link_folder(shared.path(), editor.project_directory() / "assets" / "tools") == "");
+        const protocol_response response = editor.send("script.compile");
+        REQUIRE_FALSE(response.ok);
+        CHECK(response.errorCode == protocol_error_code::COMPILE_FAILED);
+        CHECK(response.errorMessage ==
+              "assets/tools is a link to another folder. Scripts in it don't compile. Put the files themselves into "
+              "assets/.");
+        CHECK(editor_test::read_text_file(built_game(editor, "Debug")) == built);
+    }
+
+    TEST_CASE("script.compile - builds in a project folder with an apostrophe and a space in its name [dotnet][slow]"
+      * doctest::timeout(600)) {
+        CONJURE_TEST_REQUIRE(testing::precondition::DOTNET_RUNTIME);
+        REQUIRE_MESSAGE(editor_test::dotnet_available(), "no dotnet answers --version: the [dotnet] case cannot run");
+        editor_test::headless_editor_options options = {};
+        options.projectFolder = [](const testing::temp_directory &directory) {
+            const std::filesystem::path folder = directory.path() / "Maker's game";
+            std::error_code failure = {};
+            std::filesystem::create_directories(folder, failure);
+            REQUIRE_FALSE(failure);
+            return folder;
+        };
+        editor_test::headless_editor editor(options);
+        editor.context().set_dotnet_executable("dotnet");
+        (void) editor.ok("script.create", core::json::object({{"name", "Mover"}, {"template", "Empty"}}));
+        const protocol_response response = editor.send("script.compile");
+        REQUIRE_MESSAGE(response.ok, response.errorMessage << " " << response.errorDetails.to_string());
+        CHECK(editor_test::read_text_file(built_game(editor, "Debug")).find("Mover") != std::string::npos);
+    }
+
+    TEST_CASE("script.compile - names what the Assets panel can't list before dotnet starts") {
+        // The dotnet of this editor can't be started, which would be the answer otherwise.
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path assets = editor.project_directory() / "assets";
+        const testing::temp_directory shared("editor_script_compile_links");
+        (void) editor.ok("script.create", core::json::object({{"name", "Mover"}}));
+        REQUIRE(editor.fail("script.compile") == protocol_error_code::NOT_AVAILABLE);
+        std::string expected = "";
+        SUBCASE("a folder with # in its name") {
+            write_file(assets / "C#" / "Player.cs", "class Player { }");
+            expected = "assets/C#/Player.cs has a name the project can't use: # isn't allowed. Rename the folder C#.";
+        }
+        SUBCASE("a linked folder") {
+            write_file(shared.path() / "deep" / "Tool.cs", "class Tool { }");
+            REQUIRE(testing::link_folder(shared.path(), assets / "tools") == "");
+            expected = "assets/tools is a link to another folder. Scripts in it don't compile. Put the files "
+                       "themselves into assets/.";
+        }
+        SUBCASE("a name of the files Conjure writes for a moment") {
+            write_file(assets / "Swing.tmp-1.cs", "class Swing { }");
+            expected = "The Assets panel doesn't show assets/Swing.tmp-1.cs, because it leaves out the folder "
+                       "assets/.conjure and every name with .tmp- in it. Move or rename the file.";
+        }
+        const protocol_response response = editor.send("script.compile");
+        REQUIRE_FALSE(response.ok);
+        CHECK(response.errorCode == protocol_error_code::COMPILE_FAILED);
+        CHECK(response.errorMessage == expected);
+    }
+
+    TEST_CASE("script.compile - a linked folder without scripts stops no build") {
+        editor_test::headless_editor editor = {};
+        const testing::temp_directory shared("editor_script_compile_pictures");
+        write_file(shared.path() / "notes.txt", "x");
+        (void) editor.ok("script.create", core::json::object({{"name", "Mover"}}));
+        REQUIRE(testing::link_folder(shared.path(), editor.project_directory() / "assets" / "shared") == "");
+        CHECK(editor.fail("script.compile") == protocol_error_code::NOT_AVAILABLE);    // the dotnet that isn't there
+    }
+
+    TEST_CASE("script.compile - assets whose scripts no build takes hold nothing to compile") {
+        editor_test::headless_editor editor = {};
+        write_file(scripts_folder(editor) / "obj" / "Made.cs", "class Made { }");
+        scan_assets(editor);
+        const protocol_response response = editor.send("script.compile");
+        REQUIRE_FALSE(response.ok);
+        CHECK(response.errorCode == protocol_error_code::PATH_NOT_FOUND);
+        CHECK(response.errorMessage == "There are no scripts to compile in assets/.");
+        CHECK(editor.log().contains(
+          core::log_level::WARN,
+          "Not compiled: Made.cs (in a folder named bin or obj, where builds write their output)."
+        ));
+        CHECK_FALSE(std::filesystem::exists(game_project(editor)));
+    }
+
+    TEST_CASE("script.compile - Game.csproj decides which scripts are compiled, and the build says which it took") {
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path scripts = scripts_folder(editor);
+        const testing::temp_directory tools("editor_script_compile_own_rules");
+        editor_test::use_building_dotnet(editor, tools);
+        write_file(scripts / "Mover.cs", "class Mover { }");
+        write_file(scripts / "Draft.cs", "class Draft { }");
+        write_file(scripts / "obj" / "Made.cs", "class Made { }");
+        scan_assets(editor);
+        editor_test::write_build_list(editor, {scripts / "Mover.cs", scripts / "obj" / "Made.cs"});
+        REQUIRE(editor.ok("script.compile").root()["succeeded"].as_bool());
+        CHECK(editor.log().contains(core::log_level::WARN, "Not compiled: Draft.cs (left out by Game.csproj)."));
+        CHECK_FALSE(editor.log().contains(core::log_level::WARN, "Made.cs"));
+    }
+
+    TEST_CASE("script.compile - uses no build that doesn't say what it compiled") {
+        editor_test::headless_editor editor = {};
+        editor.log().allow_errors();
+        (void) editor.ok("script.create", core::json::object({{"name", "Mover"}}));
+        const testing::temp_directory tools("editor_script_compile_no_list");
+        editor_test::use_fake_dotnet(editor, tools, "when build exit 0\necho 10.0.100\n");
+        const std::filesystem::path list = editor.project_directory() / ".conjure" / "scripts" / "compiled.txt";
+        SUBCASE("without a list") {}
+        SUBCASE("with the list of the build before") {
+            write_file(list, std::format("script {}\n", (scripts_folder(editor) / "Mover.cs").generic_string()));
+        }
+        const protocol_response response = editor.send("script.compile");
+        REQUIRE_FALSE(response.ok);
+        CAPTURE(response.errorMessage);
+        CHECK(response.errorCode == protocol_error_code::COMPILE_FAILED);
+        CHECK(response.errorMessage.starts_with(
+          "The build isn't used, because it doesn't say which scripts it compiled: "
+        ));
+        CHECK_FALSE(editor.context().script_build_succeeded());
+        CHECK_FALSE(std::filesystem::exists(list));
+    }
+
+    TEST_CASE("script.compile - refuses a build with a file that no record can be made for") {
+        editor_test::headless_editor editor = {};
+        editor.log().allow_errors();
+        const std::filesystem::path assets = editor.project_directory() / "assets";
+        (void) editor.ok("script.create", core::json::object({{"name", "Mover"}}));
+        const testing::temp_directory tools("editor_script_compile_no_record");
+        editor_test::use_building_dotnet(editor, tools);
+        // Only a Game.csproj that names it compiles this one.
+        write_file(assets / ".conjure" / "obj" / "Made.cs", "class Made { }");
+        editor_test::write_build_list(
+          editor,
+          {assets / "scripts" / "Mover.cs", assets / ".conjure" / "obj" / "Made.cs"}
+        );
+        const protocol_response response = editor.send("script.compile");
+        REQUIRE_FALSE(response.ok);
+        CAPTURE(response.errorMessage);
+        CHECK(response.errorCode == protocol_error_code::COMPILE_FAILED);
+        CHECK(response.errorMessage.starts_with(
+          "assets://.conjure/obj/Made.cs can't be compiled, because the Assets panel can't list it: "
+        ));
+        CHECK_FALSE(editor.context().script_build_succeeded());
+    }
+
+    TEST_CASE("script.compile - answers BUSY while another editor compiles the project") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("script.create", core::json::object({{"name", "Mover"}}));
+        const testing::temp_directory tools("editor_script_compile_locked");
+        editor_test::use_building_dotnet(editor, tools);
+        editor_test::write_build_list(editor);
+        const std::filesystem::path folder = editor.project_directory() / ".conjure" / "scripts";
+        std::error_code error = {};
+        std::filesystem::create_directories(folder, error);
+        REQUIRE_FALSE(error);
+        core::result<core::file_lock> other =
+          core::file_lock::try_acquire(folder / "build.lock", core::file_lock_open::CREATE);
+        CONJURE_REQUIRE_OK(other);
+        REQUIRE(other.value().held());
+        const protocol_response response = editor.send("script.compile");
+        REQUIRE_FALSE(response.ok);
+        CHECK(response.errorCode == protocol_error_code::BUSY);
+        CHECK(response.errorMessage == "Another editor is compiling this project. Compile again when it is done.");
+        CHECK_FALSE(editor.context().script_compile_pending());
+        other.value().release();
+        // The editor gives the lock back after a build, so the second one gets it too.
+        CHECK(editor.ok("script.compile").root()["succeeded"].as_bool());
+        CHECK(editor.ok("script.compile").root()["succeeded"].as_bool());
+    }
+#endif
+
     TEST_CASE("script.write - replaces a source whole and leaves no temporary beside it") {
         // write_text replaces the file through a temporary beside it ("<name>.tmp-<uuid>"), renamed over the source;
         // a shorter text leaves nothing of the longer one, and the folder holds the source and nothing else.
         editor_test::headless_editor editor = {};
-        const std::filesystem::path scripts = editor.project_directory() / "scripts";
+        const std::filesystem::path scripts = scripts_folder(editor);
         const core::json::document first =
           editor.ok("script.write", editor_test::script_write_args("Sub/Deep/Mover.cs", "// a longer first version\n"));
         CHECK(first.root()["created"].as_bool());
@@ -1639,7 +2045,7 @@ TEST_SUITE("editor/commands_script") {
           editor.ok("script.write", editor_test::script_write_args("Sub/Deep/Mover.cs", "// short\n"));
         CHECK_FALSE(second.root()["created"].as_bool());
         CHECK(editor_test::read_text_file(scripts / "Sub" / "Deep" / "Mover.cs") == "// short\n");
-        const std::vector<std::string> expected = {"Game.csproj", "Sub", "Sub/Deep", "Sub/Deep/Mover.cs"};
+        const std::vector<std::string> expected = {"Sub", "Sub/Deep", "Sub/Deep/Mover.cs", "Sub/Deep/Mover.cs.meta"};
         CHECK(tree_entries(scripts) == expected);
     }
 
@@ -1672,7 +2078,7 @@ TEST_SUITE("editor/commands_script") {
         // The snapshot also shows that no temporary is left beside the source.
         editor_test::headless_editor editor = {};
         (void) editor.ok("script.create", core::json::object({{"name", "Mover"}}));
-        const std::filesystem::path file = editor.project_directory() / "scripts" / "Mover.cs";
+        const std::filesystem::path file = scripts_folder(editor) / "Mover.cs";
         const std::string source = editor_test::read_text_file(file);
         const editor_test::editor_snapshot before = editor_test::capture_snapshot(editor);
         const usize entries = editor.context().undo().size();
@@ -1702,7 +2108,7 @@ TEST_SUITE("editor/commands_script") {
         // kept the file. The script sits in scripts/Sub/ so the blocker leaves scripts/ writable on POSIX too
         // (Windows: a reader that does not share deletion holds the script; POSIX: Sub/ is write-protected).
         editor_test::headless_editor editor = {};
-        const std::filesystem::path scripts = editor.project_directory() / "scripts";
+        const std::filesystem::path scripts = scripts_folder(editor);
         const std::filesystem::path file = scripts / "Sub" / "Mover.cs";
         write_file(file, "// old mover\n");
         const std::vector<std::string> expected = {"Sub", "Sub/Mover.cs"};
@@ -1731,7 +2137,7 @@ TEST_SUITE("editor/commands_script") {
         // Such a step left the history at the first try, although nothing had changed: a file another program holds
         // took the undo with it.
         editor_test::headless_editor editor = {};
-        const std::filesystem::path scripts = editor.project_directory() / "scripts";
+        const std::filesystem::path scripts = scripts_folder(editor);
         const std::filesystem::path file = scripts / "Mover.cs";
         SUBCASE("script.write") {
             (void) editor.ok("script.write", editor_test::script_write_args("Mover.cs", "// first\n"));
@@ -1765,7 +2171,7 @@ TEST_SUITE("editor/commands_script") {
                 editor_test::check_step_stays(editor, "history.undo");
             }
             CHECK(editor_test::read_text_file(file) == source);
-            CHECK(std::filesystem::exists(scripts / "Game.csproj"));
+            CHECK(std::filesystem::exists(game_project(editor)));
             (void) editor.ok("history.undo");
             CHECK(tree_entries(scripts).empty());
         }
@@ -1787,7 +2193,7 @@ TEST_SUITE("editor/commands_script") {
         SUBCASE("a script that has to be made anew") {
             const std::filesystem::path folder = scripts / "Sub";
             write_file(folder / "Mover.cs", "// mover\n");
-            write_file(scripts / "Game.csproj", "<Project />\n");
+            write_file(game_project(editor), "<Project />\n");
             (void) editor.ok("script.delete", core::json::object({{"path", "Sub/Mover.cs"}}));
             // A file where its folder was: no platform makes the script there.
             std::error_code error = {};
@@ -1804,7 +2210,7 @@ TEST_SUITE("editor/commands_script") {
     TEST_CASE("history.undo - a script step that fails a second time is skipped") {
         editor_test::headless_editor editor = {};
         (void) editor.ok("script.create", core::json::object({{"name", "Mover"}}));
-        const std::filesystem::path file = editor.project_directory() / "scripts" / "Mover.cs";
+        const std::filesystem::path file = scripts_folder(editor) / "Mover.cs";
         const std::string source = editor_test::read_text_file(file);
         const usize entries = editor.context().undo().size();
         const testing::log_capture logs = {};
@@ -1821,47 +2227,265 @@ TEST_SUITE("editor/commands_script") {
         CHECK(logs.contains(core::log_level::WARN, "Create script 'Mover'"));
     }
 
-    TEST_CASE("script.write - keeps script_file's path rules: names outside the portable rule and a backslash in a "
-              "name are written as named") {
-        // A guard: script paths are native paths with script_file's rules alone. Routing the write through
-        // core::vfs::native_file_system would split 'a\b.cs' at the backslash (scripts/a/b.cs, answered OK) and
-        // refuse names outside the portable rule ('Boss?.cs', a folder 'Enemies.'), existing ones included.
+    TEST_CASE("script.write - refuses a name that not every system can store, also for a file that has it") {
+        // Such a script could not be undone, exported or opened on Windows. The backslash is one: the project's file
+        // system would take it for a separator and write scripts/a/b.cs.
         if constexpr (CONJURE_PLATFORM_WINDOWS == 1) {
             MESSAGE("Windows file names cannot hold '?' or a backslash, nor end in a dot: the case did not run");
         } else {
             editor_test::headless_editor editor = {};
-            const std::filesystem::path scripts = editor.project_directory() / "scripts";
+            const std::filesystem::path scripts = scripts_folder(editor);
             std::string name = "";
-            bool existed = false;
+            std::string refusal = "";
             std::vector<std::string> expected = {};
             SUBCASE("a new file whose name holds a question mark") {
                 name = "Odd?.cs";
-                expected = {"Game.csproj", "Odd?.cs"};
+                refusal = "assets/scripts/Odd?.cs has a name the project can't use: ? isn't allowed. Rename it.";
             }
             SUBCASE("an existing file whose name holds a question mark") {
                 name = "Boss?.cs";
-                existed = true;
                 write_file(scripts / "Boss?.cs", "// old boss\n");
-                expected = {"Boss?.cs", "Game.csproj"};
+                refusal = "assets/scripts/Boss?.cs has a name the project can't use: ? isn't allowed. Rename it.";
+                expected = {"Boss?.cs"};
             }
-            SUBCASE("a backslash in a name is part of the name, not a separator") {
+            SUBCASE("a backslash in a name") {
                 name = "a\\b.cs";
-                expected = {"Game.csproj", "a\\b.cs"};
+                refusal = "assets/scripts/a\\b.cs has a name the project can't use: \\ isn't allowed. Rename it.";
             }
             SUBCASE("a file in an existing folder whose name ends in a dot") {
                 name = "Enemies./Slime.cs";
                 std::error_code ignored = {};
                 REQUIRE(std::filesystem::create_directories(scripts / "Enemies.", ignored));
-                expected = {"Enemies.", "Enemies./Slime.cs", "Game.csproj"};
+                refusal = "assets/scripts/Enemies./Slime.cs has a name the project can't use: a name can't end with a "
+                          "dot. Rename the folder Enemies..";
+                expected = {"Enemies."};
             }
             CAPTURE(name);
-            const std::string text = std::format("// {}\n", name);
-            const core::json::document written = editor.ok("script.write", editor_test::script_write_args(name, text));
-            CHECK(written.root()["path"].as_string() == name);
-            CHECK(written.root()["created"].as_bool() == !existed);
-            CHECK(editor_test::read_text_file(scripts / std::filesystem::path(name)) == text);
+            std::error_code ignored = {};
+            std::filesystem::create_directories(scripts, ignored);
+            const protocol_response response =
+              editor.send("script.write", editor_test::script_write_args(name, "// new\n"));
+            REQUIRE_FALSE(response.ok);
+            CHECK(response.errorCode == protocol_error_code::INVALID_ARGS);
+            CHECK(response.errorMessage == refusal);
             CHECK(tree_entries(scripts) == expected);
-            CHECK(editor.ok("script.read", core::json::object({{"path", name}})).root()["source"].as_string() == text);
+            CHECK_FALSE(std::filesystem::exists(game_project(editor)));
+            if (name == "Boss?.cs") {
+                CHECK(editor_test::read_text_file(scripts / name) == "// old boss\n");
+                CHECK(editor.fail(
+                  "script.delete",
+                  core::json::object({{"path", name}})
+                ) == protocol_error_code::INVALID_ARGS);
+                CHECK(std::filesystem::exists(scripts / name));
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+                // Neither compiled in silence nor skipped.
+                const protocol_response compiled = editor.send("script.compile");
+                REQUIRE_FALSE(compiled.ok);
+                CHECK(compiled.errorCode == protocol_error_code::COMPILE_FAILED);
+                CHECK(compiled.errorMessage == refusal);
+#endif
+            }
         }
+    }
+
+    TEST_CASE("script.delete - undo returns a script to a place no new script may have") {
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path scripts = scripts_folder(editor);
+        std::string name = "";
+        SUBCASE("a folder named obj") {
+            name = "obj/Made.cs";
+        }
+        SUBCASE("an ending that is not in lower case") {
+            name = "Old.CS";
+        }
+        CAPTURE(name);
+        const std::filesystem::path file = scripts / name;
+        write_file(file, "// made elsewhere\n");
+        scan_assets(editor);
+        const std::string assetPath = "assets://scripts/" + name;
+        const assets::asset_database *database = editor.context().asset_database();
+        const std::optional<assets::asset_id> id = database->find_by_path(assetPath);
+        REQUIRE(id.has_value());
+        const std::filesystem::path metaFile = scripts / (name + ".meta");
+        const std::string meta = editor_test::read_text_file(metaFile);
+
+        (void) editor.ok("script.delete", core::json::object({{"path", assetPath}}));
+        REQUIRE_FALSE(std::filesystem::exists(file));
+        REQUIRE_FALSE(std::filesystem::exists(metaFile));
+        const core::json::document undone = editor.ok("history.undo");
+        CHECK(undone.root()["skipped"].size() == 0);
+        CHECK(editor_test::read_text_file(file) == "// made elsewhere\n");
+        CHECK(editor_test::read_text_file(metaFile) == meta);
+        CHECK(database->find_by_path(assetPath) == id);
+        // The place stays closed to a new script.
+        CHECK(editor.fail(
+          "script.write",
+          core::json::object({{"path", "assets://enemies/" + name}, {"source", "// x"}})
+        ) == protocol_error_code::INVALID_ARGS);
+    }
+
+    TEST_CASE("script.create - takes up the record of a script that was deleted outside the editor") {
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path scripts = scripts_folder(editor);
+        (void) editor.ok("script.create", core::json::object({{"name", "Mover"}}));
+        const assets::asset_database *database = editor.context().asset_database();
+        const std::optional<assets::asset_id> id = database->find_by_path("assets://scripts/Mover.cs");
+        REQUIRE(id.has_value());
+        std::error_code error = {};
+        REQUIRE(std::filesystem::remove(scripts / "Mover.cs", error));
+        SUBCASE("with its .meta") {
+            REQUIRE(std::filesystem::remove(scripts / "Mover.cs.meta", error));
+        }
+        SUBCASE("and left its .meta") {}
+        scan_assets(editor);
+        REQUIRE(database->status_of(*id) == std::optional(assets::asset_record_status::MISSING_SOURCE));
+
+        (void) editor.ok("script.create", core::json::object({{"name", "Mover"}}));
+        CHECK(database->find_by_path("assets://scripts/Mover.cs") == id);
+        CHECK(database->status_of(*id) == std::optional(assets::asset_record_status::NO_IMPORTER));
+        CHECK(
+          editor_test::read_text_file(scripts / "Mover.cs.meta").find(id->to_string()) != std::string::npos
+        );
+    }
+
+    TEST_CASE("script.compile - a copy with the .meta of another script doesn't take up the record of a deleted one") {
+        editor_test::headless_editor editor = {};
+        editor.context().set_dotnet_executable(editor_test::missing_dotnet_executable());
+        const std::filesystem::path scripts = scripts_folder(editor);
+        (void) editor.ok("script.create", core::json::object({{"name", "Swing"}}));
+        (void) editor.ok("script.create", core::json::object({{"name", "Slime"}}));
+        const assets::asset_database *database = editor.context().asset_database();
+        const std::optional<assets::asset_id> swing = database->find_by_path("assets://scripts/Swing.cs");
+        const std::optional<assets::asset_id> slime = database->find_by_path("assets://scripts/Slime.cs");
+        REQUIRE(swing.has_value());
+        REQUIRE(slime.has_value());
+        std::error_code error = {};
+        REQUIRE(std::filesystem::remove(scripts / "Slime.cs", error));
+        REQUIRE(std::filesystem::remove(scripts / "Slime.cs.meta", error));
+        scan_assets(editor);
+        REQUIRE(database->status_of(*slime) == std::optional(assets::asset_record_status::MISSING_SOURCE));
+
+        const std::string meta = editor_test::read_text_file(scripts / "Swing.cs.meta");
+        write_file(scripts / "Slime.cs", editor_test::read_text_file(scripts / "Swing.cs"));
+        write_file(scripts / "Slime.cs.meta", meta);
+        const protocol_response refused = editor.send("script.compile");
+        REQUIRE_FALSE(refused.ok);
+        CAPTURE(refused.errorMessage);
+        CHECK(refused.errorCode == protocol_error_code::COMPILE_FAILED);
+        CHECK(refused.errorMessage.find(std::format(
+          "'assets://scripts/Slime.cs' is left out: its .meta carries uuid {}, which assets://scripts/Swing.cs has. If "
+          "this file is a copy, delete its .meta to make it an asset of its own",
+          swing->to_string()
+        )) != std::string::npos);
+        CHECK(database->status_of(*slime) == std::optional(assets::asset_record_status::MISSING_SOURCE));
+        CHECK(database->find_by_path("assets://scripts/Swing.cs") == swing);
+        CHECK(editor_test::read_text_file(scripts / "Slime.cs.meta") == meta);
+
+        // What the sentence says to do: the file is Slime again, and the compile gets as far as the missing dotnet.
+        REQUIRE(std::filesystem::remove(scripts / "Slime.cs.meta", error));
+        CHECK(editor.fail("script.compile") == protocol_error_code::NOT_AVAILABLE);
+        CHECK(database->status_of(*slime) == std::optional(assets::asset_record_status::NO_IMPORTER));
+        CHECK(database->find_by_path("assets://scripts/Slime.cs") == slime);
+    }
+
+    TEST_CASE("script.read / write / delete - a script below a folder with # in its name, which has no record") {
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path file = editor.project_directory() / "assets" / "C#" / "Player.cs";
+        constexpr std::string_view PLAYER = "assets://C#/Player.cs";
+        write_file(file, "// first");
+        const testing::log_capture logs = {};
+        CHECK(editor.ok(
+          "script.read",
+          core::json::object({{"path", PLAYER}})
+        ).root()["source"].as_string() == "// first");
+        (void) editor.ok("script.write", core::json::object({{"path", PLAYER}, {"source", "// second"}}));
+        CHECK(editor_test::read_text_file(file) == "// second");
+        (void) editor.ok("history.undo");
+        CHECK(editor_test::read_text_file(file) == "// first");
+        (void) editor.ok("script.delete", core::json::object({{"path", PLAYER}}));
+        CHECK_FALSE(std::filesystem::exists(file));
+        (void) editor.ok("history.undo");
+        CHECK(editor_test::read_text_file(file) == "// first");
+        CHECK_FALSE(logs.contains(core::log_level::WARN, "Player.cs"));
+
+        const protocol_response added = editor.send(
+          "script.write",
+          core::json::object({{"path", "assets://C#/Enemy.cs"}, {"source", "// x"}})
+        );
+        REQUIRE_FALSE(added.ok);
+        CHECK(added.errorCode == protocol_error_code::INVALID_ARGS);
+        CHECK(added.errorMessage ==
+              "assets/C#/Enemy.cs has a name the project can't use: # isn't allowed. Rename the folder C#.");
+        CHECK_FALSE(std::filesystem::exists(file.parent_path() / "Enemy.cs"));
+    }
+
+    TEST_CASE("script.delete - undo returns a script that only a scan can give its record") {
+        editor_test::headless_editor editor = {};
+        editor.log().allow_errors();
+        const std::filesystem::path scripts = scripts_folder(editor);
+        (void) editor.ok("script.create", core::json::object({{"name", "Mover"}}));
+        const std::string source = "// a copy";
+        write_file(scripts / "Copy.cs", source);
+        std::string meta = "";
+        SUBCASE("its .meta is a copy of another's") {
+            meta = editor_test::read_text_file(scripts / "Mover.cs.meta");
+        }
+        SUBCASE("its .meta is damaged") {
+            meta = "{ not json";
+        }
+        write_file(scripts / "Copy.cs.meta", meta);
+        scan_assets(editor);
+        // The scan may have given the copy a uuid of its own.
+        meta = editor_test::read_text_file(scripts / "Copy.cs.meta");
+        (void) editor.ok("script.delete", core::json::object({{"path", "Copy.cs"}}));
+        REQUIRE_FALSE(std::filesystem::exists(scripts / "Copy.cs"));
+        REQUIRE_FALSE(std::filesystem::exists(scripts / "Copy.cs.meta"));
+        const core::json::document undone = editor.ok("history.undo");
+        CHECK(undone.root()["skipped"].size() == 0);
+        CHECK(editor_test::read_text_file(scripts / "Copy.cs") == source);
+        CHECK(editor_test::read_text_file(scripts / "Copy.cs.meta") == meta);
+    }
+
+    TEST_CASE("script.write - a script that can't be registered leaves no .meta behind") {
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path scripts = scripts_folder(editor);
+        (void) editor.ok("script.create", core::json::object({{"name", "Mover"}}));
+        core::json::document args = editor_test::script_write_args("Copy.cs", "// a copy");
+        args.set("meta", "{ not json");
+        const std::vector<std::string> before = tree_entries(scripts);
+        CHECK_FALSE(editor.send("script.write", args).ok);
+        CHECK(tree_entries(scripts) == before);
+    }
+
+    TEST_CASE("script.delete - takes the .meta of a script the database has not seen yet, and undo returns both") {
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path scripts = scripts_folder(editor);
+        (void) editor.ok("script.create", core::json::object({{"name", "Mover"}}));
+        const std::string meta = core::str::replace_all(
+          editor_test::read_text_file(scripts / "Mover.cs.meta"),
+          editor.context().asset_database()->find_by_path("assets://scripts/Mover.cs")->to_string(),
+          "11111111-0000-4000-8000-000000000424"
+        );
+        write_file(scripts / "Late.cs", "// late");
+        write_file(scripts / "Late.cs.meta", meta);
+        (void) editor.ok("script.delete", core::json::object({{"path", "Late.cs"}}));
+        CHECK_FALSE(std::filesystem::exists(scripts / "Late.cs"));
+        CHECK_FALSE(std::filesystem::exists(scripts / "Late.cs.meta"));
+        (void) editor.ok("history.undo");
+        CHECK(editor_test::read_text_file(scripts / "Late.cs") == "// late");
+        CHECK(editor_test::read_text_file(scripts / "Late.cs.meta") == meta);
+    }
+
+    TEST_CASE("script.delete - project=true keeps a Game.csproj that someone changed") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("script.create", core::json::object({{"name", "Mover"}}));
+        write_file(game_project(editor), "<Project />");
+        const core::json::document deleted = editor.ok(
+          "script.delete",
+          core::json::object({{"path", "Mover.cs"}, {"project", true}})
+        );
+        CHECK_FALSE(deleted.root()["projectRemoved"].as_bool(true));
+        CHECK(editor_test::read_text_file(game_project(editor)) == "<Project />");
+        CHECK(editor.log().contains(core::log_level::WARN, "could not verify the template"));
     }
 }

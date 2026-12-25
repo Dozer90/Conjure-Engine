@@ -104,7 +104,7 @@ namespace {
     }
 
     std::filesystem::path script_file(const editor_test::headless_editor &editor, std::string_view name) {
-        return editor.project_directory() / "scripts" / std::filesystem::path(std::string(name));
+        return editor.project_directory() / "assets" / "scripts" / std::filesystem::path(std::string(name));
     }
 
     core::json::document child(std::string_view command, core::json::document args) {
@@ -1740,7 +1740,7 @@ TEST_SUITE("editor/command_dispatcher") {
         // Its own subscriptions are its own business.
         (void) session.ok("session.subscribe", core::json::object({{"events", core::json::document::array()}}));
 
-        SUBCASE("script.read does not reach the token files: its paths end inside scripts/") {
+        SUBCASE("script.read does not reach the token files: its paths end inside assets/") {
             const protocol_response outside = session.request(
               "script.read",
               core::json::object({{"path", "../.conjure/ai_token"}})

@@ -1,7 +1,7 @@
 # Build the same game script twice. A broken restore, reference or query must fail the in-scope control.
-file(MAKE_DIRECTORY "${WORK}/project" "${WORK}/offline")
+file(MAKE_DIRECTORY "${WORK}/project/assets" "${WORK}/offline")
 configure_file("${TEMPLATE}" "${WORK}/project/Game.csproj" COPYONLY)
-configure_file("${CMAKE_CURRENT_LIST_DIR}/ScopedSpan.cs" "${WORK}/project/ScopedSpan.cs" COPYONLY)
+configure_file("${CMAKE_CURRENT_LIST_DIR}/ScopedSpan.cs" "${WORK}/project/assets/ScopedSpan.cs" COPYONLY)
 foreach(mode IN ITEMS CONTROL ESCAPE)
     execute_process(
         COMMAND "${CMAKE_COMMAND}" -E env DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1

@@ -7,11 +7,10 @@
 #include <string_view>
 
 // Staging a project for a test (docs/design/08_testing.md 7.2). The samples under samples/ are never opened in place,
-// because opening a project writes .meta sidecars, a .conjure/ folder and, through script.compile, a scripts/obj/
-// folder into it. A test copies the sample into a scratch folder first and adds what the repository does not hold:
-// the pinned downloaded assets the sample lists in downloaded_assets.json, the game assembly the build compiled from
-// its scripts, and a game module the build linked. A test of one downloaded asset (tests/downloaded) stages the
-// smallest project that asset imports in instead.
+// because opening a project writes .meta sidecars and a .conjure/ folder into it. A test copies the sample into a
+// scratch folder first and adds what the repository does not hold: the pinned downloaded assets the sample lists in
+// downloaded_assets.json, the game assembly the build compiled from its scripts, and a game module the build linked. A
+// test of one downloaded asset (tests/downloaded) stages the smallest project that asset imports in instead.
 //
 //   temp_directory scratch("feature_test");
 //   sample_stage_options options = {};

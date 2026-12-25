@@ -329,7 +329,7 @@ if(TARGET conjure_managed_sdk AND TARGET conjure_managed_test_scripts_v1)
     # script.list's [dotnet] case compares the classes it reads from the sample's sources with those of its Game.dll.
     if(TARGET conjure_managed_feature_test_scripts)
         add_dependencies(conjure_editor_tests conjure_managed_feature_test_scripts)
-        set(editorFeatureTestScripts "${PROJECT_SOURCE_DIR}/samples/feature_test/scripts")
+        set(editorFeatureTestScripts "${PROJECT_SOURCE_DIR}/samples/feature_test/assets/scripts")
         target_compile_definitions(conjure_editor_tests PRIVATE
             CONJURE_EDITOR_TEST_FEATURE_TEST_SCRIPTS="$<PATH:CMAKE_PATH,NORMALIZE,${editorFeatureTestScripts}>"
             CONJURE_EDITOR_TEST_FEATURE_TEST_MANAGED="$<PATH:CMAKE_PATH,NORMALIZE,${CONJURE_FEATURE_TEST_MANAGED_DIR}>"

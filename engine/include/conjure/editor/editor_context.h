@@ -1074,8 +1074,8 @@ namespace conjure::editor {
             /// <summary>
             /// The build configuration of the last script.compile that succeeded ("Debug" until one did, and again
             /// after a project.open). Once one succeeded (script_build_succeeded), script.reload without an assembly
-            /// loads scripts/bin/<configuration>/Game.dll; before, it reloads the assembly already loaded, and this
-            /// configuration's output only when none is.
+            /// loads .conjure/scripts/bin/<configuration>/Game.dll; before, it reloads the assembly already loaded, and
+            /// this configuration's output only when none is.
             /// </summary>
             [[nodiscard]] const std::string &last_script_configuration() const noexcept {
                 return mLastScriptConfiguration;

@@ -673,8 +673,8 @@ class PlanTests(TestCase):
         write_json(project / "project.json", {"name": "demo"})
         (project / ".conjure").mkdir()
         (project / ".conjure" / "ai_token").write_text("secret", encoding="utf-8")
-        (project / "scripts").mkdir()
-        (project / "scripts" / "Game.cs").write_text("class Game {}", encoding="utf-8")
+        (project / "assets").mkdir()
+        (project / "assets" / "Game.cs").write_text("class Game {}", encoding="utf-8")
         source = self.tree.page("tour", text="# Tour\n<!-- screenshot: tour/main-window: the editor; demo open -->\n",
                                 commands={"project": "samples/demo", "requests": [{"shot": "main-window"}]})
         page, problems = self.tree.load(source)
@@ -685,7 +685,7 @@ class PlanTests(TestCase):
         self.assertEqual(shots.made(root), [shots.TOOL_FOLDER, "demo"])
         self.assertEqual(steps[0], {"id": "docs-screenshots:layout", "cmd": "editor.layout.reset", "args": {}})
         self.assertEqual(copy, root / "demo")
-        self.assertTrue((copy / "scripts" / "Game.cs").is_file())
+        self.assertTrue((copy / "assets" / "Game.cs").is_file())
         self.assertFalse((copy / ".conjure").exists())
         settings = json.loads((run / "user" / shots.SETTINGS_FILE_NAME).read_text(encoding="utf-8"))
         self.assertEqual(settings, {"schema_version": 1, "activeTheme": "Midnight", "uiScale": 100})
@@ -809,7 +809,8 @@ class GameAssemblyTests(TestCase):
         sample = base / "samples" / "demo"
         sample.mkdir(parents=True)
         if scripts:
-            (sample / "scripts").mkdir()
+            (sample / "assets" / "enemies").mkdir(parents=True)
+            (sample / "assets" / "enemies" / "Slime.cs").write_text("class Slime {}", encoding="utf-8")
         copy = base / "root" / "demo"
         copy.mkdir(parents=True)
         shots.stage_game_assembly(editor, sample, copy)
@@ -1729,8 +1730,8 @@ class RunTests(TestCase):
     def test_a_page_whose_sample_has_scripts_and_no_built_assembly_fails_before_the_editor_starts(self) -> None:
         project = self.tree.root / "samples" / "demo"
         write_json(project / "project.json", {"name": "demo"})
-        (project / "scripts").mkdir()
-        (project / "scripts" / "Game.cs").write_text("class Game {}", encoding="utf-8")
+        (project / "assets").mkdir()
+        (project / "assets" / "Game.cs").write_text("class Game {}", encoding="utf-8")
         self.source = self.tree.page("tour", commands={"project": "samples/demo", "requests": [
             {"shot": "main-window"}, {"shot": "inspector", "crop": INSPECTOR_CROP}]})
         summary, problems, review = self.run_page()

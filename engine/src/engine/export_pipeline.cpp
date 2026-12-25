@@ -1055,6 +1055,73 @@ namespace {
     }
 
     /// <summary>
+    /// Names the project file of the scripts in the project's assets when the settings name none. EXPORT_FAILED naming
+    /// step 3 for C# files left in the project's old scripts folder, which no build compiles: the game would miss them
+    /// without a word. Also when the project file could not name the assets folder, and for what check_script_places()
+    /// refuses. Warns about C# files directly in the project's folder.
+    /// </summary>
+    [[nodiscard]] core::result<void> find_game_scripts(
+      export_settings &settings,
+      const project &loaded,
+      std::vector<std::string> &warnings
+    ) {
+        constexpr usize MAX_NAMED = 5;
+        const std::filesystem::path root = loaded.root_directory();
+        const std::filesystem::path assets = loaded.assets_directory();
+        const std::filesystem::path old = old_scripts_folder(root).lexically_normal();
+        usize count = 0;
+        std::string names = {};
+        std::vector<std::filesystem::path> others = {};
+        for (const std::filesystem::path &stray : find_stray_scripts(root, assets)) {
+            const std::filesystem::path relative = stray.lexically_normal().lexically_relative(old);
+            if (relative.empty() || *relative.begin() == std::filesystem::path("..")) {
+                others.push_back(stray);
+                continue;
+            }
+            if (count < MAX_NAMED) {
+                names += std::format("{}scripts/{}", names.empty() ? "" : ", ", display_utf8(relative));
+            }
+            ++count;
+        }
+        if (count > 0) {
+            return export_error(
+              export_pipeline::STEP_NAMES[2],
+              std::format(
+                "{} outside assets and would be missing from the game: {}{}. Open the project in the editor and move "
+                "{}, or run project.move_scripts.",
+                count == 1 ? std::string("1 script is") : std::format("{} scripts are", count),
+                names,
+                count > MAX_NAMED ? std::format(" and {} more", count - MAX_NAMED) : std::string(),
+                count == 1 ? "it" : "them"
+              )
+            );
+        }
+        const core::result<std::string> folder = script_assets_folder(root, loaded.description().assetsRoot);
+        if (!others.empty()) {
+            warnings.push_back(stray_scripts_message(others, folder.has_value() ? folder.value() : "assets"));
+        }
+        // A project file of another name may compile what it likes.
+        const bool usesGameProject = settings.scriptsProject.empty() ||
+          settings.scriptsProject == game_project_file(root);
+        if (usesGameProject && folder.has_value()) {
+            const core::result<void> usable = check_script_places(assets, folder.value());
+            if (!usable.has_value()) {
+                return export_error(export_pipeline::STEP_NAMES[2], usable.get_error());
+            }
+        }
+        const core::result<std::vector<std::filesystem::path>> scripts =
+          find_scripts(assets, unreadable_folders::SKIP);
+        if (!settings.scriptsProject.empty() || !scripts.has_value() || scripts.value().empty()) {
+            return core::result<void>::success();
+        }
+        if (!folder.has_value()) {
+            return export_error(export_pipeline::STEP_NAMES[2], folder.get_error());
+        }
+        settings.scriptsProject = game_project_file(root);
+        return core::result<void>::success();
+    }
+
+    /// <summary>
     /// True when step 3 runs dotnet: to publish the bootstrap project, or to build the game's scripts beside a prebuilt
     /// SDK. A prebuilt SDK alone is only copied.
     /// </summary>
@@ -1211,7 +1278,7 @@ namespace {
     /// The game assembly the exported project.json names once step 3 published managed code (code sweep F080 (d)):
     /// the file the project's scripting.assembly names, or, when it names none, the one its scripts project builds by
     /// default (the project file's stem, as Game.csproj builds Game.dll), in the managed/ folder, where step 3 puts
-    /// both; empty when there is neither. A project's own path (scripts/bin/Release/Game.dll, a CMake output) lies
+    /// both; empty when there is neither. A project's own path (a build folder of the project, a CMake output) lies
     /// outside the export, and an exported runtime would look for it there. Step 6 names the default only when step 3
     /// published that file.
     /// </summary>
@@ -1403,6 +1470,7 @@ namespace {
     /// B3-DL1-EXPORT-XML). 'artifacts' is the caller's artifacts directory, resolved, or empty for one in the
     /// staging directory. EXPORT_FAILED naming the step when the staging directory cannot be made or no usable .NET
     /// SDK answers (find_dotnet_sdk, which waits for `dotnet --version`); the staging directory is removed again.
+    /// 'assetsFolder' is the folder the scripts come from, empty for a project file that is not the project's own.
     /// </summary>
     [[nodiscard]] core::result<managed_build> prepare_managed_build(
       const export_settings &settings,
@@ -1410,7 +1478,8 @@ namespace {
       const project &loaded,
       const std::filesystem::path &managed,
       const std::filesystem::path &artifacts,
-      const std::filesystem::path &prebuilt
+      const std::filesystem::path &prebuilt,
+      std::string_view assetsFolder
     ) {
         const std::string_view step = export_pipeline::STEP_NAMES[2];
         // The source roots file both commands import (follow-up FU-PDB) lives in a directory of its own below the
@@ -1454,7 +1523,8 @@ namespace {
           managed,
           staging.source_roots_targets(),
           artifactsDirectory,
-          prebuilt
+          prebuilt,
+          script_check{std::string(assetsFolder), staging.compiled_scripts()}
         );
         // Owner decision OWN-INSTALL: the .NET SDK is an optional download, so a machine without one is told which
         // version global.json asks for and where Microsoft offers it, instead of the exit code of a dotnet that has
@@ -1491,16 +1561,12 @@ namespace {
     };
 
     /// <summary>
-    /// The scripts below the folder of the project file 'scriptsProject' (find_scripts), with their size and write
-    /// time; none without a project.
+    /// The scripts in the assets folder (find_scripts), with their size and write time.
     /// </summary>
-    [[nodiscard]] std::vector<script_stamp> stamp_scripts(const std::filesystem::path &scriptsProject) {
+    [[nodiscard]] std::vector<script_stamp> stamp_scripts(const std::filesystem::path &assetsDirectory) {
         std::vector<script_stamp> scripts = {};
-        if (scriptsProject.empty()) {
-            return scripts;
-        }
         const core::result<std::vector<std::filesystem::path>> found =
-          find_scripts(scriptsProject.parent_path(), unreadable_folders::SKIP);
+          find_scripts(assetsDirectory, unreadable_folders::SKIP);
         if (!found.has_value()) {
             CONJURE_LOG_DEBUG(LOG_ENGINE, "export: {}", found.get_error().message());
             return scripts;
@@ -2238,6 +2304,8 @@ struct export_run::state {
     usize nextCommand = 0;
     // The scripts as step 2 found them, before it packed the assets: step 3 builds them later.
     std::vector<script_stamp> scriptsAtCook = {};
+    std::vector<project_script> scripts = {};
+    std::string scriptsFolder = {};                         // the folder step 3's build is checked against, or empty
     // Steps 4 and 5 set them: step 6 lists them as runtime components.
     std::vector<std::filesystem::path> moduleBinaries = {};
     std::vector<core::runtime_component_listing> shippedComponents = {};
@@ -2268,6 +2336,13 @@ struct export_run::state {
     [[nodiscard]] core::result<void> begin_managed();       // step 3
     [[nodiscard]] core::result<void> start_managed_command();
     [[nodiscard]] core::result<void> end_managed();
+    [[nodiscard]] core::result<void> check_compiled_scripts();
+
+    /// <summary>
+    /// Warns about the scripts that are not in the game, with the reason of each.
+    /// </summary>
+    void name_uncompiled_scripts(std::span<const project_script> leftOut);
+
     [[nodiscard]] core::result<void> export_modules();      // step 4
     [[nodiscard]] core::result<void> copy_runtime();        // step 5
     [[nodiscard]] core::result<void> write_project();       // step 6
@@ -2397,10 +2472,11 @@ core::result<export_report> export_run::take_result() {
 }
 
 core::result<std::unique_ptr<export_run>> export_pipeline::begin(
-  const export_settings &settings,
+  const export_settings &requested,
   const progress_fn &progress
 ) {
     const core::stopwatch watch = {};
+    export_settings settings = requested;
 
     const project *loaded = mContext->project;
     const bool exportable = loaded != nullptr && mContext->assetDatabase != nullptr && mContext->assets != nullptr
@@ -2429,6 +2505,11 @@ core::result<std::unique_ptr<export_run>> export_pipeline::begin(
         );
     }
     CONJURE_TRY(check_output_directory(output, *loaded, mContext->modules));
+    std::vector<std::string> warnings = {};
+    const bool needsScripts = config.scripting.enabled || loaded->description().scripting.enabled;
+    if (settings.publishManaged && needsScripts) {
+        CONJURE_TRY(find_game_scripts(settings, *loaded, warnings));
+    }
     // Before the output directory is created: an export that cannot publish the managed code it was asked for
     // writes nothing (follow-up FU-NOSCRIPTING).
     CONJURE_TRY(check_managed_publishable(settings, config.scripting, *loaded));
@@ -2438,7 +2519,6 @@ core::result<std::unique_ptr<export_run>> export_pipeline::begin(
     CONJURE_TRY(check_distribution_shaders(settings));
     // And before it too: a native module or managed code that no tool could build in the project's folder.
     CONJURE_TRY(check_build_folder(settings, config.scripting, *loaded));
-    std::vector<std::string> warnings = {};
     CONJURE_TRY(check_modules_ship(*mContext, *loaded, warnings));
     // The rules of the move, asked here so that a folder it would refuse is refused before any work.
     const bool copiesRuntime = settings.copyRuntime && !settings.distributionDirectory.empty();
@@ -2741,7 +2821,7 @@ core::result<void> export_run::state::cook() {
         output = work->output();
     }
     if (settings.publishManaged) {
-        scriptsAtCook = stamp_scripts(settings.scriptsProject);
+        scriptsAtCook = stamp_scripts(loaded.assets_directory());
     }
     // Step 1 may have taken minutes, and only from here on does the lock keep other exports out.
     CONJURE_TRY(check_folder_use(export_pipeline::STEP_NAMES[1], folder, settings.replaceEarlierExport));
@@ -2755,6 +2835,7 @@ core::result<void> export_run::state::cook() {
     if (!scanned.has_value()) {
         return export_error(export_pipeline::STEP_NAMES[1], scanned.get_error());
     }
+    scripts = find_project_scripts(database, loaded.assets_directory());
     assets::cook_settings cook = {};
     cook.outputDirectory = std::string(COOKED_DIRECTORY);
     cook.platform = std::string(database.platform());
@@ -2968,6 +3049,22 @@ core::result<void> export_run::state::begin_managed() {
             // A scripts project written before Conjure.Ui existed gains that reference first, as at script.compile
             // (add_ui_reference_to_game_project). One that cannot be updated is built as it is, with a warning: the
             // build's own errors then say what is missing.
+            const std::filesystem::path root = loaded.root_directory();
+            if (settings.scriptsProject == game_project_file(root)) {
+                core::result<std::string> assetsFolder =
+                  script_assets_folder(root, loaded.description().assetsRoot);
+                if (!assetsFolder.has_value()) {
+                    return export_error(export_pipeline::STEP_NAMES[2], assetsFolder.get_error());
+                }
+                scriptsFolder = std::move(assetsFolder).value();
+                const core::result<bool> made = write_missing_game_project(root, scriptsFolder);
+                if (!made.has_value()) {
+                    return export_error(export_pipeline::STEP_NAMES[2], made.get_error());
+                }
+                if (made.value()) {
+                    export_note(report, std::format("wrote the missing {}", GAME_PROJECT_FILE_NAME));
+                }
+            }
             if (!settings.scriptsProject.empty()) {
                 const core::result<bool> referenced = add_ui_reference_to_game_project(settings.scriptsProject);
                 if (!referenced.has_value()) {
@@ -2988,7 +3085,9 @@ core::result<void> export_run::state::begin_managed() {
             if (runs_dotnet(settings, config.scripting)) {
                 CONJURE_TRY_ASSIGN(
                   managed_build build,
-                  prepare_managed_build(settings, config.scripting, loaded, managed, artifacts, prebuilt)
+                  prepare_managed_build(
+                    settings, config.scripting, loaded, managed, artifacts, prebuilt, scriptsFolder
+                  )
                 );
                 staging.emplace(std::move(build.staging));
                 commands = std::move(build.commands);
@@ -3019,7 +3118,85 @@ core::result<void> export_run::state::start_managed_command() {
     return core::result<void>::success();
 }
 
+void export_run::state::name_uncompiled_scripts(std::span<const project_script> leftOut) {
+    std::vector<std::filesystem::path> removed = {};
+    for (const project_script &script : leftOut) {
+        if (script.use == script_use::COMPILED) {
+            removed.push_back(script.file);
+        } else {
+            report.warnings.push_back(
+              std::format("Not in the game: {} ({}).", script.assetPath, script_use_reason(script.use))
+            );
+        }
+    }
+    if (!removed.empty()) {
+        report.warnings.push_back(
+          std::format("Not in the game: {} (left out by {}).", name_files(removed), GAME_PROJECT_FILE_NAME)
+        );
+    }
+}
+
+core::result<void> export_run::state::check_compiled_scripts() {
+    if (scriptsFolder.empty() || !staging.has_value()) {
+        // No build ran for the assets: all scripts there may be of a kind none takes. Another project file has its own
+        // rules.
+        if (!managed.empty() && settings.scriptsProject.empty()) {
+            std::vector<project_script> unusable = {};
+            std::ranges::copy_if(scripts, std::back_inserter(unusable), [](const project_script &script) {
+                return script.use != script_use::COMPILED;
+            });
+            name_uncompiled_scripts(unusable);
+        }
+        return core::result<void>::success();
+    }
+    const core::result<script_build_list> list = read_script_build_list(staging->compiled_scripts());
+    if (!list.has_value()) {
+        return export_error(
+          export_pipeline::STEP_NAMES[2],
+          std::format(
+            "the build doesn't say which scripts it compiled, so nobody can tell what is in the game: {}",
+            list.get_error().message()
+          )
+        );
+    }
+    const std::filesystem::path assets = loaded.assets_directory();
+    core::result<script_build_difference> difference =
+      compare_compiled_scripts(list.value().scripts, scripts, assets, scriptsFolder);
+    if (difference.has_value() && !difference.value().unknown.empty()) {
+        // A script saved since step 2 looked has no record yet.
+        const core::result<assets::scan_report> scanned = assetDatabase->scan();
+        if (!scanned.has_value()) {
+            return export_error(export_pipeline::STEP_NAMES[2], scanned.get_error());
+        }
+        scripts = find_project_scripts(*assetDatabase, assets);
+        difference = compare_compiled_scripts(list.value().scripts, scripts, assets, scriptsFolder);
+    }
+    if (!difference.has_value()) {
+        return export_error(export_pipeline::STEP_NAMES[2], difference.get_error());
+    }
+    // One that was deleted while the build ran is named by the warning about scripts that changed.
+    std::string unlisted = {};
+    for (const std::string &assetPath : difference.value().unknown) {
+        // The part below the assets folder. Not split_asset_path(): a '#' belongs to the file's name.
+        const std::string_view below = std::string_view(assetPath).substr(assetPath.find("://") + 3);
+        const std::filesystem::path file = assets / std::filesystem::path(std::u8string(below.begin(), below.end()));
+        std::error_code ignored = {};
+        if (std::filesystem::exists(core::native_path(file), ignored)) {
+            unlisted += std::format("{}{}", unlisted.empty() ? "" : ", ", assetPath);
+        }
+    }
+    if (!unlisted.empty()) {
+        return export_error(
+          export_pipeline::STEP_NAMES[2],
+          std::format("the build compiled files that the project's assets don't list: {}", unlisted)
+        );
+    }
+    name_uncompiled_scripts(difference.value().leftOut);
+    return core::result<void>::success();
+}
+
 core::result<void> export_run::state::end_managed() {
+    CONJURE_TRY(check_compiled_scripts());
     // The commands have ended, and with them the use of what they imported.
     staging.reset();
     if (!managed.empty()) {
@@ -3035,7 +3212,7 @@ core::result<void> export_run::state::end_managed() {
         }
         report.managedPublished = true;
         report.copiedFiles.emplace_back(MANAGED_DIRECTORY);
-        if (stamp_scripts(settings.scriptsProject) != scriptsAtCook) {
+        if (stamp_scripts(loaded.assets_directory()) != scriptsAtCook) {
             // The pack holds the scenes as step 2 found them, so they may name what the scripts no longer have.
             report.warnings.emplace_back("Scripts changed while the export ran. Export again to be sure they match.");
         }

@@ -114,7 +114,7 @@ From the end of `docs/ARCHITECTURE.md` section 11:
       patch around it.
 - [ ] Every new component type, binding, editor command or feature lands in the same change as its `feature_test`
       entity (a request in `samples/feature_test/commands/build_feature_test.json`, with the scene its replay
-      writes committed), its script call under `samples/feature_test/scripts` (or an entry with a one-line reason in
+      writes committed), its script call under `samples/feature_test/assets/scripts` (or an entry with a one-line reason in
       `tests/binding_exclusions.json` for a binding no script can reach), its command fixture
       (`tests/editor/data/commands/<name>.json`) or its `Conjure.Diagnostics.Check`
       (`docs/design/08_testing.md` 7.4 item 6); `tests/downloaded/test_feature_test_scene.cpp` and

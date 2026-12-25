@@ -321,8 +321,8 @@ TEST_SUITE("editor/ai_protocol_e2e") {
         CHECK(editor.scene().world().entity_count() == 1);
         CHECK_FALSE(editor.application().is_quit_requested());
 
-        // The inspect token does not lead to the other one: the one command that reads project files ends in
-        // scripts/, and the refusal is not an oracle for the file's content.
+        // The inspect token does not lead to the other one: the one command that reads project files ends in the
+        // assets, and the refusal is not an oracle for the file's content.
         const std::optional<protocol_response> peek = socket_request(
           editor,
           socket.value(),

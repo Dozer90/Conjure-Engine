@@ -4,6 +4,10 @@
 //   stderr <words...>      same, to stderr
 //   both                   print "out" to stdout and "err" to stderr, each followed by a newline
 //   exit <code>            exit with the given code
+//   copy <from> <to>       copy a file over another, relative to the current directory; exit 3 when it can't
+//   build-list <file> <mode> <words...>
+//                          copy <file> to where an argument "-p:ConjureBuildList=<path>" of the parent says, as a
+//                          build of a game's scripts leaves its list, then do as <mode>; exit 3 when it can't
 //   echo-exit <code> <words...>
 //                          print the words as echo does, then exit with the given code
 //   sleep <milliseconds>   sleep, then exit 0
@@ -88,6 +92,7 @@
 #include <iostream>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -613,6 +618,27 @@ namespace {
     }
 }
 
+namespace {
+    // build-list: the parent's own arguments, not those of a replay, name the target.
+    bool copy_build_list(const std::filesystem::path &list, int argc, char **argv) {
+        constexpr std::string_view PROPERTY = "-p:ConjureBuildList=";
+        for (int index = 1; index < argc; ++index) {
+            const std::string_view argument = argv[index];
+            if (argument.starts_with(PROPERTY)) {
+                std::error_code error = {};
+                std::filesystem::copy_file(
+                  list,
+                  path_argument(argument.substr(PROPERTY.size())),
+                  std::filesystem::copy_options::overwrite_existing,
+                  error
+                );
+                return !error;
+            }
+        }
+        return false;
+    }
+}
+
 int main(int argc, char **argv) {
     std::vector<std::string_view> arguments = {};
     for (int index = 1; index < argc; ++index) {
@@ -625,6 +651,16 @@ int main(int argc, char **argv) {
     }
     if (arguments.empty()) {
         return usage("");
+    }
+
+    if (arguments.front() == "build-list") {
+        if (arguments.size() < 3) {
+            return usage(arguments.front());
+        }
+        if (!copy_build_list(path_argument(arguments[1]), argc, argv)) {
+            return REPORT_ERROR_EXIT_CODE;
+        }
+        arguments.erase(arguments.begin(), arguments.begin() + 2);
     }
 
     const std::string_view mode = arguments.front();
@@ -652,6 +688,19 @@ int main(int argc, char **argv) {
     }
     if (mode == "exit") {
         return rest.empty() ? 0 : static_cast<int>(parse_number(rest.front()));
+    }
+    if (mode == "copy") {
+        if (rest.size() < 2) {
+            return usage(mode);
+        }
+        std::error_code error = {};
+        std::filesystem::copy_file(
+          std::filesystem::path(rest[0]),
+          std::filesystem::path(rest[1]),
+          std::filesystem::copy_options::overwrite_existing,
+          error
+        );
+        return error ? 3 : 0;
     }
     if (mode == "echo-exit") {
         if (rest.empty()) {

@@ -343,7 +343,8 @@ in the window), `read_only` (the command changes nothing, so an inspect-only ses
   model (`conjure.renderer.gltf`), an `.obj` a collision mesh. Pass `importer` to `asset.import` or
   `asset.reimport` to use another registered one, such as `"conjure.physics.collision_mesh_importer"` for
   collision geometry kept in its own glTF file; the settings then become that importer's defaults.
-- **Scripts** live in `<project>/scripts/`; `script.create` writes a template and `Game.csproj`,
+- **Scripts** are the `.cs` files anywhere in `assets/`; `script.create` saves to `assets/scripts` and writes a
+  missing `Game.csproj` into the project's folder,
   `script.attach` adds the class to an entity (fields in `script.scripts[i].fields`; its `entityRefs`
   `[{pointer, guid}]` set entity fields by guid, one entry per element of an array field), `script.compile`
   runs `dotnet build` (`NOT_AVAILABLE` without a .NET SDK, `COMPILE_FAILED` with diagnostics).

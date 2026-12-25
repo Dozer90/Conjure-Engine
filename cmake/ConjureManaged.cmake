@@ -17,8 +17,8 @@
 #     conjure_managed_sources_match.<n> (label "managed") checks that the files the csproj's <Compile Include> items
 #     name and SOURCES name the same files (SKIP_SOURCES_CHECK omits the entry when SOURCES deliberately covers more
 #     than the project, such as referenced projects). The items are explicit files; the one wildcard item the check
-#     expands is the game template's Include="**/*.cs" Exclude="bin/**;obj/**" (every .cs below the project directory
-#     but the top-level bin/ and obj/, as MSBuild reads it), and any other wildcard is an error. The configuration
+#     expands is the game template's Include="assets/**/*.cs" Exclude="assets/**/bin/**;assets/**/obj/**" (every .cs
+#     below assets/ that lies in no bin/ or obj/ folder), and any other wildcard is an error. The configuration
 #     defaults to Debug for the Debug build type and Release otherwise. The dotnet program comes from
 #     NetHost_DOTNET_EXECUTABLE (cmake/FindNetHost.cmake) or PATH; missing dotnet with CONJURE_BUILD_MANAGED=ON is a
 #     configure error. dotnet runs from the source root, so the repository's global.json chooses the SDK wherever the
@@ -139,28 +139,27 @@ if(CMAKE_SCRIPT_MODE_FILE AND CMAKE_SCRIPT_MODE_FILE STREQUAL CMAKE_CURRENT_LIST
             continue()
         endif()
         # The one wildcard item understood is the game template's (managed/Conjure.Templates/Game/Game.csproj):
-        # every .cs file below the project directory except the top-level bin/ and obj/, which is what MSBuild's
-        # Exclude, relative to the project directory, removes. A bin/ or obj/ further down is compiled, as MSBuild
-        # does (and as the editor's script.* commands list it).
+        # every .cs file below assets/ except those in a folder named bin or obj, however deep.
         set(exclude "")
         if(item MATCHES "[ \t\r\n]Exclude=\"([^\"]*)\"")
             string(REPLACE "${itemSeparator}" ";" exclude "${CMAKE_MATCH_1}")
             string(REPLACE "\\" "/" exclude "${exclude}")
             list(SORT exclude)
         endif()
-        if(NOT include STREQUAL "**/*.cs" OR NOT exclude STREQUAL "bin/**;obj/**")
+        if(NOT include STREQUAL "assets/**/*.cs" OR NOT exclude STREQUAL "assets/**/bin/**;assets/**/obj/**")
             string(REPLACE "${itemSeparator}" ";" itemText "${item}")
             message(FATAL_ERROR
                 "managed sources of ${CONJURE_MANAGED_CHECK_PROJECT}: the check cannot expand the wildcard item "
-                "'${itemText}>'; it understands explicit files and Include=\"**/*.cs\" Exclude=\"bin/**;obj/**\" only"
+                "'${itemText}>'; it understands explicit files and Include=\"assets/**/*.cs\" "
+                "Exclude=\"assets/**/bin/**;assets/**/obj/**\" only"
             )
         endif()
         get_filename_component(globDirectory "${projectDirectory}" ABSOLUTE)
         file(GLOB_RECURSE globbed LIST_DIRECTORIES false FOLLOW_SYMLINKS RELATIVE "${globDirectory}"
-            "${globDirectory}/*.cs"
+            "${globDirectory}/assets/*.cs"
         )
         foreach(relative IN LISTS globbed)
-            if(relative MATCHES "^(bin|obj)/")
+            if(relative MATCHES "/(bin|obj)/")
                 continue()
             endif()
             get_filename_component(absolute "${globDirectory}/${relative}" ABSOLUTE)

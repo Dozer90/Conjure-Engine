@@ -1240,7 +1240,7 @@ TEST_SUITE("editor/play_controller") {
 
     TEST_CASE("regression - code sweep F089 play.stop makes one undo step of the session's file edits, newest first") {
         editor_test::headless_editor editor = {};
-        const std::filesystem::path file = editor.project_directory() / "scripts" / "Tuned.cs";
+        const std::filesystem::path file = editor.project_directory() / "assets" / "scripts" / "Tuned.cs";
         (void) editor.ok("script.write", editor_test::script_write_args("Tuned.cs", "// v1"));
         REQUIRE(editor.context().undo().size() == 1);
         (void) editor.ok("play.start");
@@ -1361,8 +1361,8 @@ TEST_SUITE("editor/play_controller") {
         CHECK(editor.context().undo().entries().back()->undo.size() == 1);
         // Each session is its own step.
         (void) editor.ok("history.undo");
-        CHECK_FALSE(std::filesystem::exists(editor.project_directory() / "scripts" / "Two.cs"));
-        CHECK(std::filesystem::is_regular_file(editor.project_directory() / "scripts" / "One.cs"));
+        CHECK_FALSE(std::filesystem::exists(editor.project_directory() / "assets" / "scripts" / "Two.cs"));
+        CHECK(std::filesystem::is_regular_file(editor.project_directory() / "assets" / "scripts" / "One.cs"));
     }
 
     TEST_CASE("play_controller - history.clear is refused while playing, as undo and redo, keeping stack and edits") {
@@ -1371,7 +1371,7 @@ TEST_SUITE("editor/play_controller") {
         REQUIRE(editor.context().undo().size() == 1);
         (void) editor.ok("play.start");
         (void) editor.ok("script.write", editor_test::script_write_args("Kept.cs", "// kept"));
-        const std::filesystem::path script = editor.project_directory() / "scripts" / "Kept.cs";
+        const std::filesystem::path script = editor.project_directory() / "assets" / "scripts" / "Kept.cs";
         REQUIRE(std::filesystem::is_regular_file(script));
 
         // Play freezes the stack (04b 3.16.12): neither it nor what the session kept is touched, playing or paused.

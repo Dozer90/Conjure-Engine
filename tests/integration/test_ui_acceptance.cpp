@@ -67,7 +67,7 @@ namespace {
 
     constexpr std::string_view ACCEPTANCE_DOCUMENT = "assets://ui/hud.ui.json";
 
-    // ScoreHud.ContractHash of the fixture's scripts/ScoreProbe.cs, the typed facade the [dotnet] case compiles.
+    // ScoreHud.ContractHash of the fixture's ScoreProbe.cs, the typed facade the [dotnet] case compiles.
     constexpr u64 ACCEPTANCE_CONTRACT_HASH = 0x4D3EF2EDB0EBCF21ULL;
 
     /// <summary>
@@ -423,7 +423,8 @@ TEST_SUITE("integration/ui_acceptance") {
         acceptance_rig rig("ui_acceptance_03");
         CHECK(rig.contractHash == ACCEPTANCE_CONTRACT_HASH);
         // The C# facade the [dotnet] case compiles pins the same hash.
-        const std::string probe = integration_test::read_file(repo_asset("projects/ui_hud/scripts/ScoreProbe.cs"));
+        const std::string probe =
+          integration_test::read_file(repo_asset("projects/ui_hud/assets/scripts/ScoreProbe.cs"));
         CHECK(probe.find(std::format("ContractHash = 0x{:X}UL;", ACCEPTANCE_CONTRACT_HASH)) != std::string::npos);
         ui::ui_context &context = rig.runtime().game_context();
         rig.show_and_settle(rig.hud);
@@ -606,15 +607,15 @@ TEST_SUITE("integration/ui_acceptance") {
         temp_directory directory("ui_acceptance_19_dotnet");
         const std::filesystem::path project = acceptance_copy_fixture(directory);
         REQUIRE_MESSAGE(
-          std::filesystem::is_regular_file(project / "scripts" / "Game.csproj"),
-          "tests/assets/projects/ui_hud/scripts/Game.csproj is missing"
+          std::filesystem::is_regular_file(project / "Game.csproj"),
+          "tests/assets/projects/ui_hud/Game.csproj is missing"
         );
         const std::filesystem::path assembly = project / "managed" / "Game.dll";
         core::process_desc build = {};
         build.executable = CONJURE_INTEGRATION_TEST_DOTNET;
         build.arguments = {
             "build",
-            (project / "scripts" / "Game.csproj").generic_string(),
+            (project / "Game.csproj").generic_string(),
             "-c",
             "Release",
             "-o",

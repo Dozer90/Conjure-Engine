@@ -1,13 +1,14 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!-- The project of a game's C# scripts. The engine keeps one copy, managed/Conjure.Templates/Game/Game.csproj, and
-       conjure_editor's script.create writes <project>/scripts/Game.csproj from it when a project has none (as does
-       script.write). It compiles every .cs file below its own folder except those in bin/ and obj/, where builds
-       write their output. ConjureManagedDir names the directory holding Conjure.Managed.dll and Conjure.Ui.dll (the
-       shared types such as Color): the editor's script.compile and project.export pass it, and a build by hand
-       passes -p:ConjureManagedDir=<dir>. There is deliberately no default: where the engine lies is not knowable from
-       here, and a wrong guess would surface as an unrelated missing-reference error. EnableDynamicLoading puts the
+       writes <project>/Game.csproj from it when a project with scripts has none. It compiles every .cs file in the
+       assets folder except those in folders named bin or obj, where builds write their output, and a script from
+       anywhere else stops the editor's build. ConjureManagedDir names the directory holding Conjure.Managed.dll and
+       Conjure.Ui.dll (the shared types such as Color). The editor writes it into .conjure/scripts/Conjure.props and
+       passes it to its own builds. There is deliberately no default: where the engine lies is not knowable from here,
+       and a wrong guess would surface as an unrelated missing-reference error. EnableDynamicLoading puts the
        assemblies of the NuGet packages a script uses beside Game.dll, where the engine's script load context looks
        for them. -->
+  <Import Project=".conjure/scripts/Conjure.props" Condition="Exists('.conjure/scripts/Conjure.props')" />
   <PropertyGroup>
     <OutputType>Library</OutputType>
     <TargetFramework>net10.0</TargetFramework>
@@ -15,7 +16,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>disable</ImplicitUsings>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
-    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <EnableDefaultItems>false</EnableDefaultItems>
     <AssemblyName>Game</AssemblyName>
     <RootNamespace>Game</RootNamespace>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
@@ -23,10 +24,10 @@
   </PropertyGroup>
   <Target Name="ConjureCheckManagedDir" BeforeTargets="ResolveAssemblyReferences"
           Condition="'$(ConjureManagedDir)' == '' Or !Exists('$(ConjureManagedDir)/Conjure.Managed.dll') Or !Exists('$(ConjureManagedDir)/Conjure.Ui.dll')">
-    <Error Text="ConjureManagedDir must name the directory holding Conjure.Managed.dll and Conjure.Ui.dll, such as the managed folder beside conjure_editor (an installed editor's, or build/&lt;preset&gt;/bin/managed of an engine build, bin/&lt;Config&gt;/managed on a Visual Studio one); got '$(ConjureManagedDir)'. Pass -p:ConjureManagedDir=&lt;dir&gt;." />
+    <Error Text="Open the project in the Conjure editor once, or pass -p:ConjureManagedDir=&lt;dir&gt;. It must name the directory holding Conjure.Managed.dll and Conjure.Ui.dll, such as the managed folder beside conjure_editor (an installed editor's, or build/&lt;preset&gt;/bin/managed of an engine build, bin/&lt;Config&gt;/managed on a Visual Studio one); got '$(ConjureManagedDir)'." />
   </Target>
   <ItemGroup>
-    <Compile Include="**/*.cs" Exclude="bin/**;obj/**" />
+    <Compile Include="assets/**/*.cs" Exclude="assets/**/bin/**;assets/**/obj/**" />
   </ItemGroup>
   <ItemGroup>
     <Reference Include="Conjure.Managed">

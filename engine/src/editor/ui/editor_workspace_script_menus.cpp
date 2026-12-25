@@ -9,9 +9,9 @@
 #include "conjure/editor/play_controller.h"
 #include "conjure/editor/selection_set.h"
 
+#include "conjure/assets/asset_database.h"
 #include "conjure/core/json/value.h"
 #include "conjure/core/log.h"
-#include "conjure/core/native_path.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/core/uuid.h"
 #include "conjure/engine/project.h"
@@ -25,7 +25,6 @@
 #include <optional>
 #include <string>
 #include <string_view>
-#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -102,29 +101,15 @@ namespace conjure::editor::ui {
         constexpr usize MAX_ERROR_ROWS = 10;
 
         /// <summary>
-        /// <project>/scripts, where script.create writes; empty without a project.
+        /// True when the project's assets hold a C# file. Called only from a branch a build without the scripting
+        /// module discards (if constexpr), hence maybe_unused: Clang's -Wunneeded-internal-declaration would fail that
+        /// build.
         /// </summary>
-        [[nodiscard]] std::filesystem::path scripts_folder(editor_context &context) {
+        [[nodiscard, maybe_unused]] bool has_scripts(editor_context &context) {
             const engine::project *project = context.project();
-            if (project == nullptr) {
-                return {};
-            }
-            return engine::scripts_folder(project->root_directory());
-        }
-
-        /// <summary>
-        /// True when <project>/scripts/Game.csproj exists, which script.compile needs: one file system query, made
-        /// only while the Assets menu is open. Called only from a branch a build without the scripting module discards
-        /// (if constexpr), hence maybe_unused: Clang's -Wunneeded-internal-declaration would fail that build.
-        /// </summary>
-        [[nodiscard, maybe_unused]] bool script_project_exists(editor_context &context) {
-            const engine::project *project = context.project();
-            if (project == nullptr) {
-                return false;
-            }
-            std::error_code ignored = {};
-            const std::filesystem::path file = engine::game_project_file(project->root_directory());
-            return std::filesystem::exists(core::native_path(file), ignored);
+            const assets::asset_database *database = context.asset_database();
+            return project != nullptr && database != nullptr &&
+              !engine::find_project_scripts(*database, project->assets_directory()).empty();
         }
 
         /// <summary>
@@ -136,13 +121,13 @@ namespace conjure::editor::ui {
 
         /// <summary>
         /// Where a diagnostic of script.compile's answer points: "<file>(<line>,<column>)", "<file>(<line>)" without
-        /// a column and "<file>" without a line; "" when it names no file. An absolute file inside 'scriptsFolder' as
+        /// a column and "<file>" without a line; "" when it names no file. An absolute file inside 'projectFolder' as
         /// spelt (lexically, so a file the build named through another spelling of the folder keeps its whole path)
         /// is shown relative to it, with forward slashes; any other file as the build named it.
         /// </summary>
         [[nodiscard]] std::string diagnostic_location(
           const core::json::value &diagnostic,
-          const std::filesystem::path &scriptsFolder
+          const std::filesystem::path &projectFolder
         ) {
             const std::string_view file = diagnostic["file"].as_string();
             if (file.empty()) {
@@ -150,9 +135,9 @@ namespace conjure::editor::ui {
             }
             std::string shown(file);
             const std::filesystem::path path = support::path_from_utf8(file);
-            if (!scriptsFolder.empty() && path.is_absolute()) {
+            if (!projectFolder.empty() && path.is_absolute()) {
                 const std::filesystem::path relative = path.lexically_normal().lexically_relative(
-                  scriptsFolder.lexically_normal()
+                  projectFolder.lexically_normal()
                 );
                 const bool inside = !relative.empty() && relative != std::filesystem::path(".") &&
                   *relative.begin() != std::filesystem::path("..");
@@ -259,11 +244,11 @@ namespace conjure::editor::ui {
         if constexpr (SCRIPTING_BUILT) {
             const bool hasProject = context.has_project();
             kit::menu_separator();
-            // One build at a time, the editor's or a protocol client's; and none before script.create made the
-            // project file (the file system query comes last, and only while this menu is open).
+            // One build at a time, the editor's or a protocol client's. The list of scripts is read last, and only
+            // while this menu is open.
             const bool waiting = mCompileRequest != nullptr && mCompileRequest->waiting();
             const bool canCompile = hasProject && !context.script_compile_pending() && !waiting &&
-              script_project_exists(context);
+              has_scripts(context);
             if (kit::menu_item("Compile scripts", {.label = "Compile scripts", .enabled = canCompile})) {
                 start_script_compile(context);
             }
@@ -400,26 +385,40 @@ namespace conjure::editor::ui {
     }
 
     void editor_workspace::take_compile_answer(editor_context &context, const protocol_response &answer) {
+        const std::filesystem::path folder =
+          context.project() != nullptr ? context.project()->root_directory() : std::filesystem::path();
         if (answer.ok) {
-            // The build wrote bin/<configuration>/Game.dll: the running scripts become that build's. Without a
-            // scripting runtime (a build without the module, an editor that started none) there is nothing to reload.
+            // No dialog lists what the compiler warns about in a build that succeeds.
+            const core::json::value warnings = answer.result.root()["diagnostics"];
+            for (usize index = 0; index < warnings.size(); ++index) {
+                const core::json::value warning = warnings[index];
+                CONJURE_LOG_WARN(LOG_EDITOR, "{}", diagnostic_text(
+                  diagnostic_location(warning, folder),
+                  std::format("{} {}", warning["code"].as_string(), warning["message"].as_string())
+                ));
+            }
+            // The build wrote .conjure/scripts/bin/<configuration>/Game.dll: the running scripts become that build's.
+            // Without a scripting runtime (a build without the module, an editor that started none) there is nothing
+            // to reload.
+            std::string loaded = "";
             if (context.scripting() != nullptr) {
-                const core::result<void> reloaded = support::run_status(
+                const core::result<core::json::document> reloaded = support::run_command(
                   context,
                   "script.reload",
                   core::json::document::object()
                 );
-                if (!reloaded.has_value()) {
+                if (reloaded.has_value()) {
+                    const u64 classes = reloaded.value().root()["classes"].as_u64();
+                    loaded = std::format(": {} {} loaded", classes, classes == 1 ? "class" : "classes");
+                } else {
                     mScriptMessageWaiting = reloaded.get_error().message();
                 }
             }
-            const core::json::value result = answer.result.root();
             CONJURE_LOG_INFO(
               LOG_EDITOR,
-              "Scripts compiled: {} error(s), {} warning(s) in {:.1f} s",
-              result["errors"].as_u64(),
-              result["warnings"].as_u64(),
-              result["durationMs"].as_f64() / 1000.0
+              "Scripts compiled in {:.1f} s{}.",
+              answer.result.root()["durationMs"].as_f64() / 1000.0,
+              loaded
             );
             return;
         }
@@ -429,7 +428,6 @@ namespace conjure::editor::ui {
         }
         const core::json::value diagnostics = answer.errorDetails.root()["diagnostics"];
         if (answer.errorCode == protocol_error_code::COMPILE_FAILED && diagnostics.size() > 0) {
-            const std::filesystem::path folder = scripts_folder(context);
             mScriptDiagnostics.clear();
             mScriptDiagnostics.reserve(diagnostics.size());
             for (usize index = 0; index < diagnostics.size(); ++index) {
@@ -523,7 +521,7 @@ namespace conjure::editor::ui {
         if (chosen.has_value()) {
             mScriptTemplate = *chosen;
         }
-        support::hint_line("A C# class name: the script is saved as scripts/<name>.cs in the Game namespace.");
+        support::hint_line("A C# class name. The script is saved as assets/scripts/<name>.cs in the Game namespace.");
         support::problem_line(mDialogProblem);
         const kit::dialog_choice choice = dialog.buttons({.confirm = "Create", .cancel = "Cancel"});
         if (choice != kit::dialog_choice::CONFIRM) {

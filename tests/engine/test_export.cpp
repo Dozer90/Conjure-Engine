@@ -2866,7 +2866,8 @@ TEST_SUITE("engine/export") {
         // (scripts/bin/Release/Game.dll) exported a game that looked for its scripts outside the export, and one naming
         // none exported a game that never loaded the Game.dll step 3 built. The fake dotnet answers --version with the
         // SDK global.json names, and its build creates an empty Game.dll where the export publishes to (lock-abandon
-        // is the mode of the stand-in that leaves a file behind), or no file. A project that names no
+        // is the mode of the stand-in that leaves a file behind), or no file. It lists no script, since the project
+        // has none. A project that names no
         // assembly gets the default name only when that file is there: named and missing, it would fail the game's
         // start (scripting.required is true by default), where naming none starts the game without scripts.
         log_capture logs = {};
@@ -2919,16 +2920,17 @@ TEST_SUITE("engine/export") {
         CAPTURE(scripting);
         project loaded = engine_test::write_project(directory.path() / "project", "game_assembly", {}, scripting);
         CONJURE_REQUIRE_OK(directory.write_text("project/assets/data/notes.bytes", "x"));
-        CONJURE_REQUIRE_OK(directory.write_text("project/scripts/Game.csproj", "<Project />\n"));
+        CONJURE_REQUIRE_OK(directory.write_text("project/Game.csproj", "<Project />\n"));
         const std::filesystem::path outputDir = directory.path() / "out";
         // The stand-in runs in the project's folder.
+        CONJURE_REQUIRE_OK(directory.write_text("project/build_list.txt", ""));
         const std::string_view build =
           built ? "lock-abandon ../out/.conjure_export/new/managed/Game.dll build_ran.txt" : "exit 0";
         const core::result<std::filesystem::path> dotnet = replaying_copy(
           directory,
           std::filesystem::path(CONJURE_ENGINE_TEST_PROCESS_CHILD),
           "fake_dotnet",
-          std::format("when --version echo {}\n{}\n", required_dotnet_sdk_version(), build)
+          std::format("when --version echo {}\nbuild-list build_list.txt {}\n", required_dotnet_sdk_version(), build)
         );
         CONJURE_REQUIRE_OK(dotnet);
 
@@ -2938,7 +2940,7 @@ TEST_SUITE("engine/export") {
           prebuilt,
           outputDir,
           dotnet.value(),
-          directory.path() / "project" / "scripts" / "Game.csproj"
+          directory.path() / "project" / "Game.csproj"
         );
 
         CONJURE_REQUIRE_OK(ran);
@@ -2954,6 +2956,52 @@ TEST_SUITE("engine/export") {
             CHECK(count_warnings(ran.value(), outcome) == 1);
         }
         CHECK(count_warnings(ran.value(), "runs without its scripts") == (expected.empty() ? 1u : 0u));
+    }
+
+    TEST_CASE("export_pipeline - a build that doesn't say which scripts it compiled refuses the export") {
+        // The targets the export gives every build of Game.csproj write the list; without it nobody knows what the
+        // game holds.
+        temp_directory directory("engine_export_no_build_list");
+        const std::filesystem::path prebuilt = write_prebuilt_sdk(directory, "editor/managed", prebuilt_manifest());
+        const project loaded = engine_test::write_project(directory.path() / "project", "no_build_list");
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/scripts/Player.cs", "class Player {}\n"));
+        CONJURE_REQUIRE_OK(directory.write_text("project/Game.csproj", "<Project />\n"));
+        const std::filesystem::path outputDir = directory.path() / "out";
+        std::string build = "exit 0";
+        std::string reason = "";
+        SUBCASE("no list") {}
+        SUBCASE("a list that can't be read") {
+            CONJURE_REQUIRE_OK(directory.write_text("project/build_list.txt", "Player.cs\n"));
+            build = "build-list build_list.txt exit 0";
+            reason = "holds a line that names no script and no reference: 'Player.cs'";
+        }
+        const core::result<std::filesystem::path> dotnet = replaying_copy(
+          directory,
+          std::filesystem::path(CONJURE_ENGINE_TEST_PROCESS_CHILD),
+          "fake_dotnet",
+          std::format("when --version echo {}\n{}\n", required_dotnet_sdk_version(), build)
+        );
+        CONJURE_REQUIRE_OK(dotnet);
+
+        const core::result<export_report> ran = export_prebuilt(
+          loaded,
+          scripting_settings{},
+          prebuilt,
+          outputDir,
+          dotnet.value(),
+          directory.path() / "project" / "Game.csproj"
+        );
+
+        CONJURE_CHECK_ERROR(ran, engine_error::EXPORT_FAILED);
+        REQUIRE_FALSE(ran.has_value());
+        const std::string message = ran.get_error().message();
+        CAPTURE(message);
+        CHECK(message.find(
+          "publish_managed' failed: the build doesn't say which scripts it compiled, so nobody can tell what is in the "
+          "game: "
+        ) != std::string::npos);
+        CHECK(message.find(reason) != std::string::npos);
+        CHECK_FALSE(std::filesystem::exists(outputDir));
     }
 
     TEST_CASE("export_pipeline - without managed code the exported project.json keeps the project's "
@@ -3047,7 +3095,7 @@ TEST_SUITE("engine/export") {
         temp_directory directory("engine_export_prebuilt_failed_documentation");
         const std::filesystem::path prebuilt = write_prebuilt_sdk(directory, "editor/managed", prebuilt_manifest());
         project loaded = engine_test::write_project(directory.path() / "project", "prebuilt_failed_documentation");
-        CONJURE_REQUIRE_OK(directory.write_text("project/scripts/Game.csproj", "<Project />\n"));
+        CONJURE_REQUIRE_OK(directory.write_text("project/Game.csproj", "<Project />\n"));
         const std::filesystem::path outputDir = directory.path() / "out";
         const core::result<export_report> ran = export_prebuilt(
           loaded,
@@ -3055,7 +3103,7 @@ TEST_SUITE("engine/export") {
           prebuilt,
           outputDir,
           directory.file("no_dotnet_here"),
-          directory.path() / "project" / "scripts" / "Game.csproj"
+          directory.path() / "project" / "Game.csproj"
         );
 
         CONJURE_CHECK_ERROR(ran, engine_error::EXPORT_FAILED);
@@ -3279,7 +3327,7 @@ TEST_SUITE("engine/export") {
         temp_directory directory("engine_export_prebuilt_no_sdk");
         const std::filesystem::path prebuilt = write_prebuilt_sdk(directory, "editor/managed", prebuilt_manifest());
         project loaded = engine_test::write_project(directory.path() / "project", "prebuilt_no_sdk");
-        CONJURE_REQUIRE_OK(directory.write_text("project/scripts/Game.csproj", "<Project />\n"));
+        CONJURE_REQUIRE_OK(directory.write_text("project/Game.csproj", "<Project />\n"));
         std::filesystem::path dotnet = directory.file("no_dotnet_here");
         std::string found = "could not be started";
         SUBCASE("a dotnet that cannot be started") {
@@ -3296,7 +3344,7 @@ TEST_SUITE("engine/export") {
           prebuilt,
           outputDir,
           dotnet,
-          directory.path() / "project" / "scripts" / "Game.csproj"
+          directory.path() / "project" / "Game.csproj"
         );
 
         CONJURE_CHECK_ERROR(ran, engine_error::EXPORT_FAILED);
@@ -3324,8 +3372,8 @@ TEST_SUITE("engine/export") {
         const std::string old = file_text(repo_asset("legacy/pre_ui_scripts/Game.csproj"));
         REQUIRE(old.find("Include=\"Conjure.Managed\"") != std::string::npos);
         REQUIRE(old.find("Conjure.Ui") == std::string::npos);
-        CONJURE_REQUIRE_OK(directory.write_text("project/scripts/Game.csproj", old));
-        const std::filesystem::path scripts = directory.path() / "project" / "scripts" / "Game.csproj";
+        CONJURE_REQUIRE_OK(directory.write_text("project/Game.csproj", old));
+        const std::filesystem::path scripts = directory.path() / "project" / "Game.csproj";
         const core::result<std::optional<std::string>> expected = game_project_with_ui_reference(old);
         CONJURE_REQUIRE_OK(expected);
         REQUIRE(expected.value().has_value());
@@ -3427,7 +3475,7 @@ TEST_SUITE("engine/export") {
         }
         const std::filesystem::path bootstrap = stage_engine_managed(directory);
         const std::filesystem::path projectDir = directory.path() / "project";
-        copy_from_source("managed/Conjure.Templates/Game", projectDir / "scripts");
+        copy_from_source("managed/Conjure.Templates/Game", projectDir);
         const project loaded = engine_test::write_project(projectDir, "managed_paths");
         CONJURE_REQUIRE_OK(directory.write_text("project/assets/data/notes.bytes", "x"));
         if (inRepositoryWithCommit) {
@@ -3442,7 +3490,7 @@ TEST_SUITE("engine/export") {
 
         const std::filesystem::path outputDir = directory.path() / "out";
         const core::result<export_report> ran =
-          export_managed(loaded, exportDebugSymbols, bootstrap, projectDir / "scripts" / "Game.csproj", outputDir, {});
+          export_managed(loaded, exportDebugSymbols, bootstrap, projectDir / "Game.csproj", outputDir, {});
         REQUIRE_MESSAGE(ran.has_value(), ran.get_error().to_string());
         CHECK(ran.value().managedPublished);
 
@@ -3486,7 +3534,7 @@ TEST_SUITE("engine/export") {
       "regression - code sweep FU-MANAGEDDIR an export builds the scripts project the editor's script.create writes "
       "[dotnet][slow]" * doctest::timeout(3.0 * DOTNET_SUBCASE_SECONDS)
     ) {
-        // script.create writes scripts/Game.csproj from managed/Conjure.Templates/Game/Game.csproj and the script from
+        // script.create writes Game.csproj from managed/Conjure.Templates/Game/Game.csproj and the script from
         // managed/Conjure.Templates/Scripts/Behaviour.cs.template, which the editor embeds at build time (code sweep
         // B3-DL3-SCRIPT-TEMPLATE-A and -B); the case reads both files, so it builds what the editor writes today.
         // The project file references Conjure.Managed.dll through ConjureManagedDir and stops the build without it,
@@ -3522,20 +3570,22 @@ TEST_SUITE("engine/export") {
           "Mover"
         );
         const std::filesystem::path projectDir = directory.path() / projectFolder;
-        write_file(projectDir / "scripts" / "Game.csproj", csproj);
-        write_file(projectDir / "scripts" / "Mover.cs", mover);
+        write_file(projectDir / "Game.csproj", csproj);
+        write_file(projectDir / "assets" / "scripts" / "Mover.cs", mover);
         if (leftovers) {
-            // The project file compiles every .cs below it except bin/ and obj/, where the editor's own builds
-            // write: none of this may reach the compiler. The export compiles in its artifacts directory instead.
-            write_file(projectDir / "scripts" / "obj" / "Debug" / "Game.AssemblyInfo.cs", "not C#");
-            write_file(projectDir / "scripts" / "bin" / "Debug" / "Stale.cs", "not C#");
+            // The project file compiles every .cs in the assets except those below a bin/ or obj/ folder, where a build
+            // that isn't the editor's writes: none of this may reach the compiler. The export compiles in its
+            // artifacts directory instead.
+            const std::filesystem::path scripts = projectDir / "assets" / "scripts";
+            write_file(scripts / "obj" / "Debug" / "Game.AssemblyInfo.cs", "not C#");
+            write_file(scripts / "bin" / "Debug" / "Stale.cs", "not C#");
         }
 
         const project loaded = engine_test::write_project(projectDir, "editor_scripts");
         write_file(projectDir / "assets" / "data" / "notes.bytes", "x");
         const std::filesystem::path outputDir = directory.path() / outputFolder;
         const core::result<export_report> ran =
-          export_managed(loaded, false, bootstrap, projectDir / "scripts" / "Game.csproj", outputDir, {});
+          export_managed(loaded, false, bootstrap, projectDir / "Game.csproj", outputDir, {});
         REQUIRE_MESSAGE(ran.has_value(), ran.get_error().to_string());
         CHECK(ran.value().managedPublished);
 
@@ -3546,6 +3596,198 @@ TEST_SUITE("engine/export") {
         const std::string game = file_text(managed / "Game.dll");
         CHECK(game.find("Mover") != std::string::npos);
         CHECK(game.find("Conjure.Managed") != std::string::npos);
+    }
+
+    TEST_CASE("export_pipeline - an export finds the scripts in the assets itself, writes a missing Game.csproj and "
+      "names what it leaves out [dotnet][slow]" * doctest::timeout(DOTNET_SUBCASE_SECONDS)) {
+        log_capture logs = {};
+        temp_directory directory("engine_export_scripts_in_assets");
+        const std::filesystem::path bootstrap = stage_engine_managed(directory);
+        const std::filesystem::path projectDir = directory.path() / "project";
+        const project loaded = engine_test::write_project(projectDir, "scripts_in_assets");
+        write_file(projectDir / "assets" / "enemies" / "Slime.cs", "namespace Game; public class Slime { }\n");
+        write_file(projectDir / "assets" / "enemies" / "obj" / "Stale.cs", "not C#");
+        write_file(projectDir / "Loose.cs", "not C#");
+        const std::filesystem::path outputDir = directory.path() / "out";
+        const core::result<export_report> ran = export_managed(loaded, false, bootstrap, {}, outputDir, {});
+        REQUIRE_MESSAGE(ran.has_value(), ran.get_error().to_string());
+        CHECK(file_text(projectDir / "Game.csproj") == game_project_text("assets"));
+        CHECK(std::ranges::count(ran.value().notes, std::string("wrote the missing Game.csproj")) == 1);
+        const std::string game = file_text(outputDir / "managed" / "Game.dll");
+        CHECK(game.find("Slime") != std::string::npos);
+        CHECK(count_warnings(ran.value(), "Loose.cs is outside assets, so it isn't compiled.") == 1);
+        CHECK(count_warnings(ran.value(), "Not in the game: assets://enemies/obj/Stale.cs (") == 1);
+    }
+
+    TEST_CASE("export_pipeline - scripts left in the old scripts folder refuse the export before it writes anything") {
+        // No build compiles them there: the game would miss them without a word.
+        log_capture logs = {};
+        temp_directory directory("engine_export_old_scripts");
+        const std::filesystem::path prebuilt = write_prebuilt_sdk(directory, "editor/managed", prebuilt_manifest());
+        const std::filesystem::path projectDir = directory.path() / "project";
+        const project loaded = engine_test::write_project(projectDir, "old_scripts");
+        write_file(projectDir / "scripts" / "Swing.cs", "class Swing { }");
+        std::string expected = "1 script is outside assets and would be missing from the game: scripts/Swing.cs. Open "
+                               "the project in the editor and move it, or run project.move_scripts.";
+        SUBCASE("one") {}
+        SUBCASE("several, beside scripts in the assets") {
+            write_file(projectDir / "scripts" / "enemies" / "Slime.cs", "class Slime { }");
+            write_file(projectDir / "scripts" / "obj" / "Made.cs", "class Made { }");
+            write_file(projectDir / "assets" / "scripts" / "Mover.cs", "class Mover { }");
+            expected = "2 scripts are outside assets and would be missing from the game: scripts/Swing.cs, "
+                       "scripts/enemies/Slime.cs. Open the project in the editor and move them, or run "
+                       "project.move_scripts.";
+        }
+        const std::filesystem::path outputDir = directory.path() / "out";
+        const core::result<export_report> ran = export_prebuilt(
+          loaded,
+          scripting_settings{},
+          prebuilt,
+          outputDir,
+          directory.file("no_dotnet_here"),
+          {}
+        );
+        CONJURE_CHECK_ERROR(ran, engine_error::EXPORT_FAILED);
+        REQUIRE_FALSE(ran.has_value());
+        CAPTURE(ran.get_error().message());
+        CHECK(ran.get_error().message().find(expected) != std::string::npos);
+        CHECK_FALSE(std::filesystem::exists(outputDir));
+        CHECK_FALSE(std::filesystem::exists(projectDir / "Game.csproj"));
+    }
+
+    TEST_CASE("export_pipeline - scripts the Assets panel can't list refuse the export before it writes anything") {
+        log_capture logs = {};
+        temp_directory directory("engine_export_script_places");
+        const std::filesystem::path prebuilt = write_prebuilt_sdk(directory, "editor/managed", prebuilt_manifest());
+        const std::filesystem::path projectDir = directory.path() / "project";
+        const project loaded = engine_test::write_project(projectDir, "script_places");
+        std::string expected = "";
+        SUBCASE("a linked folder alone") {
+            write_file(directory.path() / "shared" / "Tool.cs", "class Tool { }");
+            const std::string failure = link_folder(directory.path() / "shared", projectDir / "assets" / "tools");
+            REQUIRE_MESSAGE(failure.empty(), "cannot link a folder: " << failure);
+            expected = "assets/tools is a link to another folder. Scripts in it don't compile. Put the files "
+                       "themselves into assets/.";
+        }
+        SUBCASE("a folder with # in its name") {
+            write_file(projectDir / "assets" / "scripts" / "Mover.cs", "class Mover { }");
+            write_file(projectDir / "assets" / "C#" / "Player.cs", "class Player { }");
+            expected = "assets/C#/Player.cs has a name the project can't use: # isn't allowed. Rename the folder C#.";
+        }
+        const std::filesystem::path outputDir = directory.path() / "out";
+        const core::result<export_report> ran = export_prebuilt(
+          loaded,
+          scripting_settings{},
+          prebuilt,
+          outputDir,
+          directory.file("no_dotnet_here"),
+          {}
+        );
+        CONJURE_CHECK_ERROR(ran, engine_error::EXPORT_FAILED);
+        REQUIRE_FALSE(ran.has_value());
+        CAPTURE(ran.get_error().message());
+        CHECK(ran.get_error().message().find(expected) != std::string::npos);
+        CHECK_FALSE(std::filesystem::exists(outputDir));
+        CHECK_FALSE(std::filesystem::exists(projectDir / "Game.csproj"));
+    }
+
+    TEST_CASE("export_pipeline - an old scripts folder that is a link to the scripts in the assets holds none") {
+        log_capture logs = {};
+        temp_directory directory("engine_export_scripts_linked_back");
+        const std::filesystem::path prebuilt = write_prebuilt_sdk(directory, "editor/managed", prebuilt_manifest());
+        const std::filesystem::path projectDir = directory.path() / "project";
+        const project loaded = engine_test::write_project(projectDir, "scripts_linked_back");
+        write_file(projectDir / "assets" / "scripts" / "Mover.cs", "class Mover { }");
+        const std::string failure = link_folder(projectDir / "assets" / "scripts", projectDir / "scripts");
+        REQUIRE_MESSAGE(failure.empty(), "cannot link a folder: " << failure);
+        const core::result<export_report> ran = export_prebuilt(
+          loaded,
+          scripting_settings{},
+          prebuilt,
+          directory.path() / "out",
+          directory.file("no_dotnet_here"),
+          {}
+        );
+        // It comes as far as the dotnet that isn't there.
+        REQUIRE_FALSE(ran.has_value());
+        CAPTURE(ran.get_error().message());
+        CHECK(ran.get_error().message().find("outside assets") == std::string::npos);
+        CHECK(ran.get_error().message().find(dotnet_sdk_download_page()) != std::string::npos);
+    }
+
+    TEST_CASE("export_pipeline - an export whose scripts are all of a kind no build takes says so") {
+        log_capture logs = {};
+        temp_directory directory("engine_export_scripts_no_build_takes");
+        const std::filesystem::path prebuilt = write_prebuilt_sdk(directory, "editor/managed", prebuilt_manifest());
+        const std::filesystem::path projectDir = directory.path() / "project";
+        const project loaded = engine_test::write_project(projectDir, "scripts_no_build_takes");
+        std::string expected = "";
+        bool isBuilt = false;
+        SUBCASE("in a folder named obj") {
+            write_file(projectDir / "assets" / "scripts" / "obj" / "Made.cs", "class Made { }");
+            expected = "Not in the game: assets://scripts/obj/Made.cs (in a folder named bin or obj";
+        }
+        SUBCASE("an ending that is not in lower case, which Windows takes") {
+            write_file(projectDir / "assets" / "scripts" / "Swing.CS", "class Swing { }");
+            expected = "Not in the game: assets://scripts/Swing.CS (the ending is not .cs in lower case).";
+            isBuilt = CONJURE_PLATFORM_WINDOWS == 1;
+        }
+        const core::result<export_report> ran = export_prebuilt(
+          loaded,
+          scripting_settings{},
+          prebuilt,
+          directory.path() / "out",
+          directory.file("no_dotnet_here"),
+          {}
+        );
+        if (isBuilt) {
+            REQUIRE_FALSE(ran.has_value());
+            CAPTURE(ran.get_error().message());
+            CHECK(ran.get_error().message().find(dotnet_sdk_download_page()) != std::string::npos);
+            return;
+        }
+        CONJURE_REQUIRE_OK(ran);
+        CHECK(count_warnings(ran.value(), expected) == 1);
+        CHECK_FALSE(std::filesystem::exists(projectDir / "Game.csproj"));
+    }
+
+    TEST_CASE("export_pipeline - a compiled file that no record can be made for refuses the export [dotnet][slow]" *
+      doctest::timeout(DOTNET_SUBCASE_SECONDS)) {
+        log_capture logs = {};
+        temp_directory directory("engine_export_unlisted_script");
+        const std::filesystem::path bootstrap = stage_engine_managed(directory);
+        const std::filesystem::path projectDir = directory.path() / "project";
+        const project loaded = engine_test::write_project(projectDir, "unlisted_script");
+        write_file(projectDir / "assets" / "scripts" / "Mover.cs", "namespace Game; public class Mover { }\n");
+        write_file(projectDir / "assets" / "scripts" / "obj" / "Kept.cs", "namespace Game; public class Kept { }\n");
+        std::string compiled = "assets/scripts/obj/Kept.cs";
+        bool isListed = true;
+        SUBCASE("a listed one that only this Game.csproj takes") {}
+        SUBCASE("one in a folder the Assets panel leaves out") {
+            write_file(projectDir / "assets" / ".conjure" / "obj" / "Made.cs", "namespace Game; public class Made { }");
+            compiled = "assets/.conjure/obj/Made.cs";
+            isListed = false;
+        }
+        const std::string text = core::str::replace_all(
+          game_project_text("assets"),
+          "</Project>",
+          std::format("  <ItemGroup>\n    <Compile Include=\"{}\" />\n  </ItemGroup>\n</Project>", compiled)
+        );
+        REQUIRE(text.find(compiled) != std::string::npos);
+        write_file(projectDir / "Game.csproj", text);
+        const core::result<export_report> ran =
+          export_managed(loaded, false, bootstrap, {}, directory.path() / "out", {});
+        if (isListed) {
+            REQUIRE_MESSAGE(ran.has_value(), ran.get_error().to_string());
+            CHECK(count_warnings(ran.value(), "Not in the game") == 0);
+            return;
+        }
+        REQUIRE_FALSE(ran.has_value());
+        CONJURE_CHECK_ERROR(ran, engine_error::EXPORT_FAILED);
+        CAPTURE(ran.get_error().message());
+        CHECK(ran.get_error().message().find(
+          "the build compiled files that the project's assets don't list: assets://.conjure/obj/Made.cs"
+        ) != std::string::npos);
     }
 
     TEST_CASE(
@@ -3559,8 +3801,17 @@ TEST_SUITE("engine/export") {
         temp_directory directory("engine_export_pre_ui_scripts");
         const std::filesystem::path bootstrap = stage_engine_managed(directory);
         const std::filesystem::path projectDir = directory.path() / "project";
-        copy_from_source("tests/assets/legacy/pre_ui_scripts", projectDir / "scripts");
-        const std::filesystem::path scripts = projectDir / "scripts" / "Game.csproj";
+        const std::filesystem::path legacy =
+          std::filesystem::path(CONJURE_ENGINE_TEST_SOURCE_DIR) / "tests" / "assets" / "legacy" / "pre_ui_scripts";
+        const std::filesystem::path scripts = projectDir / "Game.csproj";
+        // The project file as it is once the scripts lie in the assets.
+        write_file(scripts, core::str::replace_all(
+          file_text(legacy / "Game.csproj"),
+          "Include=\"**/*.cs\" Exclude=\"bin/**;obj/**\"",
+          "Include=\"assets/**/*.cs\" Exclude=\"assets/**/bin/**;assets/**/obj/**\""
+        ));
+        REQUIRE(file_text(scripts).find("Include=\"assets/**/*.cs\"") != std::string::npos);
+        write_file(projectDir / "assets" / "scripts" / "PreUiProbe.cs", file_text(legacy / "PreUiProbe.cs"));
         REQUIRE(file_text(scripts).find("Conjure.Ui") == std::string::npos);
         const project loaded = engine_test::write_project(projectDir, "pre_ui_scripts");
         write_file(projectDir / "assets" / "data" / "notes.bytes", "x");
@@ -3582,11 +3833,11 @@ TEST_SUITE("engine/export") {
 
     TEST_CASE(
       "regression - code sweep FU-ARTIFACTS an export leaves nothing in the engine's build/managed_artifacts or the "
-      "game's scripts folder [dotnet][slow]" * doctest::timeout(2.0 * DOTNET_SUBCASE_SECONDS)
+      "game's folder [dotnet][slow]" * doctest::timeout(2.0 * DOTNET_SUBCASE_SECONDS)
     ) {
         // The publish passed no artifacts path, so an export from a build tree compiled the bootstrap and
         // Conjure.Managed into build/managed_artifacts beside the engine's managed/ folder (the default of
-        // managed/Directory.Build.props), and the scripts build into the game's scripts/obj. The staged copy of the
+        // managed/Directory.Build.props), and the scripts build into the game's own folder. The staged copy of the
         // engine below keeps that layout: its default is <temp>/engine/build/managed_artifacts.
         log_capture logs = {};
         temp_directory directory("engine_export_artifacts");
@@ -3597,7 +3848,7 @@ TEST_SUITE("engine/export") {
         }
         const std::filesystem::path bootstrap = stage_engine_managed(directory);
         const std::filesystem::path projectDir = directory.path() / "project";
-        copy_from_source("managed/Conjure.Templates/Game", projectDir / "scripts");
+        copy_from_source("managed/Conjure.Templates/Game", projectDir);
         const project loaded = engine_test::write_project(projectDir, "artifacts");
         CONJURE_REQUIRE_OK(directory.write_text("project/assets/data/notes.bytes", "x"));
 
@@ -3606,7 +3857,7 @@ TEST_SUITE("engine/export") {
           loaded,
           true,
           bootstrap,
-          projectDir / "scripts" / "Game.csproj",
+          projectDir / "Game.csproj",
           outputDir,
           artifactsDirectory
         );
@@ -3628,8 +3879,10 @@ TEST_SUITE("engine/export") {
         }
         std::error_code error = {};
         CHECK_FALSE(std::filesystem::exists(directory.path() / "engine" / "build" / "managed_artifacts", error));
-        CHECK_FALSE(std::filesystem::exists(projectDir / "scripts" / "obj", error));
-        CHECK_FALSE(std::filesystem::exists(projectDir / "scripts" / "bin", error));
+        for (const std::string_view folder : {"obj", "bin", ".conjure/scripts/obj", ".conjure/scripts/bin"}) {
+            CAPTURE(folder);
+            CHECK_FALSE(std::filesystem::exists(projectDir / std::filesystem::path(folder), error));
+        }
         // -o receives the assemblies only.
         CHECK_FALSE(std::filesystem::exists(managed / "obj", error));
         CHECK_FALSE(std::filesystem::exists(managed / "bin", error));
@@ -5811,10 +6064,10 @@ TEST_SUITE("engine/export") {
         temp_directory directory("engine_export_hud_dotnet");
         const std::filesystem::path bootstrap = stage_engine_managed(directory);
         const std::filesystem::path projectDir = export_hud_copy(directory, std::nullopt);
-        const std::filesystem::path scriptsProject = projectDir / "scripts" / "Game.csproj";
+        const std::filesystem::path scriptsProject = projectDir / "Game.csproj";
         REQUIRE_MESSAGE(
           std::filesystem::is_regular_file(scriptsProject),
-          "tests/assets/projects/ui_hud/scripts/Game.csproj is missing"
+          "tests/assets/projects/ui_hud/Game.csproj is missing"
         );
         core::result<project> loaded = project::load(projectDir);
         CONJURE_REQUIRE_OK(loaded);
@@ -7091,7 +7344,7 @@ TEST_SUITE("engine/export") {
         const std::filesystem::path outputDir = directory.path() / "out";
         project loaded = engine_test::write_project(projectDir, "polled_dotnet");
         CONJURE_REQUIRE_OK(directory.write_text("project/assets/data/notes.bytes", "x"));
-        CONJURE_REQUIRE_OK(directory.write_text("project/scripts/Game.csproj", "<Project />\n"));
+        CONJURE_REQUIRE_OK(directory.write_text("project/Game.csproj", "<Project />\n"));
         CONJURE_REQUIRE_OK(directory.write_text("Boot.csproj", "<Project />\n"));
         const core::result<std::filesystem::path> dotnet = replaying_copy(
           directory,
@@ -7116,7 +7369,7 @@ TEST_SUITE("engine/export") {
         export_settings settings = stepwise_settings(outputDir);
         settings.publishManaged = true;
         settings.bootstrapProject = directory.path() / "Boot.csproj";
-        settings.scriptsProject = projectDir / "scripts" / "Game.csproj";
+        settings.scriptsProject = projectDir / "Game.csproj";
         settings.dotnetExecutable = utf8(dotnet.value());
         settings.processTimeoutSeconds = 60.0;
         core::result<std::unique_ptr<export_run>> begun = pipeline.begin(settings);
@@ -7169,16 +7422,24 @@ TEST_SUITE("engine/export") {
         const std::filesystem::path projectDir = directory.path() / "project";
         const std::filesystem::path outputDir = directory.path() / "out";
         project loaded = engine_test::write_project(projectDir, "scripts_changed");
+        const std::filesystem::path scripts = projectDir / "assets" / "scripts";
         CONJURE_REQUIRE_OK(directory.write_text("project/assets/data/notes.bytes", "x"));
-        CONJURE_REQUIRE_OK(directory.write_text("project/scripts/Game.csproj", "<Project />\n"));
-        CONJURE_REQUIRE_OK(directory.write_text("project/scripts/Player.cs", "class Player {}\n"));
-        CONJURE_REQUIRE_OK(directory.write_text("project/scripts/Enemies/Slime.cs", "class Slime {}\n"));
+        CONJURE_REQUIRE_OK(directory.write_text("project/Game.csproj", "<Project />\n"));
+        write_file(scripts / "Player.cs", "class Player {}\n");
+        write_file(scripts / "Enemies" / "Slime.cs", "class Slime {}\n");
+        CONJURE_REQUIRE_OK(directory.write_text("project/build_list.txt", std::format(
+          "script {}\nscript {}\n",
+          utf8(scripts / "Enemies" / "Slime.cs"),
+          utf8(scripts / "Player.cs")
+        )));
         const core::result<std::filesystem::path> dotnet = replaying_copy(
           directory,
           std::filesystem::path(CONJURE_ENGINE_TEST_PROCESS_CHILD),
           "waiting_dotnet",
           std::format(
-            "when --version echo {}\nwhen build report build_started.txt build_release.txt\nexit 2\n",
+            "when --version echo {}\n"
+            "when build build-list build_list.txt report build_started.txt build_release.txt\n"
+            "exit 2\n",
             required_dotnet_sdk_version()
           )
         );
@@ -7189,7 +7450,7 @@ TEST_SUITE("engine/export") {
         export_settings settings = stepwise_settings(outputDir);
         settings.publishManaged = true;
         settings.prebuiltManagedDirectory = prebuilt;
-        settings.scriptsProject = projectDir / "scripts" / "Game.csproj";
+        settings.scriptsProject = projectDir / "Game.csproj";
         settings.dotnetExecutable = utf8(dotnet.value());
         settings.processTimeoutSeconds = 60.0;
         core::result<std::unique_ptr<export_run>> begun = pipeline.begin(settings);
@@ -7200,17 +7461,21 @@ TEST_SUITE("engine/export") {
         usize expected = 1;
         std::error_code error = {};
         SUBCASE("a script was saved") {
-            CONJURE_REQUIRE_OK(directory.write_text("project/scripts/Enemies/Slime.cs", "class GreenSlime {}\n"));
+            write_file(scripts / "Enemies" / "Slime.cs", "class GreenSlime {}\n");
         }
         SUBCASE("a script was added") {
-            CONJURE_REQUIRE_OK(directory.write_text("project/scripts/Enemies/Bat.cs", "class Bat {}\n"));
+            write_file(scripts / "Enemies" / "Bat.cs", "class Bat {}\n");
         }
         SUBCASE("a script was deleted") {
-            REQUIRE(std::filesystem::remove(projectDir / "scripts" / "Player.cs", error));
+            REQUIRE(std::filesystem::remove(scripts / "Player.cs", error));
         }
         SUBCASE("only the build wrote, and an asset changed") {
-            CONJURE_REQUIRE_OK(directory.write_text("project/scripts/obj/Game.AssemblyInfo.cs", "// generated\n"));
-            CONJURE_REQUIRE_OK(directory.write_text("project/scripts/bin/Release/Copied.cs", "// generated\n"));
+            const std::filesystem::path artifacts = projectDir / ".conjure" / "scripts";
+            write_file(artifacts / "obj" / "Game.AssemblyInfo.cs", "// generated\n");
+            write_file(artifacts / "bin" / "Release" / "Copied.cs", "// generated\n");
+            // And where a build that isn't the editor's writes.
+            write_file(scripts / "obj" / "Game.AssemblyInfo.cs", "// generated\n");
+            write_file(scripts / "bin" / "Release" / "Copied.cs", "// generated\n");
             CONJURE_REQUIRE_OK(directory.write_text("project/assets/data/notes.bytes", "changed"));
             expected = 0;
         }

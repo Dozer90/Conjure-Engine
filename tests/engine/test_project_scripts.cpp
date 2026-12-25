@@ -3,13 +3,18 @@
 #include "conjure/testing/folder_link.h"
 #include "conjure/testing/temp_directory.h"
 
+#include "conjure/assets/asset_database.h"
+#include "conjure/assets/asset_importer.h"
+#include "conjure/assets/asset_type_registry.h"
 #include "conjure/core/error.h"
 #include "conjure/core/hash.h"
+#include "conjure/core/vfs/native_file_system.h"
 #include "conjure/engine/project_scripts.h"
 
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <iterator>
 #include <optional>
@@ -34,6 +39,11 @@ namespace {
         REQUIRE(output.good());
     }
 
+    [[nodiscard]] std::string read_text(const std::filesystem::path &file) {
+        std::ifstream input(file, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(input), {});
+    }
+
     /// <summary>
     /// A project with two scripts, a DLL its project file names, one from elsewhere, and a build with its note.
     /// </summary>
@@ -47,8 +57,8 @@ namespace {
         std::filesystem::path engine = managed / "Conjure.Managed.dll";
 
         built_project() {
-            write_file(scripts_folder(root) / "Swing.cs", "class Swing {}");
-            write_file(scripts_folder(root) / "Door.cs", "class Door {}");
+            write_file(folder() / "Swing.cs", "class Swing {}");
+            write_file(folder() / "Door.cs", "class Door {}");
             write_file(game_project_file(root), "<Project/>");
             write_file(tool, "tool");
             write_file(engine, "engine");
@@ -56,8 +66,12 @@ namespace {
             note();
         }
 
+        [[nodiscard]] std::filesystem::path folder() const {
+            return default_scripts_folder(root / "assets");
+        }
+
         [[nodiscard]] std::vector<script_build_input> scripts() const {
-            const core::result<path_list> found = find_scripts(scripts_folder(root));
+            const core::result<path_list> found = find_scripts(folder());
             CONJURE_REQUIRE_OK(found);
             const core::result<std::vector<script_build_input>> hashed = hash_script_build_inputs(found.value());
             CONJURE_REQUIRE_OK(hashed);
@@ -88,30 +102,407 @@ namespace {
 
 TEST_SUITE("engine/project_scripts") {
 
-    TEST_CASE("project_scripts - the scripts, their project file and the build lie in the project's scripts folder") {
+    TEST_CASE("project_scripts - scripts lie in the assets, their project file at the root, a build in .conjure") {
         const std::filesystem::path root = "game";
-        CHECK(scripts_folder(root) == root / "scripts");
-        CHECK(game_project_file(root) == root / "scripts" / "Game.csproj");
-        CHECK(script_build_folder(root, "Debug") == root / "scripts" / "bin" / "Debug");
-        CHECK(built_game_assembly(root, "Release") == root / "scripts" / "bin" / "Release" / "Game.dll");
+        const std::filesystem::path artifacts = root / ".conjure" / "scripts";
+        CHECK(default_scripts_folder(root / "content") == root / "content" / "scripts");
+        CHECK(old_scripts_folder(root) == root / "scripts");
+        CHECK(game_project_file(root) == root / "Game.csproj");
+        CHECK(script_artifacts_folder(root) == artifacts);
+        CHECK(script_build_folder(root, "Debug") == artifacts / "bin" / "Debug");
+        CHECK(built_game_assembly(root, "Release") == artifacts / "bin" / "Release" / "Game.dll");
     }
 
-    TEST_CASE("is_script_build_output - only what lies inside bin or obj at the top") {
-        CHECK(is_script_build_output(std::filesystem::path("bin") / "Debug" / "Game.dll"));
-        CHECK(is_script_build_output(std::filesystem::path("obj") / "Game.AssemblyInfo.cs"));
-        CHECK_FALSE(is_script_build_output("bin"));
-        CHECK_FALSE(is_script_build_output("obj.cs"));
-        CHECK_FALSE(is_script_build_output(std::filesystem::path("enemies") / "bin" / "Slime.cs"));
-        CHECK_FALSE(is_script_build_output({}));
+    TEST_CASE("script_assets_folder - the folder project.json names, when it lies inside the project's folder") {
+        const testing::temp_directory directory = {};
+        const std::filesystem::path root = directory.path() / "swing";
+        const auto folder_for = [&root](const std::filesystem::path &assetsRoot) {
+            const core::result<std::string> folder = script_assets_folder(root, assetsRoot);
+            CONJURE_REQUIRE_OK(folder);
+            return folder.value();
+        };
+        CHECK(folder_for("assets") == "assets");
+        CHECK(folder_for("content/game/") == "content/game");
+        CHECK(folder_for("./assets/../data") == "data");
+        CHECK(folder_for(root / "assets") == "assets");
+        for (const char *outside : {"..", "../shared", ".", "assets/.."}) {
+            CAPTURE(outside);
+            const core::result<std::string> refused = script_assets_folder(root, outside);
+            CONJURE_CHECK_ERROR(refused, core::error_code::INVALID_STATE);
+            const std::string message = std::format(
+              "Scripts need an assets folder inside the project folder. project.json sets assets_root to '{}'.",
+              outside
+            );
+            CHECK(refused.get_error().message() == message);
+        }
+        CONJURE_CHECK_ERROR(script_assets_folder(root, directory.path() / "shared"), core::error_code::INVALID_STATE);
     }
 
-    TEST_CASE("find_scripts - every .cs file below the folder, sorted, without MSBuild's output") {
+    TEST_CASE("find_project_scripts - the C# files the asset database lists in the project's assets, in any folder") {
+        const testing::temp_directory directory = {};
+        const std::filesystem::path root = directory.path();
+        const std::filesystem::path assets = root / "assets";
+        for (const char *file : {
+               "scripts/Swing.cs", "enemies/Slime.cs", "Door.cs", ".hidden/Ghost.cs", "scripts/bin/Debug/Copied.cs",
+               "scripts/obj/Game.AssemblyInfo.cs", "bin.cs"
+             }) {
+            write_file(assets / file);
+        }
+        write_file(assets / "notes.cs.txt");
+        write_file(assets / "Loud.CS");
+        write_file(assets / "Gone.cs");
+        write_file(root / "packs" / "Other.cs");
+        core::vfs::native_file_system files(root);
+        assets::importer_registry importers = {};
+        assets::asset_type_registry types = {};
+        assets::asset_database database(files, importers, types);
+        CONJURE_REQUIRE_OK(database.add_mount("assets", "assets"));
+        CONJURE_REQUIRE_OK(database.add_mount("packs", "packs"));
+        CONJURE_REQUIRE_OK(database.open(".conjure/cache", "test"));
+        CONJURE_REQUIRE_OK(database.scan());
+        std::filesystem::remove(assets / "Gone.cs");
+        CONJURE_REQUIRE_OK(database.scan());
+
+        const std::vector<project_script> scripts = find_project_scripts(database, assets);
+        std::vector<std::string> listed = {};
+        for (const project_script &script : scripts) {
+            CAPTURE(script.assetPath);
+            CHECK(database.find_by_path(script.assetPath) == script.id);
+            CHECK(std::filesystem::is_regular_file(script.file));
+            const auto hashed = hash_script_build_inputs(path_list{script.file});
+            CONJURE_REQUIRE_OK(hashed);
+            CHECK(script.hash == hashed.value()[0].hash);
+            listed.push_back(script.assetPath);
+            const bool inBuildFolder = script.assetPath.find("/bin/") != std::string::npos ||
+              script.assetPath.find("/obj/") != std::string::npos;
+            const bool loud = script.assetPath == "assets://Loud.CS";
+            script_use expected = inBuildFolder ? script_use::IN_BUILD_FOLDER : script_use::COMPILED;
+#if !defined(_WIN32)
+            expected = loud ? script_use::ENDING_NOT_LOWER_CASE : expected;
+#endif
+            CHECK((loud || script.file.extension() == ".cs"));
+            CHECK(script.use == expected);
+        }
+        const std::vector<std::string> everything = {
+          "assets://.hidden/Ghost.cs", "assets://Door.cs", "assets://Loud.CS", "assets://bin.cs",
+          "assets://enemies/Slime.cs", "assets://scripts/Swing.cs", "assets://scripts/bin/Debug/Copied.cs",
+          "assets://scripts/obj/Game.AssemblyInfo.cs"
+        };
+        CHECK(listed == everything);
+    }
+
+    TEST_CASE("find_stray_scripts - C# files in the project's folder itself and in its old scripts folder") {
+        const testing::temp_directory directory = {};
+        const std::filesystem::path root = directory.path() / "swing";
+        write_file(root / "Foo.cs");
+        write_file(root / "tools" / "Build.cs");
+        write_file(root / "assets" / "Swing.cs");
+        CHECK(find_stray_scripts(root, root / "assets") == path_list{root / "Foo.cs"});
+
+        write_file(root / "scripts" / "Door.cs");
+        write_file(root / "scripts" / "enemies" / "Slime.cs");
+        write_file(root / "scripts" / "obj" / "Game.AssemblyInfo.cs");
+        write_file(root / "scripts" / "bin" / "Debug" / "Copied.cs");
+        const path_list strays = {
+          root / "Foo.cs", root / "scripts" / "Door.cs", root / "scripts" / "enemies" / "Slime.cs"
+        };
+        CHECK(find_stray_scripts(root, root / "assets") == strays);
+
+        // A project whose assets folder is that one, or lies in it.
+        CHECK(find_stray_scripts(root, root / "scripts") == path_list{root / "Foo.cs"});
+        const path_list beside = {root / "Foo.cs", root / "scripts" / "Door.cs"};
+        CHECK(find_stray_scripts(root, root / "scripts" / "enemies") == beside);
+        CHECK(find_stray_scripts(directory.path() / "none", directory.path() / "none" / "assets").empty());
+    }
+
+    TEST_CASE("find_stray_scripts - the old scripts folder kept what lies in a deeper bin or obj") {
+        // Its project file left out those two at the top alone, so these were scripts of the game.
+        const testing::temp_directory directory = {};
+        const std::filesystem::path root = directory.path();
+        write_file(root / "scripts" / "obj" / "Made.cs");
+        write_file(root / "scripts" / "enemies" / "bin" / "Kept.cs");
+        CHECK(find_stray_scripts(root, root / "assets") == path_list{root / "scripts" / "enemies" / "bin" / "Kept.cs"});
+    }
+
+    TEST_CASE("find_stray_scripts - an old scripts folder that is a link into the assets holds none") {
+        const testing::temp_directory directory = {};
+        const std::filesystem::path root = directory.path();
+        write_file(root / "assets" / "scripts" / "Swing.cs");
+        const std::string failure = testing::link_folder(root / "assets" / "scripts", root / "scripts");
+        REQUIRE_MESSAGE(failure.empty(), "cannot link a folder: " << failure);
+        CHECK(find_stray_scripts(root, root / "assets").empty());
+    }
+
+    TEST_CASE("find_project_scripts - a script whose .meta can't be read has the hash of its file") {
+        const testing::temp_directory directory = {};
+        const std::filesystem::path assets = directory.path() / "assets";
+        const std::filesystem::path file = assets / "Swing.cs";
+        write_file(file, "class Swing {}");
+        write_file(assets / "Swing.cs.meta", "{ not json");
+        core::vfs::native_file_system files(directory.path());
+        assets::importer_registry importers = {};
+        assets::asset_type_registry types = {};
+        assets::asset_database database(files, importers, types);
+        CONJURE_REQUIRE_OK(database.add_mount("assets", "assets"));
+        CONJURE_REQUIRE_OK(database.open(".conjure/cache", "test"));
+        CONJURE_REQUIRE_OK(database.scan());
+        const auto hash_of = [&file]() {
+            const auto hashed = hash_script_build_inputs(path_list{file});
+            CONJURE_REQUIRE_OK(hashed);
+            return hashed.value()[0].hash;
+        };
+        const std::vector<project_script> before = find_project_scripts(database, assets);
+        REQUIRE(before.size() == 1);
+        CHECK(before[0].hash == hash_of());
+        write_file(file, "class Swing { int n; }");
+        const std::vector<project_script> after = find_project_scripts(database, assets);
+        REQUIRE(after.size() == 1);
+        CHECK(after[0].hash == hash_of());
+        CHECK(after[0].hash != before[0].hash);
+    }
+
+    TEST_CASE("script_path_problem - names what can't be stored or listed, and what to do") {
+        const auto problem = [](std::string_view path) {
+            return script_path_problem(path, "content");
+        };
+        for (const char *usable : {"Swing.cs", "enemies/Slime.cs", ".hidden/Ghost.cs", "a b/It's.cs", "obj/Made.cs"}) {
+            CAPTURE(usable);
+            CHECK(problem(usable).empty());
+        }
+        CHECK(problem("C#/Player.cs") ==
+              "content/C#/Player.cs has a name the project can't use: # isn't allowed. Rename the folder C#.");
+        CHECK(problem("Boss?.cs") == "content/Boss?.cs has a name the project can't use: ? isn't allowed. Rename it.");
+        CHECK(problem("a\\b.cs") == "content/a\\b.cs has a name the project can't use: \\ isn't allowed. Rename it.");
+        CHECK(problem("Enemies./Slime.cs").find("a name can't end with a dot.") != std::string::npos);
+        CHECK(problem("Enemies /Slime.cs").find("a name can't end with a space.") != std::string::npos);
+        CHECK(problem("con/Slime.cs").find("Windows keeps the name con for itself.") != std::string::npos);
+        CHECK(problem("a\nb.cs").find("it holds a control character.") != std::string::npos);
+        CHECK(problem(".conjure/Made.cs").starts_with("The Assets panel doesn't show content/.conjure/Made.cs"));
+        CHECK(problem("enemies/.conjure/Made.cs").empty());
+        CHECK(problem("Swing.tmp-1.cs").starts_with("The Assets panel doesn't show content/Swing.tmp-1.cs"));
+    }
+
+    TEST_CASE("check_script_places - what the asset database can't list stops a build, three by name") {
+        const testing::temp_directory directory = {};
+        const std::filesystem::path assets = directory.path() / "assets";
+        const std::filesystem::path shared = directory.path() / "shared";
+        write_file(assets / "Swing.cs");
+        write_file(assets / "C#" / "obj" / "Made.cs");      // no build takes it
+        write_file(shared / "pictures" / "notes.txt");
+        write_file(shared / "tools" / "deep" / "Tool.cs");
+        const std::string pictures = testing::link_folder(shared / "pictures", assets / "pictures");
+        REQUIRE_MESSAGE(pictures.empty(), "cannot link a folder: " << pictures);
+        CONJURE_CHECK_OK(check_script_places(assets, "assets"));
+        CONJURE_CHECK_OK(check_script_places(directory.path() / "none", "assets"));
+
+        const std::string tools = testing::link_folder(shared / "tools", assets / "tools");
+        REQUIRE_MESSAGE(tools.empty(), "cannot link a folder: " << tools);
+        const core::result<void> linked = check_script_places(assets, "assets");
+        CONJURE_CHECK_ERROR(linked, core::error_code::INVALID_STATE);
+        CHECK(linked.get_error().message() ==
+              "assets/tools is a link to another folder. Scripts in it don't compile. Put the files themselves into "
+              "assets/.");
+
+        for (const char *name : {"A#.cs", "B#.cs", "C#.cs", "D#.cs"}) {
+            write_file(assets / name);
+        }
+        const core::result<void> many = check_script_places(assets, "assets");
+        CONJURE_CHECK_ERROR(many, core::error_code::INVALID_STATE);
+        const std::string message(many.get_error().message());
+        CAPTURE(message);
+        CHECK(message.find("assets/B#.cs") != std::string::npos);
+        CHECK(message.find("assets/C#.cs") == std::string::npos);
+        CHECK(message.ends_with(" The same goes for 2 more."));
+    }
+
+    TEST_CASE("check_script_places - a linked folder that leads back to one above it ends the search") {
+        const testing::temp_directory directory = {};
+        const std::filesystem::path assets = directory.path() / "assets";
+        const std::filesystem::path shared = directory.path() / "shared";
+        write_file(assets / "Swing.cs");
+        write_file(shared / "notes.txt");
+        // Two of them: each round doubles the ways through one another, so no limit of the system ends it in time.
+        for (const std::string_view name : {"back", "again"}) {
+            const std::string back = testing::link_folder(shared, shared / name);
+            REQUIRE_MESSAGE(back.empty(), "cannot link a folder: " << back);
+        }
+        const std::string failure = testing::link_folder(shared, assets / "shared");
+        REQUIRE_MESSAGE(failure.empty(), "cannot link a folder: " << failure);
+        CONJURE_CHECK_OK(check_script_places(assets, "assets"));
+    }
+
+    TEST_CASE("check_script_places - a link to a script outside the assets stops a build, one inside does not") {
+        const testing::temp_directory directory = {};
+        const std::filesystem::path assets = directory.path() / "assets";
+        write_file(assets / "Swing.cs");
+        write_file(directory.path() / "shared" / "Tool.cs");
+        std::error_code error = {};
+        std::filesystem::create_symlink(assets / "Swing.cs", assets / "Same.cs", error);
+        if (error) {
+            MESSAGE("Cannot create a file symlink on this account: " << error.message());
+            return;
+        }
+        CONJURE_CHECK_OK(check_script_places(assets, "assets"));
+        std::filesystem::create_symlink(directory.path() / "shared" / "Tool.cs", assets / "Tool.cs", error);
+        REQUIRE_FALSE(error);
+        const core::result<void> outside = check_script_places(assets, "assets");
+        CONJURE_CHECK_ERROR(outside, core::error_code::INVALID_STATE);
+        CHECK(outside.get_error().message() ==
+              "assets/Tool.cs is a link to a file outside assets/, so it doesn't compile. Put the file itself into "
+              "assets/.");
+    }
+
+    TEST_CASE("stray_scripts_message - names the files a person looks for, however many there are") {
+        path_list strays = {"game/Foo.cs"};
+        CHECK(stray_scripts_message(strays, "assets") == "Foo.cs is outside assets, so it isn't compiled.");
+        strays.push_back("game/scripts/Door.cs");
+        const std::string two = stray_scripts_message(strays, "content/game");
+        CHECK(two == "Foo.cs and Door.cs are outside content/game, so they aren't compiled.");
+        CHECK(name_files({}).empty());
+
+        // Every file is counted, whether it is named or not.
+        for (usize count = 3; count < 12; ++count) {
+            CAPTURE(count);
+            strays.push_back(std::format("game/scripts/Extra{}.cs", count));
+            const std::string names = name_files(strays);
+            const usize named = static_cast<usize>(std::ranges::count(names, '.'));
+            const std::string rest = std::format(" and {} more", count - named);
+            CHECK(names.starts_with("Foo.cs, Door.cs"));
+            CHECK(names.ends_with(rest) == (named < count));
+            CHECK(names.find("and 1 more") == std::string::npos);
+        }
+    }
+
+    TEST_CASE("script_use_reason - says why a build leaves a script out, and nothing for one it takes") {
+        CHECK(script_use_reason(script_use::COMPILED).empty());
+        CHECK(script_use_reason(script_use::IN_BUILD_FOLDER).find("bin or obj") != std::string_view::npos);
+        CHECK(script_use_reason(script_use::ENDING_NOT_LOWER_CASE).find("lower case") != std::string_view::npos);
+    }
+
+    TEST_CASE("compare_compiled_scripts - what a build compiled against the scripts of the project") {
+        const testing::temp_directory directory = {};
+        const std::filesystem::path assets = directory.path() / "assets";
+        for (const char *file : {"scripts/Swing.cs", "Door.cs", "enemies/New.cs", "scripts/obj/Made.cs"}) {
+            write_file(assets / file);
+        }
+        const auto script = [&assets](const char *file, script_use use = script_use::COMPILED) {
+            project_script made = {};
+            made.assetPath = std::string("assets://") + file;
+            made.file = assets / file;
+            made.use = use;
+            return made;
+        };
+        const std::vector<project_script> scripts = {
+          script("Door.cs"), script("scripts/Swing.cs"), script("scripts/obj/Made.cs", script_use::IN_BUILD_FOLDER)
+        };
+
+        const std::filesystem::path made = assets / "scripts/obj/Made.cs";
+        const auto files_of = [](const std::vector<project_script> &listed) {
+            path_list files = {};
+            for (const project_script &one : listed) {
+                files.push_back(one.file);
+            }
+            return files;
+        };
+
+        SUBCASE("the same files") {
+            const path_list compiled = {assets / "scripts" / ".." / "Door.cs", assets / "scripts" / "Swing.cs"};
+            const auto difference = compare_compiled_scripts(compiled, scripts, assets, "assets");
+            CONJURE_REQUIRE_OK(difference);
+            CHECK(difference.value().unknown.empty());
+            CHECK(files_of(difference.value().leftOut) == path_list{made});
+            CHECK(difference.value().leftOut[0].use == script_use::IN_BUILD_FOLDER);
+        }
+        SUBCASE("one that only this project's file takes") {
+            const path_list compiled = {assets / "Door.cs", assets / "scripts" / "Swing.cs", made};
+            const auto difference = compare_compiled_scripts(compiled, scripts, assets, "assets");
+            CONJURE_REQUIRE_OK(difference);
+            CHECK(difference.value().unknown.empty());
+            CHECK(difference.value().leftOut.empty());
+        }
+        SUBCASE("one the project file removes and one the project does not know yet") {
+            const path_list compiled = {assets / "scripts" / "Swing.cs", assets / "enemies" / "New.cs"};
+            const auto difference = compare_compiled_scripts(compiled, scripts, assets, "assets");
+            CONJURE_REQUIRE_OK(difference);
+            CHECK(difference.value().unknown == std::vector<std::string>{"assets://enemies/New.cs"});
+            CHECK(files_of(difference.value().leftOut) == path_list{assets / "Door.cs", made});
+            CHECK(difference.value().leftOut[0].use == script_use::COMPILED);
+        }
+        SUBCASE("one behind a link that leads out of the assets") {
+            write_file(directory.path() / "shared" / "Shared.cs");
+            const std::string failure = testing::link_folder(directory.path() / "shared", assets / "linked");
+            REQUIRE_MESSAGE(failure.empty(), "cannot link a folder: " << failure);
+            const path_list compiled = {
+              assets / "Door.cs", assets / "scripts" / "Swing.cs", assets / "linked" / "Shared.cs"
+            };
+            const auto difference = compare_compiled_scripts(compiled, scripts, assets, "assets");
+            REQUIRE_FALSE(difference.has_value());
+            CHECK(difference.get_error().is(core::error_code::INVALID_STATE));
+            CHECK(difference.get_error().message().find("linked/Shared.cs") != std::string::npos);
+            CHECK(difference.get_error().message().find("Door.cs") == std::string::npos);
+        }
+        SUBCASE("an assets folder that is a link itself") {
+            const std::filesystem::path linked = directory.path() / "content";
+            const std::string failure = testing::link_folder(assets, linked);
+            REQUIRE_MESSAGE(failure.empty(), "cannot link a folder: " << failure);
+            const path_list compiled = {linked / "Door.cs", assets / "scripts" / "Swing.cs"};
+            const auto difference = compare_compiled_scripts(compiled, scripts, linked, "content");
+            CONJURE_REQUIRE_OK(difference);
+            CHECK(difference.value().unknown.empty());
+            CHECK(files_of(difference.value().leftOut) == path_list{made});
+        }
+    }
+
+    TEST_CASE("game_project_text - the template compiles the project's assets folder by its own name") {
+        const std::string usual = game_project_text("assets");
+        CHECK(usual.find("<Compile Include=\"assets/**/*.cs\" Exclude=\"assets/**/bin/**;assets/**/obj/**\" />") !=
+              std::string::npos);
+        CHECK(usual.find("<EnableDefaultItems>false</EnableDefaultItems>") != std::string::npos);
+        CHECK(usual.find("<Import Project=\".conjure/scripts/Conjure.props\"") != std::string::npos);
+
+        const std::string named = game_project_text("con tent/g&d;$(x)");
+        const std::string escaped = "con tent/g&amp;d%3B%24(x)";
+        CHECK(named.find("Include=\"" + escaped + "/**/*.cs\"") != std::string::npos);
+        CHECK(named.find("Exclude=\"" + escaped + "/**/bin/**;" + escaped + "/**/obj/**\"") != std::string::npos);
+        CHECK(named.find("assets/**") == std::string::npos);
+    }
+
+    TEST_CASE("write_missing_game_project - writes the project file once and never over one that is there") {
+        const testing::temp_directory directory = {};
+        const std::filesystem::path root = directory.path();
+        const core::result<bool> written = write_missing_game_project(root, "content");
+        CONJURE_REQUIRE_OK(written);
+        CHECK(written.value());
+        CHECK(read_text(game_project_file(root)) == game_project_text("content"));
+
+        write_file(game_project_file(root), "<Project/>");
+        const core::result<bool> kept = write_missing_game_project(root, "content");
+        CONJURE_REQUIRE_OK(kept);
+        CHECK_FALSE(kept.value());
+        CHECK(read_text(game_project_file(root)) == "<Project/>");
+    }
+
+    TEST_CASE("write_script_build_props - names the folder of Conjure's DLLs for a build outside the editor") {
+        const testing::temp_directory directory = {};
+        const std::filesystem::path file = script_artifacts_folder(directory.path()) / "Conjure.props";
+        CONJURE_REQUIRE_OK(write_script_build_props(directory.path(), "tools/R&D 100%/managed"));
+        CHECK(read_text(file).find(">tools/R&amp;D 100%25/managed</ConjureManagedDir>") != std::string::npos);
+
+        const std::filesystem::file_time_type earlier = std::filesystem::last_write_time(file) - std::chrono::hours(1);
+        std::filesystem::last_write_time(file, earlier);
+        CONJURE_REQUIRE_OK(write_script_build_props(directory.path(), "tools/R&D 100%/managed"));
+        CHECK(std::filesystem::last_write_time(file) == earlier);
+        CONJURE_REQUIRE_OK(write_script_build_props(directory.path(), "other/managed"));
+        CHECK(read_text(file).find(">other/managed</ConjureManagedDir>") != std::string::npos);
+    }
+
+    TEST_CASE("find_scripts - every script a build takes, sorted, without MSBuild's output at any depth") {
         const testing::temp_directory directory = {};
         const std::filesystem::path folder = directory.path() / "scripts";
         write_file(folder / "Swing.cs");
         write_file(folder / "Door.cs");
         write_file(folder / "enemies" / "Slime.cs");
-        write_file(folder / "enemies" / "bin" / "Kept.cs");
+        write_file(folder / "enemies" / "bin" / "Made.cs");
         write_file(folder / "bin" / "Debug" / "Copied.cs");
         write_file(folder / "obj" / "Game.AssemblyInfo.cs");
         write_file(folder / "Game.csproj");
@@ -121,12 +512,10 @@ TEST_SUITE("engine/project_scripts") {
 
         const core::result<path_list> found = find_scripts(folder);
         CONJURE_REQUIRE_OK(found);
-        const path_list expected = {
-          folder / "Door.cs",
-          folder / "Swing.cs",
-          folder / "enemies" / "Slime.cs",
-          folder / "enemies" / "bin" / "Kept.cs"
-        };
+        path_list expected = {folder / "Door.cs", folder / "Swing.cs", folder / "enemies" / "Slime.cs"};
+#if defined(_WIN32)
+        expected.push_back(folder / "Loud.CS");     // *.cs matches either case there
+#endif
         CHECK(found.value().size() == expected.size());
         for (const std::filesystem::path &script : expected) {
             CAPTURE(script);
@@ -197,7 +586,7 @@ TEST_SUITE("engine/project_scripts") {
 
     TEST_CASE("compare_script_build - times alone never make a build outdated, and never keep it current") {
         const built_project project = {};
-        const std::filesystem::path script = scripts_folder(project.root) / "Swing.cs";
+        const std::filesystem::path script = project.folder() / "Swing.cs";
         const std::filesystem::file_time_type written = std::filesystem::last_write_time(script);
         for (const std::filesystem::path &file :
              {script, game_project_file(project.root), project.tool, project.assembly}) {
@@ -213,7 +602,7 @@ TEST_SUITE("engine/project_scripts") {
 
     TEST_CASE("compare_script_build - any other input makes the build outdated, by name") {
         const built_project project = {};
-        const std::filesystem::path scripts = scripts_folder(project.root);
+        const std::filesystem::path scripts = project.folder();
 
         SUBCASE("a changed script") {
             write_file(scripts / "Swing.cs", "class Swing { int speed; }");
@@ -301,7 +690,7 @@ TEST_SUITE("engine/project_scripts") {
         const built_project project = {};
         const std::filesystem::path moved = project.above / std::filesystem::path(u8"J\u00F6rg's swing");
         std::filesystem::rename(project.root, moved);
-        const core::result<path_list> found = find_scripts(scripts_folder(moved));
+        const core::result<path_list> found = find_scripts(default_scripts_folder(moved / "assets"));
         CONJURE_REQUIRE_OK(found);
         const auto scripts = hash_script_build_inputs(found.value());
         CONJURE_REQUIRE_OK(scripts);
@@ -340,7 +729,7 @@ TEST_SUITE("engine/project_scripts") {
 
     TEST_CASE("write_script_build_note - a build whose input was saved while it ran gets no note") {
         const built_project project = {};
-        const std::filesystem::path script = scripts_folder(project.root) / "Swing.cs";
+        const std::filesystem::path script = project.folder() / "Swing.cs";
         const std::filesystem::path note = project.assembly.parent_path() / "build.json";
         std::filesystem::remove(note);
         const script_build_inputs inputs = project.inputs();

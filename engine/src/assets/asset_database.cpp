@@ -497,6 +497,10 @@ std::optional<asset_path_parts> conjure::assets::split_asset_path(std::string_vi
     return parts;
 }
 
+bool conjure::assets::is_left_out_of_scan(std::string_view relativePath) noexcept {
+    return detail::is_in_state_folder(relativePath) || detail::is_temporary_path(relativePath);
+}
+
 std::string conjure::assets::make_asset_path(
   std::string_view mount,
   std::string_view relativePath,

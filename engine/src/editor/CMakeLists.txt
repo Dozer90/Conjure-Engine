@@ -183,6 +183,8 @@ set(CONJURE_EDITOR_CORE_SOURCES
     core/commands/commands_session.cpp
     core/commands/commands_theme.cpp
     core/commands/commands_view.cpp
+    core/commands/script_files.cpp
+    core/commands/script_files.h
     core/game_ui/game_ui_codegen.cpp
     core/game_ui/game_ui_codegen.h
     core/net/socket.h
@@ -263,16 +265,14 @@ set_source_files_properties(
     PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON
 )
 
-# script.create and script.write (core/commands/commands_script.cpp) write templates into <project>/scripts that have
-# one copy each under managed/Conjure.Templates: Game/Game.csproj, the game's script project (both commands, when the
-# project has none), and Scripts/Behaviour.cs.template and Scripts/Empty.cs.template, the script script.create writes
-# after substituting {NAMESPACE} and {NAME}. The .template extension keeps those two out of every **/*.cs glob, and
-# they sit outside Game/, which tests copy into a project's scripts/. This generated header embeds each file as a raw
-# string literal, the pattern of managed_build.targets (engine/src/engine/CMakeLists.txt). Editing a file re-runs
+# script.create (core/commands/commands_script.cpp) writes a script from Scripts/Behaviour.cs.template or
+# Scripts/Empty.cs.template under managed/Conjure.Templates, the one copy of each, after substituting {NAMESPACE} and
+# {NAME}. The .template extension keeps those two out of every **/*.cs glob, and they sit outside Game/, whose files
+# tests copy into a project. This generated header embeds each file as a raw string literal, the pattern of
+# managed_build.targets (engine/src/engine/CMakeLists.txt, which also embeds Game/Game.csproj). Editing a file re-runs
 # the configure; the header is rewritten only when a text changes. It exists in every configuration, since
 # script.create does without scripting and without the managed build. The texts hold ';', so they stay quoted.
-set(editorTemplateConstants GAME_PROJECT_TEMPLATE BEHAVIOUR_SCRIPT_TEMPLATE EMPTY_SCRIPT_TEMPLATE)
-set(editorTemplateFile_GAME_PROJECT_TEMPLATE "managed/Conjure.Templates/Game/Game.csproj")
+set(editorTemplateConstants BEHAVIOUR_SCRIPT_TEMPLATE EMPTY_SCRIPT_TEMPLATE)
 set(editorTemplateFile_BEHAVIOUR_SCRIPT_TEMPLATE "managed/Conjure.Templates/Scripts/Behaviour.cs.template")
 set(editorTemplateFile_EMPTY_SCRIPT_TEMPLATE "managed/Conjure.Templates/Scripts/Empty.cs.template")
 set(editorGeneratedSourceDirectory "${CMAKE_CURRENT_BINARY_DIR}/generated")

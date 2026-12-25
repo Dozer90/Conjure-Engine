@@ -69,6 +69,13 @@ struct source_job;
 
 ### Public
 
+#### `is_left_out_of_scan` {#function-is-left-out-of-scan}
+
+<div class="function-declaration" id="function-is-left-out-of-scan-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <span class="k">bool</span> is_left_out_of_scan(
+    std::string_view relativePath) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>True for a path relative to a mount&#x27;s root that no scan lists, whatever lies there: anything in the folder .conjure at the root, which holds the editor&#x27;s own files, and a name an atomic write gives its temporary.</p>
+
 #### `make_asset_path` {#function-make-asset-path}
 
 <div class="function-declaration" id="function-make-asset-path-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::string make_asset_path(

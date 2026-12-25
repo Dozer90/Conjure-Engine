@@ -1,5 +1,8 @@
 #include "editor/core/commands/command_support.h"
+#include "editor/core/commands/script_files.h"
 #include "editor/core/game_ui/game_ui_codegen.h"
+
+#include "conjure/editor/log_category.h"
 
 #include "conjure/assets/asset_database.h"
 #include "conjure/assets/asset_meta.h"
@@ -154,78 +157,6 @@ namespace conjure::editor::support {
               {"metaBase64", base64_encode(meta.value())},
             });
             return request;
-        }
-
-        /// <summary>
-        /// Writes 'text' as the source at 'assetPath', registers it when the database does not know it and imports it
-        /// when an importer reads it. A replacement also refreshes the document in the asset manager.
-        /// On a failure the file gets 'previous' back (or is removed, with the record and
-        /// .meta its registration made, when there was none) and the failure is answered.
-        /// </summary>
-        [[nodiscard]] core::result<assets::asset_id> write_source(
-          editor_context &context,
-          assets::asset_database &database,
-          std::string_view assetPath,
-          std::string_view text,
-          const std::optional<std::string> &previous
-        ) {
-            // The project's file system makes the folders a new file needs.
-            core::vfs::file_system &files = context.filesystem();
-            const core::result<void> written = files.write_file_atomic(assetPath, bytes_of(text));
-            if (!written.has_value()) {
-                return io_error(std::format("cannot write '{}': {}", assetPath, written.get_error().message()));
-            }
-            note_asset_write(context, assetPath, bytes_of(text));
-            std::optional<assets::asset_id> id = database.find_by_path(assetPath);
-            const bool added = !id.has_value();
-            core::result<void> registered = core::result<void>::success();
-            if (added) {
-                const core::result<assets::asset_id> made = database.add_file(assetPath);
-                if (made.has_value()) {
-                    id = made.value();
-                } else {
-                    registered = wrap(made.get_error());
-                }
-            }
-            if (registered.has_value()) {
-                const std::optional<assets::asset_record> record = database.find(*id);
-                if (record.has_value() && !record->importerId.empty()) {
-                    registered = import_now(context, database, *id);
-                    if (registered.has_value() && previous.has_value()) {
-                        refresh_imported_asset(context, *id);
-                    }
-                }
-            }
-            if (registered.has_value()) {
-                return *id;
-            }
-            // Put back what was there; a record this call added goes with its source and .meta.
-            core::result<void> putBack = core::result<void>::success();
-            if (added && id.has_value()) {
-                putBack = database.delete_asset(*id);
-            } else if (previous.has_value()) {
-                putBack = files.write_file_atomic(assetPath, bytes_of(*previous));
-                if (putBack.has_value()) {
-                    note_asset_write(context, assetPath, bytes_of(*previous));
-                }
-                if (putBack.has_value() && id.has_value()) {
-                    (void) import_now(context, database, *id);
-                }
-            } else {
-                putBack = files.remove(assetPath);
-            }
-            if (!putBack.has_value()) {
-                return core::make_error(
-                  classify_error(registered.get_error()),
-                  std::format(
-                    "{}; '{}' could not be put back: {}",
-                    registered.get_error().message(),
-                    assetPath,
-                    putBack.get_error().message()
-                  )
-                );
-            }
-            return wrap(registered.get_error());
         }
 
         /*-------------------------------------------------------------------*/
@@ -405,7 +336,7 @@ namespace conjure::editor::support {
 
             CONJURE_TRY_ASSIGN(
               const assets::asset_id id,
-              write_source(context, *session.database, path, text, std::nullopt)
+              write_asset_source(context, *session.database, path, text, std::nullopt)
             );
             std::vector<command_inverse> undo = {};
             std::vector<command_inverse> redo = {};
@@ -438,7 +369,7 @@ namespace conjure::editor::support {
             assets::asset_id createdRegistryId = {};
             if (createRegistry) {
                 const core::result<assets::asset_id> registryId =
-                  write_source(context, *session.database, registry, registryText, std::nullopt);
+                  write_asset_source(context, *session.database, registry, registryText, std::nullopt);
                 if (!registryId.has_value()) {
                     return fail_after(registryId.get_error());
                 }
@@ -962,7 +893,10 @@ namespace conjure::editor::support {
             const bool contractChanged = !before.has_value() || before.value().hash != contract.value().hash;
 
             CONJURE_TRY_ASSIGN(command_inverse undo, restore_request(context, path, text));
-            CONJURE_TRY_ASSIGN(const assets::asset_id id, write_source(context, *session.database, path, edited, text));
+            CONJURE_TRY_ASSIGN(
+              const assets::asset_id id,
+              write_asset_source(context, *session.database, path, edited, text)
+            );
             core::result<command_inverse> redo = restore_request(context, path, edited);
             if (!redo.has_value()) {
                 const core::result<void> putBack = context.dispatcher().dispatch_inverses(
@@ -1030,12 +964,165 @@ namespace conjure::editor::support {
             return core::json::object({{"written", written}, {"removed", removed}});
         }
 
-        [[nodiscard]] command_inverse restore_form(
+        /// <summary>
+        /// The folder of the generated files: its path below the assets folder and where it lies on disk.
+        /// </summary>
+        struct generated_folder {
+            std::string relative = "";      // empty for the assets folder itself
+            std::filesystem::path directory = {};
+
+            [[nodiscard]] std::string asset_path() const {
+                return assets::make_asset_path(UI_DOCUMENTS_MOUNT, relative);
+            }
+
+            [[nodiscard]] std::string asset_path_of(std::string_view name) const {
+                return assets::make_asset_path(UI_DOCUMENTS_MOUNT, core::vfs::path_utils::join(relative, name));
+            }
+        };
+
+        /// <summary>
+        /// The folder that holds the manifest of an earlier generation, wherever the game maker moved it, or
+        /// 'otherwise' (relative to the assets folder) when no generation is there. INVALID_ARGS naming both when
+        /// there are two, and when the manifest was moved without the other files: the scripts would hold every
+        /// generated class twice.
+        /// </summary>
+        [[nodiscard]] core::result<generated_folder> find_generated_folder(
+          const script_project &project,
+          std::string otherwise
+        ) {
+            const std::span<const assets::asset_mount> mounts = project.database->mounts();
+            std::vector<std::string> folders = {};
+            std::vector<std::string> instances = {};    // the folders that hold UiInstances.g.cs
+            for (const assets::asset_record &record : project.database->records()) {
+                if (record.is_sub_asset() || record.status == assets::asset_record_status::MISSING_SOURCE ||
+                    mounts[record.mountIndex].name != UI_DOCUMENTS_MOUNT) {
+                    continue;
+                }
+                const std::string_view name = core::vfs::path_utils::filename(record.relativePath);
+                if (name == editor::game_ui::MANIFEST_FILE_NAME) {
+                    folders.emplace_back(core::vfs::path_utils::parent(record.relativePath));
+                } else if (name == editor::game_ui::INSTANCES_FILE_NAME) {
+                    instances.emplace_back(core::vfs::path_utils::parent(record.relativePath));
+                }
+            }
+            if (folders.size() > 1) {
+                std::ranges::sort(folders);
+                return invalid_args(std::format(
+                  "Two folders hold generated UI code: {} and {}. Delete one of them.",
+                  assets::make_asset_path(UI_DOCUMENTS_MOUNT, folders[0]),
+                  assets::make_asset_path(UI_DOCUMENTS_MOUNT, folders[1])
+                ));
+            }
+            if (!folders.empty() && !instances.empty() && std::ranges::find(instances, folders[0]) == instances.end()) {
+                return invalid_args(std::format(
+                  "{} was moved without its files. Move it back to the folder of {}.",
+                  editor::game_ui::MANIFEST_FILE_NAME,
+                  editor::game_ui::INSTANCES_FILE_NAME
+                ));
+            }
+            generated_folder folder = {};
+            folder.relative = folders.empty() ? std::move(otherwise) : std::move(folders.front());
+            const std::u8string text(folder.relative.begin(), folder.relative.end());
+            const std::filesystem::path below = std::filesystem::path(text).lexically_normal();
+            if (below.has_root_path() || (!below.empty() && *below.begin() == "..")) {
+                return invalid_args(std::format("'{}' is not a folder in the project's assets", folder.asset_path()));
+            }
+            folder.directory = project.assets / below;
+            return folder;
+        }
+
+        /// <summary>
+        /// The .meta texts now beside 'files', by file name, for restore_form(): a file that comes back is the same
+        /// asset only with its own.
+        /// </summary>
+        [[nodiscard]] core::json::document read_generated_metas(
+          const generated_folder &folder,
+          std::span<const editor::game_ui::generated_file_state> files
+        ) {
+            core::json::document metas = core::json::document::object();
+            for (const editor::game_ui::generated_file_state &state : files) {
+                const core::result<std::optional<std::string>> meta =
+                  read_project_file(folder.directory / assets::meta_path_of(state.name));
+                if (meta.has_value() && meta.value().has_value()) {
+                    metas.set(state.name, std::string_view(*meta.value()));
+                }
+            }
+            return metas;
+        }
+
+        /// <summary>
+        /// Writes the .meta files of read_generated_metas() for those of 'files' that are there and have none.
+        /// </summary>
+        void restore_generated_metas(
+          const generated_folder &folder,
           std::span<const editor::game_ui::generated_file_state> files,
+          const core::json::value &metas
+        ) {
+            for (const editor::game_ui::generated_file_state &state : files) {
+                const core::json::value meta = metas[state.name];
+                const std::filesystem::path file = folder.directory / assets::meta_path_of(state.name);
+                std::error_code ignored = {};
+                if (!state.text.has_value() || !meta.is_string() ||
+                    std::filesystem::exists(core::native_path(file), ignored)) {
+                    continue;
+                }
+                const core::result<void> written =
+                  core::vfs::write_native_file_atomic(file, bytes_of(meta.as_string()));
+                if (!written.has_value()) {
+                    CONJURE_LOG_WARN(LOG_EDITOR, "{} gets a new .meta: {}", state.name, written.get_error().message());
+                }
+            }
+        }
+
+        /// <summary>
+        /// Gives the files a generation changed their records and .meta files, or takes them away.
+        /// </summary>
+        void follow_generated_files(
+          editor_context &context,
+          const script_project &project,
+          const generated_folder &folder,
+          std::span<const editor::game_ui::generated_file_state> changed
+        ) {
+            using file_state = editor::game_ui::generated_file_state;
+            // Where a file system ignores case, a facade renamed only in case is one file: its record takes the new
+            // name with its uuid. So the names that are gone come first.
+            for (const file_state &gone : changed) {
+                if (gone.text.has_value()) {
+                    continue;
+                }
+                const std::string assetPath = folder.asset_path_of(gone.name);
+                const std::optional<assets::asset_id> id = project.database->find_by_path(assetPath);
+                const bool isRenamed = id.has_value() && context.filesystem().exists(assetPath) &&
+                  std::ranges::any_of(changed, [&gone](const file_state &other) {
+                      return other.text.has_value() && core::str::iequals(other.name, gone.name);
+                  });
+                if (!isRenamed) {
+                    follow_source_change(context, *project.database, assetPath);
+                    continue;
+                }
+                const core::result<void> marked = project.database->mark_source_missing(*id);
+                if (!marked.has_value()) {
+                    CONJURE_LOG_WARN(LOG_EDITOR, "{}: {}", assetPath, marked.get_error().message());
+                }
+            }
+            for (const file_state &state : changed) {
+                if (state.text.has_value()) {
+                    follow_source_change(context, *project.database, folder.asset_path_of(state.name));
+                }
+            }
+        }
+
+        [[nodiscard]] command_inverse restore_form(
+          const generated_folder &folder,
+          std::span<const editor::game_ui::generated_file_state> files,
+          const core::json::document &metas,
           const std::optional<std::string> &gameProject
         ) {
-            core::json::document restore =
-              core::json::object({{"files", editor::game_ui::generated_states_to_json(files)}});
+            core::json::document restore = core::json::object({
+              {"folder", folder.asset_path()},
+              {"files", editor::game_ui::generated_states_to_json(files)},
+              {"metas", metas},
+            });
             if (gameProject.has_value()) {
                 restore.set("gameProject", std::string_view(*gameProject));
             }
@@ -1069,14 +1156,24 @@ namespace conjure::editor::support {
 
         /// <summary>
         /// ui.generate {restore}: puts the generated folder (and Game.csproj) in a state an earlier generation
-        /// recorded; the undo and the redo of a generation.
+        /// recorded; the undo and the redo of a generation. A folder moved since then is changed where it lies now.
         /// </summary>
         core::result<command_outcome> ui_generate_restore(
           command_invocation &invocation,
           const core::json::value &restore,
-          const std::filesystem::path &folder,
-          const std::filesystem::path &gameProject
+          const script_project &project
         ) {
+            // Not split_asset_path(): a '#' belongs to the folder's name.
+            std::string_view recorded = restore["folder"].as_string();
+            const std::string mount = assets::make_asset_path(UI_DOCUMENTS_MOUNT, "");
+            recorded.remove_prefix(recorded.starts_with(mount) ? mount.size() : 0);
+            const core::result<generated_folder> found = find_generated_folder(project, std::string(recorded));
+            if (!found.has_value()) {
+                tell_history(invocation, true);
+                return found.get_error();
+            }
+            const generated_folder &folder = found.value();
+            const std::filesystem::path gameProject = project.project_file();
             core::result<std::vector<editor::game_ui::generated_file_state>> states =
               editor::game_ui::generated_states_from_json(restore["files"]);
             if (!states.has_value()) {
@@ -1093,41 +1190,49 @@ namespace conjure::editor::support {
             }
             bool unchanged = false;
             const core::result<std::vector<editor::game_ui::generated_file_state>> replaced =
-              editor::game_ui::apply_generated_files(folder, states.value(), &unchanged);
+              editor::game_ui::apply_generated_files(folder.directory, states.value(), &unchanged);
             if (!replaced.has_value()) {
                 tell_history(invocation, unchanged);
                 return io_error(replaced.get_error().message());
             }
             if (projectText.is_string()) {
                 CONJURE_TRY(write_game_project(
-                  invocation, gameProject, projectText.as_string(), folder, replaced.value()
+                  invocation, gameProject, projectText.as_string(), folder.directory, replaced.value()
                 ));
             }
+            const core::json::document previousMetas = read_generated_metas(folder, states.value());
+            restore_generated_metas(folder, states.value(), restore["metas"]);
+            follow_generated_files(invocation.context, project, folder, states.value());
             command_outcome outcome = {};
             outcome.label = "Generate UI code";
             outcome.result = generation_result(states.value());
             outcome.result.set("referenceAdded", false);
             outcome.inverse = restore_form(
-              replaced.value(), projectText.is_string() ? previousProject.value() : std::nullopt
+              folder,
+              replaced.value(),
+              previousMetas,
+              projectText.is_string() ? previousProject.value() : std::nullopt
             );
             return outcome;
         }
 
         core::result<command_outcome> ui_generate(command_invocation &invocation) {
             editor_context &context = invocation.context;
-            CONJURE_TRY_ASSIGN(const open_project session, require_open_project(context));
-            const std::filesystem::path scripts = engine::scripts_folder(session.project->root_directory());
-            const std::filesystem::path folder = scripts / std::filesystem::path(editor::game_ui::GENERATED_UI_FOLDER);
-            const std::filesystem::path gameProject = engine::game_project_file(session.project->root_directory());
+            CONJURE_TRY_ASSIGN(const script_project project, require_script_project(context));
+            const std::filesystem::path gameProject = project.project_file();
             if (invocation.args.contains("restore")) {
-                return ui_generate_restore(invocation, invocation.args["restore"], folder, gameProject);
+                return ui_generate_restore(invocation, invocation.args["restore"], project);
             }
+            CONJURE_TRY_ASSIGN(
+              const generated_folder folder,
+              find_generated_folder(project, std::string(editor::game_ui::GENERATED_UI_FOLDER))
+            );
             std::vector<ui::ui_diagnostic> diagnostics = {};
             const core::result<editor::game_ui::codegen_input> input =
               editor::game_ui::collect_project_sources(
-                *session.database,
-                session.project->description(),
-                scripts,
+                *project.database,
+                project.project->description(),
+                project.root,
                 diagnostics
               );
             if (!input.has_value()) {
@@ -1149,19 +1254,22 @@ namespace conjure::editor::support {
                   engine::game_project_with_ui_reference(*projectText);
                 if (!referenced.has_value()) {
                     return invalid_args(
-                      "scripts/Game.csproj has no </Project>: the Conjure.Ui reference cannot be added"
+                      "Game.csproj has no </Project>: the Conjure.Ui reference cannot be added"
                     );
                 }
                 updatedProject = std::move(referenced).value();
             }
             const core::result<std::vector<editor::game_ui::generated_file_state>> states =
-              editor::game_ui::write_generated_files(folder, files.value());
+              editor::game_ui::write_generated_files(folder.directory, files.value());
             if (!states.has_value()) {
                 return io_error(states.get_error().message());
             }
             if (updatedProject.has_value()) {
-                CONJURE_TRY(write_game_project(invocation, gameProject, *updatedProject, folder, states.value()));
+                CONJURE_TRY(write_game_project(
+                  invocation, gameProject, *updatedProject, folder.directory, states.value()
+                ));
             }
+            const core::json::document previousMetas = read_generated_metas(folder, states.value());
             // The folder as this generation left it, for each file it changed: the redo.
             std::vector<editor::game_ui::generated_file_state> after = {};
             for (const editor::game_ui::generated_file_state &state : states.value()) {
@@ -1175,17 +1283,21 @@ namespace conjure::editor::support {
                 }
                 after.push_back({state.name, std::move(text)});
             }
+            follow_generated_files(context, project, folder, after);
             command_outcome outcome = {};
             outcome.label = "Generate UI code";
             outcome.result = generation_result(after);
             outcome.result.set("referenceAdded", updatedProject.has_value());
             if (after.empty() && !updatedProject.has_value()) {
                 outcome.skipRecording = true;
-                outcome.inverse = restore_form(after, std::nullopt);
+                outcome.inverse = restore_form(folder, after, previousMetas, std::nullopt);
                 return outcome;
             }
-            outcome.inverse = restore_form(states.value(), updatedProject.has_value() ? projectText : std::nullopt);
-            const command_inverse replay = restore_form(after, updatedProject);
+            outcome.inverse = restore_form(
+              folder, states.value(), previousMetas, updatedProject.has_value() ? projectText : std::nullopt
+            );
+            const command_inverse replay =
+              restore_form(folder, after, read_generated_metas(folder, after), updatedProject);
             outcome.replay = request_of(replay);
             return outcome;
         }
@@ -1258,9 +1370,10 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "ui.generate",
-            "Writes the C# of the project's UI documents into scripts/Generated/UI (a facade per contract, "
-            "UiInstances.g.cs, GlobalUsings.g.cs, ui_contracts.json) and removes generated files no document makes any "
-            "more; an existing scripts/Game.csproj without a Conjure.Ui reference gains one. All or nothing: any "
+            "Writes the C# of the project's UI documents (a facade per contract, UiInstances.g.cs, GlobalUsings.g.cs, "
+            "ui.contracts.json) and removes generated files no document makes any more. The files go where the last "
+            "generation's ui.contracts.json lies, or into assets://scripts/Generated/UI; two such files are refused. "
+            "An existing Game.csproj without a Conjure.Ui reference gains one. All or nothing: any "
             "problem (two documents with one contract name is UI_CONTRACT_NAME_TAKEN, naming both files) writes "
             "nothing and lists every problem in details.diagnostics. One undo entry; a generation that changes "
             "nothing records none. restore is the form undo and redo send.",

@@ -77,9 +77,11 @@ TEST_SUITE("testing/sample_project") {
         CONJURE_REQUIRE_OK(scratch.write_text("sample/content/scenes_extra/kept.json", "{}"));
         CONJURE_REQUIRE_OK(scratch.write_text("sample/content/tools/bin/tool.dat", "nested bin"));
         CONJURE_REQUIRE_OK(scratch.write_text("sample/content/commands/kept.json", "[]"));
-        CONJURE_REQUIRE_OK(scratch.write_text("sample/scripts/Game.csproj", "<Project />"));
-        CONJURE_REQUIRE_OK(scratch.write_text("sample/scripts/obj/project.assets.json", "{}"));
-        CONJURE_REQUIRE_OK(scratch.write_text("sample/scripts/bin/Debug/Game.dll", "dll"));
+        CONJURE_REQUIRE_OK(scratch.write_text("sample/Game.csproj", "<Project />"));
+        CONJURE_REQUIRE_OK(scratch.write_text("sample/content/scripts/obj/project.assets.json", "{}"));
+        CONJURE_REQUIRE_OK(scratch.write_text("sample/content/scripts/bin/Debug/Game.dll", "dll"));
+        CONJURE_REQUIRE_OK(scratch.write_text("sample/content/scripts/Mover.cs", "class Mover { }"));
+        CONJURE_REQUIRE_OK(scratch.write_text("sample/.conjure/scripts/bin/Debug/Game.dll", "dll"));
         CONJURE_REQUIRE_OK(scratch.write_text("sample/.conjure/ai_port", "47820"));
         CONJURE_REQUIRE_OK(scratch.write_text("sample/content/.conjure/cache.bin", "cache"));
         CONJURE_REQUIRE_OK(scratch.write_text("sample/commands/build.json", "[]"));
@@ -116,15 +118,16 @@ TEST_SUITE("testing/sample_project") {
         CHECK(read_text(root / "content/models/primitives.gltf") == "gltf");
         CHECK(read_text(root / "content/scenes_extra/kept.json") == "{}");
         CHECK(read_text(root / "content/commands/kept.json") == "[]");
-        CHECK(read_text(root / "scripts/Game.csproj") == "<Project />");
+        CHECK(read_text(root / "Game.csproj") == "<Project />");
+        CHECK(read_text(root / "content/scripts/Mover.cs") == "class Mover { }");
         CHECK(read_text(root / "bin") == "a file named bin is no build folder");
 
         CHECK_FALSE(path_exists(root / "notes.txt"));
         CHECK(path_exists(root / "content/scenes/main.scene.json") == !scenesExcluded);
         CHECK_FALSE(path_exists(root / "content/tools/bin"));
         CHECK(path_exists(root / "content/tools"));
-        CHECK_FALSE(path_exists(root / "scripts/obj"));
-        CHECK_FALSE(path_exists(root / "scripts/bin"));
+        CHECK_FALSE(path_exists(root / "content/scripts/obj"));
+        CHECK_FALSE(path_exists(root / "content/scripts/bin"));
         CHECK_FALSE(path_exists(root / ".conjure"));
         CHECK_FALSE(path_exists(root / "content/.conjure"));
         CHECK_FALSE(path_exists(root / "commands"));

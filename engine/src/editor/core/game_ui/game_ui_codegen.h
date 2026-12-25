@@ -14,13 +14,15 @@
 #include <vector>
 
 // The C# facade generator (docs/design/19_ui_system.md 8.1, 8.2): typed C# access to a project's UI documents, written
-// into <project>/scripts/Generated/UI/, where Game.csproj's **/*.cs glob compiles it with the game's scripts.
+// into the project's assets (scripts/Generated/UI/ until the folder is moved), where Game.csproj compiles it with the
+// game's scripts.
 //
 //   <ContractName>.g.cs   one readonly struct per contract: a property per exposed property (no setter for an "out"
 //                         one), a UiEvent per declared event, and the contract hash every call passes
 //   UiInstances.g.cs      one C# 14 extension property of UiInstances per registration (UI.Instances.Hud)
 //   GlobalUsings.g.cs     global using <RootNamespace>;, so a script in any namespace sees the generated types
-//   ui_contracts.json     the manifest: asset id, contract name, contract hash and file of every facade
+//   ui.contracts.json     the manifest: asset id, contract name, contract hash and file of every facade. Where it
+//                         lies, the next generation writes
 //
 // Generation is all or nothing: a document that fails to read, two documents sharing a contract name, a name the
 // generated code already takes or a registration naming no document fail it with diagnostics and produce no file.
@@ -38,13 +40,13 @@ namespace conjure::assets {
 namespace conjure::editor::game_ui {
 
     /// <summary>
-    /// The folder of the generated files, relative to the project's scripts folder.
+    /// The folder of a project's first generated files, relative to its assets folder.
     /// </summary>
-    inline constexpr std::string_view GENERATED_UI_FOLDER = "Generated/UI";
+    inline constexpr std::string_view GENERATED_UI_FOLDER = "scripts/Generated/UI";
 
     inline constexpr std::string_view INSTANCES_FILE_NAME = "UiInstances.g.cs";
     inline constexpr std::string_view GLOBAL_USINGS_FILE_NAME = "GlobalUsings.g.cs";
-    inline constexpr std::string_view MANIFEST_FILE_NAME = "ui_contracts.json";
+    inline constexpr std::string_view MANIFEST_FILE_NAME = "ui.contracts.json";
 
     /// <summary>
     /// The suffix of every generated C# file; the writer owns the files of the folder that carry it.
@@ -148,14 +150,14 @@ namespace conjure::editor::game_ui {
     /// <summary>
     /// The generation input of an open project: every UI document of the "assets" mount (a primary record whose path
     /// ends in ".ui.json"), read through the database's file system; the registry that project.json's ui.registry
-    /// names, when it names one; and the RootNamespace of scriptsFolder/Game.csproj when that file exists.
+    /// names, when it names one; and the RootNamespace of the Game.csproj in projectFolder when that file exists.
     /// UI_ASSET_NOT_FOUND (as DOCUMENT_INVALID) when ui.registry names a file the database does not hold; the read's
     /// own error when a source cannot be read.
     /// </summary>
     [[nodiscard]] core::result<codegen_input> collect_project_sources(
       const assets::asset_database &database,
       const engine::project_description &project,
-      const std::filesystem::path &scriptsFolder,
+      const std::filesystem::path &projectFolder,
       std::vector<ui::ui_diagnostic> &diagnostics
     );
 

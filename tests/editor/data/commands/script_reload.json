@@ -3,7 +3,7 @@
   "request": {
     "cmd": "script.reload",
     "args": {
-      "assembly": "${project}/scripts/bin/Game.dll"
+      "assembly": "${project}/.conjure/scripts/bin/Game.dll"
     }
   },
   "expect": {

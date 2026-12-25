@@ -364,7 +364,7 @@ TEST_SUITE("scripting/managed_build") {
         constexpr std::string_view PROJECTS[] = {
           "managed/Directory.Build.props",
           "managed/Conjure.Templates/Game/Game.csproj",
-          "tests/assets/projects/scripted/scripts/Game.csproj",
+          "tests/assets/projects/scripted/Game.csproj",
         };
         for (const std::string_view project : PROJECTS) {
             CAPTURE(project);
@@ -378,7 +378,7 @@ TEST_SUITE("scripting/managed_build") {
       "regression - code sweep B3-DL3-SCRIPT-TEMPLATE-A the game projects in the tree are byte copies of the game "
       "template"
     ) {
-        // The scripted project the nightly and the editor's FU-PDB case export holds scripts/Game.csproj as the
+        // The scripted project the nightly and the editor's FU-PDB case export holds Game.csproj as the
         // editor's script.create writes it, which is managed/Conjure.Templates/Game/Game.csproj byte for byte. It was
         // a third hand-kept copy and had drifted from the template; the feature_test sample's project is the same
         // kind of copy (code sweep F447 changed all three together), as is every test project's.
@@ -388,17 +388,17 @@ TEST_SUITE("scripting/managed_build") {
           sources.read_file("managed/Conjure.Templates/Game/Game.csproj");
         CONJURE_REQUIRE_OK(game);
         REQUIRE_FALSE(game.value().empty());
-        std::vector<std::string> copies = {"samples/feature_test/scripts/Game.csproj"};
+        std::vector<std::string> copies = {"samples/feature_test/Game.csproj"};
         std::error_code listing = {};
         for (const std::filesystem::directory_entry &project :
              std::filesystem::directory_iterator(scripting_test::source_root() / "tests/assets/projects", listing)) {
-            if (std::filesystem::is_regular_file(project.path() / "scripts" / "Game.csproj", listing)) {
+            if (std::filesystem::is_regular_file(project.path() / "Game.csproj", listing)) {
                 const std::string name = project.path().filename().generic_string();
-                copies.push_back(std::format("tests/assets/projects/{}/scripts/Game.csproj", name));
+                copies.push_back(std::format("tests/assets/projects/{}/Game.csproj", name));
             }
         }
         REQUIRE_FALSE(listing);
-        CHECK(std::ranges::find(copies, "tests/assets/projects/scripted/scripts/Game.csproj") != copies.end());
+        CHECK(std::ranges::find(copies, "tests/assets/projects/scripted/Game.csproj") != copies.end());
         for (const std::string &copy : copies) {
             CAPTURE(copy);
             const core::result<std::vector<std::byte>> bytes = sources.read_file(copy);
@@ -431,8 +431,8 @@ TEST_SUITE("scripting/managed_build") {
         core::vfs::native_file_system sources(scripting_test::source_root(), true);
         constexpr std::string_view PROJECTS[] = {
           "managed/Conjure.Templates/Game/Game.csproj",
-          "tests/assets/projects/scripted/scripts/Game.csproj",
-          "samples/feature_test/scripts/Game.csproj",
+          "tests/assets/projects/scripted/Game.csproj",
+          "samples/feature_test/Game.csproj",
         };
         for (const std::string_view project : PROJECTS) {
             CAPTURE(project);

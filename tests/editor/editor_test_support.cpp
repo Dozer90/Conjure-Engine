@@ -19,6 +19,7 @@
 #include "conjure/editor/undo_stack.h"
 #include "conjure/engine/engine_context.h"
 #include "conjure/engine/project.h"
+#include "conjure/engine/project_scripts.h"
 #include "conjure/scene/scene_serializer.h"
 #include "editor/core/net/socket.h"
 
@@ -69,6 +70,8 @@ using namespace conjure;
 namespace editor_test {
 
     namespace {
+        constexpr std::string_view BUILD_LIST_FILE_NAME = "build_list.txt";     // in the project's folder
+
         [[nodiscard]] bool loopback_available() noexcept {
             static const bool available = []() {
                 if (!editor::net::initialise().has_value()) {
@@ -115,7 +118,6 @@ namespace editor_test {
             const std::filesystem::path root = testing::extended_length_path(directory);
             std::filesystem::create_directories(root / "assets" / "scenes", ignored);
             std::filesystem::create_directories(root / "assets" / "prefabs", ignored);
-            std::filesystem::create_directories(root / "scripts", ignored);
         }
     }
 
@@ -876,6 +878,30 @@ namespace editor_test {
         CONJURE_REQUIRE_OK(fake);
         const std::u8string text = fake.value().u8string();
         editor.context().set_dotnet_executable(std::string(text.begin(), text.end()));
+    }
+
+    void use_building_dotnet(headless_editor &editor, const testing::temp_directory &tools) {
+        // Its working directory is the project's folder.
+        use_fake_dotnet(
+          editor,
+          tools,
+          std::format("when build copy {} .conjure/scripts/compiled.txt\necho 10.0.100\n", BUILD_LIST_FILE_NAME)
+        );
+    }
+
+    void write_build_list(headless_editor &editor, std::vector<std::filesystem::path> scripts) {
+        if (scripts.empty()) {
+            core::result<std::vector<std::filesystem::path>> found =
+              engine::find_scripts(editor.project_directory() / "assets");
+            CONJURE_REQUIRE_OK(found);
+            scripts = std::move(found).value();
+        }
+        std::ofstream list(editor.project_directory() / BUILD_LIST_FILE_NAME, std::ios::binary | std::ios::trunc);
+        REQUIRE(list.is_open());
+        for (const std::filesystem::path &script : scripts) {
+            const std::u8string text = script.generic_u8string();
+            list << "script " << std::string(text.begin(), text.end()) << '\n';
+        }
     }
 
     std::filesystem::path managed_directory() {

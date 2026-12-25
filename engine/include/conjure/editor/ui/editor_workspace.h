@@ -220,7 +220,7 @@ namespace conjure::editor::ui {
             struct script_diagnostic {
                 std::string code = "";                  // "CS1002"
                 std::string location = "";              // "<file>(<line>,<column>)", the file relative to
-                                                        // <project>/scripts when inside it; "" when none is named
+                                                        // the project's folder when inside it; "" when none is named
                 std::string message = "";
                 std::string text = "";                  // the line's message: "<location>: <message>", or the
                                                         // message alone without a location

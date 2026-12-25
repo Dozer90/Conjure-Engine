@@ -119,8 +119,8 @@ TEST_SUITE("editor/ai_builds_grid_sweeper") {
         CHECK(camera.root()["value"].as_string() == "ORTHOGRAPHIC");
         CHECK(editor.ok("view.mode").root()["mode"].as_string() == "2d");
         CHECK(std::filesystem::is_regular_file(editor.project_directory() / "assets" / "prefabs" / "cell.prefab.json"));
-        CHECK(std::filesystem::is_regular_file(editor.project_directory() / "scripts" / "CellBehaviour.cs"));
-        CHECK(std::filesystem::is_regular_file(editor.project_directory() / "scripts" / "GameState.cs"));
+        CHECK(std::filesystem::is_regular_file(editor.project_directory() / "assets" / "scripts" / "CellBehaviour.cs"));
+        CHECK(std::filesystem::is_regular_file(editor.project_directory() / "assets" / "scripts" / "GameState.cs"));
         CHECK(
           std::filesystem::is_regular_file(editor.project_directory() / "assets" / "scenes" / "grid_sweeper.scene.json")
         );

@@ -3429,7 +3429,7 @@
         },
         {
             "name": "project.create",
-            "summary": "Creates a project directory with project.json, assets/ and scripts/. A project created in a folder that did not exist is trusted (result.trust); one created in an existing folder, even an empty one, is not, see project.trust.",
+            "summary": "Creates a project directory with project.json and assets/. A project created in a folder that did not exist is trusted (result.trust); one created in an existing folder, even an empty one, is not, see project.trust.",
             "flags": [
                 "mutates",
                 "not_in_batch",
@@ -3458,7 +3458,7 @@
         },
         {
             "name": "project.export",
-            "summary": "Exports the current project settings into a directory, with progress events. After changes to assets_root or modules, reopen to reload those services first (NOT_AVAILABLE). runtimePath names the copied runtime executable, null when the runtime was not copied. An export is always a Distribution export: distributionDirectory names the Distribution build whose runtime is copied; without it an installed editor copies the player/ folder beside it, and answers PATH_NOT_FOUND naming the first missing file when that folder is incomplete (unless copyRuntime is false). Relative directories are relative to the project root. A directory that holds an exported game is refused (INVALID_ARGS, details.exportedGame names it) unless overwrite is true: ask the person first. A Conjure project's directory is always refused. The earlier game stays whole until the new one is complete, and after an export that fails; one that still runs refuses the export (IO_ERROR naming the file in use), and one started meanwhile is waited for: the progress event's waitingFor then says what the person has to close (with --exec or --export, which nobody watches, it fails after a moment). The export runs over many frames and answers when it ends, without a time limit; a second one meanwhile answers BUSY. project.cancel_export stops it: CANCELLED, with the directory as it was before. An editor.quit or project.open sent meanwhile waits until it has ended. It goes on when its client leaves, and the log then has the result. publishManaged (default: the project enables scripting) copies the prebuilt SDK of the editor's managed/ folder when that folder holds its manifest (an installed editor), otherwise publishes Conjure.Bootstrap from the engine source the editor was built from, and builds scripts/Game.csproj when present. Publishing and building need a .NET SDK: without a usable one the export fails naming the version global.json asks for and Microsoft's download page. An editor with neither the source nor the prebuilt SDK answers NOT_AVAILABLE, and an editor run with --no-scripting refuses a project that enables scripting.",
+            "summary": "Exports the current project settings into a directory, with progress events. After changes to assets_root or modules, reopen to reload those services first (NOT_AVAILABLE). runtimePath names the copied runtime executable, null when the runtime was not copied. An export is always a Distribution export: distributionDirectory names the Distribution build whose runtime is copied; without it an installed editor copies the player/ folder beside it, and answers PATH_NOT_FOUND naming the first missing file when that folder is incomplete (unless copyRuntime is false). Relative directories are relative to the project root. A directory that holds an exported game is refused (INVALID_ARGS, details.exportedGame names it) unless overwrite is true: ask the person first. A Conjure project's directory is always refused. The earlier game stays whole until the new one is complete, and after an export that fails; one that still runs refuses the export (IO_ERROR naming the file in use), and one started meanwhile is waited for: the progress event's waitingFor then says what the person has to close (with --exec or --export, which nobody watches, it fails after a moment). The export runs over many frames and answers when it ends, without a time limit; a second one meanwhile answers BUSY. project.cancel_export stops it: CANCELLED, with the directory as it was before. An editor.quit or project.open sent meanwhile waits until it has ended. It goes on when its client leaves, and the log then has the result. publishManaged (default: the project enables scripting) copies the prebuilt SDK of the editor's managed/ folder when that folder holds its manifest (an installed editor), otherwise publishes Conjure.Bootstrap from the engine source the editor was built from, and builds the scripts in the project's assets, writing a missing Game.csproj first; scripts still lying in the project's scripts folder refuse the export. Publishing and building need a .NET SDK: without a usable one the export fails naming the version global.json asks for and Microsoft's download page. An editor with neither the source nor the prebuilt SDK answers NOT_AVAILABLE, and an editor run with --no-scripting refuses a project that enables scripting.",
             "flags": [
                 "requires_project",
                 "async",
@@ -4218,7 +4218,7 @@
         },
         {
             "name": "script.compile",
-            "summary": "Runs dotnet build on <project>/scripts/Game.csproj and answers with the diagnostics. A Game.csproj that references Conjure.Managed but not Conjure.Ui (one written before Conjure.Ui existed) gains the Conjure.Ui reference first; that edit is not an undo entry. Without a usable .NET SDK it answers NOT_AVAILABLE naming the version global.json asks for and Microsoft's download page.",
+            "summary": "Compiles the C# files in the project's assets with dotnet build and answers with the diagnostics. It writes a missing Game.csproj into the project's folder, and the build goes to .conjure/scripts. A C# file from outside the assets folder stops it. A script the Assets panel can't list is refused by name before the build starts: one in a linked folder, or with # or another letter in its path that not every system allows. BUSY while another editor compiles the project. A Game.csproj that references Conjure.Managed but not Conjure.Ui (one written before Conjure.Ui existed) gains the Conjure.Ui reference first. Neither edit is an undo entry. Without a usable .NET SDK it answers NOT_AVAILABLE naming the version global.json asks for and Microsoft's download page.",
             "flags": [
                 "requires_project",
                 "async",
@@ -4250,7 +4250,7 @@
         },
         {
             "name": "script.create",
-            "summary": "Creates <project>/scripts/<Name>.cs from a template (Behaviour or Empty) and the Game.csproj when missing.",
+            "summary": "Creates assets://scripts/<Name>.cs from a template (Behaviour or Empty), and Game.csproj in the project's folder when it is missing.",
             "flags": [
                 "mutates",
                 "requires_project",
@@ -4295,7 +4295,7 @@
         },
         {
             "name": "script.delete",
-            "summary": "Deletes a script source (undo writes it back); project=true also removes the project file when no source is left.",
+            "summary": "Deletes a script with its .meta (undo writes both back). path is an asset path or relative to assets://scripts; project=true also removes an unchanged Game.csproj when no script is left.",
             "flags": [
                 "mutates",
                 "requires_project",
@@ -4356,7 +4356,7 @@
         },
         {
             "name": "script.list",
-            "summary": "The project's C# files, each with the classes it declares, read from the text: className as the runtime names it (Game.Swing, Game.Board+Cell for a class in a class), its line, whether it is partial, whether it is a script (a component can name it), and the fields the runtime knows of it. A script whose base class comes from a library counts once the runtime has loaded it. Constructors aren't checked: the runtime skips a class without a public one that takes no parameters. Classes in every branch of an #if are listed. A file that cannot be read has an error and no classes. loadedClasses are the script classes the runtime has loaded.",
+            "summary": "The C# files in the project's assets, each with its asset path and the classes it declares, read from the text: className as the runtime names it (Game.Swing, Game.Board+Cell for a class in a class), its line, whether it is partial, whether it is a script (a component can name it), and the fields the runtime knows of it. A script whose base class comes from a library counts once the runtime has loaded it. Constructors aren't checked: the runtime skips a class without a public one that takes no parameters. Classes in every branch of an #if are listed. A file that cannot be read has an error and no classes, and one that a build leaves out says why in notCompiled. loadedClasses are the script classes the runtime has loaded.",
             "flags": [
                 "requires_project",
                 "read_only"
@@ -4401,6 +4401,9 @@
                                 },
                                 "error": {
                                     "type": "string"
+                                },
+                                "notCompiled": {
+                                    "type": "string"
                                 }
                             }
                         }
@@ -4416,7 +4419,7 @@
         },
         {
             "name": "script.read",
-            "summary": "Reads a script source (path relative to <project>/scripts).",
+            "summary": "Reads a script: an asset path (assets://enemies/Slime.cs), or a path relative to assets://scripts.",
             "flags": [
                 "requires_project",
                 "read_only"
@@ -4447,7 +4450,7 @@
         },
         {
             "name": "script.reload",
-            "summary": "Reloads the game assembly (hot reload) through the script runtime; a relative assembly path is relative to the project root. Without one it loads the output of the last script.compile that succeeded (scripts/bin/<configuration>/Game.dll); before any such build it reloads the assembly already loaded, or the Debug output when none is.",
+            "summary": "Reloads the game assembly (hot reload) through the script runtime; a relative assembly path is relative to the project root. Without one it loads the output of the last script.compile that succeeded (.conjure/scripts/bin/<configuration>/Game.dll); before any such build it reloads the assembly already loaded, or the Debug output when none is.",
             "flags": [
                 "requires_project"
             ],
@@ -4477,7 +4480,7 @@
         },
         {
             "name": "script.write",
-            "summary": "Writes a script source inside <project>/scripts (creating it when new).",
+            "summary": "Writes a script anywhere in the project's assets, creating it when new: path is an asset path (assets://enemies/Slime.cs) or relative to assets://scripts. A new script gets its .meta like any asset; meta is the text of the .meta to give it, which the undo of script.delete sends.",
             "flags": [
                 "mutates",
                 "requires_project",
@@ -4491,6 +4494,9 @@
                         "type": "string"
                     },
                     "source": {
+                        "type": "string"
+                    },
+                    "meta": {
                         "type": "string"
                     }
                 },
@@ -4944,7 +4950,7 @@
         },
         {
             "name": "ui.generate",
-            "summary": "Writes the C# of the project's UI documents into scripts/Generated/UI (a facade per contract, UiInstances.g.cs, GlobalUsings.g.cs, ui_contracts.json) and removes generated files no document makes any more; an existing scripts/Game.csproj without a Conjure.Ui reference gains one. All or nothing: any problem (two documents with one contract name is UI_CONTRACT_NAME_TAKEN, naming both files) writes nothing and lists every problem in details.diagnostics. One undo entry; a generation that changes nothing records none. restore is the form undo and redo send.",
+            "summary": "Writes the C# of the project's UI documents (a facade per contract, UiInstances.g.cs, GlobalUsings.g.cs, ui.contracts.json) and removes generated files no document makes any more. The files go where the last generation's ui.contracts.json lies, or into assets://scripts/Generated/UI; two such files are refused. An existing Game.csproj without a Conjure.Ui reference gains one. All or nothing: any problem (two documents with one contract name is UI_CONTRACT_NAME_TAKEN, naming both files) writes nothing and lists every problem in details.diagnostics. One undo entry; a generation that changes nothing records none. restore is the form undo and redo send.",
             "flags": [
                 "mutates",
                 "requires_project",
@@ -5548,5 +5554,5 @@
         "UNDO_TOO_LARGE",
         "INTERNAL"
     ],
-    "schemaHash": "ffc04e676b2d9daa"
+    "schemaHash": "799518890384340b"
 }

@@ -886,6 +886,43 @@ namespace conjure::editor::support {
         }
     }
 
+    core::result<void> take_up_returned_source(
+      assets::asset_database &database,
+      const assets::asset_id &id
+    ) {
+        const std::optional<assets::asset_record> record = database.find(id);
+        const std::optional<std::string> filePath = database.file_path_of(id);
+        if (!record.has_value() || !filePath.has_value() || record->is_sub_asset() ||
+            record->status != assets::asset_record_status::MISSING_SOURCE) {
+            return core::result<void>::success();
+        }
+        const core::result<void> present = database.mark_source_present(id);
+        if (!present.has_value()) {
+            return wrap(present.get_error());
+        }
+        const std::string metaPath = assets::meta_path_of(*filePath);
+        if (database.vfs().exists(metaPath)) {
+            return core::result<void>::success();
+        }
+        assets::asset_meta meta = {};
+        meta.id = id;
+        for (const assets::asset_record &other : database.records()) {
+            if (other.parentId == id) {
+                meta.subAssets.push_back({.subPath = other.subPath, .id = other.id});
+            }
+        }
+        const core::result<void> written = assets::write_asset_meta(database.vfs(), metaPath, meta);
+        if (!written.has_value()) {
+            return wrap(written.get_error());
+        }
+        if (record->importerId.empty()) {
+            return core::result<void>::success();
+        }
+        // Named after the table is there: set_importer keeps it and fills in the importer's default settings.
+        const core::result<void> named = database.set_importer(id, record->importerId);
+        return named.has_value() ? core::result<void>::success() : core::result<void>(wrap(named.get_error()));
+    }
+
     core::result<void> import_now(
       editor_context &context,
       assets::asset_database &database,

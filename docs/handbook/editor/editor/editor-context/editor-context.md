@@ -381,7 +381,7 @@ class CONJURE_API editor_context
 
 <div class="function-declaration" id="function-last-script-configuration-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> std::string &amp;last_script_configuration() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The build configuration of the last <code>script.compile</code> that succeeded (&quot;Debug&quot; until one did, and again after a <code>project.open</code>). Once one succeeded (<code>script_build_succeeded</code>), <code>script.reload</code> without an assembly loads scripts/bin/&lt;configuration&gt;/Game.dll; before, it reloads the assembly already loaded, and this configuration&#x27;s output only when none is.</p>
+<p>The build configuration of the last <code>script.compile</code> that succeeded (&quot;Debug&quot; until one did, and again after a <code>project.open</code>). Once one succeeded (<code>script_build_succeeded</code>), <code>script.reload</code> without an assembly loads .conjure/scripts/bin/&lt;configuration&gt;/Game.dll; before, it reloads the assembly already loaded, and this configuration&#x27;s output only when none is.</p>
 
 #### `module_consumer` {#function-module-consumer}
 

@@ -9,7 +9,7 @@
   "expect": {
     "ok": true,
     "result": {
-      "path": "CellBehaviour.cs",
+      "path": "assets://scripts/CellBehaviour.cs",
       "className": "Game.CellBehaviour"
     }
   }

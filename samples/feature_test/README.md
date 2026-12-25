@@ -2,13 +2,13 @@
 
 The sample project whose C# scripts exercise the engine's features and the scripting API, each reporting counted
 checks through `Conjure.Diagnostics.Check` (design: `docs/design/08_testing.md` 7.2). It holds data and scripts, no
-C++: `CMakeLists.txt` builds `scripts/` into `Game.dll` (`conjure_managed_feature_test_scripts`) against this tree's
+C++: `CMakeLists.txt` builds the scripts into `Game.dll` (`conjure_managed_feature_test_scripts`) against this tree's
 managed SDK.
 
 ## Staging: never open it in place
 
-Opening a project writes into it: `.meta` sidecars, a `.conjure/` folder and, through `script.compile`, a
-`scripts/obj/` folder. Tests and editor sessions therefore stage a copy into a scratch folder and never open this one
+Opening a project writes into it: `.meta` sidecars and a `.conjure/` folder, which also takes what
+`script.compile` builds. Tests and editor sessions therefore stage a copy into a scratch folder and never open this one
 in place. `conjure::testing::stage_sample_project` (`tests/support/engine/include/conjure/testing/sample_project.h`)
 makes the copy: it leaves out `.conjure/`, `bin/`, `obj/` and the top-level `commands/`, and adds the downloaded
 assets below, the built `Game.dll` (into `managed/`) and the built `sample_plugin` (into `modules/sample_plugin/`).
@@ -42,8 +42,8 @@ Each file under `assets/` has its committed `.meta` beside it.
 
 ## Scripts
 
-`scripts/` holds `Game.csproj`, a byte copy of the game template, and one C# file per script; `CMakeLists.txt` lists
-every file. Each reporting script derives from `FeatureScript`, which counts its updates, and reports each check once,
+`assets/scripts/` holds one C# file per script, and `CMakeLists.txt` lists every file. `Game.csproj`, which compiles
+them, is a byte copy of the game template. Each reporting script derives from `FeatureScript`, which counts its updates, and reports each check once,
 on a fixed update, through `FeatureCheck`. Among them:
 
 - `EventBus.cs`, `EventSender.cs` and `EventReceiver.cs`: the managed API has no custom-event API, so the sample keeps
@@ -77,7 +77,7 @@ on a fixed update, through `FeatureCheck`. Among them:
   change to the document's contract changes its hash, so the facade must be updated with it.
 
 In an editor session on a staged copy, **Assets > Compile scripts** sends `script.compile`, which builds
-`scripts/Game.csproj` into `scripts/bin/<configuration>/Game.dll` (Debug unless the command names another
+`Game.csproj` into `.conjure/scripts/bin/<configuration>/Game.dll` (Debug unless the command names another
 configuration), and, once the build succeeded, `script.reload`, which loads that build. The staged `project.json`
 still names `managed/Game.dll` as its `scripting.assembly`, and `script.compile` never writes that file, so the reload
 logs a WARN that the next start loads `managed/Game.dll`, not this build: a fresh start of the staged copy loads the

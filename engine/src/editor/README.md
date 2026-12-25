@@ -172,8 +172,8 @@ ui/panels/             one file per panel; toolbar_panel is the fixed strip unde
    entry guids of added or duplicated members of the applied prefab and leaves nested links alone.
    Apply refuses an instance whose root link no longer names the root entry of its asset (#395).
    Changing the markers dirties the edit scene.
-   Script history checks the resolved path and only removes a generated Game.csproj while it holds the
-   original template. UI creation checks the document, registry and project settings together.
+   Script history checks the resolved path, brings a script's `.meta` back with it, and only removes a
+   generated Game.csproj while it holds the original template. UI creation checks the document, registry and project settings together.
    An unreadable file is retryable until some part of the step has run. After that, history warns and
    skips that member in both directions. A drag merges only continuous edits of the same file and command.
    History cleans up stale records without asking about references. A folder holding a protected file
@@ -684,10 +684,12 @@ Handbook: `user-interface.md`, "The shell" and "The Scene and Game pictures".
 ## Generated UI code
 
 `core/game_ui/game_ui_codegen` (docs/design/19_ui_system.md 8.1, 8.2) turns the contracts of a project's UI documents
-into C# under `<project>/scripts/Generated/UI/`, which `Game.csproj` compiles with the game's scripts: one facade
+into C# in the project's assets, which `Game.csproj` compiles with the game's scripts: one facade
 struct per contract (`<Contract>.g.cs`, a property per exposed property, a `UiEvent` per declared event, the contract
 hash every call passes), `UiInstances.g.cs` (one C# 14 extension property of `UiInstances` per registration),
-`GlobalUsings.g.cs` (the `RootNamespace` of `Game.csproj`) and the manifest `ui_contracts.json`. `generate_game_ui`
+`GlobalUsings.g.cs` (the `RootNamespace` of `Game.csproj`) and the manifest `ui.contracts.json`. The first generation
+goes to `assets://scripts/Generated/UI`; later ones go where the manifest lies, so the folder can be moved like any
+other, and two folders with a manifest refuse the generation, since every class would compile twice. `generate_game_ui`
 is pure and all or nothing: a broken document, a contract name two documents share or a reserved one
 (`UI_CONTRACT_NAME_TAKEN`; the namespaces `Conjure` and `System` and every public top-level non-generic type name of the
 SDK are reserved, because a facade in the root namespace would hide them from the game's scripts, and a test holds that
@@ -733,7 +735,7 @@ made while `ui.registry` is empty also writes `assets://ui/project.uiregistry.js
 `ui.default_font` when that is empty too), `ui.get` (the tree or the text and its revision, a hash of the bytes),
 `ui.edit` (ops applied all or nothing against `expectedRevision`, then checked with `ui::parse_ui_contract`,
 with a loaded document refreshed on edit, undo and redo) and
-`ui.generate` (the generator above into `scripts/Generated/UI`, plus a `Conjure.Ui` reference in an existing
+`ui.generate` (the generator above, plus a `Conjure.Ui` reference in an existing
 `Game.csproj`; its undo and redo are its own `restore` form). `script.compile` adds the same reference, outside the undo
 history, to a `Game.csproj` written before Conjure.Ui existed, as export step 3 does
 (`engine::add_ui_reference_to_game_project`, `conjure/engine/export.h`): `Conjure.Managed` names types that moved to

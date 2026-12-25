@@ -984,11 +984,11 @@ namespace {
     }
 
     /// <summary>
-    /// <project>/scripts as the build names it: the project's own root, UTF-8 with forward slashes.
+    /// The project's folder as the build names it: UTF-8 with forward slashes.
     /// </summary>
-    [[nodiscard]] std::string scripts_text(editor_test::headless_editor &editor) {
+    [[nodiscard]] std::string project_text(editor_test::headless_editor &editor) {
         REQUIRE(editor.context().project() != nullptr);
-        return support::utf8_from_path(editor.context().project()->root_directory() / "scripts");
+        return support::utf8_from_path(editor.context().project()->root_directory());
     }
 
     /// <summary>
@@ -1032,7 +1032,7 @@ namespace {
 
     /// <summary>
     /// Opens Script errors the way a failed build does: Assets > Compile scripts, whose request the stand-in of
-    /// park_script_compile (installed first, with a scripts/Game.csproj there) holds in 'parked', answered
+    /// park_script_compile (installed first, with a script there) holds in 'parked', answered
     /// COMPILE_FAILED with one diagnostic per message, in order, each an error in Mover.cs at 3,1 (so each line reads
     /// "Mover.cs(3,1): <message>"). Requires the dialog up afterwards.
     /// </summary>
@@ -3123,7 +3123,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK(editor.context().revision() == revision);
 
         // Playing, with an entity selected: the File menu's project and scene dialogs and Create prefab (an
-        // editing-state command) wait for Stop. Compile scripts, playing or not, waits for a scripts/Game.csproj,
+        // editing-state command) wait for Stop. Compile scripts, playing or not, waits for a script in the assets,
         // which this project has not got: had it acted, script.compile's refusal would be up as a message.
         select_only(editor, kept);
         (void) editor.ok("play.start");
@@ -5646,7 +5646,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
       "and 150 % [kit_conformance]") {
         editor_test::headless_editor editor = {};
         // Assets and Entity open with their script and prefab items enabled: an entity selected, and (with the
-        // scripting module) the scripts/Game.csproj Compile scripts needs.
+        // scripting module) the script Compile scripts needs.
         select_only(editor, editor.create_entity("Selected"));
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
         (void) editor.ok("script.create", core::json::object({{"name", "Mover"}}));
@@ -5895,7 +5895,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         REQUIRE(answer->id.root().is_string());
         CHECK(answer->id.root().as_string().starts_with(std::format("ui-{}-", command)));
         CHECK(editor.scene().world().entity_count() == entities);
-        CHECK_FALSE(std::filesystem::exists(editor.project_directory() / "scripts" / "1x.cs"));
+        CHECK_FALSE(std::filesystem::exists(editor.project_directory() / "assets" / "scripts" / "1x.cs"));
     }
 
     TEST_CASE("tracked_command - a parked prefab.create waits, then answers ok with its path once the prefab loaded") {
@@ -6082,9 +6082,9 @@ TEST_SUITE("editor/ui/editor_workspace") {
     TEST_CASE("editor_workspace - New script writes the class named in its dialog and keeps a refusal in it") {
         constexpr const char *SCRIPT_DIALOG = "new_script";
         constexpr std::string_view HINT =
-          "A C# class name: the script is saved as scripts/<name>.cs in the Game namespace.";
+          "A C# class name. The script is saved as assets/scripts/<name>.cs in the Game namespace.";
         editor_test::headless_editor editor = {};
-        const std::filesystem::path scripts = editor.project_directory() / "scripts";
+        const std::filesystem::path scripts = editor.project_directory() / "assets" / "scripts";
         editor_workspace workspace = {};
         set_up(editor, workspace);
         imgui_frame_scope scope{};
@@ -6123,15 +6123,15 @@ TEST_SUITE("editor/ui/editor_workspace") {
             const kit::record_item *problem = find_text(kit::widget_kind::LABEL, workspace.dialog_problem());
             REQUIRE(problem != nullptr);
             CHECK(problem->text == kit::colour_token::ERR);
-            CHECK_FALSE(std::filesystem::exists(scripts / "Game.csproj"));
+            CHECK_FALSE(std::filesystem::exists(editor.project_directory() / "Game.csproj"));
         }
 
         // A name with white space around it is the class it names: Mover.cs from the Behaviour template, in the Game
-        // namespace, with the project file beside it; the dialog closes.
+        // namespace, with the project file in the project's folder; the dialog closes.
         type_into_dialog(editor, workspace, scope, SCRIPT_DIALOG, "name", " Mover ", true);
         CHECK_FALSE(popup_open(editor, workspace, scope, SCRIPT_DIALOG));
         REQUIRE(std::filesystem::is_regular_file(scripts / "Mover.cs"));
-        CHECK(std::filesystem::is_regular_file(scripts / "Game.csproj"));
+        CHECK(std::filesystem::is_regular_file(editor.project_directory() / "Game.csproj"));
         const std::string mover = editor_test::read_text_file(scripts / "Mover.cs");
         CHECK(mover.find("namespace Game;") != std::string::npos);
         CHECK(mover.find("public sealed class Mover : ScriptBehaviour") != std::string::npos);
@@ -6181,7 +6181,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK(std::filesystem::exists(scripts / "Mover.cs"));
         (void) editor.ok("history.undo");
         CHECK_FALSE(std::filesystem::exists(scripts / "Mover.cs"));
-        CHECK_FALSE(std::filesystem::exists(scripts / "Game.csproj"));
+        CHECK_FALSE(std::filesystem::exists(editor.project_directory() / "Game.csproj"));
     }
 
     TEST_CASE("editor_workspace - New script works while playing, and the script stays after Stop") {
@@ -6201,11 +6201,11 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK(workspace.dialog_problem().empty());
         CHECK_FALSE(popup_open(editor, workspace, scope, "new_script"));
         (void) editor.ok("play.stop");
-        CHECK(std::filesystem::is_regular_file(editor.project_directory() / "scripts" / "Runner.cs"));
+        CHECK(std::filesystem::is_regular_file(editor.project_directory() / "assets" / "scripts" / "Runner.cs"));
     }
 
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
-    TEST_CASE("editor_workspace - Compile scripts waits for a script project and for the build that runs [scripting]"
+    TEST_CASE("editor_workspace - Compile scripts waits for a script and for the build that runs [scripting]"
       * doctest::timeout(60)) {
         editor_test::headless_editor editor = {};
         editor_workspace workspace = {};
@@ -6223,7 +6223,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
             CHECK_FALSE(popup_open(editor, workspace, scope, "message"));
         };
 
-        // No scripts/Game.csproj yet: disabled, and an activation by its id starts nothing.
+        // No script yet: disabled, and an activation by its id starts nothing.
         CHECK_FALSE(compile_enabled());
         {
             const testing::log_capture logs;
@@ -6232,7 +6232,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
             CHECK(logs.count(core::log_level::WARN) == 0);
         }
 
-        // script.create writes the project file: enabled.
+        // The first script enables it.
         (void) editor.ok("script.create", core::json::object({{"name", "Mover"}}));
         CHECK(compile_enabled());
 
@@ -6266,10 +6266,10 @@ TEST_SUITE("editor/ui/editor_workspace") {
         editor_test::headless_editor editor = {};
         (void) editor.ok("script.create", core::json::object({{"name", "Mover"}}));
         const testing::temp_directory tools("editor_workspace_compile_errors");
-        const std::string scripts = scripts_text(editor);
+        const std::string project = project_text(editor);
         editor_test::use_fake_dotnet(editor, tools, std::format(
-          "when build echo-exit 1 {0}/Mover.cs(3,1): error CS1002: ; expected [{0}/Game.csproj]\n",
-          scripts
+          "when build echo-exit 1 {0}/assets/scripts/Mover.cs(3,1): error CS1002: ; expected [{0}/Game.csproj]\n",
+          project
         ));
         editor_workspace workspace = {};
         set_up(editor, workspace);
@@ -6283,15 +6283,15 @@ TEST_SUITE("editor/ui/editor_workspace") {
         REQUIRE(popup_open(editor, workspace, scope, "script_errors"));
         CHECK(workspace.script_error_count() == 1);
         CHECK(label_contains("The build found 1 error(s) and 0 warning(s)."));
-        // One LOG row: the file relative to scripts/ with its line and column, then the compiler's message, in the
+        // One LOG row: the file relative to the project with its line and column, then the compiler's message, in the
         // error colour.
         const std::vector<const kit::record_item *> rows = dialog_log_rows("script_errors");
         REQUIRE(rows.size() == 1);
         const std::string_view text = kit::current()->record().text_of(*rows[0]);
         CAPTURE(text);
-        CHECK(text.find("Mover.cs(3,1)") != std::string_view::npos);
+        CHECK(text.find("assets/scripts/Mover.cs(3,1)") != std::string_view::npos);
         CHECK(text.find("; expected") != std::string_view::npos);
-        CHECK(text.find(scripts) == std::string_view::npos);
+        CHECK(text.find(project) == std::string_view::npos);
         CHECK(rows[0]->text == kit::colours_of(core::log_level::ERR).message);
         // Close closes it; the count stays until the next compile.
         click_dialog_button(editor, workspace, scope, "script_errors", "confirm");
@@ -6305,7 +6305,8 @@ TEST_SUITE("editor/ui/editor_workspace") {
         (void) editor.ok("script.create", core::json::object({{"name", "Mover"}}));
         // What the build writes, there before the fake one runs; the null runtime loads any file. Loaded once first,
         // so the menu's script.reload is a reload.
-        const std::filesystem::path assembly = editor.project_directory() / "scripts" / "bin" / "Debug" / "Game.dll";
+        const std::filesystem::path assembly =
+          editor.project_directory() / ".conjure" / "scripts" / "bin" / "Debug" / "Game.dll";
         std::filesystem::create_directories(assembly.parent_path());
         {
             std::ofstream file(assembly, std::ios::binary | std::ios::trunc);
@@ -6314,7 +6315,8 @@ TEST_SUITE("editor/ui/editor_workspace") {
         }
         const u64 before = editor.ok("script.reload").root()["reloadCount"].as_u64();
         const testing::temp_directory tools("editor_workspace_compile_success");
-        editor_test::use_fake_dotnet(editor, tools, "when build exit 0\n");
+        editor_test::use_building_dotnet(editor, tools);
+        editor_test::write_build_list(editor);
         editor_workspace workspace = {};
         set_up(editor, workspace);
         imgui_frame_scope scope{};
@@ -6330,7 +6332,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK_FALSE(popup_open(editor, workspace, scope, "script_errors"));
         CHECK_FALSE(popup_open(editor, workspace, scope, "message"));
         CHECK(workspace.script_error_count() == 0);
-        CHECK(logs.contains(core::log_level::INFO, "Scripts compiled: 0 error(s), 0 warning(s) in "));
+        CHECK(logs.contains(core::log_level::INFO, "Scripts compiled in "));
         // The menu's reload, then this one.
         CHECK(editor.ok("script.reload").root()["reloadCount"].as_u64() == before + 2);
     }
@@ -6370,8 +6372,8 @@ TEST_SUITE("editor/ui/editor_workspace") {
         click_menu(editor, workspace, scope, "Assets", "Compile scripts");
         REQUIRE(parked.is_valid());
 
-        // A file inside scripts/ is shown relative to it; one elsewhere, a tool's name or none as the build gave it.
-        const std::string scripts = scripts_text(editor);
+        // A file of the project is shown relative to it; one elsewhere, a tool's name or none as the build gave it.
+        const std::string scripts = project_text(editor) + "/assets/scripts";
         const std::string outside = support::utf8_from_path(editor.project_directory().parent_path() / "Other.cs");
         core::json::document diagnostics = core::json::document::array();
         diagnostics.push_back(compile_diagnostic(scripts + "/Mover.cs", 3, 1, true, "CS1002", "; expected"));
@@ -6384,8 +6386,8 @@ TEST_SUITE("editor/ui/editor_workspace") {
         }
         // A row reads its level, its code (the category column), then its location and message.
         const std::array<std::string, 5> expected = {
-            "CS1002 Mover.cs(3,1): ; expected",
-            "CS0168 sub/Timer.cs(7): unused",
+            "CS1002 assets/scripts/Mover.cs(3,1): ; expected",
+            "CS0168 assets/scripts/sub/Timer.cs(7): unused",
             "MSB1009 MSBUILD: no project",
             "NU1101 no package",
             "CS0246 " + outside + "(1,2): no type",
@@ -6495,11 +6497,21 @@ TEST_SUITE("editor/ui/editor_workspace") {
                 const testing::log_capture logs;
                 {
                     const editor_test::info_log_scope infoLines = {};
-                    parked.succeed(core::json::object({{"errors", 0}, {"warnings", 2}, {"durationMs", 1500.0}}));
+                    core::json::document diagnostics = core::json::document::array();
+                    diagnostics.push_back(compile_diagnostic("Mover.cs", 7, 5, false, "CS0168", "unused"));
+                    diagnostics.push_back(compile_diagnostic("Door.cs", 9, 0, false, "CS0219", "never read"));
+                    parked.succeed(core::json::object({
+                      {"errors", 0},
+                      {"warnings", 2},
+                      {"diagnostics", diagnostics},
+                      {"durationMs", 1500.0},
+                    }));
                     pump_answer(editor, workspace, scope);
                 }
                 // Logged at once; the reload's refusal waits.
-                CHECK(logs.contains(core::log_level::INFO, "Scripts compiled: 0 error(s), 2 warning(s) in 1.5 s"));
+                CHECK(logs.contains(core::log_level::INFO, "Scripts compiled in 1.5 s."));
+                CHECK(logs.contains(core::log_level::WARN, "Mover.cs(7,5): CS0168 unused"));
+                CHECK(logs.contains(core::log_level::WARN, "Door.cs(9): CS0219 never read"));
                 opened = "message";
                 shown = "run script.compile first";
             }
@@ -6666,7 +6678,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         REQUIRE(popup_open(editor, workspace, scope, "new_script"));
         type_into_dialog(editor, workspace, scope, "new_script", "name", "Timer", true);
         CHECK(workspace.dialog_problem().empty());
-        CHECK(std::filesystem::is_regular_file(editor.project_directory() / "scripts" / "Timer.cs"));
+        CHECK(std::filesystem::is_regular_file(editor.project_directory() / "assets" / "scripts" / "Timer.cs"));
     }
 #endif
 

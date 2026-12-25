@@ -57,6 +57,7 @@ namespace {
 
     // The folder of the staging directory the commands compile in when the settings name no artifacts directory.
     constexpr std::string_view STAGING_ARTIFACTS = "artifacts";
+    constexpr std::string_view COMPILED_SCRIPTS_FILE_NAME = "compiled.txt";
 
     // Code sweep B3-DL1-EXPORT-XML: the extension of the XML documentation file the compiler writes beside an
     // assembly (GenerateDocumentationFile) and the extension of that assembly. Both are compared without regard to
@@ -333,6 +334,10 @@ std::filesystem::path managed_export_staging::artifacts_directory() const {
     return mDirectory / STAGING_ARTIFACTS;
 }
 
+std::filesystem::path managed_export_staging::compiled_scripts() const {
+    return mDirectory / COMPILED_SCRIPTS_FILE_NAME;
+}
+
 std::vector<std::pair<std::string, std::string>> conjure::engine::managed_export_environment() {
     return {{"DOTNET_CLI_TELEMETRY_OPTOUT", "1"}, {"DOTNET_NOLOGO", "1"}, {"MSBUILDNODEREUSE", "0"}};
 }
@@ -343,7 +348,8 @@ std::vector<std::vector<std::string>> conjure::engine::managed_export_commands(
   const std::filesystem::path &managedDirectory,
   const std::filesystem::path &sourceRootsTargets,
   const std::filesystem::path &artifactsDirectory,
-  const std::filesystem::path &prebuiltSdkDirectory
+  const std::filesystem::path &prebuiltSdkDirectory,
+  const script_check &scripts
 ) {
     // MSBuild resolves a relative property value against the directory of each project it builds, while dotnet
     // resolves -o against its working directory: relative paths would send ConjureManagedDir, the import and the
@@ -399,6 +405,12 @@ std::vector<std::vector<std::string>> conjure::engine::managed_export_commands(
         // references it where it was installed.
         "-p:ConjureManagedDir=" + property_value(prebuilt ? prebuiltSdkDirectory : managedDirectory),
     };
+    if (!scripts.assetsFolder.empty()) {
+        build.push_back("-p:ConjureAssetsDir=" + property_value(std::filesystem::path(
+          std::u8string(scripts.assetsFolder.begin(), scripts.assetsFolder.end())
+        )));
+        build.push_back("-p:ConjureBuildList=" + property_value(scripts.compiledList));
+    }
     map_source_roots(build, sourceRootsTargets);
     if (!scripting.exportDebugSymbols) {
         strip_debug_symbols(build);

@@ -896,7 +896,7 @@ def stage_game_assembly(editor: pathlib.Path, sample: pathlib.Path, project: pat
     without its scripts running would be wrong, so the page fails."""
     built = editor.parent / "samples" / sample.name / "managed"
     if not (built / GAME_ASSEMBLY_FILES[0]).is_file():
-        if not (sample / "scripts").is_dir():
+        if not any((sample / "assets").rglob("*.cs")):
             return
         raise ValueError(f"{editor.parent} holds no samples/{sample.name}/managed/{GAME_ASSEMBLY_FILES[0]}, so the "
                          f"scripts of {sample.name} would not run in the pictures: build its "

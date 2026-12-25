@@ -1,7 +1,9 @@
 #include "conjure/engine/project_scripts.h"
 
+#include "engine/game_project_template.h"
 #include "engine/managed_build_targets.h"
 
+#include "conjure/assets/asset_database.h"
 #include "conjure/core/assert.h"
 #include "conjure/core/error.h"
 #include "conjure/core/hash.h"
@@ -9,6 +11,7 @@
 #include "conjure/core/json/value.h"
 #include "conjure/core/native_path.h"
 #include "conjure/core/string_utils.h"
+#include "conjure/core/vfs/path_utils.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -16,6 +19,7 @@
 #include <iterator>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <system_error>
 #include <utility>
@@ -25,14 +29,38 @@ namespace {
     using namespace conjure::engine;
 
     constexpr std::string_view SCRIPTS_FOLDER_NAME = "scripts";
+    constexpr std::string_view STATE_FOLDER_NAME = ".conjure";      // the project's folder for the editor's own files
+    constexpr std::string_view BUILD_PROPS_FILE_NAME = "Conjure.props";
+    constexpr std::string_view PROJECT_ASSETS_MOUNT = "assets";
     constexpr std::string_view BUILD_FOLDER_NAME = "bin";
     constexpr std::string_view INTERMEDIATE_FOLDER_NAME = "obj";
     constexpr std::string_view GAME_ASSEMBLY_FILE_NAME = "Game.dll";
     constexpr std::string_view SCRIPT_EXTENSION = ".cs";
+    constexpr usize MAX_NAMED_FILES = 5;                            // in one sentence
+    constexpr usize MAX_NAMED_PLACES = 3;                           // with a sentence for each
 
-    [[nodiscard]] bool is_build_folder_name(const std::filesystem::path &name) {
-        return name == std::filesystem::path(BUILD_FOLDER_NAME) ||
-          name == std::filesystem::path(INTERMEDIATE_FOLDER_NAME);
+    // What a pattern in a project file matches: letters of either case on Windows only.
+#if defined(_WIN32)
+    constexpr bool ANY_CASE = true;
+#else
+    constexpr bool ANY_CASE = false;
+#endif
+
+    [[nodiscard]] std::string generic_utf8(const std::filesystem::path &path) {
+        const std::u8string text = path.generic_u8string();
+        return std::string(text.begin(), text.end());
+    }
+
+    [[nodiscard]] std::filesystem::path path_of(std::string_view text) {
+        return std::filesystem::path(std::u8string(text.begin(), text.end()));
+    }
+
+    [[nodiscard]] bool matches(std::string_view name, std::string_view pattern) {
+        return ANY_CASE ? core::str::iequals(name, pattern) : name == pattern;
+    }
+
+    [[nodiscard]] bool is_build_folder_name(std::string_view name) {
+        return matches(name, BUILD_FOLDER_NAME) || matches(name, INTERMEDIATE_FOLDER_NAME);
     }
 
     /// <summary>
@@ -40,8 +68,168 @@ namespace {
     /// </summary>
     [[nodiscard]] bool is_script_file(const core::vfs::native_entry &entry) {
         std::error_code ignored = {};
-        return entry.path.extension() == std::filesystem::path(SCRIPT_EXTENSION) &&
+        return matches(generic_utf8(entry.path.extension()), SCRIPT_EXTENSION) &&
           std::filesystem::is_regular_file(core::native_path(entry.path), ignored);
+    }
+
+    enum class build_folders : u8 {
+        AT_THE_TOP,     // where the project file of the old scripts folder kept them
+        ANYWHERE,
+    };
+
+    struct found_scripts {
+        std::vector<std::filesystem::path> scripts = {};
+        std::vector<std::filesystem::path> folderLinks = {};    // none is followed
+    };
+
+    /// <summary>
+    /// Every C# file below 'folder' in no order, without those in bin and obj where 'skipped' names them.
+    /// </summary>
+    [[nodiscard]] core::result<found_scripts> walk_scripts(
+      const std::filesystem::path &folder,
+      unreadable_folders unreadable,
+      build_folders skipped
+    ) {
+        found_scripts found = {};
+        std::error_code ignored = {};
+        if (!std::filesystem::is_directory(core::native_path(folder), ignored)) {
+            return found;
+        }
+        std::vector<std::filesystem::path> open = {folder};
+        while (!open.empty()) {
+            const std::filesystem::path current = std::move(open.back());
+            open.pop_back();
+            const auto entries = core::vfs::list_native_directory(current);
+            if (!entries.has_value()) {
+                if (unreadable == unreadable_folders::SKIP) {
+                    continue;
+                }
+                return core::error(
+                  core::error_code::IO_FAILURE,
+                  std::format("cannot list '{}': {}", generic_utf8(folder), entries.get_error().message())
+                );
+            }
+            for (const core::vfs::native_entry &entry : entries.value()) {
+                const bool isFolder = entry.kind == core::vfs::native_entry_kind::DIRECTORY;
+                const bool isFolderLink = entry.kind == core::vfs::native_entry_kind::LINK &&
+                  std::filesystem::is_directory(core::native_path(entry.path), ignored);
+                if (isFolder || isFolderLink) {
+                    const bool isSkipped = (skipped == build_folders::ANYWHERE || current == folder) &&
+                      is_build_folder_name(generic_utf8(entry.path.filename()));
+                    if (!isSkipped) {
+                        (isFolder ? open : found.folderLinks).push_back(entry.path);
+                    }
+                } else if (is_script_file(entry)) {
+                    found.scripts.push_back(entry.path);
+                }
+            }
+        }
+        return found;
+    }
+
+    /// <summary>
+    /// True when a build that follows the linked folder 'link' would find a script in it.
+    /// </summary>
+    [[nodiscard]] bool leads_to_scripts(const std::filesystem::path &link) {
+        std::set<std::filesystem::path> seen = {};
+        std::vector<std::filesystem::path> open = {link};
+        while (!open.empty()) {
+            const std::filesystem::path current = std::move(open.back());
+            open.pop_back();
+            std::error_code ignored = {};
+            // A link in there may lead back to a folder above it.
+            if (!seen.insert(core::canonical_path(current, ignored)).second) {
+                continue;
+            }
+            const core::result<found_scripts> found =
+              walk_scripts(current, unreadable_folders::SKIP, build_folders::ANYWHERE);
+            if (!found.has_value()) {
+                continue;
+            }
+            if (!found.value().scripts.empty()) {
+                return true;
+            }
+            open.insert(open.end(), found.value().folderLinks.begin(), found.value().folderLinks.end());
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// What is wrong with the name of a file or folder on the way to a script; empty for a name every system can store
+    /// and an asset path can hold.
+    /// </summary>
+    [[nodiscard]] std::string name_problem(std::string_view name) {
+        const usize letter = name.find_first_of("#\\:*?\"<>|");    // '#' begins a sub-asset's name
+        if (letter != std::string_view::npos) {
+            return std::format("{} isn't allowed", name[letter]);
+        }
+        if (name.empty() || core::vfs::path_utils::is_portable_name(name)) {
+            return {};
+        }
+        if (name.ends_with('.') || name.ends_with(' ')) {
+            return std::format("a name can't end with a {}", name.ends_with('.') ? "dot" : "space");
+        }
+        const bool holdsControl = std::ranges::any_of(name, [](char character) {
+            const unsigned char value = static_cast<unsigned char>(character);
+            return value < 0x20 || value == 0x7F;
+        });
+        return holdsControl ? std::string("it holds a control character")
+                            : std::format("Windows keeps the name {} for itself", name);
+    }
+
+    /// <summary>
+    /// 'text' for an attribute or element of an MSBuild file, where it stands for itself.
+    /// </summary>
+    [[nodiscard]] std::string msbuild_text(std::string_view text) {
+        std::string escaped = {};
+        for (const char letter : text) {
+            switch (letter) {
+                case '%':
+                    escaped += "%25";
+                    break;
+                case '$':
+                    escaped += "%24";
+                    break;
+                case '@':
+                    escaped += "%40";
+                    break;
+                case ';':
+                    escaped += "%3B";
+                    break;
+                case '&':
+                    escaped += "&amp;";
+                    break;
+                case '<':
+                    escaped += "&lt;";
+                    break;
+                case '>':
+                    escaped += "&gt;";
+                    break;
+                case '"':
+                    escaped += "&quot;";
+                    break;
+                default:
+                    escaped += letter;
+                    break;
+            }
+        }
+        return escaped;
+    }
+
+    /// <summary>
+    /// What a build does with the script at 'relativePath', which ends in .cs in some spelling.
+    /// </summary>
+    [[nodiscard]] script_use use_of(std::string_view relativePath) {
+        usize start = 0;
+        for (usize end = relativePath.find('/'); end != std::string_view::npos; end = relativePath.find('/', start)) {
+            if (is_build_folder_name(relativePath.substr(start, end - start))) {
+                return script_use::IN_BUILD_FOLDER;
+            }
+            start = end + 1;
+        }
+        return ANY_CASE || relativePath.ends_with(SCRIPT_EXTENSION)
+          ? script_use::COMPILED
+          : script_use::ENDING_NOT_LOWER_CASE;
     }
 
     // The two kinds of lines managed_build.targets writes.
@@ -66,22 +254,6 @@ namespace {
     /// </summary>
     using hashes_by_name = std::map<std::string, u64>;
 
-    [[nodiscard]] std::string generic_utf8(const std::filesystem::path &path) {
-        const std::u8string text = path.generic_u8string();
-        return std::string(text.begin(), text.end());
-    }
-
-    [[nodiscard]] std::filesystem::path path_of(std::string_view text) {
-        return std::filesystem::path(std::u8string(text.begin(), text.end()));
-    }
-
-    [[nodiscard]] std::string note_name(const std::filesystem::path &projectRoot, const std::filesystem::path &file) {
-        const std::filesystem::path normal = file.lexically_normal();
-        const std::filesystem::path relative = normal.lexically_relative(projectRoot.lexically_normal());
-        const bool isBelow = !relative.empty() && *relative.begin() != std::filesystem::path("..");
-        return generic_utf8(isBelow ? relative : normal);
-    }
-
     [[nodiscard]] std::filesystem::path file_of(const std::filesystem::path &projectRoot, std::string_view noteName) {
         const std::filesystem::path path = path_of(noteName);
         return path.is_absolute() ? path : projectRoot / path;
@@ -90,6 +262,30 @@ namespace {
     [[nodiscard]] core::result<std::vector<std::byte>> read_bytes(const std::filesystem::path &file) {
         core::vfs::native_file_system folder(file.parent_path(), true);
         return folder.read_file(generic_utf8(file.filename()));
+    }
+
+    [[nodiscard]] core::result<void> write_if_changed(const std::filesystem::path &file, std::string_view text) {
+        const std::span<const std::byte> bytes = std::as_bytes(std::span(text));
+        const core::result<std::vector<std::byte>> present = read_bytes(file);
+        if (present.has_value() && std::ranges::equal(bytes, present.value())) {
+            return {};
+        }
+        return core::vfs::write_native_file_atomic(file, bytes);
+    }
+
+    /// <summary>
+    /// 'file' lies in 'folder' or below it, by its spelling.
+    /// </summary>
+    [[nodiscard]] bool lies_below(const std::filesystem::path &file, const std::filesystem::path &folder) {
+        const std::filesystem::path relative = file.lexically_normal().lexically_relative(folder.lexically_normal());
+        return !relative.empty() && *relative.begin() != std::filesystem::path("..");
+    }
+
+    [[nodiscard]] std::string note_name(const std::filesystem::path &projectRoot, const std::filesystem::path &file) {
+        const std::filesystem::path normal = file.lexically_normal();
+        return generic_utf8(
+          lies_below(file, projectRoot) ? normal.lexically_relative(projectRoot.lexically_normal()) : normal
+        );
     }
 
     [[nodiscard]] core::result<u64> hash_file(const std::filesystem::path &file) {
@@ -248,19 +444,72 @@ namespace {
     }
 }
 
-std::filesystem::path conjure::engine::scripts_folder(const std::filesystem::path &projectRoot) {
+core::result<std::string> conjure::engine::script_assets_folder(
+  const std::filesystem::path &projectRoot,
+  const std::filesystem::path &assetsRoot
+) {
+    const std::filesystem::path assets = (projectRoot / assetsRoot).lexically_normal();
+    std::string folder = generic_utf8(assets.lexically_relative(projectRoot.lexically_normal()));
+    while (folder.ends_with('/')) {
+        folder.pop_back();
+    }
+    if (folder.empty() || folder == "." || folder == ".." || folder.starts_with("../")) {
+        return core::error(
+          core::error_code::INVALID_STATE,
+          std::format(
+            "Scripts need an assets folder inside the project folder. project.json sets assets_root to '{}'.",
+            generic_utf8(assetsRoot)
+          )
+        );
+    }
+    return folder;
+}
+
+std::filesystem::path conjure::engine::default_scripts_folder(const std::filesystem::path &assetsDirectory) {
+    return assetsDirectory / std::filesystem::path(SCRIPTS_FOLDER_NAME);
+}
+
+std::filesystem::path conjure::engine::old_scripts_folder(const std::filesystem::path &projectRoot) {
     return projectRoot / std::filesystem::path(SCRIPTS_FOLDER_NAME);
 }
 
 std::filesystem::path conjure::engine::game_project_file(const std::filesystem::path &projectRoot) {
-    return scripts_folder(projectRoot) / std::filesystem::path(GAME_PROJECT_FILE_NAME);
+    return projectRoot / std::filesystem::path(GAME_PROJECT_FILE_NAME);
+}
+
+std::string conjure::engine::game_project_text(std::string_view assetsFolder) {
+    return core::str::replace_all(
+      detail::GAME_PROJECT_TEMPLATE,
+      "assets/**/",
+      std::format("{}/**/", msbuild_text(assetsFolder))
+    );
+}
+
+core::result<bool> conjure::engine::write_missing_game_project(
+  const std::filesystem::path &projectRoot,
+  std::string_view assetsFolder
+) {
+    const std::filesystem::path file = game_project_file(projectRoot);
+    std::error_code ignored = {};
+    // symlink_status: a link whose target is gone is still the person's file.
+    const std::filesystem::file_status status = std::filesystem::symlink_status(core::native_path(file), ignored);
+    if (std::filesystem::exists(status)) {
+        return false;
+    }
+    const std::string text = game_project_text(assetsFolder);
+    CONJURE_TRY(core::vfs::write_native_file_atomic(file, std::as_bytes(std::span(text))));
+    return true;
+}
+
+std::filesystem::path conjure::engine::script_artifacts_folder(const std::filesystem::path &projectRoot) {
+    return projectRoot / std::filesystem::path(STATE_FOLDER_NAME) / std::filesystem::path(SCRIPTS_FOLDER_NAME);
 }
 
 std::filesystem::path conjure::engine::script_build_folder(
   const std::filesystem::path &projectRoot,
   std::string_view configuration
 ) {
-    return scripts_folder(projectRoot) / std::filesystem::path(BUILD_FOLDER_NAME) /
+    return script_artifacts_folder(projectRoot) / std::filesystem::path(BUILD_FOLDER_NAME) /
       std::filesystem::path(configuration);
 }
 
@@ -271,52 +520,261 @@ std::filesystem::path conjure::engine::built_game_assembly(
     return script_build_folder(projectRoot, configuration) / std::filesystem::path(GAME_ASSEMBLY_FILE_NAME);
 }
 
-bool conjure::engine::is_script_build_output(const std::filesystem::path &relative) {
-    return std::distance(relative.begin(), relative.end()) > 1 && is_build_folder_name(*relative.begin());
+core::result<void> conjure::engine::write_script_build_props(
+  const std::filesystem::path &projectRoot,
+  const std::filesystem::path &managedDirectory
+) {
+    const std::string text = std::format(
+      "<Project>\n"
+      "  <!-- Written by the Conjure editor. Game.csproj reads it, so an IDE finds Conjure's DLLs. -->\n"
+      "  <PropertyGroup Condition=\"'$(ConjureManagedDir)' == ''\">\n"
+      "    <ConjureManagedDir>{}</ConjureManagedDir>\n"
+      "  </PropertyGroup>\n"
+      "</Project>\n",
+      msbuild_text(generic_utf8(managedDirectory))
+    );
+    return write_if_changed(
+      script_artifacts_folder(projectRoot) / std::filesystem::path(BUILD_PROPS_FILE_NAME),
+      text
+    );
+}
+
+std::vector<project_script> conjure::engine::find_project_scripts(
+  const assets::asset_database &database,
+  const std::filesystem::path &assetsDirectory
+) {
+    std::vector<project_script> scripts = {};
+    const std::span<const assets::asset_mount> mounts = database.mounts();
+    for (const assets::asset_record &record : database.records()) {
+        const bool isScript = !record.is_sub_asset() &&
+          record.status != assets::asset_record_status::MISSING_SOURCE &&
+          core::str::iends_with(record.relativePath, SCRIPT_EXTENSION) &&
+          mounts[record.mountIndex].name == PROJECT_ASSETS_MOUNT && !database.is_shadowed(record.id);
+        if (isScript) {
+            std::filesystem::path file = assetsDirectory / path_of(record.relativePath);
+            // A copy that brought its .meta along and a script with a damaged .meta are compiled too.
+            const u64 hash = record.sourceHash != 0 ? record.sourceHash : hash_if_readable(file).value_or(0);
+            scripts.push_back({
+              record.id,
+              assets::make_asset_path(PROJECT_ASSETS_MOUNT, record.relativePath),
+              std::move(file),
+              hash,
+              use_of(record.relativePath)
+            });
+        }
+    }
+    std::ranges::sort(scripts, {}, &project_script::assetPath);
+    return scripts;
+}
+
+std::string_view conjure::engine::script_use_reason(script_use use) noexcept {
+    switch (use) {
+        case script_use::IN_BUILD_FOLDER:
+            return "in a folder named bin or obj, where builds write their output";
+        case script_use::ENDING_NOT_LOWER_CASE:
+            return "the ending is not .cs in lower case";
+        case script_use::COMPILED:
+            break;
+    }
+    return {};
+}
+
+std::string conjure::engine::script_path_problem(std::string_view relativePath, std::string_view assetsFolder) {
+    usize start = 0;
+    while (start < relativePath.size()) {
+        const usize end = std::min(relativePath.find('/', start), relativePath.size());
+        const std::string_view name = relativePath.substr(start, end - start);
+        const std::string problem = name_problem(name);
+        if (!problem.empty()) {
+            return std::format(
+              "{}/{} has a name the project can't use: {}. Rename {}.",
+              assetsFolder,
+              relativePath,
+              problem,
+              end == relativePath.size() ? std::string("it") : std::format("the folder {}", name)
+            );
+        }
+        start = end + 1;
+    }
+    if (assets::is_left_out_of_scan(relativePath)) {
+        return std::format(
+          "The Assets panel doesn't show {0}/{1}, because it leaves out the folder {0}/.conjure and every name with "
+          ".tmp- in it. Move or rename the file.",
+          assetsFolder,
+          relativePath
+        );
+    }
+    return {};
+}
+
+core::result<void> conjure::engine::check_script_places(
+  const std::filesystem::path &assetsDirectory,
+  std::string_view assetsFolder
+) {
+    CONJURE_TRY_ASSIGN(
+      found_scripts found,
+      walk_scripts(assetsDirectory, unreadable_folders::SKIP, build_folders::ANYWHERE)
+    );
+    std::ranges::sort(found.scripts);
+    std::ranges::sort(found.folderLinks);
+    const auto shown = [&assetsDirectory](const std::filesystem::path &file) {
+        return generic_utf8(file.lexically_relative(assetsDirectory));
+    };
+    std::vector<std::string> problems = {};
+    for (const std::filesystem::path &link : found.folderLinks) {
+        if (leads_to_scripts(link)) {
+            problems.push_back(std::format(
+              "{0}/{1} is a link to another folder. Scripts in it don't compile. Put the files themselves into {0}/.",
+              assetsFolder,
+              shown(link)
+            ));
+        }
+    }
+    std::error_code ignored = {};
+    const std::filesystem::path assets = core::canonical_path(assetsDirectory, ignored);
+    for (const std::filesystem::path &script : found.scripts) {
+        const std::string relative = shown(script);
+        std::string problem = script_path_problem(relative, assetsFolder);
+        if (problem.empty() && !lies_below(core::canonical_path(script, ignored), assets)) {
+            problem = std::format(
+              "{0}/{1} is a link to a file outside {0}/, so it doesn't compile. Put the file itself into {0}/.",
+              assetsFolder,
+              relative
+            );
+        }
+        if (!problem.empty()) {
+            problems.push_back(std::move(problem));
+        }
+    }
+    if (problems.empty()) {
+        return core::result<void>::success();
+    }
+    const usize named = std::min(problems.size(), MAX_NAMED_PLACES);
+    std::string text = {};
+    for (usize index = 0; index < named; ++index) {
+        text += std::format("{}{}", index == 0 ? "" : " ", problems[index]);
+    }
+    if (named < problems.size()) {
+        text += std::format(" The same goes for {} more.", problems.size() - named);
+    }
+    return core::error(core::error_code::INVALID_STATE, text);
+}
+
+std::string conjure::engine::name_files(std::span<const std::filesystem::path> files) {
+    const usize shown = files.size() <= MAX_NAMED_FILES ? files.size() : MAX_NAMED_FILES - 1;
+    std::string names = {};
+    for (usize index = 0; index < shown; ++index) {
+        const bool isLast = index + 1 == files.size();
+        names += index == 0 ? "" : isLast ? " and " : ", ";
+        names += generic_utf8(files[index].filename());
+    }
+    if (shown < files.size()) {
+        names += std::format(" and {} more", files.size() - shown);
+    }
+    return names;
+}
+
+std::string conjure::engine::stray_scripts_message(
+  std::span<const std::filesystem::path> strays,
+  std::string_view assetsFolder
+) {
+    const bool isOne = strays.size() == 1;
+    return std::format(
+      "{} {} outside {}, so {} compiled.",
+      name_files(strays),
+      isOne ? "is" : "are",
+      assetsFolder,
+      isOne ? "it isn't" : "they aren't"
+    );
+}
+
+core::result<script_build_difference> conjure::engine::compare_compiled_scripts(
+  std::span<const std::filesystem::path> compiled,
+  std::span<const project_script> scripts,
+  const std::filesystem::path &assetsDirectory,
+  std::string_view assetsFolder
+) {
+    std::error_code error = {};
+    const std::filesystem::path assets = core::canonical_path(assetsDirectory, error);
+    if (error) {
+        return core::error(
+          core::error_code::IO_FAILURE,
+          std::format("cannot resolve '{}': {}", generic_utf8(assetsDirectory), core::system_error_message(error))
+        );
+    }
+    std::set<std::filesystem::path> known = {};
+    for (const project_script &script : scripts) {
+        known.insert(core::canonical_path(script.file, error));
+    }
+    script_build_difference difference = {};
+    std::set<std::filesystem::path> built = {};
+    std::string outside = {};
+    for (const std::filesystem::path &file : compiled) {
+        const std::filesystem::path canonical = core::canonical_path(file, error);
+        const std::filesystem::path relative = canonical.lexically_relative(assets);
+        if (relative.empty() || *relative.begin() == std::filesystem::path("..")) {
+            outside += std::format("{}{}", outside.empty() ? "" : ", ", generic_utf8(file));
+            continue;
+        }
+        built.insert(canonical);
+        if (!known.contains(canonical)) {
+            difference.unknown.push_back(assets::make_asset_path(PROJECT_ASSETS_MOUNT, generic_utf8(relative)));
+        }
+    }
+    if (!outside.empty()) {
+        return core::error(
+          core::error_code::INVALID_STATE,
+          std::format(
+            "The build isn't used, because a link in {0}/ leads out of it: {1}. Put the files themselves into {0}/.",
+            assetsFolder,
+            outside
+          )
+        );
+    }
+    for (const project_script &script : scripts) {
+        if (!built.contains(core::canonical_path(script.file, error))) {
+            difference.leftOut.push_back(script);
+        }
+    }
+    return difference;
+}
+
+std::vector<std::filesystem::path> conjure::engine::find_stray_scripts(
+  const std::filesystem::path &projectRoot,
+  const std::filesystem::path &assetsDirectory
+) {
+    std::vector<std::filesystem::path> strays = {};
+    core::result<found_scripts> old =
+      walk_scripts(old_scripts_folder(projectRoot), unreadable_folders::SKIP, build_folders::AT_THE_TOP);
+    if (old.has_value()) {
+        strays = std::move(old).value().scripts;
+    }
+    const core::result<std::vector<core::vfs::native_entry>> beside = core::vfs::list_native_directory(projectRoot);
+    if (beside.has_value()) {
+        for (const core::vfs::native_entry &entry : beside.value()) {
+            if (entry.kind != core::vfs::native_entry_kind::DIRECTORY && is_script_file(entry)) {
+                strays.push_back(entry.path);
+            }
+        }
+    }
+    // The old folder may be a link to where the scripts are now.
+    std::error_code ignored = {};
+    const std::filesystem::path assets = core::canonical_path(assetsDirectory, ignored);
+    std::erase_if(strays, [&assetsDirectory, &assets](const std::filesystem::path &file) {
+        std::error_code unresolved = {};
+        return lies_below(file, assetsDirectory) || lies_below(core::canonical_path(file, unresolved), assets);
+    });
+    std::ranges::sort(strays);
+    return strays;
 }
 
 core::result<std::vector<std::filesystem::path>> conjure::engine::find_scripts(
   const std::filesystem::path &folder,
   unreadable_folders unreadable
 ) {
-    std::vector<std::filesystem::path> scripts = {};
-    std::error_code ignored = {};
-    if (!std::filesystem::is_directory(core::native_path(folder), ignored)) {
-        return scripts;
-    }
-
-    std::vector<std::filesystem::path> open = {folder};
-    while (!open.empty()) {
-        const std::filesystem::path current = std::move(open.back());
-        open.pop_back();
-        const core::result<std::vector<core::vfs::native_entry>> entries = core::vfs::list_native_directory(current);
-        if (!entries.has_value()) {
-            if (unreadable == unreadable_folders::SKIP) {
-                continue;
-            }
-            const std::u8string shown = folder.generic_u8string();
-            return core::make_error(
-              core::error_code::IO_FAILURE,
-              std::format(
-                "cannot list '{}': {}",
-                std::string(shown.begin(), shown.end()),
-                entries.get_error().message()
-              )
-            );
-        }
-        for (const core::vfs::native_entry &entry : entries.value()) {
-            if (entry.kind == core::vfs::native_entry_kind::DIRECTORY) {
-                if (current != folder || !is_build_folder_name(entry.path.filename())) {
-                    open.push_back(entry.path);
-                }
-            } else if (is_script_file(entry)) {
-                scripts.push_back(entry.path);
-            }
-        }
-    }
-
-    std::sort(scripts.begin(), scripts.end());
-    return scripts;
+    CONJURE_TRY_ASSIGN(found_scripts found, walk_scripts(folder, unreadable, build_folders::ANYWHERE));
+    std::ranges::sort(found.scripts);
+    return std::move(found.scripts);
 }
 
 std::string_view conjure::engine::managed_build_targets() noexcept {
@@ -324,12 +782,7 @@ std::string_view conjure::engine::managed_build_targets() noexcept {
 }
 
 core::result<void> conjure::engine::write_managed_build_targets(const std::filesystem::path &file) {
-    const std::span<const std::byte> text = std::as_bytes(std::span(managed_build_targets()));
-    const core::result<std::vector<std::byte>> present = read_bytes(file);
-    if (present.has_value() && std::equal(text.begin(), text.end(), present.value().begin(), present.value().end())) {
-        return {};
-    }
-    return core::vfs::write_native_file_atomic(file, text);
+    return write_if_changed(file, managed_build_targets());
 }
 
 core::result<script_build_list> conjure::engine::read_script_build_list(const std::filesystem::path &file) {

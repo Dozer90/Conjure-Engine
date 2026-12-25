@@ -101,8 +101,8 @@ threads touch.
   in the `settleFrames` frames (0 included): it never returns an image nothing was rendered into.
   `render_offscreen` adds the `CONJURE_TEST_GOLDEN_IMAGES` gate (`environment().goldenEnabled`), failing with
   `UNSUPPORTED` where golden images are disabled.
-- **Samples are staged, never opened in place.** Opening a project writes `.meta` sidecars, a `.conjure/`
-  folder and, through `script.compile`, `scripts/obj/` into it, so tests and editor sessions open a copy made
+- **Samples are staged, never opened in place.** Opening a project writes `.meta` sidecars and a `.conjure/`
+  folder into it, so tests and editor sessions open a copy made
   by `stage_sample_project`. In order, it copies the sample's tree, then (with `withDownloaded`) each asset
   `downloaded_assets.json` lists to `<assets root>/<destination>` with the sample's meta beside it, then
   `gameAssembly` into `managed/` (with the `.pdb` and `.deps.json` beside it when they exist), then the contents
