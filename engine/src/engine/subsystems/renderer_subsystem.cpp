@@ -86,9 +86,10 @@ namespace {
     /// bounds become the system's own. A mesh reference that is null, not loaded (yet, or any more) or whose mesh
     /// has no valid bounds removes the component, whoever wrote it. On an entity without a mesh renderer only the
     /// bounds the system wrote are removed (the mesh renderer went away); bounds another writer put there stay.
-    /// Disabled and inactive entities are kept up to date as well. A steady state changes nothing, stamps no column
-    /// (the in-place rewrite goes through world().get, only on a change) and allocates nothing but the owned set's
-    /// growth.
+    /// Disabled and inactive entities are kept up to date as well, and so is a mesh renderer that is switched off:
+    /// it keeps its bounds, and a mesh changed meanwhile has the right ones when it is on again. A steady state
+    /// changes nothing, stamps no column (the in-place rewrite goes through world().get, only on a change) and
+    /// allocates nothing but the owned set's growth.
     /// </summary>
     void sync_mesh_bounds(ecs::system_context &context, mesh_bounds_state &state) {
         ecs::world &world = context.world();
@@ -106,6 +107,7 @@ namespace {
             state.pruneAt = std::max(BOUNDS_PRUNE_MINIMUM, state.owned.size() * 2);
         }
         context.view<const renderer::mesh_renderer_component, ecs::maybe<const scene::local_bounds>>()
+          .including_off()
           .for_each([&](
             ecs::entity entity,
             const renderer::mesh_renderer_component &meshRenderer,
@@ -327,14 +329,16 @@ core::result<void> renderer_subsystem::startup(engine_context &context) {
 
     // The component types exist whatever the rendering flag says: a headless server still loads the scene.
     CONJURE_TRY(renderer::register_components(core::reflect::registry()));
+    // Each of them does something in the game, so each can be switched off on its entity.
+    constexpr ecs::component_flags SWITCHABLE = ecs::component_flags::SWITCHABLE;
     ecs::component_registry &components = *mServices->components;
-    CONJURE_TRY(components.register_component<renderer::mesh_renderer_component>());
-    CONJURE_TRY(components.register_component<renderer::sprite_component>());
-    CONJURE_TRY(components.register_component<renderer::camera_component>());
-    CONJURE_TRY(components.register_component<renderer::light_component>());
-    CONJURE_TRY(components.register_component<renderer::environment_component>());
-    CONJURE_TRY(components.register_component<renderer::render_settings_component>());
-    CONJURE_TRY(components.register_component<renderer::post_process_component>());
+    CONJURE_TRY(components.register_component<renderer::mesh_renderer_component>(SWITCHABLE));
+    CONJURE_TRY(components.register_component<renderer::sprite_component>(SWITCHABLE));
+    CONJURE_TRY(components.register_component<renderer::camera_component>(SWITCHABLE));
+    CONJURE_TRY(components.register_component<renderer::light_component>(SWITCHABLE));
+    CONJURE_TRY(components.register_component<renderer::environment_component>(SWITCHABLE));
+    CONJURE_TRY(components.register_component<renderer::render_settings_component>(SWITCHABLE));
+    CONJURE_TRY(components.register_component<renderer::post_process_component>(SWITCHABLE));
     CONJURE_TRY(renderer::renderer::register_asset_types(
       mServices->assetManager->types(),
       mServices->importers,
