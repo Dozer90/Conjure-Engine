@@ -20,6 +20,9 @@
 #include "conjure/scene/components.h"
 
 #include <algorithm>
+#include <format>
+#include <span>
+#include <string>
 #include <utility>
 
 using namespace conjure;
@@ -51,6 +54,17 @@ namespace {
         const f32 length = glm::length(rotated);
         return length > 1.0e-6f ? rotated / length : local;
     }
+
+    /// <summary>
+    /// How a WARN names an entity: the name it has in its scene, "entity 12" (its index) without one.
+    /// </summary>
+    [[nodiscard]] std::string name_of(const ecs::world &world, ecs::entity entity) {
+        const scene::name *named = world.get<scene::name>(entity);
+        if (named == nullptr || named->value.is_null()) {
+            return std::format("entity {}", entity.index);
+        }
+        return named->value.to_string();
+    }
 }
 
 /*===========================================================================*/
@@ -77,8 +91,9 @@ core::result<void> audio_subsystem::startup(engine_context &context) {
     mStats = {};
 
     // Components and asset types exist whatever the enabled flag says: a scene with sources still loads.
-    CONJURE_TRY(mServices->components->register_component<audio::audio_source>());
-    CONJURE_TRY(mServices->components->register_component<audio::audio_listener>());
+    constexpr ecs::component_flags SWITCHABLE = ecs::component_flags::SWITCHABLE;
+    CONJURE_TRY(mServices->components->register_component<audio::audio_source>(SWITCHABLE));
+    CONJURE_TRY(mServices->components->register_component<audio::audio_listener>(SWITCHABLE));
     CONJURE_TRY(audio::register_asset_types(mServices->assetManager->types(), mServices->importers));
 
     mEnabled = config.audio.enabled;
@@ -122,16 +137,34 @@ core::result<void> audio_subsystem::register_systems(ecs::scheduler &scheduler, 
     finish.before.push_back(core::string_id::intern("scene.destroy_pending"));
     CONJURE_TRY(scheduler.add_system(std::move(finish)));
 
-    // A source that goes takes its voice with it. REMOVED fires for a removed component and for every
-    // component of a destroyed entity (world::clear and a scene unload included), before the data is gone.
+    // A source that goes takes its voice with it. REMOVED fires for a removed component, for one that is
+    // switched off and for every component of a destroyed entity (world::clear and a scene unload included),
+    // before the data is gone. One that is switched off and on again before the next sync has its value still:
+    // it starts over like any other that comes on, also when its sound had ended before. REMOVED also says that
+    // the source was on until now, so a PLAY that is dropped from here on is worth its WARN.
     if (mObservers.empty() && mServices->world != nullptr) {
         const ecs::component_id sourceId = mServices->components->id_of<audio::audio_source>();
         mObservers.push_back(mServices->world->observe(
           sourceId,
           ecs::component_event::REMOVED,
-          [this](ecs::world &, ecs::entity target, ecs::component_id, ecs::command_buffer &) {
+          [this](ecs::world &world, ecs::entity target, ecs::component_id, ecs::command_buffer &) {
               mStolenOneShots.erase(target);
               this->release_voice_of(target);
+              if (!mToldOff.empty()) {
+                  mToldOff.erase(target);
+              }
+              if (audio::audio_source *source = world.get<audio::audio_source>(target); source != nullptr) {
+                  source->handle = {};
+                  source->isPlaying = false;
+              }
+          }
+        ));
+        // A source that is off when its entity is destroyed gets no REMOVED.
+        mObservers.push_back(mServices->world->observe_destroyed(
+          [this](ecs::world &, ecs::entity target, ecs::command_buffer &) {
+              if (!mToldOff.empty()) {
+                  mToldOff.erase(target);
+              }
           }
         ));
     }
@@ -163,10 +196,13 @@ void audio_subsystem::shutdown(engine_context &context) {
     mObservers.clear();
     mVoices.clear();
     mStolenOneShots.clear();
+    mToldOff.clear();
     context.audio = nullptr;
     mContext = nullptr;
     mServices->audio.reset();
     mPositions.clear();
+    mBeforeSilence.reset();
+    mSilenceTold = false;
     mEnabled = false;
 }
 
@@ -208,102 +244,188 @@ void audio_subsystem::sync(ecs::system_context &context) {
     // frame has simulated.
     const bool held = mContext != nullptr && mContext->audioStartsHeld;
 
-    context.view<audio::audio_source, ecs::maybe<const scene::world_transform>>().for_each(
-      [&](ecs::entity entity, audio::audio_source &source, const scene::world_transform *transform) {
-          adopt_or_reset(entity, source);
-          const bool waits = held && source.playbackRequest == audio::audio_playback_request::PLAY;
-          bool valid = engine.is_valid(source.handle.voice);
-          if (!valid && source.handle.voice.is_valid()) {
-              // The engine let the voice go by itself (it was stolen for a more important one): the state
-              // catches up and the record is dropped. FLAG_STARTED_ONCE stays, so playOnStart does not
-              // start it again.
-              mVoices.erase(entity);
-              source.handle.voice = {};
-              // A stolen voice has already lost its slot. Remember its owner even if the mixer's
-              // notification expires during a pause.
-              if (source.oneShot && !waits) {
-                  mStolenOneShots.insert(entity);
+    // Before the sources, so that a sound which starts in this pass starts with the gain of this frame's listener.
+    sync_listener(context, held);
+
+    const ecs::component_id sourceId = mServices->components->id_of<audio::audio_source>();
+    context.view<audio::audio_source, ecs::maybe<const scene::world_transform>>()
+      .including_off()
+      .for_each_chunk([&](ecs::chunk_view &chunk) {
+          const bool counts = chunk.is_enabled(sourceId);
+          const std::span<const ecs::entity> entities = chunk.entities();
+          const std::span<audio::audio_source> sources = chunk.get<audio::audio_source>();
+          const std::span<const scene::world_transform> transforms =
+            chunk.get_optional<const scene::world_transform>();
+          for (usize row = 0; row < sources.size(); ++row) {
+              if (counts) {
+                  sync_source(entities[row], sources[row], transforms.empty() ? nullptr : &transforms[row], held);
+              } else {
+                  rest_source(entities[row], sources[row]);
               }
           }
-          if (!valid) {
-              source.isPlaying = false;
-          }
-
-          switch (waits ? audio::audio_playback_request::NONE : source.playbackRequest) {
-              case audio::audio_playback_request::PLAY:
-                  // The old voice is given back, not only stopped: a retained voice that is merely
-                  // stopped stays in the engine's table for good, one entry per replay.
-                  release_voice_of(entity);
-                  source.handle.voice = {};
-                  start_voice(entity, source);
-                  valid = engine.is_valid(source.handle.voice);
-                  ++mStats.requestsHandled;
-                  break;
-              case audio::audio_playback_request::STOP:
-                  if (valid) {
-                      engine.stop(source.handle.voice);
-                  }
-                  source.handle.flags |= audio::source_handle::FLAG_STARTED_ONCE;
-                  ++mStats.requestsHandled;
-                  break;
-              case audio::audio_playback_request::PAUSE:
-                  if (valid) {
-                      engine.pause(source.handle.voice);
-                  }
-                  ++mStats.requestsHandled;
-                  break;
-              case audio::audio_playback_request::RESUME:
-                  if (valid) {
-                      engine.resume(source.handle.voice);
-                  }
-                  ++mStats.requestsHandled;
-                  break;
-              case audio::audio_playback_request::NONE:
-                  break;
-          }
-          if (!waits) {
-              source.playbackRequest = audio::audio_playback_request::NONE;
-          }
-
-          if (!valid && !held && source.playOnStart && !source.handle.started_once()) {
-              start_voice(entity, source);
-              valid = engine.is_valid(source.handle.voice);
-          }
-
-          if (valid) {
-              engine.apply_source(source.handle.voice, source, group_of(source));
-              if (source.spatial && transform != nullptr) {
-                  audio::voice_transform entry = {};
-                  entry.voice = source.handle.voice;
-                  entry.position = position_of(transform->matrix);
-                  mPositions.push_back(entry);
-              }
-          }
-          source.isPlaying = valid && engine.is_playing(source.handle.voice);
-      }
-    );
+      });
 
     if (!mPositions.empty()) {
         engine.set_positions(mPositions);
         mStats.positionsPushed = static_cast<u32>(mPositions.size());
     }
+}
 
-    context.view<const audio::audio_listener, ecs::maybe<const scene::world_transform>>().for_each(
-      [&](ecs::entity, const audio::audio_listener &listener, const scene::world_transform *transform) {
-          if (mStats.listenerSeen || !listener.active) {
+void audio_subsystem::sync_listener(ecs::system_context &context, bool held) {
+    audio::audio_engine &engine = *mServices->audio;
+    const ecs::component_id listenerId = mServices->components->id_of<audio::audio_listener>();
+    bool anyHeld = false;
+    context.view<const audio::audio_listener, ecs::maybe<const scene::world_transform>>()
+      .including_off()
+      .for_each_chunk([&](ecs::chunk_view &chunk) {
+          const std::span<const audio::audio_listener> listeners = chunk.get<const audio::audio_listener>();
+          anyHeld = anyHeld || !listeners.empty();
+          if (mStats.listenerSeen || !chunk.is_enabled(listenerId)) {
               return;
           }
-          audio::listener_state state = {};
-          state.gain = listener.gain;
-          if (transform != nullptr) {
-              state.position = position_of(transform->matrix);
-              state.forward = direction_of(transform->matrix, math::vec3(0.0f, 0.0f, -1.0f));
-              state.up = direction_of(transform->matrix, math::vec3(0.0f, 1.0f, 0.0f));
+          const std::span<const scene::world_transform> transforms =
+            chunk.get_optional<const scene::world_transform>();
+          for (usize row = 0; row < listeners.size(); ++row) {
+              if (!listeners[row].active) {
+                  continue;
+              }
+              audio::listener_state state = {};
+              state.gain = listeners[row].gain;
+              if (!transforms.empty()) {
+                  const math::mat4 &matrix = transforms[row].matrix;
+                  state.position = position_of(matrix);
+                  state.forward = direction_of(matrix, math::vec3(0.0f, 0.0f, -1.0f));
+                  state.up = direction_of(matrix, math::vec3(0.0f, 1.0f, 0.0f));
+              }
+              engine.set_listener(state);
+              mStats.listenerSeen = true;
+              return;
           }
-          engine.set_listener(state);
-          mStats.listenerSeen = true;
-      }
-    );
+      });
+
+    if (mStats.listenerSeen || !anyHeld) {
+        // The last listener is gone: what was heard before the silence is heard again.
+        if (!mStats.listenerSeen && mBeforeSilence.has_value()) {
+            engine.set_listener(*mBeforeSilence);
+        }
+        mBeforeSilence.reset();
+        mSilenceTold = false;
+        return;
+    }
+    if (!mBeforeSilence.has_value()) {
+        mBeforeSilence = engine.listener();
+        audio::listener_state silent = *mBeforeSilence;
+        silent.gain = 0.0f;
+        engine.set_listener(silent);
+    }
+    // It is said to whoever runs the game, once: not while the editor only edits the scene, and once more in the
+    // next run. The editor holds the starts back in a paused game too, whose sound it has paused.
+    if (held) {
+        mSilenceTold = mSilenceTold && engine.is_paused();
+        return;
+    }
+    if (!mSilenceTold) {
+        CONJURE_LOG_WARN(
+          LOG_ENGINE,
+          "audio: the scene has an audio_listener but none is switched on, so nothing is heard until one is"
+        );
+        mSilenceTold = true;
+    }
+}
+
+void audio_subsystem::sync_source(
+  ecs::entity entity,
+  audio::audio_source &source,
+  const scene::world_transform *transform,
+  bool held
+) {
+    audio::audio_engine &engine = *mServices->audio;
+    adopt_or_reset(entity, source);
+    const bool waits = held && source.playbackRequest == audio::audio_playback_request::PLAY;
+    bool valid = engine.is_valid(source.handle.voice);
+    if (!valid && source.handle.voice.is_valid()) {
+        // The engine let the voice go by itself (it was stolen for a more important one): the state
+        // catches up and the record is dropped. FLAG_STARTED_ONCE stays, so playOnStart does not
+        // start it again.
+        mVoices.erase(entity);
+        source.handle.voice = {};
+        // A stolen voice has already lost its slot. Remember its owner even if the mixer's
+        // notification expires during a pause.
+        if (source.oneShot && !waits) {
+            mStolenOneShots.insert(entity);
+        }
+    }
+    if (!valid) {
+        source.isPlaying = false;
+    }
+
+    switch (waits ? audio::audio_playback_request::NONE : source.playbackRequest) {
+        case audio::audio_playback_request::PLAY:
+            // The old voice is given back, not only stopped: a retained voice that is merely
+            // stopped stays in the engine's table for good, one entry per replay.
+            release_voice_of(entity);
+            source.handle.voice = {};
+            start_voice(entity, source);
+            valid = engine.is_valid(source.handle.voice);
+            ++mStats.requestsHandled;
+            break;
+        case audio::audio_playback_request::STOP:
+            if (valid) {
+                engine.stop(source.handle.voice);
+            }
+            source.handle.flags |= audio::source_handle::FLAG_STARTED_ONCE;
+            ++mStats.requestsHandled;
+            break;
+        case audio::audio_playback_request::PAUSE:
+            if (valid) {
+                engine.pause(source.handle.voice);
+            }
+            ++mStats.requestsHandled;
+            break;
+        case audio::audio_playback_request::RESUME:
+            if (valid) {
+                engine.resume(source.handle.voice);
+            }
+            ++mStats.requestsHandled;
+            break;
+        case audio::audio_playback_request::NONE:
+            break;
+    }
+    if (!waits) {
+        source.playbackRequest = audio::audio_playback_request::NONE;
+    }
+
+    if (!valid && !held && source.playOnStart && !source.handle.started_once()) {
+        start_voice(entity, source);
+        valid = engine.is_valid(source.handle.voice);
+    }
+
+    if (valid) {
+        engine.apply_source(source.handle.voice, source, group_of(source));
+        if (source.spatial && transform != nullptr) {
+            audio::voice_transform entry = {};
+            entry.voice = source.handle.voice;
+            entry.position = position_of(transform->matrix);
+            mPositions.push_back(entry);
+        }
+    }
+    source.isPlaying = valid && engine.is_playing(source.handle.voice);
+}
+
+void audio_subsystem::rest_source(ecs::entity entity, audio::audio_source &source) {
+    mStolenOneShots.erase(entity);
+    // Said once: a script may ask in every frame.
+    if (source.playbackRequest == audio::audio_playback_request::PLAY && mToldOff.insert(entity).second) {
+        CONJURE_LOG_WARN(
+          LOG_ENGINE,
+          "audio: '{}' is asked to play, but its audio_source is switched off. This is said once until it is on again.",
+          name_of(*mServices->world, entity)
+        );
+    }
+    release_voice_of(entity);
+    source.handle = {};
+    source.isPlaying = false;
+    source.playbackRequest = audio::audio_playback_request::NONE;
 }
 
 void audio_subsystem::finish_one_shots(ecs::system_context &context) {
