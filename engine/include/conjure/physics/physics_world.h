@@ -47,7 +47,8 @@ namespace conjure::physics {
     /// </summary>
     enum class switched_off_part : u8 {
         RIGID_BODY = 0,
-        CHARACTER
+        CHARACTER,
+        ENTITY          // disabled itself, or under a disabled parent
     };
 
     /// <summary>
