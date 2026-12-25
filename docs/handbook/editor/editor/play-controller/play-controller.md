@@ -101,6 +101,12 @@ class CONJURE_API play_controller
 
 <p>The <code>play.state</code> event and the play.* results: {state, frame (the engine frame), simulationFrame, simulationTime, fixedStepIndex}, the last three from this play session (<code><a href="#function-simulation-frame-1">simulation_frame</a>()</code>, <code><a href="#function-simulation-time-1">simulation_time</a>()</code>, <code><a href="#function-simulation-fixed-steps-1">simulation_fixed_steps</a>()</code>).</p>
 
+#### `dirty_after_stop` {#function-dirty-after-stop}
+
+<div class="function-declaration" id="function-dirty-after-stop-1"><pre><code><span class="k">void</span> dirty_after_stop() <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The scene <code><a href="#function-stop-1">stop</a>()</code> brings back differs from its file: a reload dropped values it has there.</p>
+
 #### `drop_file_edits` {#function-drop-file-edits}
 
 <div class="function-declaration" id="function-drop-file-edits-1"><pre><code><span class="k">void</span> drop_file_edits() <span class="k">noexcept</span>;</code></pre></div>

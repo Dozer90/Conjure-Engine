@@ -238,6 +238,13 @@ namespace conjure::editor {
             void drop_file_edits() noexcept;
 
             /// <summary>
+            /// The scene stop() brings back differs from its file: a reload dropped values it has there.
+            /// </summary>
+            void dirty_after_stop() noexcept {
+                mDirtyBeforePlay = true;
+            }
+
+            /// <summary>
             /// The file edits kept in this play session so far (what the entry stop() pushes will hold); 0 while
             /// EDITING.
             /// </summary>

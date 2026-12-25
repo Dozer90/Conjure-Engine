@@ -25,12 +25,26 @@ namespace conjure::ecs {
 
     /// <summary>
     /// One component of one archived entity. The bytes are an object image produced by ops.copy (or
-    /// memcpy) and destroyed by the archive; tags have no bytes.
+    /// memcpy) and destroyed by the archive; tags have no bytes. A runtime-described (C#) type may be redefined
+    /// while the archive exists, so its component keeps the description the bytes were written with
+    /// (current_bytes).
     /// </summary>
     struct archive_component {
         component_id id = {};
         std::vector<std::byte> bytes = {};
+        const core::reflect::type_info *layout = nullptr;   // null for a type that is not DYNAMIC
     };
+
+    /// <summary>
+    /// The component as its type 'info' is laid out now: its own bytes or, when the type was redefined since they
+    /// were written, 'converted', filled by convert_component. ARCHIVE_CORRUPT when the bytes have another size than
+    /// their description says.
+    /// </summary>
+    [[nodiscard]] CONJURE_API core::result<std::span<const std::byte>> current_bytes(
+      const component_info &info,
+      const archive_component &component,
+      std::vector<std::byte> &converted
+    );
 
     /// <summary>
     /// One archived entity.
@@ -105,8 +119,8 @@ namespace conjure::ecs {
 
             /// <summary>
             /// Checks that every component id is registered and non-tag payloads have the registered
-            /// size, every mask bit has its component (and vice versa), and every archive-local entity
-            /// reference points inside the archive. ARCHIVE_CORRUPT otherwise.
+            /// size (of a type redefined since, the size it had then), every mask bit has its component (and vice
+            /// versa), and every archive-local entity reference points inside the archive. ARCHIVE_CORRUPT otherwise.
             /// </summary>
             [[nodiscard]] core::result<void> validate() const;
 
@@ -117,9 +131,15 @@ namespace conjure::ecs {
             void push_entry(archive_entry entry);
 
             /// <summary>
-            /// The component payload of one entry, or an empty span when absent (or a tag).
+            /// The component payload of one entry as it was written, or an empty span when absent (or a tag). For
+            /// a C# struct, which may have been redefined since, read find_component through current_bytes.
             /// </summary>
             [[nodiscard]] std::span<const std::byte> component_bytes(u32 entryIndex, component_id id) const noexcept;
+
+            /// <summary>
+            /// The component of one entry, or null when absent.
+            /// </summary>
+            [[nodiscard]] const archive_component *find_component(u32 entryIndex, component_id id) const noexcept;
 
             /// <summary>
             /// Writable bytes for in-place repair before sharing. The caller must be the archive's only owner.

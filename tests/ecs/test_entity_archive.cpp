@@ -5,6 +5,9 @@
 #include "conjure/testing/assert_capture.h"
 #include "conjure/testing/memory_guard.h"
 
+#include "conjure/core/json/writer.h"
+#include "conjure/core/reflect/type_id.h"
+#include "conjure/core/string_id.h"
 #include "conjure/ecs/command_buffer.h"
 #include "conjure/ecs/component_registry.h"
 #include "conjure/ecs/component_type_desc.h"
@@ -18,6 +21,7 @@
 #include <format>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <unordered_set>
 #include <utility>
@@ -798,5 +802,137 @@ TEST_SUITE("ecs/entity_archive") {
         // The originals are untouched.
         CHECK(entity::from_u64(static_cast<const hidden_link *>(world.get_raw(first.value(), id.value()))->packed)
               == second.value());
+    }
+
+    TEST_CASE("regression - #424 an archive keeps the values of a C# struct that was redefined since") {
+        ecs_fixture fixture = {};
+        world &world = fixture.world;
+        const auto described = [](std::span<const dynamic_field_desc> fields, u32 size) {
+            dynamic_component_desc desc = {};
+            desc.name = core::string_id("Game.Health");
+            desc.size = size;
+            desc.alignment = 4;
+            desc.fields = fields;
+            return desc;
+        };
+        struct old_health {
+            i32 points = 0;
+            f32 speed = 0.0f;
+            entity target = {};
+        };
+        const std::array<dynamic_field_desc, 3> oldFields = {
+            dynamic_field_desc{core::string_id::intern("points"), core::reflect::type_id_of<i32>(), 0},
+            dynamic_field_desc{core::string_id::intern("speed"), core::reflect::type_id_of<f32>(), 4},
+            dynamic_field_desc{core::string_id::intern("target"), core::reflect::type_id_of<entity>(), 8},
+        };
+        const core::result<component_id> id = fixture.registry.register_dynamic(described(oldFields, 16));
+        CONJURE_REQUIRE_OK(id);
+        const core::result<entity> first = world.create_entity();
+        const core::result<entity> second = world.create_entity();
+        CONJURE_REQUIRE_OK(first);
+        CONJURE_REQUIRE_OK(second);
+        const std::array<old_health, 2> values = {
+            old_health{7, 1.5f, second.value()},
+            old_health{9, 2.5f, first.value()},
+        };
+        const auto bytes_of = [](const old_health &value) {
+            return std::as_bytes(std::span<const old_health>(&value, 1));
+        };
+        CONJURE_REQUIRE_OK(world.add_raw(first.value(), id.value(), bytes_of(values[0])));
+        CONJURE_REQUIRE_OK(world.add_raw(second.value(), id.value(), bytes_of(values[1])));
+        const std::array<entity, 2> captured = {first.value(), second.value()};
+        core::result<entity_archive> archive = entity_archive::capture(world, captured);
+        CONJURE_REQUIRE_OK(archive);
+
+        // The struct is changed: a field in front, 'speed' gone, 'target' moved. Bigger, or of the same size.
+        std::vector<dynamic_field_desc> fields = {
+            dynamic_field_desc{core::string_id::intern("target"), core::reflect::type_id_of<entity>(), 0},
+            dynamic_field_desc{core::string_id::intern("armour"), core::reflect::type_id_of<i32>(), 8},
+            dynamic_field_desc{core::string_id::intern("points"), core::reflect::type_id_of<i32>(), 12},
+        };
+        u32 size = 16;
+        SUBCASE("the same size") {}
+        SUBCASE("another size") {
+            fields.push_back(
+              dynamic_field_desc{core::string_id::intern("extra"), core::reflect::type_id_of<i32>(), 16}
+            );
+            size = 20;
+        }
+        CONJURE_REQUIRE_OK(world.remove_from_all(id.value()));
+        CONJURE_REQUIRE_OK(fixture.registry.redefine_dynamic(id.value(), described(fields, size)));
+
+        CONJURE_CHECK_OK(archive.value().validate());
+        core::json::writer out = {};
+        CONJURE_REQUIRE_OK(write_archive_json(archive.value(), out));
+        const std::string text = out.finish();
+        CHECK(text.find("\"points\":7") != std::string::npos);
+        CHECK(text.find("\"points\":9") != std::string::npos);
+        CHECK(text.find("\"armour\":0") != std::string::npos);
+        CHECK(text.find("speed") == std::string::npos);
+
+        const auto shared = std::make_shared<const entity_archive>(std::move(archive).value());
+        std::vector<entity> roots(1);
+        std::vector<entity> created = {};
+        CONJURE_REQUIRE_OK(world.instantiate_batch(shared, roots, nullptr, &created));
+        REQUIRE(created.size() == 2);
+        for (usize index = 0; index < created.size(); ++index) {
+            CAPTURE(index);
+            const auto *raw = static_cast<const std::byte *>(world.get_raw(created[index], id.value(), false));
+            REQUIRE(raw != nullptr);
+            const std::span<const std::byte> bytes(raw, size);
+            CHECK(read_entity(bytes, 0) == created[1 - index]);
+            i32 armour = -1;
+            i32 points = 0;
+            std::memcpy(&armour, raw + 8, sizeof(armour));
+            std::memcpy(&points, raw + 12, sizeof(points));
+            CHECK(armour == 0);
+            CHECK(points == values[index].points);
+        }
+    }
+
+    TEST_CASE("regression - #424 without_components keeps the layout a C# struct was archived with") {
+        ecs_fixture fixture = {};
+        world &world = fixture.world;
+        const auto described = [](std::span<const dynamic_field_desc> fields, u32 size) {
+            dynamic_component_desc desc = {};
+            desc.name = core::string_id("Game.Kept");
+            desc.size = size;
+            desc.alignment = 4;
+            desc.fields = fields;
+            return desc;
+        };
+        const std::array<dynamic_field_desc, 1> before = {
+            dynamic_field_desc{core::string_id::intern("points"), core::reflect::type_id_of<i32>(), 0},
+        };
+        const std::array<dynamic_field_desc, 2> after = {
+            dynamic_field_desc{core::string_id::intern("armour"), core::reflect::type_id_of<i32>(), 0},
+            dynamic_field_desc{core::string_id::intern("points"), core::reflect::type_id_of<i32>(), 4},
+        };
+        const core::result<component_id> id = fixture.registry.register_dynamic(described(before, 4));
+        CONJURE_REQUIRE_OK(id);
+        const core::result<entity> holder = world.create_entity(fixture.mask<position>());
+        CONJURE_REQUIRE_OK(holder);
+        const i32 points = 5;
+        CONJURE_REQUIRE_OK(
+          world.add_raw(holder.value(), id.value(), std::as_bytes(std::span<const i32>(&points, 1)))
+        );
+        const std::array<entity, 1> captured = {holder.value()};
+        const core::result<entity_archive> archive = entity_archive::capture(world, captured);
+        CONJURE_REQUIRE_OK(archive);
+        CONJURE_REQUIRE_OK(world.remove_from_all(id.value()));
+        CONJURE_REQUIRE_OK(fixture.registry.redefine_dynamic(id.value(), described(after, 8)));
+
+        const std::array<component_id, 1> left = {fixture.id<position>()};
+        const std::optional<entity_archive> copy = archive.value().without_components(left);
+        REQUIRE(copy.has_value());
+        CONJURE_CHECK_OK(copy->validate());
+        const archive_component &kept = CONJURE_REQUIRE_NOT_NULL(copy->find_component(0, id.value()));
+        std::vector<std::byte> converted = {};
+        const auto bytes = current_bytes(fixture.registry.info(id.value()), kept, converted);
+        CONJURE_REQUIRE_OK(bytes);
+        REQUIRE(bytes.value().size() == 8);
+        std::array<i32, 2> read = {};
+        std::memcpy(read.data(), bytes.value().data(), sizeof(read));
+        CHECK(read == std::array<i32, 2>{0, 5});
     }
 }

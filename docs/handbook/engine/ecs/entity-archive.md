@@ -17,7 +17,7 @@ kind: header
 
 | File | Description |
 |---|---|
-| [`archive_component`](entity-archive/archive-component.md) | One component of one archived entity. The bytes are an object image produced by <code>ops.copy</code> (or memcpy) and destroyed by the archive; tags have no bytes. |
+| [`archive_component`](entity-archive/archive-component.md) | One component of one archived entity. The bytes are an object image produced by <code>ops.copy</code> (or memcpy) and destroyed by the archive; tags have no bytes. A runtime-described (C#) type may be redefined while the archive exists, so its component keeps the description the bytes were written with (<code>current_bytes</code>). |
 | [`archive_entry`](entity-archive/archive-entry.md) | One archived entity. |
 | [`archive_options`](entity-archive/archive-options.md) | Capture options. |
 
@@ -40,6 +40,19 @@ class component_registry;
 ```cpp
 class world;
 ```
+
+## Functions
+
+### Public
+
+#### `current_bytes` {#function-current-bytes}
+
+<div class="function-declaration" id="function-current-bytes-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../core/result/result.html">core::result</a>&lt;std::span&lt;<span class="k">const</span> std::byte&gt;&gt; current_bytes(
+    <span class="k">const</span> <a href="component/component-info.html">component_info</a> &amp;info,
+    <span class="k">const</span> <a href="entity-archive/archive-component.html">archive_component</a> &amp;component,
+    std::vector&lt;std::byte&gt; &amp;converted);</code></pre></div>
+
+<p>The component as its type <code>info</code> is laid out now: its own bytes or, when the type was redefined since they were written, <code>converted</code>, filled by <code>convert_component</code>. <code>ARCHIVE_CORRUPT</code> when the bytes have another size than their description says.</p>
 
 <!-- doc-content:notes:start -->
 
@@ -87,7 +100,6 @@ class world;
 <a id="entity_archiveregistry"></a>
 <a id="entity_archivevalidate"></a>
 <a id="extension-points"></a>
-<a id="functions"></a>
 <a id="internals-and-algorithms"></a>
 <a id="structs-and-types"></a>
 <a id="tests"></a>

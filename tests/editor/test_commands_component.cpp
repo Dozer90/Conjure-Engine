@@ -21,12 +21,19 @@
 #include "editor/core/commands/command_support.h"
 #include "editor/core/component_access.h"
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    #include "conjure/scripting/native_api.h"
+    #include "conjure/scripting/script_runtime.h"
+#endif
+
 #include <array>
 #include <cmath>
 #include <cstring>
 #include <limits>
 #include <optional>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 // component.* (docs/design/04_editor.md 3.5, R40): values move through JSON only.
@@ -40,6 +47,41 @@ namespace {
     const std::array<ecs::dynamic_field_desc, 1> RIG_FIELDS = {
         ecs::dynamic_field_desc{core::string_id::intern("weight"), core::reflect::type_id_of<f32>(), 0},
     };
+
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    constexpr std::string_view HEALTH_BEFORE =
+      R"({"name":"points","type":"i32","offset":0},{"name":"speed","type":"f32","offset":4})";
+    constexpr std::string_view HEALTH_ADDED =
+      R"({"name":"armour","type":"i32","offset":0},{"name":"points","type":"i32","offset":4},)"
+      R"({"name":"speed","type":"f32","offset":8})";
+    constexpr std::string_view HEALTH_REMOVED =
+      R"({"name":"armour","type":"i32","offset":0},{"name":"points","type":"i32","offset":4})";
+
+    /// <summary>
+    /// The [EcsComponent] struct Game.Health as a load of the game's assembly reports it.
+    /// </summary>
+    void register_struct(editor_test::headless_editor &editor, std::string_view fields, u32 size) {
+        const std::string name = "Game.Health";
+        const std::string schema = "{\"fields\":[" + std::string(fields) + "]}";
+        conjure_managed_component_desc desc = {};
+        desc.name_hash = core::string_id(name).hash();
+        desc.full_name = name.c_str();
+        desc.name_length = static_cast<int32_t>(name.size());
+        desc.size = size;
+        desc.alignment = 4;
+        desc.schema_json = schema.c_str();
+        desc.schema_length = static_cast<int32_t>(schema.size());
+        REQUIRE(editor.context().scripting()->native_api().component_register_managed(&desc) != 0);
+    }
+
+    [[nodiscard]] core::json::document health_of(editor_test::headless_editor &editor, const std::string &guid) {
+        const ecs::entity entity = editor.scene().find_guid(*core::uuid::parse(guid));
+        const ecs::component_id id = editor.context().components().find(core::string_id("Game.Health"));
+        core::result<core::json::document> read = access::read_component(editor.scene(), entity, id);
+        CONJURE_REQUIRE_OK(read);
+        return std::move(read).value();
+    }
+#endif
 }
 
 TEST_SUITE("editor/commands_component") {
@@ -1464,4 +1506,72 @@ TEST_SUITE("editor/commands_component") {
           })
         ) == protocol_error_code::INVALID_ARGS);
     }
+
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    TEST_CASE("regression - #424 a reload that changes a component's struct keeps the scene's values and the history") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Hero");
+        register_struct(editor, HEALTH_BEFORE, 8);
+        (void) editor.ok("component.add", core::json::object({{"entity", guid}, {"type", "Game.Health"}}));
+        const auto set = [&](std::string_view path, f64 value) {
+            (void) editor.ok("component.set", core::json::object({
+              {"entity", guid}, {"path", path}, {"value", value},
+            }));
+        };
+        set("Game.Health.points", 42);
+        set("Game.Health.points", 50);
+        set("Game.Health.speed", 1.5);
+        (void) editor.ok("scene.save");
+        REQUIRE_FALSE(editor.context().scene_dirty());
+
+        SUBCASE("a field more") {
+            register_struct(editor, HEALTH_ADDED, 12);
+            CHECK_FALSE(editor.context().scene_dirty());
+            const core::json::document health = health_of(editor, guid);
+            CHECK(health.root()["points"].as_i64() == 50);
+            CHECK(health.root()["speed"].as_f64() == doctest::Approx(1.5));
+            CHECK(health.root()["armour"].as_i64(-1) == 0);
+            (void) editor.ok("history.undo", core::json::object({{"count", 2}}));
+            CHECK(health_of(editor, guid).root()["points"].as_i64() == 42);
+            CHECK(health_of(editor, guid).root()["speed"].as_f64(-1.0) == doctest::Approx(0.0));
+        }
+        SUBCASE("a field less") {
+            register_struct(editor, HEALTH_REMOVED, 8);
+            CHECK(editor.context().scene_dirty());      // the file still has the speed
+            CHECK(health_of(editor, guid).root()["points"].as_i64() == 50);
+            // The step of the field that is gone says so once and is then passed over.
+            (void) editor.fail("history.undo");
+            (void) editor.ok("history.undo");
+            CHECK(health_of(editor, guid).root()["points"].as_i64() == 42);
+        }
+    }
+
+    TEST_CASE("regression - #424 play.stop brings a scene back whose component's struct changed during Play") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Hero");
+        register_struct(editor, HEALTH_BEFORE, 8);
+        (void) editor.ok("component.add", core::json::object({
+          {"entity", guid}, {"type", "Game.Health"}, {"value", core::json::object({{"points", 50}, {"speed", 1.5}})},
+        }));
+        (void) editor.ok("scene.save");
+        (void) editor.ok("play.start");
+        std::string_view fields = HEALTH_ADDED;
+        u32 size = 12;
+        bool isDirty = false;
+        SUBCASE("a field more") {}
+        SUBCASE("a field less") {
+            fields = HEALTH_REMOVED;
+            size = 8;
+            isDirty = true;
+        }
+        register_struct(editor, fields, size);
+        CHECK(health_of(editor, guid).root()["points"].as_i64() == 50);
+        (void) editor.ok("play.stop");
+        REQUIRE(editor.scene().find_guid(*core::uuid::parse(guid)) != ecs::NULL_ENTITY);
+        const core::json::document health = health_of(editor, guid);
+        CHECK(health.root()["points"].as_i64() == 50);
+        CHECK(health.root()["armour"].as_i64(-1) == 0);
+        CHECK(editor.context().scene_dirty() == isDirty);
+    }
+#endif
 }

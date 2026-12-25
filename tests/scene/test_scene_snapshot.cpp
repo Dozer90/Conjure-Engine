@@ -4,7 +4,10 @@
 
 #include "conjure/core/json/document.h"
 #include "conjure/core/json/writer.h"
+#include "conjure/core/reflect/type_id.h"
+#include "conjure/core/string_id.h"
 #include "conjure/ecs/component.h"
+#include "conjure/ecs/component_registry.h"
 #include "conjure/ecs/component_type_desc.h"
 #include "conjure/ecs/ecs_error.h"
 #include "conjure/ecs/entity.h"
@@ -16,6 +19,7 @@
 #include <array>
 #include <cstring>
 #include <optional>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -591,5 +595,51 @@ TEST_SUITE("scene/scene_snapshot") {
         const core::result<core::json::document> name = snapshot.component_json(plainGuid, target.ids().name, target);
         CONJURE_REQUIRE_OK(name);
         CHECK(name.value().root()["value"].as_string() == "plain");
+    }
+
+    TEST_CASE("regression - #424 a snapshot is restored after a C# struct of it was redefined") {
+        // A reload while playing: the snapshot of before Play still has the struct's old bytes.
+        scene_fixture fixture = {};
+        scene::scene &target = fixture.active();
+        ecs::dynamic_component_desc desc = {};
+        desc.name = core::string_id("Game.Health");
+        desc.size = 4;
+        desc.alignment = 4;
+        const std::array<ecs::dynamic_field_desc, 1> before = {
+            ecs::dynamic_field_desc{core::string_id::intern("points"), core::reflect::type_id_of<i32>(), 0},
+        };
+        desc.fields = before;
+        const core::result<ecs::component_id> id = fixture.registry.register_dynamic(desc);
+        CONJURE_REQUIRE_OK(id);
+        const ecs::entity holder = fixture.create("holder");
+        const core::uuid guid = target.guid_of(holder).value();
+        const i32 points = 42;
+        CONJURE_REQUIRE_OK(
+          fixture.world.add_raw(holder, id.value(), std::as_bytes(std::span<const i32>(&points, 1)))
+        );
+        const core::result<scene::scene_snapshot> captured = scene::capture(target);
+        CONJURE_REQUIRE_OK(captured);
+
+        const std::array<ecs::dynamic_field_desc, 2> after = {
+            ecs::dynamic_field_desc{core::string_id::intern("armour"), core::reflect::type_id_of<i32>(), 0},
+            ecs::dynamic_field_desc{core::string_id::intern("points"), core::reflect::type_id_of<i32>(), 4},
+        };
+        desc.fields = after;
+        desc.size = 8;
+        CONJURE_REQUIRE_OK(fixture.world.remove_from_all(id.value()));
+        CONJURE_REQUIRE_OK(fixture.registry.redefine_dynamic(id.value(), desc));
+
+        const core::result<core::json::document> json = captured.value().component_json(guid, id.value(), target);
+        CONJURE_REQUIRE_OK(json);
+        CHECK(json.value().root()["points"].as_i64() == 42);
+        CHECK(json.value().root()["armour"].as_i64(-1) == 0);
+        CONJURE_REQUIRE_OK(scene::restore(target, captured.value()));
+        const ecs::entity restored = target.find_guid(guid);
+        REQUIRE(target.contains(restored));
+        const void *raw = std::as_const(fixture.world).get_raw(restored, id.value());
+        REQUIRE(raw != nullptr);
+        std::array<i32, 2> values = {};
+        std::memcpy(values.data(), raw, sizeof(values));
+        CHECK(values == std::array<i32, 2>{0, 42});
     }
 }

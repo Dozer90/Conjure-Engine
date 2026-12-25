@@ -1510,11 +1510,68 @@ TEST_SUITE("scripting/dod_query") {
             check_untouched();
         }
 
-        // Quiescent again, the reload goes through: same id, the new layout, the data reset to zero.
+        // Quiescent again, the reload goes through: same id, the new layout, the value kept and the new field 0.
         CHECK(api.component_register_managed(&second) == id);
         CHECK(fixture.registry.info(componentId).size == 8);
-        CHECK(fixture.world.has_raw(entity, componentId));
-        CHECK(logs.contains(core::log_level::WARN, "reset to zero"));
+        const void *raw = std::as_const(fixture.world).get_raw(entity, componentId);
+        REQUIRE(raw != nullptr);
+        i32 kept = 0;
+        f32 extra = -1.0f;
+        std::memcpy(&kept, raw, sizeof(kept));
+        std::memcpy(&extra, static_cast<const std::byte *>(raw) + 4, sizeof(extra));
+        CHECK(kept == 42);
+        CHECK(extra == 0.0f);
+    }
+
+    TEST_CASE("regression - #424 a reload keeps the values of a changed [EcsComponent] [dotnet]" *
+              doctest::timeout(60)) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        log_capture logs = {};
+        bool playMode = false;
+        SUBCASE("while editing") {}
+        SUBCASE("while playing") {
+            playMode = true;
+        }
+        dotnet_fixture fixture("v1", playMode);
+        const ecs::component_id carried = fixture.registry.find(core::string_id("Conjure.TestScripts.Carried"));
+        REQUIRE(carried.is_valid());
+        struct carried_v1 {
+            i32 health = 0;
+            f32 speed = 0.0f;
+            ecs::entity target = {};
+        };
+        const std::array<ecs::entity, 2> holders = {fixture.create_entity(), fixture.create_entity()};
+        for (usize index = 0; index < holders.size(); ++index) {
+            const carried_v1 value = {static_cast<i32>(index) + 5, 1.5f, holders[1 - index]};
+            CONJURE_REQUIRE_OK(
+              fixture.world.add_raw(holders[index], carried, std::as_bytes(std::span<const carried_v1>(&value, 1)))
+            );
+        }
+
+        CONJURE_REQUIRE_OK(fixture.runtime.reload_game_assembly(test_scripts_assembly("v2")));
+        const core::reflect::type_info &type =
+          CONJURE_REQUIRE_NOT_NULL(fixture.registry.info(carried).reflection);
+        REQUIRE(type.fields.size() == 3);
+        CHECK(type.fields[0].name == "armour");
+        CHECK(type.fields[1].name == "target");
+        CHECK(type.fields[2].name == "health");
+        for (usize index = 0; index < holders.size(); ++index) {
+            CAPTURE(index);
+            const auto *raw =
+              static_cast<const std::byte *>(std::as_const(fixture.world).get_raw(holders[index], carried));
+            REQUIRE(raw != nullptr);
+            ecs::entity target = {};
+            i32 health = 0;
+            std::memcpy(&target, raw + type.fields[1].offset, sizeof(target));
+            std::memcpy(&health, raw + type.fields[2].offset, sizeof(health));
+            CHECK(raw[type.fields[0].offset] == std::byte{0});
+            CHECK(target == holders[1 - index]);
+            CHECK(health == static_cast<i32>(index) + 5);
+        }
+        CHECK(logs.contains(
+          core::log_level::WARN,
+          "'Conjure.TestScripts.Carried' no longer has 'speed' with the same type: 2 object(s) lost the value"
+        ));
     }
 
     TEST_CASE("regression - code sweep A14-3 a managed layout change inside a held module reload is redefined") {

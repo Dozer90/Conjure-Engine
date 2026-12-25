@@ -161,7 +161,10 @@ of those worlds unlocked, while no `registry_read_scope` is open and no other th
 that answer for the calling thread; it is a snapshot, since a reader on another thread may open a scope right
 after it. The quiescent check, the instance check (`COMPONENT_IN_USE`) and the swap sit under one registry lock, so
 a reader either blocks the swap or reads the replacement. A superseded reflection description stays alive for the
-registry's lifetime, because archives, inspector caches and script mirrors may still point at it. `on_redefined`
+registry's lifetime, because archives, inspector caches and script mirrors may still point at it. An archive keeps, per
+component of such a type, the description its bytes were written with, and hands them out converted to the current one
+(`current_bytes`), so the snapshot of before Play and loaded prefabs outlive a reload that changes a C# struct.
+`on_redefined`
 fires after a successful `redefine_dynamic` or `rebind_ops`, on the calling thread, once the lock is released (for
 `redefine_dynamic`, once the worlds have laid out their empty archetypes that hold the type again), with the new
 description; caches keyed by the type refresh there.
@@ -1061,8 +1064,8 @@ entities, so a thousand children of one root still parallelise) and writes `worl
 files with automatic parent/child rewiring.
 
 **Offers to `scripting` / `bindings` (waves 3-4):** `register_dynamic`/`redefine_dynamic`/`has_instances`
-for C# struct components and hot reload (flow: serialise -> `remove_from_all` -> `redefine_dynamic` -> re-add
--> deserialise; same name keeps the same id); `add_raw/set_raw/get_raw/remove_raw/has_raw`; `query::chunk(i)`
+for C# struct components and hot reload (flow: copy the bytes -> `remove_from_all` -> `redefine_dynamic` ->
+`add_raw` of `convert_component`; same name keeps the same id); `add_raw/set_raw/get_raw/remove_raw/has_raw`; `query::chunk(i)`
 + `chunk_view::column_data/count` + `world::lock_iteration()` so a `Span<T>` handed to C# cannot be
 invalidated while held; `version()` to invalidate cached spans; a `command_buffer` per script batch;
 `entity::to_u64/from_u64` for the managed `Entity` struct; `type_id_of<entity>()` for entity fields.

@@ -21,6 +21,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstring>
+#include <format>
 #include <span>
 #include <string>
 #include <string_view>
@@ -446,9 +447,10 @@ namespace {
             return existing.value;
         }
 
-        // The layout changed across a reload (R4): remove_from_all -> redefine_dynamic -> add_raw(zero bytes)
-        // is how "reset to zero" is implemented; without instances redefine_dynamic alone suffices. The
-        // redefinition runs only at a quiescent point (01_ecs.md 2.2), so the registry is held quiescent first
+        // The layout changed across a reload (R4): the holders' bytes are copied, then remove_from_all ->
+        // redefine_dynamic -> add_raw with each field that is still there in its new place, so a person who adds a
+        // field to a struct loses no value of the open scene; without instances redefine_dynamic alone suffices.
+        // The redefinition runs only at a quiescent point (01_ecs.md 2.2), so the registry is held quiescent first
         // and stays so until the instances are back (off-thread loaders wait meanwhile): a refusal then leaves
         // the live instances and their data untouched instead of failing after remove_from_all. A module reload
         // holds the registry already on this thread (application::run_frame, code sweep A14-3) and reloads the
@@ -466,33 +468,59 @@ namespace {
             return 0;
         }
         std::vector<ecs::entity> holders = {};
+        std::vector<std::byte> values = {};     // of the holders, one after the other in their old layout
+        const usize oldSize = existingInfo.is_tag() ? 0u : existingInfo.size;
+        // The description lives on after the redefinition, 'existingInfo' becomes the new one.
+        const core::reflect::type_info *oldLayout = existingInfo.reflection;
         ecs::world *world = runtime->world();
         if (world != nullptr && registry->has_instances(existing)) {
             ecs::query_desc query = {};
             query.with.set(existing);
-            world->create_query(query).for_each_chunk([&holders](ecs::chunk_view &view) {
+            world->create_query(query).for_each_chunk([&](ecs::chunk_view &view) {
                 const std::span<const ecs::entity> entities = view.entities();
                 holders.insert(holders.end(), entities.begin(), entities.end());
+                if (oldSize != 0) {
+                    const auto *column = static_cast<const std::byte *>(view.column_data(existing, false));
+                    values.insert(values.end(), column, column + entities.size() * oldSize);
+                }
             });
             const core::result<void> removed = world->remove_from_all(existing);
             if (!removed.has_value()) {
                 CONJURE_LOG_WARN(LOG_SCRIPTING, "component_register_managed('{}'): {}", fullName, removed.get_error());
                 return 0;
             }
-            CONJURE_LOG_WARN(
-              LOG_SCRIPTING,
-              "[EcsComponent] '{}' changed layout with {} live instance(s); their data is reset to zero",
-              fullName,
-              holders.size()
-            );
         }
         const core::result<void> redefined = registry->redefine_dynamic(existing, dynamic);
+        const std::span<const std::byte> bytes = values;
+        for (usize index = 0; index < holders.size(); ++index) {
+            const std::span<const std::byte> old = bytes.subspan(index * oldSize, oldSize);
+            // A type that was not redefined takes its own bytes back.
+            static_cast<void>(redefined.has_value() && oldLayout != nullptr
+              ? world->add_raw(holders[index], existing, ecs::convert_component(*oldLayout, old, existingInfo))
+              : world->add_raw(holders[index], existing, old));
+        }
         if (!redefined.has_value()) {
             CONJURE_LOG_WARN(LOG_SCRIPTING, "component_register_managed('{}'): {}", fullName, redefined.get_error());
             return 0;
         }
-        for (const ecs::entity holder : holders) {
-            static_cast<void>(world->add_raw(holder, existing));
+        const std::vector<std::string> dropped = oldLayout != nullptr && !holders.empty()
+          ? ecs::dropped_fields(*oldLayout, existingInfo)
+          : std::vector<std::string>();
+        if (!dropped.empty()) {
+            std::string names = "";
+            for (const std::string &name : dropped) {
+                names += std::format("{}'{}'", names.empty() ? "" : ", ", name);
+            }
+            CONJURE_LOG_WARN(
+              LOG_SCRIPTING,
+              "[EcsComponent] '{}' no longer has {} with the same type: {} object(s) lost the value",
+              fullName,
+              names,
+              holders.size()
+            );
+            if (runtime->on_component_values_dropped.is_bound()) {
+                runtime->on_component_values_dropped();
+            }
         }
         return existing.value;
     }

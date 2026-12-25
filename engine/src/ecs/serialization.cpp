@@ -623,6 +623,7 @@ core::result<void> conjure::ecs::write_archive_json(const entity_archive &archiv
     const component_registry &registry = archive.registry();
     // One key buffer serves every entry, so a large archive does not allocate one per entity.
     std::vector<archive_key> keys = {};
+    std::vector<std::byte> converted = {};
     out.begin_object();
     out.key("entities");
     out.begin_array();
@@ -640,9 +641,10 @@ core::result<void> conjure::ecs::write_archive_json(const entity_archive &archiv
                 out.write_raw_json(key.preserved->json);
                 continue;
             }
-            const archive_component &component = *key.live;
-            const void *data = component.bytes.empty() ? nullptr : static_cast<const void *>(component.bytes.data());
-            CONJURE_TRY(write_component_json(registry.info(component.id), data, out));
+            const component_info &info = registry.info(key.live->id);
+            CONJURE_TRY_ASSIGN(const std::span<const std::byte> bytes, current_bytes(info, *key.live, converted));
+            const void *data = bytes.empty() ? nullptr : static_cast<const void *>(bytes.data());
+            CONJURE_TRY(write_component_json(info, data, out));
         }
         out.end_object();
         out.end_object();

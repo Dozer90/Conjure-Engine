@@ -15,9 +15,11 @@
 
 #include <atomic>
 #include <condition_variable>
+#include <cstddef>
 #include <memory>
 #include <mutex>
 #include <span>
+#include <string>
 #include <string_view>
 #include <thread>
 #include <type_traits>
@@ -412,4 +414,24 @@ namespace conjure::ecs {
             void release_redefinition() const noexcept;
             [[nodiscard]] bool has_instances_locked(component_id id) const;
     };
+
+    /// <summary>
+    /// The fields of 'from', an earlier description of a runtime-described type, whose values the type as it is
+    /// now cannot take: it has no field of that name with the same type.
+    /// </summary>
+    [[nodiscard]] CONJURE_API std::vector<std::string> dropped_fields(
+      const core::reflect::type_info &from,
+      const component_info &to
+    );
+
+    /// <summary>
+    /// A component written with 'from', as the redefined type 'to' lays it out: each field with the same name and
+    /// type keeps its value wherever it lies now, a dropped one is left out and a new one has its default value
+    /// (redefine_dynamic, 01_ecs.md 2.2).
+    /// </summary>
+    [[nodiscard]] CONJURE_API std::vector<std::byte> convert_component(
+      const core::reflect::type_info &from,
+      std::span<const std::byte> bytes,
+      const component_info &to
+    );
 }

@@ -5,6 +5,7 @@
 #include "conjure/testing/log_capture.h"
 #include "scripting_test_support.h"
 
+#include "conjure/core/delegate.h"
 #include "conjure/core/jobs/dedicated_thread.h"
 #include "conjure/core/reflect/type_registry.h"
 #include "conjure/core/string_id.h"
@@ -22,6 +23,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <format>
 #include <stop_token>
 #include <string>
 #include <string_view>
@@ -586,7 +588,7 @@ TEST_SUITE("scripting/native_entries") {
         CHECK(*std::as_const(fixture.world).get<test_position>(entity) == before);
 
         // A dynamic type: registered, re-registered with the same layout (same id, no reset), then with a
-        // changed layout while an instance exists (data reset to zero with a warning, same id).
+        // changed layout while an instance exists (same id, the value kept and the new field 0).
         const std::string dynamicName = "Game.Dyn";
         const std::string schemaV1 = schema_json(R"({"name":"value","type":"i32","offset":0})");
         const conjure_managed_component_desc first = managed_desc(dynamicName, schemaV1, 4, 4);
@@ -607,20 +609,164 @@ TEST_SUITE("scripting/native_entries") {
         );
         const conjure_managed_component_desc second = managed_desc(dynamicName, schemaV2, 8, 4);
         CHECK(api.component_register_managed(&second) == id);
-        CHECK(logs.contains(core::log_level::WARN, "reset to zero"));
+        CHECK(logs.count(core::log_level::WARN) == warningsBefore);
         CHECK(fixture.registry.info(ecs::component_id{static_cast<u16>(id)}).size == 8);
         CHECK(fixture.world.has_raw(entity, ecs::component_id{static_cast<u16>(id)}));
         std::array<std::byte, 8> bytes = {};
         CHECK(api.component_get(entity.to_u64(), id, bytes.data()) == 1);
-        int32_t resetValue = 0;
-        std::memcpy(&resetValue, bytes.data(), sizeof(resetValue));
-        CHECK(resetValue == 0);
+        int32_t keptValue = 0;
+        f32 extra = -1.0f;
+        std::memcpy(&keptValue, bytes.data(), sizeof(keptValue));
+        std::memcpy(&extra, bytes.data() + 4, sizeof(extra));
+        CHECK(keptValue == 42);
+        CHECK(extra == 0.0f);
 
         // Malformed descriptors are refused.
         const std::string noFields = "{}";
         const conjure_managed_component_desc bare = managed_desc(dynamicName, noFields, 4, 4);
         CHECK(api.component_register_managed(&bare) == 0);
         CHECK(api.component_register_managed(nullptr) == 0);
+    }
+
+    TEST_CASE("regression - #424 a changed [EcsComponent] struct keeps the values of the fields it still has") {
+        struct old_image {
+            i32 points = 0;
+            f32 speed = 0.0f;
+            ecs::entity target = {};
+        };
+        struct expected_field {
+            std::string_view name = {};
+            std::string_view type = {};
+            u32 offset = 0;
+            std::string_view from = {};     // the old field its value comes from; none is 0
+        };
+        struct change {
+            std::string_view what = {};
+            std::vector<expected_field> fields = {};
+            u32 size = 0;
+            std::string_view dropped = {};      // as the WARN names them; none without one
+        };
+        constexpr std::string_view ENTITY = "conjure.ecs.entity";
+        const std::array<change, 6> changes = {
+            change{
+              "a field added",
+              {{"points", "i32", 0, "points"}, {"speed", "f32", 4, "speed"}, {"target", ENTITY, 8, "target"},
+                {"armour", "i32", 16, ""}},
+              20, "",
+            },
+            change{"a field removed", {{"points", "i32", 0, "points"}, {"target", ENTITY, 4, "target"}}, 12, "'speed'"},
+            change{
+              "a field renamed",
+              {{"points", "i32", 0, "points"}, {"pace", "f32", 4, ""}, {"target", ENTITY, 8, "target"}},
+              16, "'speed'",
+            },
+            change{
+              "the fields in another order",
+              {{"target", ENTITY, 0, "target"}, {"speed", "f32", 8, "speed"}, {"points", "i32", 12, "points"}},
+              16, "",
+            },
+            change{
+              "a field of another type",
+              {{"points", "f32", 0, ""}, {"speed", "f32", 4, "speed"}, {"target", ENTITY, 8, "target"}},
+              16, "'points'",
+            },
+            change{"every field another one", {{"armour", "i32", 0, ""}}, 4, "'points', 'speed', 'target'"},
+        };
+        for (const change &changed : changes) {
+            CAPTURE(changed.what);
+            log_capture logs = {};
+            entries_fixture fixture = {};
+            u32 told = 0;
+            fixture.runtime.on_component_values_dropped = core::delegate<void()>::bind([&told]() {
+                ++told;
+            });
+            const conjure_native_api &api = fixture.api();
+            const std::string name = "Game.Changed";
+            const std::string before = schema_json(
+              R"({"name":"points","type":"i32","offset":0},{"name":"speed","type":"f32","offset":4},)"
+              R"({"name":"target","type":"conjure.ecs.entity","offset":8})"
+            );
+            const conjure_managed_component_desc first = managed_desc(name, before, 16, 4);
+            const u32 id = api.component_register_managed(&first);
+            REQUIRE(id != 0);
+            const std::array<ecs::entity, 2> holders = {fixture.create_entity(), fixture.create_entity()};
+            const std::array<old_image, 2> images = {
+                old_image{42, 1.5f, holders[1]},
+                old_image{-7, 2.5f, holders[0]},
+            };
+            for (usize index = 0; index < holders.size(); ++index) {
+                REQUIRE(api.component_add(holders[index].to_u64(), id, &images[index]) == 1);
+            }
+
+            std::string fields = "";
+            for (const expected_field &field : changed.fields) {
+                fields += std::format(
+                  R"({}{{"name":"{}","type":"{}","offset":{}}})",
+                  fields.empty() ? "" : ",", field.name, field.type, field.offset
+                );
+            }
+            const std::string after = schema_json(fields);
+            const conjure_managed_component_desc second = managed_desc(name, after, changed.size, 4);
+            CHECK(api.component_register_managed(&second) == id);
+
+            for (usize index = 0; index < holders.size(); ++index) {
+                CAPTURE(index);
+                std::vector<std::byte> bytes(changed.size);
+                REQUIRE(api.component_get(holders[index].to_u64(), id, bytes.data()) == 1);
+                const auto *old = reinterpret_cast<const std::byte *>(&images[index]);
+                for (const expected_field &field : changed.fields) {
+                    CAPTURE(field.name);
+                    const usize size = field.type == ENTITY ? sizeof(ecs::entity) : 4;
+                    std::array<std::byte, sizeof(ecs::entity)> expected = {};
+                    if (!field.from.empty()) {
+                        const usize offset = field.from == "points" ? 0 : field.from == "speed" ? 4 : 8;
+                        std::memcpy(expected.data(), old + offset, size);
+                    }
+                    CHECK(std::memcmp(bytes.data() + field.offset, expected.data(), size) == 0);
+                }
+            }
+            CHECK(logs.count(core::log_level::WARN) == (changed.dropped.empty() ? 0u : 1u));
+            CHECK(told == (changed.dropped.empty() ? 0u : 1u));
+            if (!changed.dropped.empty()) {
+                CHECK(logs.contains(
+                  core::log_level::WARN,
+                  std::format(
+                    "'Game.Changed' no longer has {} with the same type: 2 object(s) lost the value",
+                    changed.dropped
+                  )
+                ));
+            }
+        }
+    }
+
+    TEST_CASE("regression - #424 a struct that cannot be redefined leaves its objects their values") {
+        // Another world on the registry holds one as well, so the redefinition is refused after this world gave up
+        // its own.
+        log_capture logs = {};
+        entries_fixture fixture = {};
+        const conjure_native_api &api = fixture.api();
+        const std::string name = "Game.Shared";
+        const std::string before = schema_json(R"({"name":"points","type":"i32","offset":0})");
+        const conjure_managed_component_desc first = managed_desc(name, before, 4, 4);
+        const u32 id = api.component_register_managed(&first);
+        REQUIRE(id != 0);
+        const ecs::component_id componentId{static_cast<u16>(id)};
+        const int32_t points = 42;
+        const ecs::entity holder = fixture.create_entity();
+        REQUIRE(api.component_add(holder.to_u64(), id, &points) == 1);
+        ecs::world other(fixture.registry);
+        const core::result<ecs::entity> elsewhere = other.create_entity();
+        CONJURE_REQUIRE_OK(elsewhere);
+        CONJURE_REQUIRE_OK(other.add_raw(elsewhere.value(), componentId));
+
+        const std::string after = schema_json(
+          R"({"name":"points","type":"i32","offset":0},{"name":"armour","type":"i32","offset":4})"
+        );
+        const conjure_managed_component_desc second = managed_desc(name, after, 8, 4);
+        CHECK(api.component_register_managed(&second) == 0);
+        int32_t read = 0;
+        CHECK(api.component_get(holder.to_u64(), id, &read) == 1);
+        CHECK(read == 42);
     }
 
     TEST_CASE("native entries - without a runtime every entry fails softly") {

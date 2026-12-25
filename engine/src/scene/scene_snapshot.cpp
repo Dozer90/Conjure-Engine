@@ -238,16 +238,20 @@ core::result<core::json::document> scene_snapshot::component_json(
     if (info.is_tag()) {
         return core::json::document::object();
     }
-    const std::span<const std::byte> bytes = archive.component_bytes(*entry, id);
-    if (bytes.size() != info.size) {
+    const ecs::archive_component *component = archive.find_component(*entry, id);
+    std::vector<std::byte> converted = {};
+    const core::result<std::span<const std::byte>> current = component != nullptr
+      ? ecs::current_bytes(info, *component, converted)
+      : core::make_error(ecs::ecs_error::ARCHIVE_CORRUPT, "no bytes of '{}'", info.name.view());
+    if (!current.has_value()) {
         return core::make_error(
           ecs::ecs_error::ARCHIVE_CORRUPT,
-          "the snapshot's '{}' of entity {} has {} bytes",
-          info.name.view(),
+          "the snapshot's entity {}: {}",
           guid.to_string(),
-          bytes.size()
+          current.get_error().message()
         );
     }
+    const std::span<const std::byte> bytes = current.value();
 
     if (info.reflection == nullptr) {
         if (info.serializer.remapEntities == nullptr) {

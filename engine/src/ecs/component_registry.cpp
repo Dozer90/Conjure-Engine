@@ -17,6 +17,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <cstddef>
+#include <cstring>
 #include <format>
 #include <mutex>
 #include <string>
@@ -113,6 +114,26 @@ namespace {
             return false;
         }
         return true;
+    }
+
+    /// <summary>
+    /// The field of 'type' that takes the value of 'field' of an earlier description; null without one. It does not
+    /// look inside a struct field: no [EcsComponent] holds one (LayoutHash.cs refuses it). Allow them, and this must
+    /// compare their fields too.
+    /// </summary>
+    const core::reflect::field_info *field_taking(
+      const component_info &type,
+      const core::reflect::field_info &field
+    ) noexcept {
+        if (type.reflection == nullptr) {
+            return nullptr;
+        }
+        const std::vector<core::reflect::field_info> &fields = type.reflection->fields;
+        const auto found = std::ranges::find_if(fields, [&field](const core::reflect::field_info &candidate) {
+            return candidate.name == field.name && candidate.type == field.type && candidate.kind == field.kind &&
+              candidate.size == field.size;
+        });
+        return found != fields.end() ? &*found : nullptr;
     }
 
     /// <summary>
@@ -903,4 +924,39 @@ void component_registry::release_redefinition() const noexcept {
         mRedefinitionHolder = std::thread::id();
     }
     mRedefinitionEnded.notify_all();
+}
+
+
+/*===========================================================================*/
+/*===========================================================================*/
+// Values across a redefinition
+
+std::vector<std::string> conjure::ecs::dropped_fields(const core::reflect::type_info &from, const component_info &to) {
+    std::vector<std::string> names = {};
+    for (const core::reflect::field_info &field : from.fields) {
+        if (field_taking(to, field) == nullptr) {
+            names.push_back(field.name);
+        }
+    }
+    return names;
+}
+
+std::vector<std::byte> conjure::ecs::convert_component(
+  const core::reflect::type_info &from,
+  std::span<const std::byte> bytes,
+  const component_info &to
+) {
+    std::vector<std::byte> image(to.size, std::byte{0});
+    if (to.defaultValue.size() == image.size()) {
+        image = to.defaultValue;
+    }
+    for (const core::reflect::field_info &field : from.fields) {
+        const core::reflect::field_info *target = field_taking(to, field);
+        const bool fits = target != nullptr && static_cast<usize>(field.offset) + field.size <= bytes.size() &&
+          static_cast<usize>(target->offset) + target->size <= image.size();
+        if (fits) {
+            std::memcpy(image.data() + target->offset, bytes.data() + field.offset, field.size);
+        }
+    }
+    return image;
 }

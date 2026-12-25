@@ -18,6 +18,26 @@ using namespace conjure::ecs;
 /*===========================================================================*/
 // Constructors and destructors
 
+core::result<std::span<const std::byte>> conjure::ecs::current_bytes(
+  const component_info &info,
+  const archive_component &component,
+  std::vector<std::byte> &converted
+) {
+    const bool isRedefined = component.layout != nullptr && component.layout != info.reflection;
+    const usize expected = isRedefined ? component.layout->size : info.is_tag() ? 0u : info.size;
+    if (component.bytes.size() != expected) {
+        return core::make_error(
+          ecs_error::ARCHIVE_CORRUPT,
+          std::format("payload of '{}' has {} bytes, expected {}", info.name, component.bytes.size(), expected)
+        );
+    }
+    if (!isRedefined) {
+        return std::span<const std::byte>(component.bytes);
+    }
+    converted = convert_component(*component.layout, component.bytes, info);
+    return std::span<const std::byte>(converted);
+}
+
 entity_archive::entity_archive(const component_registry &registry) noexcept :
     mRegistry(&registry) {}
 
@@ -76,6 +96,7 @@ core::result<entity_archive> entity_archive::capture(
             }
             archive_component component = {};
             component.id = id;
+            component.layout = has_flag(info.flags, component_flags::DYNAMIC) ? info.reflection : nullptr;
             if (!info.is_tag()) {
                 component.bytes.assign(info.size, std::byte{0});
                 const void *data = source.get_raw(target, id);
@@ -124,6 +145,7 @@ core::result<entity_archive> entity_archive::capture(
 
 core::result<void> entity_archive::validate() const {
     const u32 count = entity_count();
+    std::vector<std::byte> converted = {};
     for (u32 index = 0; index < mEntries.size(); ++index) {
         const archive_entry &entry = mEntries[index];
         component_mask seen = {};
@@ -146,22 +168,16 @@ core::result<void> entity_archive::validate() const {
             seen.set(component.id);
 
             const component_info &info = mRegistry->info(component.id);
-            const usize expected = info.is_tag() ? 0u : info.size;
-            if (component.bytes.size() != expected) {
+            const core::result<std::span<const std::byte>> bytes = current_bytes(info, component, converted);
+            if (!bytes.has_value()) {
                 return core::make_error(
                   ecs_error::ARCHIVE_CORRUPT,
-                  std::format(
-                    "entry {}: payload of '{}' has {} bytes, expected {}",
-                    index,
-                    info.name,
-                    component.bytes.size(),
-                    expected
-                  )
+                  std::format("entry {}: {}", index, bytes.get_error().message())
                 );
             }
             for (const u32 offset : info.entityFieldOffsets) {
                 entity reference = {};
-                std::memcpy(&reference, component.bytes.data() + offset, sizeof(entity));
+                std::memcpy(&reference, bytes.value().data() + offset, sizeof(entity));
                 if (reference.is_archive_local() && reference.index >= count) {
                     return core::make_error(
                       ecs_error::ARCHIVE_CORRUPT,
@@ -183,6 +199,12 @@ core::result<void> entity_archive::validate() const {
 }
 
 void entity_archive::push_entry(archive_entry entry) {
+    for (archive_component &component : entry.components) {
+        if (component.layout == nullptr && mRegistry->is_registered(component.id)) {
+            const component_info &info = mRegistry->info(component.id);
+            component.layout = has_flag(info.flags, component_flags::DYNAMIC) ? info.reflection : nullptr;
+        }
+    }
     mEntries.push_back(std::move(entry));
 }
 
@@ -199,15 +221,17 @@ std::span<std::byte> entity_archive::mutable_component_bytes(u32 entryIndex, com
 }
 
 std::span<const std::byte> entity_archive::component_bytes(u32 entryIndex, component_id id) const noexcept {
+    const archive_component *component = find_component(entryIndex, id);
+    return component != nullptr ? std::span<const std::byte>(component->bytes) : std::span<const std::byte>();
+}
+
+const archive_component *entity_archive::find_component(u32 entryIndex, component_id id) const noexcept {
     if (entryIndex >= mEntries.size()) {
-        return {};
+        return nullptr;
     }
-    for (const archive_component &component : mEntries[entryIndex].components) {
-        if (component.id == id) {
-            return component.bytes;
-        }
-    }
-    return {};
+    const std::vector<archive_component> &components = mEntries[entryIndex].components;
+    const auto found = std::ranges::find(components, id, &archive_component::id);
+    return found != components.end() ? &*found : nullptr;
 }
 
 
@@ -237,6 +261,7 @@ std::optional<entity_archive> entity_archive::without_components(std::span<const
             }
             archive_component value = {};
             value.id = component.id;
+            value.layout = component.layout;
             if (!component.bytes.empty()) {
                 // Guarded as destroy_payloads is: an id the registry does not know has no ops to run.
                 const component_info *info =

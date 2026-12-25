@@ -149,6 +149,7 @@ core::result<void> world::instantiate_now(const entity_archive &archive, std::sp
     // Payloads, then entity field rewiring per copy.
     entity_remap remap = {};
     remap.resize(count);
+    std::vector<std::byte> converted = {};
     for (u32 copy = 0; copy < copies; ++copy) {
         for (u32 entry = 0; entry < count; ++entry) {
             remap.set(entry, ids[static_cast<usize>(copy) * count + entry]);
@@ -161,11 +162,15 @@ core::result<void> world::instantiate_now(const entity_archive &archive, std::sp
                     continue;
                 }
                 void *cell = get_raw(target, component.id, false);
+                const core::result<std::span<const std::byte>> bytes = current_bytes(info, component, converted);
+                if (!bytes.has_value()) {
+                    continue;   // validate() refused such an archive before
+                }
                 if (info.ops.copy != nullptr) {
                     destruct_column(info, cell, 1);
-                    info.ops.copy(cell, component.bytes.data(), 1);
+                    info.ops.copy(cell, bytes.value().data(), 1);
                 } else {
-                    std::memcpy(cell, component.bytes.data(), info.size);
+                    std::memcpy(cell, bytes.value().data(), info.size);
                 }
                 for (const u32 offset : info.entityFieldOffsets) {
                     std::byte *field = static_cast<std::byte *>(cell) + offset;

@@ -74,7 +74,7 @@ class CONJURE_API entity_archive
     <a href="../../core/types.html#symbol-u32">u32</a> entryIndex,
     <a href="../component/component-id.html">component_id</a> id) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The component payload of one entry, or an empty span when absent (or a tag).</p>
+<p>The component payload of one entry as it was written, or an empty span when absent (or a tag). For a C# struct, which may have been redefined since, read <code>find_component</code> through <code>current_bytes</code>.</p>
 
 #### `entity_count` {#function-entity-count}
 
@@ -87,6 +87,14 @@ class CONJURE_API entity_archive
 <div class="function-declaration" id="function-entries-1"><pre><code>[[<span class="na">nodiscard</span>]] std::span&lt;<span class="k">const</span> <a href="archive-entry.html">archive_entry</a>&gt; entries() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 <p>The entries in capture order (entry 0 is the root).</p>
+
+#### `find_component` {#function-find-component}
+
+<div class="function-declaration" id="function-find-component-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> <a href="archive-component.html">archive_component</a> *find_component(
+    <a href="../../core/types.html#symbol-u32">u32</a> entryIndex,
+    <a href="../component/component-id.html">component_id</a> id) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The component of one entry, or <code>null</code> when absent.</p>
 
 #### `mutable_component_bytes` {#function-mutable-component-bytes}
 
@@ -113,7 +121,7 @@ class CONJURE_API entity_archive
 
 <div class="function-declaration" id="function-validate-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; validate() <span class="k">const</span>;</code></pre></div>
 
-<p>Checks that every component id is registered and non-tag payloads have the registered size, every mask bit has its component (and vice versa), and every archive-local entity reference points inside the archive. <code>ARCHIVE_CORRUPT</code> otherwise.</p>
+<p>Checks that every component id is registered and non-tag payloads have the registered size (of a type redefined since, the size it had then), every mask bit has its component (and vice versa), and every archive-local entity reference points inside the archive. <code>ARCHIVE_CORRUPT</code> otherwise.</p>
 
 #### `without_components` {#function-without-components}
 

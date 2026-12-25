@@ -42,6 +42,27 @@ struct component_type_desc;
 class world;
 ```
 
+## Functions
+
+### Public
+
+#### `convert_component` {#function-convert-component}
+
+<div class="function-declaration" id="function-convert-component-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::vector&lt;std::byte&gt; convert_component(
+    <span class="k">const</span> <a href="../core/reflect/type-info/reflect-type-info.html">core::reflect::type_info</a> &amp;from,
+    std::span&lt;<span class="k">const</span> std::byte&gt; bytes,
+    <span class="k">const</span> <a href="component/component-info.html">component_info</a> &amp;to);</code></pre></div>
+
+<p>A component written with <code>from</code>, as the redefined type <code>to</code> lays it out: each field with the same name and type keeps its value wherever it lies now, a dropped one is left out and a new one has its default value (<code>redefine_dynamic</code>).</p>
+
+#### `dropped_fields` {#function-dropped-fields}
+
+<div class="function-declaration" id="function-dropped-fields-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::vector&lt;std::string&gt; dropped_fields(
+    <span class="k">const</span> <a href="../core/reflect/type-info/reflect-type-info.html">core::reflect::type_info</a> &amp;from,
+    <span class="k">const</span> <a href="component/component-info.html">component_info</a> &amp;to);</code></pre></div>
+
+<p>The fields of <code>from</code>, an earlier description of a runtime-described type, whose values the type as it is now cannot take: it has no field of that name with the same type.</p>
+
 <!-- doc-content:notes:start -->
 
 <!-- doc-content:notes:end -->
@@ -110,7 +131,6 @@ class world;
 <a id="dynamic_field_descoffset"></a>
 <a id="dynamic_field_desctype"></a>
 <a id="extension-points"></a>
-<a id="functions"></a>
 <a id="internals-and-algorithms"></a>
 <a id="structs-and-types"></a>
 <a id="tests"></a>

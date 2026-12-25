@@ -48,6 +48,24 @@ public sealed class ReloadProbe : ScriptBehaviour
     }
 }
 
+/// <summary>
+/// A component whose fields change with a reload: V2 puts Armour first and has no Speed.
+/// </summary>
+[EcsComponent]
+[StructLayout(LayoutKind.Sequential)]
+public struct Carried
+{
+#if V2
+    public byte Armour;
+    public Conjure.Components.EntityHandle Target;
+    public int Health;
+#else
+    public int Health;
+    public float Speed;
+    public Conjure.Components.EntityHandle Target;
+#endif
+}
+
 #if V1 || V3
 public sealed class Vanishing : ScriptBehaviour
 {

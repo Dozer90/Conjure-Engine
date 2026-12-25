@@ -29,7 +29,7 @@ phases and the module extension records follow `docs/design/09_cross_area_resolu
 | `component_type_desc.h` | `component_type_desc`, `system_extension_desc`, `describe_component<T>()` |
 | `world_hash.h` | `world_hash(const world &)` |
 | `scheduler.h` | `scheduler`, `scheduler_desc`, `system_id`, `stage_info`, `system_timing` |
-| `entity_archive.h` | `entity_archive` (`without_components` for a module's unload), `archive_entry`, `archive_component`, `archive_options` |
+| `entity_archive.h` | `entity_archive` (`without_components` for a module's unload), `archive_entry`, `archive_component`, `archive_options`, `current_bytes` (a component as its type is laid out now) |
 | `serialization.h` | `unresolved_components`, `make_default_serializer<T>`, `write_component_json` / `read_component_json`, `write_archive_json` / `read_archive_json`, `component_to_json` / `component_from_json` |
 
 Private files: `entity_allocator.{h,cpp}` (id reservation, the module's only mutex), `chunk.{h,cpp}`
@@ -335,8 +335,10 @@ reused, so a stale id can never alias another type and every world on the same r
   job thread holds a `registry_read_scope`, and the registry is not quiescent while one is open. A multi-step
   reload takes `hold_for_redefinition()` (a `registry_redefinition_scope`) first; while it is held, new read
   scopes on other threads wait, so the redefinition cannot be refused after the type was emptied. The
-  hot-reload flow is serialise -> `remove_from_all` -> `redefine_dynamic` -> `add_raw` ->
-  `component_from_json`; scripting holds the registry across it and skips the reload with a warning when the
+  hot-reload flow is: copy the holders' bytes -> `remove_from_all` -> `redefine_dynamic` -> `add_raw` of
+  `convert_component` (each field with the same name and type keeps its value; `dropped_fields` names the
+  others). An archive keeps the description its bytes were written with, so read a component of one through
+  `current_bytes`, never by `info(id)` over `component_bytes`. Scripting holds the registry across it and skips the reload with a warning when the
   hold is refused. `holds_redefinition()` says whether the calling thread holds it already (a module request in
   `application::run_frame`), so a nested step reuses that hold instead of being refused.
   `register_described` deep-copies the module's description, nested struct and enum descriptions

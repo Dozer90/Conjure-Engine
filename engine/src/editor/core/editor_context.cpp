@@ -9,6 +9,7 @@
 #include "editor/core/undo_payload_store.h"
 
 #include "conjure/core/assert.h"
+#include "conjure/core/delegate.h"
 #include "conjure/core/native_path.h"
 #include "conjure/core/platform_detect.h"
 #include "conjure/core/string_utils.h"
@@ -1044,6 +1045,11 @@ namespace conjure::editor {
         for (usize index = 0; index < mFrameTasks.size(); ++index) {
             mFrameTasks[index]->release_engine(*this);
         }
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+        if (scripting::script_runtime *runtime = scripting(); runtime != nullptr) {
+            runtime->on_component_values_dropped = {};
+        }
+#endif
         mSceneAssetsSubscription.release();
         mSceneAssets.attach(nullptr, nullptr);
         mImports.attach(nullptr, nullptr);
@@ -1129,6 +1135,18 @@ namespace conjure::editor {
               }
             );
         }
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+        if (context.scripting != nullptr) {
+            // The file still has what the struct lost, until somebody saves over it: closing the scene asks.
+            context.scripting->on_component_values_dropped = core::delegate<void()>::bind([this]() {
+                if (!mPlay->is_editing()) {
+                    mPlay->dirty_after_stop();
+                } else if (mSceneOpen) {
+                    set_scene_dirty(true);
+                }
+            });
+        }
+#endif
         if (context.project != nullptr) {
             mProject = *context.project;
             // An absent key and a null one both mean engine defaults: from_value gives a null document for either.

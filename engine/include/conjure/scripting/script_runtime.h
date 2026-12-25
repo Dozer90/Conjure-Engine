@@ -949,6 +949,12 @@ namespace conjure::scripting {
             core::delegate<void()> on_reloaded = {};
 
             /// <summary>
+            /// Fires during a load, before on_reloaded, when an [EcsComponent] struct lost a field that objects of
+            /// the world had a value for. The fields it still has keep theirs.
+            /// </summary>
+            core::delegate<void()> on_component_values_dropped = {};
+
+            /// <summary>
             /// Runs inside every initialise() once the core entries are filled, with the whole table: the one point
             /// where a wrap over every slot (the bindings' counting thunks and query_end hook) is in place before
             /// the handshake and the game assembly load call the table. initialise() refills the core slots each

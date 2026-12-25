@@ -628,9 +628,15 @@ with `StructLayout(LayoutKind.Sequential)`; the layout test in 10 catches drift.
 `ecs::dynamic_field_desc`s and calls `component_registry::register_dynamic` (same name -> same id across
 reloads), making them ECS component types usable in queries and `Add/Get/SetComponent<T>` (copy in/out). The
 ABI `typeId` is `component_id.value` widened to 32 bits; 0 is never handed out (it is `unresolved_components`)
-and means failure (R4). A layout change across reload with live instances runs the ECS sequence
-`remove_from_all -> redefine_dynamic -> add_raw(zero bytes)` with a WARN, which is how "reset to zero" is
-implemented; without instances `redefine_dynamic` alone suffices. A redefinition needs a quiescent registry
+and means failure (R4). A layout change across reload with live instances keeps their values: their bytes are copied,
+then `remove_from_all -> redefine_dynamic -> add_raw`, and each field that still has its name and type gets its value
+back wherever it lies now (`ecs::convert_component`); a new field has its default value. A field that was removed,
+renamed or given another type loses its value: one WARN names the component, those fields and how many objects had one,
+and `on_component_values_dropped` marks the open scene as changed in an editor, so closing it asks before anything is
+lost (while playing, the scene is marked when Play ends). Nothing dropped, no WARN, and the scene stays as saved as it
+was. Undo steps from before the reload still apply; the step of a dropped field fails once and is then passed over.
+Without instances `redefine_dynamic` alone suffices (amended 2026-12-26, #424: until then every value of such a
+component was set to 0). A redefinition needs a quiescent registry
 (`01_ecs.md` 2.2), so `component_register_managed` first holds it (`component_registry::hold_for_redefinition`) and
 keeps the hold until the instances are back: readers of component descriptions on other threads (the scene and
 prefab loaders on asset jobs) wait meanwhile, and none can start between the check and the swap. A hold this thread

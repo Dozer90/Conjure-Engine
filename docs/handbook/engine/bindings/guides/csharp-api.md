@@ -186,8 +186,9 @@ a script first touches it, not at start-up. The mirrors shipped:
 (physics); `AudioSourceData`, `AudioListenerData` (audio). `GetComponent<T>()` copies the struct out,
 `SetComponent(in value)` copies it back, `AddComponent` / `RemoveComponent` change the archetype at once outside a
 query scope and at the end of the phase inside one. A struct of your own marked `[EcsComponent]` becomes a
-dynamic ECS component the editor can show and scene files can save. Its fields may be `bool`, the integers,
-`float`, `double`, `Vector2/3/4`, `Quaternion`, `Matrix4x4`, `TransformData`, `Entity` / `EntityHandle`,
+dynamic ECS component the editor can show and scene files can save. Change the struct and reload: every field that
+still has its name and type keeps its value on every object, and a warning names the fields that lost theirs. Its fields
+may be `bool`, the integers, `float`, `double`, `Vector2/3/4`, `Quaternion`, `Matrix4x4`, `TransformData`, `Entity` / `EntityHandle`,
 `StringId`, `AssetId`, `NativeBool` or an enum (stored as its underlying integer); a struct with an `AssetRef<T>`
 or a nested struct field is skipped at load with a warning naming the field. Every field counts, including one
 named like mirror padding (`Pad1`): only a `[NativeComponent]` mirror treats `Pad<digits>` fields as padding.

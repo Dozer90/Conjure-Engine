@@ -135,7 +135,10 @@ ecs::archive_entry conjure::scene::detail::clone_entry(
     for (const ecs::archive_component &component : source.components) {
         ecs::archive_component cloned = {};
         cloned.id = component.id;
-        if (!component.bytes.empty()) {
+        cloned.layout = component.layout;
+        if (component.layout != nullptr) {
+            cloned.bytes = component.bytes;     // plain data, perhaps of an earlier layout
+        } else if (!component.bytes.empty()) {
             component_image image(registry.info(component.id), component.bytes.data());
             cloned.bytes = image.release();
         }
