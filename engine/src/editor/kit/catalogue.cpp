@@ -663,7 +663,8 @@ namespace conjure::editor::kit {
             {"label", STRING, "", {}, BOUND, "The label slot's text."},
             {"hint", STRING, "", {}, BOUND, "The row's tooltip."},
             {"marks", RECORD, "{}", {}, BOUND,
-              "The status column's pin or change dot, and the persisted mark (row_marks)."},
+              "The status column's pin (shown under the pointer where it can be pinned) or change dot, and the "
+              "persisted mark (row_marks)."},
             {"pinLabel", STRING, "", {}, FIXED, "The pin's accessible name and tooltip."},
             {"changeLabel", STRING, "", {}, FIXED, "The change dot's tooltip."},
             {"lines", INTEGER, "1", {}, FIXED, "Value lines (a matrix's four)."},
@@ -672,7 +673,7 @@ namespace conjure::editor::kit {
         }};
 
         constexpr std::array<event_desc, 1> PINNED = {{
-            {"pinned", "The row's pin pressed, or the row Alt+clicked."},
+            {"pinned", "The row's pin pressed (it shows under the pointer), or the row Alt+clicked."},
         }};
 
         constexpr std::array<prop_desc, 7> PROPERTY_GROUP_PROPS = {{
@@ -687,7 +688,7 @@ namespace conjure::editor::kit {
 
         constexpr std::array<event_desc, 2> GROUP_EVENTS = {{
             {"toggled", "The row's chevron clicked: the group opens or closes."},
-            {"pinned", "The row's pin pressed, or the row Alt+clicked."},
+            {"pinned", "The row's pin pressed (it shows under the pointer), or the row Alt+clicked."},
         }};
 
         constexpr std::array<prop_desc, 6> OVERLAY_SPAN_PROPS = {{

@@ -71,7 +71,7 @@ namespace conjure::editor::ui {
         constexpr std::string_view OWN_COMPONENT_PREFIX = "conjure.scene.";
 
         constexpr std::string_view CHANGED_TEXT =
-          "Changed during play: Stop puts back the value of before play unless it is pinned.";
+          "Changed during play: Stop puts back the value of before play. Pin it to keep it.";
         constexpr std::string_view CREATED_IN_PLAY_TEXT = "Created during play: a pin keeps the whole entity.";
         constexpr std::string_view INCOMPLETE_PREFAB_TEXT =
           "This prefab is incomplete after a code module change. Repair or rebuild the module and reload the prefab.";
@@ -144,6 +144,18 @@ namespace conjure::editor::ui {
         [[nodiscard]] std::string_view pin_text(const pin_texts &texts, pin_state state) noexcept {
             const usize index = static_cast<usize>(state);
             return index < texts.size() ? texts[index] : texts[0];
+        }
+
+        // The pin a value offers in a component the entity got during play: persist_list keeps that component whole.
+        constexpr std::string_view ADDED_COMPONENT_PIN_TEXT =
+          "Pin: added during play, so this keeps the whole component.";
+
+        /// <summary>
+        /// A value's pin text by its state, 'added' where its component is new on the entity since play started
+        /// (added_in_play).
+        /// </summary>
+        [[nodiscard]] std::string_view value_pin_text(pin_state state, bool added) noexcept {
+            return added && state == pin_state::OFF ? ADDED_COMPONENT_PIN_TEXT : pin_text(VALUE_PIN_TEXTS, state);
         }
 
         /// <summary>
@@ -385,6 +397,20 @@ namespace conjure::editor::ui {
             if (!removed.has_value()) {
                 CONJURE_LOG_WARN(LOG_EDITOR, "ui: unpin failed: {}", support::error_text(removed.get_error()));
             }
+        }
+
+        /// <summary>
+        /// True for a component the entity did not have when play started, though the entity itself was there: any pin
+        /// in it keeps the whole component (persist_list::pin). An entity created during play is kept whole instead,
+        /// which its block says.
+        /// </summary>
+        [[nodiscard]] bool added_in_play(
+          const editor_context &context,
+          const core::uuid &guid,
+          ecs::component_id component
+        ) noexcept {
+            const scene::scene_snapshot *snapshot = context.play().snapshot();
+            return snapshot != nullptr && snapshot->contains(guid) && !snapshot->has_component(guid, component);
         }
 
         /// <summary>
@@ -1283,7 +1309,7 @@ namespace conjure::editor::ui {
                 props.marks.pinnable = true;
                 props.marks.pin = state;
                 props.marks.persisted = state == pin_state::PINNED || state == pin_state::COVERED;
-                props.pinLabel = pin_text(VALUE_PIN_TEXTS, state);
+                props.pinLabel = value_pin_text(state, added_in_play(context, guid, scene.ids().layer));
             }
         }
         const kit::property_row row(section, LAYER_KEY, props);
@@ -1529,7 +1555,8 @@ namespace conjure::editor::ui {
         property_marks marks = {};
         if (playing) {
             const std::optional<core::json::document> *before = marker != nullptr ? &marker->before : nullptr;
-            marks.marks = [&, before](const property_field &field) {
+            const bool added = added_in_play(context, guid, id.value());
+            marks.marks = [&, before, added](const property_field &field) {
                 ++mFieldsMarked;
                 property_field_marks out = {};
                 out.changeLabel = CHANGED_TEXT;
@@ -1546,7 +1573,7 @@ namespace conjure::editor::ui {
                         out.persistedComponents =
                           persisted_components(context, guid, componentState, typeName, field.pointer);
                     }
-                    out.pinLabel = pin_text(VALUE_PIN_TEXTS, state);
+                    out.pinLabel = value_pin_text(state, added);
                 }
                 return out;
             };
@@ -1612,6 +1639,7 @@ namespace conjure::editor::ui {
           pin_state::OFF;
         const component_marker *marker = playing ? &marker_of(context, guid, typeName, &value) : nullptr;
         const std::optional<core::json::document> *before = marker != nullptr ? &marker->before : nullptr;
+        const bool added = playing && added_in_play(context, guid, id.value());
         const core::json::document live = value;
         const std::string valueScope = guid.to_string();
         const entity_name_fn entityName = entity_names(scene);
@@ -1650,7 +1678,8 @@ namespace conjure::editor::ui {
             props.marks.changedByPlay = entryChanged;
             props.marks.pinnable = pinnable;
             props.marks.pin = state;
-            props.pinLabel = pin_text(SCRIPT_PIN_TEXTS, state);
+            props.pinLabel = added && state == pin_state::OFF ? ADDED_COMPONENT_PIN_TEXT :
+              pin_text(SCRIPT_PIN_TEXTS, state);
             props.changeLabel = CHANGED_TEXT;
             // A script's label width is its class's, whichever entity or slot shows it (the owner's round 5 look: "I
             // think width should be per component"); a script with no class shares its component type's.
@@ -1689,7 +1718,7 @@ namespace conjure::editor::ui {
                             out.persistedComponents =
                               persisted_components(context, guid, componentState, typeName, field.pointer);
                         }
-                        out.pinLabel = pin_text(VALUE_PIN_TEXTS, fieldState);
+                        out.pinLabel = value_pin_text(fieldState, added);
                     }
                     return out;
                 };

@@ -641,10 +641,11 @@ any panel or client, brings the Persist panel forward without taking the focus (
 - **Inspector.** The entity pin, an icon-only button beside the name, whose menu pins with the children, unpins the
   entity or unpins everything on it. A pin on each component's header, beside a "changed in play" dot; the Entity
   section's pin keeps the entity's name, layer and prefab markers. On each field's row, a leading status column: the
-  pin while anything in the row is pinned, else a change dot when play changed the value. A pinned value shows the
-  persisted mark. Of a script, only its fields take a pin: the script entry's class and hash and its `started` and
-  `created` flags are not values, so they have no toggle. On an entity created during play any pin keeps the whole
-  entity, and the entity block says so.
+  pin while anything in the row is pinned, else a change dot when play changed the value. While the pointer is on a row
+  that can be pinned, the column offers the pin in the dot's place, and a click on it pins the whole value. A pinned
+  value shows the persisted mark. Of a script, only its fields take a pin: the script entry's class and hash and its
+  `started` and `created` flags are not values, so they have no toggle. On an entity created during play any pin keeps
+  the whole entity, and the entity block says so.
 - **Alt+click.** An Alt+click on a row pins its whole value, or unpins it. On one component of a plain vector
   (Position's Y; not a colour swatch or a UV rect) it pins that component alone (`transform.position.y`), and only
   that component shows the persisted mark.

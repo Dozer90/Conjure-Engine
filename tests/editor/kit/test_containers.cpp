@@ -4360,6 +4360,112 @@ namespace {
     [[nodiscard]] rect label_band(const rect &slot, const record_item &row) {
         return rect{math::vec2(slot.min.x, row.bounds.min.y), math::vec2(slot.max.x, row.bounds.min.y + 22.0f)};
     }
+
+    /// <summary>
+    /// A section of rows in play for the pin a row offers under the pointer (#420): "speed", changed by play, whose
+    /// field drags; "name", whose text is typed; "fixed", which cannot be pinned; and the group "material".
+    /// </summary>
+    struct offered_pin_bench {
+        kit_test::kit_test_frame frame{math::vec2(INSPECTOR, 400.0f)};
+        fixed_text_metrics metrics;
+        f64 speed = 4.0;
+        std::string name = "Lamp";
+        bool disabled = false;
+        rect cover = {};
+        pin_state pin = pin_state::OFF;
+        u32 speedPins = 0;
+        u32 namePins = 0;
+        u32 groupPins = 0;
+        bool altPin = false;
+        bool groupOpen = false;
+        f32 labelX = 0.0f;
+
+        offered_pin_bench() {
+            frame.kit().set_metrics(&metrics);
+            draw(2);
+        }
+
+        ~offered_pin_bench() {
+            frame.kit().set_metrics(nullptr);
+        }
+
+        void body() {
+            {
+                const disabled_scope off(disabled);
+                property_grid grid("inspector");
+                property_section section(grid, "mover", {
+                  .title = "Mover", .marks = {.changedByPlay = true}, .changeLabel = "Changed during play",
+                });
+                {
+                    const property_row row(section, "speed", {
+                      .label = "Speed", .marks = {.changedByPlay = true, .pinnable = true, .pin = pin},
+                      .pinLabel = "Pin this value", .changeLabel = "Changed during play",
+                    });
+                    speedPins += row.pin_pressed() ? 1u : 0u;
+                    altPin = altPin || row.alt_pin_at().has_value();
+                    labelX = row.slots().label.min.x;
+                    (void) number_field("value", speed);
+                }
+                {
+                    const property_row row(section, "name", {.label = "Name", .marks = {.pinnable = true}});
+                    namePins += row.pin_pressed() ? 1u : 0u;
+                    (void) text_field("value", name);
+                }
+                {
+                    const property_row row(section, "fixed", {.label = "Fixed"});
+                }
+                const property_group group(section, "material", {.label = "Material", .marks = {.pinnable = true}});
+                groupPins += group.pin_pressed() ? 1u : 0u;
+                groupOpen = group.open();
+            }
+            if (!cover.empty()) {
+                ImGui::SetNextWindowPos(ImVec2(cover.min.x, cover.min.y));
+                ImGui::SetNextWindowSize(ImVec2(cover.width(), cover.height()));
+                const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings;
+                (void) ImGui::Begin("Cover", nullptr, flags);
+                ImGui::End();
+            }
+        }
+
+        void draw(u32 frames) {
+            for (u32 index = 0; index < frames; ++index) {
+                (void) frame.frame([this] { body(); });
+            }
+        }
+
+        void point(const math::vec2 &at, bool down = false, u32 frames = 2) {
+            frame.set_mouse(at, down);
+            draw(frames);
+        }
+
+        /// <summary>
+        /// A point of the row at 'x', and the centre of its status column.
+        /// </summary>
+        [[nodiscard]] math::vec2 on(std::string_view row, f32 x) {
+            const rect &bounds = recorded(frame, row).bounds;
+            return math::vec2(x, bounds.min.y + 11.0f);
+        }
+
+        [[nodiscard]] math::vec2 column(std::string_view row) {
+            return on(row, 15.0f);
+        }
+
+        /// <summary>
+        /// How many of the items of a kind lie on the row.
+        /// </summary>
+        [[nodiscard]] usize count_on(widget_kind kind, std::string_view row) {
+            const rect bounds = recorded(frame, row).bounds;
+            usize count = 0;
+            for (const record_item &item : frame.kit().record().items()) {
+                count += item.kind == kind && bounds.contains(item.bounds.centre()) ? 1u : 0u;
+            }
+            return count;
+        }
+
+        [[nodiscard]] usize pins_shown() {
+            return frame.kit().record().count(widget_kind::PIN_TOGGLE);
+        }
+    };
 }
 
 /*---------------------------------------------------------------------------*/
@@ -5316,6 +5422,147 @@ TEST_SUITE("editor/kit/containers") {
         CHECK(flagPressed);
         CHECK(pins == 0);
         frame.kit().set_metrics(nullptr);
+    }
+
+    TEST_CASE("property_row, property_group - #420 one that can be pinned offers its pin while the pointer is on it, "
+      "and a click pins it") {
+        offered_pin_bench bench;
+        const f32 labelX = bench.labelX;
+        CHECK(bench.pins_shown() == 0);
+        for (const std::string_view row : {"speed", "name", "material"}) {
+            CAPTURE(row);
+            // On the label and on the values: the outline pin, faint, in the status column of this row alone.
+            for (const f32 x : {40.0f, 200.0f}) {
+                bench.point(bench.on(row, x));
+                CHECK(bench.pins_shown() == 1);
+                REQUIRE(bench.count_on(widget_kind::PIN_TOGGLE, row) == 1);
+                const record_item *pin = first_of(bench.frame, widget_kind::PIN_TOGGLE);
+                CHECK(pin->bounds.min.x == 10.0f);
+                CHECK(pin->bounds.max.x == 21.0f);
+                CHECK(pin->text == colour_token::FAINT);
+                CHECK(pin->fill == colour_token::CLEAR);
+                CHECK(pin->has(item_state_flags::INTERACTIVE));
+                // Nothing moves, and the label does not read as pinned.
+                CHECK(bench.labelX == labelX);
+                CHECK(recorded(bench.frame, row).text == colour_token::MUTED);
+            }
+            // On the pin itself: muted, with the hand.
+            bench.point(bench.column(row));
+            REQUIRE(bench.pins_shown() == 1);
+            CHECK(first_of(bench.frame, widget_kind::PIN_TOGGLE)->text == colour_token::MUTED);
+            CHECK(ImGui::GetMouseCursor() == ImGuiMouseCursor_Hand);
+            // Held for several frames it stays, and the release presses it once.
+            bench.point(bench.column(row), true, 5);
+            CHECK(bench.pins_shown() == 1);
+            CHECK(bench.speedPins + bench.namePins + bench.groupPins == 0);
+            bench.point(bench.column(row));
+            CHECK(bench.speedPins == (row == "speed" ? 1u : 0u));
+            CHECK(bench.namePins == (row == "name" ? 1u : 0u));
+            CHECK(bench.groupPins == (row == "material" ? 1u : 0u));
+            CHECK_FALSE(bench.altPin);
+            CHECK_FALSE(bench.groupOpen);
+            CHECK(bench.speed == 4.0);
+            bench.speedPins = 0;
+            bench.namePins = 0;
+            bench.groupPins = 0;
+        }
+        // Not on a row that cannot be pinned, nor once the pointer is gone.
+        bench.point(bench.on("fixed", 40.0f));
+        CHECK(bench.pins_shown() == 0);
+        bench.point(math::vec2(-1000.0f, -1000.0f));
+        CHECK(bench.pins_shown() == 0);
+    }
+
+    TEST_CASE("property_row - #420 the offered pin stands for the change dot, which the section's header never takes "
+      "over, and its tooltip says both") {
+        offered_pin_bench bench;
+        CHECK(bench.count_on(widget_kind::DOT, "speed") == 1);
+        CHECK(bench.count_on(widget_kind::DOT, "mover") == 0);
+        for (const f32 x : {40.0f, 15.0f}) {
+            bench.point(bench.on("speed", x), false, 1);
+            for (u32 index = 0; index < 3; ++index) {
+                CHECK(bench.count_on(widget_kind::DOT, "speed") == 0);
+                CHECK(bench.count_on(widget_kind::DOT, "mover") == 0);
+                CHECK(bench.count_on(widget_kind::PIN_TOGGLE, "speed") == 1);
+                bench.draw(1);
+            }
+        }
+        // Resting on the pin: what a click does, then what the dot would say, each a line of its own.
+        bench.draw(40);
+        CHECK(with_text(bench.frame, "Pin this value\nChanged during play") != nullptr);
+        bench.point(math::vec2(-1000.0f, -1000.0f));
+        CHECK(bench.count_on(widget_kind::DOT, "speed") == 1);
+        CHECK(bench.count_on(widget_kind::DOT, "mover") == 0);
+    }
+
+    TEST_CASE("property_row - #420 no pin is offered during a drag, under a window, disabled, or for a press that "
+      "leaves it") {
+        offered_pin_bench bench;
+        // A number dragged across the rows below it.
+        const math::vec2 field = first_of(bench.frame, widget_kind::NUMBER_FIELD)->bounds.centre();
+        bench.point(field);
+        bench.point(field, true);
+        bench.point(field + math::vec2(12.0f, 0.0f), true);
+        bench.point(bench.on("name", 200.0f), true, 3);
+        CHECK(bench.speed != 4.0);
+        CHECK(bench.pins_shown() == 0);
+        bench.point(bench.on("name", 200.0f));
+        CHECK(bench.count_on(widget_kind::PIN_TOGGLE, "name") == 1);
+        // A press on the pin that is let go outside the row pins nothing.
+        bench.point(bench.column("name"));
+        bench.point(bench.column("name"), true);
+        bench.point(bench.on("fixed", 200.0f), true, 3);
+        bench.point(bench.on("fixed", 200.0f));
+        CHECK(bench.namePins == 0);
+        CHECK(bench.pins_shown() == 0);
+        // Something over the row.
+        const math::vec2 at = bench.on("name", 40.0f);
+        bench.cover = rect{at - math::vec2(10.0f, 10.0f), at + math::vec2(10.0f, 10.0f)};
+        bench.point(at, false, 3);
+        CHECK(bench.pins_shown() == 0);
+        bench.cover = {};
+        bench.point(at, false, 3);
+        CHECK(bench.pins_shown() == 1);
+        // Disabled: it takes no input at all.
+        bench.disabled = true;
+        bench.draw(2);
+        CHECK(bench.pins_shown() == 0);
+    }
+
+    TEST_CASE("property_row - #420 while a text is typed one click on another row's offered pin still pins") {
+        offered_pin_bench bench;
+        const math::vec2 field = first_of(bench.frame, widget_kind::TEXT_FIELD)->bounds.centre();
+        // The rows before and after the field in the draw order: "speed" and the group.
+        for (const std::string_view row : {"speed", "material"}) {
+            CAPTURE(row);
+            bench.point(field);
+            bench.point(field, true, 1);
+            bench.point(field);
+            REQUIRE(ImGui::GetCurrentContext()->ActiveId != 0);
+            bench.point(bench.column(row));
+            CHECK(bench.count_on(widget_kind::PIN_TOGGLE, row) == 1);
+            bench.point(bench.column(row), true, 3);
+            bench.point(bench.column(row));
+            CHECK(bench.speedPins == (row == "speed" ? 1u : 0u));
+            CHECK(bench.groupPins == (row == "material" ? 1u : 0u));
+            bench.speedPins = 0;
+            bench.groupPins = 0;
+            // Longer than ImGui's double-click time.
+            bench.draw(25);
+        }
+    }
+
+    TEST_CASE("property_row - #420 the keyboard never stops on an offered pin") {
+        offered_pin_bench bench;
+        ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+        bench.point(bench.on("speed", 40.0f));
+        REQUIRE(bench.count_on(widget_kind::PIN_TOGGLE, "speed") == 1);
+        const u32 pin = first_of(bench.frame, widget_kind::PIN_TOGGLE)->id;
+        REQUIRE(pin != 0);
+        for (u32 index = 0; index < 12; ++index) {
+            press_key(bench.frame, ImGuiKey_Tab, [&bench] { bench.body(); });
+            CHECK(ImGui::GetCurrentContext()->NavId != pin);
+        }
     }
 
     TEST_CASE("property_row - Alt+click on a row that is not pinnable is an ordinary click") {

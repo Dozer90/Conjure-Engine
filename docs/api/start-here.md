@@ -178,8 +178,9 @@ What Play changes, and what Stop puts back:
 - While the game runs, everything you change in the scene is temporary. Undo, Redo and saving the scene are greyed
   out until you stop.
 - Stop puts the scene back as it was when you pressed Play, with the same entities selected.
-- To keep a change made in play, pin it: while playing, the Inspector has a pin button beside the entity's name, and
-  the **Persist** panel lists what is pinned. Stop keeps pinned values.
+- To keep a change made in play, pin it: while playing, point at a value in the Inspector and click the pin that
+  appears at its left. Each component's header and the entity's name have a pin too, which keep all of it. The
+  **Persist** panel lists what is pinned. Stop keeps pinned values.
 - Changes to the project's files are not undone by Stop. An asset you import while playing stays imported.
 
 <!-- screenshot: start-here/playing: playing, the Scene tab in front, "Picture" selected and moved up along Y with the gizmo, the play outline round the view, the Hierarchy's dot beside Picture, the toolbar showing Pause, Stop and Step; Midnight theme, 100 % scale -->

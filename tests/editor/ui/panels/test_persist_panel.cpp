@@ -1072,6 +1072,9 @@ TEST_SUITE("editor/ui/panels/persist_panel") {
         editor_test::ui_kit uiKit;
         std::string shown = shown_text(editor, panel, scope);
         CHECK(contains(shown, "Pins are chosen while playing"));
+        // #420: where a value's own pin is, and the click without it.
+        CHECK(contains(shown, "at the left of a value"));
+        CHECK(contains(shown, "Alt+click"));
         CHECK_FALSE(contains(shown, "toolbar"));
         CHECK_FALSE(contains(shown, "Last stop"));
         CHECK(panel.skips_drawn() == 0);
@@ -1100,6 +1103,8 @@ TEST_SUITE("editor/ui/panels/persist_panel") {
         shown = shown_text(editor, panel, scope);
         CHECK_FALSE(contains(shown, "Last stop"));
         CHECK(contains(shown, "Nothing pinned."));
+        CHECK(contains(shown, "at the left of a value"));
+        CHECK(contains(shown, "Alt+click"));
         // editor UX round 2, item 5: no toolbar control pins (the Persist pill that listed the pins is gone): the hint
         // names the Inspector only.
         CHECK_FALSE(contains(shown, "toolbar"));

@@ -583,7 +583,7 @@ Your changed `.cs` files stay on disk when you stop. Only the scene goes back to
 While the game plays, change a field in the Inspector and the running script uses the new value at once. A dot marks
 the field as changed during play: when you stop, it goes back to its value from before Play, unless you pin it.
 
-- To keep one field, hold Alt and click its row.
+- To keep one field, point at its row and click the pin at its left, or hold Alt and click the row.
 - To keep every field of the script, click the pin on the script's section header.
 
 The **Persist** panel lists what you pinned. When you stop, Conjure puts the pinned values into your scene as one

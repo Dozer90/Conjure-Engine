@@ -405,7 +405,8 @@ scene revision. The Persist panel's tab badge counts the pins; no toolbar contro
   everything on it), a pin at the right edge of each component's header beside a "changed in play" dot, and on each
   field's row a leading status column, which shows the row's pin while anything in the row is pinned and otherwise a
   change dot when play changed the value. The persisted mark shows on the values a pin keeps. A row nothing pins
-  shows no pin: an Alt + left click on a row pins the whole value or, again, unpins it, and on one component of a
+  shows its pin only while the pointer is on it, and a click there pins the whole value. An Alt + left click anywhere on
+  the row does the same or, again, unpins it, and on one component of a
   plain vector (Position's Y) pins that component alone (`transform.position.y`, through
   `property_field::component`), whose field then shows the persisted mark by itself
   (`property_field_marks::persistedComponents`). The Entity section's header pin keeps the entity's own settings: a

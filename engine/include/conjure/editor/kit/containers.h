@@ -1030,8 +1030,9 @@ namespace conjure::editor::kit {
     //       changed |= kit::vector_field("value", position, {.marks = row.field_marks()}).committed;
     //   }
     //
-    // A row's status column shows its pin while anything in it is pinned, otherwise its play change dot; an
-    // Alt + left click on a row that can be pinned pins it (pin_pressed()) and its values never see the click. A
+    // A row's status column shows its pin while anything in it is pinned, otherwise its play change dot; while the
+    // pointer is on a row that can be pinned, the column offers the pin instead, and a click on it pins the row
+    // (pin_pressed()). An Alt + left click anywhere on the row does the same, and its values never see the click. A
     // property_reveal sends the inspector to a section or a row (the Persist panel's list, 3.16.11): the grid that
     // meets the target opens its section (and the groups on the way), scrolls it into view and highlights it in the
     // persist tone for a moment.
@@ -1059,8 +1060,9 @@ namespace conjure::editor::kit {
     /// The marks a property row (or a section's header, or a group's row) shows during play, which replace the field
     /// hooks the stock inspector drew them with: the 6 px change dot in play when play changed the value, the
     /// persisted mark on its values (field_mark_flags::PERSISTED through property_row::field_marks()), and its pin. A
-    /// row or group row shows the pin in its status column while 'pin' is not OFF (in place of the dot) and is pinned
-    /// by an Alt + left click while 'pinnable'; a section's header shows its pin at its right edge while 'pinnable' in
+    /// row or group row shows the pin in its status column while 'pin' is not OFF, and while it is 'pinnable' and the
+    /// pointer is on it (in place of the dot both times); a click on that pin or an Alt + left click on the row pins
+    /// it. A section's header shows its pin at its right edge while 'pinnable' in
     /// a grid where pins exist (property_grid_props::pinColumn).
     /// </summary>
     struct row_marks {
@@ -1578,8 +1580,11 @@ namespace conjure::editor::kit {
     /// PINNED or COVERED, the outline persist.pin.outline PARTIAL; recorded as a PIN_TOGGLE keyed "pin", named and
     /// tipped by pinLabel), which a click
     /// or the keyboard presses (pin_pressed()) unless COVERED, where it is passive, and the label then takes persist;
+    /// while it is OFF, marks.pinnable is set and the pointer is on the row, the outline pin in faint, muted under the
+    /// pointer, for a click that pins the row (its tooltip pinLabel, with changeLabel under it on a changed row; not
+    /// while something else is held or dragged, under a popup or disabled, and never a stop of the keyboard's);
     /// otherwise the play change dot (DOT, centred) when marks.changedByPlay; otherwise nothing. The label starts at
-    /// the same x whatever the column shows.
+    /// the same x whatever the column shows, and keeps its ink while the pin is only offered.
     ///
     /// A label its slot cuts (cuts_text) ends in an ellipsis after its last whole word that fits (text_cut::WORDS),
     /// and shows whole while the pointer rests on the slot: in place, on the same line from the same x, over the
@@ -1724,7 +1729,8 @@ namespace conjure::editor::kit {
     /// turn while collapsed) and the label after GAP_ICON_TEXT (cut and shown whole as a property_row's), and while
     /// open, the rows submitted after it (until it closes) one depth further in, their labels indented by the chevron
     /// and its gap so they line up with the group's label. Its status column shows the pin or the change dot as a
-    /// property_row's does (the label in persist while the pin shows), and an Alt + left click on it while
+    /// property_row's does (the label in persist while it is pinned), and offers its pin under the pointer as a row
+    /// does; a click on the pin never toggles the group. An Alt + left click on it while
     /// marks.pinnable pins the whole (pin_pressed(), alt_pin_at()) without toggling it, as on a row. A right click on
     /// it, right of that column, asks for its menu (menu_requested()). A click, Enter or Space toggles it, Left closes
     /// and Right opens it; its open state is kept per id. A pending reveal of a row inside opens it. Its key scopes the

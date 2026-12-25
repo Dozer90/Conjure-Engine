@@ -238,8 +238,8 @@ namespace {
     }
 
     /// <summary>
-    /// The status pin of a field's row (shown while anything in the row is pinned), of a section's header, and the
-    /// entity pin; 0 when not drawn.
+    /// The status pin of a field's row (shown while anything in the row is pinned or the pointer is on the row), of a
+    /// section's header, and the entity pin; 0 when not drawn.
     /// </summary>
     [[nodiscard]] u32 row_pin(std::string_view section, std::string_view row) {
         const kit::record_item *found = row_in(section, row);
@@ -3988,6 +3988,114 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         CHECK(position_of(editor, guid).to_string() == before);
     }
 
+    TEST_CASE("inspector_panel - #420 a click on the pin a row shows under the pointer pins its whole value, which "
+      "Stop keeps as one undo entry, and no row shows one while editing") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Thing");
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        ImGuiIO &io = ImGui::GetIO();
+        const auto rest_on = [&](const math::vec2 &at) {
+            io.AddMousePosEvent(at.x, at.y);
+            draw(editor, panel, scope);
+            draw(editor, panel, scope);
+        };
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        // Editing: nothing can be pinned.
+        rest_on(centre_of(number_in(TRANSFORM, "/position", 1)));
+        CHECK(row_pin(TRANSFORM, "/position") == 0);
+        const usize entries = editor.context().undo().entries().size();
+        (void) editor.ok("play.start");
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        const std::string before = position_of(editor, guid).to_string();
+        // On Position's Y: its row offers the pin, no other row does.
+        rest_on(centre_of(number_in(TRANSFORM, "/position", 1)));
+        REQUIRE(row_pin(TRANSFORM, "/position") != 0);
+        CHECK(row_pin(TRANSFORM, "/rotation") == 0);
+        const kit::record_item offered = *record().find_id(row_pin(TRANSFORM, "/position"));
+        CHECK(text_of(offered).starts_with("Pin: keep this value"));
+        CHECK(pins(editor).empty());
+        // The click on it keeps the whole position, wherever the pointer came from, and edits nothing.
+        rest_on(centre_of(offered));
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        CHECK(pins(editor).empty());
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+        draw(editor, panel, scope);
+        REQUIRE(pins(editor).size() == 1);
+        CHECK(pins(editor)[0].scope == persist_scope::FIELD);
+        CHECK(pins(editor)[0].pointer == "/position");
+        CHECK(position_of(editor, guid).to_string() == before);
+        io.AddMousePosEvent(-1000.0f, -1000.0f);
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        CHECK(text_of(*record().find_id(row_pin(TRANSFORM, "/position"))).starts_with("Pinned"));
+        move_to(editor, guid, 4.0f, 5.0f, 6.0f);
+        const core::json::document stopped = editor.ok("play.stop");
+        CHECK(stopped.root()["applied"].as_u64() == 1);
+        CHECK(position_of(editor, guid).root()[1].as_f32() == doctest::Approx(5.0f));
+        const std::vector<const undo_entry *> history = editor.context().undo().entries();
+        REQUIRE(history.size() == entries + 1);
+        CHECK(history.back()->label == "Persist from play (1)");
+    }
+
+    TEST_CASE("inspector_panel - #420 the pin offered in a component added during play says it keeps all of it") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Thing");
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;       // Escape closes a popup only with it
+        editor_test::ui_kit uiKit;
+        ImGuiIO &io = ImGui::GetIO();
+        const auto offered_on = [&](std::string_view section, std::string_view row) {
+            draw(editor, panel, scope);
+            draw(editor, panel, scope);
+            const kit::record_item *found = row_in(section, row);
+            REQUIRE_MESSAGE(found != nullptr, row);
+            // On the label, near the row's top.
+            io.AddMousePosEvent(found->bounds.min.x + 40.0f, found->bounds.min.y + 11.0f);
+            draw(editor, panel, scope);
+            draw(editor, panel, scope);
+            const kit::record_item *pin = record().find_id(row_pin(section, row));
+            REQUIRE_MESSAGE(pin != nullptr, row);
+            return *pin;
+        };
+        constexpr std::string_view ADDED = "Pin: added during play, so this keeps the whole component.";
+        (void) editor.ok("play.start");
+        (void) editor.ok("component.add", core::json::object({{"entity", guid}, {"type", std::string(SPRITE)}}));
+        (void) editor.ok("component.add", core::json::object({{"entity", guid}, {"type", "layer"}}));
+        // The transform was there when play started: a pin of a value in it keeps that value.
+        CHECK(text_of(offered_on(TRANSFORM, "/position")).starts_with("Pin: keep this value"));
+        CHECK(text_of(offered_on(ENTITY_SECTION, inspector_panel::LAYER_KEY)).starts_with(ADDED));
+        const kit::record_item offered = offered_on(SPRITE, "/size");
+        CHECK(text_of(offered).starts_with(ADDED));
+        const math::vec2 at = centre_of(offered);
+        io.AddMousePosEvent(at.x, at.y);
+        draw(editor, panel, scope);
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+        draw(editor, panel, scope);
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+        draw(editor, panel, scope);
+        REQUIRE(pins(editor).size() == 1);
+        CHECK(pins(editor)[0].scope == persist_scope::COMPONENT);
+        CHECK(pins(editor)[0].component == SPRITE);
+        (void) editor.ok("play.stop");
+        // An entity created during play is kept whole, whatever is pinned on it: its block says so, its rows do not.
+        (void) editor.ok("play.start");
+        select(editor, editor.create_entity("Newcomer"));
+        CHECK(text_of(offered_on(TRANSFORM, "/position")).starts_with("Pin: keep this value"));
+        (void) editor.ok("play.stop");
+    }
+
     TEST_CASE("inspector_panel - Alt+click on Position's Y pins only position.y, the row shows the partial pin and Y "
       "alone the persist border, again unpins only Y, pinned again Stop keeps Y only and undo restores it") {
         // editor UX round 2, item 14e.
@@ -4020,6 +4128,9 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         // Again on Y: only Y unpinned, the row back to OFF.
         alt_click(editor, panel, scope, centre_of(number_in(TRANSFORM, "/position", 1)));
         CHECK(pins(editor).empty());
+        // The pointer is still on the row, which offers its pin (#420); it goes with the pointer.
+        CHECK(row_pin(TRANSFORM, "/position") != 0);
+        draw(editor, panel, scope);
         CHECK(row_pin(TRANSFORM, "/position") == 0);
         CHECK(borders() == std::array<bool, 3>{false, false, false});
         // Pinned again; Stop keeps Y only.

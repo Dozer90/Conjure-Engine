@@ -18,6 +18,8 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <format>
+#include <iterator>
 #include <limits>
 #include <optional>
 
@@ -1928,6 +1930,9 @@ namespace conjure::editor::kit {
         /// </summary>
         constexpr usize MAX_DEFAULT_PIN_NAME = 127;
 
+        // The bytes of an offered pin's tooltip, which also says what the change dot in its place would.
+        constexpr usize MAX_PIN_TOOLTIP = 512;
+
         /// <summary>
         /// What a pin given no label is called before the name of what it pins ("Persist Position").
         /// </summary>
@@ -2014,67 +2019,108 @@ namespace conjure::editor::kit {
         }
 
         /// <summary>
-        /// What a row's status column showed: its pin was pressed; its change dot was drawn.
+        /// What a row's status column showed: its pin was pressed; the change of play is seen there (its dot, or the
+        /// pin the row offers in the dot's place).
         /// </summary>
         struct status_shown {
             bool pressed = false;
-            bool dot = false;
+            bool change = false;
         };
+
+        /// <summary>
+        /// True while a row with nothing pinned, 'area' on screen, offers its pin under the pointer (#420): the row can
+        /// be pinned and takes input, and the pointer is over it with nothing on top and nothing else held or dragged.
+        /// While 'pinId' is held it stays, wherever the pointer went: a pin that goes away under the button never
+        /// presses.
+        /// </summary>
+        [[nodiscard]] bool offers_pin(const row_marks &marks, const rect &area, u32 pinId) {
+            const ImGuiContext &context = *ImGui::GetCurrentContext();
+            if (!marks.pinnable || marks.pin != pin_state::OFF ||
+                (context.CurrentItemFlags & ImGuiItemFlags_Disabled) != 0) {
+                return false;
+            }
+            return context.ActiveId == pinId ||
+              (ImGui::IsWindowHovered() &&
+               ImGui::IsMouseHoveringRect(ImVec2(area.min.x, area.min.y), ImVec2(area.max.x, area.max.y)));
+        }
 
         /// <summary>
         /// The status column of a property row or a group row (3.16.5, editor UX round 2 item 14a) in 'status' (the
         /// column by the row's first line), keyed "pin" in the current id scope: while marks.pin is not OFF the pin,
         /// ICON_STATUS in persist (the filled persist.pin PINNED or COVERED, persist.pin.outline PARTIAL) on no fill,
         /// a PIN_TOGGLE named and tipped by 'pinLabel' (or after 'name', pin_name) that a click or the keyboard presses
-        /// unless COVERED, where it is passive; otherwise the play dot (DOT, centred) when marks.changedByPlay, tipped
-        /// by 'changeLabel'; otherwise nothing.
+        /// unless COVERED, where it is passive. While it is OFF and the pointer is over the row, 'area' (offers_pin,
+        /// #420), the outline pin, for the pointer alone (never a stop of the keyboard's, as it comes and goes): faint,
+        /// muted under the pointer and on a reveal's band ('lit'); it takes the play dot's place, so its tooltip says
+        /// what the dot's does as well. Otherwise the play dot (DOT, centred) when marks.changedByPlay, tipped by
+        /// 'changeLabel'; otherwise nothing.
         /// </summary>
         status_shown submit_status(
           const row_marks &marks,
           std::string_view pinLabel,
           std::string_view changeLabel,
           std::string_view name,
+          const rect &area,
           const rect &status,
-          const token_set &tokens
+          const token_set &tokens,
+          bool lit
         ) {
             status_shown shown = {};
             if (status.empty()) {
                 return shown;
             }
-            if (marks.pin == pin_state::OFF) {
+            const bool offered = offers_pin(marks, area, widget_id("pin"));
+            if (marks.pin == pin_state::OFF && !offered) {
                 if (marks.changedByPlay) {
                     const f32 size = tokens.px(metric::DOT);
                     dot({colour_token::PLAY, metric::DOT}, centred_square(status, size));
                     if (!changeLabel.empty()) {
                         (void) tooltip(changeLabel);
                     }
-                    shown.dot = true;
+                    shown.change = true;
                 }
                 return shown;
             }
+            // The offered pin stands for the dot it hides: the header above must not take the change over meanwhile.
+            shown.change = offered && marks.changedByPlay;
             std::array<char, MAX_DEFAULT_PIN_NAME> buffer = {};
             const std::string_view label = pin_name(pinLabel, name, buffer);
             const bool covered = marks.pin == pin_state::COVERED;
             {
                 // A covered pin changes only through the wider pin that keeps its target: passive, as it never presses.
-                widget_scope scope("pin", status, detail::options_of(widget_kind::PIN_TOGGLE, covered));
+                widget_options options = detail::options_of(widget_kind::PIN_TOGGLE, covered);
+                options.focusable = !covered && !offered;
+                widget_scope scope("pin", status, options);
                 detail::pointer_cursor(scope, !covered);
                 shown.pressed = scope.pressed() && !covered;
                 scope.kit().record().append_text(scope.record_index(), label);
-                const colour_token ink = scope.disabled() ? colour_token::DISABLED_TEXT : colour_token::PERSIST;
+                colour_token ink = scope.disabled() ? colour_token::DISABLED_TEXT : colour_token::PERSIST;
+                if (offered) {
+                    // A header's pin with nothing pinned: a faint hint, muted where it is pointed at or on a band.
+                    const bool pointed = (scope.look() & (item_state_flags::HOVERED | item_state_flags::HELD)) !=
+                      item_state_flags::NONE;
+                    ink = pointed || lit ? colour_token::MUTED : colour_token::FAINT;
+                }
                 scope.describe(colour_token::CLEAR, colour_token::CLEAR, ink, type_role::BODY);
                 if (scope.visible()) {
                     const painter paint = scope.paint();
                     const f32 size = tokens.px(metric::ICON_STATUS);
                     const rect square = centred_square(status, size);
-                    const bool partial = marks.pin == pin_state::PARTIAL;
-                    const std::string_view icon = partial ? std::string_view("persist.pin.outline")
+                    const bool outline = offered || marks.pin == pin_state::PARTIAL;
+                    const std::string_view icon = outline ? std::string_view("persist.pin.outline")
                                                           : std::string_view("persist.pin");
                     paint.icon(icon, square.min, size, ink);
                     detail::focus_ring(paint, scope.look(), square, tokens.px(metric::RADIUS_FIELD));
                 }
             }
-            (void) tooltip(label);
+            if (!shown.change || changeLabel.empty()) {
+                (void) tooltip(label);
+            } else if (tooltip_due()) {
+                // Pointing at the dot points at the row, so the dot's own text shows here, under the pin's.
+                std::array<char, MAX_PIN_TOOLTIP> text = {};
+                const char *end = std::format_to_n(text.data(), std::ssize(text), "{}\n{}", label, changeLabel).out;
+                show_tooltip(std::string_view(text.data(), end));
+            }
             return shown;
         }
 
@@ -2945,10 +2991,10 @@ namespace conjure::editor::kit {
             // The marks under a scope of their own in the row's, so a value keyed "pin" never shares the pin's id.
             const id_scope marks(MARKS_KEY);
             const status_shown shown =
-              submit_status(props.marks, props.pinLabel, props.changeLabel, props.label, status, tokens);
+              submit_status(props.marks, props.pinLabel, props.changeLabel, props.label, area, status, tokens, lit);
             mPinPressed = mPinPressed || shown.pressed;
-            // Only a dot drawn counts: a pin in the column hides it, and the section then shows the change itself.
-            if (shown.dot) {
+            // Only a change seen counts: a pinned row's pin hides it, and the section then shows the change itself.
+            if (shown.change) {
                 ++section.mChangeDots;
             }
         }
@@ -3086,11 +3132,19 @@ namespace conjure::editor::kit {
         {
             // The marks under a scope of their own in the group's, so a row inside keyed "pin" never shares its id.
             const id_scope marks(MARKS_KEY);
-            const status_shown shown =
-              submit_status(props.marks, props.pinLabel, props.changeLabel, props.label, slots.status, tokens);
+            const status_shown shown = submit_status(
+              props.marks,
+              props.pinLabel,
+              props.changeLabel,
+              props.label,
+              area,
+              slots.status,
+              tokens,
+              lit
+            );
             mPinPressed = mPinPressed || shown.pressed;
-            // Only a dot drawn counts (a pin in the column hides it).
-            if (shown.dot) {
+            // Only a change seen counts (a pinned group's pin hides it).
+            if (shown.change) {
                 ++section.mChangeDots;
             }
         }

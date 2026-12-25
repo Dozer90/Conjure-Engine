@@ -856,7 +856,7 @@ that your scripts changed with `Audio.MasterGain` or `Audio.SetGroupGain`. Two k
 
 ### Keeping values with Persist
 
-<!-- screenshot: editor-tour/inspector-pins: the Inspector's Transform section while paused showing the Helmet's, with the pin on its header, a filled pin on the Position row, a change dot on the Rotation row and Scale unchanged; feature_test sample project with scenes/feature_test.scene.json open, play started, Helmet moved and rotated with the gizmo, Position pinned with Alt+click, then paused; Midnight theme, 100 % scale -->
+<!-- screenshot: editor-tour/inspector-pins: the Inspector's Transform section while paused showing the Helmet's, with the pin on its header, a filled pin on the Position row, a change dot on the Rotation row and Scale unchanged; feature_test sample project with scenes/feature_test.scene.json open, play started, Helmet moved and rotated with the gizmo, Position pinned, then paused, the pointer away from the Inspector; Midnight theme, 100 % scale -->
 ![The Transform section while paused: a filled pin on Position, a change dot on Rotation and Scale unchanged](images/editor-tour/inspector-pins.jxl)
 
 Tuning a value while the game runs is often easiest. Persist lets you keep the values you choose when play stops:
@@ -867,13 +867,16 @@ While playing, the Inspector shows:
 - **A pin beside the entity's name.** Click it to keep the whole entity. Right-click it for **Pin with children**,
   **Unpin entity** and **Unpin everything on it**.
 - **A pin on each component's header.** Click it to keep that whole component.
-- **A change dot** on each row that the game or you changed since Play (a pinned row shows its pin instead). A
+- **A pin on each value's row**, at its left, while the pointer is on the row. Click it to keep that value. A pinned
+  row shows its pin all the time; click it again to unpin the value.
+- **A change dot** on each row that the game or you changed since Play (the row's pin shows in its place). A
   section's header shows one while the section is collapsed, or when the change is to a value none of its rows shows.
-  Its tooltip says that Stop puts back the value of before play unless it is pinned.
+  Its tooltip says that Stop puts back the value of before play, and that a pin keeps it.
 
-To pin one value, hold Alt and click its row. Alt+click on one number of a vector, such as the Y of a position, pins
-that number alone. Alt+click a pinned row again to unpin it. Of a script, only its fields can be pinned. On an entity
-created during play, any pin keeps the whole entity.
+You can also hold Alt and click anywhere on a row to pin or unpin its value. Alt+click on one number of a vector, such
+as the Y of a position, pins that number alone. Of a script, only its fields can be pinned. On an entity
+created during play, any pin keeps the whole entity, and on a component added during play, any pin keeps the whole
+component.
 
 The Hierarchy shows two marks at the right edge of each row while playing. The pin means something on the entity is
 pinned, and the dot means it has a change you made that no pin keeps. Hover over them for what they mean.

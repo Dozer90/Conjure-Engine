@@ -1157,7 +1157,9 @@ As built (2026-12-09, editor UX round 2, #249), the UI of 3.13 now:
   each for its name, layer, prefab instance and prefab link). Each component header ends in its "changed in play" dot
   and its pin.
   Each property row leads with a status column: the pin while anything in the row is pinned, else a change dot when
-  play changed the value; a value a pin keeps shows the persisted mark. An Alt + left click on a row pins the whole
+  play changed the value; a value a pin keeps shows the persisted mark. While the pointer is on a row that can be
+  pinned and is not, the column shows its pin in the dot's place, faint, and a click on it pins the whole value (#420,
+  2026-12-26). An Alt + left click on a row pins the whole
   value, or unpins it; on one component of a plain vector (a `VEC2`, `VEC3` or `VEC4` drawn with axis or channel tags,
   or a list of two to four numbers) it pins that component alone (`transform.position.y`), whose field then shows the
   mark by itself. A colour drawn as a swatch pins whole; a colour with an infinite or NaN channel is drawn as numbers

@@ -313,8 +313,9 @@ props so they take the row's persisted, read-only, and mixed marks.
 
 - **The status column** is on every row, in edit and in play, so a label starts at the same place whatever it
   shows. While `marks.pin` is not `OFF` (pinned, pinned in part, or kept by a wider pin) it shows the pin, recorded
-  as a `PIN_TOGGLE` keyed `"pin"`, and the label takes the persist colour; otherwise the change dot when play changed
-  the value; otherwise nothing.
+  as a `PIN_TOGGLE` keyed `"pin"`, and the label takes the persist colour. While `marks.pinnable` is set, nothing is
+  pinned and the pointer is on the row, it offers that pin as a faint outline, and a click on it is `pin_pressed()`.
+  Otherwise it shows the change dot when play changed the value, or nothing.
 - **Alt+click.** An Alt+left click on a row whose `marks.pinnable` is set pins it: `pin_pressed()` reports it, as it
   does a press of the status pin, and `alt_pin_at()` gives the click's point. The row claims the click before its
   values are drawn, so they start no edit, drag, or popup. Without `pinnable` it is an ordinary click. A

@@ -290,7 +290,8 @@ namespace conjure::editor::ui {
             },
         }};
 
-        // Editor UX round 2, item 14: a field is pinned with Alt+click (an unpinned row shows no pin).
+        // Editor UX round 2, item 14: a field is pinned with Alt+click (an unpinned row shows its pin only under the
+        // pointer).
         constexpr std::string_view EMPTY_PINS = "No pins: Alt+click a field in the Inspector to pin it.";
 
         // The sample popups open at their opener's id stack level, in its cell, and go under it (the opener is the

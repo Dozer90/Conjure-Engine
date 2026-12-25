@@ -543,8 +543,11 @@ keyboard focused.
   takes its marks from `row_marks`. Each row reserves its status column in edit and in play, so labels stay aligned and
   the row needs no pin slot at its end. The column shows a filled `persist.pin` for `PINNED` or `COVERED` and an outline
   `persist.pin.outline` for `PARTIAL`. A `COVERED` pin is passive. With `row_marks::pin` set to `OFF`, the column shows
-  the play change dot if `changedByPlay` is set and stays blank otherwise.
-  Alt + left click pins a `pinnable` row. The row claims
+  the play change dot if `changedByPlay` is set and stays blank otherwise. While the pointer is on a `pinnable` row
+  whose pin is `OFF`, the column offers the outline pin in the dot's place instead: faint, muted under the pointer, out
+  of the keyboard's way, and tipped by `pinLabel` with `changeLabel` under it on a changed row. It stays while it is
+  held, wherever the pointer goes, so the release still counts as its press.
+  Alt + left click pins a `pinnable` row as well. The row claims
   the left button in its constructor, before its values are submitted, so they start no edit, drag, or popup, and
   `pin_pressed()` reports the click with `alt_pin_at()` giving its point (a vector's component is found from it). A
   `property_group` does the same for a whole struct or list without toggling. A section's header shows its pin at its

@@ -45,10 +45,12 @@ namespace conjure::editor::ui {
         constexpr std::string_view PLAYING_INFO =
           "Read at Stop and applied to the scene as one undoable edit. Cleared when play starts.";
         constexpr std::string_view NOTHING_PINNED =
-          "Nothing pinned. Pin a value, a component or an entity with its pin in the Inspector.";
+          "Nothing pinned. In the Inspector, click the pin at the left of a value (or Alt+click the value), on a "
+          "component's header or beside the entity's name.";
         constexpr std::string_view EDITING_HINT =
-          "Pins are chosen while playing: pin a value, a component or an entity with its pin in the Inspector. When "
-          "play stops, the pinned values as they are at that moment go back into the edited scene as one undo step; "
+          "Pins are chosen while playing: in the Inspector, click the pin at the left of a value (or Alt+click the "
+          "value), on a component's header or beside the entity's name. When play stops, the pinned values "
+          "as they are at that moment go back into the edited scene as one undo step; "
           "everything else returns to how it was before play.";
         constexpr std::string_view UNPIN_HINT = "Unpin: Stop puts it back as it was before play";
         constexpr std::string_view DESTROYED_NOTE = "destroyed in play: skipped at Stop";
