@@ -3134,6 +3134,133 @@ TEST_SUITE("assets/asset_database") {
         CHECK(snapshot_writes() == 4);
     }
 
+    TEST_CASE("regression - #366 shutdown with a deferred refusal keeps both the prior owner and a cache repair") {
+        using operation = probe_file_system::operation;
+        pipeline_fixture fixture(PROBED_DATABASE);
+        core::vfs::memory_file_system content = {};
+        asset_database database(fixture.probe, fixture.importers, fixture.manager->types(), &fixture.jobs);
+        CONJURE_REQUIRE_OK(database.add_mount("assets", "assets"));
+        CONJURE_REQUIRE_OK(database.add_mount("engine", "", content, true));
+        CONJURE_REQUIRE_OK(database.open(".conjure/cache", "test"));
+        fixture.write_source("robot.ta", "sub Body\nrobot");
+        fixture.write_source("river.ta", "river");
+        CONJURE_REQUIRE_OK(database.scan());
+        CONJURE_REQUIRE_OK(database.import_stale(fixture.jobs));
+        const asset_id robot = database.find_by_path("assets://robot.ta").value();
+        const asset_id body = database.find_by_path("assets://robot.ta#Body").value();
+        const asset_id river = database.find_by_path("assets://river.ta").value();
+
+        // The previous snapshot is the only evidence that robot must still be told about losing Body.
+        asset_meta committed = {};
+        committed.id = test_id(1);
+        committed.importerId = std::string(test_importer::ID);
+        committed.importerVersion = 1;
+        committed.subAssets = {sub_asset_entry{"Body", body}};
+        CONJURE_REQUIRE_OK(content.write_file("kit.ta", bytes_of("sub Body\nkit")));
+        CONJURE_REQUIRE_OK(write_asset_meta(content, "kit.ta.meta", committed));
+        damage_cached_payload(fixture, river);
+        CONJURE_REQUIRE_OK(database.scan());
+        database.defer_stale_imports();
+        REQUIRE(database.is_import_deferred(robot));
+        REQUIRE_FALSE(database.is_import_deferred(river));
+        fixture.probe.reset_counts();
+        bool writable = true;
+        SUBCASE("the repair is saved without publishing the new owner") {}
+        SUBCASE("a refused write keeps the old owner and explains the lost request") {
+            writable = false;
+            fixture.probe.fail_call(operation::WRITE_FILE_ATOMIC, "db.bin", 1);
+        }
+        fixture.manager->swap_source(std::make_unique<cache_asset_source>(*database.cache(), database));
+        fixture.manager->set_cache_repair_hook([&database](const asset_id &id) {
+            return database.request_cache_repair(id);
+        });
+        {
+            conjure::testing::log_capture logs = {};
+            CONJURE_CHECK_ERROR(fixture.manager->load_blocking(river), assets_error::CACHE_CORRUPT);
+            CHECK(logs.count(core::log_level::WARN) == 1);
+            CHECK(logs.contains(core::log_level::WARN, "cannot save cache repair") == !writable);
+            CHECK(database.is_stale(river) == writable);
+        }
+        fixture.manager->shutdown();
+        database.stop_deferring_imports();
+        CHECK(fixture.probe.count(operation::WRITE_FILE_ATOMIC, "db.bin") == 1);
+
+        asset_database restarted(*fixture.fileSystem, fixture.importers, fixture.manager->types(), &fixture.jobs);
+        CONJURE_REQUIRE_OK(restarted.add_mount("assets", "assets"));
+        CONJURE_REQUIRE_OK(restarted.add_mount("engine", "", content, true));
+        CONJURE_REQUIRE_OK(restarted.open(".conjure/cache", "test"));
+        REQUIRE(restarted.find(body).has_value());
+        CHECK(restarted.find(body)->parentId == robot);
+        CONJURE_REQUIRE_OK(restarted.scan());
+        CHECK(restarted.is_stale(robot));
+        CHECK(restarted.is_stale(river) == writable);
+        conjure::testing::log_capture refusals = {};
+        refusals.allow_errors();
+        const auto imported = restarted.import_stale(fixture.jobs);
+        CONJURE_REQUIRE_OK(imported);
+        REQUIRE(imported->failures.size() == 1);
+        CHECK(imported->failures.front().id == robot);
+        CHECK(imported->failures.front().message.find("engine://kit.ta#Body") != std::string::npos);
+        if (writable) {
+            CONJURE_REQUIRE_OK(restarted.cache()->read(river));
+        } else {
+            CONJURE_CHECK_ERROR(restarted.cache()->read(river), assets_error::CACHE_CORRUPT);
+        }
+    }
+
+    TEST_CASE("regression - #366 a corrupt part requests one repair of its source without hot reload") {
+        using operation = probe_file_system::operation;
+        pipeline_fixture fixture(PROBED_DATABASE);
+        fixture.write_source("robot.ta", "sub Body\nsub Arm\nrobot");
+        fixture.write_source("tree.ta", "tree");
+        fixture.scan_and_import();
+        const asset_id robot = fixture.id_of("robot.ta");
+        const asset_id body = fixture.id_of("robot.ta#Body");
+        const asset_id arm = fixture.id_of("robot.ta#Arm");
+        fixture.manager->set_cache_repair_hook([&](const asset_id &id) {
+            return fixture.database->request_cache_repair(id);
+        });
+        damage_cached_payload(fixture, body);
+        damage_cached_payload(fixture, arm);
+        fixture.probe.reset_counts();
+        bool writable = true;
+        SUBCASE("two damaged parts share the mark") {}
+        SUBCASE("a failed atomic write loses the mark and reports the load failure once") {
+            writable = false;
+            fixture.probe.fail_call(operation::WRITE_FILE_ATOMIC, "db.bin", 1);
+        }
+        {
+            conjure::testing::log_capture logs = {};
+            CONJURE_CHECK_ERROR(fixture.manager->load_blocking(body), assets_error::CACHE_CORRUPT);
+            CONJURE_CHECK_ERROR(fixture.manager->load_blocking(body), assets_error::CACHE_CORRUPT);
+            CHECK(logs.count(core::log_level::WARN) == 1);
+            CHECK(logs.contains(core::log_level::WARN, body.to_string()));
+            CHECK(logs.contains(core::log_level::WARN, "cannot save cache repair") == !writable);
+        }
+        if (writable) {
+            CONJURE_CHECK_ERROR(fixture.manager->load_blocking(arm), assets_error::CACHE_CORRUPT);
+        }
+        CHECK(fixture.probe.count(operation::WRITE_FILE_ATOMIC, "db.bin") == 1);
+        CHECK(fixture.database->is_stale(robot) == writable);
+        CHECK(fixture.database->is_stale(body) == writable);
+        CONJURE_REQUIRE_OK(fixture.database->save_snapshot());
+        asset_database restarted(*fixture.fileSystem, fixture.importers, fixture.manager->types(), &fixture.jobs);
+        CONJURE_REQUIRE_OK(restarted.add_mount("assets", "assets"));
+        CONJURE_REQUIRE_OK(restarted.add_mount("engine", "engine"));
+        CONJURE_REQUIRE_OK(restarted.open(".conjure/cache", "test"));
+        CONJURE_REQUIRE_OK(restarted.scan());
+        if (writable) {
+            CHECK(restarted.stale_ids() == std::vector<asset_id>{robot});
+            CONJURE_REQUIRE_OK(restarted.import_stale(fixture.jobs));
+            CHECK(restarted.stale_ids().empty());
+            CONJURE_REQUIRE_OK(restarted.cache()->read(body));
+            CONJURE_REQUIRE_OK(restarted.cache()->read(arm));
+        } else {
+            CHECK(restarted.stale_ids().empty());
+            CONJURE_CHECK_ERROR(restarted.cache()->read(body), assets_error::CACHE_CORRUPT);
+        }
+    }
+
     TEST_CASE("regression - A9-5 an importer switch whose import could not be written to the cache stays stale") {
         using operation = probe_file_system::operation;
         pipeline_fixture fixture(PROBED_DATABASE);

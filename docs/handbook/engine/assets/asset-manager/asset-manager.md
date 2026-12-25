@@ -218,6 +218,13 @@ class CONJURE_API asset_manager
 
 <p><code>FAILED</code> -&gt; <code>QUEUED</code>. Ignored in other states.</p>
 
+#### `set_cache_repair_hook` {#function-set-cache-repair-hook}
+
+<div class="function-declaration" id="function-set-cache-repair-hook-1"><pre><code><span class="k">void</span> set_cache_repair_hook(
+    <a href="../asset-manager.html#symbol-cache-repair-hook">cache_repair_hook</a> hook);</code></pre></div>
+
+<p>Main thread. Runs on the main thread when a source read fails with <code>CACHE_CORRUPT</code>. The hook must not call the manager. A failure is included in the load warning. An empty hook or <code><a href="#function-shutdown-1">shutdown</a>()</code> removes it. What it captures must outlive it.</p>
+
 #### `set_load_hook` {#function-set-load-hook}
 
 <div class="function-declaration" id="function-set-load-hook-1"><pre><code><span class="k">void</span> set_load_hook(

@@ -67,6 +67,32 @@ namespace {
     }
 
     /// <summary>
+    /// A deferred refusal still needs the previous snapshot to prove which source lost a part. Change only
+    /// the damaged source's forced-import flag there. A source absent or never imported there is stale anyway.
+    /// </summary>
+    core::result<void> mark_prior_cache_repair(
+      core::vfs::file_system &files,
+      std::string_view cacheRoot,
+      const asset_id &id
+    ) {
+        const std::string path = path_utils::join(cacheRoot, SNAPSHOT_FILE);
+        CONJURE_TRY_ASSIGN(const auto bytes, files.read_file(path));
+        CONJURE_TRY_ASSIGN(auto prior, detail::parse_database_snapshot(bytes));
+        for (detail::snapshot_record &saved : prior.records) {
+            if (saved.record.id != id || saved.record.is_sub_asset() || saved.record.type == asset_type_id::INVALID) {
+                continue;
+            }
+            saved.record.importerId.clear();
+            const auto written = files.write_file_atomic(path, detail::write_database_snapshot(prior));
+            if (!written.has_value()) {
+                return io_error("write snapshot", path, written.get_error());
+            }
+            break;
+        }
+        return core::status::success();
+    }
+
+    /// <summary>
     /// A uuid that no file of the project carries: records without a usable uuid (invalid or duplicate
     /// metas) need an index key for the lifetime of the database. The snapshot stores the record of a copy
     /// that was left out, and load_snapshot() gives that record a new one.
@@ -1301,7 +1327,7 @@ core::result<scan_report> asset_database::scan() {
                 primary.importAttempt = old->importAttempt;
                 primary.lastImport = old->lastImport;
             }
-            primary.importerSwitched = old->importerSwitched ||
+            primary.forceReimport = old->forceReimport ||
               (primaryImported && old->record.importerId != primary.record.importerId);
             primary.lostSubAsset = old->lostSubAsset;
             if (primary.record.status == asset_record_status::OK && status_from_previous_import(old->record.status)) {
@@ -1564,6 +1590,38 @@ bool asset_database::is_stale(const asset_id &id) const {
         found = find_entry_locked(found->record.parentId);
     }
     return found != nullptr && found->stale;
+}
+
+core::result<void> asset_database::request_cache_repair(const asset_id &id) {
+    CONJURE_ASSERT(core::jobs::is_main_thread(), "asset_database::request_cache_repair is main-thread only");
+    CONJURE_TRY(ensure_open());
+    entry *primary = nullptr;
+    bool wasStale = false;
+    {
+        const std::unique_lock lock(mMutex);
+        primary = find_entry_locked(id);
+        if (primary != nullptr && primary->record.is_sub_asset()) {
+            primary = find_entry_locked(primary->record.parentId);
+        }
+        if (primary == nullptr || primary->forceReimport || primary->record.type == asset_type_id::INVALID ||
+            is_transient(primary->record.status) || primary->record.status == asset_record_status::MISSING_SOURCE) {
+            return core::status::success();
+        }
+        wasStale = primary->stale;
+        primary->forceReimport = true;
+        primary->stale = true;
+    }
+    // Closing before the deferred import skips the normal snapshot write. Save the repair even in that case.
+    core::result<void> saved = owes_refusal()
+      ? mark_prior_cache_repair(*mFileSystem, mCacheRoot, primary->record.id)
+      : persist_snapshot();
+    if (!saved.has_value()) {
+        // Only the main thread can change the entries. Keep any independent reason for an import.
+        const std::unique_lock lock(mMutex);
+        primary->forceReimport = false;
+        primary->stale = wasStale;
+    }
+    return saved;
 }
 
 /*===========================================================================*/
@@ -2341,7 +2399,7 @@ core::result<void> asset_database::apply_import_results(std::vector<source_job> 
                 job.give_source_stat(primary.record);
                 primary.record.settingsHash = canonical_settings_hash(job.meta.settings.root());
             } else if (job.importer != nullptr) {
-                primary.importerSwitched = false;   // the switch was tried; IMPORT_FAILED waits for a change
+                primary.forceReimport = false;      // the import was tried; IMPORT_FAILED waits for a change
                 primary.lostSubAsset = false;       // and so was the import that says whose the uuid is
             }
             for (const usize child : children) {
@@ -2391,7 +2449,7 @@ core::result<void> asset_database::apply_import_results(std::vector<source_job> 
             primary.record.importerVersion = job.importerVersion;
             primary.record.settingsHash = canonical_settings_hash(job.meta.settings.root());
             primary.sideFiles = job.sideFiles;
-            primary.importerSwitched = false;
+            primary.forceReimport = false;
             primary.lostSubAsset = false;
             primary.record.status = asset_record_status::OK;
         }
@@ -3148,7 +3206,7 @@ core::result<asset_id> asset_database::rebind_source(
         }
         // The meta came along and may name another importer than the record: as in write_meta.
         if (primary->record.type != asset_type_id::INVALID && primary->record.importerId != meta.importerId) {
-            primary->importerSwitched = true;
+            primary->forceReimport = true;
         }
         // A move repairs nothing. An import that had failed is owed again at the new place, and so is one that
         // says who has a sub-asset uuid this source lists: the status below is OK, and without the mark nothing
@@ -3502,7 +3560,7 @@ core::result<void> asset_database::write_meta(const asset_id &id, const asset_me
         // A blob header names no importer, so the stale rule cannot see a switch between two
         // importers of the same version: the flag keeps the primary stale until it is imported.
         if (primary->record.type != asset_type_id::INVALID && primary->record.importerId != meta.importerId) {
-            primary->importerSwitched = true;
+            primary->forceReimport = true;
         }
         primary->record.importerId = meta.importerId;
         primary->record.importerVersion = importer != nullptr ? importer->version() : meta.importerVersion;
@@ -3874,9 +3932,9 @@ core::result<void> asset_database::save_snapshot() const {
             // copied from has moved meanwhile. load_snapshot() gives it a new transient id.
             detail::snapshot_record persisted = {};
             persisted.record = item.record;
-            if (item.importerSwitched) {
-                // The cached file came from another importer than the record names, and nothing else would tell the
-                // next start: the blob headers name none. An imported record without an importer says so.
+            if (item.forceReimport) {
+                // An imported record without an importer asks for a fresh import. The header alone cannot
+                // identify a change of importer or the damage a full read found in a payload of the right size.
                 persisted.record.importerId.clear();
             }
             persisted.dependencies = item.dependencies;
@@ -3968,7 +4026,7 @@ core::result<void> asset_database::load_snapshot() {
         if (is_transient(item.record.status)) {
             item.record.id = transient_id();   // transient ids do not outlive the process
         }
-        item.importerSwitched = !item.record.is_sub_asset() && item.record.type != asset_type_id::INVALID &&
+        item.forceReimport = !item.record.is_sub_asset() && item.record.type != asset_type_id::INVALID &&
           item.record.importerId.empty();   // save_snapshot()
         item.dependencies = persisted.dependencies;
         item.sideFiles = persisted.sideFiles;
@@ -4765,8 +4823,8 @@ void asset_database::compute_stale(const std::vector<asset_id> *only) {
                 return;
             }
 
-            // The blob headers cannot tell two importers apart, nor that a scan took a record away.
-            candidate.stale = primary.importerSwitched || primary.lostSubAsset;
+            // The blob headers cannot rule out a forced import or a part lost during a scan.
+            candidate.stale = primary.forceReimport || primary.lostSubAsset;
             const auto probe = [&](const entry &item) {
                 if (item.record.type == asset_type_id::INVALID) {
                     candidate.stale = true;   // never imported

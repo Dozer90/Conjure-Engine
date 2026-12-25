@@ -176,6 +176,13 @@ core::result<void> assets_subsystem::startup(engine_context &context) {
             CONJURE_LOG_DEBUG(LOG_ENGINE, "assets: hot reload disabled by configuration");
         }
 #endif
+        if (mServices->hotReload == nullptr) {
+            mServices->assetManager->set_cache_repair_hook(
+              [database = mServices->assetDatabase.get()](const assets::asset_id &id) {
+                  return database->request_cache_repair(id);
+              }
+            );
+        }
     }
 
     context.assets = mServices->assetManager.get();
