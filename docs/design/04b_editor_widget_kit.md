@@ -776,7 +776,7 @@ The default layout constants of 3.14 (262, 340, 236, a 0.59 bottom-left share) a
 | Property row | 22 tall. Slots in a 340 px inspector since 2026-12-26 (#419, 3.16.12): status 10 to 21 (11: the row's pin, else its change dot), label 27 to 105 (78), the divider's line 108 to 109, values 119 to 330 (211; since 2026-12-09 they were 111 to 330); no pin slot at the end, a row is pinned by Alt + left click, or since 2026-12-26 (#420) by the pin its status column offers under the pointer. The mockup's were change dot 10 to 16, label 22 to 100, values 106 to 304 (198), pin 310 to 330 (20) | label `BODY` `muted`; `persist` while the row is pinned |
 | Value field `.fld` | 22 tall, 1 px `controlLine`, radius 4, `sunken`, padding 0 6, `MONO` `strong` (`BODY` for text values) | |
 | Axis tag `.ax` | 14 x 22, radius 4 on the outer side, joined to its field (3.16.12) | axis colours, `AXIS` |
-| Colour swatch, asset slot | swatch flex, 22 tall, radius 4, filled with the value; asset slot: 22 px thumbnail then a text field | |
+| Colour swatch, asset slot | swatch flex, 22 tall, radius 4, filled with the value; asset slot: 22 px thumbnail then a text field; without a picture the thumbnail holds a 16 px icon of the kind of asset since 2026-12-26 (#417) | icon `strong`, `faint` in an empty slot |
 | Pin `.pin` | 20 x 20, radius 4, transparent, 13 px outline pin in `faint`; on: `persistSoft` fill, filled pin in `persist`. Since 2026-12-09 a property row shows its pin in its status column as an 11 px icon alone in `persist` (filled, or the outline for a partial pin), no square; the pin an unpinned row offers under the pointer is the outline in `faint`, `muted` when pointed at | |
 | Change dot, persisted field | dot 6 px `play` in the status column (the change slot until 2026-12-09); persisted field: `persist` border plus a 1 px `persistSoft` ring outside, on one vector component alone where only that component is pinned | |
 | Add component | full width, 28 tall, dashed 1 px `controlLine`, 12 px add icon; wrapper padding 12 10 | |
@@ -979,10 +979,10 @@ The review of phase 1 settled these points of the authoring API (each with a tes
 - **The colour swatch** opens a placeholder popup on ImGui's popup stack, drawn with kit labels, which shows the value
   and says the picker arrives with phase 4; until then it never edits. The swatch clears the layout host around the
   popup's body, so its labels are laid out in the popup window, never by a strip or group the swatch sits in.
-- **The asset slot** is a 22 px thumbnail (a preview colour until thumbnails exist, else a sunken square) and a text
-  field with the asset's name. Since 2026-12-09 the field shows `asset_slot_props::display` at rest (the value itself
-  when it is empty), and an edit edits the value, never the display: the inspector passes the asset's name outside
-  Advanced and its guid in it.
+- **The asset slot** is a 22 px thumbnail (a preview colour, else a sunken square, with the icon of the asset's kind
+  in it since 2026-12-26, #417: 3.16.12) and a text field with the asset's name. Since 2026-12-09 the field shows
+  `asset_slot_props::display` at rest (the value itself when it is empty), and an edit edits the value, never the
+  display: the inspector passes the asset's name outside Advanced and its guid in it.
 - **Composites** (segmented, vector field, asset slot) open a frame scope that is passive, not hoverable and not
   focusable (`widget_options::hoverable`), place their parts at explicit rectangles under `id_scope(key)`, and put
   ImGui's layout cursor back with `layout_guard` (`save_layout_state`, `restore_layout_state`: the cursor fields
@@ -2473,6 +2473,20 @@ date below, and since then the approved editor, not the mockup, is the reference
     by as much. The Hierarchy shows the tree's own markers through `tree_view::preview_drop`: the outline of the row
     that becomes the parent, or the line at the end for a root; without rows it outlines the empty area. The feedback
     says where, not whether: an asset that cannot be placed gets its reason in the Console on release;
+  - a drop into an asset slot (2026-12-26, #417): an asset dragged from the Assets panel lands anywhere on the slot,
+    picture or name, as one edit and one undo step of its own, and the keyboard comes along, so Del never means the
+    file that was dropped. Here the feedback says whether as well, because a field takes one type of asset and the
+    caller knows it (`core::reflect::field_info::assetType`): over an asset it takes, the slot is outlined in
+    `DROP_LINE` (`asset_slot_props::takesDrop`); over another there is no outline, and the dragged name says why not on
+    a line below it ("Clip takes a sound file", `asset_slot_props::refusal`). The Scene view and the Hierarchy keep
+    the rule above. A read-only or disabled slot takes nothing and says nothing;
+  - an asset slot's icon (2026-12-26, #417): its square was empty, since no preview colour was ever given. It holds the
+    icon the asset's tile has, at `ASSET_SLOT_ICON` (16 px, a third of the 48 the icons are drawn on, so their edges
+    stay sharp): `strong` for an asset, `faint` for the kind an empty slot takes. A clip shows the sound icon until it
+    is known to be music, as its tile does. An asset that no record knows, whose file is gone, or whose path another
+    asset's file has now shows `asset.problem` and its name in `warning` (`asset_slot_props::missing`), and the tooltip
+    over the slot says "The file of this asset is gone or was replaced. Choose the asset again."
+    (`property_row_props::valuesHint`; the label keeps the property's help);
   - an empty state's line wraps into centred lines in a narrow area (the Game view's hint at 300 px);
   - the prefab banner counts again once a revision held a frame, at most every 15 simulated frames in play, and for a
     new asset version; a view's GPU time is shown only when every one of its passes was timed.

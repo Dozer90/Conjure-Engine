@@ -3950,6 +3950,109 @@ TEST_SUITE("editor/kit/views") {
         CHECK_FALSE(keys);
     }
 
+    TEST_CASE("table_row - #417 a refused drag says why under the dragged name, while the target refuses it") {
+        kit_test::kit_test_frame frame(TABLE_DISPLAY);
+        table_fixture table;
+        table.props.size = math::vec2(946.0f, 300.0f);
+        table.props.selectable = true;
+        table.props.dragSource = true;
+        table.payloads = true;
+        bool refused = false;
+        const std::function<void()> body = [&] {
+            table.draw();
+            // The target, drawn after the source: the source reads what it said in the last frame.
+            if (refused && dragged_tile().has_value()) {
+                frame.kit().refuse_drag("Clip takes a sound file");
+            }
+        };
+        const auto label_shown = [&](std::string_view text) {
+            for (const record_item &item : frame.kit().record().items()) {
+                if (item.kind == widget_kind::LABEL && frame.kit().record().text_of(item) == text) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        frames(frame, body, 2);
+        const math::vec2 from = items_of(frame, widget_kind::TABLE_ROW)[1].bounds.centre();
+        frame.set_mouse(from, false);
+        frames(frame, body);
+        frame.set_mouse(from, true);
+        frames(frame, body);
+        frame.set_mouse(from + math::vec2(0.0f, 40.0f), true);
+        frames(frame, body, 2);
+        CHECK(label_shown("assets://board"));
+        refused = true;
+        frames(frame, body, 2);
+        CHECK(label_shown("assets://board\nClip takes a sound file"));
+        CHECK_FALSE(label_shown("assets://board"));
+        refused = false;
+        frames(frame, body, 2);
+        CHECK(label_shown("assets://board"));
+        frame.set_mouse(from + math::vec2(0.0f, 40.0f), false);
+        frames(frame, body, 3);
+    }
+
+    TEST_CASE("regression - #417 a dragged name and why it is refused stay inside the window at its edges") {
+        constexpr std::string_view REFUSAL = "Clip takes a sound file, and says so in a line long enough to run out";
+        for (const f32 scale : {1.0f, 2.0f}) {
+            CAPTURE(scale);
+            const math::vec2 display = TABLE_DISPLAY * scale;
+            kit_test::kit_test_frame frame(display);
+            const fixed_text_metrics metrics(0.6f, scale);
+            frame.kit().set_metrics(&metrics);
+            frame.kit().apply_theme(kit_test::builtin("Midnight"), scale);
+            table_fixture table;
+            table.props.size = math::vec2(946.0f, 300.0f) * scale;
+            table.props.selectable = true;
+            table.props.dragSource = true;
+            table.payloads = true;
+            const std::function<void()> body = [&] {
+                table.draw();
+                if (dragged_tile().has_value()) {
+                    frame.kit().refuse_drag(REFUSAL);
+                }
+            };
+            frames(frame, body, 2);
+            const math::vec2 from = items_of(frame, widget_kind::TABLE_ROW)[1].bounds.centre();
+            frame.set_mouse(from, false);
+            frames(frame, body);
+            frame.set_mouse(from, true);
+            frames(frame, body);
+            const std::array<math::vec2, 4> places = {
+                display * 0.5f,
+                math::vec2(display.x - 4.0f, display.y * 0.5f),
+                math::vec2(display.x * 0.5f, display.y - 4.0f),
+                display - math::vec2(4.0f, 4.0f),
+            };
+            for (const math::vec2 &pointer : places) {
+                CAPTURE(pointer.x);
+                CAPTURE(pointer.y);
+                frame.set_mouse(pointer, true);
+                frames(frame, body, 3);
+                const ImGuiWindow *label = nullptr;
+                for (const ImGuiWindow *window : ImGui::GetCurrentContext()->Windows) {
+                    if (std::string_view(window->Name).starts_with("##Tooltip_DragDrop") && window->Active) {
+                        label = window;
+                    }
+                }
+                REQUIRE(label != nullptr);
+                const rect box =
+                  rect::at(math::vec2(label->Pos.x, label->Pos.y), math::vec2(label->Size.x, label->Size.y));
+                const ImGuiViewport &viewport = *ImGui::GetMainViewport();
+                CHECK(box.min.x >= viewport.WorkPos.x);
+                CHECK(box.min.y >= viewport.WorkPos.y);
+                CHECK(box.max.x <= viewport.WorkPos.x + viewport.WorkSize.x);
+                CHECK(box.max.y <= viewport.WorkPos.y + viewport.WorkSize.y);
+                // Under the arrow or above it, never over it.
+                CHECK((box.min.y >= pointer.y + 20.0f * scale || box.max.y <= pointer.y));
+            }
+            frame.set_mouse(from, false);
+            frames(frame, body, 3);
+            frame.kit().set_metrics(nullptr);
+        }
+    }
+
     TEST_CASE("table_row - a row with a payload drags out carrying it, at rest while carried, none without one") {
         kit_test::kit_test_frame frame(TABLE_DISPLAY);
         table_fixture table;

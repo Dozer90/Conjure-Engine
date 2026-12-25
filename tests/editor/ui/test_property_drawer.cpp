@@ -1589,6 +1589,99 @@ TEST_SUITE("editor/ui/property_drawer") {
         CHECK(slot_text().find(guid) != std::string::npos);
     }
 
+    TEST_CASE("property_drawer_registry - #417 a dropped asset becomes the value only where the field takes its type") {
+        constexpr std::string_view SOUND = "0f8fad5b-d9cb-469f-a165-70867728950e";
+        constexpr std::string_view MODEL = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
+        constexpr std::string_view NOTES = "5a1c6f52-3a4e-4d0c-9c0b-3f4a5b6c7d8e";
+        constexpr std::string_view SHAPE = "16fd2706-8baf-433b-82eb-8c7fada847da";
+        constexpr std::string_view SKY = "6fa459ea-ee8a-4ca4-894e-db77e160355e";
+        const asset_kind_fn kinds = [&](std::string_view reference) {
+            if (reference == SHAPE) {
+                return asset_kind{"conjure.physics.collision_mesh", "tile.model"};
+            }
+            if (reference == SKY) {
+                return asset_kind{"conjure.renderer.environment", "tile.image"};
+            }
+            if (reference == SOUND) {
+                return asset_kind{"conjure.audio.clip", "tile.sound"};
+            }
+            if (reference == MODEL) {
+                return asset_kind{"conjure.renderer.model", "tile.model"};
+            }
+            return asset_kind{"", "tile.file"};
+        };
+        struct drop_case {
+            std::string_view field = {};
+            std::string_view type = {};
+            std::string_view dragged = {};
+            std::string_view refusal = {};      // empty: taken
+        };
+        constexpr std::array<drop_case, 11> CASES = {{
+            {"clip", "conjure.audio.clip", SOUND, ""},
+            {"clip", "conjure.audio.clip", MODEL, "Clip takes a sound file"},
+            {"clip", "conjure.audio.clip", NOTES, "Clip takes a sound file"},
+            {"texture", "conjure.renderer.texture", SOUND, "Texture takes an image file"},
+            {"mesh", "conjure.renderer.mesh", MODEL, "Mesh takes one mesh, not a whole model"},
+            {"mesh", "conjure.renderer.mesh", SHAPE, "Mesh takes one mesh, not a collision mesh"},
+            {"texture", "conjure.renderer.texture", SKY, "Texture takes a picture, not an environment image"},
+            {"mesh", "conjure.renderer.mesh", SOUND, "Mesh takes one mesh"},
+            {"mesh", "conjure.physics.collision_mesh", MODEL, "Mesh takes a collision mesh"},
+            {"level", "test.board_layout", SOUND, "Level takes assets of the type Board layout"},
+            {"anything", "", SOUND, ""},
+        }};
+        property_drawer_registry registry = {};
+        for (const drop_case &tried : CASES) {
+            CAPTURE(tried.field);
+            CAPTURE(tried.type);
+            CAPTURE(tried.dragged);
+            core::reflect::field_info field = {};
+            field.name = std::string(tried.field);
+            field.kind = field_kind::ASSET_REF;
+            core::json::document value = text_value("");
+            bool readOnly = false;
+            bool carrying = false;
+            usize changes = 0;
+            kit_test::kit_test_frame frame;
+            const section_body body = [&](kit::property_section &section) {
+                if (carrying) {
+                    kit_test::carry_tile(tried.dragged);
+                }
+                property_draw_context context = labelled("[0]");        // an element's label: the list's name says it
+                context.field = &field;
+                context.assetKind = &kinds;
+                context.assetType = tried.type;
+                context.readOnly = readOnly;
+                const bool changed = draw_value(registry, section, "/asset", field_kind::ASSET_REF, context, value);
+                changes += changed ? 1 : 0;
+            };
+            (void) frame_of(frame, body);
+            (void) frame_of(frame, body);
+            const kit::record_item *slot = inside(frame, kit::widget_kind::ASSET_SLOT, row_of(frame, "/asset").bounds);
+            REQUIRE(slot != nullptr);
+            const math::vec2 centre = slot->bounds.centre();
+            const auto drop = [&] {
+                frame.set_mouse(centre, true);
+                carrying = true;
+                (void) frame_of(frame, body);
+                (void) frame_of(frame, body);
+                const std::string said = std::string(frame.kit().drag_refusal());
+                carrying = false;
+                frame.set_mouse(centre, false);
+                (void) frame_of(frame, body);
+                (void) frame_of(frame, body);
+                return said;
+            };
+            // A read-only row takes nothing and gives no reason.
+            readOnly = true;
+            CHECK(drop().empty());
+            CHECK(changes == 0);
+            readOnly = false;
+            CHECK(drop() == tried.refusal);
+            CHECK(changes == (tried.refusal.empty() ? 1 : 0));
+            CHECK(value.root().as_string() == (tried.refusal.empty() ? tried.dragged : std::string_view()));
+        }
+    }
+
     TEST_CASE("property_drawer_registry - a named asset slot reached by Tab starts its edit from the guid on Enter or "
       "Space, and Space typed in another field leaves it showing the name") {
         // editor UX round 2, item 13: the slot shows the asset's name as its display and edits the guid; a key the

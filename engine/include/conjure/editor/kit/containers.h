@@ -1563,6 +1563,8 @@ namespace conjure::editor::kit {
         std::string_view label = {};
         std::string_view hint = {};             // the row's tooltip (what the property does), shown over its label
                                                 // and its values; empty: none
+        std::string_view valuesHint = {};       // shown over the values instead of 'hint' (what is wrong with the
+                                                // value); empty: 'hint' there too
         row_marks marks = {};                   // the status column's pin or change dot, the persisted mark
         std::string_view pinLabel = {};         // the status pin's accessible name and tooltip
         std::string_view changeLabel = {};      // the change dot's tooltip

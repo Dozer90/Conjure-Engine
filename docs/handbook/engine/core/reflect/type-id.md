@@ -55,7 +55,7 @@ True when a registered name is known for T through either customisation point.
 template <typename T> struct reflect_kind_override;
 ```
 
-Customisation point for handle types owned by other modules: specialise it with <code>static constexpr <a href="field-info.html#symbol-reflect-field-kind">field_kind</a> KIND</code> (<code>ENTITY</code> or <code>ASSET_REF</code>) and <code>static constexpr std::string_view NAME</code> and the type becomes a reflectable field of that kind without core knowing the type.
+Customisation point for handle types owned by other modules: specialise it with <code>static constexpr <a href="field-info.html#symbol-reflect-field-kind">field_kind</a> KIND</code> (<code>ENTITY</code> or <code>ASSET_REF</code>) and <code>static constexpr std::string_view NAME</code> and the type becomes a reflectable field of that kind without core knowing the type. An <code>ASSET_REF</code> handle may add <code>static constexpr std::string_view ASSET_TYPE</code>, the registered name of the type of asset it refers to (<code>field_info::assetType</code>).
 
 ### `reflect::reflect_traits` {#symbol-reflect-reflect-traits}
 

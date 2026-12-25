@@ -504,7 +504,7 @@ namespace conjure::core::reflect {
     template <typename T> [[nodiscard]] constexpr type_id type_id_of() noexcept;   // from reflect_traits<T>::NAME
     enum class field_kind : u8 { BOOL, I8, I16, I32, I64, U8, U16, U32, U64, F32, F64, STRING, STRING_ID, UUID, VEC2, VEC3, VEC4, QUAT, MAT4, TRANSFORM, ENUM, STRUCT, ARRAY, ENTITY, ASSET_REF, COUNT };
     struct field_attributes { std::optional<f64> min; std::optional<f64> max; f64 step = 0; std::string tooltip; bool hidden = false; bool readOnly = false; std::string category; };
-    struct field_info { std::string name; type_id type; field_kind kind = field_kind::COUNT; u32 offset = 0; u32 size = 0; u32 arrayCount = 0; /* ARRAY: element kind in elementKind */ field_kind elementKind; std::string defaultValueJson; field_attributes attributes; const type_info *structType = nullptr; /* STRUCT/ARRAY-of-struct */ const enum_info *enumType = nullptr; };
+    struct field_info { std::string name; type_id type; field_kind kind = field_kind::COUNT; u32 offset = 0; u32 size = 0; u32 arrayCount = 0; /* ARRAY: element kind in elementKind */ field_kind elementKind; std::string defaultValueJson; field_attributes attributes; const type_info *structType = nullptr; /* STRUCT/ARRAY-of-struct */ const enum_info *enumType = nullptr; std::string assetType; /* ASSET_REF: the asset's registered type name */ };
     struct enum_info { std::string name; type_id type; u32 underlyingSize; std::vector<std::pair<std::string, i64>> values; bool isFlags; };
     struct type_info { std::string name; type_id type; u32 size = 0; u32 alignment = 0; std::vector<field_info> fields; bool isTriviallyCopyable = true; /* helpers */ const field_info *find_field(std::string_view) const noexcept; u64 layout_hash() const noexcept; /* fnv1a64 over (name, kind, offset, size) of every field, in order; mirrored by C# */ };
 
@@ -541,7 +541,9 @@ namespace conjure::core::reflect {
 // These specialise reflect_traits<T> with NAME and a `static type_info describe()` built from the field list; the
 // field kind is derived from the member type at compile time (kind_of<T>()), including nested reflected structs,
 // std::array<T, N>, enums with CONJURE_REFLECT_ENUM, and the ENTITY / ASSET_REF kinds via customisation points
-// `reflect_kind_override<T>` that the ecs and assets modules specialise (core knows nothing about them).
+// `reflect_kind_override<T>` that the ecs and assets modules specialise (core knows nothing about them). An ASSET_REF
+// override may name the type of asset (`ASSET_TYPE`), which describe() puts into field_info::assetType: not part of
+// layout_hash (added 2026-12-26, #417).
 ```
 Tests: `test_type_id.cpp`, `test_type_info.cpp` (macro description, offsets vs `offsetof`, layout_hash stability
 vector), `test_type_registry.cpp` (duplicate/same layout, different layout error, unregister, events, thread-safe

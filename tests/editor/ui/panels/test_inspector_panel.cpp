@@ -17,7 +17,9 @@
 #include "editor/kit/typography.h"
 #include "editor/ui/copy_name_menu.h"
 
+#include "conjure/assets/asset_database.h"
 #include "conjure/assets/asset_manager.h"
+#include "conjure/assets/asset_meta.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/reflect/reflect.h"
 #include "conjure/core/uuid.h"
@@ -50,6 +52,7 @@
 #include <array>
 #include <cfloat>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <initializer_list>
 #include <iterator>
@@ -4049,6 +4052,222 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         CHECK(field("speed") == 1);
     }
 #endif
+
+    TEST_CASE("inspector_panel - #417 a sound dropped on Clip is one step of its own, a wrong asset changes nothing") {
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path folder = editor.project_directory() / "assets";
+        (void) editor_test::write_silent_wav(folder / "steps.wav", 0.1);
+        (void) editor_test::write_tiny_png(folder / "cell.png");
+        const auto import = [&](std::string_view source) {
+            const core::json::document done = editor.ok("asset.import", core::json::object({{"source", source}}));
+            return std::string(done.root()["uuid"].as_string());
+        };
+        const std::string sound = import("steps.wav");
+        const std::string picture = import("cell.png");
+        constexpr std::string_view AUDIO = "conjure.audio.audio_source";
+        const std::string guid = editor.create_entity("Speaker");
+        (void) editor.ok("component.add", core::json::object({{"entity", guid}, {"type", AUDIO}}));
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(math::vec2(1100.0f, PANEL_SIZE.y + 200.0f));
+        editor_test::ui_kit uiKit;
+        SUBCASE("asset names") {
+            panel.set_advanced(false);
+        }
+        SUBCASE("Advanced, where the slot shows the UUID") {
+            panel.set_advanced(true);
+        }
+        const auto field = [&](std::string_view name) {
+            const core::json::document got =
+              editor.ok("component.get", core::json::object({{"entity", guid}, {"path", AUDIO}}));
+            return core::json::document::from_value(got.root()["value"][name]);
+        };
+        const auto drop = [&](std::string_view asset) {
+            draw(editor, panel, scope);
+            draw(editor, panel, scope);
+            const kit::record_item *row = row_in(AUDIO, "/clip");
+            REQUIRE(row != nullptr);
+            const kit::record_item *slot = inside(kit::widget_kind::ASSET_SLOT, row->bounds);
+            REQUIRE(slot != nullptr);
+            const math::vec2 size(PANEL_SIZE.x, PANEL_SIZE.y);
+            editor_ui_test::drop_asset(editor, panel, scope, asset, slot->bounds.centre(), size);
+        };
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        // The volume changed just before: the drop is no part of that step.
+        const f64 before = field("volume").root().as_f64();
+        drag_number(editor, panel, scope, number_in(AUDIO, "/volume", 0));
+        const f64 volume = field("volume").root().as_f64();
+        REQUIRE(volume != before);
+        const usize steps = editor.context().undo().size();
+        drop(picture);
+        CHECK(field("clip").root().as_string() != picture);
+        CHECK(editor.context().undo().size() == steps);
+        drop(sound);
+        CHECK(field("clip").root().as_string() == sound);
+        CHECK(editor.context().undo().size() == steps + 1);
+        // The keyboard came along: Del does not reach the file selected in Assets.
+        const ImGuiWindow *keyboard = ImGui::GetCurrentContext()->NavWindow;
+        REQUIRE(keyboard != nullptr);
+        CHECK(std::string_view(keyboard->RootWindow->Name).find("Inspector") != std::string_view::npos);
+        (void) editor.ok("history.undo");
+        CHECK(field("clip").root().as_string() != sound);
+        CHECK(field("volume").root().as_f64() == volume);
+        // While the game runs it changes the running entity, and Stop takes it back.
+        (void) editor.ok("play.start");
+        drop(sound);
+        CHECK(field("clip").root().as_string() == sound);
+        (void) editor.ok("play.stop");
+        CHECK(field("clip").root().as_string() != sound);
+    }
+
+    TEST_CASE("inspector_panel - #417 a slot whose asset is gone or was replaced warns and says to choose it again") {
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path file = editor.project_directory() / "assets" / "steps.wav";
+        (void) editor_test::write_silent_wav(file, 0.1);
+        const core::json::document imported =
+          editor.ok("asset.import", core::json::object({{"source", "steps.wav"}}));
+        std::string sound = std::string(imported.root()["uuid"].as_string());
+        assets::asset_database &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        constexpr std::string_view AUDIO = "conjure.audio.audio_source";
+        constexpr std::string_view HINT = "The file of this asset is gone or was replaced. Choose the asset again.";
+        const std::string guid = editor.create_entity("Speaker");
+        (void) editor.ok("component.add", core::json::object({{"entity", guid}, {"type", AUDIO}}));
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        const auto slot_name = [&] {
+            draw(editor, panel, scope);
+            draw(editor, panel, scope);
+            const kit::record_item *row = row_in(AUDIO, "/clip");
+            REQUIRE(row != nullptr);
+            const kit::record_item *name = inside(kit::widget_kind::TEXT_FIELD, row->bounds);
+            REQUIRE(name != nullptr);
+            return *name;
+        };
+        const auto says_so = [&] {
+            const kit::record_item name = slot_name();
+            const math::vec2 at = centre_of(name);
+            ImGui::GetIO().AddMousePosEvent(at.x, at.y);
+            for (int frame = 0; frame < 60; ++frame) {
+                draw(editor, panel, scope);
+            }
+            const std::span<const kit::record_item> items = record().items();
+            const bool said = std::any_of(items.begin(), items.end(), [&](const kit::record_item &item) {
+                return text_of(item) == HINT;
+            });
+            ImGui::GetIO().AddMousePosEvent(-1000.0f, -1000.0f);
+            draw(editor, panel, scope);
+            return said;
+        };
+        // An empty slot, then the asset with its file: no warning.
+        CHECK(slot_name().text != kit::colour_token::WARNING);
+        (void) editor.ok("component.set", core::json::object({
+          {"entity", guid},
+          {"path", std::string(AUDIO) + ".clip"},
+          {"value", sound},
+        }));
+        CHECK(slot_name().text != kit::colour_token::WARNING);
+        CHECK_FALSE(says_so());
+        std::error_code error = {};
+        SUBCASE("replaced under a new uuid") {
+            REQUIRE(std::filesystem::remove(assets::meta_path_of(file.generic_string()), error));
+            CONJURE_REQUIRE_OK(database.scan());
+            const std::optional<core::uuid> lost = core::uuid::parse(sound);
+            REQUIRE(lost.has_value());
+            REQUIRE(database.is_shadowed(*lost));
+            CHECK(text_of(slot_name()).find("steps.wav") != std::string_view::npos);
+        }
+        SUBCASE("its file gone") {
+            REQUIRE(std::filesystem::remove(file, error));
+            CONJURE_REQUIRE_OK(database.scan());
+            CHECK(text_of(slot_name()).find("steps.wav") != std::string_view::npos);
+        }
+        SUBCASE("no record of it") {
+            CONJURE_REQUIRE_OK(database.delete_asset(core::uuid::parse(sound).value_or(core::uuid::null())));
+            CHECK(text_of(slot_name()).find(sound) != std::string_view::npos);
+        }
+        CHECK(slot_name().text == kit::colour_token::WARNING);
+        CHECK(says_so());
+        panel.set_advanced(true);
+        CHECK(slot_name().text == kit::colour_token::WARNING);
+    }
+
+    TEST_CASE("inspector_panel - #417 a material lands in the element of Materials it is dropped on") {
+        editor_test::headless_editor editor = {};
+        const core::json::document made =
+          editor.ok("asset.create_material", core::json::object({{"path", "assets://stone.cmat"}}));
+        const std::string material = std::string(made.root()["uuid"].as_string());
+        constexpr std::string_view MESH = "conjure.renderer.mesh_renderer";
+        const std::string guid = editor.create_entity("Rock");
+        (void) editor.ok("component.add", core::json::object({{"entity", guid}, {"type", MESH}}));
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(math::vec2(1100.0f, PANEL_SIZE.y + 200.0f));
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        const kit::record_item *row = row_in(MESH, "/materials/1");
+        if (row == nullptr) {
+            // The list starts closed.
+            const kit::record_item *group = in_section(MESH, kit::widget_kind::PROPERTY_GROUP, "/materials");
+            REQUIRE(group != nullptr);
+            activate(editor, panel, scope, group->id);
+            row = row_in(MESH, "/materials/1");
+        }
+        REQUIRE(row != nullptr);
+        const kit::record_item *slot = inside(kit::widget_kind::ASSET_SLOT, row->bounds);
+        REQUIRE(slot != nullptr);
+        const math::vec2 size(PANEL_SIZE.x, PANEL_SIZE.y);
+        editor_ui_test::drop_asset(editor, panel, scope, material, slot->bounds.centre(), size);
+        const core::json::document got =
+          editor.ok("component.get", core::json::object({{"entity", guid}, {"path", MESH}}));
+        CHECK(got.root()["value"]["materials"][1].as_string() == material);
+        CHECK(got.root()["value"]["materials"][0].as_string() != material);
+    }
+
+    TEST_CASE("inspector_panel - #417 the read-only Prefab row takes no dropped prefab") {
+        editor_test::headless_editor editor = {};
+        const auto make = [&](std::string_view name) {
+            const std::string root = editor.create_entity(name);
+            const std::string path = std::format("prefabs/{}", name);
+            (void) editor.ok("prefab.create", core::json::object({{"entity", root}, {"path", path}}));
+            return root;
+        };
+        const auto prefab_of = [&](std::string_view root) {
+            const core::json::document got = editor.ok(
+              "component.get",
+              core::json::object({{"entity", root}, {"path", "conjure.scene.prefab_instance"}})
+            );
+            return std::string(got.root()["value"]["prefab"].as_string());
+        };
+        const std::string cell = make("cell");
+        const std::string other = make("other");
+        const std::string own = prefab_of(cell);
+        const std::string dragged = prefab_of(other);
+        REQUIRE(own != dragged);
+        select(editor, cell);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(math::vec2(1100.0f, PANEL_SIZE.y + 200.0f));
+        editor_test::ui_kit uiKit;
+        panel.set_advanced(true);
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        const kit::record_item *row = row_in(ENTITY_SECTION, "/prefab");
+        REQUIRE(row != nullptr);
+        const kit::record_item *slot = inside(kit::widget_kind::ASSET_SLOT, row->bounds);
+        REQUIRE(slot != nullptr);
+        const usize steps = editor.context().undo().size();
+        const math::vec2 size(PANEL_SIZE.x, PANEL_SIZE.y);
+        editor_ui_test::drop_asset(editor, panel, scope, dragged, slot->bounds.centre(), size);
+        CHECK(prefab_of(cell) == own);
+        CHECK(editor.context().undo().size() == steps);
+    }
 
     TEST_CASE("inspector_panel - a value's unfinished edit never writes into the entity selected next") {
         // The fields of one component are the same rows for every entity: their ids are the entity's own, so an edit

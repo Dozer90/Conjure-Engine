@@ -293,12 +293,16 @@ namespace conjure::editor::kit {
             {"value", COLOUR, "", {}, EDITED, "The colour (a theme colour or channels)."},
         }};
 
-        constexpr std::array<prop_desc, 6> ASSET_SLOT_PROPS = {{
-            {"thumbnail", COLOUR, "none", {}, BOUND_NULLABLE, "The thumbnail's colour; none: an empty slot."},
+        constexpr std::array<prop_desc, 10> ASSET_SLOT_PROPS = {{
+            {"thumbnail", COLOUR, "none", {}, BOUND_NULLABLE, "The thumbnail's colour; none: the icon shows."},
+            {"icon", ICON, "", {}, BOUND, "The kind of the asset, or of what an empty slot takes."},
             {"display", STRING, "", {}, BOUND, "What the name field shows at rest (the asset's name for a guid)."},
             {"placeholder", STRING, "", {}, BOUND, "Shown in faint while the path is empty."},
             {"marks", FLAGS, "none", FIELD_MARK_BITS, BOUND, "The field marks."},
             {"width", NUMBER, "0", {}, FIXED, "Its width in pixels; 0 takes the width left on the line."},
+            {"missing", BOOL, "false", {}, BOUND, "The asset is gone: a problem icon, the name in warning."},
+            {"takesDrop", BOOL, "false", {}, BOUND, "What is being dragged now may land here."},
+            {"refusal", STRING, "", {}, BOUND, "Why it may not, a short line under the dragged name."},
             {"value", STRING, "", {}, EDITED, "The asset's path."},
         }};
 
@@ -659,9 +663,10 @@ namespace conjure::editor::kit {
             {"pinned", "The header's pin pressed."},
         }};
 
-        constexpr std::array<prop_desc, 8> PROPERTY_ROW_PROPS = {{
+        constexpr std::array<prop_desc, 9> PROPERTY_ROW_PROPS = {{
             {"label", STRING, "", {}, BOUND, "The label slot's text."},
             {"hint", STRING, "", {}, BOUND, "The row's tooltip."},
+            {"valuesHint", STRING, "", {}, BOUND, "The tooltip over the values, where it is another."},
             {"marks", RECORD, "{}", {}, BOUND,
               "The status column's pin (shown under the pointer where it can be pinned) or change dot, and the "
               "persisted mark (row_marks)."},

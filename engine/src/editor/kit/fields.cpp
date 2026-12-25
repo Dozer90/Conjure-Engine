@@ -2,8 +2,11 @@
 
 #include "conjure/editor/kit/colour_picker.h"
 #include "conjure/editor/kit/controls.h"
+#include "conjure/editor/kit/icons.h"
+#include "conjure/editor/kit/input.h"
 #include "conjure/editor/kit/kit_context.h"
 #include "conjure/editor/kit/popups.h"
+#include "conjure/editor/kit/views.h"
 #include "editor/kit/edit_session.h"
 #include "editor/kit/typography.h"
 #include "editor/kit/widget_look.h"
@@ -264,6 +267,7 @@ namespace conjure::editor::kit {
             type_role displayRole = type_role::BODY;
             std::optional<type_role> placeholderRole = std::nullopt;    // nullopt: role
             colour_token text = colour_token::STRONG;
+            std::optional<colour_token> restText = std::nullopt;    // at rest instead of 'text', read only too
             colour_token iconColour = colour_token::FAINT;  // a search icon is a hint; a reference's icon is muted
             field_mark_flags marks = field_mark_flags::NONE;
             metric radius = metric::RADIUS_FIELD;
@@ -298,7 +302,7 @@ namespace conjure::editor::kit {
             }
 
             const f32 radius = tokens.px(look.radius);
-            const field_colours colours = paint_field_frame(
+            field_colours colours = paint_field_frame(
               scope,
               look.marks,
               editing,
@@ -307,6 +311,9 @@ namespace conjure::editor::kit {
               look.text,
               false
             );
+            if (look.restText.has_value() && !editing && !scope.disabled()) {
+                colours.text = *look.restText;
+            }
             scope.describe(colours.fill, colours.line, colours.text, look.role);
             const painter paint = scope.paint();
             // The hints (the search icon, the placeholder, the mixed mark) are faint, and dimmed with the rest of a
@@ -1546,7 +1553,7 @@ namespace conjure::editor::kit {
         /// <summary>
         /// One edit made and ended in the frame it happens (a drop, a paste).
         /// </summary>
-        [[nodiscard]] edit_result one_colour_edit() noexcept {
+        [[nodiscard]] edit_result whole_edit() noexcept {
             edit_result result = {};
             result.started = true;
             result.changed = true;
@@ -1652,7 +1659,7 @@ namespace conjure::editor::kit {
                     std::memcpy(dropped.data(), payload->Data, sizeof(dropped));
                     const std::array<f32, 4> taken = hdr ? dropped : within_intensity(dropped);
                     if (payload->IsDelivery() && write_colour(value, taken, scale, alpha, hdr)) {
-                        result = one_colour_edit();
+                        result = whole_edit();
                     }
                 }
                 ImGui::EndDragDropTarget();
@@ -1676,7 +1683,7 @@ namespace conjure::editor::kit {
                   static_cast<f32>(pasted->a) / 255.0f,
                 };
                 if (write_colour(value, colour, scale, alpha, false)) {
-                    result = one_colour_edit();
+                    result = whole_edit();
                 }
             }
             return result;
@@ -1882,6 +1889,74 @@ namespace conjure::editor::kit {
         return math::vec2(std::max(0.0f, props.width), tokens.px(metric::CONTROL_TINY));
     }
 
+    namespace {
+        constexpr std::string_view MISSING_ASSET_ICON = "asset.problem";
+
+        /// <summary>
+        /// The icon in an asset slot's square, centred: 'ink' (STRONG for an asset), FAINT for the kind of asset an
+        /// empty slot takes ('empty'), every paint in the one disabled ink in a disabled slot. Nothing in a square too
+        /// narrow.
+        /// </summary>
+        void paint_slot_icon(
+          const widget_scope &scope,
+          const rect &square,
+          std::string_view icon,
+          bool empty,
+          colour_token ink
+        ) {
+            kit_context &kit = require_kit();
+            const token_set &tokens = kit.tokens();
+            const f32 size = std::round(ASSET_SLOT_ICON * tokens.scale);
+            if (icon.empty() || square.width() < size) {
+                return;
+            }
+            const math::vec2 corner(
+              centre_in(square.min.x, square.width(), size),
+              centre_in(square.min.y, square.height(), size)
+            );
+            const painter paint = scope.paint();
+            if (!empty && !scope.disabled()) {
+                paint.icon(icon, corner, size, ink);
+                return;
+            }
+            if (paint.draw_list() == nullptr) {
+                return;
+            }
+            const colour_token dim = scope.disabled() ? colour_token::DISABLED_TEXT : colour_token::FAINT;
+            // Every paint of the icon in the one ink, its own token paints included (the dim rule, 3.16.12).
+            (void) kit.icons().draw(
+              *paint.draw_list(),
+              icon,
+              corner,
+              size,
+              tokens.colour(dim),
+              tokens,
+              icon_tint::CALLER
+            );
+        }
+
+        /// <summary>
+        /// The tile or row being dragged over the asset slot 'area', in the part of it the window shows; nullopt while
+        /// none is, and over a slot that takes nothing (disabled or READ_ONLY).
+        /// </summary>
+        [[nodiscard]] std::optional<std::string_view> tile_over_slot(
+          const widget_scope &scope,
+          const asset_slot_props &props,
+          const rect &area
+        ) {
+            if (scope.disabled() || has(props.marks, field_mark_flags::READ_ONLY)) {
+                return std::nullopt;
+            }
+            const std::optional<std::string_view> carried = dragged_tile();
+            const ImVec2 least(area.min.x, area.min.y);
+            const ImVec2 most(area.max.x, area.max.y);
+            if (!carried.has_value() || !ImGui::IsMouseHoveringRect(least, most) || !window_takes_drop()) {
+                return std::nullopt;
+            }
+            return carried;
+        }
+    }
+
     edit_result asset_slot(
       std::string_view key,
       std::string &value,
@@ -1908,12 +1983,28 @@ namespace conjure::editor::kit {
             if (scope.visible()) {
                 const painter paint = scope.paint();
                 const f32 radius = tokens.px(metric::RADIUS_FIELD);
-                if (props.thumbnail.has_value()) {
+                if (props.thumbnail.has_value() && !props.missing) {
                     paint.fill_colour(square, swatch_colour(scope, *props.thumbnail), radius);
                 } else {
                     paint.fill(square, colour_token::SUNKEN, radius);
+                    const std::string_view icon = props.missing ? MISSING_ASSET_ICON : props.icon;
+                    const colour_token ink = props.missing ? colour_token::WARNING : colour_token::STRONG;
+                    paint_slot_icon(scope, square, icon, value.empty() && !props.missing, ink);
                 }
                 paint.stroke(square, line, radius);
+            }
+            // A drop lands anywhere on the slot. It is one edit, made and ended in the frame of the release; the drag
+            // began in another panel, so the keyboard comes along.
+            const std::optional<std::string_view> over = tile_over_slot(scope, props, area);
+            const bool taken = over.has_value() && props.takesDrop && mouse_released(mouse_button::LEFT);
+            const bool dropped = taken && value != *over;
+            if (dropped) {
+                value.assign(*over);
+            }
+            if (taken) {
+                focus_window();
+            } else if (over.has_value() && !props.takesDrop) {
+                kit.refuse_drag(props.refusal);
             }
             const f32 start = std::min(square.max.x + tokens.px(metric::GAP_ROW), std::max(area.min.x, area.max.x));
             const rect field{math::vec2(start, area.min.y), math::vec2(std::max(start, area.max.x), area.max.y)};
@@ -1925,13 +2016,32 @@ namespace conjure::editor::kit {
             look.placeholder = props.placeholder;
             look.display = props.display;
             look.marks = props.marks;
+            if (props.missing) {
+                look.restText = colour_token::WARNING;
+            }
             const id_scope ids(key);
             const detail::hidden_label label("name");
             const math::vec2 nameSize = measure(name, kit.metrics(), tokens);
             const widget_options nameOptions = detail::field_options(widget_kind::TEXT_FIELD);
-            return detail::with_scope(label.view(), field, nameSize, nameOptions, [&](widget_scope &nameScope) {
-                return edit_text(nameScope, value, look, label.c_str());
-            });
+            const edit_result typed = detail::with_scope(
+              label.view(),
+              field,
+              nameSize,
+              nameOptions,
+              [&](widget_scope &nameScope) {
+                  return edit_text(nameScope, value, look, label.c_str());
+              }
+            );
+            if (over.has_value() && props.takesDrop && !taken && scope.visible()) {
+                // Over the name field's own line. The edge a drop shows everywhere (3.16.12), never ImGui's rectangle.
+                scope.paint().stroke(
+                  area,
+                  colour_token::DROP_LINE,
+                  tokens.px(metric::RADIUS_FIELD),
+                  tokens.px(metric::OVERLINE)
+                );
+            }
+            return dropped ? whole_edit() : typed;
         });
     }
 

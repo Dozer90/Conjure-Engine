@@ -48,6 +48,8 @@ class CONJURE_API kit_context final
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
 <tr><td>private</td><td><code class="signature">mCanary</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mDragRefusal</code></td><td><code class="signature">std::string</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Drag<wbr>Refusal<wbr>Frame</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mEdits</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../kit-context.html">edit_<wbr>session</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFrame</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mHost</code></td><td><code class="signature"><a href="../widget/kit-layout-host.html">layout_host</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
@@ -120,6 +122,12 @@ class CONJURE_API kit_context final
 
 <p>How many windows have been warned about the canary since the context was made.</p>
 
+#### `drag_refusal` {#function-drag-refusal}
+
+<div class="function-declaration" id="function-drag-refusal-1"><pre><code>[[<span class="na">nodiscard</span>]] std::string_view drag_refusal() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>What <code><a href="#function-refuse-drag-1">refuse_drag</a>()</code> said in this frame, or in the last one, for a source drawn before the target; &quot;&quot; otherwise. Valid until the next <code><a href="#function-refuse-drag-1">refuse_drag</a>()</code>.</p>
+
 #### `edits` {#function-edits}
 
 <div class="function-declaration" id="function-edits-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../kit-context.html">edit_session</a> &amp;edits() <span class="k">noexcept</span>;</code></pre></div>
@@ -177,6 +185,13 @@ class CONJURE_API kit_context final
 <p>The frame record of the widgets submitted since <code><a href="#function-begin-frame-1">begin_frame</a>()</code>.</p>
 
 <div class="function-declaration" id="function-record-2"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> <a href="../record/kit-frame-record.html">frame_record</a> &amp;record() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+#### `refuse_drag` {#function-refuse-drag}
+
+<div class="function-declaration" id="function-refuse-drag-1"><pre><code><span class="k">void</span> refuse_drag(
+    std::string_view reason);</code></pre></div>
+
+<p>Says why the target under the pointer does not take what is being dragged, in one short line; a target says it in every frame it refuses. The drag&#x27;s source shows it under the dragged name (<code>drag_refusal</code>).</p>
 
 #### `release_splitter` {#function-release-splitter}
 

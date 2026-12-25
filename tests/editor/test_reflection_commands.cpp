@@ -12,6 +12,7 @@
 
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <string>
 #include <string_view>
 
@@ -104,6 +105,30 @@ TEST_SUITE("editor/reflection_commands") {
           "reflection.type",
           core::json::object({{"name", "no.such.type"}})
         ) == protocol_error_code::TYPE_NOT_FOUND);
+    }
+
+    TEST_CASE("reflection.type - a field that takes an asset names the asset's type") {
+        editor_test::headless_editor editor = {};
+        const auto asset_types = [&](std::string_view component) {
+            const core::json::document type = editor.ok("reflection.type", core::json::object({{"name", component}}));
+            std::map<std::string, std::string> found = {};
+            for (const core::json::value field : type.root()["type"]["fields"]) {
+                if (field.contains("assetType")) {
+                    found[std::string(field["name"].as_string())] = std::string(field["assetType"].as_string());
+                }
+            }
+            return found;
+        };
+        const std::map<std::string, std::string> renderer = {
+          {"mesh", "conjure.renderer.mesh"},
+          {"materials", "conjure.renderer.material"},
+        };
+        CHECK(asset_types("conjure.renderer.mesh_renderer") == renderer);
+        const std::map<std::string, std::string> prefab = {{"prefab", "conjure.scene.prefab"}};
+        CHECK(asset_types("conjure.scene.prefab_instance") == prefab);
+        const std::map<std::string, std::string> collider = {{"mesh", "conjure.physics.collision_mesh"}};
+        CHECK(asset_types("conjure.physics.mesh_collider") == collider);
+        CHECK(asset_types("conjure.scene.local_transform").empty());
     }
 
     TEST_CASE("reflection.type - a field stored in radians names its unit, a plain number has none") {

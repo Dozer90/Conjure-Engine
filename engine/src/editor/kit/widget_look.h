@@ -341,8 +341,14 @@ namespace conjure::editor::kit::detail {
     );
 
     /// <summary>
-    /// kit::show_tooltip, kept off 'clearOf' (a revealed label) when given: at the pointer, but under that rectangle,
-    /// or above it where the display ends. Defined in popups.cpp.
+    /// The tooltip a dragged tile or row shows at the pointer: 'label', its name, and under it why the target there
+    /// does not take it (kit_context::drag_refusal), while one says so. It stays inside the window and off the arrow.
+    /// </summary>
+    void show_drag_label(std::string_view label);
+
+    /// <summary>
+    /// kit::show_tooltip, kept off 'clearOf' (a revealed label, a drag's arrow) when given: at the pointer, but under
+    /// that rectangle, or above it where the display ends. Defined in popups.cpp.
     /// </summary>
     void show_tooltip_clear_of(std::string_view text, const std::optional<rect> &clearOf);
 

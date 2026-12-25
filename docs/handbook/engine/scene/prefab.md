@@ -18,7 +18,7 @@ kind: header
 | File | Description |
 |---|---|
 | [`entity_diff`](prefab/entity-diff.md) | One difference between a prefab instance and its asset. |
-| [`prefab_asset`](prefab/prefab-asset.md) | The published payload of the <code>conjure.scene.prefab</code> asset type. |
+| [`prefab_asset`](prefab/prefab-asset.md) | The published payload of the <code>conjure.scene.prefab</code> asset type (declared in <code>components.h</code>). |
 | [`prefab_builder::node`](prefab/prefab-builder-node.md) |  |
 | [`prefab_builder::node_component`](prefab/prefab-builder-node-component.md) |  |
 | [`prefab_diff`](prefab/prefab-diff.md) | The differences of one instance. |
@@ -42,14 +42,6 @@ enum class entity_diff_kind : u8 {
 ```
 
 How an instance entity differs from its prefab entry.
-
-## Macros
-
-### `CONJURE_DECLARE_ASSET_TYPE` {#symbol-conjure-declare-asset-type}
-
-```cpp
-CONJURE_DECLARE_ASSET_TYPE(conjure::scene::prefab_asset, "conjure.scene.prefab")
-```
 
 ## Functions
 
@@ -161,6 +153,7 @@ CONJURE_DECLARE_ASSET_TYPE(conjure::scene::prefab_asset, "conjure.scene.prefab")
 <a id="instantiate"></a>
 <a id="instantiate_many"></a>
 <a id="internals-and-algorithms"></a>
+<a id="macros"></a>
 <a id="mark_instance"></a>
 <a id="other-declarations"></a>
 <a id="prefab_asset"></a>
@@ -210,6 +203,7 @@ CONJURE_DECLARE_ASSET_TYPE(conjure::scene::prefab_asset, "conjure.scene.prefab")
 <a id="refresh_instances"></a>
 <a id="revert"></a>
 <a id="structs-and-types"></a>
+<a id="symbol-conjure-declare-asset-type"></a>
 <a id="tests"></a>
 <a id="threading-model"></a>
 <a id="unpack"></a>

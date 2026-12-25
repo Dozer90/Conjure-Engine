@@ -292,6 +292,8 @@ namespace conjure::core::reflect {
         field_attributes attributes = {};
         const type_info *structType = nullptr;      // STRUCT or ARRAY of STRUCT
         const enum_info *enumType = nullptr;        // ENUM or ARRAY of ENUM
+        std::string assetType = {};                 // ASSET_REF or ARRAY of ASSET_REF: the registered name of the
+                                                    // type of asset it takes; "" when unknown. Not in layout_hash()
 
         /// <summary>
         /// True for ARRAY fields.

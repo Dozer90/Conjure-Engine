@@ -79,6 +79,12 @@ struct prefab_asset;
 CONJURE_COMPONENT(conjure::scene::parent, "conjure.scene.parent")
 ```
 
+### `CONJURE_DECLARE_ASSET_TYPE` {#symbol-conjure-declare-asset-type}
+
+```cpp
+CONJURE_DECLARE_ASSET_TYPE(conjure::scene::prefab_asset, "conjure.scene.prefab")
+```
+
 ### `CONJURE_ENUM_FLAGS` {#symbol-conjure-enum-flags}
 
 ```cpp

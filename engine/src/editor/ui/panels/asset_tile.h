@@ -77,6 +77,19 @@ namespace conjure::editor::ui {
     }
 
     /// <summary>
+    /// The registered name of the type of asset an importer makes ("conjure.scene.prefab" of
+    /// "conjure.scene.prefab_importer", "conjure.renderer.model" of the glTF importer's id), for a record that says no
+    /// more until its first import; an importer named as its type is that name already.
+    /// </summary>
+    [[nodiscard]] constexpr std::string_view asset_type_of_importer(std::string_view importer) noexcept {
+        if (importer == "conjure.renderer.gltf") {
+            return "conjure.renderer.model";
+        }
+        constexpr std::string_view SUFFIX = "_importer";
+        return importer.ends_with(SUFFIX) ? importer.substr(0, importer.size() - SUFFIX.size()) : importer;
+    }
+
+    /// <summary>
     /// A tile's caption: the file's name without the ending that says its type, which the tile shows ("title_scene" of
     /// "levels/title_scene.scene.json", "grass" of "grass.png"). A name never becomes empty (".gitkeep" stays whole).
     /// 'icon' is the tile's: under the general file icon, which says no type, the name keeps its ending ("notes.txt").

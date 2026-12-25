@@ -70,7 +70,9 @@ namespace conjure::core::reflect {
     /// <summary>
     /// Customisation point for handle types owned by other modules: specialise it with
     /// `static constexpr field_kind KIND` (ENTITY or ASSET_REF) and `static constexpr std::string_view NAME`
-    /// and the type becomes a reflectable field of that kind without core knowing the type.
+    /// and the type becomes a reflectable field of that kind without core knowing the type. An ASSET_REF handle may
+    /// add `static constexpr std::string_view ASSET_TYPE`, the registered name of the type of asset it refers to
+    /// (field_info::assetType).
     /// </summary>
     template <typename T>
     struct reflect_kind_override;

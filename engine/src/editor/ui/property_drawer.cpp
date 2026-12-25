@@ -3,11 +3,13 @@
 #include "editor/core/property_help.h"
 #include "editor/ui/copy_name_menu.h"
 #include "editor/ui/display_text.h"
+#include "editor/ui/panels/asset_tile.h"
 
 #include "conjure/editor/editor_module_consumer.h"
 #include "conjure/editor/kit/controls.h"
 #include "conjure/editor/kit/fields.h"
 #include "conjure/editor/kit/kit_context.h"
+#include "conjure/editor/kit/views.h"
 
 #include "conjure/core/math.h"
 #include "conjure/core/reflect/type_info.h"
@@ -412,10 +414,82 @@ namespace conjure::editor::ui {
         }
 
         /// <summary>
+        /// Why an asset of the type 'dragged' does not go into the field labelled 'label', which takes 'wanted', in
+        /// one short line: "Clip takes a sound file".
+        /// </summary>
+        [[nodiscard]] std::string refused_asset(
+          std::string_view label,
+          std::string_view wanted,
+          std::string_view dragged
+        ) {
+            struct taken_asset {
+                std::string_view type = {};
+                std::string_view words = {};
+            };
+            constexpr std::array<taken_asset, 10> TAKEN = {{
+                {"conjure.audio.clip", "a sound file"},
+                {"conjure.renderer.texture", "an image file"},
+                {"conjure.renderer.material", "a material"},
+                {"conjure.renderer.mesh", "one mesh"},
+                {"conjure.renderer.environment", "an environment image"},
+                {"conjure.physics.collision_mesh", "a collision mesh"},
+                {"conjure.scene.prefab", "a prefab"},
+                {"conjure.scene.scene", "a scene"},
+                {"conjure.text.font", "a font"},
+                {"conjure.ui.document", "a UI document"},
+            }};
+            // What looks like the right file is named as well: a model holds meshes, and the other two pairs share a
+            // word or a kind of file.
+            struct mistaken_asset {
+                std::string_view wanted = {};
+                std::string_view dragged = {};
+                std::string_view words = {};
+            };
+            constexpr std::array<mistaken_asset, 3> MISTAKEN = {{
+                {"conjure.renderer.mesh", "conjure.renderer.model", "one mesh, not a whole model"},
+                {"conjure.renderer.mesh", "conjure.physics.collision_mesh", "one mesh, not a collision mesh"},
+                {"conjure.renderer.texture", "conjure.renderer.environment", "a picture, not an environment image"},
+            }};
+            for (const mistaken_asset &known : MISTAKEN) {
+                if (known.wanted == wanted && known.dragged == dragged) {
+                    return std::format("{} takes {}", label, known.words);
+                }
+            }
+            for (const taken_asset &known : TAKEN) {
+                if (known.type == wanted) {
+                    return std::format("{} takes {}", label, known.words);
+                }
+            }
+            return std::format("{} takes assets of the type {}", label, display::asset_type_title(wanted));
+        }
+
+        // The tooltip of an asset slot whose asset is missing (asset_kind::missing).
+        constexpr std::string_view MISSING_ASSET_HINT =
+          "The file of this asset is gone or was replaced. Choose the asset again.";
+
+        /// <summary>
+        /// The kind of the asset 'value' refers to; nullopt for no asset, a text that is no guid, or a caller that
+        /// knows no kinds.
+        /// </summary>
+        [[nodiscard]] std::optional<asset_kind> kind_of_value(
+          const property_draw_context &context,
+          const core::json::document &value
+        ) {
+            const std::string_view stored = value.root().as_string("");
+            const std::optional<core::uuid> guid = core::uuid::parse(stored);
+            const bool known = context.assetKind != nullptr && *context.assetKind;
+            return known && guid.has_value() && !guid->is_null() ? std::optional((*context.assetKind)(stored)) :
+              std::nullopt;
+        }
+
+        /// <summary>
         /// An asset reference: an asset slot of its guid, which shows the asset's name instead at rest when the caller
         /// names assets (property_draw_context::assetName) and knows this one (editor UX round 2, item 13: internal
         /// ids follow the guid, shown in Advanced; the slot's display); an edit starts from the guid and writes the
-        /// guid typed. A text that is no guid is marked invalid and shown as it is.
+        /// guid typed. A text that is no guid is marked invalid and shown as it is. The slot's icon is the asset's
+        /// kind, or the kind an empty one takes; an asset of the field's type dropped on it becomes the value, and
+        /// another says why not while it is over the slot (property_draw_context::assetKind). An asset whose file is
+        /// gone or was replaced shows the problem icon and its name in the warning colour (draw_row says why).
         /// </summary>
         bool draw_asset(const property_draw_context &context, core::json::document &value) {
             const std::string stored = std::string(value.root().as_string(""));
@@ -431,6 +505,27 @@ namespace conjure::editor::ui {
             props.display = name.has_value() ? std::string_view(*name) : std::string_view();
             props.placeholder = NO_REFERENCE;
             props.marks = context.marks | guid_marks(stored);
+            const bool kinds = context.assetKind != nullptr && *context.assetKind;
+            if (!context.assetType.empty()) {
+                props.icon = look_of_asset(context.assetType).icon;
+            }
+            if (const std::optional<asset_kind> held = kind_of_value(context, value); held.has_value()) {
+                props.icon = held->icon;
+                props.missing = held->missing;
+            }
+            const std::optional<std::string_view> dragged = kinds ? kit::dragged_tile() : std::nullopt;
+            std::string refusal = "";
+            if (dragged.has_value()) {
+                const asset_kind kind = (*context.assetKind)(*dragged);
+                props.takesDrop = context.assetType.empty() || kind.type == context.assetType;
+                if (!props.takesDrop) {
+                    // An element of a list is refused in the list's name.
+                    const std::string label = context.field != nullptr ? display::field_title(context.field->name) :
+                      context.label;
+                    refusal = refused_asset(label, context.assetType, kind.type);
+                    props.refusal = refusal;
+                }
+            }
             const bool committed = kit::asset_slot(VALUE_KEY, current, props, bounds).committed;
             if (!committed) {
                 return false;
@@ -1150,6 +1245,10 @@ namespace conjure::editor::ui {
         if (props.hint.empty() && context.field != nullptr) {
             props.hint = context.field->attributes.tooltip;
         }
+        if (module == nullptr && kind == field_kind::ASSET_REF) {
+            const std::optional<asset_kind> held = kind_of_value(context, value);
+            props.valuesHint = held.has_value() && held->missing ? MISSING_ASSET_HINT : std::string_view();
+        }
         props.marks = marks.marks;
         props.pinLabel = marks.pinLabel;
         props.changeLabel = marks.changeLabel;
@@ -1208,6 +1307,7 @@ namespace conjure::editor::ui {
         state.marks = walk.marks;
         state.entityName = walk.entityName;
         state.assetName = walk.assetName;
+        state.assetKind = walk.assetKind;
         state.section = &section;
         state.valueScope = walk.valueScope;
         return draw_fields(type, object, readOnly, state);
@@ -1227,6 +1327,7 @@ namespace conjure::editor::ui {
         state.marks = walk.marks;
         state.entityName = walk.entityName;
         state.assetName = walk.assetName;
+        state.assetKind = walk.assetKind;
         state.section = &section;
         state.valueScope = walk.valueScope;
         if (value.root().is_object() || (value.root().is_array() && !json_leaf_kind(value.root()).has_value())) {
@@ -1238,6 +1339,7 @@ namespace conjure::editor::ui {
         context.readOnly = readOnly;
         context.entityName = walk.entityName;
         context.assetName = walk.assetName;
+        context.assetKind = walk.assetKind;
         const field_kind kind = json_leaf_kind(value.root()).value_or(field_kind::COUNT);
         const std::string_view key = state.pointer.empty() ? label : std::string_view(state.pointer);
         return draw_row(section, key, kind, context, value, {}, walk.valueScope).changed;
@@ -1258,9 +1360,11 @@ namespace conjure::editor::ui {
             context.field = &field;
             context.label = display::field_title(field.name);
             context.help = help::field_text(type, field);
+            context.assetType = field.assetType;
             context.readOnly = readOnly || field.attributes.readOnly;
             context.entityName = walk.entityName;
             context.assetName = walk.assetName;
+            context.assetKind = walk.assetKind;
             const core::json::value member = object.root()[field.name];
             core::json::document value = core::json::document::from_value(member);
             if (!member.is_valid() && (field.kind == field_kind::F32 || field.kind == field_kind::F64)) {
@@ -1441,6 +1545,7 @@ namespace conjure::editor::ui {
         context.readOnly = readOnly;
         context.entityName = walk.entityName;
         context.assetName = walk.assetName;
+        context.assetKind = walk.assetKind;
         if (!container) {
             // A null (or anything else without a field) shows its short text, read only.
             return draw_leaf(leafKind.value_or(field_kind::COUNT), std::move(context), value, walk, nullptr);

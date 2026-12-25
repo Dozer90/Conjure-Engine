@@ -63,14 +63,6 @@ enum class rigid_body_flags : u16 {
 
 Per-body switches.
 
-## Forward Declarations
-
-### `collision_mesh_asset` {#symbol-collision-mesh-asset}
-
-```cpp
-class collision_mesh_asset;
-```
-
 ## Macros
 
 ### `CONJURE_COMPONENT` {#symbol-conjure-component}
@@ -165,6 +157,7 @@ CONJURE_REFLECT_STRUCT(conjure::physics::rigid_body, "conjure.physics.rigid_body
 <a id="dependencies"></a>
 <a id="direct-header-dependencies"></a>
 <a id="extension-points"></a>
+<a id="forward-declarations"></a>
 <a id="internals-and-algorithms"></a>
 <a id="mesh_collider"></a>
 <a id="mesh_collideristrigger"></a>
@@ -211,6 +204,7 @@ CONJURE_REFLECT_STRUCT(conjure::physics::rigid_body, "conjure.physics.rigid_body
 <a id="sphere_collideroperator"></a>
 <a id="sphere_colliderradius"></a>
 <a id="structs-and-types"></a>
+<a id="symbol-collision-mesh-asset"></a>
 <a id="tests"></a>
 <a id="threading-model"></a>
 <a id="variables-and-properties"></a>

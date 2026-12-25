@@ -131,17 +131,15 @@ picture standing in the scene.
 1. Choose **Assets > Import...**. In **File**, paste the full path of your picture, leave **Into** empty and select
    **Import**. The editor copies the picture into the project's `assets` folder, and the **Assets** panel lists it as
    a Texture.
-2. In the Assets panel, right-click the picture's row and choose **Copy UUID**. Every asset has a UUID, a permanent ID,
-   and components refer to assets by it.
-3. Choose **Entity > Create empty**, select the new entity and name it `Picture`, as you did for the camera.
-4. Select **Add component** and choose **Sprite**.
-5. In the Sprite section, click the **Texture** field, which says **None**. Paste with Ctrl+V and press Enter. The
-   field now shows the picture's name.
+2. Choose **Entity > Create empty**, select the new entity and name it `Picture`, as you did for the camera.
+3. Select **Add component** and choose **Sprite**.
+4. Drag the picture's row from the Assets panel onto the **Texture** field in the Sprite section, which says **None**.
+   The field gets an outline while the picture is over it, and shows the picture's name once you let go.
 
 The picture appears in the Scene view as a square one unit across, standing at the centre of the scene. Change the
 sprite's **Size** if your picture is not square.
 
-<!-- screenshot: start-here/copy-uuid: the Assets panel listing the imported picture.png with the Type "Texture", its right-click menu open with Copy UUID under the pointer; Midnight theme, 100 % scale -->
+<!-- screenshot: start-here/drag-picture: the entity "Picture" selected, picture.png dragged from its row in the Assets panel onto the Sprite section's Texture field, which is outlined, the file's name at the pointer; Midnight theme, 100 % scale -->
 <!-- screenshot: start-here/sprite-texture: the entity "Picture" selected, the Inspector's Sprite section with Texture showing picture.png, the Scene view showing the picture at the centre of the grid; Midnight theme, 100 % scale -->
 
 Every other component is added the same way. **Add component** lists all of them, such as **Light**, **Rigid body**

@@ -32,7 +32,7 @@
 namespace conjure::scene {
 
     /// <summary>
-    /// The published payload of the conjure.scene.prefab asset type.
+    /// The published payload of the conjure.scene.prefab asset type (declared in components.h).
     /// </summary>
     struct prefab_asset {
         std::shared_ptr<const ecs::entity_archive> archive = nullptr;
@@ -44,11 +44,6 @@ namespace conjure::scene {
         bool componentValuesStripped = false;              // this archive lost values when a module unloaded
         bool warnedAboutOverrides = false;                 // one warning per incomplete payload, scene thread only
     };
-}
-
-CONJURE_DECLARE_ASSET_TYPE(conjure::scene::prefab_asset, "conjure.scene.prefab");
-
-namespace conjure::scene {
 
     /// <summary>
     /// How an instance entity differs from its prefab entry.

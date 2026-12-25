@@ -558,12 +558,13 @@ type, and a script's by its class. Each drawer gets the space left for values af
 width the user gave that type.
 
 The built-in drawers: a bool is a checkbox, an integer or a float a number field (dragged, or typed), a string a text
-field, a guid a field of its guid, an asset reference an asset slot showing the asset's file name at rest and its
-guid while it is edited (the Inspector shows the guid in Advanced), an entity reference a field showing the entity's
-name, a vector a vector field with axis tags (a colour, by its name, a swatch), a rotation an angle field of its
-Euler angles in degrees, a matrix four rows of four numbers, a transform its position, rotation and scale on three
-lines, an enumeration an enum field (a flags enumeration a checkbox per flag), and anything else its value in short,
-read only. A nested struct, a list and a JSON object are groups of rows.
+field, a guid a field of its guid, an asset reference an asset slot showing the asset's file name at rest and its guid
+while it is edited (the Inspector shows the guid in Advanced; with `property_walk::assetKind` it has the asset's icon
+and takes a dragged asset of the field's type), an entity reference a field showing the entity's name, a vector a
+vector field with axis tags (a colour, by its name, a swatch), a rotation an angle field of its Euler angles in
+degrees, a matrix four rows of four numbers, a transform its position, rotation and scale on three lines, an
+enumeration an enum field (a flags enumeration a checkbox per flag), and anything else its value in short, read only.
+A nested struct, a list and a JSON object are groups of rows.
 
 - Numbers are held to whichever of the field's `min` and `max` attributes are set: a value typed or dragged outside
   them is clamped. Integers are edited in their own type's range.

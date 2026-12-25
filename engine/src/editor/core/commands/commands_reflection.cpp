@@ -102,6 +102,9 @@ namespace conjure::editor::support {
                 result.set_null("default");
             }
             result.set("attributes", attributes_json(type, field));
+            if (!field.assetType.empty()) {
+                result.set("assetType", std::string_view(field.assetType));
+            }
             if (field.enumType != nullptr) {
                 result.set("enum", enum_json(*field.enumType));
             }

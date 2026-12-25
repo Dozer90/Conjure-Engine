@@ -598,19 +598,34 @@ namespace conjure::editor::kit {
     [[nodiscard]] CONJURE_API theme_colour shown_hdr_colour(std::span<const f32> channels) noexcept;
 
     /// <summary>
+    /// The size of an asset slot's icon in pixels at 100 % (scaled and rounded as a metric): a third of the 48 the
+    /// "tile.*" icons are drawn on, so their edges fall on whole pixels.
+    /// </summary>
+    inline constexpr f32 ASSET_SLOT_ICON = 16.0f;
+
+    /// <summary>
     /// An asset slot (the Texture row): a 22 px thumbnail, GAP_ROW, then a text field with the asset's name (BODY).
-    /// The thumbnail shows 'thumbnail' (data: the asset's preview colour until thumbnails exist) or, without one, a
-    /// sunken square; disabled, the thumbnail dims as a disabled colour swatch does. In a slot narrower than that the
-    /// thumbnail takes the slot's width and the field none. The field shows 'display' (the asset's name where the
-    /// value is its guid) at rest, or the value itself when 'display' is empty, as a reference field does: an edit
-    /// edits the value, never the display.
+    /// The thumbnail shows 'thumbnail' (a colour that stands for the asset) or, without one, a sunken square with
+    /// 'icon' in it, the kind of the asset, or, faint while the value is empty, the kind the slot takes; disabled, it
+    /// dims as a disabled colour swatch does. In a slot narrower than that the thumbnail takes the slot's width and
+    /// the field none. The field shows 'display' (the asset's name where the value is its guid) at rest, or the value
+    /// itself when 'display' is empty, as a reference field does: an edit edits the value, never the display.
+    ///
+    /// A tile or a row dragged from a view (dragged_tile) drops anywhere on the slot. The caller looks at what is
+    /// dragged and says whether the slot takes it: with 'takesDrop' the DROP_LINE edge shows while it is over the
+    /// slot; without, there is no edge and 'refusal', a short line that says why, shows under the dragged name.
     /// </summary>
     struct asset_slot_props {
         std::optional<theme_colour> thumbnail = std::nullopt;
+        std::string_view icon = {};
         std::string_view display = {};
         std::string_view placeholder = {};
         field_mark_flags marks = field_mark_flags::NONE;
         f32 width = 0.0f;                       // at the cursor: 0 takes the width left on the line
+        bool missing = false;                   // the asset is gone: 'asset.problem' in the square and the name at
+                                                // rest in WARNING, whatever 'thumbnail' and 'icon' say
+        bool takesDrop = false;                 // what is being dragged now may land here
+        std::string_view refusal = {};          // why it may not; empty: nothing is said
     };
 
     /// <summary>
@@ -624,7 +639,9 @@ namespace conjure::editor::kit {
 
     /// <summary>
     /// An asset slot (widget_kind::ASSET_SLOT; its text field is keyed "name" under the slot's key) editing the
-    /// asset's name or path in 'value'.
+    /// asset's name or path in 'value'. A drop it takes writes the payload dragged (the asset's uuid) into 'value' as
+    /// one edit, started, changed and committed in the frame of the release, none when the value is that already, and
+    /// moves the keyboard to the slot's window. Disabled or READ_ONLY it takes no drop and refuses none.
     /// </summary>
     [[nodiscard]] CONJURE_API edit_result asset_slot(
       std::string_view key,

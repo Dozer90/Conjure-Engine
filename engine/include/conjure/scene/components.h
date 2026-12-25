@@ -1,6 +1,7 @@
 #pragma once
 
 #include "conjure/assets/asset_ref.h"
+#include "conjure/assets/asset_types.h"
 #include "conjure/core/api.h"
 #include "conjure/core/containers/small_vector.h"
 #include "conjure/core/enum_flags.h"
@@ -30,7 +31,13 @@
 
 namespace conjure::scene {
 
-    struct prefab_asset;
+    struct prefab_asset;                    // defined in prefab.h
+}
+
+// Declared here, not beside the definition: the description of prefab_instance below names it.
+CONJURE_DECLARE_ASSET_TYPE(conjure::scene::prefab_asset, "conjure.scene.prefab");
+
+namespace conjure::scene {
 
     /// <summary>
     /// Depth 0 is a root; children carry depth_tag<1> .. depth_tag<31>.

@@ -81,6 +81,9 @@ namespace conjure::editor::kit {
         // Where a tooltip's corner lies from the pointer, in pixels: as ImGui places its own (BeginTooltip).
         constexpr math::vec2 TOOLTIP_OFFSET = math::vec2(16.0f, 10.0f);
 
+        // What the arrow covers down and to the right of the point it shows, in logical pixels.
+        constexpr math::vec2 POINTER_SIZE = math::vec2(12.0f, 20.0f);
+
         // The flags ImGui's menus give their Selectables: a title presses when the button goes down and holds no
         // active id (so the pointer can move to another title, or down the menu, with the button held); an item
         // presses when the button is released over it, wherever it went down. Neither takes the mouse button's
@@ -2231,6 +2234,27 @@ namespace conjure::editor::kit {
 
     void show_tooltip(std::string_view text) {
         detail::show_tooltip_clear_of(text, std::nullopt);
+    }
+
+    void detail::show_drag_label(std::string_view label) {
+        const kit_context *kit = current();
+        if (kit == nullptr || ImGui::GetCurrentContext() == nullptr) {
+            return;
+        }
+        // ImGui leaves a drag's tooltip where it runs out of the window: placed as beside a rectangle, the pointer's
+        // own, it is held inside, and off the arrow.
+        const ImVec2 pointer = ImGui::GetIO().MousePos;
+        const math::vec2 covered = POINTER_SIZE * kit->tokens().scale * ImGui::GetStyle().MouseCursorScale;
+        const rect arrow = rect::at(math::vec2(pointer.x, pointer.y), covered);
+        const std::string_view refusal = kit->drag_refusal();
+        if (refusal.empty()) {
+            show_tooltip_clear_of(label, arrow);
+            return;
+        }
+        std::string text(label);
+        text += '\n';
+        text += refusal;
+        show_tooltip_clear_of(text, arrow);
     }
 
     void detail::show_tooltip_clear_of(std::string_view text, const std::optional<rect> &clearOf) {

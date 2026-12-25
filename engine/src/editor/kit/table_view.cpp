@@ -197,7 +197,7 @@ namespace conjure::editor::kit {
                 return false;
             }
             (void) ImGui::SetDragDropPayload(GRID_DRAG_PAYLOAD.data(), payload.data(), payload.size(), ImGuiCond_Once);
-            show_tooltip(label.empty() ? payload : label);
+            detail::show_drag_label(label.empty() ? payload : label);
             ImGui::EndDragDropSource();
             return true;
         }

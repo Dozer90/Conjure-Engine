@@ -10,6 +10,7 @@
 #include "conjure/core/reflect/reflect.h"
 #include "conjure/core/uuid.h"
 
+#include <array>
 #include <cstring>
 #include <string>
 #include <type_traits>
@@ -29,10 +30,16 @@ namespace {
 
         [[nodiscard]] bool operator==(const ref_holder &) const noexcept = default;
     };
+
+    struct ref_list_holder {
+        std::array<asset_ref<other_asset>, 2> assets = {};
+    };
 }
 
 CONJURE_REFLECT_STRUCT(ref_holder, "test.ref_holder",
     CONJURE_FIELD(before), CONJURE_FIELD(asset), CONJURE_FIELD(after));
+
+CONJURE_REFLECT_STRUCT(ref_list_holder, "test.ref_list_holder", CONJURE_FIELD(assets));
 
 TEST_SUITE("assets/asset_ref") {
 
@@ -65,6 +72,26 @@ TEST_SUITE("assets/asset_ref") {
         CHECK(field.size == sizeof(asset_ref<test_asset>));
         CHECK(field.type == type_id::from_name(ASSET_REF_TYPE_NAME));
         CHECK(info.isTriviallyCopyable);
+    }
+
+    TEST_CASE("asset_ref - a field's description names the type of asset it takes, a list's its elements'") {
+        const core::reflect::type_info info = core::reflect::describe_struct<ref_holder>();
+        REQUIRE(info.fields.size() == 3);
+        CHECK(info.fields[0].assetType.empty());
+        CHECK(info.fields[1].assetType == asset_type_traits<test_asset>::NAME);
+
+        core::reflect::type_info lists = core::reflect::describe_struct<ref_list_holder>();
+        REQUIRE(lists.fields.size() == 1);
+        CHECK(lists.fields[0].is_array());
+        CHECK(lists.fields[0].value_kind() == core::reflect::field_kind::ASSET_REF);
+        CHECK(lists.fields[0].assetType == asset_type_traits<other_asset>::NAME);
+
+        // A layout is what its bytes are: the asset type is no part of it.
+        const u64 hash = lists.layout_hash();
+        const core::reflect::type_info before = lists;
+        lists.fields[0].assetType = std::string(asset_type_traits<test_asset>::NAME);
+        CHECK(lists.layout_hash() == hash);
+        CHECK(lists.has_same_layout(before));
     }
 
     TEST_CASE("asset_ref - JSON writes the uuid string and reads back an unbound reference") {

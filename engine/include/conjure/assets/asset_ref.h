@@ -37,7 +37,8 @@ namespace conjure::assets {
 
     /// <summary>
     /// The name every asset_ref<T> field reflects under (reflect_kind_override below). The kind is
-    /// type-erased on purpose: the uuid alone travels, the asset type is known to the binding pass.
+    /// type-erased on purpose: the uuid alone travels, the asset type is known to the binding pass. A field's
+    /// description names it beside that (core::reflect::field_info::assetType).
     /// </summary>
     inline constexpr std::string_view ASSET_REF_TYPE_NAME = "conjure.assets.asset_ref";
 
@@ -241,9 +242,11 @@ namespace conjure::assets {
 
 // asset_ref<T> fields of reflected components serialise through the ASSET_REF kind (R25): the uuid
 // in the leading 16 bytes travels as a string, the slot pointer reads back null and the scene bind
-// pass binds it later. The same override serves every AssetType.
+// pass binds it later. The same override serves every AssetType. A reflected field needs its AssetType declared
+// (CONJURE_DECLARE_ASSET_TYPE) wherever the struct is described: without it the description does not compile.
 template <typename AssetType>
 struct conjure::core::reflect::reflect_kind_override<conjure::assets::asset_ref<AssetType>> {
     static constexpr conjure::core::reflect::field_kind KIND = conjure::core::reflect::field_kind::ASSET_REF;
     static constexpr std::string_view NAME = conjure::assets::ASSET_REF_TYPE_NAME;
+    static constexpr std::string_view ASSET_TYPE = conjure::assets::asset_type_traits<AssetType>::NAME;
 };

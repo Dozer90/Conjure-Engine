@@ -220,6 +220,13 @@ namespace kit_test {
     void type_text(const char *text);
 
     /// <summary>
+    /// Carries 'payload' as a tile dragged out of another window does (kit::dragged_tile), without that window: call it
+    /// in every frame the left button is held, before the target is drawn. In the frame of the release the payload is
+    /// still there.
+    /// </summary>
+    void carry_tile(std::string_view payload);
+
+    /// <summary>
     /// A key event for the next frame (down or up).
     /// </summary>
     void key(ImGuiKey which, bool down);

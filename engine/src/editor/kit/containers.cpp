@@ -2977,11 +2977,12 @@ namespace conjure::editor::kit {
         constexpr ImGuiHoveredFlags OVER_VALUES = ImGuiHoveredFlags_AllowWhenDisabled |
           ImGuiHoveredFlags_AllowWhenOverlappedByItem;
         const rect target = property_label_target(mSlots.label, labelColumn, kit.metrics());
-        const bool hinted = !props.hint.empty() && (target.contains(at) || mSlots.values.contains(at)) &&
-          detail::tooltip_due(OVER_VALUES);
+        const bool overValues = mSlots.values.contains(at) && !target.contains(at);
+        const std::string_view hint = overValues && !props.valuesHint.empty() ? props.valuesHint : props.hint;
+        const bool hinted = !hint.empty() && (target.contains(at) || overValues) && detail::tooltip_due(OVER_VALUES);
         const std::optional<rect> revealed = detail::reveal_label(props.label, mSlots.label, target, ink);
         if (hinted) {
-            detail::show_tooltip_clear_of(props.hint, revealed);
+            detail::show_tooltip_clear_of(hint, revealed);
         }
 
         push_key(key);

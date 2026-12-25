@@ -1,5 +1,7 @@
 #pragma once
 
+#include "conjure/physics/collision_mesh_asset.h"
+
 #include "conjure/assets/asset_ref.h"
 #include "conjure/core/api.h"
 #include "conjure/core/enum_flags.h"
@@ -18,8 +20,6 @@
 // with its velocities); the C# mirrors of 15_bindings.md 2.6 restate these field lists byte for byte (R48).
 
 namespace conjure::physics {
-
-    class collision_mesh_asset;
 
     /// <summary>
     /// How a body moves. STATIC never moves, KINEMATIC follows its transform or velocity and pushes

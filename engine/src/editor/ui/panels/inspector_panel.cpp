@@ -4,8 +4,10 @@
 #include "editor/core/component_access.h"
 #include "editor/core/property_help.h"
 #include "editor/kit/widget_look.h"
+#include "editor/ui/clip_kinds.h"
 #include "editor/ui/copy_name_menu.h"
 #include "editor/ui/display_text.h"
+#include "editor/ui/panels/asset_tile.h"
 #include "editor/ui/ui_common.h"
 
 #include "conjure/editor/kit/kit.h"
@@ -17,6 +19,7 @@
 
 #include "conjure/assets/asset_database.h"
 #include "conjure/assets/asset_slot.h"
+#include "conjure/assets/asset_type_registry.h"
 #include "conjure/assets/asset_types.h"
 #include "conjure/core/reflect/field_info.h"
 #include "conjure/core/reflect/type_info.h"
@@ -38,6 +41,7 @@
 #include <cmath>
 #include <format>
 #include <initializer_list>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -831,11 +835,45 @@ namespace conjure::editor::ui {
                 return std::string(file);
             };
         }
+
+        /// <summary>
+        /// Finds an asset's kind in the asset database (asset_kind); a clip's icon is a sound's until 'clips' has
+        /// read that it is music, as its tile's in the Assets panel. An asset without a record is missing, and one
+        /// whose file is gone, also where another asset's file is at its path now. The function holds both by
+        /// reference.
+        /// </summary>
+        [[nodiscard]] asset_kind_fn asset_kinds(editor_context &context, clip_kinds &clips) {
+            return [&context, &clips](std::string_view reference) {
+                asset_kind kind = {};
+                kind.icon = look_of_asset({}).icon;
+                const assets::asset_database *database = context.asset_database();
+                const std::optional<core::uuid> parsed = core::uuid::parse(reference);
+                if (database == nullptr || !parsed.has_value()) {
+                    return kind;
+                }
+                const std::optional<assets::asset_record> record = database->find(*parsed);
+                if (!record.has_value()) {
+                    kind.missing = true;
+                    return kind;
+                }
+                kind.missing = record->status == assets::asset_record_status::MISSING_SOURCE;
+                const assets::asset_type_desc *type = database->types().find(record->type);
+                kind.type = type != nullptr ? type->name : std::string(asset_type_of_importer(record->importerId));
+                kind.icon = look_of_asset(kind.type).icon;
+                const bool clip = kind.icon == SOUND_TILE_ICON;
+                if (clip && clips.kind_of(context, record->id, record->settingsHash, record->payloadHash) ==
+                  clip_kind_shown::MUSIC) {
+                    kind.icon = MUSIC_TILE_ICON;
+                }
+                return kind;
+            };
+        }
     }
 
     inspector_panel::inspector_panel(const property_drawer_registry &drawers) :
         editor_panel("Inspector"),
-        mDrawers(&drawers) {}
+        mDrawers(&drawers),
+        mClipKinds(std::make_unique<clip_kinds>()) {}
 
     inspector_panel::~inspector_panel() = default;
 
@@ -893,6 +931,7 @@ namespace conjure::editor::ui {
         // Editor UX round 2, item 13a: the entity block, the Entity section, then the components the entity was given
         // (the mockup's Transform, Sprite and script, 3.16.3); its own components (name, guid, parent, disabled, layer,
         // prefab markers) are shown by the entity block and the Entity section alone.
+        mClipKinds->begin();
         draw_entity_block(context, grid, primary);
         draw_entity_section(context, grid, primary);
         const std::vector<ecs::component_id> components = access::components_of(scene.world(), entity);
@@ -905,6 +944,7 @@ namespace conjure::editor::ui {
             ++mComponentsDrawn;
         }
         draw_add_component(context, grid, primary);
+        mClipKinds->end(context);
     }
 
     void inspector_panel::reveal_pin(const persist_entry &entry) {
@@ -1487,9 +1527,11 @@ namespace conjure::editor::ui {
             return;
         }
         const entity_name_fn entityName = entity_names(scene);
+        const asset_kind_fn assetKind = asset_kinds(context, *mClipKinds);
         const std::string valueScope = guid.to_string();
         property_walk walk = {};
         walk.basePath = typeName;
+        walk.assetKind = &assetKind;
         // The section holds several components, so a copied name says which one: "parent.value", as "layer.index".
         walk.nameBase = typeName.substr(0, typeName.rfind('.'));
         walk.entityName = &entityName;
@@ -1697,6 +1739,7 @@ namespace conjure::editor::ui {
         }
         const entity_name_fn entityName = entity_names(scene);
         const asset_name_fn assetName = asset_names(context);
+        const asset_kind_fn assetKind = asset_kinds(context, *mClipKinds);
         // The values' ids are the entity's own: an edit left open as another entity is selected (a click in the
         // Hierarchy ends it) never writes into the next entity's component (code sweep F525's kind).
         const std::string valueScope = guid.to_string();
@@ -1706,6 +1749,7 @@ namespace conjure::editor::ui {
         walk.entityName = &entityName;
         // Editor UX round 2, item 13: asset ids follow the guid, shown in Advanced; outside it an asset's name.
         walk.assetName = mAdvanced ? nullptr : &assetName;
+        walk.assetKind = &assetKind;
         walk.valueScope = valueScope;
 
         core::json::document edited = live;
@@ -1757,6 +1801,7 @@ namespace conjure::editor::ui {
         const std::string valueScope = guid.to_string();
         const entity_name_fn entityName = entity_names(scene);
         const asset_name_fn assetName = asset_names(context);
+        const asset_kind_fn assetKind = asset_kinds(context, *mClipKinds);
         const scripting::script_runtime *runtime = context.scripting();
 
         bool changed = false;
@@ -1864,6 +1909,7 @@ namespace conjure::editor::ui {
             walk.marks = playing ? &marks : nullptr;
             walk.entityName = &entityName;
             walk.assetName = mAdvanced ? nullptr : &assetName;
+            walk.assetKind = &assetKind;
             walk.valueScope = valueScope;
             walk.member = &member;
             if (mDrawers->draw_json(title, fields, false, section, walk)) {

@@ -603,7 +603,7 @@ namespace conjure::editor::kit {
           tile.payload.size(),
           ImGuiCond_Once
         );
-        show_tooltip(tile.caption);
+        detail::show_drag_label(tile.caption);
         ImGui::EndDragDropSource();
         if (!mDragging) {
             mEvents.dragStarted = index;

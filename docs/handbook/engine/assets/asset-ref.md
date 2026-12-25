@@ -30,7 +30,7 @@ kind: header
 
 | Name | Type | Value | Description |
 |---|---|---|---|
-| <a id="variable-ASSET_REF_TYPE_NAME"></a><code>ASSET_REF_TYPE_NAME</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code> | <code class="signature"><span class="s">"conjure.assets.asset_<wbr>ref"</span></code> | The name every <code><a href="asset-ref/asset-ref.html">asset_ref</a>&lt;T&gt;</code> field reflects under (<code><a href="../core/reflect/type-id.html">reflect_kind_override</a></code> below). The kind is type-erased on purpose: the uuid alone travels, the asset type is known to the binding pass. |
+| <a id="variable-ASSET_REF_TYPE_NAME"></a><code>ASSET_REF_TYPE_NAME</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code> | <code class="signature"><span class="s">"conjure.assets.asset_<wbr>ref"</span></code> | The name every <code><a href="asset-ref/asset-ref.html">asset_ref</a>&lt;T&gt;</code> field reflects under (<code><a href="../core/reflect/type-id.html">reflect_kind_override</a></code> below). The kind is type-erased on purpose: the uuid alone travels, the asset type is known to the binding pass. A field&#x27;s description names it beside that (<code>core::reflect::field_info::assetType</code>). |
 
 ## Functions
 

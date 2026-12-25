@@ -1166,7 +1166,9 @@ As built (2026-12-09, editor UX round 2, #249), the UI of 3.13 now:
   mark by itself. A colour drawn as a swatch pins whole; a colour with an infinite or NaN channel is drawn as numbers
   with channel tags and pins one channel the same way. The marks come from the path-aware draws as `property_marks`;
   the field hooks of the list above are gone. Outside Advanced an asset slot shows the asset's file name at rest and
-  its guid while it is edited (`kit::asset_slot_props::display`); in Advanced it shows the guid.
+  its guid while it is edited (`kit::asset_slot_props::display`); in Advanced it shows the guid. An asset dragged from
+  the Assets panel onto a slot becomes its value, as one `component.set` and one undo step of its own, where the field
+  takes its type; another is refused with the reason under the dragged name (amended 2026-12-26, #417; 04b 3.16.12).
 - **Hierarchy** (`hierarchy_panel`, `hierarchy_cache`). In play every row keeps two marker columns at its right edge,
   filled or not, so they line up down the tree: the dot at the edge, the pin just left of it, the child count left of
   both. No text names a pin. The pin shows while a pin names the entity (`PINNED`). The dot (`UNPINNED_CHANGE`) shows
@@ -1359,10 +1361,10 @@ As built (2026-11-17), the shell around the panels (code sweep F105, F107):
   2026-12-11, code sweep F103).
 - **Deleting from the Assets panel (amended 2026-12-24, #382).** Del does what the menu's Delete does, for the selected
   file while the list or the tiles have the keyboard; a folder it leaves alone. The arrow keys move the selection in
-  both, and the Scene and the Hierarchy take the keyboard with a drop, so Del never means a file that was just placed
-  (amended 2026-12-26, #418). A right click takes the keyboard to its file, so Del after the menu closed means that one.
-  When the selected file went, the first arrow key selects the one that took its place, so Del, an arrow and Del pass
-  over none. Delete on the open scene asks (D20). On an asset whose
+  both, and the Scene, the Hierarchy and an asset slot take the keyboard with a drop, so Del never means a file that
+  was just placed (amended 2026-12-26, #417, #418). A right click takes the keyboard to its file, so Del after the menu
+  closed means that one. When the selected file went, the first arrow key selects the one that took its place, so Del,
+  an arrow and Del pass over none. Delete on the open scene asks (D20). On an asset whose
   file is gone it removes the record: at once when nothing uses it, else after "Remove missing asset", which names the
   first eight scenes and prefabs of the refusal and how many more, and whose Remove sends `force`. When the open scene's
   own file is gone the question is "Remove open scene": the open scene is the only copy, Save writes the file back, and
@@ -1565,9 +1567,10 @@ As built (2026-12-09, editor UX round 2, #249), the shell and the Scene view now
   shown longest ago go first, one on screen never does. A switch to the list gives them all back.
   **Dragging an asset into the scene** (amended 2026-12-25, #275; `ui/panels/asset_placement`). A row or a tile carries
   its asset's uuid, a folder nothing. Two places take it, the Scene panel's picture and the Hierarchy; the Game panel
-  does not. A prefab is placed. A model places its prefab: the sibling stamped for it (13_scene.md 3.13), edited or not,
-  else the only other prefab stamped for it, else one that `prefab.create` makes first. Several others and no sibling
-  are refused, since the drag cannot say which one is meant.
+  does not, and a slot in the Inspector takes an asset as its value (#417, above). A prefab is placed. A model places
+  its prefab: the sibling stamped for it (13_scene.md 3.13), edited or not, else the only other prefab stamped for it,
+  else one that `prefab.create` makes first. Several others and no sibling are refused, since the drag cannot say
+  which one is meant.
   - *Scene, 3D*: the root's origin lands on the nearest mesh or sprite surface under the pointer, else on the plane
     y = 0, else in the plane through the orbit target that faces the camera. The boxes that select lights and cameras do
     not count. *2D*: x and y come from the pointer and the prefab keeps its z. With Snap on, the Move step

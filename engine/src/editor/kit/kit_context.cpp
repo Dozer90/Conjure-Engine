@@ -177,6 +177,15 @@ namespace conjure::editor::kit {
         note_tooltip_input();
     }
 
+    void kit_context::refuse_drag(std::string_view reason) {
+        mDragRefusal.assign(reason);
+        mDragRefusalFrame = mFrame;
+    }
+
+    std::string_view kit_context::drag_refusal() const noexcept {
+        return mFrame - mDragRefusalFrame <= 1 ? std::string_view(mDragRefusal) : std::string_view();
+    }
+
     bool kit_context::tooltip_allowed(u32 item, bool keyboard) const {
         if (ImGui::GetCurrentContext() == nullptr) {
             return false;

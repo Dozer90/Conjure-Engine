@@ -32,6 +32,7 @@ struct field_info
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
 <tr><td>public</td><td><code class="signature">arrayCount</code></td><td><code class="signature"><a href="../../types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">assetType</code></td><td><code class="signature">std::string</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">attributes</code></td><td><code class="signature"><a href="reflect-field-attributes.html">field_attributes</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">default<wbr>Value<wbr>Json</code></td><td><code class="signature">std::string</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">elementKind</code></td><td><code class="signature"><a href="../field-info.html#symbol-reflect-field-kind">field_kind</a></code></td><td><code class="signature">field_<wbr>kind::<wbr>COUNT</code></td><td></td></tr>

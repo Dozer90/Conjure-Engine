@@ -1637,6 +1637,181 @@ TEST_SUITE("editor/kit/fields") {
         CHECK(kit_test::count_vertices(kit_test::window_draw_list(empty), preview) == 0);
     }
 
+    TEST_CASE("asset_slot - #417 the icon says what the asset is, faint in an empty slot, none beside a thumbnail") {
+        kit_test::kit_test_frame frame;
+        const rect bounds = rect::at(math::vec2(106.0f, 80.0f), math::vec2(198.0f, 22.0f));
+        const rect square = rect::at(bounds.min, math::vec2(22.0f, 22.0f));
+        std::string value = "0f8fad5b-d9cb-469f-a165-70867728950e";
+        // The vertices of a colour inside the square; the name field beside it has its own.
+        const auto in_square = [&](const asset_slot_props &props, const rect &area, colour_token token, bool disabled) {
+            const ImGuiWindow *window = frame.frame([&] {
+                const disabled_scope off(disabled);
+                (void) asset_slot("texture", value, props, area);
+            });
+            const theme_colour colour = frame.kit().tokens().colour(token);
+            usize found = 0;
+            for (const ImDrawVert &vertex : kit_test::window_draw_list(window).VtxBuffer) {
+                const bool same = vertex.col == IM_COL32(colour.r, colour.g, colour.b, colour.a);
+                found += same && square.contains(math::vec2(vertex.pos.x, vertex.pos.y)) ? 1u : 0u;
+            }
+            return found;
+        };
+        const asset_slot_props props = {.icon = "tile.sound", .display = "steps.wav"};
+        CHECK(in_square(props, bounds, colour_token::STRONG, false) > 0);
+        CHECK(in_square(props, bounds, colour_token::STRONG, true) == 0);
+        CHECK(in_square(props, bounds, colour_token::DISABLED_TEXT, true) > 0);
+        const asset_slot_props coloured = {.thumbnail = theme_colour{0xd6, 0xdb, 0xe3, 0xff}, .icon = "tile.sound"};
+        CHECK(in_square(coloured, bounds, colour_token::STRONG, false) == 0);
+        // A missing asset's is the problem icon in the warning colour, its name too, read only as well; a disabled
+        // slot's is dimmed as any.
+        asset_slot_props missing = {.icon = "tile.sound", .display = "steps.wav", .missing = true};
+        CHECK(in_square(missing, bounds, colour_token::STRONG, false) == 0);
+        CHECK(in_square(missing, bounds, colour_token::WARNING, false) > 0);
+        CHECK(recorded(frame, "##name").text == colour_token::WARNING);
+        missing.marks = field_mark_flags::READ_ONLY;
+        CHECK(in_square(missing, bounds, colour_token::WARNING, false) > 0);
+        CHECK(recorded(frame, "##name").text == colour_token::WARNING);
+        CHECK(in_square(missing, bounds, colour_token::WARNING, true) == 0);
+        CHECK(recorded(frame, "##name").text == colour_token::DISABLED_TEXT);
+        // A slot too narrow for the icon shows none.
+        const rect narrow = rect::at(bounds.min, math::vec2(10.0f, 22.0f));
+        CHECK(in_square(props, narrow, colour_token::STRONG, false) == 0);
+        value.clear();
+        const asset_slot_props empty = {.icon = "tile.sound", .placeholder = "None"};
+        CHECK(in_square(empty, bounds, colour_token::STRONG, false) == 0);
+        CHECK(in_square(empty, bounds, colour_token::FAINT, false) > 0);
+    }
+
+    TEST_CASE("asset_slot - #417 a tile dropped anywhere on the slot is one edit, only where the caller takes it") {
+        constexpr std::string_view OLD = "0f8fad5b-d9cb-469f-a165-70867728950e";
+        constexpr std::string_view DRAGGED = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
+        kit_test::kit_test_frame frame;
+        const rect bounds = rect::at(math::vec2(106.0f, 80.0f), math::vec2(198.0f, 22.0f));
+        const math::vec2 onSquare(115.0f, 91.0f);
+        const math::vec2 onField(250.0f, 91.0f);
+        const math::vec2 beside(250.0f, 140.0f);
+        std::string value = std::string(OLD);
+        asset_slot_props props = {.icon = "tile.sound", .display = "steps.wav"};
+        edit_log log = {};
+        bool carrying = false;
+        bool disabled = false;
+        std::optional<rect> shown = std::nullopt;       // the part of the window that is drawn; nullopt: all of it
+        const ImGuiWindow *window = nullptr;
+        const std::function<void()> draw = [&] {
+            window = frame.frame([&] {
+                if (carrying) {
+                    kit_test::carry_tile(DRAGGED);
+                }
+                if (shown.has_value()) {
+                    const ImVec2 least(shown->min.x, shown->min.y);
+                    ImGui::PushClipRect(least, ImVec2(shown->max.x, shown->max.y), true);
+                }
+                {
+                    const disabled_scope off(disabled);
+                    log.add(asset_slot("clip", value, props, bounds));
+                }
+                if (shown.has_value()) {
+                    ImGui::PopClipRect();
+                }
+            });
+        };
+        const auto carry_to = [&](const math::vec2 &point) {
+            frame.set_mouse(beside, true);
+            carrying = true;
+            draw();
+            frame.set_mouse(point, true);
+            draw();
+            draw();
+        };
+        const auto let_go = [&](const math::vec2 &point) {
+            carrying = false;
+            frame.set_mouse(point, false);
+            draw();
+            draw();
+            draw();
+        };
+        const auto edge_shows = [&] {
+            const theme_colour line = frame.kit().tokens().colour(colour_token::DROP_LINE);
+            return kit_test::count_vertices(kit_test::window_draw_list(window), line) > 0;
+        };
+        draw();
+        const edit_log one = {.started = 1, .changed = 1, .committed = 1};
+
+        SUBCASE("taken on the square and on the name, the edge around the slot while it is over it") {
+            props.takesDrop = true;
+            for (const math::vec2 &point : {onSquare, onField}) {
+                CAPTURE(point.x);
+                value = OLD;
+                log = {};
+                carry_to(beside);
+                CHECK_FALSE(edge_shows());
+                carry_to(point);
+                CHECK(edge_shows());
+                CHECK(value == OLD);
+                CHECK(log == edit_log{});
+                let_go(point);
+                CHECK(value == DRAGGED);
+                CHECK(log == one);
+                CHECK_FALSE(edge_shows());
+                CHECK(ImGui::GetCurrentContext()->ActiveId == 0);
+            }
+            // The asset it holds already: nothing to write.
+            carry_to(onField);
+            let_go(onField);
+            CHECK(log == one);
+            // Let go beside it: nothing lands.
+            value = OLD;
+            carry_to(onField);
+            carry_to(beside);
+            let_go(beside);
+            CHECK(value == OLD);
+        }
+        SUBCASE("refused: no edge, the reason for the dragged name, nothing written") {
+            props.refusal = "Clip takes a sound file";
+            carry_to(onField);
+            CHECK_FALSE(edge_shows());
+            CHECK(frame.kit().drag_refusal() == "Clip takes a sound file");
+            carry_to(beside);
+            CHECK(frame.kit().drag_refusal().empty());
+            carry_to(onField);
+            let_go(onField);
+            CHECK(value == OLD);
+            CHECK(log == edit_log{});
+            // ImGui keeps the drag for a frame after the button is let go, and the reason lasts one longer.
+            draw();
+            REQUIRE(ImGui::GetDragDropPayload() == nullptr);
+            CHECK(frame.kit().drag_refusal().empty());
+        }
+        SUBCASE("read only or disabled: neither taken nor refused") {
+            props.refusal = "Clip takes a sound file";
+            for (const bool off : {true, false}) {
+                CAPTURE(off);
+                disabled = off;
+                props.marks = off ? field_mark_flags::NONE : field_mark_flags::READ_ONLY;
+                props.takesDrop = false;
+                carry_to(onField);
+                CHECK(frame.kit().drag_refusal().empty());
+                props.takesDrop = true;
+                draw();
+                CHECK_FALSE(edge_shows());
+                let_go(onField);
+                CHECK(value == OLD);
+                CHECK(log == edit_log{});
+            }
+        }
+        SUBCASE("scrolled partly out of view: only its visible part takes it") {
+            props.takesDrop = true;
+            shown = rect{math::vec2(0.0f, 0.0f), math::vec2(400.0f, 88.0f)};
+            carry_to(onField);
+            let_go(onField);
+            CHECK(value == OLD);
+            const math::vec2 visible(onField.x, 84.0f);
+            carry_to(visible);
+            let_go(visible);
+            CHECK(value == DRAGGED);
+        }
+    }
+
     TEST_CASE("asset_slot - the display at rest, the value itself edited, the value shown without a display") {
         // editor UX round 2, item 13: an asset reference shows the asset's name and edits its guid, as a reference
         // field shows its display and edits its value.

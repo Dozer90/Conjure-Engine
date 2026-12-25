@@ -2,12 +2,16 @@
 
 #include "kit/support/kit_test_support.h"
 
+#include "conjure/editor/kit/views.h"
+
 #include <imgui.h>
 #include <imgui_internal.h>
 
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <string>
+#include <string_view>
 
 using namespace conjure;
 using namespace conjure::editor;
@@ -197,6 +201,16 @@ namespace kit_test {
         REQUIRE(window != nullptr);
         REQUIRE(window->DrawList != nullptr);
         return *window->DrawList;
+    }
+
+    void carry_tile(std::string_view payload) {
+        constexpr ImGuiDragDropFlags FLAGS = ImGuiDragDropFlags_SourceExtern |
+          ImGuiDragDropFlags_SourceNoPreviewTooltip;
+        REQUIRE(ImGui::GetIO().MouseDown[ImGuiMouseButton_Left]);
+        REQUIRE(ImGui::BeginDragDropSource(FLAGS));
+        const std::string type(kit::GRID_DRAG_PAYLOAD);
+        (void) ImGui::SetDragDropPayload(type.c_str(), payload.data(), payload.size());
+        ImGui::EndDragDropSource();
     }
 
     void type_text(const char *text) {

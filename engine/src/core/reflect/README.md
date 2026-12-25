@@ -44,7 +44,8 @@ CONJURE_REFLECT_ENUM(damage_type, "game.damage_type", BLUNT, FIRE);
   description), reflected enums (`ENUM`, `enumType`), `std::array<T, N>` (`ARRAY` with `elementKind`
   and `arrayCount`; arrays of arrays are rejected at compile time) and foreign handles through
   `reflect_kind_override<T>` (`ENTITY` / `ASSET_REF`, specialised by the ecs and assets modules; core
-  never sees those types). The platform integer types that differ from the fixed-width aliases
+  never sees those types; an `ASSET_REF` override's `ASSET_TYPE` names the type of asset,
+  `field_info::assetType`). The platform integer types that differ from the fixed-width aliases
   (`long`, `unsigned long`, `long long`, `unsigned long long`, hence `usize`/`isize`) reflect as the
   fixed-width kind of their width and signedness, so a `usize` member describes identically on
   Windows, Linux and macOS. An unreflectable member fails to compile with a message saying what to add.

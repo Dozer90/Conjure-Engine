@@ -17,6 +17,7 @@ kind: header
 
 | File | Description |
 |---|---|
+| [`ui::asset_kind`](property-drawer/ui-asset-kind.md) | What kind of asset a guid names, and whether its file is there: its type&#x27;s registered name (&quot;<code>conjure.audio.clip</code>&quot;; &quot;&quot; for a guid the asset database does not know and for a file no importer reads) and the icon of its kind, a file&#x27;s for those. |
 | [`ui::json_member_info`](property-drawer/ui-json-member-info.md) | What the caller of <code>draw_json</code> knows about a member that its value&#x27;s shape does not say. |
 | [`ui::property_draw_context`](property-drawer/ui-property-draw-context.md) | What a drawer receives: the field description (attributes drive limits, steps and units), how the row reads, the marks its fields take and where it draws. The texts must outlive the draw. |
 | [`ui::property_drawer_registry::field_walk`](property-drawer/ui-property-drawer-registry-field-walk.md) | Where a path-aware draw is: the path and the pointer of the value being drawn, extended and cut back as the walk goes down and up, and what the caller gave it. |
@@ -33,6 +34,14 @@ kind: header
 | [`ui::property_drawer_registry`](property-drawer/ui-property-drawer-registry.md) |  |
 
 ## Type Aliases
+
+### `ui::asset_kind_fn` {#symbol-ui-asset-kind-fn}
+
+```cpp
+using asset_kind_fn = std::function<asset_kind(std::string_view guid)>;
+```
+
+Finds the kind of the asset a guid names: an asset slot shows its icon, refuses a dragged asset of another type than its field&#x27;s, and warns of a missing one.
 
 ### `ui::asset_name_fn` {#symbol-ui-asset-name-fn}
 

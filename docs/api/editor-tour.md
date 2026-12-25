@@ -237,8 +237,14 @@ Each value has a field that suits it:
 | on or off | a checkbox |
 | a choice | a dropdown |
 | text | a text field; Enter or clicking elsewhere keeps the edit |
-| an asset, such as a material or a mesh | a slot that shows the asset's file name; click it and paste the asset's UUID (**Copy UUID** in the [Assets](#assets) panel copies one) |
+| an asset, such as a material or a texture | a slot that shows the asset's icon and file name; drag the asset from the [Assets](#assets) panel onto it, or click it and paste the asset's UUID (**Copy UUID** in the Assets panel copies one) |
 | another entity | a field that shows the entity's name; click it and paste that entity's guid (shown with **Advanced** on) |
+
+While you drag an asset over a slot that takes it, the slot gets an outline. Over a slot that does not, no outline
+shows, and the reason appears below the asset's name at the pointer, such as **Clip takes a sound file**. An empty slot
+shows the icon of the kind of asset it takes, dimmed. When an asset's file is gone or was replaced, the slot shows a
+problem icon and the name in the warning colour: choose the asset again. A model's meshes come with the model when you
+drag it into the scene.
 
 A number is kept within the limits its component allows. A whole drag of a field is one step to undo, and
 so is each value you type or choose. An edit the entity cannot take changes nothing: the [Console](#console) says why,

@@ -78,6 +78,24 @@ namespace conjure::editor::ui {
     using asset_name_fn = std::function<std::optional<std::string>(std::string_view guid)>;
 
     /// <summary>
+    /// What kind of asset a guid names, and whether its file is there: its type's registered name
+    /// ("conjure.audio.clip"; "" for a guid the asset database does not know and for a file no importer reads) and
+    /// the icon of its kind, a file's for those.
+    /// </summary>
+    struct asset_kind {
+        std::string type = "";
+        std::string_view icon = {};             // of the kit's icons, constant data
+        bool missing = false;                   // no asset has the guid, or its file is gone or was replaced by one
+                                                // under a guid of its own
+    };
+
+    /// <summary>
+    /// Finds the kind of the asset a guid names: an asset slot shows its icon, refuses a dragged asset of another
+    /// type than its field's, and warns of a missing one.
+    /// </summary>
+    using asset_kind_fn = std::function<asset_kind(std::string_view guid)>;
+
+    /// <summary>
     /// What a drawer receives: the field description (attributes drive limits, steps and units), how the row reads, the
     /// marks its fields take and where it draws. The texts must outlive the draw.
     /// </summary>
@@ -90,6 +108,9 @@ namespace conjure::editor::ui {
                                                             // position (one under the other for several lines)
         const entity_name_fn *entityName = nullptr;         // names an entity reference; nullptr: shown as its guid
         const asset_name_fn *assetName = nullptr;           // names an asset reference at rest; nullptr: its guid
+        const asset_kind_fn *assetKind = nullptr;           // the kind of an asset; nullptr: a slot takes no drop
+        std::string_view assetType = {};                    // the registered name of the type of asset an asset
+                                                            // reference takes; empty: not known, any asset
         u8 persistedComponents = 0;                         // a vector's component k shows PERSISTED when bit k is
                                                             // set (kit::vector_field_props::persisted)
         std::string_view help = {};                         // the row's tooltip: what the property does; empty: the
@@ -190,6 +211,7 @@ namespace conjure::editor::ui {
         const property_marks *marks = nullptr;
         const entity_name_fn *entityName = nullptr;
         const asset_name_fn *assetName = nullptr;
+        const asset_kind_fn *assetKind = nullptr;   // also where assetName is not given: a slot takes a drop by it
         std::string_view valueScope = {};       // an id scope every row's values take (draw_row): the inspector's
                                                 // entity guid, so an edit stays with the entity it began on
         std::string_view nameBase = {};         // the start of basePath the names the rows' menus copy leave out;
@@ -219,6 +241,7 @@ namespace conjure::editor::ui {
                 const property_marks *marks = nullptr;
                 const entity_name_fn *entityName = nullptr;
                 const asset_name_fn *assetName = nullptr;
+                const asset_kind_fn *assetKind = nullptr;
                 kit::property_section *section = nullptr;
                 std::string_view valueScope = {};
                 usize nameStart = 0;                // the length of the part of 'path' the copied names leave out

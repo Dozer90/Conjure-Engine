@@ -520,7 +520,10 @@ keyboard focused.
   (`AXIS_TAG_WIDTH`), so an inspector's 211 px values slot gives three 55 px fields; `vector_field_props::persisted`
   marks the components a pin keeps one by one. An asset slot's field shows `asset_slot_props::display` at rest (the
   inspector passes the asset's file name), or the value itself when the display is empty, as a reference field does,
-  and an edit edits the value, never the display. The colour swatch opens the colour picker.
+  and an edit edits the value, never the display. Its square holds the icon of the asset's kind. A tile or row dragged
+  from a view lands anywhere on it as one edit while the caller says it may (`takesDrop`); otherwise the slot tells the
+  kit context why not (`refuse_drag`), and the drag's source shows that under the dragged name. The colour swatch opens
+  the colour picker.
 - **Colour editors** (`conjure/editor/kit/colour_picker.h`): the colour picker edits 8-bit sRGB colours and float
   channels, past 1 where a field allows HDR, with a drag on its area or strips as one edit that Escape cancels; the
   gradient stop editor edits the Theme editor's chrome fills, two to four stops of a linear fill and two to three of

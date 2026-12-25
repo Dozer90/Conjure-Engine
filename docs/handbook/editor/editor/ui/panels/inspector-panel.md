@@ -27,6 +27,12 @@ kind: header
 
 ## Forward Declarations
 
+### `ui::clip_kinds` {#symbol-ui-clip-kinds}
+
+```cpp
+class clip_kinds;
+```
+
 ### `ui::support::tracked_command` {#symbol-ui-support-tracked-command}
 
 ```cpp

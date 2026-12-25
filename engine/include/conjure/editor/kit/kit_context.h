@@ -234,6 +234,8 @@ namespace conjure::editor::kit {
             bool mPointerTooltipsHeld = false;      // a popup closed or a button went down, and the pointer has not
                                                     // moved since the button went up
             bool mKeyboardTooltipsHeld = false;     // a popup closed and no navigation key went down since
+            std::string mDragRefusal = {};          // why the target under the pointer takes no drag (refuse_drag)
+            u64 mDragRefusalFrame = 0;              // the kit frame it was said in
             bool mCanary = false;
 
         public:
@@ -340,6 +342,18 @@ namespace conjure::editor::kit {
             /// moves. False without an ImGui context.
             /// </summary>
             [[nodiscard]] bool tooltip_allowed(u32 item, bool keyboard) const;
+
+            /// <summary>
+            /// Says why the target under the pointer does not take what is being dragged, in one short line; a target
+            /// says it in every frame it refuses. The drag's source shows it under the dragged name (drag_refusal).
+            /// </summary>
+            void refuse_drag(std::string_view reason);
+
+            /// <summary>
+            /// What refuse_drag() said in this frame, or in the last one, for a source drawn before the target; ""
+            /// otherwise. Valid until the next refuse_drag().
+            /// </summary>
+            [[nodiscard]] std::string_view drag_refusal() const noexcept;
 
             /// <summary>
             /// Ends a kit frame. When canary_enabled(), counts the canary vertices in the current ImGui context's draw

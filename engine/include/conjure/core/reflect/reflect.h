@@ -66,6 +66,8 @@ namespace conjure::core::reflect::detail {
             field.structType = type_info_of<plain_type>();
         } else if constexpr (reflected_enum<plain_type>) {
             field.enumType = enum_info_of<plain_type>();
+        } else if constexpr (requires { reflect_kind_override<plain_type>::ASSET_TYPE; }) {
+            field.assetType = std::string(reflect_kind_override<plain_type>::ASSET_TYPE);
         }
     }
 
