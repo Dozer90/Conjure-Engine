@@ -24,9 +24,7 @@
 #include <cstddef>
 #include <filesystem>
 #include <format>
-#include <fstream>
 #include <initializer_list>
-#include <iterator>
 #include <optional>
 #include <span>
 #include <string>
@@ -931,28 +929,6 @@ namespace conjure::editor::support {
         /*-------------------------------------------------------------------*/
         // ui.generate
 
-        /// <summary>
-        /// A file's bytes as text; nullopt when nothing is there.
-        /// </summary>
-        [[nodiscard]] core::result<std::optional<std::string>> read_project_file(const std::filesystem::path &file) {
-            std::error_code error = {};
-            if (!std::filesystem::exists(core::native_path(file), error)) {
-                if (error) {
-                    return unusable_path(file, error.message());
-                }
-                return std::optional<std::string>();
-            }
-            std::ifstream input(core::native_path(file), std::ios::binary);
-            if (!input.is_open()) {
-                return unusable_path(file, "the file cannot be opened");
-            }
-            std::string text((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
-            if (input.bad()) {
-                return io_error(std::format("cannot read '{}'", game_ui_path_text(file)));
-            }
-            return std::optional<std::string>(std::move(text));
-        }
-
         [[nodiscard]] core::json::document generation_result(
           std::span<const editor::game_ui::generated_file_state> after
         ) {
@@ -1042,7 +1018,7 @@ namespace conjure::editor::support {
             core::json::document metas = core::json::document::object();
             for (const editor::game_ui::generated_file_state &state : files) {
                 const core::result<std::optional<std::string>> meta =
-                  read_project_file(folder.directory / assets::meta_path_of(state.name));
+                  read_file_if_there(folder.directory / assets::meta_path_of(state.name));
                 if (meta.has_value() && meta.value().has_value()) {
                     metas.set(state.name, std::string_view(*meta.value()));
                 }
@@ -1183,7 +1159,7 @@ namespace conjure::editor::support {
             if (projectText.is_valid() && !projectText.is_string()) {
                 return invalid_args("args.restore.gameProject: expected the text of Game.csproj");
             }
-            const core::result<std::optional<std::string>> previousProject = read_project_file(gameProject);
+            const core::result<std::optional<std::string>> previousProject = read_file_if_there(gameProject);
             if (!previousProject.has_value()) {
                 tell_history(invocation, true);
                 return core::error(previousProject.get_error());
@@ -1246,7 +1222,7 @@ namespace conjure::editor::support {
             if (!files.has_value()) {
                 return diagnostics_error(invocation, files.get_error(), diagnostics);
             }
-            CONJURE_TRY_ASSIGN(const std::optional<std::string> projectText, read_project_file(gameProject));
+            CONJURE_TRY_ASSIGN(const std::optional<std::string> projectText, read_file_if_there(gameProject));
             std::optional<std::string> updatedProject = std::nullopt;
             if (projectText.has_value()) {
                 // The generated code names Conjure.Ui's types, so a project file without the reference gains it.

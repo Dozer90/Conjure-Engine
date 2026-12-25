@@ -26,10 +26,6 @@ namespace conjure::editor::support {
         constexpr std::string_view PROJECT_ASSETS = "assets";       // the mount of the project's assets
         constexpr std::string_view MOUNT_SEPARATOR = "://";
 
-        [[nodiscard]] std::filesystem::path path_from(std::string_view text) {
-            return std::filesystem::path(std::u8string(text.begin(), text.end()));
-        }
-
         [[nodiscard]] std::span<const std::byte> text_bytes(std::string_view text) noexcept {
             return std::as_bytes(std::span(text));
         }
@@ -250,6 +246,29 @@ namespace conjure::editor::support {
     std::string shown_path(const std::filesystem::path &path) {
         const std::u8string text = path.generic_u8string();
         return std::string(text.begin(), text.end());
+    }
+
+    std::filesystem::path path_from(std::string_view text) {
+        return std::filesystem::path(std::u8string(text.begin(), text.end()));
+    }
+
+    core::result<std::optional<std::string>> read_file_if_there(const std::filesystem::path &file) {
+        std::error_code error = {};
+        if (!std::filesystem::exists(core::native_path(file), error)) {
+            if (error) {
+                return io_error(std::format("cannot read '{}': {}", shown_path(file), error.message()));
+            }
+            return std::optional<std::string>();
+        }
+        std::ifstream input(core::native_path(file), std::ios::binary);
+        if (!input.is_open()) {
+            return io_error(std::format("cannot read '{}': the file cannot be opened", shown_path(file)));
+        }
+        std::string text((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+        if (input.bad()) {
+            return io_error(std::format("cannot read '{}'", shown_path(file)));
+        }
+        return std::optional<std::string>(std::move(text));
     }
 
     core::result<void> add_script_records(

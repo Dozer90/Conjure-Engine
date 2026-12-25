@@ -205,6 +205,13 @@ class CONJURE_API undo_stack
 
 <p>Pushes a complete entry (a batch). Empty entries are ignored. One that does not fit becomes an entry per command, &quot;&lt;label&gt; (1 of 3)&quot;, so when room is needed its own first commands go like any oldest step.</p>
 
+#### `put_back_step` {#function-put-back-step}
+
+<div class="function-declaration" id="function-put-back-step-1"><pre><code><span class="k">void</span> put_back_step(
+    <span class="k">bool</span> afterUndo);</code></pre></div>
+
+<p>Puts the cursor back after a popped step that had to wait: nothing changed, and it is no failed try, so the step stays however often this happens.</p>
+
 #### `record` {#function-record}
 
 <div class="function-declaration" id="function-record-1"><pre><code><a href="../undo-stack.html#symbol-undo-push">undo_push</a> record(

@@ -396,15 +396,22 @@ namespace conjure::editor {
             discard_at_cursor(afterUndo);
             return false;
         }
+        put_back_step(afterUndo);
+        mRetryRevision = mRevision + 1;   // pop_for_undo / pop_for_redo advances the revision once
+        mRetryUndo = afterUndo;
+        return true;
+    }
+
+    void undo_stack::put_back_step(bool afterUndo) {
+        if (afterUndo ? mCursor >= mEntries.size() : mCursor == 0) {
+            return;
+        }
         if (afterUndo) {
             ++mCursor;
         } else {
             --mCursor;
         }
         ++mRevision;
-        mRetryRevision = mRevision + 1;   // pop_for_undo / pop_for_redo advances the revision once
-        mRetryUndo = afterUndo;
-        return true;
     }
 
     // A limit that did not go down drops nothing: a redone entry above it (settle_step) may hold the only copy of a

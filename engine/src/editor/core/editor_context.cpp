@@ -5,6 +5,7 @@
 #include "conjure/editor/builtin_commands.h"
 #include "conjure/editor/log_category.h"
 #include "conjure/editor/protocol/protocol_server.h"
+#include "editor/core/script_move.h"
 #include "editor/core/undo_payload_store.h"
 
 #include "conjure/core/assert.h"
@@ -12,6 +13,7 @@
 #include "conjure/core/platform_detect.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/core/vfs/path_utils.h"
+#include "conjure/engine/project_scripts.h"
 #include "conjure/modules/module_manager.h"
 #include "conjure/modules/module_registry.h"
 #include "conjure/modules/module_types.h"
@@ -321,6 +323,7 @@ namespace conjure::editor {
         mFrameTasks.clear();
         cancel_requests_of_the_old_project();
         mUnrecordedPrompt.reset();
+        mScriptMovePrompt.reset();
         mScreenshots->cancel_pending();
         mLastScriptConfiguration = "Debug";
         mScriptBuildSucceeded = false;
@@ -452,6 +455,54 @@ namespace conjure::editor {
         mUnrecordedPrompt.reset();
         request.allowUnrecorded = true;
         return request;
+    }
+
+    /*---------------------------------------------------------------*/
+    // Scripts outside the assets folder
+
+    void editor_context::look_for_old_scripts() {
+        mScriptMovePrompt.reset();
+        if (!mProject.has_value() || asset_database() == nullptr) {
+            return;
+        }
+        const core::result<std::string> assetsFolder =
+          engine::script_assets_folder(mProject->root_directory(), mProject->description().assetsRoot);
+        if (!assetsFolder.has_value()) {
+            return;
+        }
+        const script_move_folders folders = {
+          .root = mProject->root_directory(),
+          .assets = mProject->assets_directory().lexically_normal(),
+          .assetsFolder = assetsFolder.value(),
+        };
+        if (const std::string note = linked_scripts_note(folders); !note.empty()) {
+            CONJURE_LOG_WARN(LOG_EDITOR, "{}", note);
+        }
+        core::result<std::optional<script_move_offer>> found = find_script_move(folders);
+        if (!found.has_value()) {
+            // The question would be about a part of what is there.
+            CONJURE_LOG_WARN(LOG_EDITOR, "{}", found.get_error().message());
+            return;
+        }
+        std::optional<script_move_offer> offer = std::move(found).value();
+        if (!offer.has_value()) {
+            return;
+        }
+        if (mScriptMovePromptEnabled) {
+            mScriptMovePrompt = std::make_unique<script_move_offer>(std::move(*offer));
+            return;
+        }
+        CONJURE_LOG_WARN(
+          LOG_EDITOR,
+          "{} Conjure only uses {} folder. Open the project in the editor to move {}, or send project.move_scripts.",
+          script_move_summary(*offer),
+          offer->scripts == 0 ? "a Game.csproj in the project" : "scripts in the assets",
+          offer->files.size() == 1 ? "it" : "them"
+        );
+    }
+
+    void editor_context::dismiss_script_move_prompt() noexcept {
+        mScriptMovePrompt.reset();
     }
 
     /*---------------------------------------------------------------*/

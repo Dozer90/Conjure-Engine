@@ -13,8 +13,8 @@ map's values `parent.<key>.child`; Required is relative to the parent. A note le
 about each element or value; `Notes:` before a table or list is about the arguments or the result as a whole.
 
 - protocolVersion: `1`
-- schemaHash: `799518890384340b`
-- commands: 130
+- schemaHash: `917c24887f99e3a9`
+- commands: 131
 
 ## `asset.create_folder`
 
@@ -1048,8 +1048,8 @@ Flags: `not_in_batch`
 
 Redoes the most recently undone entries. A blocked metadata restore or a refused prefab.apply at the start of an
 entry reports blockedLabel and willSkip if nothing changed. A second failure without a history change skips the
-whole entry. Results and partial errors report applied, labels and skipped. With countSkipped, a skipped step uses
-up one of count.
+whole entry. BUSY, for one that has to wait for script.compile, skips nothing. Results and partial errors report
+applied, labels and skipped. With countSkipped, a skipped step uses up one of count.
 
 Arguments:
 
@@ -1071,11 +1071,11 @@ Result:
 Flags: `not_in_batch`
 
 Undoes the most recent entries. A blocked metadata restore reports blockedLabel and willSkip. A second failure
-without a history change skips the whole entry. Results and partial errors report applied, labels and skipped. With
-countSkipped, a skipped step uses up one of count. The undo of dropped files goes on past one it cannot remove (a
-folder something else wrote into) and the message names what stayed. That, and an import whose files could not be
-kept for redo (no room for them, or deleted outside the editor), drops the redo steps: redoDropped counts them and
-the message says so, for each step of count.
+without a history change skips the whole entry. BUSY, for one that has to wait for script.compile, skips nothing.
+Results and partial errors report applied, labels and skipped. With countSkipped, a skipped step uses up one of
+count. The undo of dropped files goes on past one it cannot remove (a folder something else wrote into) and the
+message names what stayed. That, and an import whose files could not be kept for redo (no room for them, or deleted
+outside the editor), drops the redo steps: redoDropped counts them and the message says so, for each step of count.
 
 Arguments:
 
@@ -1814,6 +1814,30 @@ Result:
 
 - `scenes`: `array<any>`
 - `count`: `integer`
+
+## `project.move_scripts`
+
+Flags: `mutates`, `requires_project`, `on_disk`
+
+Moves the C# scripts of a project made by an earlier editor from scripts/ to assets/scripts and its Game.csproj,
+with the NuGet and Directory.Build files beside it, to the project folder. Also moves a Game.csproj out of
+assets/scripts. Game.csproj keeps everything but the lines the editor wrote. Nothing is moved, INVALID_ARGS naming
+the files, when another file is at a target, or when Game.csproj has its own Compile lines. notes says what stays
+and what to check. One undo step takes the move back, except for files that changed since, and one redo step repeats
+it as long as the files are the same. back, files and metas are what undo and redo send. PATH_NOT_FOUND when there
+is nothing to move; BUSY while script.compile runs.
+
+Arguments:
+
+| Argument | Type | Required | Notes |
+|---|---|---|---|
+| `back` | `map<string,any>` | no | |
+| `files` | `array<any>` | no | |
+| `metas` | `map<string,any>` | no | |
+
+Result:
+
+(none listed: type `map<string,any>`)
 
 ## `project.open`
 

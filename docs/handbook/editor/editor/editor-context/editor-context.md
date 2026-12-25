@@ -96,6 +96,8 @@ class CONJURE_API editor_context
 <tr><td>private</td><td><code class="signature">mScreenshots</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../screenshot-service/screenshot-service.html">screenshot_<wbr>service</a>&gt;</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Script<wbr>Build<wbr>Succeeded</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Script<wbr>Compile<wbr>Token</code></td><td><code class="signature">std::weak_ptr&lt;<span class="k">void</span>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Script<wbr>Move<wbr>Prompt</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../editor-context.html">script_<wbr>move_<wbr>offer</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Script<wbr>Move<wbr>Prompt<wbr>Enabled</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mSelection</code></td><td><code class="signature"><a href="../selection-set/selection-set.html">selection_set</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Selection<wbr>Subscription</code></td><td><code class="signature"><a href="../../../engine/core/event/event-subscription.html">core::event_subscription</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mServer</code></td><td><code class="signature"><a href="../protocol/protocol-server/protocol-server.html">protocol_server</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
@@ -221,6 +223,12 @@ class CONJURE_API editor_context
 <div class="function-declaration" id="function-describe-state-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/json/document/json-document.html">core::json::document</a> describe_state() <span class="k">const</span>;</code></pre></div>
 
 <p>Writes {project, scene, playState, revision, selection, headless, offscreen, port, clients, agents, frame, trustPrompt}: <code>clients</code> counts every connection of the protocol server (<code>protocol_server::client_count</code>, in-process loopback clients such as the AI session panel included), <code>agents</code> only the TCP and stdio clients the status bar counts (<code>protocol_server::agent_count</code>); trustPrompt is the path of the project the window asks about, or <code>null</code>.</p>
+
+#### `dismiss_script_move_prompt` {#function-dismiss-script-move-prompt}
+
+<div class="function-declaration" id="function-dismiss-script-move-prompt-1"><pre><code><span class="k">void</span> dismiss_script_move_prompt() <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Closes the question: for &quot;Not now&quot;, which asks again when the project opens the next time, and once the scripts were moved.</p>
 
 #### `dismiss_trust_prompt` {#function-dismiss-trust-prompt}
 
@@ -382,6 +390,12 @@ class CONJURE_API editor_context
 <div class="function-declaration" id="function-last-script-configuration-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> std::string &amp;last_script_configuration() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 <p>The build configuration of the last <code>script.compile</code> that succeeded (&quot;Debug&quot; until one did, and again after a <code>project.open</code>). Once one succeeded (<code>script_build_succeeded</code>), <code>script.reload</code> without an assembly loads .conjure/scripts/bin/&lt;configuration&gt;/Game.dll; before, it reloads the assembly already loaded, and this configuration&#x27;s output only when none is.</p>
+
+#### `look_for_old_scripts` {#function-look-for-old-scripts}
+
+<div class="function-declaration" id="function-look-for-old-scripts-1"><pre><code><span class="k">void</span> look_for_old_scripts();</code></pre></div>
+
+<p>Looks whether the open project has scripts or a <code>Game.csproj</code> where only earlier versions of the editor used them. The window then asks &quot;Move the scripts into assets?&quot;; where nobody is asked, one warning says how to move them. Nothing is moved here. The application calls this when a project has opened.</p>
 
 #### `module_consumer` {#function-module-consumer}
 
@@ -567,6 +581,12 @@ class CONJURE_API editor_context
 
 <p>True while a <code>script.compile</code> runs: its task holds the token registered with <code>set_script_compile_token</code>, and the token expires when the task finishes or is dropped.</p>
 
+#### `script_move_prompt` {#function-script-move-prompt}
+
+<div class="function-declaration" id="function-script-move-prompt-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> <a href="../editor-context.html">script_move_offer</a> *script_move_prompt() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>What the window offers to move; <code>null</code> when it asks nothing.</p>
+
 #### `scripting` {#function-scripting}
 
 <div class="function-declaration" id="function-scripting-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/scripting/script-runtime/script-runtime.html">scripting::script_runtime</a> *scripting() <span class="k">noexcept</span>;</code></pre></div>
@@ -661,6 +681,13 @@ class CONJURE_API editor_context
     <span class="k">const</span> std::shared_ptr&lt;<span class="k">void</span>&gt; &amp;token) <span class="k">noexcept</span>;</code></pre></div>
 
 <p>Registers the token the running <code>script.compile</code> task owns (see <code>script_compile_pending</code>).</p>
+
+#### `set_script_move_prompt_enabled` {#function-set-script-move-prompt-enabled}
+
+<div class="function-declaration" id="function-set-script-move-prompt-enabled-1"><pre><code><span class="k">void</span> set_script_move_prompt_enabled(
+    <span class="k">bool</span> enabled) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Whether the editor window asks its user before it moves the scripts of an old project into the assets folder. The application turns it on for a session run by a person. Kept when the engine restarts.</p>
 
 #### `set_server` {#function-set-server}
 

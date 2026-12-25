@@ -1,11 +1,15 @@
 #include "editor/core/commands/command_support.h"
+#include "editor/core/commands/script_files.h"
 #include "editor/core/export_note.h"
+#include "editor/core/script_move.h"
 
 #include "conjure/editor/log_category.h"
 #include "conjure/editor/project_trust.h"
 #include "conjure/editor/protocol/protocol_server.h"
 
+#include "conjure/assets/asset_meta.h"
 #include "conjure/core/clock.h"
+#include "conjure/core/hash.h"
 #include "conjure/core/native_path.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/core/vfs/file_system.h"
@@ -24,6 +28,7 @@
 #endif
 
 #include <algorithm>
+#include <cstddef>
 #include <filesystem>
 #include <format>
 #include <fstream>
@@ -723,6 +728,367 @@ namespace conjure::editor::support {
             return outcome;
         }
 
+        /*-----------------------------------------------------------------------*/
+        // project.move_scripts
+
+        constexpr std::string_view PROJECT_SETTINGS_FILE = "project.json";
+
+        [[nodiscard]] script_move_folders move_folders_of(const script_project &project) {
+            return {.root = project.root, .assets = project.assets, .assetsFolder = project.assetsFolder};
+        }
+
+        /// <summary>
+        /// project.json with the assembly of the old scripts folder named where builds put it now; nullopt when it
+        /// names none there. Edited as a document, so the keys this editor does not know stay.
+        /// </summary>
+        [[nodiscard]] core::result<std::optional<script_move_file>> move_assembly_setting(
+          const script_project &project
+        ) {
+            constexpr std::string_view OLD_OUTPUT = "scripts/bin/";
+            const std::string assembly = shown_path(
+              project.project->description().scripting.gameAssembly.lexically_normal()
+            );
+            if (!assembly.starts_with(OLD_OUTPUT)) {
+                return std::optional<script_move_file>();
+            }
+            CONJURE_TRY_ASSIGN(const std::optional<std::string> text, read_file_if_there(project.project->file_path()));
+            core::result<core::json::document> settings = core::json::document::parse(text.value_or(""));
+            if (!settings.has_value()) {
+                return io_error(std::format("cannot read project.json: {}", settings.get_error().message()));
+            }
+            const std::filesystem::path artifacts =
+              engine::script_artifacts_folder(project.root).lexically_relative(project.root);
+            const std::string moved =
+              std::format("{}/bin/{}", shown_path(artifacts), assembly.substr(OLD_OUTPUT.size()));
+            if (!settings.value().set_pointer("/scripting/assembly", std::string_view(moved))) {
+                return internal("project.json's \"scripting\" is not an object");
+            }
+            script_move_file file = {
+              .from = std::string(PROJECT_SETTINGS_FILE),
+              .to = std::string(PROJECT_SETTINGS_FILE),
+              .oldText = text,
+              .newText = settings.value().to_string(true),
+            };
+            file.hash = core::hash::fnv1a64(std::as_bytes(std::span(*file.newText)));
+            return std::optional(std::move(file));
+        }
+
+        /// <summary>
+        /// Gives the editor the settings project.json has after a move or its undo.
+        /// </summary>
+        void follow_project_settings(const script_project &project, std::span<const script_move_file> files) {
+            if (std::ranges::find(files, PROJECT_SETTINGS_FILE, &script_move_file::to) == files.end()) {
+                return;
+            }
+            const core::result<std::optional<std::string>> text = read_file_if_there(project.project->file_path());
+            core::result<engine::project> parsed = engine::project::parse(
+              text.has_value() ? text.value().value_or("") : std::string(),
+              project.root,
+              engine::project_parse_warnings::QUIET
+            );
+            if (parsed.has_value()) {
+                *project.project = std::move(parsed).value();
+            } else {
+                CONJURE_LOG_WARN(
+                  LOG_EDITOR,
+                  "Open the project again: the changed project.json could not be read ({})",
+                  parsed.get_error().message()
+                );
+            }
+        }
+
+        /// <summary>
+        /// The asset path of a file of a move; empty outside the assets.
+        /// </summary>
+        [[nodiscard]] std::string asset_path_of(const script_project &project, std::string_view file) {
+            const std::string prefix = project.assetsFolder + "/";
+            return file.starts_with(prefix) ? assets::make_asset_path("assets", file.substr(prefix.size())) : "";
+        }
+
+        /// <summary>
+        /// Brings the records and .meta files in line with files that moved from 'from' to 'to'. A file gets the .meta
+        /// text 'metas' has for its asset path, so one that comes back is the asset it was. Answers the texts of the
+        /// .meta files that are there afterwards and of those that went, by asset path.
+        /// </summary>
+        [[nodiscard]] core::json::document follow_moved_files(
+          editor_context &context,
+          const script_project &project,
+          std::span<const script_move_file> files,
+          bool isUndo,
+          const core::json::value &metas
+        ) {
+            core::json::document kept = core::json::document::object();
+            // The snapshot holds every record of the project: written once, not once for each file.
+            project.database->hold_snapshot();
+            const auto keep = [&](const std::string &assetPath, const std::filesystem::path &meta) {
+                const core::result<std::optional<std::string>> text = read_file_if_there(meta);
+                if (text.has_value() && text.value().has_value()) {
+                    kept.set(assetPath, std::string_view(*text.value()));
+                }
+            };
+            for (const script_move_file &file : files) {
+                const std::string left = asset_path_of(project, isUndo ? file.to : file.from);
+                const std::string arrived = asset_path_of(project, isUndo ? file.from : file.to);
+                const auto meta_of = [&](const std::string &relative) {
+                    return project.root / path_from(assets::meta_path_of(relative));
+                };
+                if (!left.empty()) {
+                    keep(left, meta_of(isUndo ? file.to : file.from));
+                    follow_source_change(context, *project.database, left);
+                }
+                if (!arrived.empty()) {
+                    const std::filesystem::path meta = meta_of(isUndo ? file.from : file.to);
+                    const core::json::value text = metas[arrived];
+                    std::error_code ignored = {};
+                    if (text.is_string() && !std::filesystem::exists(core::native_path(meta), ignored)) {
+                        // Without it the file gets a new one.
+                        static_cast<void>(core::vfs::write_native_file_atomic(
+                          meta, std::as_bytes(std::span(text.as_string()))
+                        ));
+                    }
+                    follow_source_change(context, *project.database, arrived);
+                    keep(arrived, meta);
+                }
+            }
+            const core::result<void> saved = project.database->release_snapshot();
+            if (!saved.has_value()) {
+                CONJURE_LOG_WARN(LOG_EDITOR, "{}", saved.get_error().message());
+            }
+            return kept;
+        }
+
+        /// <summary>
+        /// The files of a move for the one that repeats it: check_same_move() asks for their places and hashes.
+        /// </summary>
+        [[nodiscard]] core::json::document moved_files_to_json(std::span<const script_move_file> files) {
+            core::json::document list = core::json::document::array();
+            for (const script_move_file &file : files) {
+                list.push_back(core::json::object({
+                  {"from", std::string_view(file.from)},
+                  {"to", std::string_view(file.to)},
+                  {"hash", std::string_view(std::format("{:016x}", file.hash))},
+                }));
+            }
+            return list;
+        }
+
+        [[nodiscard]] core::json::document move_record_to_json(
+          const script_move_record &record,
+          const core::json::document &metas
+        ) {
+            core::json::document files = core::json::document::array();
+            for (const script_move_file &file : record.files) {
+                core::json::document item = core::json::object({
+                  {"from", std::string_view(file.from)},
+                  {"to", std::string_view(file.to)},
+                  {"hash", std::string_view(std::format("{:016x}", file.hash))},
+                });
+                if (file.oldText.has_value()) {
+                    item.set("oldText", std::string_view(*file.oldText));
+                }
+                if (file.replaced.has_value()) {
+                    item.set("replaced", std::string_view(*file.replaced));
+                }
+                if (file.wasThere) {
+                    item.set("wasThere", true);
+                }
+                files.push_back(item);
+            }
+            core::json::document folders = core::json::document::array();
+            for (const std::string &folder : record.madeFolders) {
+                folders.push_back(std::string_view(folder));
+            }
+            return core::json::object({{"files", files}, {"folders", folders}, {"metas", metas}});
+        }
+
+        /// <summary>
+        /// A path of a record: below the project's folder, by its spelling.
+        /// </summary>
+        [[nodiscard]] bool is_project_path(std::string_view text) {
+            const std::filesystem::path path = path_from(text);
+            return !text.empty() && path.is_relative() && !path.has_root_path() &&
+              std::ranges::none_of(path, [](const std::filesystem::path &name) {
+                  return name == std::filesystem::path("..");
+              });
+        }
+
+        /// <summary>
+        /// Reads "files" and "folders" of 'back', or of the arguments that repeat a move.
+        /// </summary>
+        [[nodiscard]] core::result<script_move_record> move_record_from_json(const core::json::value &back) {
+            script_move_record record = {};
+            const auto text_of = [](const core::json::value &value) {
+                return value.is_string() ? std::optional(std::string(value.as_string())) : std::nullopt;
+            };
+            for (const core::json::value item : back["files"]) {
+                const std::optional<u64> hash = core::str::parse_integer<u64>(item["hash"].as_string(), 16);
+                script_move_file file = {
+                  .from = std::string(item["from"].as_string()),
+                  .to = std::string(item["to"].as_string()),
+                  .hash = hash.value_or(0),
+                  .oldText = text_of(item["oldText"]),
+                  .replaced = text_of(item["replaced"]),
+                  .wasThere = item["wasThere"].as_bool(false),
+                };
+                if (!hash.has_value() || !is_project_path(file.from) || !is_project_path(file.to)) {
+                    return invalid_args("args: files takes {from, to, hash} with paths in the project folder");
+                }
+                record.files.push_back(std::move(file));
+            }
+            for (const core::json::value folder : back["folders"]) {
+                if (!is_project_path(folder.as_string())) {
+                    return invalid_args("args.back.folders: expected paths in the project folder");
+                }
+                record.madeFolders.emplace_back(folder.as_string());
+            }
+            return record;
+        }
+
+        [[nodiscard]] core::json::document moved_files_result(std::span<const script_move_file> files, bool isUndo) {
+            core::json::document moved = core::json::document::array();
+            for (const script_move_file &file : files) {
+                if (file.from != file.to) {
+                    moved.push_back(core::json::object({
+                      {"from", std::string_view(isUndo ? file.to : file.from)},
+                      {"to", std::string_view(isUndo ? file.from : file.to)},
+                    }));
+                }
+            }
+            return core::json::object({{"moved", moved}});
+        }
+
+        /// <summary>
+        /// project.move_scripts {back}: the undo of a move.
+        /// </summary>
+        core::result<command_outcome> move_scripts_back(
+          command_invocation &invocation,
+          const script_project &project,
+          const core::json::value &back
+        ) {
+            CONJURE_TRY_ASSIGN(const script_move_record record, move_record_from_json(back));
+            const script_move_folders folders = move_folders_of(project);
+            std::vector<std::string> notes = {};
+            const std::vector<script_move_file> files = take_back_script_move(folders, record, notes);
+            if (files.empty()) {
+                tell_history(invocation, true);
+                return io_error(notes.empty() ? "there is nothing to move back" : core::str::join(notes, " "));
+            }
+            const core::json::document metas =
+              follow_moved_files(invocation.context, project, files, true, back["metas"]);
+            follow_project_settings(project, files);
+            remove_made_folders(folders, record);
+            core::json::document shown = core::json::document::array();
+            for (const std::string &note : notes) {
+                CONJURE_LOG_WARN(LOG_EDITOR, "{}", note);
+                shown.push_back(std::string_view(note));
+            }
+            command_outcome outcome = {};
+            outcome.label = "Move the scripts back";
+            outcome.result = moved_files_result(files, true);
+            outcome.result.set("notes", shown);
+            outcome.inverse = command_inverse{
+              "project.move_scripts",
+              core::json::object({{"metas", metas}, {"files", moved_files_to_json(files)}})
+            };
+            return outcome;
+        }
+
+        core::result<command_outcome> project_move_scripts(command_invocation &invocation) {
+            editor_context &context = invocation.context;
+            CONJURE_TRY_ASSIGN(const script_project project, require_script_project(context));
+            if (context.script_compile_pending()) {
+                tell_history(invocation, true);
+                // Undo and Redo say themselves what to do.
+                return core::make_error(
+                  protocol_error_code::BUSY,
+                  std::format(
+                    "The scripts are being compiled.{}",
+                    invocation.takingBack ? "" : " Try again when that is done."
+                  )
+                );
+            }
+            if (const core::json::value back = invocation.args["back"]; back.is_object()) {
+                return move_scripts_back(invocation, project, back);
+            }
+            const script_move_folders folders = move_folders_of(project);
+            core::result<script_move_plan> planned = plan_script_move(folders);
+            if (!planned.has_value()) {
+                tell_history(invocation, true);
+                const bool isRefusal = planned.get_error().generic_code() == core::error_code::INVALID_ARGUMENT;
+                std::string message(planned.get_error().message());
+                return isRefusal ? invalid_args(std::move(message)) : io_error(std::move(message));
+            }
+            script_move_plan plan = std::move(planned).value();
+            if (plan.files.empty()) {
+                tell_history(invocation, true);
+                std::string message = "This project has no scripts to move.";
+                for (const script_move_note &note : plan.notes) {
+                    message += " " + note.text;
+                }
+                return core::make_error(protocol_error_code::PATH_NOT_FOUND, std::move(message));
+            }
+            core::result<std::optional<script_move_file>> settings = move_assembly_setting(project);
+            if (!settings.has_value()) {
+                tell_history(invocation, true);
+                return settings.get_error();
+            }
+            if (settings.value().has_value()) {
+                plan.files.insert(plan.files.begin(), std::move(*settings.value()));
+            }
+            if (invocation.args["files"].is_array()) {
+                CONJURE_TRY_ASSIGN(const script_move_record earlier, move_record_from_json(invocation.args));
+                const core::result<void> same = check_same_move(folders, plan, earlier.files);
+                if (!same.has_value()) {
+                    tell_history(invocation, true);
+                    return invalid_args(std::string(same.get_error().message()));
+                }
+            }
+            bool unchanged = false;
+            const core::result<script_move_record> carried = carry_out_script_move(folders, plan, unchanged);
+            if (!carried.has_value()) {
+                tell_history(invocation, unchanged);
+                return io_error(std::string(carried.get_error().message()));
+            }
+            const script_move_record &record = carried.value();
+            const core::json::document metas =
+              follow_moved_files(context, project, record.files, false, invocation.args["metas"]);
+            follow_project_settings(project, record.files);
+            context.dismiss_script_move_prompt();
+
+            const std::string moved = plan.scripts == 0
+              ? std::string("Game.csproj")
+              : std::format("{} script{}", plan.scripts, plan.scripts == 1 ? "" : "s");
+            CONJURE_LOG_INFO(
+              LOG_EDITOR,
+              "Moved {} to {}.",
+              moved,
+              plan.scripts == 0 ? std::string("the project folder") : std::format("{}/scripts", project.assetsFolder)
+            );
+            core::json::document notes = core::json::document::array();
+            for (const script_move_note &note : plan.notes) {
+                if (note.needsLook) {
+                    CONJURE_LOG_WARN(LOG_EDITOR, "{}", note.text);
+                } else {
+                    CONJURE_LOG_INFO(LOG_EDITOR, "{}", note.text);
+                }
+                notes.push_back(std::string_view(note.text));
+            }
+            command_outcome outcome = {};
+            outcome.label = std::format("Move {}", moved);
+            outcome.result = moved_files_result(record.files, false);
+            outcome.result.set("scripts", plan.scripts);
+            outcome.result.set("notes", notes);
+            outcome.inverse = command_inverse{
+              "project.move_scripts",
+              core::json::object({{"back", move_record_to_json(record, metas)}})
+            };
+            outcome.replay = command_request{
+              "project.move_scripts",
+              core::json::object({{"metas", metas}, {"files", moved_files_to_json(record.files)}})
+            };
+            return outcome;
+        }
+
         /// <summary>
         /// The path with '/' separators as UTF-8, for messages: generic_string() would give the ANSI code page on
         /// Windows.
@@ -1341,6 +1707,25 @@ namespace conjure::editor::support {
             ANY_OBJECT_SCHEMA.data(),
             command_flags::MUTATES | command_flags::REQUIRES_PROJECT | command_flags::ON_DISK,
             &project_set_settings
+          )
+        );
+        add_command(
+          registry,
+          make_command(
+            "project.move_scripts",
+            "Moves the C# scripts of a project made by an earlier editor from scripts/ to assets/scripts and its "
+            "Game.csproj, with the NuGet and Directory.Build files beside it, to the project folder. Also moves a "
+            "Game.csproj out of assets/scripts. Game.csproj keeps everything but the lines the editor wrote. Nothing "
+            "is moved, INVALID_ARGS naming the files, when another file is at a target, or when Game.csproj has its "
+            "own Compile lines. notes says what stays and what to check. One undo step takes the move back, except "
+            "for files that changed since, and one redo step repeats it as long as the files are the same. back, "
+            "files and metas are what undo and redo send. PATH_NOT_FOUND when there is nothing to move; BUSY while "
+            "script.compile runs.",
+            R"({"type":"object","properties":{"back":{"type":"object","additionalProperties":true},)"
+            R"("files":{"type":"array"},"metas":{"type":"object","additionalProperties":true}}})",
+            ANY_OBJECT_SCHEMA.data(),
+            command_flags::MUTATES | command_flags::REQUIRES_PROJECT | command_flags::ON_DISK,
+            &project_move_scripts
           )
         );
         add_command(

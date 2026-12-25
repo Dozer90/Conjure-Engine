@@ -1,0 +1,23 @@
+{
+  "files": {
+    "scripts/Swing.cs": "public class Swing {}\n",
+    "scripts/enemies/Slime.cs": "public class Slime {}\n",
+    "scripts/Game.csproj": "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <ItemGroup>\n    <Compile Include=\"**/*.cs\" />\n  </ItemGroup>\n</Project>\n"
+  },
+  "setup": [],
+  "request": {
+    "cmd": "project.move_scripts",
+    "args": {}
+  },
+  "expect": {
+    "ok": true,
+    "result": {
+      "scripts": 2,
+      "moved": [
+        {"from": "scripts/Swing.cs", "to": "assets/scripts/Swing.cs"},
+        {"from": "scripts/enemies/Slime.cs", "to": "assets/scripts/enemies/Slime.cs"},
+        {"from": "scripts/Game.csproj", "to": "Game.csproj"}
+      ]
+    }
+  }
+}

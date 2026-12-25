@@ -1,0 +1,18 @@
+{
+  "files": {
+    "scripts/Swing.cs": "public class Swing {}\n",
+    "scripts/Game.csproj": "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <ItemGroup>\n    <Compile Include=\"Swing.cs\" />\n  </ItemGroup>\n</Project>\n"
+  },
+  "setup": [],
+  "request": {
+    "cmd": "project.move_scripts",
+    "args": {}
+  },
+  "expect": {
+    "ok": false,
+    "error": {
+      "code": "INVALID_ARGS",
+      "messageContains": "has its own Compile lines"
+    }
+  }
+}

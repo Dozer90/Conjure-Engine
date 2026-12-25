@@ -115,6 +115,14 @@ class type_registry;
 class renderer;
 ```
 
+### `script_move_offer` {#symbol-script-move-offer}
+
+```cpp
+struct script_move_offer;
+```
+
+The scripts an old project has outside its assets folder (editor/core/script_move.h).
+
 ### `script_runtime` {#symbol-script-runtime}
 
 ```cpp

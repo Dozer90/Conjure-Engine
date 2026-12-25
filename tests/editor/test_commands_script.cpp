@@ -7,6 +7,8 @@
 #include "conjure/testing/temp_directory.h"
 #include "conjure/testing/test_assets.h"
 
+#include "editor/core/script_move.h"
+
 #include "conjure/assets/asset_database.h"
 #include "conjure/core/file_lock.h"
 #include "conjure/core/jobs/job_system.h"
@@ -148,18 +150,16 @@ namespace {
 
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     /// <summary>
-    /// The project file of before Conjure.Ui, compiling the scripts where they lie now.
+    /// The project file of before Conjure.Ui as project.move_scripts puts it into the project's folder.
     /// </summary>
     [[nodiscard]] std::string moved_pre_ui_project() {
-        const std::string old =
-          editor_test::read_text_file(testing::repo_asset("legacy/pre_ui_scripts/Game.csproj"));
-        constexpr std::string_view OLD_GLOB = "Include=\"**/*.cs\" Exclude=\"bin/**;obj/**\"";
-        REQUIRE(count_occurrences(old, OLD_GLOB) == 1);
-        return core::str::replace_all(
-          old,
-          OLD_GLOB,
-          "Include=\"assets/**/*.cs\" Exclude=\"assets/**/bin/**;assets/**/obj/**\""
+        const core::result<moved_game_project> moved = move_game_project_text(
+          editor_test::read_text_file(testing::repo_asset("legacy/pre_ui_scripts/Game.csproj")),
+          "assets",
+          "scripts/Game.csproj"
         );
+        CONJURE_REQUIRE_OK(moved);
+        return moved.value().text;
     }
 
     /// <summary>
@@ -1186,7 +1186,7 @@ TEST_SUITE("editor/commands_script") {
         editor.context().set_dotnet_executable(editor_test::missing_dotnet_executable());
         const std::filesystem::path project = game_project(editor);
         const std::string old = moved_pre_ui_project();
-        REQUIRE(old.find("Conjure.Ui") == std::string::npos);
+        REQUIRE(old.find("Include=\"Conjure.Ui\"") == std::string::npos);
         write_file(project, old);
         write_file(scripts_folder(editor) / "Mover.cs", "class Mover { }");
         const core::result<std::optional<std::string>> expected = engine::game_project_with_ui_reference(old);

@@ -1,5 +1,6 @@
 #include "conjure/editor/ui/editor_workspace.h"
 
+#include "editor/core/script_move.h"
 #include "editor/ui/display_text.h"
 #include "editor/ui/ui_common.h"
 #include "editor/ui/ui_forms.h"
@@ -20,9 +21,11 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <filesystem>
 #include <format>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -61,6 +64,11 @@ namespace conjure::editor::ui {
         constexpr std::string_view TEMPLATE_KEY = "template";
         constexpr std::string_view TEMPLATE_LIST_KEY = "templates";
         constexpr std::string_view ERRORS_LIST_KEY = "errors";
+
+        // The question about scripts outside the assets folder, and its list of files.
+        constexpr std::string_view SCRIPT_MOVE_DIALOG_KEY = "move_scripts";
+        constexpr std::string_view SCRIPT_MOVE_LIST_KEY = "files";
+        constexpr usize MAX_MOVE_ROWS = 10;
 
         // The kit keys of Attach script's class dropdown and of its list, and of Create prefab's path field.
         constexpr std::string_view SCRIPT_KEY = "script";
@@ -117,6 +125,46 @@ namespace conjure::editor::ui {
         /// </summary>
         [[nodiscard]] std::string diagnostic_text(std::string_view location, std::string_view message) {
             return location.empty() ? std::string(message) : std::format("{}: {}", location, message);
+        }
+
+        /// <summary>
+        /// The files a move takes, one to a row: as wide as the longest name, and up to MAX_MOVE_ROWS tall. A longer
+        /// list scrolls and shows half of the next row, so one sees that it goes on.
+        /// </summary>
+        void draw_moved_files(std::span<const std::string> files) {
+            const kit::kit_context &kit = kit::require_kit();
+            const kit::token_set &tokens = kit.tokens();
+            const auto row_of = [](std::string_view name) {
+                return kit::tree_row{.name = name, .drops = kit::tree_drop_flags::NONE, .draggable = false};
+            };
+            const kit::dialog_body_span span = kit::dialog_body_span_of(support::DIALOG_WIDTH);
+            const kit::rect widest = {.max = math::vec2(span.most, tokens.px(kit::metric::ROW))};
+            f32 width = span.least;
+            for (const std::string &file : files) {
+                const kit::rect name = kit::arrange_tree_row(row_of(file), widest, kit.metrics(), tokens).name;
+                const f32 text = kit.metrics().measure(kit::type_role::BODY, file).x;
+                const f32 end = kit::view_px(kit::VIEW_ROW_INSET + kit::VIEW_ROW_PADDING, tokens);
+                width = std::max(width, name.min.x + text + end);
+            }
+            const f32 rows = files.size() > MAX_MOVE_ROWS
+              ? static_cast<f32>(MAX_MOVE_ROWS) + 0.5f
+              : static_cast<f32>(files.size());
+            const f32 height = std::floor(tokens.px(kit::metric::ROW) * rows);
+            {
+                kit::tree_view list(
+                  SCRIPT_MOVE_LIST_KEY,
+                  {.rows = files.size(), .size = math::vec2(std::min(std::ceil(width), span.most), height)}
+                );
+                while (list.step()) {
+                    for (usize index = list.first(); index < list.last(); ++index) {
+                        list.row(index, row_of(files[index]));
+                    }
+                }
+            }
+            // A view leaves no space below itself.
+            kit::layout_state below = kit::save_layout_state();
+            below.cursor.y += tokens.px(kit::metric::GAP_ROW);
+            kit::restore_layout_state(below);
         }
 
         /// <summary>
@@ -543,6 +591,63 @@ namespace conjure::editor::ui {
           {"template", SCRIPT_TEMPLATES[mScriptTemplate]},
         });
         return support::succeeded(support::run_status(context, "script.create", std::move(args)), mDialogProblem);
+    }
+
+    void editor_workspace::draw_script_move_prompt(editor_context &context) {
+        // A stock ImGui widget in the dialog would show the canary (3.16.7): it is drawn with the kit alone.
+        const kit::stock_canary_scope canary;
+        // The trust question goes first, and an action held for an answer of its own keeps its question.
+        const bool isDue = context.script_move_prompt() != nullptr && !context.trust_prompt().has_value() &&
+          !assets_importing() && !mPending.has_value() && !mSaveAsPending;
+        if (isDue && !kit::is_popup_open(SCRIPT_MOVE_DIALOG_KEY)) {
+            mScriptMoveProblem.clear();
+            kit::open_popup(SCRIPT_MOVE_DIALOG_KEY);
+        }
+        if (!kit::is_popup_open(SCRIPT_MOVE_DIALOG_KEY)) {
+            return;
+        }
+        const script_move_offer *offer = context.script_move_prompt();
+        const std::string assetsFolder = context.project() == nullptr ? std::string("assets") :
+          support::utf8_from_path(context.project()->description().assetsRoot);
+        const script_move_question question =
+          offer == nullptr ? script_move_question{} : ask_script_move(*offer, assetsFolder);
+        kit::modal_dialog dialog(
+          SCRIPT_MOVE_DIALOG_KEY,
+          {.title = question.title, .minWidth = support::DIALOG_WIDTH}
+        );
+        if (!dialog.open()) {
+            return;
+        }
+        if (!isDue) {
+            // A protocol client moved them, another project was opened, or the question waits.
+            dialog.close();
+            return;
+        }
+        support::paragraph(question.text, kit::type_role::BODY, kit::colour_token::BODY_TEXT);
+        draw_moved_files(offer->files);
+        support::problem_line(mScriptMoveProblem);
+        const bool hasScripts = offer->scripts > 0;
+        switch (dialog.buttons({.confirm = question.confirm, .cancel = "Not now"})) {
+            case kit::dialog_choice::CONFIRM: {
+                const core::result<void> moved =
+                  support::run_status(context, "project.move_scripts", core::json::document::object());
+                if (!support::succeeded(moved, mScriptMoveProblem)) {
+                    return;
+                }
+                dialog.close();
+                if (SCRIPTING_BUILT && hasScripts) {
+                    start_script_compile(context);
+                }
+                break;
+            }
+            case kit::dialog_choice::CANCEL:
+                context.dismiss_script_move_prompt();
+                dialog.close();
+                break;
+            case kit::dialog_choice::ALTERNATIVE:
+            case kit::dialog_choice::NONE:
+                break;
+        }
     }
 
     bool editor_workspace::draw_script_errors_dialog(kit::modal_dialog &dialog) {

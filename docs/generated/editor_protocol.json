@@ -2030,7 +2030,7 @@
         },
         {
             "name": "history.redo",
-            "summary": "Redoes the most recently undone entries. A blocked metadata restore or a refused prefab.apply at the start of an entry reports blockedLabel and willSkip if nothing changed. A second failure without a history change skips the whole entry. Results and partial errors report applied, labels and skipped. With countSkipped, a skipped step uses up one of count.",
+            "summary": "Redoes the most recently undone entries. A blocked metadata restore or a refused prefab.apply at the start of an entry reports blockedLabel and willSkip if nothing changed. A second failure without a history change skips the whole entry. BUSY, for one that has to wait for script.compile, skips nothing. Results and partial errors report applied, labels and skipped. With countSkipped, a skipped step uses up one of count.",
             "flags": [
                 "not_in_batch"
             ],
@@ -2074,7 +2074,7 @@
         },
         {
             "name": "history.undo",
-            "summary": "Undoes the most recent entries. A blocked metadata restore reports blockedLabel and willSkip. A second failure without a history change skips the whole entry. Results and partial errors report applied, labels and skipped. With countSkipped, a skipped step uses up one of count. The undo of dropped files goes on past one it cannot remove (a folder something else wrote into) and the message names what stayed. That, and an import whose files could not be kept for redo (no room for them, or deleted outside the editor), drops the redo steps: redoDropped counts them and the message says so, for each step of count.",
+            "summary": "Undoes the most recent entries. A blocked metadata restore reports blockedLabel and willSkip. A second failure without a history change skips the whole entry. BUSY, for one that has to wait for script.compile, skips nothing. Results and partial errors report applied, labels and skipped. With countSkipped, a skipped step uses up one of count. The undo of dropped files goes on past one it cannot remove (a folder something else wrote into) and the message names what stayed. That, and an import whose files could not be kept for redo (no room for them, or deleted outside the editor), drops the redo steps: redoDropped counts them and the message says so, for each step of count.",
             "flags": [
                 "not_in_batch"
             ],
@@ -3559,6 +3559,36 @@
                         "type": "integer"
                     }
                 }
+            }
+        },
+        {
+            "name": "project.move_scripts",
+            "summary": "Moves the C# scripts of a project made by an earlier editor from scripts/ to assets/scripts and its Game.csproj, with the NuGet and Directory.Build files beside it, to the project folder. Also moves a Game.csproj out of assets/scripts. Game.csproj keeps everything but the lines the editor wrote. Nothing is moved, INVALID_ARGS naming the files, when another file is at a target, or when Game.csproj has its own Compile lines. notes says what stays and what to check. One undo step takes the move back, except for files that changed since, and one redo step repeats it as long as the files are the same. back, files and metas are what undo and redo send. PATH_NOT_FOUND when there is nothing to move; BUSY while script.compile runs.",
+            "flags": [
+                "mutates",
+                "requires_project",
+                "on_disk"
+            ],
+            "owner": "editor",
+            "args": {
+                "type": "object",
+                "properties": {
+                    "back": {
+                        "type": "object",
+                        "additionalProperties": true
+                    },
+                    "files": {
+                        "type": "array"
+                    },
+                    "metas": {
+                        "type": "object",
+                        "additionalProperties": true
+                    }
+                }
+            },
+            "result": {
+                "type": "object",
+                "additionalProperties": true
             }
         },
         {
@@ -5554,5 +5584,5 @@
         "UNDO_TOO_LARGE",
         "INTERNAL"
     ],
-    "schemaHash": "799518890384340b"
+    "schemaHash": "917c24887f99e3a9"
 }

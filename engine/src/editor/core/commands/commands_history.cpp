@@ -26,6 +26,13 @@ namespace conjure::editor::support {
             return messages.size() <= SHOWN ? list : std::format("{}; and {} more", list, messages.size() - SHOWN);
         }
 
+        /// <summary>
+        /// 'message' with a full stop, so another sentence can follow it.
+        /// </summary>
+        [[nodiscard]] std::string as_sentence(std::string_view message) {
+            return std::format("{}{}", message, message.ends_with('.') ? "" : ".");
+        }
+
         core::result<command_outcome> apply_history(command_invocation &invocation, bool undo) {
             editor_context &context = invocation.context;
             undo_stack &stack = context.undo();
@@ -74,7 +81,10 @@ namespace conjure::editor::support {
                     );
                 }
                 if (!done.has_value()) {
-                    if (unchanged && !stack.keep_failed_step(undo)) {
+                    const bool isNotNow = unchanged && done.get_error().is(protocol_error_code::BUSY);
+                    if (isNotNow) {
+                        stack.put_back_step(undo);
+                    } else if (unchanged && !stack.keep_failed_step(undo)) {
                         skipped.push_back(std::string_view(entry->label));
                         CONJURE_LOG_WARN(
                           LOG_EDITOR, "{} skipped '{}': {}", command, entry->label, done.get_error().message()
@@ -97,14 +107,20 @@ namespace conjure::editor::support {
                     if (!dropNote.empty()) {
                         invocation.errorDetails.set("message", std::string_view(dropNote));
                     }
+                    if (isNotNow) {
+                        return core::make_error(
+                          protocol_error_code::BUSY,
+                          std::format("{} {} again when that is done.", as_sentence(done.get_error().message()), verb)
+                        );
+                    }
                     if (unchanged) {
                         invocation.errorDetails.set("willSkip", true);
                         invocation.errorDetails.set("blockedLabel", std::string_view(entry->label));
                         return core::make_error(
                           static_cast<protocol_error_code>(done.get_error().code()),
                           std::format(
-                            "{}. {} again to skip '{}' if it still fails.",
-                            done.get_error().message(),
+                            "{} {} again to skip '{}' if it still fails.",
+                            as_sentence(done.get_error().message()),
                             verb,
                             entry->label
                           )
@@ -260,7 +276,8 @@ namespace conjure::editor::support {
           make_command(
             "history.undo",
             "Undoes the most recent entries. A blocked metadata restore reports blockedLabel and willSkip. "
-            "A second failure without a history change skips the whole entry. Results and partial errors "
+            "A second failure without a history change skips the whole entry. BUSY, for one that has to wait for "
+            "script.compile, skips nothing. Results and partial errors "
             "report applied, labels and skipped. With countSkipped, a skipped step uses up one of count. "
             "The undo of dropped files goes on past one it cannot remove (a folder something else wrote into) and the "
             "message names what stayed. That, and an import whose files could not be kept for redo (no room for "
@@ -278,7 +295,8 @@ namespace conjure::editor::support {
             "history.redo",
             "Redoes the most recently undone entries. A blocked metadata restore or a refused prefab.apply "
             "at the start of an entry reports blockedLabel and willSkip if nothing changed. "
-            "A second failure without a history change skips the whole entry. Results and partial errors "
+            "A second failure without a history change skips the whole entry. BUSY, for one that has to wait for "
+            "script.compile, skips nothing. Results and partial errors "
             "report applied, labels and skipped. With countSkipped, a skipped step uses up one of count.",
             STEP_ARGS,
             STEP_RESULT,

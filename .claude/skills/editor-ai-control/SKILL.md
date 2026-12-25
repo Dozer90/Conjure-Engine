@@ -355,12 +355,12 @@ The commands that change the project's files (flag `on_disk`):
 
 <!-- BEGIN GENERATED on-disk (python tools/generate_agent_skills.py) -->
 `asset.create_folder`, `asset.create_material`, `asset.delete`, `asset.import`, `asset.reimport`, `asset.restore`,
-`asset.set`, `prefab.apply`, `project.set_settings`, `script.create`, `script.delete`, `script.write`, `ui.create`,
-`ui.edit`, `ui.generate`
+`asset.set`, `prefab.apply`, `project.move_scripts`, `project.set_settings`, `script.create`, `script.delete`,
+`script.write`, `ui.create`, `ui.edit`, `ui.generate`
 <!-- END GENERATED on-disk -->
 
 <!-- BEGIN GENERATED catalogue (python tools/generate_agent_skills.py) -->
-## 5. Catalogue (130 commands)
+## 5. Catalogue (131 commands)
 
 | Group | Commands |
 |---|---|
@@ -376,7 +376,7 @@ The commands that change the project's files (flag `on_disk`):
 | play | `pause`, `persist`, `persisted`, `resume`, `start`, `state`, `step`, `stop`, `unpersist` |
 | prefab | `apply`, `create`, `instantiate`, `revert`, `unpack` |
 | profiler | `frame_stats` |
-| project | `cancel_export`, `create`, `export`, `info`, `list_scenes`, `open`, `revoke_trust`, `save`, `set_settings`, `trust`, `trust_state` |
+| project | `cancel_export`, `create`, `export`, `info`, `list_scenes`, `move_scripts`, `open`, `revoke_trust`, `save`, `set_settings`, `trust`, `trust_state` |
 | reflection | `asset_types`, `components`, `type` |
 | render | `resolved_settings` |
 | scene | `close`, `get_hierarchy`, `info`, `new`, `open`, `query`, `save`, `save_as`, `set_settings` |

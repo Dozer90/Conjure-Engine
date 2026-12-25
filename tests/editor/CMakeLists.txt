@@ -74,6 +74,7 @@ set(CONJURE_EDITOR_TEST_SOURCES
     test_scene_view.cpp
     test_schema_validator.cpp
     test_screenshot_service.cpp
+    test_script_move.cpp
     test_script_source.cpp
     test_selection_set.cpp
     test_theme.cpp

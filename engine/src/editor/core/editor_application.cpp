@@ -316,6 +316,8 @@ namespace conjure::editor {
         mContext->set_trust(&mTrust);
         mContext->set_trust_prompt_enabled(can_ask_about_trust(options));
         mContext->set_unrecorded_prompt_enabled(run_by_a_person(options));
+        mContext->set_script_move_prompt_enabled(run_by_a_person(options));
+        mContext->look_for_old_scripts();
         mContext->set_system_dialogs_enabled(run_by_a_person(options));
         mContext->set_unattended(!options.execFile.empty() || !options.exportDirectory.empty());
         if (mContext->raise_trust_prompt(plan.unanswered)) {
@@ -610,6 +612,7 @@ namespace conjure::editor {
             load_user_configuration();
         } else {
             mContext->rebind(*engine);
+            mContext->look_for_old_scripts();
         }
         if (mContext->project() != nullptr) {
             repair_noted_export(mContext->project()->root_directory());

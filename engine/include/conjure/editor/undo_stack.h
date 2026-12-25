@@ -210,6 +210,12 @@ namespace conjure::editor {
             /// </summary>
             [[nodiscard]] bool keep_failed_step(bool afterUndo);
 
+            /// <summary>
+            /// Puts the cursor back after a popped step that had to wait: nothing changed, and it is no failed try, so
+            /// the step stays however often this happens.
+            /// </summary>
+            void put_back_step(bool afterUndo);
+
             void set_frozen(bool frozen) noexcept {
                 mFrozen = frozen;
             }

@@ -944,6 +944,7 @@ namespace {
     }
 
     constexpr const char *HISTORY_DIALOG = "undo_history";
+    constexpr const char *SCRIPT_MOVE_DIALOG = "move_scripts";
 
     /// <summary>
     /// Types 'text' into a number of the Undo history dialog, "steps" or "size". A click on a number that does not
@@ -6077,6 +6078,120 @@ TEST_SUITE("editor/ui/editor_workspace") {
 
     /*===========================================================================*/
     /*===========================================================================*/
+    // Scripts outside the assets folder (#424)
+
+    TEST_CASE("editor_workspace - an old project's scripts are offered for a move into the assets") {
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path root = editor.project_directory();
+        const auto write = [&root](const std::filesystem::path &file, std::string_view text) {
+            std::filesystem::create_directories((root / file).parent_path());
+            std::ofstream output(root / file, std::ios::binary | std::ios::trunc);
+            REQUIRE(output.is_open());
+            output << text;
+        };
+        for (int index = 0; index < 12; ++index) {
+            write(std::format("scripts/Mover{:02}.cs", index), std::format("class Mover{:02} {{ }}", index));
+        }
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope(math::vec2(1600.0f, 867.0f));
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        editor.context().set_script_move_prompt_enabled(true);
+        editor.context().look_for_old_scripts();
+        for (int frame = 0; frame < 3; ++frame) {
+            REQUIRE(popup_open(editor, workspace, scope, SCRIPT_MOVE_DIALOG));
+        }
+        CHECK(label_contains("Conjure only uses scripts in the assets folder. This project has 12 scripts in"));
+        CHECK(find_text(kit::widget_kind::TREE_ROW, "scripts/Mover00.cs") != nullptr);
+        // Ten rows and half of the next, then it scrolls.
+        CHECK(find_text(kit::widget_kind::TREE_ROW, "scripts/Mover10.cs") != nullptr);
+        CHECK(find_text(kit::widget_kind::TREE_ROW, "scripts/Mover11.cs") == nullptr);
+
+        SUBCASE("Not now leaves them, and the question goes") {
+            click_dialog_button(editor, workspace, scope, SCRIPT_MOVE_DIALOG, "cancel");
+            CHECK(std::filesystem::exists(root / "scripts" / "Mover00.cs"));
+            CHECK(editor.context().script_move_prompt() == nullptr);
+            CHECK(editor.context().undo().size() == 0);
+        }
+        SUBCASE("Move to assets/scripts moves them, and the scripts compile") {
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+            async_reply parked = {};
+            park_script_compile(editor, parked);
+#endif
+            click_dialog_button(editor, workspace, scope, SCRIPT_MOVE_DIALOG, "confirm");
+            CHECK(std::filesystem::exists(root / "assets" / "scripts" / "Mover11.cs"));
+            CHECK_FALSE(std::filesystem::exists(root / "scripts"));
+            CHECK(editor.context().undo().size() == 1);
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+            CHECK(parked.is_valid());
+            parked.fail(protocol_error_code::CANCELLED, "the case is over");
+            pump_answer(editor, workspace, scope);
+#endif
+        }
+        SUBCASE("a refusal stays in the question, which moves them once its reason is gone") {
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+            async_reply parked = {};
+            park_script_compile(editor, parked);
+#endif
+            editor.log().allow_errors();
+            write("assets/scripts/Mover03.cs", "// another");
+            click_dialog_button(editor, workspace, scope, SCRIPT_MOVE_DIALOG, "confirm");
+            REQUIRE(popup_open(editor, workspace, scope, SCRIPT_MOVE_DIALOG));
+            CHECK(label_contains("Nothing was moved: assets/scripts/Mover03.cs already exists with other content."));
+            CHECK(std::filesystem::exists(root / "scripts" / "Mover00.cs"));
+            std::filesystem::remove(root / "assets" / "scripts" / "Mover03.cs");
+            click_dialog_button(editor, workspace, scope, SCRIPT_MOVE_DIALOG, "confirm");
+            CHECK(std::filesystem::exists(root / "assets" / "scripts" / "Mover03.cs"));
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+            REQUIRE(parked.is_valid());
+            parked.fail(protocol_error_code::CANCELLED, "the case is over");
+            pump_answer(editor, workspace, scope);
+#endif
+        }
+        CHECK_FALSE(popup_open(editor, workspace, scope, SCRIPT_MOVE_DIALOG));
+    }
+
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    TEST_CASE("editor_workspace - Script errors waits behind the question about old scripts [scripting]") {
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path root = editor.project_directory();
+        (void) editor.ok("script.create", core::json::object({{"name", "Mover"}}));
+        std::filesystem::create_directories(root / "scripts");
+        std::filesystem::copy_file(root / "assets" / "scripts" / "Mover.cs", root / "scripts" / "Old.cs");
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope(math::vec2(1600.0f, 867.0f));
+        editor_test::ui_kit uiKit;
+        async_reply parked = {};
+        park_script_compile(editor, parked);
+        draw_frame(editor, workspace, scope);
+        click_menu(editor, workspace, scope, "Assets", "Compile scripts");
+        REQUIRE(parked.is_valid());
+
+        // The build answers before the question was drawn once.
+        editor.context().set_script_move_prompt_enabled(true);
+        editor.context().look_for_old_scripts();
+        core::json::document diagnostics = core::json::document::array();
+        diagnostics.push_back(compile_diagnostic("Mover.cs", 3, 1, true, "CS1002", "; expected"));
+        parked.fail(
+          protocol_error_code::COMPILE_FAILED,
+          "dotnet build exited with 1 (1 error(s))",
+          core::json::object({{"diagnostics", diagnostics}})
+        );
+        pump_answer(editor, workspace, scope);
+        CHECK_FALSE(popup_open(editor, workspace, scope, "script_errors"));
+        CHECK(popup_open(editor, workspace, scope, SCRIPT_MOVE_DIALOG));
+        for (int frame = 0; frame < 3; ++frame) {
+            draw_frame(editor, workspace, scope);
+        }
+        click_dialog_button(editor, workspace, scope, SCRIPT_MOVE_DIALOG, "cancel");
+        CHECK(popup_open(editor, workspace, scope, "script_errors"));
+    }
+#endif
+
+    /*===========================================================================*/
+    /*===========================================================================*/
     // Assets > Create > Script... and Compile scripts, the Script errors dialog (code sweep W5-EDITOR-MENUS-B)
 
     TEST_CASE("editor_workspace - New script writes the class named in its dialog and keeps a refusal in it") {
@@ -8333,6 +8448,101 @@ TEST_SUITE("editor/ui/editor_workspace") {
             renders.emplace_back(variant, dialog);
             click_dialog_button(editor, workspace, scope, dialogKey, "cancel");
             REQUIRE_FALSE(popup_open(editor, workspace, scope, dialogKey));
+        }
+        for (const auto &[variant, image] : renders) {
+            CAPTURE(variant);
+            const kit_test::golden_check check = kit_test::check_golden(golden, variant, image);
+            CHECK_MESSAGE(check.passed, check.message);
+        }
+    }
+#endif
+
+    // The question about the scripts of an old project (#424), drawn, cropped and compared as the dialogs of the undo
+    // limits above: with a list that scrolls, and with a refused move.
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("editor_workspace - the question about old scripts in Midnight at 100 and 150 % matches [kit_visual]") {
+        const std::filesystem::path fonts = editor_test::bundled_font_folder();
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path root = editor.project_directory();
+        const auto write = [&root](std::string_view file, std::string_view text) {
+            const std::filesystem::path path = root / file;
+            std::filesystem::create_directories(path.parent_path());
+            std::ofstream output(path, std::ios::binary | std::ios::trunc);
+            REQUIRE(output.is_open());
+            output << text;
+        };
+        imgui_frame_scope scope{};
+        kit::kit_context kit;
+        const kit::current_kit_scope current(kit);
+        kit.set_canary_enabled(true);
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        editor.context().set_script_move_prompt_enabled(true);
+        std::string golden = "";
+        bool isRefused = false;
+        SUBCASE("a list that scrolls") {
+            golden = "dialogs/move_scripts";
+            for (const std::string_view name : {
+              "Ball", "CameraOrbit", "Coin", "DayCycle", "Door", "HudLogic", "Mover", "PlayerController", "Score",
+              "Spawner", "enemies/Boss", "enemies/Slime",
+            }) {
+                write(std::format("scripts/{}.cs", name), "namespace Game;\n");
+            }
+        }
+        SUBCASE("a refused move") {
+            golden = "dialogs/move_scripts_refused";
+            isRefused = true;
+            write("scripts/CameraOrbit.cs", "namespace Game;\n");
+            write("scripts/PlayerController.cs", "namespace Game;\n");
+            write("assets/scripts/PlayerController.cs", "namespace Other;\n");
+        }
+        write("scripts/Game.csproj", "<Project>\n  <PropertyGroup />\n</Project>\n");
+        editor.log().allow_errors();
+
+        std::vector<std::pair<std::string, core::image>> renders = {};
+        for (const f32 scale : kit_test::GOLDEN_SCALES) {
+            CAPTURE(scale);
+            scope.set_display_size(math::vec2(std::floor(1280.0f * scale), std::floor(800.0f * scale)));
+            kit_test::show_builtin_theme(editor, kit, "Midnight", scale, fonts);
+            const math::vec2 away(-100000.0f, -100000.0f);
+            scope.set_mouse(away, false);
+            for (int frame = 0; frame < 3; ++frame) {
+                draw_frame(editor, workspace, scope);
+            }
+            editor.context().look_for_old_scripts();
+            for (int frame = 0; frame < 3; ++frame) {     // until its size settled, so that the click lands
+                REQUIRE(popup_open(editor, workspace, scope, SCRIPT_MOVE_DIALOG));
+            }
+            if (isRefused) {
+                click_dialog_button(editor, workspace, scope, SCRIPT_MOVE_DIALOG, "confirm");
+                REQUIRE(popup_open(editor, workspace, scope, SCRIPT_MOVE_DIALOG));
+            }
+            scope.set_mouse(away, false);
+            for (int frame = 0; frame < 8; ++frame) {
+                draw_frame(editor, workspace, scope);
+            }
+            CHECK(label_contains("Nothing was moved:") == isRefused);
+            const kit_test::frame_capture capture = kit_test::capture_frame(
+              kit.tokens().colour(kit::colour_token::PANEL)
+            );
+            CHECK(capture.stats.unknownTextures == 0);
+            CHECK(capture.stats.outOfRangeTriangles == 0);
+            CHECK(capture.stats.callbacksSkipped == 0);
+            const ImRect window = dialog_window(SCRIPT_MOVE_DIALOG)->Rect();
+            const core::image dialog = kit_test::crop(
+              capture.image,
+              kit::rect{math::vec2(window.Min.x, window.Min.y), math::vec2(window.Max.x, window.Max.y)}
+            );
+            REQUIRE_FALSE(dialog.is_empty());
+            const std::string variant = kit_test::golden_variant("midnight", scale);
+            const std::filesystem::path folder = kit_test::golden_output_root() / golden / variant;
+            std::error_code failure = {};
+            std::filesystem::create_directories(folder, failure);
+            REQUIRE_MESSAGE(!failure, failure.message());
+            CONJURE_CHECK_OK(dialog.save_png(folder / "review.png"));
+            renders.emplace_back(variant, dialog);
+            click_dialog_button(editor, workspace, scope, SCRIPT_MOVE_DIALOG, "cancel");
+            REQUIRE_FALSE(popup_open(editor, workspace, scope, SCRIPT_MOVE_DIALOG));
         }
         for (const auto &[variant, image] : renders) {
             CAPTURE(variant);

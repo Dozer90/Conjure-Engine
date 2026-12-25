@@ -212,7 +212,8 @@ ui/panels/             one file per panel; toolbar_panel is the fixed strip unde
    took place or rollback restored the settings. When this is the first command of a step, undo or redo
    leaves the scene clean and reports `blockedLabel` and `willSkip`. A second consecutive failure skips
    the whole entry, including any grouped changes, and warns in the Console. Any intervening history change
-   resets the retry. A partially executed step is discarded. Results and partial errors report the `applied`
+   resets the retry. A step that answers `BUSY` with nothing changed only waits, so it stays however often it is
+   tried. A partially executed step is discarded. Results and partial errors report the `applied`
    count, its `labels` and the `skipped` labels. Only the History panel sets `countSkipped` by default,
    so jumping to a row stops at the selected edit even when a skipped entry disappears.
    After a successful cook, `asset.import`, `asset.restore` and `asset.reimport` refresh the primary asset and
@@ -566,6 +567,16 @@ back to the per-subpath union. A property row's or group's label is one line: it
 (`text_cut::WORDS`), and `detail::reveal_label` (`kit/popups.cpp`) shows it whole in place while the pointer rests on
 it. The kit's tests are `tests/editor/kit/` (goldens labelled `kit_visual`, the conformance suite `kit_conformance`).
 Handbook: `docs/handbook/editor/widget-kit.md` ("Typography", "Icons").
+
+## Scripts of an old project
+
+Scripts lie in the project's assets (`conjure/engine/project_scripts.h`). Earlier editors kept them, `Game.csproj` and
+the build in `<project>/scripts`. `editor_context::look_for_old_scripts` runs when a project has opened: the window asks
+(`script_move_prompt`, drawn by the workspace), and a run without a person logs one warning. `project.move_scripts` is
+the only code that moves them. `src/editor/core/script_move.{h,cpp}` first plans the whole move and refuses it before the
+first write; a file that fails later takes the earlier ones back. `Game.csproj` goes last, so a move that was cut off is
+offered again and goes on. The undo step carries a hash of every file and leaves one that changed since where it is. The
+redo step carries them as well: it repeats the same move or refuses, since its undo knows no other files.
 
 ## Imports the start puts off
 

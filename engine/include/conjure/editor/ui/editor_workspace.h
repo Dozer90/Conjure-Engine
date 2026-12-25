@@ -315,6 +315,7 @@ namespace conjure::editor::ui {
             bool mSaveAsOpenRequested = false;          // open the dialog's popup on the next draw
             bool mScriptErrorsWaiting = false;          // Script errors is due once no other dialog is up
             bool mUnrecordedUnasked = false;            // Don't show this again, ticked in the question that is up
+            std::string mScriptMoveProblem = "";        // why the move in the question that is up was refused
 
             friend struct workspace_settings_bridge;
 
@@ -743,6 +744,13 @@ namespace conjure::editor::ui {
             /// The question about a change too large to undo ("Continue without undo?").
             /// </summary>
             void draw_unrecorded_prompt(editor_context &context);
+
+            /// <summary>
+            /// "Move the scripts into assets?" while the context's script_move_prompt() has something to move: the
+            /// files, the move itself (project.move_scripts, whose refusal the question shows) and "Not now". The
+            /// scripts are compiled once they were moved, as Assets > Compile scripts does.
+            /// </summary>
+            void draw_script_move_prompt(editor_context &context);
 
             /// <summary>
             /// The body of Edit > Preferences > Undo history. True when the dialog closes.

@@ -839,6 +839,31 @@ TEST_SUITE("editor/undo_stack") {
         CHECK_FALSE(stack.discard_at_cursor(false));
     }
 
+    TEST_CASE("undo_stack - a step that had to wait is put back however often it is tried") {
+        undo_stack stack = {};
+        stack.put_back_step(true);
+        stack.put_back_step(false);
+        CHECK(stack.cursor() == 0);
+        stack.record(replay_of("test.set", 1), inverse_of("test.set", 0), "set", 1, 0);
+        for (int press = 0; press < 3; ++press) {
+            CAPTURE(press);
+            REQUIRE(stack.pop_for_undo().has_value());
+            stack.put_back_step(true);
+            CHECK(stack.cursor() == 1);
+        }
+        // It was no failed try: the first one that fails still has its retry.
+        REQUIRE(stack.pop_for_undo().has_value());
+        CHECK(stack.keep_failed_step(true));
+        REQUIRE(stack.pop_for_undo().has_value());
+        for (int press = 0; press < 3; ++press) {
+            CAPTURE(press);
+            REQUIRE(stack.pop_for_redo().has_value());
+            stack.put_back_step(false);
+            CHECK(stack.cursor() == 0);
+        }
+        CHECK(stack.size() == 1);
+    }
+
     TEST_CASE("undo_stack - a failed step gets one retry after each intervening change") {
         undo_stack stack = {};
         CHECK_FALSE(stack.keep_failed_step(true));

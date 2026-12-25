@@ -322,6 +322,7 @@ namespace conjure::editor::ui {
         draw_save_as_modal(context);
         draw_dialogs(context);
         draw_trust_prompt(context);
+        draw_script_move_prompt(context);
         draw_unrecorded_prompt(context);
         draw_import_wait(context);
         // Last, over everything ImGui drew in the tab bars this frame (3.16.8).
@@ -561,7 +562,8 @@ namespace conjure::editor::ui {
     }
 
     bool editor_workspace::asks_person(const editor_context &context) noexcept {
-        return context.trust_prompt().has_value() || context.unrecorded_prompt().has_value();
+        return context.trust_prompt().has_value() || context.unrecorded_prompt().has_value() ||
+          context.script_move_prompt() != nullptr;
     }
 
     void editor_workspace::draw_unrecorded_prompt(editor_context &context) {
@@ -571,7 +573,7 @@ namespace conjure::editor::ui {
         // import keeps its progress and its Cancel until it is done.
         // So does a Quit or another action that is held for an answer of its own: replacing its question would drop it.
         const bool isDue = context.unrecorded_prompt().has_value() && !context.trust_prompt().has_value() &&
-          !assets_importing() && !mPending.has_value() && !mSaveAsPending;
+          context.script_move_prompt() == nullptr && !assets_importing() && !mPending.has_value() && !mSaveAsPending;
         if (isDue && !kit::is_popup_open(UNRECORDED_DIALOG_KEY)) {
             kit::open_popup(UNRECORDED_DIALOG_KEY);
         }

@@ -705,10 +705,12 @@ namespace conjure::editor {
                 const bool pair = wrapped.command == "editor.batch" && request.fileEdit != nullptr;
                 const bool unchanged = step.model_files_unchanged(*mContext, request.fileEdit, backwards) ||
                   (!pair && changed_nothing(wrapped, *response, step.applied));
+                // Nothing failed when the step only has to wait: the command's own sentence is all there is to say.
+                const bool isNotNow = unchanged && response->errorCode == protocol_error_code::BUSY;
                 return step_failure{
                   core::make_error(
                     unchanged ? response->errorCode : protocol_error_code::INTERNAL,
-                    std::string_view(message)
+                    std::string_view(isNotNow ? response->errorMessage : message)
                   ),
                   unchanged,
                 };

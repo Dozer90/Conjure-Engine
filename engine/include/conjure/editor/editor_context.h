@@ -58,6 +58,11 @@ namespace conjure::editor {
     class undo_payload_store;
 
     /// <summary>
+    /// The scripts an old project has outside its assets folder (editor/core/script_move.h).
+    /// </summary>
+    struct script_move_offer;
+
+    /// <summary>
     /// A request of the editor's own UI that was refused because its change is too large to undo
     /// (editor_context::raise_unrecorded_prompt).
     /// </summary>
@@ -280,6 +285,7 @@ namespace conjure::editor {
             core::json::document mOpenedRenderDefaults = {};        // see opened_render_defaults()
             std::optional<std::filesystem::path> mTrustPrompt = std::nullopt;   // the project the window asks about
             std::optional<unrecorded_request> mUnrecordedPrompt = std::nullopt; // the change the window asks about
+            std::unique_ptr<script_move_offer> mScriptMovePrompt{};             // the scripts the window offers to move
             std::filesystem::path mUserConfigDirectory = {};        // empty when none could be resolved
             editor_user_settings mUserSettings = {};
             bool mKeepsColumnWidths = false;                        // see keeps_column_widths()
@@ -340,6 +346,7 @@ namespace conjure::editor {
             bool mConsumerInstalled = false;
             bool mTrustPromptEnabled = false;           // a window is there to ask in (set by the application)
             bool mUnrecordedPromptEnabled = false;      // the same, for the question before a change without undo
+            bool mScriptMovePromptEnabled = false;      // the same, for the question about scripts outside the assets
             bool mSystemDialogs = false;                // a person may be shown the system's file picker
             bool mUnattended = false;                   // --exec or --export: nobody watches
 
@@ -768,6 +775,37 @@ namespace conjure::editor {
             void dismiss_unrecorded_prompt() noexcept {
                 mUnrecordedPrompt.reset();
             }
+
+            /*---------------------------------------------------------------*/
+            // Scripts outside the assets folder
+
+            /// <summary>
+            /// Whether the editor window asks its user before it moves the scripts of an old project into the assets
+            /// folder. The application turns it on for a session run by a person. Kept when the engine restarts.
+            /// </summary>
+            void set_script_move_prompt_enabled(bool enabled) noexcept {
+                mScriptMovePromptEnabled = enabled;
+            }
+
+            /// <summary>
+            /// Looks whether the open project has scripts or a Game.csproj where only earlier versions of the editor
+            /// used them. The window then asks "Move the scripts into assets?"; where nobody is asked, one warning
+            /// says how to move them. Nothing is moved here. The application calls this when a project has opened.
+            /// </summary>
+            void look_for_old_scripts();
+
+            /// <summary>
+            /// What the window offers to move; null when it asks nothing.
+            /// </summary>
+            [[nodiscard]] const script_move_offer *script_move_prompt() const noexcept {
+                return mScriptMovePrompt.get();
+            }
+
+            /// <summary>
+            /// Closes the question: for "Not now", which asks again when the project opens the next time, and once the
+            /// scripts were moved.
+            /// </summary>
+            void dismiss_script_move_prompt() noexcept;
 
             /*---------------------------------------------------------------*/
             // Project and scene state

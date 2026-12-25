@@ -101,6 +101,7 @@ class CONJURE_API editor_workspace
 <tr><td>private</td><td><code class="signature">m<wbr>Script<wbr>Errors<wbr>Waiting</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Script<wbr>Errors<wbr>Width</code></td><td><code class="signature"><a href="ui-editor-workspace-script-errors-width.html">script_errors_width</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Script<wbr>Message<wbr>Waiting</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Script<wbr>Move<wbr>Problem</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Script<wbr>Template</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-usize">usize</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Settings<wbr>Context</code></td><td><code class="signature"><span class="k">void</span> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Settings<wbr>Hook</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
@@ -605,6 +606,13 @@ class CONJURE_API editor_workspace
 
 <div class="function-declaration" id="function-draw-script-items-1"><pre><code><span class="k">void</span> draw_script_items(
     <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
+#### `draw_script_move_prompt` {#function-draw-script-move-prompt}
+
+<div class="function-declaration" id="function-draw-script-move-prompt-1"><pre><code><span class="k">void</span> draw_script_move_prompt(
+    <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
+<p>&quot;Move the scripts into assets?&quot; while the context&#x27;s <code>script_move_prompt()</code> has something to move: the files, the move itself (<code>project.move_scripts</code>, whose refusal the question shows) and &quot;Not now&quot;. The scripts are compiled once they were moved, as Assets &gt; Compile scripts does.</p>
 
 #### `draw_tab_menu` {#function-draw-tab-menu}
 

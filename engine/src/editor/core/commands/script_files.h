@@ -85,6 +85,16 @@ namespace conjure::editor::support {
     [[nodiscard]] std::string shown_path(const std::filesystem::path &path);
 
     /// <summary>
+    /// The path UTF-8 'text' spells.
+    /// </summary>
+    [[nodiscard]] std::filesystem::path path_from(std::string_view text);
+
+    /// <summary>
+    /// A file's bytes as text; nullopt when nothing is there. IO_ERROR when it cannot be read.
+    /// </summary>
+    [[nodiscard]] core::result<std::optional<std::string>> read_file_if_there(const std::filesystem::path &file);
+
+    /// <summary>
     /// Gives the scripts at 'assetPaths' that have no record one, and finds those that are back after they were
     /// deleted outside the editor. One that is gone is passed over. INVALID_STATE (core) naming each that cannot have
     /// a record, with the reason: no panel would show it.

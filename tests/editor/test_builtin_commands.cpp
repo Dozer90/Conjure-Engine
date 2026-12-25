@@ -61,6 +61,7 @@ namespace {
         "history.undo", "history.redo", "history.list", "history.clear",
         "console.read", "console.clear",
         "project.create", "project.open", "project.save", "project.info", "project.list_scenes", "project.set_settings",
+        "project.move_scripts",
         "project.export", "project.cancel_export", "project.trust", "project.revoke_trust", "project.trust_state",
         "scene.new", "scene.open", "scene.save", "scene.save_as", "scene.close", "scene.info", "scene.query",
         "scene.get_hierarchy", "scene.set_settings",
@@ -213,10 +214,10 @@ TEST_SUITE("editor/builtin_commands") {
         register_builtin_commands(registry);
         // Every undoable command whose effect lives in the project's files and whose inverse and replay touch no
         // scene state. prefab.create is not one: its inverse unpacks an entity (it is editing-only instead).
-        const std::array<std::string_view, 15> onDisk = {
+        const std::array<std::string_view, 16> onDisk = {
             "asset.import", "asset.create_folder", "asset.delete", "asset.create_material", "asset.set",
             "asset.restore", "asset.reimport", "prefab.apply", "project.set_settings", "script.create", "script.write",
-            "script.delete", "ui.create", "ui.edit", "ui.generate",
+            "script.delete", "ui.create", "ui.edit", "ui.generate", "project.move_scripts",
         };
         for (const command_descriptor *descriptor : registry.descriptors()) {
             bool expected = false;
