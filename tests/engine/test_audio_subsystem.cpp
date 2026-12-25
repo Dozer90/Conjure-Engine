@@ -20,6 +20,7 @@
 #include "conjure/core/string_id.h"
 #include "conjure/core/types.h"
 #include "conjure/core/uuid.h"
+#include "conjure/core/vfs/memory_file_system.h"
 #include "conjure/ecs/command_buffer.h"
 #include "conjure/ecs/component_registry.h"
 #include "conjure/ecs/world.h"
@@ -27,6 +28,7 @@
 #include "conjure/engine/engine_config.h"
 #include "conjure/scene/scene.h"
 #include "conjure/scene/scene_manager.h"
+#include "conjure/scene/scene_serializer.h"
 #include "engine/subsystems/audio_components.h"
 #include "engine/subsystems/audio_subsystem.h"
 
@@ -417,6 +419,208 @@ TEST_SUITE("engine/audio_subsystem") {
         }
         CHECK_FALSE(engine.is_valid(keptVoice));
         CHECK(engine.active_voice_count() == 0);
+    }
+
+    TEST_CASE("regression - #428 switching an emitter or its parent off gives back its voice and resets playback") {
+        audio_fixture fixture = {};
+        scene::scene &active = fixture.app.context().scenes->active();
+        audio::audio_engine &engine = *fixture.app.context().audio;
+        const auto parent = active.create_entity(core::string_id("parent"));
+        CONJURE_REQUIRE_OK(parent);
+        const ecs::entity speaker = fixture.add_source("speaker", [](audio::audio_source &source) {
+            source.loop = true;
+        });
+        CONJURE_REQUIRE_OK(active.set_parent(speaker, parent.value()));
+        ecs::entity toggle = speaker;
+        SUBCASE("the object itself") {}
+        SUBCASE("an ancestor") {
+            toggle = parent.value();
+        }
+
+        CONJURE_REQUIRE_OK(fixture.app.step_frame());
+        CONJURE_REQUIRE_OK(fixture.app.step_frame());
+        const audio::voice_id first = fixture.source(speaker).handle.voice;
+        const auto playing = engine.voice(first);
+        REQUIRE(playing.has_value());
+        CHECK(playing->cursorFrames > 0);
+
+        CONJURE_REQUIRE_OK(active.set_enabled(toggle, false));
+        CONJURE_REQUIRE_OK(fixture.app.step_frame());
+        CHECK_FALSE(fixture.source(speaker).isPlaying);
+        CHECK(fixture.source(speaker).handle == audio::source_handle{});
+        CHECK(fixture.subsystem->owned_voice_count() == 0);
+        CONJURE_REQUIRE_OK(fixture.app.step_frame());
+        CHECK_FALSE(engine.is_valid(first));
+        CHECK(engine.active_voice_count() == 0);
+
+        CONJURE_REQUIRE_OK(active.set_enabled(toggle, true));
+        CONJURE_REQUIRE_OK(fixture.app.step_frame());
+        const audio::voice_id second = fixture.source(speaker).handle.voice;
+        CHECK(second != first);
+        const auto restarted = engine.voice(second);
+        REQUIRE(restarted.has_value());
+        CHECK(restarted->cursorFrames == 0);
+        CHECK(fixture.source(speaker).isPlaying);
+
+        // Both tags, then just the other one: removing one reason to be silent cannot restart the loop.
+        CONJURE_REQUIRE_OK(active.set_enabled(parent.value(), false));
+        CONJURE_REQUIRE_OK(active.set_enabled(speaker, false));
+        CONJURE_REQUIRE_OK(fixture.app.step_frame());
+        CONJURE_REQUIRE_OK(active.set_enabled(toggle, true));
+        CONJURE_REQUIRE_OK(fixture.app.step_frame());
+        CHECK_FALSE(fixture.source(speaker).isPlaying);
+        CHECK(engine.active_voice_count() == 0);
+    }
+
+    TEST_CASE("regression - #428 a held start cannot replay a discarded request from a disabled subtree") {
+        audio_fixture fixture = {};
+        scene::scene &active = fixture.app.context().scenes->active();
+        const auto parent = active.create_entity(core::string_id("Room"));
+        CONJURE_REQUIRE_OK(parent);
+        const ecs::entity speaker = fixture.add_source("Bell", [](audio::audio_source &source) {
+            source.playOnStart = false;
+            source.loop = true;
+            source.playbackRequest = audio::audio_playback_request::PLAY;
+        });
+        CONJURE_REQUIRE_OK(active.set_parent(speaker, parent.value()));
+        fixture.step();
+        REQUIRE(fixture.source(speaker).isPlaying);
+        CONJURE_REQUIRE_OK(active.set_enabled(parent.value(), false));
+        fixture.app.context().audioStartsHeld = true;
+        fixture.source(speaker).playbackRequest = audio::audio_playback_request::PLAY;
+        log_capture logs = {};
+        fixture.step(2);
+        CHECK(count_warnings(logs, "'Bell' is asked to play") == 1);
+        CHECK(fixture.source(speaker).playbackRequest == audio::audio_playback_request::NONE);
+        CHECK_FALSE(fixture.source(speaker).isPlaying);
+        CONJURE_REQUIRE_OK(active.set_enabled(parent.value(), true));
+        fixture.app.context().audioStartsHeld = false;
+        fixture.step();
+        CHECK_FALSE(fixture.source(speaker).isPlaying);
+        fixture.source(speaker).playbackRequest = audio::audio_playback_request::PLAY;
+        fixture.step();
+        CHECK(fixture.source(speaker).isPlaying);
+    }
+
+    TEST_CASE("regression - #428 dropped requests are tracked by object even after a rename or a scene change") {
+        audio_fixture fixture = {};
+        scene::scene &active = fixture.app.context().scenes->active();
+        const auto addOff = [&]() {
+            const ecs::entity entity = fixture.add_source("Bell", [](audio::audio_source &source) {
+                source.playOnStart = false;
+            });
+            CONJURE_REQUIRE_OK(active.set_enabled(entity, false));
+            return entity;
+        };
+        const ecs::entity first = addOff();
+        log_capture logs = {};
+        const auto request = [&](ecs::entity entity) {
+            fixture.source(entity).playbackRequest = audio::audio_playback_request::PLAY;
+            fixture.step();
+            CHECK(fixture.subsystem->stats().requestsHandled == 0);
+            CHECK(fixture.source(entity).playbackRequest == audio::audio_playback_request::NONE);
+            CHECK_FALSE(fixture.source(entity).isPlaying);
+        };
+        request(first);
+        CHECK(count_warnings(logs, "'Bell' is asked to play") == 1);
+        SUBCASE("a rename keeps the interval and a new interval uses the current fallback name") {
+            CONJURE_REQUIRE_OK(active.set_name(first, {}));
+            request(first);
+            CHECK(count_warnings(logs, "is asked to play") == 1);
+            CONJURE_REQUIRE_OK(active.set_enabled(first, true));
+            fixture.step();
+            CONJURE_REQUIRE_OK(active.set_enabled(first, false));
+            request(first);
+            CHECK(count_warnings(logs, "'entity " + std::to_string(first.index) + "' is asked to play") == 1);
+        }
+        SUBCASE("objects with matching names are independent") {
+            const ecs::entity second = addOff();
+            request(second);
+            request(first);
+            CHECK(count_warnings(logs, "'Bell' is asked to play") == 2);
+        }
+        SUBCASE("replacing the scene can reuse a slot") {
+            active.clear();
+            const ecs::entity replacement = addOff();
+            REQUIRE(replacement.index == first.index);
+            REQUIRE(replacement.generation != first.generation);
+            request(replacement);
+            CHECK(count_warnings(logs, "'Bell' is asked to play") == 2);
+            request(replacement);
+            CHECK(count_warnings(logs, "'Bell' is asked to play") == 2);
+        }
+    }
+
+    TEST_CASE("regression - #428 switching off keeps a one-shot entity and rearms even a finished sound") {
+        audio_fixture fixture = {};
+        scene::scene &active = fixture.app.context().scenes->active();
+        const ecs::entity once = fixture.add_source("once", [](audio::audio_source &source) {
+            source.oneShot = true;
+        });
+        const ecs::entity plain = fixture.add_source("plain", [](audio::audio_source &) {});
+        CONJURE_REQUIRE_OK(fixture.app.step_frame());
+        REQUIRE(fixture.source(once).isPlaying);
+        CONJURE_REQUIRE_OK(active.set_enabled(once, false));
+        for (u32 frame = 0; frame < 10; ++frame) {
+            CAPTURE(frame);
+            CONJURE_REQUIRE_OK(fixture.app.step_frame());
+        }
+        REQUIRE(fixture.app.context().world->is_alive(once));
+        CHECK_FALSE(fixture.source(once).isPlaying);
+        CHECK_FALSE(fixture.source(plain).isPlaying);
+        CHECK(fixture.source(plain).handle.started_once());
+        CONJURE_REQUIRE_OK(active.set_enabled(plain, false));
+        CONJURE_REQUIRE_OK(fixture.app.step_frame());
+        CONJURE_REQUIRE_OK(active.set_enabled(plain, true));
+        CONJURE_REQUIRE_OK(active.set_enabled(once, true));
+        CONJURE_REQUIRE_OK(fixture.app.step_frame());
+        CHECK(fixture.source(plain).isPlaying);
+        CHECK(fixture.source(once).isPlaying);
+    }
+
+    TEST_CASE("regression - #428 a source saved off starts only when its object is switched on") {
+        audio_fixture fixture = {};
+        scene::scene_manager &scenes = *fixture.app.context().scenes;
+        const ecs::entity speaker = fixture.add_source("speaker", [](audio::audio_source &) {});
+        CONJURE_REQUIRE_OK(scenes.active().set_enabled(speaker, false));
+        core::vfs::memory_file_system files = {};
+        CONJURE_REQUIRE_OK(scene::scene_serializer::save_scene_file(scenes.active(), files, "silent.scene.json"));
+        CONJURE_REQUIRE_OK(scenes.load_file(files, "silent.scene.json"));
+        const ecs::entity loaded = scenes.active().find_path("speaker");
+        REQUIRE_FALSE(loaded.is_null());
+        CONJURE_REQUIRE_OK(fixture.app.step_frame());
+        CHECK_FALSE(fixture.source(loaded).isPlaying);
+        CHECK(fixture.subsystem->owned_voice_count() == 0);
+        CONJURE_REQUIRE_OK(scenes.active().set_enabled(loaded, true));
+        CONJURE_REQUIRE_OK(fixture.app.step_frame());
+        CHECK(fixture.source(loaded).isPlaying);
+    }
+
+    TEST_CASE("regression - #428 the first listener on an enabled object hears the scene") {
+        audio_fixture fixture = {};
+        scene::scene &active = fixture.app.context().scenes->active();
+        const auto parent = active.create_entity(core::string_id("parent"));
+        CONJURE_REQUIRE_OK(parent);
+        const ecs::entity first = fixture.add_listener("first", 0.25f);
+        ecs::entity toggle = first;
+        SUBCASE("the listener itself") {}
+        SUBCASE("the listener's parent") {
+            CONJURE_REQUIRE_OK(active.set_parent(first, parent.value()));
+            toggle = parent.value();
+        }
+        // Create the off archetype before adding the fallback so iteration reaches it first.
+        CONJURE_REQUIRE_OK(active.set_enabled(toggle, false));
+        const ecs::entity second = fixture.add_listener("second", 0.75f);
+        CONJURE_REQUIRE_OK(active.set_tag(second, core::string_id("fallback")));
+        CONJURE_REQUIRE_OK(fixture.app.step_frame());
+        CHECK(fixture.subsystem->stats().listenerSeen);
+        CHECK(fixture.app.context().audio->listener().gain == 0.75f);
+        CONJURE_REQUIRE_OK(active.set_enabled(second, false));
+        CONJURE_REQUIRE_OK(fixture.app.step_frame());
+        CHECK_FALSE(fixture.subsystem->stats().listenerSeen);
+        CONJURE_REQUIRE_OK(active.set_enabled(toggle, true));
+        CONJURE_REQUIRE_OK(fixture.app.step_frame());
+        CHECK(fixture.app.context().audio->listener().gain == 0.25f);
     }
 
     TEST_CASE("audio_subsystem - a game that pauses its simulation still starts sounds") {

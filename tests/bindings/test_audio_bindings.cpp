@@ -13,6 +13,7 @@
 #include "conjure/audio/clip_asset.h"
 #include "conjure/audio/components.h"
 #include "conjure/audio/null_backend.h"
+#include "conjure/audio/voice.h"
 #include "conjure/bindings/bindings_error.h"
 #include "conjure/bindings/marshal.h"
 #include "conjure/core/hash.h"
@@ -20,10 +21,15 @@
 #include "conjure/engine/application.h"
 #include "conjure/scene/scene.h"
 #include "conjure/scene/scene_manager.h"
+#include "conjure/scripting/native_api.h"
+#include "conjure/scripting/null_script_host.h"
+#include "conjure/scripting/script_host.h"
+#include "conjure/scripting/script_runtime.h"
 #include "engine/subsystems/audio_components.h"
 
 #include <limits>
 #include <memory>
+#include <utility>
 #include <vector>
 
 // audio_* (docs/design/15_bindings.md 10, B8, R50): the entity entries write playbackRequest, engine.audio_sync
@@ -197,6 +203,100 @@ TEST_SUITE("bindings/audio_bindings") {
         CONJURE_REQUIRE_OK(app->step_frame());
         CHECK(api.audio_is_playing(speaker.value().to_u64()) == 0);
         CHECK(app->context().audio->active_voice_count() == 0);
+        app->shutdown();
+    }
+
+    TEST_CASE("regression - #428 Play sees the enabled state after a script query closes") {
+        std::unique_ptr<engine::application> app = make_app(headless_config());
+        CONJURE_REQUIRE_OK(app->initialise());
+        auto &runtime = CONJURE_REQUIRE_NOT_NULL(app->context().scripting);
+        conjure_native_api &api = runtime.native_api();
+        scene::scene &active = app->context().scenes->active();
+        const auto speaker = active.create_entity(core::string_id("speaker"));
+        CONJURE_REQUIRE_OK(speaker);
+        const u64 id = speaker.value().to_u64();
+        const auto cooked = audio::cook_clip(make_test_wav(), audio::clip_import_settings{});
+        CONJURE_REQUIRE_OK(cooked);
+        const assets::cooked_blob_header header = {
+            .type = assets::asset_type_traits<audio::audio_clip>::id(),
+            .typeVersion = 1,
+            .importerVersion = 1,
+            .id = test_uuid(3)
+        };
+        auto memory = std::make_unique<assets::memory_asset_source>();
+        memory->add(assets::make_cooked_blob(header, {}, cooked.value()), "assets://audio/tone.wav");
+        app->context().assets->add_source(std::move(memory));
+        {
+            const auto loaded = app->context().assets->load_blocking(header.id);
+            CONJURE_REQUIRE_OK(loaded);
+            const audio::audio_source source = {
+                .clip = app->context().assets->bind<audio::audio_clip>(header.id),
+                .loop = true,
+                .playOnStart = false
+            };
+            CONJURE_REQUIRE_OK(app->context().world->add<audio::audio_source>(speaker.value(), source));
+            log_capture logs = {};
+            CHECK(api.entity_set_enabled(id, 0) == 0);
+            CHECK(api.audio_play(id) == 0);
+            CONJURE_REQUIRE_OK(app->step_frame());
+            CHECK(api.audio_is_playing(id) == 0);
+            CHECK(logs.count(core::log_level::WARN) == 1);
+            CHECK(api.audio_play(id) == 0);
+            CONJURE_REQUIRE_OK(app->step_frame());
+            CHECK(api.audio_is_playing(id) == 0);
+            CHECK(logs.count(core::log_level::WARN) == 1);
+
+            auto &host = static_cast<scripting::null_script_host &>(runtime.host());
+            const u32 type = active.ids().localTransform.value;
+            const auto insideQuery = [&](const auto &body) {
+                bool queued = false;
+                host.set_phase_hook([&](scripting::script_phase, f32) {
+                    conjure_query_scope scope = {};
+                    if (api.query_begin(&type, 1, nullptr, 0, &scope) != 0) {
+                        return;
+                    }
+                    body();
+                    api.query_end(scope.scope_id);
+                    queued = true;
+                });
+                runtime.run_phase(scripting::script_phase::UPDATE, 1.0f / 60.0f);
+                host.set_phase_hook({});
+                REQUIRE(queued);
+            };
+            insideQuery([&] {
+                CHECK(api.entity_set_enabled(id, 1) == 0);
+                CHECK(api.entity_is_enabled(id) == 0);
+                CHECK(api.audio_play(id) == 0);
+            });
+            CONJURE_REQUIRE_OK(app->step_frame());
+            CHECK(api.audio_is_playing(id) == 1);
+            CHECK(logs.count(core::log_level::WARN) == 1);
+
+            // Object switches have no per-toggle observer. Both routes leave the same loop at SYNC.
+            const auto voice = [&] {
+                const auto *live = app->context().world->get<audio::audio_source>(speaker.value());
+                return CONJURE_REQUIRE_NOT_NULL(live).handle.voice;
+            };
+            const audio::voice_id first = voice();
+            CHECK(api.entity_set_enabled(id, 0) == 0);
+            CHECK(api.entity_set_enabled(id, 1) == 0);
+            CONJURE_REQUIRE_OK(app->step_frame());
+            CHECK(voice() == first);
+            insideQuery([&] {
+                CHECK(api.entity_set_enabled(id, 0) == 0);
+                CHECK(api.entity_set_enabled(id, 1) == 0);
+            });
+            CONJURE_REQUIRE_OK(app->step_frame());
+            CHECK(voice() == first);
+            CHECK(api.entity_set_enabled(id, 0) == 0);
+            CONJURE_REQUIRE_OK(app->step_frame());
+            CHECK(api.audio_is_playing(id) == 0);
+            CHECK(api.entity_set_enabled(id, 1) == 0);
+            CHECK(api.audio_play(id) == 0);
+            CONJURE_REQUIRE_OK(app->step_frame());
+            CHECK(api.audio_is_playing(id) == 1);
+            CHECK(voice() != first);
+        }
         app->shutdown();
     }
 
