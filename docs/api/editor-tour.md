@@ -420,7 +420,10 @@ and lights. Dragging the model into the scene places this prefab, also when you 
 Each mesh can show eight materials on one entity. If a mesh needs more, look under that entity in the
 Hierarchy. For example, a `Rig` with 20 different materials keeps the first eight on `Rig`, the next eight
 on `Rig part 2`, and the last four on `Rig part 3`. Select the child to change its materials in the Inspector.
-Copies already in your scenes keep their old appearance until you update them.
+Copies already in your scenes keep their old appearance. To add the new children, right-click the model
+in the Assets panel and choose **Reimport**. Once the editor updates the prefab, select the top object of each
+copy and press **Revert** in the Inspector. This keeps the top object's name, position, rotation and scale
+but discards other edits to that copy, including changes to its children.
 
 - **A model without a prefab,** for example one you copied into the folder with your file manager, gets one when you
   drag it into the scene. Or right-click it and choose **Create prefab**. That item is greyed while the game plays, and
