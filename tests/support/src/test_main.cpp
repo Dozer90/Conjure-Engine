@@ -68,6 +68,10 @@ namespace {
 
     // Only a real run calls test_run_end. A discovery query with an empty result is legitimate.
     bool sNoMatchingCases = false;
+#if defined(CONJURE_TEST_DOTNET_LAST)
+    // --no-exitcode can make a failed run return zero. Report the actual verdict either way.
+    bool sLastRunFailed = false;
+#endif
 
     class conjure_listener final : public doctest::IReporter {
         public:
@@ -80,6 +84,9 @@ namespace {
             void test_run_end(const doctest::TestRunStats &stats) override {
                 // doctest counts matched cases before applying the first/last range of a shard.
                 sNoMatchingCases = stats.numTestCasesPassingFilters == 0;
+#if defined(CONJURE_TEST_DOTNET_LAST)
+                sLastRunFailed = stats.numTestCasesFailed != 0;
+#endif
             }
 
             void test_case_start(const doctest::TestCaseData &) override {
@@ -321,6 +328,61 @@ namespace {
         }
         return parsed;
     }
+
+#if defined(CONJURE_TEST_DOTNET_LAST)
+    // Only split a whole console run. A positive case filter would combine with the second filter by OR,
+    // first/last would select two shards, and a reporter or output file may require a single document.
+    bool whole_console_run(const parsed_arguments &parsed) {
+        if (parsed.listing || parsed.environment.isolatedProcess || parsed.caseFilter != nullptr) {
+            return false;
+        }
+        for (usize index = 1; index < parsed.doctestArguments.size(); ++index) {
+            std::string_view option(parsed.doctestArguments[index]);
+            while (option.starts_with('-')) {
+                option.remove_prefix(1);
+            }
+            if (option.starts_with("dt-")) {
+                option.remove_prefix(3);
+            }
+            if (option.starts_with("first=") || option.starts_with("f=") || option.starts_with("last=")
+              || option.starts_with("l=") || option.starts_with("reporters=") || option.starts_with("r=")
+              || option.starts_with("out=") || option.starts_with("o=") || option.starts_with("abort-after=")
+              || option.starts_with("aa=")) {
+                return false;
+            }
+        }
+        return true;
+    }
+#endif
+
+    int run_tests(const parsed_arguments &parsed) {
+        const int count = static_cast<int>(parsed.doctestArguments.size());
+        doctest::Context context(count, parsed.doctestArguments.data());
+        warm_info_stack(INFO_STACK_WARM_DEPTH);
+#if defined(CONJURE_TEST_DOTNET_LAST)
+        if (!context.shouldExit() && whole_console_run(parsed)) {
+            // The CLR stays loaded until process exit. Apply the requested ordering within each group.
+            // Run the second group even on failure and preserve failures from either one.
+            std::fputs("Running native cases first, then [dotnet] cases in this process.\n", stderr);
+            context.addFilter("test-case-exclude", "*[dotnet]*");
+            const int nativeResult = context.run();
+            const bool nativeFailed = sLastRunFailed;
+            doctest::Context managed(count, parsed.doctestArguments.data());
+            managed.addFilter("test-case", "*[dotnet]*");
+            const int managedResult = managed.run();
+            const bool managedFailed = sLastRunFailed;
+            std::fprintf(
+              stderr,
+              "Native %s | [dotnet] %s | Overall %s\n",
+              nativeFailed ? "FAIL" : "PASS",
+              managedFailed ? "FAIL" : "PASS",
+              nativeFailed || managedFailed ? "FAIL" : "PASS"
+            );
+            return nativeResult != 0 ? nativeResult : managedResult;
+        }
+#endif
+        return context.run();
+    }
 }
 
 
@@ -351,10 +413,7 @@ int main(int argc, char **argv) {
         std::fflush(stderr);
     }
 
-    doctest::Context context(static_cast<int>(parsed.doctestArguments.size()), parsed.doctestArguments.data());
-
-    warm_info_stack(INFO_STACK_WARM_DEPTH);
-    const int result = context.run();
+    const int result = run_tests(parsed);
 
     core::log::flush();
     if (parsed.caseFilter != nullptr && sNoMatchingCases) {

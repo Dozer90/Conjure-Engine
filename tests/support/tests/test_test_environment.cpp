@@ -6,10 +6,14 @@
 
 #include "conjure/core/platform_detect.h"
 #include "conjure/core/process.h"
+#include "conjure/core/result.h"
+#include "conjure/core/types.h"
 
 #include <filesystem>
 #include <string>
+#include <string_view>
 #include <system_error>
+#include <utility>
 
 using namespace conjure;
 using namespace conjure::core;
@@ -47,6 +51,38 @@ namespace {
           {"-tc=support_child - downloaded assets precondition", "--conjure-isolated"},
           {{"CONJURE_TEST_DOWNLOADED_ASSET_ROOT", root.string()}}
         );
+    }
+
+    process_result run_split_child(std::string option = {}) {
+        process_desc desc = {
+            .executable = CONJURE_SUPPORT_SPLIT_CHILD_PATH,
+            .arguments = {"--order-by=file", "--no-colors"},
+            .environment = {{"CONJURE_TEST_ISOLATED", ""}, {"CONJURE_TEST_SEED", ""}, {"CONJURE_TEST_THREADS", ""}},
+            .timeoutSeconds = 120.0
+        };
+        if (!option.empty()) {
+            desc.arguments.push_back(std::move(option));
+        }
+        result<process_result> finished = process::run(desc);
+        CONJURE_REQUIRE_OK(finished);
+        REQUIRE_FALSE(finished->timedOut);
+        std::erase(finished->standardError, '\r');
+        return std::move(finished).value();
+    }
+
+    void check_visits(const process_result &run, int exitCode, std::string_view expected) {
+        CAPTURE(run.standardError);
+        CHECK(run.exitCode == exitCode);
+        const usize first = run.standardError.find("ran ");
+        REQUIRE(first != std::string::npos);
+        CHECK(std::string_view(run.standardError).substr(first) == expected);
+    }
+
+    void check_once(std::string_view output, std::string_view marker) {
+        CAPTURE(marker);
+        const usize first = output.find(marker);
+        REQUIRE(first != std::string_view::npos);
+        CHECK(output.find(marker, first + 1) == std::string_view::npos);
     }
 }
 
@@ -227,6 +263,50 @@ TEST_SUITE("testing/test_environment") {
         CHECK(run_support_child({"--list-test-cases", "-tc=missing*"}).exitCode == 0);
         CHECK(run_support_child({"--dt-count", "--dt-test-case=missing*"}).exitCode == 0);
         CHECK(run_support_child({"-tc=support_child - passes", "--first=2"}).exitCode == 0);
+    }
+
+    TEST_CASE("regression - #370 the native group runs first and either group can fail the whole run") {
+        check_visits(
+          run_split_child(),
+          1,
+          "ran native pass\nran native fail\nran managed pass\nran managed fail\n"
+          "Native FAIL | [dotnet] FAIL | Overall FAIL\n"
+        );
+        check_visits(
+          run_split_child("-tce=*managed fails*"),
+          1,
+          "ran native pass\nran native fail\nran managed pass\nNative FAIL | [dotnet] PASS | Overall FAIL\n"
+        );
+        check_visits(
+          run_split_child("-tce=*native fails*"),
+          1,
+          "ran native pass\nran managed pass\nran managed fail\nNative PASS | [dotnet] FAIL | Overall FAIL\n"
+        );
+        check_visits(
+          run_split_child("-tce=*fails*"),
+          0,
+          "ran native pass\nran managed pass\nNative PASS | [dotnet] PASS | Overall PASS\n"
+        );
+    }
+
+    TEST_CASE("regression - #370 only direct whole runs split into two groups") {
+        const process_result filtered = run_split_child("-tc=*passes*");
+        check_visits(filtered, 0, "ran managed pass\nran native pass\n");
+        check_once(filtered.standardOutput, "[doctest] Status:");
+
+        const process_result isolated = run_split_child("--conjure-isolated");
+        check_visits(isolated, 1, "ran managed pass\nran native pass\nran managed fail\nran native fail\n");
+        check_once(isolated.standardOutput, "[doctest] Status:");
+
+        const process_result listed = run_split_child("--list-test-cases");
+        CHECK(listed.exitCode == 0);
+        CHECK(listed.standardError.empty());
+        constexpr const char *NAMES[] = {
+            "managed passes [dotnet]", "native passes", "managed fails [dotnet]", "native fails"
+        };
+        for (const char *name : NAMES) {
+            check_once(listed.standardOutput, std::string("split_child - ") + name);
+        }
     }
 
     TEST_CASE("test_main - listing test cases prints nothing but the list") {

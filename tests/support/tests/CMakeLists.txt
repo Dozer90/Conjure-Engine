@@ -10,6 +10,13 @@ conjure_add_test_executable(conjure_support_child
         support_child.cpp
 )
 
+# Exercise the Linux bindings runner on every host, without requiring a CLR or registering its deliberate failures.
+conjure_add_test_executable(conjure_support_split_child
+    SOURCES
+        support_split_child.cpp
+)
+target_compile_definitions(conjure_support_split_child PRIVATE CONJURE_TEST_DOTNET_LAST=1)
+
 conjure_add_test_module(support
     SOURCES
         support_child_runner.h
@@ -33,9 +40,10 @@ conjure_add_test_module(support
         support
 )
 
-add_dependencies(conjure_support_tests conjure_support_child)
+add_dependencies(conjure_support_tests conjure_support_child conjure_support_split_child)
 target_compile_definitions(conjure_support_tests PRIVATE
     CONJURE_SUPPORT_CHILD_PATH="$<PATH:CMAKE_PATH,NORMALIZE,$<TARGET_FILE:conjure_support_child>>"
+    CONJURE_SUPPORT_SPLIT_CHILD_PATH="$<PATH:CMAKE_PATH,NORMALIZE,$<TARGET_FILE:conjure_support_split_child>>"
 )
 
 # On Linux, the self-tests of tracked_global_new.cpp load two builds of one small shared library and run work

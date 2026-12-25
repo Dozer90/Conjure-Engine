@@ -83,6 +83,11 @@ target_compile_definitions(conjure_bindings_tests PRIVATE
     CONJURE_BINDINGS_TEST_EXCLUSIONS_FILE="$<PATH:CMAKE_PATH,NORMALIZE,${bindingsExclusionsFile}>"
 )
 if(TARGET conjure_managed_sdk AND TARGET conjure_managed_test_scripts_v1)
+    # A CLR left running in this process can free a block inside a later headless_engine guard (#370).
+    # Keep the allocator and every guard unchanged. In a whole-program run, load the CLR last.
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        target_compile_definitions(conjure_bindings_tests PRIVATE CONJURE_TEST_DOTNET_LAST=1)
+    endif()
     add_dependencies(conjure_bindings_tests conjure_managed_sdk conjure_managed_test_scripts_v1)
     target_compile_definitions(conjure_bindings_tests PRIVATE
         CONJURE_BINDINGS_HAS_DOTNET=1
