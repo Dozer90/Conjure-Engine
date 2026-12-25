@@ -1354,7 +1354,8 @@ bindings::scripting_bindings_subsystem)`, `layers().push_layer(game_layer)`, `in
 |---|---|---|---|
 | Main | `application` | event pump, phase orchestration, all structural world changes, scripting host calls, `MAIN_THREAD`/`EXCLUSIVE` systems, ImGui, layer callbacks, `executeCommandList` + present, swapchain resize, device resource creation | direct calls; executes jobs while waiting, except LOW jobs it does not wait for (D2; amended 2026-12-11, code sweep F134) |
 | Job workers (`workerCount`) | `core::jobs::job_system` | `PARALLEL` systems over chunks, Jolt step jobs (adapter implements `JPH::JobSystem`: `GetMaxConcurrency`, `CreateJob(s)`, `QueueJob(s)`, `FreeJob`, barriers via `JPH::JobSystemWithBarrier`), parallel NVRHI command-list recording, async asset IO/decode | `job_system` counters only |
-| Audio callback | miniaudio inside the `audio` backend | mixing | lock-free command queue owned by `audio` |
+| Audio refill (`audio-refill`) | One `core::jobs::dedicated_thread` per live `audio_engine` | Keeps playing streams supplied during game loop stalls. Priming and seeks stay on jobs. Null output uses no refill thread (`12_audio.md` A18). | Exclusive decoder ownership transferred with atomics, one ring per stream |
+| Audio callback | miniaudio inside the `audio` backend | mixing | lock-free command queue and stream rings owned by `audio` |
 | (no thread) File watcher | `assets` | the polling stat pass runs as a LOW job, so a frame's wait on the main thread never runs it (D2; amended 2026-12-11, code sweep F134); `hot_reload_controller::update` polls its result on main (R38) | job completion |
 | (no thread) AI command server | `editor` | non-blocking sockets polled on main in `protocol_server::poll`; only `--ai-stdio` owns a `core::jobs::dedicated_thread` reader (R38) | mutex-guarded line queue |
 
