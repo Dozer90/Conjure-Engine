@@ -9,8 +9,11 @@
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
     #include "conjure/core/reflect/json_conversion.h"
+    #include "conjure/core/string_id.h"
     #include "conjure/core/types.h"
     #include "conjure/core/uuid.h"
+    #include "conjure/ecs/component_registry.h"
+    #include "conjure/ecs/world.h"
     #include "conjure/editor/editor_context.h"
     #include "conjure/engine/engine_context.h"
     #include "conjure/renderer/components.h"
@@ -18,6 +21,7 @@
 #endif
 
 #include <array>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -438,6 +442,62 @@ TEST_SUITE("editor/commands_render") {
             CHECK(result.root()["sources"]["antiAliasing"].as_string() == "scene");
             CHECK(scene_entity(result, "antiAliasing") == winner);
         }
+    }
+
+    TEST_CASE("render.resolved_settings - a component that is switched off is the source of nothing") {
+        editor_test::headless_editor editor = {};
+        const std::string look = add_settings(
+          editor,
+          "Look",
+          core::json::object({
+            {"overridePostProcess", true},
+            {"postProcess", core::json::object({{"bloomIntensity", 0.2}})},
+          })
+        );
+        const std::string camera = create_entity_with(
+          editor,
+          "Main",
+          core::json::object({
+            {"camera", core::json::object({{"isMain", true}})},
+            {"post_process",
+             core::json::object({
+               {"overridePostProcess", true},
+               {"postProcess", core::json::object({{"bloomIntensity", 0.5}})},
+             })},
+          })
+        );
+        const auto enable = [&](std::string_view guid, std::string_view typeName, bool enabled) {
+            const ecs::component_id id = editor.context().components().find(core::string_id(typeName));
+            const std::optional<core::uuid> parsed = core::uuid::parse(guid);
+            REQUIRE(parsed.has_value());
+            const ecs::entity entity = editor.scene().find_guid(*parsed);
+            CONJURE_REQUIRE_OK(editor.context().world().set_component_enabled(entity, id, enabled));
+        };
+        const auto source = [&](std::string_view name) {
+            return std::string(resolved(editor, name).root()["sources"]["postProcess"].as_string());
+        };
+        REQUIRE(source("game") == "camera");
+        REQUIRE(source("editor") == "scene");
+
+        enable(camera, renderer::POST_PROCESS_COMPONENT_TYPE_NAME, false);
+        CHECK(source("game") == "scene");
+        CHECK(source(camera) == "scene");
+        enable(look, renderer::RENDER_SETTINGS_COMPONENT_TYPE_NAME, false);
+        CHECK(source("game") == "project");
+        CHECK(source("editor") == "project");
+        CHECK(scene_entity(resolved(editor), "postProcess").empty());
+
+        // An off camera is no game camera, but the command still answers for it by name.
+        enable(camera, renderer::POST_PROCESS_COMPONENT_TYPE_NAME, true);
+        enable(camera, renderer::CAMERA_COMPONENT_TYPE_NAME, false);
+        CHECK(source(camera) == "camera");
+        const core::json::document game = core::json::object({{"camera", "game"}});
+        CHECK(editor.fail("render.resolved_settings", game) == protocol_error_code::COMPONENT_NOT_FOUND);
+
+        enable(camera, renderer::CAMERA_COMPONENT_TYPE_NAME, true);
+        enable(look, renderer::RENDER_SETTINGS_COMPONENT_TYPE_NAME, true);
+        CHECK(source("game") == "camera");
+        CHECK(source("editor") == "scene");
     }
 
     TEST_CASE("render.resolved_settings - postProcessDisabled keeps the configured values") {

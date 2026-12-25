@@ -58,7 +58,7 @@ namespace conjure::editor {
         constexpr core::string_id POST_PROCESS_COMPONENT_ID(renderer::POST_PROCESS_COMPONENT_TYPE_NAME);
 
         /// <summary>
-        /// The entity's camera component, or nullptr. The renderer components are named in the ECS by the
+        /// The entity's camera component, on or off, or nullptr. The renderer components are named in the ECS by the
         /// engine module, so the editor reaches them by registered id, as the picker does.
         /// </summary>
         const renderer::camera_component *camera_of(
@@ -74,15 +74,15 @@ namespace conjure::editor {
 
         /// <summary>
         /// The post_process component of a camera's entity (the camera layer of the rendering settings), or nullptr
-        /// when it has none or the type is not registered ('id' invalid). Allocates nothing: the game camera is
-        /// asked for every frame.
+        /// when it has none that is on or the type is not registered ('id' invalid). Allocates nothing: the game
+        /// camera is asked for every frame.
         /// </summary>
         const renderer::post_process_component *camera_overrides(
           const ecs::world &world,
           ecs::entity entity,
           ecs::component_id id
         ) noexcept {
-            if (!id.is_valid() || !world.has_raw(entity, id)) {
+            if (!world.is_component_enabled(entity, id)) {
                 return nullptr;
             }
             return static_cast<const renderer::post_process_component *>(world.get_raw(entity, id));

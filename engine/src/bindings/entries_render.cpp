@@ -81,8 +81,8 @@ namespace {
     }
 
     /// <summary>
-    /// Every enabled, active entity of the world carrying a render_settings_component, with its scene guid (null
-    /// when it has none) and entity index, into sCandidates. Nothing when the component type is not registered.
+    /// Every enabled, active entity of the world carrying a render_settings_component that is on, with its scene guid
+    /// (null when it has none) and entity index, into sCandidates. Nothing when the component type is not registered.
     /// </summary>
     void gather_candidates(ecs::world &world) {
         sCandidates.clear();
@@ -245,11 +245,13 @@ int32_t conjure::bindings::entries::render_resolve_settings(
         if (cameraComponent == nullptr) {
             return status;
         }
+        // A post_process that is switched off overrides nothing: the camera shows the scene's settings.
         const ecs::component_id overridesId = component_id_of(renderer::POST_PROCESS_COMPONENT_TYPE_NAME);
-        if (overridesId.is_valid()) {
-            const ecs::world &readOnly = *world;
+        const ecs::entity cameraEntity = marshal::to_entity(camera);
+        const ecs::world &readOnly = *world;
+        if (readOnly.is_component_enabled(cameraEntity, overridesId)) {
             overrides = static_cast<const renderer::post_process_component *>(
-              readOnly.get_raw(marshal::to_entity(camera), overridesId)
+              readOnly.get_raw(cameraEntity, overridesId)
             );
         }
     }

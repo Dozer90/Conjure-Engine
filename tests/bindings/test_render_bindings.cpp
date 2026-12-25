@@ -198,9 +198,10 @@ namespace {
 
         render_fixture() {
             CONJURE_REQUIRE_OK(renderer::register_components(core::reflect::registry()));
-            CONJURE_REQUIRE_OK(base.registry.register_component<renderer::camera_component>());
-            CONJURE_REQUIRE_OK(base.registry.register_component<renderer::render_settings_component>());
-            CONJURE_REQUIRE_OK(base.registry.register_component<renderer::post_process_component>());
+            constexpr ecs::component_flags SWITCHABLE = ecs::component_flags::SWITCHABLE;
+            CONJURE_REQUIRE_OK(base.registry.register_component<renderer::camera_component>(SWITCHABLE));
+            CONJURE_REQUIRE_OK(base.registry.register_component<renderer::render_settings_component>(SWITCHABLE));
+            CONJURE_REQUIRE_OK(base.registry.register_component<renderer::post_process_component>(SWITCHABLE));
             defaults.set(custom_render_defaults());
             base.context.renderDefaults = &defaults;
             base.fill();
@@ -229,6 +230,15 @@ namespace {
             const ecs::entity entity = base.create(name);
             CONJURE_REQUIRE_OK(base.world.add<renderer::camera_component>(entity, camera));
             return entity;
+        }
+
+        /// <summary>
+        /// Switches a component of an entity on or off.
+        /// </summary>
+        template <typename ComponentType>
+        void enable(ecs::entity entity, bool enabled) {
+            const ecs::component_id id = base.registry.id_of<ComponentType>();
+            CONJURE_REQUIRE_OK(base.world.set_component_enabled(entity, id, enabled));
         }
     };
 
@@ -597,6 +607,49 @@ TEST_SUITE("bindings/render_bindings") {
             check_image_frame(result);
             CHECK(result.sources == sources_word(SOURCE_SCENE, SOURCE_PROJECT, SOURCE_SCENE));
             CHECK(result.image.postProcess == sceneSettings.postProcess);
+        }
+    }
+
+    TEST_CASE("render_resolve_settings - a component that is switched off takes part in nothing") {
+        render_fixture fixture = {};
+        renderer::render_settings_component sceneSettings = {};
+        sceneSettings.overridePostProcess = true;
+        sceneSettings.postProcess.exposureCompensation = -1.0f;
+        const ecs::entity look = fixture.add_settings("scene", sceneSettings);
+        const ecs::entity camera = fixture.add_camera("camera");
+        renderer::post_process_component overrides = {};
+        overrides.overridePostProcess = true;
+        overrides.postProcess.exposureCompensation = 2.0f;
+        CONJURE_REQUIRE_OK(fixture.base.world.add<renderer::post_process_component>(camera, overrides));
+
+        SUBCASE("render_settings: the project defaults are in effect") {
+            fixture.enable<renderer::render_settings_component>(look, false);
+            const resolution off = resolve(fixture.api());
+            check_image_frame(off);
+            CHECK(off.sources == sources_word(SOURCE_PROJECT, SOURCE_PROJECT, SOURCE_PROJECT));
+            CHECK(off.image.postProcess == custom_render_defaults().postProcess);
+            fixture.enable<renderer::render_settings_component>(look, true);
+            const resolution on = resolve(fixture.api());
+            CHECK(on.sources == sources_word(SOURCE_SCENE, SOURCE_PROJECT, SOURCE_PROJECT));
+            CHECK(on.image.postProcess == sceneSettings.postProcess);
+        }
+        SUBCASE("post_process: the camera shows the scene's settings") {
+            fixture.enable<renderer::post_process_component>(camera, false);
+            const resolution off = resolve(fixture.api(), camera.to_u64());
+            check_image_frame(off);
+            CHECK(off.sources == sources_word(SOURCE_SCENE, SOURCE_PROJECT, SOURCE_PROJECT));
+            CHECK(off.image.postProcess == sceneSettings.postProcess);
+            fixture.enable<renderer::post_process_component>(camera, true);
+            const resolution on = resolve(fixture.api(), camera.to_u64());
+            CHECK(on.sources == sources_word(SOURCE_CAMERA, SOURCE_PROJECT, SOURCE_PROJECT));
+            CHECK(on.image.postProcess == overrides.postProcess);
+        }
+        SUBCASE("a camera that is named still answers while it is off") {
+            fixture.enable<renderer::camera_component>(camera, false);
+            const resolution off = resolve(fixture.api(), camera.to_u64());
+            check_image_frame(off);
+            CHECK(off.sources == sources_word(SOURCE_CAMERA, SOURCE_PROJECT, SOURCE_PROJECT));
+            CHECK(off.image.postProcess == overrides.postProcess);
         }
     }
 

@@ -233,6 +233,15 @@ namespace {
         }
     };
 
+    /// <summary>
+    /// Switches a component of an entity on or off.
+    /// </summary>
+    template <typename ComponentType>
+    void enable_component(ecs::world &world, ecs::entity entity, bool enabled) {
+        const ecs::component_id id = world.registry().id_of<ComponentType>();
+        CONJURE_REQUIRE_OK(world.set_component_enabled(entity, id, enabled));
+    }
+
     [[nodiscard]] ecs::entity create_camera(application &app) {
         scene::scene &active = app.context().scenes->active();
         const core::result<ecs::entity> entity = active.create_entity(core::string_id("camera"));
@@ -436,6 +445,28 @@ TEST_SUITE("engine/renderer_subsystem") {
         CHECK(registry.find(core::string_id(renderer::POST_PROCESS_COMPONENT_TYPE_NAME)).is_valid());
         CHECK(app.context().assets->types().find(renderer::MESH_ASSET_TYPE_NAME) != nullptr);
         CHECK(app.context().renderer == nullptr);
+        app.shutdown();
+    }
+
+    TEST_CASE("renderer_subsystem - each renderer component can be switched off") {
+        application app(engine_test::make_desc(engine_test::inline_config()));
+        CONJURE_REQUIRE_OK(app.initialise());
+        const ecs::component_registry &registry = *app.context().components;
+        constexpr std::array<std::string_view, 7> TYPES = {
+            renderer::MESH_RENDERER_COMPONENT_TYPE_NAME,
+            renderer::SPRITE_COMPONENT_TYPE_NAME,
+            renderer::CAMERA_COMPONENT_TYPE_NAME,
+            renderer::LIGHT_COMPONENT_TYPE_NAME,
+            renderer::ENVIRONMENT_COMPONENT_TYPE_NAME,
+            renderer::RENDER_SETTINGS_COMPONENT_TYPE_NAME,
+            renderer::POST_PROCESS_COMPONENT_TYPE_NAME
+        };
+        for (const std::string_view type : TYPES) {
+            CAPTURE(type);
+            const ecs::component_id id = registry.find(core::string_id(type));
+            REQUIRE(id.is_valid());
+            CHECK(registry.info(id).is_switchable());
+        }
         app.shutdown();
     }
 
@@ -1499,6 +1530,166 @@ TEST_SUITE("engine/renderer_subsystem") {
         }
     }
 
+    TEST_CASE("renderer_subsystem - a mesh renderer that is switched off keeps the bounds of its mesh up to date") {
+        // The mesh is drawn with its local_bounds, so a mesh changed while it is off must not be culled by the bounds
+        // of the old one in the picture after it is switched on.
+        log_capture logs = {};
+        bounds_fixture fixture(true);
+        ecs::world &world = *fixture.app.context().world;
+        const ecs::entity cube = fixture.create_mesh_entity("cube", fixture.cubeId);
+        CONJURE_REQUIRE_OK(fixture.app.step_frame());
+        const math::aabb cubeBounds = fixture.asset_bounds(fixture.cubeId);
+        const math::aabb sphereBounds = fixture.asset_bounds(fixture.sphereId);
+        REQUIRE(fixture.bounds_of(cube) == cubeBounds);
+
+        enable_component<renderer::mesh_renderer_component>(world, cube, false);
+        CONJURE_REQUIRE_OK(fixture.app.step_frame());
+        CHECK(fixture.bounds_of(cube) == cubeBounds);
+
+        renderer::mesh_renderer_component *meshRenderer = world.get<renderer::mesh_renderer_component>(cube);
+        REQUIRE(meshRenderer != nullptr);
+        meshRenderer->mesh = fixture.app.context().assets->bind<renderer::mesh_asset>(fixture.sphereId);
+        CONJURE_REQUIRE_OK(fixture.app.step_frame());
+        CHECK(fixture.bounds_of(cube) == sphereBounds);
+
+        // Switched on, the very next extraction draws it with those.
+        enable_component<renderer::mesh_renderer_component>(world, cube, true);
+        renderer_subsystem *subsystem = renderer_subsystem::find(fixture.app.subsystems());
+        REQUIRE(subsystem != nullptr);
+        {
+            render_extract_runner extraction(fixture.app.context(), *subsystem);
+            renderer::render_scene extracted = {};
+            extraction.run(extracted);
+            REQUIRE(extracted.meshes.size() == 1);
+            const math::aabb &drawn = extracted.meshes.front().worldBounds;
+            CONJURE_CHECK_APPROX(drawn.max - drawn.min, sphereBounds.max - sphereBounds.min);
+        }
+
+        // A mesh taken away while it is off takes the bounds along.
+        enable_component<renderer::mesh_renderer_component>(world, cube, false);
+        meshRenderer = world.get<renderer::mesh_renderer_component>(cube);
+        REQUIRE(meshRenderer != nullptr);
+        meshRenderer->mesh = {};
+        CONJURE_REQUIRE_OK(fixture.app.step_frame());
+        CHECK_FALSE(fixture.bounds_of(cube).has_value());
+    }
+
+    TEST_CASE("renderer_subsystem - a component that is switched off puts nothing into the picture") {
+        // One entity of each kind, all of them drawn; each type is switched off and on again by itself, and every
+        // other one stays in the picture meanwhile.
+        REQUIRE_FALSE(engine_test::shader_directory().empty());
+        log_capture logs = {};
+        bounds_fixture fixture(true);
+        application &app = fixture.app;
+        ecs::world &world = *app.context().world;
+        scene::scene &active = app.context().scenes->active();
+        renderer_subsystem *subsystem = renderer_subsystem::find(app.subsystems());
+        REQUIRE(subsystem != nullptr);
+
+        const ecs::entity camera = create_camera(app);
+        renderer::post_process_component look = {};
+        look.overridePostProcess = true;
+        look.postProcess.exposure = renderer::exposure_mode::MANUAL;
+        CONJURE_REQUIRE_OK(world.add<renderer::post_process_component>(camera, look));
+        const ecs::entity mesh = fixture.create_mesh_entity("cube", fixture.cubeId);
+        const core::result<ecs::entity> lamp = active.create_entity(core::string_id("lamp"));
+        CONJURE_REQUIRE_OK(lamp);
+        CONJURE_REQUIRE_OK(world.add<renderer::light_component>(lamp.value()));
+        const core::result<ecs::entity> sprite = active.create_entity(core::string_id("sprite"));
+        CONJURE_REQUIRE_OK(sprite);
+        CONJURE_REQUIRE_OK(world.add<renderer::sprite_component>(sprite.value()));
+        const core::result<ecs::entity> sky = active.create_entity(core::string_id("sky"));
+        CONJURE_REQUIRE_OK(sky);
+        renderer::environment_component environment = {};
+        environment.intensity = 3.0f;
+        CONJURE_REQUIRE_OK(world.add<renderer::environment_component>(sky.value(), environment));
+        renderer::render_settings_component settings = {};
+        settings.overrideShadows = true;
+        settings.shadows.distance = 40.0f;
+        const ecs::entity settingsEntity = create_settings_entity(app, core::uuid(0, 1), settings);
+        // The render world transforms are written by the frame's transform phase.
+        CONJURE_REQUIRE_OK(app.step_frame());
+
+        // What one extraction put into the picture.
+        struct picture {
+            usize views = 0;
+            usize meshes = 0;
+            usize lights = 0;
+            usize sprites = 0;
+            bool sky = false;
+            bool shadows = false;               // the render_settings component's group
+            bool look = false;                  // the camera's post_process group
+            bool operator==(const picture &) const = default;
+        };
+        constexpr picture EVERYTHING = {1, 1, 1, 1, true, true, true};
+        const auto take = [&] {
+            render_extract_runner extraction(app.context(), *subsystem);
+            renderer::render_scene extracted = {};
+            extraction.run(extracted);
+            picture taken = {};
+            taken.views = subsystem->stats().views;
+            taken.meshes = extracted.meshes.size();
+            taken.lights = extracted.lights.size();
+            taken.sprites = extracted.sprites.size();
+            taken.sky = extracted.environment.intensity == environment.intensity;
+            taken.shadows = extracted.shadows == settings.shadows;
+            taken.look = subsystem->stats().viewsWithSettingsOverride == 1;
+            CHECK(subsystem->stats().meshesSkipped == 0);
+            CHECK(subsystem->stats().environmentSeen == taken.sky);
+            CHECK(subsystem->stats().settingsCandidates == (taken.shadows ? 1u : 0u));
+            // An off post_process belongs to its camera, and so does one whose camera is off: neither is an orphan.
+            CHECK(subsystem->stats().orphanPostProcess == 0);
+            return taken;
+        };
+        REQUIRE(take() == EVERYTHING);
+
+        const ecs::component_registry &registry = *app.context().components;
+        picture expected = EVERYTHING;
+        ecs::entity target = {};
+        ecs::component_id type = {};
+        SUBCASE("mesh renderer") {
+            target = mesh;
+            type = registry.id_of<renderer::mesh_renderer_component>();
+            expected.meshes = 0;
+        }
+        SUBCASE("sprite") {
+            target = sprite.value();
+            type = registry.id_of<renderer::sprite_component>();
+            expected.sprites = 0;
+        }
+        SUBCASE("light") {
+            target = lamp.value();
+            type = registry.id_of<renderer::light_component>();
+            expected.lights = 0;
+        }
+        SUBCASE("camera") {
+            target = camera;
+            type = registry.id_of<renderer::camera_component>();
+            expected.views = 0;
+            expected.look = false;
+        }
+        SUBCASE("environment") {
+            target = sky.value();
+            type = registry.id_of<renderer::environment_component>();
+            expected.sky = false;
+        }
+        SUBCASE("render settings") {
+            target = settingsEntity;
+            type = registry.id_of<renderer::render_settings_component>();
+            expected.shadows = false;
+        }
+        SUBCASE("post process: its camera stays in the picture") {
+            target = camera;
+            type = registry.id_of<renderer::post_process_component>();
+            expected.look = false;
+        }
+        CONJURE_REQUIRE_OK(world.set_component_enabled(target, type, false));
+        CHECK(take() == expected);
+        CONJURE_REQUIRE_OK(world.set_component_enabled(target, type, true));
+        CHECK(take() == EVERYTHING);
+        CHECK(count_warnings(logs, "without a camera component") == 0);
+    }
+
     TEST_CASE("renderer_subsystem - world_bounds of a scaled and rotated mesh entity transforms the mesh bounds") {
         log_capture logs = {};
         bounds_fixture fixture(false);
@@ -2032,6 +2223,72 @@ TEST_SUITE("engine/renderer_subsystem") {
             CHECK(scope.allocation_count() == 0);
         }
         CHECK(logs.count(core::log_level::WARN) == 0);
+        // No app.shutdown() here: the application shuts down when it goes out of scope, after the runner
+        // that reads its world.
+    }
+
+    TEST_CASE("renderer_subsystem - archetypes of switched off components cost the extraction no allocation") {
+        // A view keeps the first 16 archetypes it matches without allocating. Entities whose component is off sit in
+        // archetypes of their own, which must not count.
+        REQUIRE_FALSE(engine_test::shader_directory().empty());
+        log_capture logs = {};
+        engine_config config = engine_test::inline_config();
+        engine_test::enable_null_rendering(config);
+        application app(engine_test::make_desc(config));
+        CONJURE_REQUIRE_OK(app.initialise());
+        renderer_subsystem *subsystem = renderer_subsystem::find(app.subsystems());
+        REQUIRE(subsystem != nullptr);
+        ecs::world &world = *app.context().world;
+        const ecs::component_registry &registry = world.registry();
+        CONJURE_UNUSED(create_camera(app));
+
+        // Every mix of five more components gives 32 archetypes of an off camera and as many of an off light.
+        constexpr u32 MIXES = 32;
+        const std::array<ecs::component_id, 5> extras = {
+            registry.id_of<renderer::sprite_component>(),
+            registry.id_of<renderer::environment_component>(),
+            registry.id_of<renderer::render_settings_component>(),
+            registry.id_of<renderer::post_process_component>(),
+            registry.id_of<scene::local_bounds>()
+        };
+        for (u32 mix = 0; mix < MIXES * 2; ++mix) {
+            CAPTURE(mix);
+            const core::result<ecs::entity> entity = world.create_entity();
+            CONJURE_REQUIRE_OK(entity);
+            CONJURE_REQUIRE_OK(world.add<scene::render_world_transform>(entity.value()));
+            for (usize extra = 0; extra < extras.size(); ++extra) {
+                if (((mix >> extra) & 1u) == 0) {
+                    continue;
+                }
+                CONJURE_REQUIRE_OK(world.add_raw(entity.value(), extras[extra]));
+                if (registry.info(extras[extra]).is_switchable()) {
+                    CONJURE_REQUIRE_OK(world.set_component_enabled(entity.value(), extras[extra], false));
+                }
+            }
+            if (mix < MIXES) {
+                CONJURE_REQUIRE_OK(world.add<renderer::camera_component>(entity.value()));
+                enable_component<renderer::camera_component>(world, entity.value(), false);
+            } else {
+                CONJURE_REQUIRE_OK(world.add<renderer::light_component>(entity.value()));
+                enable_component<renderer::light_component>(world, entity.value(), false);
+            }
+        }
+        CONJURE_REQUIRE_OK(app.step_frame());
+
+        render_extract_runner extraction(app.context(), *subsystem);
+        renderer::render_scene extracted = {};
+        extraction.run(extracted);
+        CHECK(subsystem->stats().views == 1);
+        CHECK(subsystem->stats().lights == 0);
+        CHECK(subsystem->stats().sprites == 0);
+        CHECK(subsystem->stats().settingsCandidates == 0);
+        CHECK(subsystem->stats().orphanPostProcess == 0);
+        for (u32 frame = 0; frame < 3; ++frame) {
+            CAPTURE(frame);
+            allocation_scope scope = {};
+            extraction.run(extracted);
+            CHECK(scope.allocation_count() == 0);
+        }
         // No app.shutdown() here: the application shuts down when it goes out of scope, after the runner
         // that reads its world.
     }

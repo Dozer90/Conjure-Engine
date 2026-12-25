@@ -137,7 +137,7 @@ namespace {
 
     /// <summary>
     /// The view renderer_subsystem::extract builds for a scene camera entity: renderer::make_camera_view over the
-    /// entity's camera, render transform and post_process component (when it has one), with DRAW_DEBUG.
+    /// entity's camera, render transform and post_process component (when it has one that is on), with DRAW_DEBUG.
     /// </summary>
     [[nodiscard]] renderer::render_view extracted_view(
       editor_test::headless_editor &editor,
@@ -154,7 +154,7 @@ namespace {
           components.find(core::string_id(renderer::POST_PROCESS_COMPONENT_TYPE_NAME));
         REQUIRE(world.has_raw(entity, cameraId));
         const auto *camera = static_cast<const renderer::camera_component *>(world.get_raw(entity, cameraId));
-        const auto *overrides = world.has_raw(entity, overridesId)
+        const auto *overrides = world.is_component_enabled(entity, overridesId)
           ? static_cast<const renderer::post_process_component *>(world.get_raw(entity, overridesId))
           : nullptr;
         const scene::render_world_transform *transform = world.get<const scene::render_world_transform>(entity);
@@ -1079,6 +1079,47 @@ TEST_SUITE("editor/scene_view") {
             check_picture(2, 2, core::rgba8{255, 0, 0, 255});
         }
         CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("game_camera - follows the switches of the camera and its post_process as the runtime does") {
+        editor_test::headless_editor editor = {};
+        editor_context &context = editor.context();
+        const renderer::render_target_id target = renderer::render_target_id::from_u64(0x0000000100000001ull);
+        const std::string next = add_camera(editor, "Next", core::json::object({{"priority", 1}}), math::vec3(2.0f));
+        const std::string main = add_camera(editor, "Main", core::json::object({{"priority", 5}}), math::vec3(4.0f));
+        add_overrides(editor, main);
+        editor.pump(2);
+        const ecs::component_registry &components = context.components();
+        const auto enable = [&](std::string_view typeName, bool enabled) {
+            const ecs::component_id id = components.find(core::string_id(typeName));
+            CONJURE_REQUIRE_OK(context.world().set_component_enabled(entity_of(editor, main), id, enabled));
+        };
+        const auto check_shows = [&](const std::string &expectedGuid) {
+            CAPTURE(expectedGuid);
+            const std::optional<resolved_camera> chosen = game_camera(context, target);
+            REQUIRE(chosen.has_value());
+            CHECK(chosen->entity == entity_of(editor, expectedGuid));
+            check_same_settings(chosen->view, extracted_view(editor, expectedGuid, target));
+        };
+        check_shows(main);
+
+        // An off post_process leaves its camera the scene's settings, for the game camera and the named one.
+        enable(renderer::POST_PROCESS_COMPONENT_TYPE_NAME, false);
+        check_shows(main);
+        const core::result<resolved_camera> plain = resolve_camera(context, main, target);
+        CONJURE_REQUIRE_OK(plain);
+        CHECK(plain.value().view.settingsOverride == renderer::view_settings_override_flags::NONE);
+        enable(renderer::POST_PROCESS_COMPONENT_TYPE_NAME, true);
+        check_shows(main);
+
+        // An off camera leaves the game to the next one, but can still be looked through by name.
+        enable(renderer::CAMERA_COMPONENT_TYPE_NAME, false);
+        check_shows(next);
+        const core::result<resolved_camera> named = resolve_camera(context, main, target);
+        CONJURE_REQUIRE_OK(named);
+        CONJURE_CHECK_APPROX(named.value().view.cameraPosition, math::vec3(4.0f));
+        enable(renderer::CAMERA_COMPONENT_TYPE_NAME, true);
+        check_shows(main);
     }
 
     TEST_CASE("resolve_camera_view - without a scene only the editor camera resolves") {
