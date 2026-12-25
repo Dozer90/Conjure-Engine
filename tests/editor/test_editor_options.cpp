@@ -196,6 +196,13 @@ TEST_SUITE("editor/editor_options") {
         }
     }
 
+    TEST_CASE("regression - #237 editor help explains offscreen backend selection and the headless default") {
+        const std::string text = editor_options_help();
+        CHECK(text.find("--rhi has no effect without --offscreen") != std::string::npos);
+        CHECK(text.find("--rhi selects the backend") != std::string::npos);
+        CHECK(text.find("--software-adapter") != std::string::npos);
+    }
+
     TEST_CASE("editor_options - --overwrite is parsed, is off without it and needs --export") {
         const std::array<std::string_view, 5> args = {"--project", "p", "--export", "out", "--overwrite"};
         const core::result<editor_options> parsed = parse(args);

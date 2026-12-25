@@ -207,7 +207,7 @@ namespace conjure::editor {
         for (const std::string &argument : storage) {
             arguments.emplace_back(argument);
         }
-        CONJURE_TRY_ASSIGN(const engine::command_line_options parsed, engine::parse_command_line(arguments));
+        CONJURE_TRY_ASSIGN(engine::command_line_options parsed, engine::parse_command_line(arguments));
         if (!parsed.unrecognisedArguments.empty()) {
             // The editor took its own flags first, so what the engine does not know either is a mistake. It is
             // refused before the merge loads the project, so a missing project does not hide the bad option.
@@ -222,6 +222,12 @@ namespace conjure::editor {
               engine::engine_error::BAD_ARGUMENTS,
               std::format("unknown option(s): {}", unknown)
             );
+        }
+        // The engine merges a headless run with rendering off and warns about an unused --rhi. The editor
+        // owns --offscreen, so apply its backend when we enable rendering below.
+        const auto offscreenBackend = parsed.rhi.value_or(engine::rhi_backend_choice::AUTO);
+        if (options.headless && options.offscreen) {
+            parsed.rhi.reset();
         }
         CONJURE_TRY_ASSIGN(engine::application_desc desc, engine::application_desc::from_options(parsed, base));
         desc.config.editor = true;
@@ -249,7 +255,7 @@ namespace conjure::editor {
             if (options.offscreen) {
                 engine::engine_config attempt = desc.config;
                 attempt.rendering.enabled = true;
-                attempt.rendering.backend = engine::rhi_backend_choice::AUTO;
+                attempt.rendering.backend = offscreenBackend;
                 if (attempt.validate().has_value()) {
                     desc.config = attempt;
                 } else {
