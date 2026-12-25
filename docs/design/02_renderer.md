@@ -522,17 +522,18 @@ receding steeply weigh alike. `ssao_blur_h` keeps the unclamped mean in `R16_FLO
 applies `pow(ao, ssao.intensity)` (intensity 0 turns the term off) and writes `R8_UNORM`.
 
 ### 3.8 Exposure, bloom, tonemap
-Histogram over log2 luminance in `[-10, +16]` EV, 16x16 groups with groupshared atomics. Only pixels something drew
-into count, those with an HDR alpha above 0, and each counts once: empty pixels used to be metered as black, so a scene
-without a sky turned white as the camera moved away from it (#416). The HDR colour is premultiplied by its coverage, so
-a pixel's luminance is that of `rgb / alpha`, the see-through surface's own colour. `exposure_adapt`: mean of the
-50th-90th percentile, a band at least one pixel wide -> `EV100 = log2(L * 100 / 12.5)` -
-`exposureCompensation`, clamped to `[minEv100, maxEv100]`; adaptation
-`lerp(prev, target, 1 - exp(-dt * speed))`, or no change when no pixel was drawn into, with separate
-`adaptationSpeedUp` (3/s) and `adaptationSpeedDown` (1/s); `exposure = 1 / (1.2 * 2^EV100)`. Manual
-mode writes `exposure` on the CPU, from `manualEv100 - exposureCompensation`, and culls both passes. A compensation
-above 0 brightens in both modes, as on a camera: 1 doubles the brightness and -1 halves it (until #402 it was added to
-the EV100, which darkened). Bloom is threshold-free (Karis average kills
+Histogram over `EV100 = log2(L * 100 / 12.5)` in `[minEv100, maxEv100]` (`[-7, 16]` by default), 16x16 groups with
+groupshared atomics. Until #416 the bins held log2 luminance in that range, 3 below the EV100, so the lowest EV100 a
+view could get was `minEv100 + 3`; the default lower limit moved from -10 to -7 with the change, which leaves a default
+project as it was. Only pixels something drew into count, those with an HDR alpha above 0, and each counts once: empty
+pixels used to be metered as black, so a scene without a sky turned white as the camera moved away from it (#416). The
+HDR colour is premultiplied by its coverage, so a pixel's luminance is that of `rgb / alpha`, the see-through surface's
+own colour. `exposure_adapt`: mean of the 50th-90th percentile, a band at least one pixel wide - `exposureCompensation`,
+clamped to `[minEv100, maxEv100]`; adaptation `lerp(prev, target, 1 - exp(-dt * speed))`, or no change when no pixel was
+drawn into, with separate `adaptationSpeedUp` (3/s) and `adaptationSpeedDown` (1/s); `exposure = 1 / (1.2 * 2^EV100)`.
+Manual mode writes `exposure` on the CPU, from `manualEv100 - exposureCompensation`, and culls both passes. A
+compensation above 0 brightens in both modes, as on a camera: 1 doubles the brightness and -1 halves it (until #402 it
+was added to the EV100, which darkened). Bloom is threshold-free (Karis average kills
 fireflies), `bloomIntensity` default 0.04. `tonemap.hlsl`: `colour = hdr * exposure + bloom *
 intensity`, then `tonemap_aces` (Hill fit), `tonemap_reinhard_extended(whitePoint)`,
 `tonemap_agx(look)` or `NONE`, then sRGB OETF unless the target format is `_SRGB`. As built, the pass writes

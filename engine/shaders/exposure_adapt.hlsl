@@ -1,6 +1,6 @@
-// Auto-exposure adaptation (docs/design/02_renderer.md R11, 3.8): the mean log luminance of the
-// 50th-90th percentile gives the target EV100 (minus the compensation, so a compensation above 0
-// brightens); the stored EV100 moves toward it with separate up / down speeds and
+// Auto-exposure adaptation (docs/design/02_renderer.md R11, 3.8): the mean EV100 of the 50th-90th
+// percentile gives the target EV100 (minus the compensation, so a compensation above 0 brightens);
+// the stored EV100 moves toward it with separate up / down speeds and
 // exposure = 1 / (1.2 * 2^EV100). One group of 256 threads.
 
 #include "gpu_types.hlsli"
@@ -58,9 +58,9 @@ void cs_main(uint groupIndex : SV_GroupIndex) {
         }
         runningBefore = runningAfter;
     }
-    float averageLogLuminance = weightSum > 0.0 ? weightedSum / weightSum : 0.0;
-    float averageLuminance = exp2(averageLogLuminance);
-    float targetEv100 = clamp(log2(averageLuminance * 100.0 / 12.5) - gView.exposureParams.x, minEv, maxEv);
+    // The bins are EV100 already, so the two limits are the lowest and highest EV100 a view is shown at (#416).
+    float averageEv100 = weightedSum / max(weightSum, 1.0);
+    float targetEv100 = clamp(averageEv100 - gView.exposureParams.x, minEv, maxEv);
 
     float deltaSeconds = max(gView.nearFarExposure.w, 0.0);
     float speed = targetEv100 > state.ev100 ? gView.exposureParams.y : gView.exposureParams.z;

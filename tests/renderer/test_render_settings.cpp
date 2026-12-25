@@ -201,7 +201,7 @@ TEST_SUITE("renderer/render_settings") {
         CHECK(settings.exposureCompensation == doctest::Approx(0.0f));
         CHECK(settings.adaptationSpeedUp == doctest::Approx(3.0f));
         CHECK(settings.adaptationSpeedDown == doctest::Approx(1.0f));
-        CHECK(settings.minEv100 == doctest::Approx(-10.0f));
+        CHECK(settings.minEv100 == doctest::Approx(-7.0f));
         CHECK(settings.maxEv100 == doctest::Approx(16.0f));
         CHECK(settings.bloomEnabled);
         CHECK(settings.bloomIntensity == doctest::Approx(0.04f));

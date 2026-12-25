@@ -117,7 +117,7 @@ namespace conjure::renderer {
         f32 exposureCompensation = 0.0f;                // EV brighter, in both modes         [-10, 10]
         f32 adaptationSpeedUp = 3.0f;                   // per second, brightening            [0, 100]
         f32 adaptationSpeedDown = 1.0f;                 // per second, darkening              [0, 100]
-        f32 minEv100 = -10.0f;                          // AUTOMATIC lower bound (EV100)      [-16, 24]
+        f32 minEv100 = -7.0f;                           // AUTOMATIC lower bound (EV100)      [-16, 24]
         f32 maxEv100 = 16.0f;                           // AUTOMATIC upper bound, >= minEv100 [-16, 24]
         f32 bloomIntensity = 0.04f;                     //                                    [0, 1]
         f32 reinhardWhitePoint = 4.0f;                  // linear                             [1, 100]

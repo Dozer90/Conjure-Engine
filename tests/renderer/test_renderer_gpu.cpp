@@ -2290,6 +2290,48 @@ TEST_SUITE("renderer/gpu") {
         CHECK(logs.count(core::log_level::ERR) == 0);
     }
 
+    TEST_CASE("regression - #416 [gpu] automatic exposure stays between Min EV100 and Max EV100, and uses all of "
+              "it") {
+        // The lower limit used to act 3 EV above its number, which showed a dark scene up to 8 times too dark.
+        CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
+        log_capture logs = {};
+        headless_renderer fixture = make_headless_renderer(true);
+        const render_target_id target = make_target(*fixture, TARGET_SIZE);
+        render_scene scene = exposure_scene(target, exposure_mode::AUTOMATIC);
+        f32 luminance = EXPOSURE_SURFACE_LUMINANCE;   // EV100 1
+        f32 shownAtEv100 = 1.0f;
+        SUBCASE("the scene's own EV100 inside the range") {
+            scene.postProcess.minEv100 = 0.0f;
+            scene.postProcess.maxEv100 = 8.0f;
+        }
+        SUBCASE("a scene darker than the range is shown at Min EV100") {
+            scene.postProcess.minEv100 = 3.0f;
+            scene.postProcess.maxEv100 = 8.0f;
+            shownAtEv100 = 3.0f;
+        }
+        SUBCASE("a scene brighter than the range is shown at Max EV100") {
+            scene.postProcess.maxEv100 = -1.0f;
+            shownAtEv100 = -1.0f;
+        }
+        SUBCASE("the default lower limit shows a very dark scene as it always did") {
+            luminance = std::exp2(-12.0f);   // EV100 -9
+            shownAtEv100 = -7.0f;
+        }
+        CAPTURE(shownAtEv100);
+        const gpu_mesh_id quad = fixture->upload_mesh(test_asset_id(1), mesh_asset::quad(1.0f));
+        const gpu_material_id material = fixture->upload_material(
+          test_asset_id(2),
+          unlit_emissive(math::vec3(1.0f), luminance)
+        );
+        scene.meshes.push_back(quad_over_pixels(quad, material, math::vec2(0.0f), math::vec2(TARGET_SIZE)));
+        const core::image image = render_and_read(*fixture, scene, target);
+        const f32 brightness = linear_luminance(image.pixel(TARGET_SIZE.x / 2, TARGET_SIZE.y / 2));
+        const f32 expected = luminance / (1.2f * std::exp2(shownAtEv100));
+        CHECK(brightness / expected == doctest::Approx(1.0f).epsilon(0.05));
+        CHECK(fixture->stats().settingsClamped == 0);
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
     TEST_CASE("gpu - automatic exposure meters the sky and black surfaces, which are drawn [gpu]") {
         CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
         log_capture logs = {};

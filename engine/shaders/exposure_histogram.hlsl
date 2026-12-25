@@ -1,6 +1,6 @@
-// Auto-exposure histogram (docs/design/02_renderer.md R11, 3.8): 256 bins over log2 luminance in
-// [minEv, maxEv], accumulated through groupshared atomics, one 16x16 group per 16x16 pixels of the
-// view's viewport. The viewport rectangle comes through the push constants: origin in
+// Auto-exposure histogram (docs/design/02_renderer.md R11, 3.8): 256 bins over the EV100 of a pixel's luminance,
+// log2(L * 100 / 12.5), in [minEv100, maxEv100], accumulated through groupshared atomics, one 16x16 group per 16x16
+// pixels of the view's viewport. The viewport rectangle comes through the push constants: origin in
 // gDrawFirstInstance / gDrawFlags, size as the bit patterns of gDrawParam0 / gDrawParam1.
 //
 // Only pixels something drew into count (#416): the HDR alpha is the coverage, 0 exactly where nothing drew, and
@@ -30,7 +30,8 @@ void cs_main(uint3 threadId : SV_DispatchThreadID, uint groupIndex : SV_GroupInd
             float lum = max(luminance(hdr.rgb / hdr.a), 1e-6);
             float minEv = gView.exposureParams.w;
             float maxEv = gView.exposureParams2.x;
-            float normalised = saturate((log2(lum) - minEv) / max(maxEv - minEv, 1e-3));
+            float ev = log2(lum * 100.0 / 12.5);
+            float normalised = saturate((ev - minEv) / max(maxEv - minEv, 1e-3));
             uint bin = uint(normalised * float(CONJURE_EXPOSURE_HISTOGRAM_BINS - 1) + 0.5);
             InterlockedAdd(sBins[bin], 1);
         }
