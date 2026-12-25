@@ -8,8 +8,10 @@
 #include "conjure/core/string_id.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/core/vfs/path_utils.h"
+#include "conjure/ecs/component_registry.h"
 #include "conjure/ecs/entity_archive.h"
 #include "conjure/engine/model_prefab.h"
+#include "conjure/renderer/components.h"
 #include "conjure/renderer/gltf_importer.h"
 #include "conjure/renderer/model_asset.h"
 #include "conjure/scene/components.h"
@@ -20,6 +22,7 @@
 #include <cstddef>
 #include <cstring>
 #include <format>
+#include <limits>
 #include <map>
 #include <memory>
 #include <optional>
@@ -38,17 +41,20 @@ namespace conjure::editor::support {
         struct model_prefab_node {
             core::uuid id = {};
             core::string_id name = {};
+            bool generatedPart = false;
             std::vector<u32> children = {};
         };
 
         [[nodiscard]] core::result<std::vector<model_prefab_node>> model_prefab_tree(
-          const scene::prefab_document &document
+          const scene::prefab_document &document,
+          const std::set<assets::asset_id> &generatedParts
         ) {
             if (document.archive == nullptr || document.archive->entity_count() == 0) {
                 return invalid_args("The model prefab has no root");
             }
             const auto &archive = *document.archive;
             const auto ids = scene::scene_component_ids::resolve(archive.registry());
+            const auto meshType = archive.registry().find(core::string_id(renderer::MESH_RENDERER_COMPONENT_TYPE_NAME));
             std::vector<model_prefab_node> nodes(archive.entity_count());
             for (u32 index = 0; index < archive.entity_count(); ++index) {
                 const auto read = [&](ecs::component_id id, auto &value) {
@@ -69,6 +75,8 @@ namespace conjure::editor::support {
                 }
                 nodes[index].id = guid.value;
                 nodes[index].name = name.value.view().empty() ? core::string_id::null() : name.value;
+                renderer::mesh_renderer_component mesh = {};
+                nodes[index].generatedPart = read(meshType, mesh) && generatedParts.contains(mesh.mesh.id());
                 scene::parent parent = {};
                 const bool hasParent = read(ids.parent, parent);
                 if (index == 0 && !hasParent) {
@@ -84,18 +92,21 @@ namespace conjure::editor::support {
         }
 
         // A mesh id follows a slot in the glTF, even if the exporter fills it with a different part.
-        // Only a name unique under the same parent in both revisions identifies a child.
-        [[nodiscard]] std::map<core::string_id, std::optional<u32>> unique_model_children(
+        // An authored child may have the same name as a generated part, even across revisions.
+        // Only a name unique within its kind under the same parent in both revisions identifies a child.
+        using child_key = std::pair<core::string_id, bool>;
+
+        [[nodiscard]] std::map<child_key, std::optional<u32>> unique_model_children(
           const std::vector<model_prefab_node> &nodes,
           u32 parent
         ) {
-            std::map<core::string_id, std::optional<u32>> indexed = {};
+            std::map<child_key, std::optional<u32>> indexed = {};
             for (const u32 child : nodes[parent].children) {
                 const auto name = nodes[child].name;
                 if (name.is_null()) {
                     continue;
                 }
-                const auto [found, inserted] = indexed.try_emplace(name, child);
+                const auto [found, inserted] = indexed.try_emplace(child_key{name, nodes[child].generatedPart}, child);
                 if (!inserted) {
                     found->second.reset();
                 }
@@ -109,10 +120,11 @@ namespace conjure::editor::support {
         /// </summary>
         [[nodiscard]] core::result<usize> retain_model_nodes(
           const scene::prefab_document &previous,
-          scene::prefab_document &next
+          scene::prefab_document &next,
+          const std::set<assets::asset_id> &generatedParts
         ) {
-            CONJURE_TRY_ASSIGN(const auto before, model_prefab_tree(previous));
-            CONJURE_TRY_ASSIGN(const auto after, model_prefab_tree(next));
+            CONJURE_TRY_ASSIGN(const auto before, model_prefab_tree(previous, generatedParts));
+            CONJURE_TRY_ASSIGN(const auto after, model_prefab_tree(next, generatedParts));
             std::set<core::uuid> reserved = {};
             for (const auto &node : before) {
                 if (!reserved.insert(node.id).second) {
@@ -130,8 +142,8 @@ namespace conjure::editor::support {
                 }
                 const auto oldNames = unique_model_children(before, oldParent);
                 const auto newNames = unique_model_children(after, newParent);
-                for (const auto &[name, child] : newNames) {
-                    const auto found = oldNames.find(name);
+                for (const auto &[key, child] : newNames) {
+                    const auto found = oldNames.find(key);
                     if (!child.has_value() || found == oldNames.end() || !found->second.has_value()) {
                         continue;
                     }
@@ -247,6 +259,38 @@ namespace conjure::editor::support {
             return std::move(parsed).value();
         }
 
+        struct mesh_part_path {
+            u32 mesh = 0;
+            u32 number = 0;
+        };
+
+        // Only canonical mesh/<index>/part/<number> entries describe split meshes.
+        [[nodiscard]] std::optional<mesh_part_path> mesh_part_of(std::string_view path) {
+            constexpr std::string_view PREFIX = "mesh/";
+            constexpr std::string_view SEPARATOR = "/part/";
+            if (!path.starts_with(PREFIX)) {
+                return std::nullopt;
+            }
+            path.remove_prefix(PREFIX.size());
+            const auto at = path.find(SEPARATOR);
+            if (at == std::string_view::npos) {
+                return std::nullopt;
+            }
+            const auto decimal = [](std::string_view text) -> std::optional<u32> {
+                if (text.empty() || (text.size() > 1 && text.front() == '0') ||
+                  text.find_first_not_of("0123456789") != std::string_view::npos) {
+                    return std::nullopt;
+                }
+                return core::str::parse_integer<u32>(text);
+            };
+            const auto mesh = decimal(path.substr(0, at));
+            const auto number = decimal(path.substr(at + SEPARATOR.size()));
+            if (!mesh.has_value() || !number.has_value() || *number == 0) {
+                return std::nullopt;
+            }
+            return mesh_part_path{*mesh, *number};
+        }
+
         /// <summary>
         /// The manager can still be displaying the previous version while a reload is in flight.
         /// Use the just-committed blob, checking that it still belongs to this successful import.
@@ -256,7 +300,8 @@ namespace conjure::editor::support {
           assets::asset_database &database,
           const assets::asset_record &record,
           std::string_view path,
-          bool &syntheticRoot
+          bool &syntheticRoot,
+          std::set<assets::asset_id> &generatedParts
         ) {
             const auto *cache = database.cache();
             // The watcher may not yet have seen an export over the model. Never present the previous
@@ -303,17 +348,47 @@ namespace conjure::editor::support {
             std::map<std::string_view, assets::asset_id> ids = {};
             for (const auto &entry : settings.value().subAssets) {
                 ids.emplace(entry.subPath, entry.id);
+                // The sidecar remembers a part dropped by this export too. Part 1 stays on the authored node.
+                if (const auto part = mesh_part_of(entry.subPath); part.has_value() && part->number >= 2) {
+                    generatedParts.insert(entry.id);
+                }
             }
-            const auto current = [&](std::string_view kind, std::span<const assets::asset_id> cooked) {
-                for (usize index = 0; index < cooked.size(); ++index) {
-                    const auto found = ids.find(std::format("{}/{}", kind, index));
-                    if (found == ids.end() || found->second != cooked[index]) {
+            const auto current = [&](std::string_view subPath, const assets::asset_id &id) {
+                const auto found = ids.find(subPath);
+                return found != ids.end() && found->second == id;
+            };
+            const auto matches = [&]() {
+                // Count only parts present in the cook. Rebuild their order from the live records,
+                // independently of the sidecar on disk, which may have swapped two ids.
+                const auto meshes = model.value().meshes();
+                std::vector<u8> counts = {};
+                for (const auto &id : meshes) {
+                    const auto live = database.find(id);
+                    if (!live.has_value() || live->parentId != record.id) {
+                        return false;
+                    }
+                    if (const auto part = mesh_part_of(live->subPath)) {
+                        if (part->mesh >= counts.size() || counts[part->mesh] == std::numeric_limits<u8>::max()) {
+                            return false;
+                        }
+                        ++counts[part->mesh];
+                    } else {
+                        counts.push_back(0);
+                    }
+                }
+                const auto meshPaths = renderer::gltf_mesh_sub_paths(counts);
+                if (!std::ranges::equal(meshPaths, meshes, current)) {
+                    return false;
+                }
+                const auto materials = model.value().materials();
+                for (usize index = 0; index < materials.size(); ++index) {
+                    if (!current(std::format("material/{}", index), materials[index])) {
                         return false;
                     }
                 }
                 return true;
             };
-            if (!current("mesh", model.value().meshes()) || !current("material", model.value().materials())) {
+            if (!matches()) {
                 return invalid_args("the model's sub-asset ids changed. Reimport the model first");
             }
             const auto nodes = model.value().nodes();
@@ -426,7 +501,8 @@ namespace conjure::editor::support {
             meta.settings = importer->default_settings();
         }
         bool syntheticRoot = false;
-        auto converted = convert_current_model(context, database, model, modelPath, syntheticRoot);
+        std::set<assets::asset_id> generatedParts = {};
+        auto converted = convert_current_model(context, database, model, modelPath, syntheticRoot, generatedParts);
         if (!converted.has_value()) {
             return wrap(converted.get_error());
         }
@@ -438,7 +514,7 @@ namespace conjure::editor::support {
             if (!before.has_value()) {
                 return wrap(before.get_error());
             }
-            CONJURE_TRY_ASSIGN(write.unmatched, retain_model_nodes(before.value(), converted.value()));
+            CONJURE_TRY_ASSIGN(write.unmatched, retain_model_nodes(before.value(), converted.value(), generatedParts));
         }
         core::json::writer out = {};
         const auto serialized = scene::scene_serializer::write_prefab(converted.value(), out);
