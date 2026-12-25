@@ -28,7 +28,7 @@ dependency `conjure::thirdparty::miniaudio`. The module never includes `ecs`: th
 | `null_backend.h` | `null_voice_stats`, `null_group_stats`, `null_backend_stats`, `null_backend` (`update`, `render_frames`, capture, `virtual_time`) |
 | `audio_engine.h` | `audio_settings` (+ `validate`), `voice_transform`, `audio_engine_stats`, `audio_engine` |
 
-Private (`engine/src/audio/`): `spsc_ring.h`, `commands.h`, `stream_ring.{h,cpp}`, `mixer.{h,cpp}`,
+Private (`engine/src/audio/`): `spsc_ring.h`, `commands.h`, `stream_ring.{h,cpp}`, `stream_slot.{h,cpp}`, `mixer.{h,cpp}`,
 `group_table.{h,cpp}`, `device_notification.h`, `device_watch.h`, `miniaudio_backend.{h,cpp}`, `decoder_impl.cpp` (the last two are the only
 files that include `miniaudio.h`), one `.cpp` per public header.
 
@@ -202,7 +202,7 @@ files that include `miniaudio.h`), one `.cpp` per public header.
 | Main | every `audio_engine` call except the lock-free readers; every mutating member asserts `core::jobs::is_main_thread()`; the only writer of the `voice_mirror` seqlocks |
 | Device (miniaudio data callback) | counts the call (an atomic), then `mixer::render` only: no allocation, lock, log, asset access or decoding; publishes a slot's generation last |
 | miniaudio notification callback | at most one atomic store of `device_state` |
-| Job workers | `run_decode_job` (one job per stream slot at a time, `jobInFlight` acquire/release), `restart_device` (one at a time, `restartInFlight` acquire/release; it alone uses the backend meanwhile), importer `import`, loader `load_cpu` |
+| Job workers | `run_decode_job` (one writer per stream slot, reserved before dispatch and released after the last write), `restart_device` (one at a time, `restartInFlight` acquire/release; it alone uses the backend meanwhile), importer `import`, loader `load_cpu` |
 | Any | `is_valid`, `is_playing` (atomics), `voice()` (atomics plus the seqlock snapshot), `stats()` (relaxed counters; `outputFormat` fixed at construction), `output_format()`, `pcm_buffer` reads, `compute_*` |
 
 The backend is stopped (device thread joined) before the engine's rings, slots and streams are
