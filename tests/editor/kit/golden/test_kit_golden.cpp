@@ -124,6 +124,26 @@ namespace {
     /// The space a crop keeps around an opened field and its list, at 100 % (times the scale).
     /// </summary>
     constexpr f32 OPEN_LIST_MARGIN = 8.0f;
+
+    /// <summary>
+    /// The page of everyday Latin in each type role, at 100 % (times the scale), and what it says: names of Europe and
+    /// Vietnam, African and American languages, then signs and shapes. The last words of the second line hold accents
+    /// stored apart from their letter, with and without a character of their own.
+    /// </summary>
+    constexpr f32 LATIN_PAGE_WIDTH = 860.0f;
+    constexpr f32 LATIN_PAGE_HEIGHT = 700.0f;
+    constexpr f32 LATIN_PAGE_MARGIN = 12.0f;
+    constexpr f32 LATIN_LINE_HEIGHT = 20.0f;
+    constexpr std::array<std::string_view, 3> LATIN_LINES = {
+      "\u0141\u00F3d\u017A Dvo\u0159\u00E1k \u015Ei\u015Fli \u0130zmir \u021Aar\u0103 \u0126al \u1E9E\u00DF "
+      "\u0122\u0137\u013C \u0174yn \u01FF Ti\u1EBFng Vi\u1EC7t: Nguy\u1EC5n H\u1EEFu \u01AF\u1EDBc",
+      "\u0181ar\u0257a \u0199wai \u0186\u0254 \u0190\u025B \u014A\u014B \u01C2Khoe \u1E63\u1ECD\u1EB9 "
+      "n\u01D0 h\u01CEo \u02BBokina Cafe\u0301 \u1ECD\u0300run e\u0328\u0301 v\u0301 V\u0301 "
+      "i\u0307 j\u0301 \u012F\u0301 Vi\u00EA\u0323t",
+      "\u201C\u20AC \u20BA \u20B9 \u20BF\u201D \u2013 \u2014 \u2026 \u2030 \u2116 \u2122 \u2153 x\u00B2 "
+      "H\u2082O \u2264 \u2260 \u2248 \u221E \u221A \u03C0 \u2190 \u2191 \u2192 \u25A0 \u25CF \u2605 "
+      "\u2713 \u2717 \u2318 \u23CE \u2300 \u2460",
+    };
 #endif
 
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
@@ -1051,6 +1071,62 @@ TEST_SUITE("editor/kit/golden") {
         }
         if (!testing::environment().updateGoldens) {
             check_reference_folder("gallery_open", compared);
+        }
+    }
+
+    TEST_CASE("kit_golden - everyday Latin in the ten type roles in Midnight at 100 and 150 % matches [kit_visual]") {
+        // The characters the kit adds when a text first uses them (04b 3.16.2). One theme: the glyphs do not depend on
+        // its colours. The render also leaves itself as review.png in the test output.
+        const std::filesystem::path fonts = editor_test::bundled_font_folder();
+        editor_test::headless_editor editor = {};
+        imgui_frame_scope scope(math::vec2(LATIN_PAGE_WIDTH, LATIN_PAGE_HEIGHT));
+        kit::kit_context kit = {};
+        const kit::current_kit_scope current(kit);
+        core::jobs::job_system *jobs = editor.context().engine_context().jobs;
+        const kit_test::golden_theme &entry = kit_test::GOLDEN_THEMES.front();
+        std::vector<std::string> compared = {};
+        for (const f32 scale : kit_test::GOLDEN_SCALES) {
+            CAPTURE(scale);
+            scope.set_display_size(math::vec2(LATIN_PAGE_WIDTH * scale, LATIN_PAGE_HEIGHT * scale));
+            kit_test::show_builtin_theme(editor, kit, entry.name, scale, fonts);
+            const kit::typography &type = kit.type();
+            const auto packed = [&kit](kit::colour_token token) {
+                const theme_colour &colour = kit.tokens().colour(token);
+                return IM_COL32(colour.r, colour.g, colour.b, colour.a);
+            };
+            scope.begin_frame();
+            ImDrawList *list = ImGui::GetForegroundDrawList();
+            const f32 margin = LATIN_PAGE_MARGIN * scale;
+            const f32 line = LATIN_LINE_HEIGHT * scale;
+            math::vec2 pen(margin, margin);
+            for (usize index = 0; index < kit::TYPE_ROLE_COUNT; ++index) {
+                const kit::type_role role = static_cast<kit::type_role>(index);
+                const std::string_view name = kit::to_string(role);
+                type.draw(list, kit::type_role::CAPTION, pen, packed(kit::colour_token::MUTED), name);
+                for (const std::string_view text : LATIN_LINES) {
+                    const math::vec2 at(pen.x + 100.0f * scale, pen.y);
+                    CHECK(at.x + type.measure(role, text).x <= LATIN_PAGE_WIDTH * scale);
+                    type.draw(list, role, at, packed(kit::colour_token::STRONG), text);
+                    pen.y += line;
+                }
+                pen.y += margin * 0.5f;
+            }
+            CHECK(pen.y <= LATIN_PAGE_HEIGHT * scale);
+            scope.end_frame();
+            const theme_colour &backdrop = kit.tokens().colour(kit::colour_token::PANEL);
+            const kit_test::frame_capture capture = kit_test::capture_frame(backdrop);
+            CHECK(capture.stats.unknownTextures == 0);
+            CHECK(capture.stats.outOfRangeTriangles == 0);
+            const std::string variant = kit_test::golden_variant(entry.file, scale);
+            const std::filesystem::path folder = kit_test::golden_output_root() / "latin" / variant;
+            std::error_code failure = {};
+            std::filesystem::create_directories(folder, failure);
+            REQUIRE_MESSAGE(!failure, failure.message());
+            CONJURE_CHECK_OK(capture.image.save_png(folder / "review.png"));
+            compare_golden("latin/roles", variant, capture.image, jobs, compared);
+        }
+        if (!testing::environment().updateGoldens) {
+            check_reference_folder("latin", compared);
         }
     }
 
