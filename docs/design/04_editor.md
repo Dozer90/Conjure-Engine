@@ -2368,8 +2368,9 @@ here; it is carried by `session.*`, `editor.schema`, `editor.state`, `editor.wai
 `project.list_scenes`, `project.trust_state`, `scene.info`, `scene.get_hierarchy`, `scene.query`, `entity.get`, `entity.find`,
 `entity.bounds`, `component.get`, `component.list`, `selection.get`, `asset.info`, `asset.list`, `script.list`,
 `script.read`, `reflection.*`, `physics.raycast`, `physics.overlap_sphere`, `view.get_camera`, `view.mode`,
-`view.debug_view`, `view.pick`, `play.state`, `history.list`, `module.list`, `console.read`, `profiler.frame_stats`
-and `ui.get`. `deletes` (D30: too large to undo, it asks even when the question is off) has none either;
+`view.debug_view`, `view.pick`, `render.resolved_settings`, `play.state`, `history.list`, `module.list`, `console.read`,
+`profiler.frame_stats` and `ui.get`.
+`deletes` (D30: too large to undo, it asks even when the question is off) has none either;
 `asset.delete`, `script.delete`, `entity.destroy`, `entity.destroy_many` and `component.remove` carry it. Required args
 in **bold**. Every mutating result includes `revision`. `entity` args accept a guid or a hierarchy path.
 
@@ -2455,6 +2456,7 @@ in **bold**. Every mutating result includes `revision`. `entity` args accept a g
 | `view.set_camera` / `view.get_camera` / `view.focus` | | `{position, target, fov?}` / -> same / `{entity}` |
 | `view.pick` | S | `{x?, y?}` (normalised viewport) or `{origin, direction}`, `mode?` -> `pick_result` |
 | `view.set_mode` / `view.mode` / `view.debug_draw` | | `{mode:"3d"\|"2d"}` -> `{mode, orthographic, zoom}` / -> `{mode, orthographic, zoom}` (`zoom` in percent in 2D, null in 3D) / `{physics?, bounds?, grid?, gizmos?, info?}` -> `{physics, bounds, grid, gizmos, info}` (the Scene view's own overlays, never in the Game view or a screenshot: `gizmos` is the transform gizmo and the game camera's frame, `info` the stats card and the cursor chip; Grid and Gizmos are on by default, the others off; editor state held in memory, not undoable; `NOT_AVAILABLE` headless without `--offscreen`) |
+| `render.resolved_settings` | | `{camera?}` -> `{settings, sources, sceneEntities, ambiguous, postProcessDisabled}`. With `camera` omitted or `"editor"`, the Scene panel skips post-processing in 2D, so `postProcessDisabled` is true in 2D and false in 3D. For `"game"` or a camera entity, the flag follows that camera's own `postProcess` switch. The configured values stay in `settings` in either mode. |
 | `physics.raycast` / `physics.overlap_sphere` | S | `{origin, direction, maxDistance?, layers?}` / `{center, radius}` |
 | `selection.get` / `selection.set` / `selection.clear` | | `{entities, mode?:"replace"\|"add"\|"remove"}` |
 | `selection.box` | S | `{**from**, **to**, style?:"intersect"\|"origin"\|"encompass", mode?:"replace"\|"add"\|"toggle", aspect?}` -> `{guids, entities, count, primary, picked, style, candidates}` (added 2026-12-25, #381: selects as a box drawn with the Select tool does, 3.8. `from`, where the drag begins, and `to` are opposite corners `[x, y]` in normalised viewport coordinates, each from 0 to 1, else `INVALID_ARGS`; seen by the editor camera at the Scene panel's aspect unless `aspect` is given; `style` is the user's `boxSelection` by default and `mode` `replace`; `picked` lists what the box took, `candidates` how many entities it could have taken; not undoable) |

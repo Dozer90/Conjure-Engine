@@ -743,6 +743,10 @@ and Play/Stop path. The workspace registers a weak query with the editor context
 `project.open` and `editor.quit` refuse to lose waiting settings and list their source paths unless the
 request includes `discard: true`. Saving a scene leaves those settings waiting.
 
+`render.resolved_settings` reports the Scene panel's 2D post-processing skip in `postProcessDisabled` when the
+camera is omitted or `"editor"`. Game and entity cameras use their own post-processing switch. The returned
+settings keep their configured values in either view mode.
+
 The shell after editor UX round 2 (2026-12-09):
 - Title area (the kit menu bar, `editor_workspace_menus.cpp`): the project name, "/", the scene file name and, only
   while that scene has unsaved changes, a 7 px dot in the play tone with the tooltip "Unsaved changes"
