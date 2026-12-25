@@ -277,13 +277,10 @@ void apply_options(audio_engine &engine, f32 musicSlider, f32 effectsSlider, boo
 > `set_group_paused(MASTER_GROUP, true)` freezes every voice, like `set_paused(true)`, but the two flags are
 > independent: each must be released by the call that set it, and `is_paused()` reports only `set_paused()`.
 
-> [!WARNING]
-> A group pause reaches the mixer group by group, so the groups of one subtree may freeze or resume at different
-> times: usually at most one 256-frame mixer block apart, and with no fixed upper limit (the call can be
-> interrupted between two groups, and a frame that sends more commands than the mixer takes at once delivers the
-> rest an update later).
-> Voices that must stay sample-synchronised, such as the stems of one piece of music, belong in the **same group**,
-> or are held with `set_paused()`, which freezes the whole mixer in one step.
+To keep music stems in step across groups, call `set_group_paused()` once on their common parent.
+All affected groups begin pausing or resuming on the same mixer block. A full command ring can delay
+the whole change until the last command arrives. A child with its own pause stays paused when you
+resume its parent.
 
 > [!TIP]
 > Declare the groups in `audio_settings::groups` (the project file does this) rather than creating them at run
@@ -307,9 +304,12 @@ Distance attenuation uses `d = clamp(distance, minDistance, maxDistance)`:
 | `NONE` | `1`; pan only |
 
 Pan is the listener-right component of the direction to the source (ahead or behind is centre), rendered with
-constant power. With `dopplerFactor > 0` the pitch ratio `((c - v_listener. dir) / (c - v_source. dir)) ^
-dopplerFactor` is applied, clamped to `[0.5, 2]`. The pure functions `compute_attenuation()`, `compute_pan()`,
-`compute_doppler_ratio()` and `compute_spatial()` are public, so you can preview a curve in a tool.
+constant power. For Doppler, project both velocities onto the direction **from the listener to the source**.
+With sound speed `c`, clamp each projection to `[-0.99 * c, 0.99 * c]`. The pitch multiplier is
+`((c + listenerSpeed) / (c + sourceSpeed)) ^ dopplerFactor`, clamped to `[0.5, 2]`. An approaching source
+has a negative speed along this direction, so its pitch rises. At the listener, or with `dopplerFactor = 0`,
+the multiplier is 1. The pure functions `compute_attenuation()`, `compute_pan()`, `compute_doppler_ratio()`,
+and `compute_spatial()` are public, so you can preview a curve in a tool.
 
 ```cpp
 #include "conjure/audio/audio_engine.h"
@@ -351,9 +351,42 @@ void sync_positions(audio_engine &engine, const std::vector<emitter> &emitters, 
 > [!WARNING]
 > Positions and the listener are consumed by `update()`: set them **before** it in the frame, and call
 > `set_positions()` once with every spatial voice rather than `set_position()` hundreds of times. Doppler is off
-> by default (`dopplerFactor = 0`); with it on, a velocity you forget to update keeps shifting the pitch. Audio sources
-> and listeners in a scene, and positions set from C#, pass no velocity yet, so the project's Doppler settings change
-> nothing for them.
+> by default (`dopplerFactor = 0`). When you drive a voice directly, pass its velocity each frame, including
+> zero when it stops. A one-shot played at a fixed position has no source motion.
+
+### Scene sources and listeners
+
+The engine measures how fast each spatial source and the listener move between successive drawn
+positions. The first sample gives zero velocity. A jump faster than 343 world units
+per second also gives zero and establishes the new position for the next frame. This limit stays fixed
+when you change `speedOfSound`. With simulation time stopped, pan and distance still follow the picture.
+The previous velocity holds until the first running frame, which starts a fresh measurement at zero.
+Reopen the project after changing **Doppler factor** or **Speed of sound**.
+
+When audio sync finds a source, its object, or a parent switched off, it releases the source voice and
+clears playback. Interrupting a one-shot this way leaves the object in the scene. A script's `Play()`
+request is discarded with a warning naming the object, or its index if unnamed. The component and
+the object each warn once until that switch comes back on. A new scene starts with fresh warnings.
+On return, `playOnStart` starts the clip from the beginning. Other sources wait for a new request.
+Switching an object off and on between syncs leaves playback alone. Switching the source component
+off directly releases its voice straight away. An off and on pair in one command buffer keeps it playing.
+
+The first enabled, active listener on an enabled object with enabled ancestors supplies the pose and gain.
+If listeners exist but all are off, the game is silent, including music and direct one-shots. Playback
+continues at zero gain. Switching a listener on restores sound at that listener's gain. With no listener
+component, the engine keeps the last pose and gain, initially the origin and unit gain. Removing the
+last inactive listener restores the state saved before muting.
+
+The game warns once when it enters silence. Pausing and resuming keep the same warning interval.
+While editing, the same scene stays silent. The warning waits until you press Play again.
+
+> [!WARNING]
+> A direct one-shot started in UPDATE after the sync that mutes the game is silent from its first sample.
+> A direct sound already playing, including one started in the same UPDATE as the switch, fades out.
+> On the null backend at 60 frames per second and 48 kHz, the first update after that sync can still
+> render one full frame at the old volume. The second starts with the 5 ms fade and ends silent. From
+> the third onwards every sample is zero while muted. A real device renders asynchronously, so its
+> 5 ms fade can cross different frame boundaries.
 
 ## Formats, states and constants
 
