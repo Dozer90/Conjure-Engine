@@ -46,7 +46,7 @@ Usage and complete examples are described in the reference sections below.
 | Keep an agent or CI run away from the user's own settings | `--user-config <dir>`: the folder of `editor_settings.json` (the theme, the recent projects, the UI scale, code ligatures) and of the user themes, in place of `%APPDATA%/Conjure` on Windows, `$XDG_CONFIG_HOME/conjure` (`~/.config/conjure`) on Linux or `~/Library/Application Support/Conjure` on macOS |
 | Keep a value tuned while the game plays | `play.persist {entity, component?, path?}` while playing or paused; `play.stop` writes it back as one undo entry (see [Keeping values from play](#keeping-values-from-play)) |
 | Replace, close or quit a scene that has unsaved changes | `discard: true` on `scene.new`, `scene.open`, `scene.close` and `project.open`; `editor.quit {saveChanges: true}` or `{discard: true}`. Without it they are refused (see [Unsaved changes](#unsaved-changes)) |
-| Change the editor's theme, code ligatures or layout | `editor.theme.set {name}`, `editor.preferences.set {codeLigatures}`, `editor.layout.reset` (see [Themes, preferences and the layout](#themes-preferences-and-the-layout)) |
+| Change the editor's theme, code ligatures, box selection or layout | `editor.theme.set {name}`, `editor.preferences.set {codeLigatures?, boxSelection?}`, `editor.layout.reset` (see [Themes, preferences and the layout](#themes-preferences-and-the-layout)) |
 | Author the game's UI and its C# | `ui.create`, `ui.get`, `ui.edit {path, expectedRevision, ops}`, `ui.generate` (see [Game UI documents](#game-ui-documents)) |
 <!-- doc-content:at_a_glance:end -->
 
@@ -289,10 +289,12 @@ stays.
   list, read, choose, save and delete the editor's themes. Choosing a theme needs the workspace (`NOT_AVAILABLE`
   headless); the other four work everywhere. Each change of the active theme emits `theme.changed {active}`. The
   arguments, the answers and the errors are on [Themes](themes.md#theme-commands).
-- `editor.preferences.get` answers `{activeTheme, uiScale, codeLigatures}`, and `editor.preferences.set
-  {codeLigatures}` switches the code font's ligatures and saves the choice (`persisted` false when it is kept for
-  this session only). Both work headless too
-  ([Fonts and code ligatures](fonts.md#code-ligatures)).
+- `editor.preferences.get` answers `{activeTheme, uiScale, codeLigatures, boxSelection}`. `editor.preferences.set` takes
+  `codeLigatures` (true or false: the code font's ligatures,
+  [Fonts and code ligatures](fonts.md#code-ligatures)), `boxSelection` (`"intersect"`, `"origin"` or `"encompass"`: what
+  a box in the Scene view selects, [Selecting with a box](workspace-ui.md#selecting-with-a-box)) or both, and saves them
+  (`persisted` false when they are kept for this session only). With neither it answers `INVALID_ARGS`. Both commands
+  work headless too.
 
 ### Project settings and undo
 

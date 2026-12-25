@@ -196,9 +196,9 @@ configuration folder, or when the file cannot be written (one warning; the choic
 
 ```
 -> {"id":3,"cmd":"editor.preferences.set","args":{"codeLigatures":false}}
-<- {"id":3,"ok":true,"result":{"activeTheme":"Midnight","uiScale":100,"codeLigatures":false,"persisted":true}}
+<- {"id":3,"ok":true,"result":{"activeTheme":"Midnight","uiScale":100,"codeLigatures":false,"boxSelection":"encompass","persisted":true}}
 -> {"id":4,"cmd":"editor.preferences.get","args":{}}
-<- {"id":4,"ok":true,"result":{"activeTheme":"Midnight","uiScale":100,"codeLigatures":false}}
+<- {"id":4,"ok":true,"result":{"activeTheme":"Midnight","uiScale":100,"codeLigatures":false,"boxSelection":"encompass"}}
 ```
 <!-- doc-content:body:end -->
 

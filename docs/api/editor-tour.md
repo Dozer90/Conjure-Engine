@@ -196,6 +196,10 @@ rows alone: right widens the names, left the values. The width belongs to the co
 Transform uses the width you gave Transform, and scripts of one class share one width. Double-click the line to give
 that component its starting width back.
 
+A name too long for its place ends in `…` after a whole word. Rest the pointer on it to read the whole name: it shows at
+once, over the value, and goes when the pointer leaves the name. You can still click the field under it. Project
+settings, Themes and the Profiler show long names the same way.
+
 From the top:
 
 1. **The entity block.** A checkbox that switches the entity on or off, and its name, which you can edit in place.
@@ -267,8 +271,8 @@ them.
 ![The Scene panel, with the Helmet selected and the Move gizmo on it](images/editor-tour/scene-panel.jxl)
 
 The **Scene** panel is the viewport: your scene seen through the editor's own camera, which the game never uses.
-Here you look around, click entities to select them and move them with the gizmo. The strip across its top sets how the
-view is drawn. [The Scene view](#the-scene-view) covers all of it.
+Here you look around, click entities or draw a box to select them, and move them with the gizmo. The strip across its
+top sets how the view is drawn. [The Scene view](#the-scene-view) covers all of it.
 
 ### Game
 
@@ -545,7 +549,7 @@ the line just before **Changed by**.
 **Project settings** shows your project's settings, which live in its `project.json` file. The first section,
 **Project**, holds the project itself: its folder, name, version and **Startup scene**, among others. Then come one
 section per group of settings (window, time, physics, rendering, audio and the rest) and one for your scene's layer
-names.
+names. A name that ends in `…` shows whole while the pointer rests on it.
 
 **Startup scene** takes the path of a scene you have not made yet, so you can name it first: the Console shows a
 warning, and until the scene is there the game does not start and the editor opens with an empty scene. A prefab
@@ -645,9 +649,39 @@ The camera has no keyboard movement: there is no flying with W, A, S and D.
 
 Click an entity in the Scene view to select it. Hold Ctrl or Shift while you click to add an entity to the selection,
 or take it out. Click empty space to clear the selection. Each selected entity gets an outline in the accent colour.
+With the **Select** tool, a click selects when you let go of the button, since holding it and moving draws a box.
 
 You can click anything that draws something (a mesh or a sprite), and cameras and lights by a small box around them.
 To select an entity that draws nothing, use the Hierarchy.
+
+### Selecting with a box
+
+To select several entities at once, choose the **Select** tool (Q), then press the left button in the Scene view and
+drag. A box follows the pointer, and the entities it would select get their outline at once. Let go to select them. You
+can begin on top of an entity: the box does not move it. The box stops at the edge of the view, even when the pointer
+goes further.
+
+| While you draw the box | What happens |
+|---|---|
+| let go with no key held | the box's entities become the selection; a box around nothing clears it |
+| let go with Shift held | the box's entities are added to the selection |
+| let go with Ctrl held | each entity in the box is switched: added if it was not selected, taken out if it was |
+| press Escape | the box goes away and the selection stays as it was |
+
+**Edit > Preferences > Box selection** sets when the box selects an entity:
+
+| Choice | The box selects an entity when |
+|---|---|
+| **Intersect** | the box touches any part of it; an entity that fills the whole box, such as a background, is left out |
+| **Origin** | the entity's origin, the point its position gives, is in the box |
+| **Encompass** (at the start) | the whole entity is in the box |
+
+The box measures the straight-sided bounds around an entity, which turn with it, not its exact shape. It selects what a
+click can select. In the 3D view it also takes entities hidden behind others, but nothing behind the camera. In the 2D
+view it can take your game's camera too.
+
+The Inspector shows the entity nearest to where you began the box. With Shift or Ctrl it keeps the one it showed, as
+long as that one is still selected.
 
 ### Move, rotate and scale
 
@@ -663,7 +697,7 @@ on the toolbar, or with a key while the pointer is over the Scene panel or it ha
 
 | Tool | Key | What it does |
 |---|---|---|
-| **Select** | Q | no handles: clicking only selects |
+| **Select** | Q | no handles: a click selects, and a drag [draws a box](#selecting-with-a-box) that selects several |
 | **Move** | W | arrows and planes that move the selection (the tool at start) |
 | **Rotate** | E | rings that turn the selection |
 | **Scale** | R | handles that resize the selection |
@@ -870,7 +904,7 @@ Themes panel. You can still type the path instead.
 | Menu | Items |
 |---|---|
 | **File** | **New project...**, **Open project...**, **Recent projects**; **New scene**, **Open scene...**, **Save scene** (Ctrl+S), **Save scene as...**, **Save project** (writes `project.json`); **Export...**; **Quit** |
-| **Edit** | **Undo** (Ctrl+Z), **Redo** (Ctrl+Y); **Create entity**, **Delete selection** (Del); **Preferences** with **Themes...** and **Code ligatures** (see [Make it yours](make-it-yours.md)) |
+| **Edit** | **Undo** (Ctrl+Z), **Redo** (Ctrl+Y); **Create entity**, **Delete selection** (Del); **Preferences** with **Themes...**, **Code ligatures** and **Box selection** (see [Make it yours](make-it-yours.md)) |
 | **Assets** | **Create** with **Folder...**, **Material...**, **Script...** (see [Your first C# script](first-csharp-script.md)) and **Audio** with **Music...** and **Sound...** ([Music and sounds](#music-and-sounds)); **Import...** (a file and the folder to copy it into; with **Into** empty, the folder open in the Assets panel); **Compile scripts** |
 | **Entity** | **Create empty** (a root entity), **Create child** (under the selected entity), **Duplicate**, **Delete** (Del); **Attach script...** and **Create prefab...** for the selected entity; **Focus** |
 | **Play** | **Play** (F5), **Pause**, **Resume**, **Step**, **Stop** (Shift+F5) |

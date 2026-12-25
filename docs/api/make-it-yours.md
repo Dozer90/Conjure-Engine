@@ -382,7 +382,7 @@ The default panels open in their places, every other panel closes, and the resul
 ## Preferences
 
 The editor has no preferences window. Your preferences are in three places: the **Edit** > **Preferences** menu
-(**Themes...** and **Code ligatures**), the start screen's recent projects, and one settings file.
+(**Themes...**, **Code ligatures** and **Box selection**), the start screen's recent projects, and one settings file.
 
 <!-- screenshot: make-it-yours/preferences-menu: the Edit menu open with its Preferences submenu open, showing Themes... and Code ligatures with its tick; the feature_test sample project open on its startup scene, nothing selected; Midnight theme, 100 % scale -->
 ![The Edit menu with its Preferences submenu open](images/make-it-yours/preferences-menu.jxl)
@@ -393,6 +393,7 @@ The editor has no preferences window. Your preferences are in three places: the 
 |---|---|---|---|
 | Theme (`activeTheme`) | the theme the editor shows | `Midnight` | **Set active** in the **Themes** panel, or the **Widget gallery**'s **Theme** |
 | Code ligatures (`codeLigatures`) | joins pairs of characters into one sign in code text | on (`true`) | **Edit** > **Preferences** > **Code ligatures** |
+| Box selection (`boxSelection`) | when a [box you draw in the Scene view](editor-tour.md#selecting-with-a-box) selects an entity: when it touches it (`intersect`), holds its origin (`origin`) or holds all of it (`encompass`) | **Encompass** (`encompass`) | **Edit** > **Preferences** > **Box selection** |
 | UI scale (`uiScale`) | scales all the editor's text and controls, from 50 to 300 percent | `100` | in the settings file only, then start the editor again |
 | Recent projects (`recentProjects`) | the projects on the start screen and in **File** > **Recent projects**, most recent first, at most 10 | empty | opening a project adds it; **Remove** on the start screen takes it off |
 | Column widths (`columnWidths`) | the widths you dragged between columns, such as the **Inspector**'s names and values or the **Assets** list's columns | the starting widths | drag the line between two columns; double-click it to give a column its starting width back |
@@ -434,7 +435,8 @@ drive. When the editor cannot find any folder, it keeps your preferences for the
     {"root": "C:/Users/you/Games/Grid Sweeper", "name": "Grid Sweeper"}
   ],
   "columnWidths": {"inspector:Transform": 120},
-  "assetsView": "tiles"
+  "assetsView": "tiles",
+  "boxSelection": "intersect"
 }
 ```
 
@@ -470,7 +472,10 @@ redo and saving the scene are switched off.
 |---|---|---|
 | Q, W, E, R | **Scene** | choose the **Select**, **Move**, **Rotate** or **Scale** tool |
 | F | **Scene** | frame the selection, or the whole scene when nothing is selected |
-| Ctrl+click, Shift+click | **Scene** | add the entity you click to the selection |
+| Ctrl+click, Shift+click | **Scene** | add the entity you click to the selection, or take it out |
+| drag with the **Select** tool | **Scene** | [draw a box](editor-tour.md#selecting-with-a-box) and select what it takes |
+| Shift or Ctrl as you let go of the box | **Scene** | Shift adds what the box takes to the selection; Ctrl switches each entity in or out |
+| Escape while you draw the box | **Scene** | give the box up |
 | F2 | **Hierarchy** | rename the selected entity; Enter keeps the new name, Escape cancels |
 | Del | **Hierarchy** | delete the selected entities |
 | Ctrl+click | **Hierarchy** | add a row to the selection, or take it out |
@@ -501,7 +506,7 @@ whoever opens it.
 
 | Setting | Follows | Kept in |
 |---|---|---|
-| theme, code ligatures, UI scale, recent projects, the column widths you drag, the **Assets** panel's view (list or tiles) | you | `editor_settings.json` in your user configuration folder |
+| theme, code ligatures, box selection, UI scale, recent projects, the column widths you drag, the **Assets** panel's view (list or tiles) | you | `editor_settings.json` in your user configuration folder |
 | your themes | you | the `themes` folder there |
 | your fonts | you | the `fonts` folder there |
 | your answers to **Trust this project?** | you, on this computer only | `trusted_projects.json` in your per-user state folder: `%LOCALAPPDATA%\Conjure` on Windows, `~/.local/state/conjure` on Linux (or `$XDG_STATE_HOME/conjure`), `~/Library/Application Support/Conjure` on macOS |

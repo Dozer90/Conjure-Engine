@@ -152,7 +152,7 @@ and the result is saved. Without a project there is no layout: the start screen 
 | Menu | Items |
 |---|---|
 | File | New project..., Open project..., Recent projects (the user's recent list, each with its folder), New scene, Open scene... (the scenes `project.list_scenes` finds), Save scene (Ctrl+S), Save scene as..., Save project, Export..., Quit |
-| Edit | Undo (Ctrl+Z), Redo (Ctrl+Y), Create entity, Delete selection (Del, which acts only while the Hierarchy has keyboard focus), Preferences > Themes... (opens the Themes panel, [Themes](themes.md)), Preferences > Code ligatures (`editor.preferences.set {codeLigatures}`, saved at once, [Fonts and code ligatures](fonts.md#code-ligatures)) |
+| Edit | Undo (Ctrl+Z), Redo (Ctrl+Y), Create entity, Delete selection (Del, which acts only while the Hierarchy has keyboard focus), Preferences > Themes... (opens the Themes panel, [Themes](themes.md)), Preferences > Code ligatures (`editor.preferences.set {codeLigatures}`, saved at once, [Fonts and code ligatures](fonts.md#code-ligatures)), Preferences > Box selection with Intersect, Origin and Encompass (`editor.preferences.set {boxSelection}`, saved at once, [below](#selecting-with-a-box)) |
 | Assets | Create, with Folder... (`asset.create_folder`), Material... (`asset.create_material`), Script... (`script.create {name, template}`) and Audio, with Music... and Sound... (`asset.import` with `options.kind`); Import... (`asset.import`); then Compile scripts (`script.compile`, then `script.reload`; only in a build with scripting) |
 | Entity | Create empty, Create child (of the primary selection), Duplicate, Delete (Del), then Attach script... (`script.attach {entity, className}`; only in a build with scripting, also while playing) and Create prefab... (`prefab.create {entity, path}`; only while editing), both for the primary selection, then Focus (`view.focus`: the selection, or the whole scene when nothing is selected) |
 | Play | Play (F5: starts the scene, or resumes a paused game), Pause, Resume, Step (one fixed update), Stop (Shift+F5) |
@@ -369,11 +369,35 @@ editor's own: no Game view, screenshot or exported game shows them.
 The panel's input: orbit (right drag; in 2D it pans), pan (middle drag), zoom (wheel), Focus (F), picking (left
 click, with Ctrl or Shift to add to the selection) and the gizmo, whose tools are the toolbar's (`gizmo()`). Q, W, E
 and R pick the tool (Select, Move, Rotate, Scale) while the panel is focused or under the cursor, unless a text field
-has the keyboard or a gizmo drag is open. A click picks in every tool: Select draws no handles, so it only picks.
+has the keyboard or a gizmo drag or a selection box is open. A click picks in every tool: Select draws no handles, and
+a drag with it draws a box ([below](#selecting-with-a-box)).
 Over a gizmo handle the left button is the gizmo's, while the wheel, F and a right or middle drag still move the
 camera; a camera drag goes on from its press over the picture until its release, wherever the cursor goes. When the
 panel is hidden in the middle of a gizmo drag, `update()` ends the drag and its undo transaction. The picture, the
 pick ray and the gizmo use the same camera and rectangle, so what is clicked is what is seen.
+
+<a id="selecting-with-a-box"></a>
+**Selecting with a box.** With the Select tool, a press over the picture is a click or the start of a box. Once the
+pointer has moved `kit::mouse_drag_threshold()` pixels it is a box, `is_drawing_box()` is true, and the selection the
+box would make is outlined. So a click with Select picks when the button is let go; with the other tools it picks on the
+press. Letting go sets the selection, which is not undoable. Shift, held on letting go, adds what the box takes, and
+Ctrl switches each entity in or out. Escape, a lost keyboard focus, another scene or a hidden panel gives the box up.
+
+`engine/src/editor/core/box_select.h`, private to the editor's libraries, decides what a box takes; the panel and the
+command `selection.box` share it. The candidates are what a click can pick, hidden behind other things or not, by the
+bounds `find_pick_box` gives, which turn with the entity. The user's `boxSelection` setting picks the rule:
+
+| `box_selection` | Takes an entity when |
+|---|---|
+| `ENCOMPASS` (the default) | the box holds all of its bounds |
+| `ORIGIN` | the box holds its origin |
+| `INTERSECT` | the box touches its bounds, unless they fill the whole box |
+
+What lies behind the camera or past its near and far planes does not count, except that an orthographic view takes a
+camera or a light at any depth. The entity whose origin is seen nearest to where the box began becomes `primary()`; with
+Shift or Ctrl the one that was `primary()` stays so while it is selected. The panel gathers the candidates when a box
+begins and when it is let go, and between them only after a change of the scene, a step of the game, or while the game
+plays.
 
 <a id="placing-an-asset"></a>
 **Placing an asset.** The Scene picture and the Hierarchy take an asset dragged from the Assets panel; the Game panel

@@ -394,7 +394,7 @@ full control.
 
 The person's own preferences live outside every project, in `<user config>/editor_settings.json`
 (`conjure/editor/user_settings.h`): `editor_user_settings { activeTheme = "Midnight", recentProjects, uiScale = 100,
-codeLigatures = true, columnWidths, assetsView = assets_view::LIST }`.
+codeLigatures = true, columnWidths, assetsView = assets_view::LIST, boxSelection = box_selection::ENCOMPASS }`.
 
 - `recentProjects` is most recent first, at most `MAX_RECENT_PROJECTS` (10), each a `recent_project { root, name }`
   with an absolute, lexically normal root.
@@ -404,6 +404,8 @@ codeLigatures = true, columnWidths, assetsView = assets_view::LIST }`.
 - `columnWidths` holds the column widths the person dragged, in pixels at 100 % scale, by the key of a panel's section
   or column ([User settings](../../applications.md#user-settings)).
 - `assetsView` is the Assets panel's view, `LIST` or `TILES`, kept in the file as `"list"` or `"tiles"`.
+- `boxSelection` is what a box drawn in the Scene view selects, `INTERSECT`, `ORIGIN` or `ENCOMPASS`, kept in the file
+  in lower case ([Selecting with a box](workspace-ui.md#selecting-with-a-box)).
 
 The user configuration folder is `--user-config` when it is given, made absolute and lexically normal, otherwise
 the platform's (`%APPDATA%/Conjure` on Windows, `$XDG_CONFIG_HOME/conjure` or `~/.config/conjure` on Linux,
@@ -460,7 +462,7 @@ call that last changed it, so `selection.set {"entities":[a, b]}` makes `b` prim
 (`remove`, `rebuild`) the lowest remaining guid takes over, and `play.stop` restores it with the selection.
 `editor_context::selection_payload()` builds `{guids, primary}` with `primary` null when nothing is selected.
 Every `selection.changed` event carries exactly that (`editor_context::emit_selection_changed()` sends it, for
-the selection's `on_changed` and for `play.stop`), and `selection.get` / `set` / `clear` answer it plus
+the selection's `on_changed` and for `play.stop`), and `selection.get` / `set` / `clear` / `box` answer it plus
 `entities` and `count`.
 
 `play_controller` maps the three editor states onto the engine: `EDITING` keeps the engine `PAUSED` and the

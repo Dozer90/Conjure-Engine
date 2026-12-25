@@ -63,7 +63,7 @@ forces it OFF for Distribution). Targets: `conjure_editor_core`, `conjure_editor
 | D9 | **Play mode runs in the editing world** with an opaque `scene::scene_snapshot` captured on `play.start` and restored on `play.stop`. While not `EDITING` the undo stack is frozen: a scene edit executes, is not recorded and goes with the restore (one `warning` event per play session says so); `history.undo` and `history.redo` answer `WRONG_PLAY_STATE`. An edit to the project's files is not part of the snapshot and is kept for `play.stop` instead (D21). Selection is remapped by guid after restore. | Simplest consistent rule; snapshot format is the scene module's business (binary chunk copy recommended, see 8). |
 | D10 | **Picking is CPU-side**: AABB broad phase over per-entity world bounds (always), triangle narrow phase when the mesh asset keeps CPU geometry (editor builds keep it), `mode:"physics"` delegates to Jolt. No GPU id buffer. | Works with the `null` RHI, unit-testable, no readback latency. |
 | D11 | **Hierarchy and inspector are cache-driven**: flat `hierarchy_row` array rebuilt only when `scene::structure_version()` changes, drawn with `ImGuiListClipper`; inspector reads one JSON document per selected component per frame via `reflection_path`. | 10,000 entities cost O(visible rows) per frame. |
-| D12 | **Selection is UI state** (not undoable); every change emits `selection.changed`. Editor-only state lives in sidecars: `<scene>.editor.json`, `<project>/.conjure/editor_layout.ini`, `<project>/.conjure/ai_port`, `<project>/.conjure/ai_token` and `ai_token_inspect` (D23, D25), `<project>/.conjure/ai_audit.log` (D26). Per-user preferences (active theme, user themes, recent projects, the column widths a person drags: amended 2026-12-23, #352; the Assets panel's view: #183) live in the user configuration folder (3.15), never in a project; the answers of project trust live in the per-user state folder of the machine (D27), outside every project for a reason of their own. The scene's **dirty flag** (`editor_context::scene_dirty`: the open scene differs from its file; `scene.info`'s `dirty`, the unsaved-changes dot and question of 3.14) is editor state too, and only a change to the scene sets it: a successful undoable command that is not `ON_DISK` sets it when it is recorded (at dispatch, or at completion for an asynchronous one), while an `ON_DISK` command changes the project's files and leaves it (D21); `history.undo` and `history.redo` set it only through the inverses and replays they dispatch, by the same rule, so undoing a file command leaves a saved scene clean (a step that fails part way sets it); the commands that are not undoable manage it themselves (`scene.new`, `scene.open`, `scene.close`, `scene.save` and `scene.save_as` clear it, `editor.batch` leaves it to its children); `play.stop` puts back the flag `play.start` found, since the restored scene is the scene of then, and sets it after a failed restore (the emptied scene no longer matches its file) and when pinned values are applied (D16, through their scene commands); a module command flagged `MUTATES` and `REQUIRES_SCENE` and not `ON_DISK` sets it once its handler succeeds, because the editor makes every module mutation `NO_UNDO` (amended 2026-12-11, code sweep F473). | Scene/prefab/project files never learn the editor exists. The dirty flag marks only what a save would change, so a file edit, its undo or a play session that changed nothing never asks to save a scene that matches its file. |
+| D12 | **Selection is UI state** (not undoable); every change emits `selection.changed`. Editor-only state lives in sidecars: `<scene>.editor.json`, `<project>/.conjure/editor_layout.ini`, `<project>/.conjure/ai_port`, `<project>/.conjure/ai_token` and `ai_token_inspect` (D23, D25), `<project>/.conjure/ai_audit.log` (D26). Per-user preferences (active theme, user themes, recent projects, the column widths a person drags: amended 2026-12-23, #352; the Assets panel's view: #183; what a selection box takes: #381) live in the user configuration folder (3.15), never in a project; the answers of project trust live in the per-user state folder of the machine (D27), outside every project for a reason of their own. The scene's **dirty flag** (`editor_context::scene_dirty`: the open scene differs from its file; `scene.info`'s `dirty`, the unsaved-changes dot and question of 3.14) is editor state too, and only a change to the scene sets it: a successful undoable command that is not `ON_DISK` sets it when it is recorded (at dispatch, or at completion for an asynchronous one), while an `ON_DISK` command changes the project's files and leaves it (D21); `history.undo` and `history.redo` set it only through the inverses and replays they dispatch, by the same rule, so undoing a file command leaves a saved scene clean (a step that fails part way sets it); the commands that are not undoable manage it themselves (`scene.new`, `scene.open`, `scene.close`, `scene.save` and `scene.save_as` clear it, `editor.batch` leaves it to its children); `play.stop` puts back the flag `play.start` found, since the restored scene is the scene of then, and sets it after a failed restore (the emptied scene no longer matches its file) and when pinned values are applied (D16, through their scene commands); a module command flagged `MUTATES` and `REQUIRES_SCENE` and not `ON_DISK` sets it once its handler succeeds, because the editor makes every module mutation `NO_UNDO` (amended 2026-12-11, code sweep F473). | Scene/prefab/project files never learn the editor exists. The dirty flag marks only what a save would change, so a file edit, its undo or a play session that changed nothing never asks to save a scene that matches its file. |
 | D13 | **Distribution stripping is linkage**: no `CONJURE_EDITOR*` macro in `engine/` outside the editor libraries themselves (whose private `CONJURE_EDITOR_WITH_BINDINGS` is allowed); a review rule, the CI grep is not written yet. Module hooks are data: trivially copyable `editor::panel_desc` / `editor::command_desc` extension records (headers `conjure/editor/panel_desc.h`, `command_desc.h`, installable with the SDK without editor internals) that an `editor_module_consumer` (`modules::module_consumer`, exists only in the editor process) applies; the runtime simply has no consumer for those extension points (R14). CI checks the Distribution runtime binary for `conjure::editor` / `ImGui` symbols. | Impossible to ship editor code by accident; zero preprocessor coupling. |
 | D14 | Headless: `--headless` selects `null` platform/rhi/audio; `--offscreen` additionally creates a real RHI device without a swapchain so `view.screenshot` works without a window. As built (code sweep W5-GOLDEN-NIGHTLY-B): `engine_config::validate` allows a headless editor a real device only on the software adapter, so the device is real only with `--offscreen --software-adapter` (WARP on D3D12, a CPU driver on Vulkan); `--offscreen` alone falls back to the null device with a WARN, and `view.screenshot` answers `NOT_AVAILABLE` naming `--software-adapter`. `--offscreen` always asks for `rhi_backend_choice::AUTO`, and `--rhi` has no effect with `--headless`; letting `--rhi` choose the off-screen backend is a backlog item. | Agents get pixels in CI-like runs; unit tests stay GPU-free. |
 | D16 | **Play-mode persist.** While playing or paused, a user or protocol client may pin a field, a whole component or a whole entity. On `play.stop` the snapshot is restored as before, then the pinned values (read at the moment of Stop) are re-applied as **one undoable edit**. The persist list is session state: cleared on every `play.start` and after every Stop, never saved, never carried into the next play. | Designers tune live and keep exactly what they chose; everything else still resets. One undo entry makes a bad persist one Ctrl+Z away. Clearing at Start as well as Stop means a crash mid-play cannot leave stale pins. |
@@ -655,6 +655,38 @@ than the next candidate's entry distance; sprites test their quad. Ties between 
 the smaller volume so a child inside its parent remains selectable. `mode:"bounds"` skips the narrow
 phase; `mode:"physics"` calls `physics::physics_world::raycast`. Result: `pick_result { bool hit;
 core::uuid guid; math::vec3 point; math::vec3 normal; float distance; }`.
+
+**Selecting with a box (added 2026-12-25, #381; `core/box_select`).** With the Select tool, a left press on the Scene
+picture is a click or the start of a box, and the pointer says which: once it is `kit::mouse_drag_threshold()` away from
+the press, the drag draws a box. A plain click with Select therefore picks on letting go; with the other tools a press
+picks at once, as before.
+
+- **The box** goes from the press to the pointer and stops at the picture's edge, so a drag may end outside the panel.
+  It may begin over an entity, which it does not move. It is drawn in the accent, 15 % filled. While it is drawn, the
+  selection it would make has the outlines, not the one there is. Letting go sets the selection, which is no undo step
+  (D12). Escape, a lost keyboard focus, another scene and a panel that is no longer shown give the box up, and the
+  selection stays as it was. An asset dragged from the Assets panel is placed and never draws a box.
+- **Modifiers**, as held on letting go: none replaces the selection (a box that takes nothing clears it), Shift adds,
+  and Ctrl switches each entity in or out. Shift and Ctrl on a plain click both switch the one entity.
+- **What it can take** is what a click can pick (`gather_box_candidates`), also what is hidden behind something else.
+  Bounds turn with their entity (`find_pick_box`); a click's stay the upright world box around them. What lies behind
+  the camera or past its near and far planes does not count. An orthographic view, 2D included, takes a camera or a
+  light at any depth, since those are marks and no picture. The box is judged in the Scene view's own picture, whatever
+  `window.aspect_ratio` says.
+- **The style** (`box_selection`, the user's `boxSelection`, 3.15) says when an entity counts:
+
+| Style | Menu | Takes an entity when |
+|---|---|---|
+| `ENCOMPASS`, the default | Encompass | the box holds all of its bounds; none may lie past the camera's planes |
+| `ORIGIN` | Origin | its origin is in the box |
+| `INTERSECT` | Intersect | the box touches its bounds, unless they fill the whole box, so a background stays out |
+
+- **The active entity** (the Inspector's) is the one whose origin is seen nearest to where the box began. With Shift or
+  Ctrl the entity that was active stays so while it is selected.
+- **Cost.** The scene is walked when the box begins and when it is let go. Between them it is walked again after a
+  change of the scene or a step of the game, and in every frame while the game plays.
+
+`selection.box` (4.4) selects the same way for tools and tests.
 
 ### 3.9 Gizmos (ui)
 
@@ -1381,7 +1413,9 @@ As built (2026-11-17), the Scene, Game and Project settings panels:
   layer 9): one group per settings group with a row per field, each edit one leaf through `project.set_settings` applied
   live, "Use engine default" on a right click removing a key. Its Anti-aliasing rows read "Post" and "FXAA subpixel"
   (the render-settings design says "Post anti-aliasing" and "FXAA softness"), and FXAA subpixel is a number field rather
-  than a slider. The MSAA choice greys the counts this machine cannot render
+  than a slider. A row's label is one line, here and in the Inspector, the Themes panel and the Profiler: one its slot
+  cuts ends in "…" after its last whole word that fits, and shows whole in place while the pointer rests on it (since
+  2026-12-25, #399; 04b 3.16.12). The MSAA choice greys the counts this machine cannot render
   (`renderer::supported_msaa_sample_counts`; Off alone while `editor_context::renderer()` is null), and while any is
   greyed the row's tooltip adds `project_settings_panel::MSAA_LIMIT_HINT`: an author on a weaker GPU sets a higher
   count for players in `project.json` by hand, which `project.set_settings` accepts. A count already in the file
@@ -1398,13 +1432,14 @@ As built (2026-12-09, editor UX round 2, #249), the shell and the Scene view now
   it (`editor_workspace::TITLE_UNSAVED_KEY`). It is the editor's one unsaved-changes indicator. Without a scene the
   project's name stands alone; without a project the area is empty.
 - **Toolbar** (`toolbar_panel`). Left to right: the tools Select, Move, Rotate and Scale (Select draws no handles; a
-  click picks in every tool); the space toggle, one icon button that is never lit (`space.global` in global space,
-  `space.local` in local space; a click switches), where Pivot was; Snap (the magnet, lit while on) joined to its step
-  field, which edits the current tool's step and is disabled while snapping is off; a spacer; Play/Pause, Stop and
-  Step; a spacer; and the Layout dropdown, whose menu holds Reset layout. Play/Pause is one toggle: Play while editing
-  (F5), Pause while playing, lit in the play tone while paused, when a click resumes. Step pauses a running game first,
-  then steps one fixed update. The universal gizmo (`gizmo_operation::UNIVERSAL`, the former All tool) is reachable
-  from code only. There is no state text, no undo or redo button and no Persist control.
+  click picks in every tool, and since 2026-12-25 a drag with Select draws a box, 3.8); the space toggle, one icon
+  button that is never lit (`space.global` in global space, `space.local` in local space; a click switches), where Pivot
+  was; Snap (the magnet, lit while on) joined to its step field, which edits the current tool's step and is disabled
+  while snapping is off; a spacer; Play/Pause, Stop and Step; a spacer; and the Layout dropdown, whose menu holds Reset
+  layout. Play/Pause is one toggle: Play while editing (F5), Pause while playing, lit in the play tone while paused,
+  when a click resumes. Step pauses a running game first, then steps one fixed update. The universal gizmo
+  (`gizmo_operation::UNIVERSAL`, the former All tool) is reachable from code only. There is no state text, no undo or
+  redo button and no Persist control.
 - **Status bar** (`status_bar`). The AI port segment leads, with its dot, only while a transport is open: "AI port
   47820" while the TCP port listens, "AI stdio" for a stdio agent without it, then ", 1 client" or ", N clients"
   (`protocol_server::agent_count`). While files wait for the import that the start put off, their count follows:
@@ -1586,6 +1621,10 @@ As built (2026-11-16; additions to this design):
 - `assetsView` (amended 2026-12-23, #183) is the Assets panel's view, `"list"` or `"tiles"`. A member that names no view
   gives the list and does not make the file invalid. A click on List or Tiles writes that key alone; the member is in
   the file once a person has chosen the tiles. Runs that write no widths write no view.
+- `boxSelection` (added 2026-12-25, #381) is what a box drawn in the Scene view selects (3.8): `"encompass"`, the
+  default, `"origin"` or `"intersect"`. Edit > Preferences > Box selection offers the three, the chosen one ticked,
+  through `editor.preferences.set`. A member that names no style gives Encompass and does not make the file invalid; the
+  member is in the file once another style has been chosen.
 - The settings are loaded when `editor_application` creates the `editor_context` (before the UI layer is created,
   after the context's console sink exists) and survive every `rebind`. A windowed editor run by a person (not
   `--headless`, `--exec` or `--export`; `editor_options::recordRecentProjects`, which is no flag, overrides the rule
@@ -1847,7 +1886,7 @@ All headers under `engine/include/conjure/editor/`. None includes ImGui, ImGuizm
 | `selection_set.h` | `class selection_set` |
 | `play_controller.h` | `enum class play_state`, `class play_controller` |
 | `editor_camera.h` | `class editor_camera` (orbit/fly/focus, `screen_ray`, view/projection) |
-| `picker.h` | `struct pick_candidate`, `struct pick_result`, `enum class pick_mode`, `pick()`, `gather_pick_candidates()` |
+| `picker.h` | `struct pick_candidate`, `struct pick_result`, `enum class pick_mode`, `pick()`, `gather_pick_candidates()`; `struct pick_box`, `find_pick_box()` (an entity's bounds turned with it, 3.8) |
 | `screenshot_service.h` | `struct screenshot_request`, `class screenshot_service` |
 | `console_buffer.h` | `struct console_entry`, `class console_buffer` |
 | `event_broadcaster.h` | `enum class editor_event`, `class event_broadcaster` |
@@ -1857,7 +1896,7 @@ All headers under `engine/include/conjure/editor/`. None includes ImGui, ImGuizm
 | `persist_list.h` | `enum class persist_scope`, `struct persist_entry`, `struct persist_capture`, `class persist_list` (3.13) |
 | `theme.h` | `struct theme_colour`, `struct theme_colours` (+ `theme_colour_roles()`), `struct theme_fill` (flat, linear or radial; the design's `theme_gradient`, renamed because a flat fill is no gradient), `struct theme_chrome`, `theme_fonts`, `theme_metrics`, `struct theme`, `theme_problem` / `theme_rule`, `parse_theme_colour()`, `parse_theme()`, `theme_to_json()`, `serialise_theme()`, `validate_theme()`, `builtin_themes()`, `find_builtin_theme()`, `builtin_theme_files()`, `theme_file_name()`, `resolve_theme_fonts()` (3.15; no ImGui, so the protocol and tests use it) |
 | `theme_library.h` | `struct theme_entry`, `class theme_library` (built-in and user themes, the active theme and its revision, the folder watch, save and remove; added 2026-11-17, owned by `editor_context`) |
-| `user_settings.h` | `struct editor_user_settings` (active theme, recent projects, `uiScale` 50 to 300 percent, `codeLigatures`, both added with the widget kit, 04b 3.16.2; `columnWidths`; `assetsView`), `struct recent_project`, `add_recent_project()`, `parse_user_settings()`, `serialise_user_settings()`, `load_user_settings()`, `save_user_settings()`, `update_user_settings()`, `record_recent_project()` (3.15) |
+| `user_settings.h` | `struct editor_user_settings` (active theme, recent projects, `uiScale` 50 to 300 percent, `codeLigatures`, both added with the widget kit, 04b 3.16.2; `columnWidths`; `assetsView`; `boxSelection`), `struct recent_project`, `add_recent_project()`, `parse_user_settings()`, `serialise_user_settings()`, `load_user_settings()`, `save_user_settings()`, `update_user_settings()`, `record_recent_project()` (3.15) |
 | `editor_ui_host.h` | `class editor_ui_host` (`request_layout_reset`, `request_theme_refresh`): what the UI layer does for core commands, registered with `editor_context::set_ui_host` (3.15, added 2026-11-16) |
 | `protocol/protocol_message.h` | `protocol_request`, `protocol_response`, `protocol_event`, `parse_request()`, `serialise()` |
 | `protocol/line_splitter.h` | `class line_splitter` |
@@ -2186,8 +2225,8 @@ other command. Required args in **bold**. Every mutating result includes `revisi
 | `editor.theme.list` / `editor.theme.get` | | -> `{active, requested, themes:[{name, builtIn, valid, file?, problems?}]}` / `{name?}` -> `{name, builtIn, valid, file?, theme, problems}` (`theme` is the complete theme document, null for a user file that is no theme document; without `name` the active theme, never the Theme editor's preview, which no command reports; an unknown name is `INVALID_ARGS` with `details.themes`) |
 | `editor.theme.set` | | `{**name**}` -> `{active, persisted}` (per-user setting, not undoable; stored with `update_user_settings`, `persisted` false when there is no user configuration folder or the file cannot be written; an unknown or invalid theme is `INVALID_ARGS`; then, as built, `NOT_AVAILABLE` while no `editor_ui_host` is registered, so headless, consistent with `editor.layout.reset`; `theme.changed` only when the active theme changes) |
 | `editor.theme.save` / `editor.theme.delete` | | `{**theme**, name?}` -> `{name, file, active}` / `{**name**}` -> `{name, file, active}` (`active` is the name of the active theme afterwards, as in `editor.theme.set` and `theme.changed`; user themes only; built-ins `INVALID_ARGS` "built-in themes are read-only; save a copy under another name"; a theme with problems is `INVALID_ARGS` with `details.problems [{rule, path, message}]`, each path below the argument it came from (`args.name` for a name problem of the `name` argument, `args.theme.<member>` otherwise), so the design's `validation` member is not returned; `save` is `NOT_AVAILABLE` without a user configuration folder; deleting the chosen theme chooses Midnight) |
-| `editor.preferences.get` | | -> `{activeTheme, uiScale, codeLigatures}` (the user's preferences as this editor holds them; added with the widget kit, 04b 3.16.2) |
-| `editor.preferences.set` | | `{**codeLigatures**}` -> `{activeTheme, uiScale, codeLigatures, persisted}` (switches the code font's ligatures, as Edit > Preferences > Code Ligatures does, and saves the choice with `update_user_settings`; per-user setting, not undoable, no event; `persisted` false without a user configuration folder, or with one WARN when the file cannot be written; works headless, unlike `editor.theme.set`, since it only stores a setting) |
+| `editor.preferences.get` | | -> `{activeTheme, uiScale, codeLigatures, boxSelection}` (the user's preferences as this editor holds them; added with the widget kit, 04b 3.16.2) |
+| `editor.preferences.set` | | `{codeLigatures?, boxSelection?:"intersect"\|"origin"\|"encompass"}` -> `{activeTheme, uiScale, codeLigatures, boxSelection, persisted}` (at least one of the two, else `INVALID_ARGS`; switches the code font's ligatures, as Edit > Preferences > Code ligatures does, or chooses what a box in the Scene view selects, as Edit > Preferences > Box selection does (since 2026-12-25, #381, 3.8), and saves the choice with `update_user_settings`; per-user setting, not undoable, no event; `persisted` false without a user configuration folder, or with one WARN when the file cannot be written; works headless, unlike `editor.theme.set`, since it only stores a setting) |
 | `editor.layout.reset` | P | -> `{}` (rebuilds the default layout, 3.14; UI state, not undoable; `PROJECT_NOT_OPEN` on the start screen, which has no layout; `NOT_AVAILABLE` without a UI host, so headless) |
 | `input.inject` / `input.clear` | | `{key?, button?, axis?, value?, action:"press"\|"release"\|"tap", holdFrames?}` |
 | `view.screenshot` | A | `{path, width?, height?, camera?, format?:"png"\|"jxl", waitFrames?}` -> `{path, width, height, frame, format}` (a relative `path` is relative to the project root, and the answer names the absolute one, D24) |
@@ -2196,6 +2235,7 @@ other command. Required args in **bold**. Every mutating result includes `revisi
 | `view.set_mode` / `view.mode` / `view.debug_draw` | | `{mode:"3d"\|"2d"}` -> `{mode, orthographic, zoom}` / -> `{mode, orthographic, zoom}` (`zoom` in percent in 2D, null in 3D) / `{physics?, bounds?, grid?, gizmos?, info?}` -> `{physics, bounds, grid, gizmos, info}` (the Scene view's own overlays, never in the Game view or a screenshot: `gizmos` is the transform gizmo and the game camera's frame, `info` the stats card and the cursor chip; Grid and Gizmos are on by default, the others off; editor state held in memory, not undoable; `NOT_AVAILABLE` headless without `--offscreen`) |
 | `physics.raycast` / `physics.overlap_sphere` | S | `{origin, direction, maxDistance?, layers?}` / `{center, radius}` |
 | `selection.get` / `selection.set` / `selection.clear` | | `{entities, mode?:"replace"\|"add"\|"remove"}` |
+| `selection.box` | S | `{**from**, **to**, style?:"intersect"\|"origin"\|"encompass", mode?:"replace"\|"add"\|"toggle", aspect?}` -> `{guids, entities, count, primary, picked, style, candidates}` (added 2026-12-25, #381: selects as a box drawn with the Select tool does, 3.8. `from`, where the drag begins, and `to` are opposite corners `[x, y]` in normalised viewport coordinates, each from 0 to 1, else `INVALID_ARGS`; seen by the editor camera at the Scene panel's aspect unless `aspect` is given; `style` is the user's `boxSelection` by default and `mode` `replace`; `picked` lists what the box took, `candidates` how many entities it could have taken; not undoable) |
 | `reflection.components` | | -> `{components:[{name, module, fields:[{name, type, default, attributes}]}]}` |
 | `reflection.type` / `reflection.asset_types` | | `{name}` -> field tree / -> `{types:[{name, extensions, importOptionsSchema}]}` |
 | `module.list` / `module.discover` | / | -> `{modules:[{name, version, state, lastError, providedBy}]}` / `{directory}` (relative to the project root when not absolute, D24) -> `{added, rejected:[{manifest, code, message}], warning?}` (`warning` joins the messages; amended 2026-12-23, code sweep F336) |
@@ -2479,6 +2519,8 @@ libraries; `tools/check_distribution_symbols.py` fails CI if the Distribution `c
 - `test_selection_set.cpp`: `set_add_remove_clear`, `duplicates_ignored`, `changed_event_once`.
 - `test_picker.cpp`: `nearest_aabb_wins`, `miss`, `tie_smaller_volume`, `ray_inside_box`,
   `triangle_narrow_phase_beats_bounds`, `sprite_quad`, `physics_mode_delegates`.
+- `test_box_select.cpp` (#381): the three styles, turned bounds, depth in perspective and orthographic views, the active
+  entity, the modes, and `selection.box`; the drag itself is in `ui/panels/test_viewport_panel.cpp`.
 - `test_editor_camera.cpp`: `screen_ray_centre_matches_forward`, `focus_frames_bounds`.
 - `test_screenshot_service.cpp`: `null_rhi_not_available`, `fake_capture_writes_png_and_replies`,
   `jxl_decodes_to_the_png_pixels`, `format_follows_extension_unless_named`, `unknown_format_refused`.

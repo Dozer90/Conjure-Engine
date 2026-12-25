@@ -109,6 +109,7 @@ and never in a project:
 | `codeLigatures` | `true` | a boolean |
 | `columnWidths` | empty | the column widths a person dragged, in pixels at 100 %, by the key of a panel's section or column (`"inspector:Transform"`, `"table:assets/Type"`, `"log:console/level"`); an entry whose key is empty or longer than `MAX_COLUMN_WIDTH_KEY` (256 bytes), or whose width is not a finite number above 0 and at most `MAX_COLUMN_WIDTH` (4096), is dropped by itself without a message, and does not make the file `INVALID` |
 | `assetsView` | `assets_view::LIST` | `"list"` or `"tiles"`, the Assets panel's view; any other value gives the list without a message and does not make the file `INVALID`. The member is written once a person has chosen the tiles, and from then on |
+| `boxSelection` | `box_selection::ENCOMPASS` | `"intersect"`, `"origin"` or `"encompass"`, what a box drawn in the Scene view selects; any other value gives the default without a message and does not make the file `INVALID`. The member is written once a person has chosen another style, and from then on |
 
 The file also holds `schema_version`, which must be `USER_SETTINGS_SCHEMA_VERSION` (1).
 

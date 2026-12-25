@@ -26,6 +26,9 @@ or close it.
   line breaks. Undo always rewrites the whole file, so it also undoes edits made to `project.json` in a text
   editor after the change.
 - **Hover over a row** to see where it lives in `project.json`, such as `window.width in project.json`.
+- **A name too long for its place** ends in `…` after a whole word. Rest the pointer on it and the whole name shows at
+  once, over the value. You can still click the field under it. To give all names of a section more room, drag the
+  line between the names and the values.
 - **A value the project cannot use** is not saved. The row keeps its old value and shows why underneath, in the
   error colour.
 - **Read-only rows** show their value as faint text, not as a field. Lists and settings with settings inside them,

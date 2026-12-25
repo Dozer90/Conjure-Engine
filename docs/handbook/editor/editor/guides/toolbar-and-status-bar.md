@@ -111,7 +111,7 @@ protocol command reads the frame record: a client does what a control does by se
 
 | Control (key) | What it does |
 |---|---|
-| Select, Move, Rotate, Scale (`TOOL_KEYS`) | the Scene panel's gizmo tool, a segmented group of icons. Select draws no handles: a click in the Scene view still picks entities. Move, the default, Rotate, and Scale show their gizmo. Q, W, E, and R choose them in the Scene panel |
+| Select, Move, Rotate, Scale (`TOOL_KEYS`) | the Scene panel's gizmo tool, a segmented group of icons. Select draws no handles: a click in the Scene view still picks entities, and a drag draws a [box that selects several](workspace-ui.md#selecting-with-a-box). Move, the default, Rotate, and Scale show their gizmo. Q, W, E, and R choose them in the Scene panel |
 | the space toggle (`SPACE_KEY`) | one icon, the globe in global space and the cube in local space. A click switches the gizmo between the world axes and the entity's own, and the tooltip names the space. It is never lit: neither space is an "on" state |
 | Snap (`SNAP_KEY`) and its step (`SNAP_STEP_KEY`) | the magnet icon turns snapping on (lit in the accent) and off. The field joined to it edits the step of the gizmo's current tool: 0.01 to 100 for Select and Move, 1 to 180 degrees for Rotate, 0.01 to 10 for Scale. It is disabled while snapping is off |
 | Play/Pause (`PLAY_KEY`) | one toggle. While editing it is Play, in the play colour, and starts the scene (`play.start`), as F5 does. While playing it is Pause and pauses the game (`play.pause`). While paused it is lit and resumes the game (`play.resume`), as F5 does |
