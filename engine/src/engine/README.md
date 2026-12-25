@@ -501,6 +501,13 @@ renderer runs, its `render_frame` verdict is replaced for the next `frames` fram
   forced fixed step can retire it. A pending play request, a restart or removal of the source protects
   its entity from that cleanup. A component whose `handle` names a voice its entity does not own is a copy (duplicate,
   prefab, restored snapshot). It starts fresh so it cannot act on the original's voice (code sweep F144).
+  SYNC releases a source's voice and clears playback if the component, its object or any parent is off.
+  Switching the component off directly releases its voice immediately. An interrupted one-shot
+  keeps its entity. On return, Play on start begins the clip anew. Other sources wait for a fresh request.
+  SYNC discards Play requests while off and leaves them out of `requestsHandled`. The object (including
+  its parents) and the source component each warn once per off interval, naming the object or giving its
+  index if unnamed. A new scene starts with fresh warnings. The first enabled listener with Active checked
+  on an enabled object with enabled ancestors supplies the pose and gain (#428).
 - `ecs_module_consumer` keeps trivially copyable columns in place across a reload instead of snapshotting
   them: component ids are stable per name and a layout change is refused at `validate()`. `validate()` also
   refuses (`REGISTRATION_CONFLICT`) a system whose name its phase already holds in the scheduler or that the
