@@ -4,6 +4,9 @@
 #include "conjure/testing/temp_directory.h"
 #include "engine_test_support.h"
 
+#include "conjure/assets/asset_database.h"
+#include "conjure/assets/asset_type_registry.h"
+#include "conjure/assets/asset_types.h"
 #include "conjure/core/json/writer.h"
 #include "conjure/core/vfs/memory_file_system.h"
 #include "conjure/core/math.h"
@@ -25,6 +28,7 @@
 #include "conjure/scene/scene_serializer.h"
 #include "conjure/scripting/native_api.h"
 #include "conjure/scripting/null_script_host.h"
+#include "conjure/scripting/script_assets.h"
 #include "conjure/scripting/script_class_registry.h"
 #include "conjure/scripting/script_component.h"
 #include "conjure/scripting/script_host.h"
@@ -38,10 +42,12 @@
 #endif
 
 #include <algorithm>
+#include <array>
 #include <filesystem>
 #include <format>
 #include <initializer_list>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -528,6 +534,41 @@ TEST_SUITE("engine/scripting_subsystem") {
             CHECK(logs.contains(core::log_level::INFO, PLAIN_DISABLED));
             CHECK_FALSE(logs.contains(HEADLESS_HINT));
         }
+    }
+
+    TEST_CASE("regression - #424 a .cs file under assets is a script asset, whether scripts run or not") {
+        // It was a file no importer reads, so the Assets panel had no name for it and an import refused it. A run
+        // without scripts knows it as well, so a script is never a stray there.
+        log_capture logs = {};
+        const temp_directory directory("engine_script_asset");
+        const project loaded = engine_test::write_project(directory.path() / "project", "scripts");
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/enemies/Slime.cs", "class Slime {}\n"));
+        application_desc desc = engine_test::make_desc(null_host_config());
+        desc.config.projectPath = loaded.root_directory();
+        desc.project = loaded;
+        bool runs = true;
+        SUBCASE("with scripting") {}
+        SUBCASE("without scripting") {
+            desc.config.scripting.enabled = false;
+            desc.config.scripting.required = false;
+            runs = false;
+        }
+        application app(std::move(desc));
+        CONJURE_REQUIRE_OK(app.initialise());
+        CHECK((app.context().scripting != nullptr) == runs);
+        REQUIRE(app.context().assetDatabase != nullptr);
+        assets::asset_database &database = *app.context().assetDatabase;
+        const std::optional<assets::asset_id> id = database.find_by_path("assets://enemies/Slime.cs");
+        REQUIRE(id.has_value());
+        const std::optional<assets::asset_record> record = database.find(*id);
+        REQUIRE(record.has_value());
+        CHECK(record->status == assets::asset_record_status::OK);
+        CHECK(record->importerId == scripting::SCRIPT_SOURCE_IMPORTER_ID);
+        const std::array<assets::asset_id, 1> script = {*id};
+        CONJURE_REQUIRE_OK(database.import(script, *app.context().jobs));
+        CHECK(database.type_of(*id) == assets::make_asset_type_id(scripting::SCRIPT_SOURCE_TYPE_NAME));
+        CHECK(database.types().find(scripting::SCRIPT_SOURCE_TYPE_NAME) != nullptr);
+        app.shutdown();
     }
 
     TEST_CASE("scripting_subsystem - write_frame_block copies time and input") {

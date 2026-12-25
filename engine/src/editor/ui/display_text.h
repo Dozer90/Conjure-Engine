@@ -307,12 +307,19 @@ namespace conjure::editor::ui::display {
     /// <summary>
     /// The title people see for a registered asset type, as the Assets panel's Type column shows it: its own name in
     /// sentence words ("conjure.renderer.material" is "Material", "conjure.scene.prefab" "Prefab"), the audio module's
-    /// clip "Audio clip" (a clip alone could be any kind). An importer's id, shown for an asset whose type is not
-    /// registered, reads the same way ("conjure.texture_importer" is "Texture importer").
+    /// clip "Audio clip" (a clip alone could be any kind), a C# file "Script" and the generated UI code's manifest "UI
+    /// contracts". An importer's id, shown for an asset whose type is not registered, reads the same way
+    /// ("conjure.texture_importer" is "Texture importer").
     /// </summary>
     [[nodiscard]] inline std::string asset_type_title(std::string_view registered) {
         if (registered == "conjure.audio.clip") {
             return "Audio clip";
+        }
+        if (registered == "conjure.scripting.script_source") {
+            return "Script";
+        }
+        if (registered == "conjure.ui.contracts_manifest") {
+            return "UI contracts";
         }
         return sentence_words(component_name(registered));
     }

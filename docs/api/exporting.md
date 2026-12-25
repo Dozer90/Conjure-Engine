@@ -151,6 +151,7 @@ always_include 'assets://scenes/bonus.scene.json' is not a known asset
 ```
 
 To include a font, list its `.font.json`. A font file such as a `.ttf` is not packed by itself, and a warning says so.
+Leave your scripts out of the list: the export builds them into `Game.dll`.
 
 Every asset in the content folder of a plugin or module your game uses is packed too, even when nothing in your scenes
 uses it. A warning names each file that is left out:

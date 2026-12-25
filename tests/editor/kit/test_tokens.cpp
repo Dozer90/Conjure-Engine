@@ -583,6 +583,7 @@ TEST_SUITE("editor/kit/tokens") {
         CHECK(to_string(colour_token::DROP_LINE) == "dropLine");
         CHECK(to_string(colour_token::SUNKEN_HELD) == "sunkenHeld");
         CHECK(to_string(colour_token::BAND_SCENE) == "bandScene");
+        CHECK(to_string(colour_token::BAND_SCRIPT) == "bandScript");
         CHECK(to_string(colour_token::BAND_FILE) == "bandFile");
         CHECK(to_string(colour_token::COUNT).empty());
         CHECK(to_string(static_cast<colour_token>(200)).empty());

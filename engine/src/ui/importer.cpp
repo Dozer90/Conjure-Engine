@@ -8,17 +8,20 @@
 
 #include "conjure/assets/asset_types.h"
 #include "conjure/core/error.h"
+#include "conjure/core/hash.h"
 #include "conjure/core/vfs/path_utils.h"
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <format>
 #include <optional>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
 
-// The importers (ui_assets.h). Both are deterministic: the output depends only on the source text and the project's
+// The importers (ui_assets.h). All are deterministic: the output depends only on the source text and the project's
 // asset paths.
 
 namespace conjure::ui::detail {
@@ -27,6 +30,7 @@ namespace conjure::ui::detail {
 
         constexpr std::array<std::string_view, 1> IMPORTER_DOCUMENT_EXTENSIONS = {UI_DOCUMENT_EXTENSION};
         constexpr std::array<std::string_view, 1> IMPORTER_REGISTRY_EXTENSIONS = {UI_REGISTRY_EXTENSION};
+        constexpr std::array<std::string_view, 1> IMPORTER_CONTRACTS_EXTENSIONS = {UI_CONTRACTS_EXTENSION};
 
         [[nodiscard]] std::string_view importer_text_of(std::span<const std::byte> bytes) noexcept {
             return std::string_view(reinterpret_cast<const char *>(bytes.data()), bytes.size());
@@ -198,5 +202,34 @@ namespace conjure::ui::detail {
             bytes.push_back(static_cast<std::byte>(instance.create));
         }
         return bytes;
+    }
+
+    std::string_view ui_contracts_importer::id() const noexcept {
+        return UI_CONTRACTS_IMPORTER_ID;
+    }
+
+    u32 ui_contracts_importer::version() const noexcept {
+        return UI_CONTRACTS_IMPORTER_VERSION;
+    }
+
+    std::span<const std::string_view> ui_contracts_importer::extensions() const noexcept {
+        return IMPORTER_CONTRACTS_EXTENSIONS;
+    }
+
+    bool ui_contracts_importer::never_packed() const noexcept {
+        return true;
+    }
+
+    core::result<assets::import_output> ui_contracts_importer::import(assets::import_context &context) const {
+        const std::string hash = std::format("{:016x}", core::hash::fnv1a64(context.source_bytes()));
+        const std::span<const std::byte> payload = std::as_bytes(std::span<const char>(hash));
+        assets::imported_asset primary = {};
+        primary.displayName = std::string(core::vfs::path_utils::stem(context.source_path()));
+        primary.type = assets::make_asset_type_id(UI_CONTRACTS_TYPE_NAME);
+        primary.payload.assign(payload.begin(), payload.end());
+
+        assets::import_output output = {};
+        output.assets.push_back(std::move(primary));
+        return output;
     }
 }

@@ -28,8 +28,8 @@ namespace conjure::editor::kit {
             "persistHovered", "persistHeld", "disabledText", "disabledLine", "accentFillText", "accentFill",
             "ghostHeld", "alertHovered", "alertHeld", "popup", "popupLine", "shade", "dimmedText", "dropLine",
             "sunkenHeld", "bandScene", "bandPrefab", "bandModel", "bandTexture", "bandMaterial", "bandEnvironment",
-            "bandSound", "bandFont", "bandUi", "bandFile", "axisX", "axisY", "axisZ", "axisText", "axisWidgetText",
-            "online", "clear",
+            "bandSound", "bandFont", "bandUi", "bandScript", "bandFile", "axisX", "axisY", "axisZ", "axisText",
+            "axisWidgetText", "online", "clear",
         };
 
         // The theme role each role token copies (nullptr: the token is derived, fixed, or comes from the chrome).

@@ -60,6 +60,18 @@ namespace {
     }
 
     /// <summary>
+    /// True for the file of an importer whose assets no pack holds (asset_importer::never_packed): the one its record
+    /// names, or, where the record's .meta names none that is registered or cannot be read, the one its name claims.
+    /// </summary>
+    bool is_never_packed(const importer_registry &importers, const asset_record &record) noexcept {
+        const asset_importer *importer = importers.find(record.importerId);
+        if (importer == nullptr) {
+            importer = importers.find_for_path(record.relativePath);
+        }
+        return importer != nullptr && importer->never_packed();
+    }
+
+    /// <summary>
     /// Why a sub-asset that is missing while its source is there is not in the pack, and what to do; empty for any
     /// other record.
     /// </summary>
@@ -226,7 +238,8 @@ core::result<cook_report> asset_cooker::cook(const cook_settings &settings) {
     // record of a COOK_WHEN_REFERENCED type is a root in neither case unless the settings name it: it
     // ships only when the content reaches it (docs/design/19_ui_system.md 12.8, D65). Such a record
     // is a candidate root until its type is known. rootPrefixes adds roots by path and skipPrefixes keeps
-    // records from being any: the export takes the content of the modules it ships, and of no other.
+    // records from being any: the export takes the content of the modules it ships, and of no other. A file whose
+    // assets no pack holds (a script) is neither a root nor a stray, whatever its record says.
     const asset_type_registry &types = mDatabase->types();
     std::vector<asset_id> roots = {};
     std::vector<asset_id> candidates = {};
@@ -245,6 +258,9 @@ core::result<cook_report> asset_cooker::cook(const cook_settings &settings) {
             const std::string path = path_of(record);
             const bool underRoot = is_under_any(path, settings.rootPrefixes);
             if (!named && !underRoot && is_under_any(path, settings.skipPrefixes)) {
+                continue;
+            }
+            if (!named && is_never_packed(mDatabase->importers(), record)) {
                 continue;
             }
             const bool isStray =
@@ -267,6 +283,9 @@ core::result<cook_report> asset_cooker::cook(const cook_settings &settings) {
                 continue;
             }
             if (is_named(settings, record.id) || !is_under_any(path_of(record), settings.rootPrefixes)) {
+                continue;
+            }
+            if (is_never_packed(mDatabase->importers(), record)) {
                 continue;
             }
             if (is_skippable_stray(record.status) || is_foreign_file(*mDatabase, record)) {

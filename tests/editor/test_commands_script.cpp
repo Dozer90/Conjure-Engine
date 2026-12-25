@@ -61,6 +61,15 @@ using namespace conjure;
 using namespace conjure::editor;
 
 namespace {
+    /// <summary>
+    /// The status of a script whose file is there: only a build with scripting has an importer for it.
+    /// </summary>
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    constexpr assets::asset_record_status PRESENT_SCRIPT = assets::asset_record_status::OK;
+#else
+    constexpr assets::asset_record_status PRESENT_SCRIPT = assets::asset_record_status::NO_IMPORTER;
+#endif
+
     void write_file(const std::filesystem::path &path, std::string_view text) {
         std::error_code ignored = {};
         std::filesystem::create_directories(path.parent_path(), ignored);
@@ -2517,7 +2526,7 @@ TEST_SUITE("editor/commands_script") {
 
         (void) editor.ok("script.create", core::json::object({{"name", "Mover"}}));
         CHECK(database->find_by_path("assets://scripts/Mover.cs") == id);
-        CHECK(database->status_of(*id) == std::optional(assets::asset_record_status::NO_IMPORTER));
+        CHECK(database->status_of(*id) == std::optional(PRESENT_SCRIPT));
         CHECK(
           editor_test::read_text_file(scripts / "Mover.cs.meta").find(id->to_string()) != std::string::npos
         );
@@ -2559,7 +2568,7 @@ TEST_SUITE("editor/commands_script") {
         // What the sentence says to do: the file is Slime again, and the compile gets as far as the missing dotnet.
         REQUIRE(std::filesystem::remove(scripts / "Slime.cs.meta", error));
         CHECK(editor.fail("script.compile") == protocol_error_code::NOT_AVAILABLE);
-        CHECK(database->status_of(*slime) == std::optional(assets::asset_record_status::NO_IMPORTER));
+        CHECK(database->status_of(*slime) == std::optional(PRESENT_SCRIPT));
         CHECK(database->find_by_path("assets://scripts/Slime.cs") == slime);
     }
 

@@ -456,7 +456,9 @@ in the output, no state beyond the `import_context`. It declares `id()` (recorde
 `version()` (bump it and every blob it produced is stale), `extensions()` (lower case with the dot, matched
 ignoring case), optional `default_settings()` (written into new `.meta` files) and `import()`, which returns an
 `import_output` with exactly one `imported_asset` whose `subPath` is empty plus any sub-assets. Each
-`imported_asset` has a `type`, a `displayName`, a sorted `dependencies` list and the `payload` bytes.
+`imported_asset` has a `type`, a `displayName`, a sorted `dependencies` list and the `payload` bytes. An importer whose
+assets are all of `EXCLUDE_FROM_PACK` types can return true from `never_packed()`: a cook then leaves its files out
+whatever their records say (C++ guide: [Cooking, caches and packs](cooking-and-packs.md#the-cooker)).
 
 The context offers `source_path()`, `source_bytes()`, `settings()`, `platform()`, `primary_id()`,
 `read_side_file(relativePath)` (a file next to the source; it becomes part of the source hash and is watched, even when
@@ -642,7 +644,7 @@ that takes several frames. The editor asks it before it unloads unused assets. M
 | `asset_database(fs, importers, types, jobs = nullptr)` | the project's sources; see the table in [The database](#the-database) |
 | `struct asset_mount { name, rootPath, fileSystem, readOnly }`, `add_mount(name, rootPath, fileSystem, readOnly)` | a mount over another file system, optionally never written ([Mounts](#mounts)) |
 | `struct asset_meta`, `read_asset_meta`, `write_asset_meta`, `canonical_settings_hash` | the sidecar |
-| `class asset_importer`: `id`, `version`, `extensions`, `default_settings`, `import(import_context &)` | source to cooked payload |
+| `class asset_importer`: `id`, `version`, `extensions`, `default_settings`, `never_packed`, `import(import_context &)` | source to cooked payload |
 | `class import_context`: `source_bytes`, `settings`, `read_side_file`, `sub_asset_id`, `find_asset_by_path`, `watch_path`, `add_warning` | what an importer may touch |
 | `class importer_registry`: `register_importer`, `unregister_importer`, `find`, `find_for_extension` | importers by id and extension |
 | `class asset_loader` / `typed_asset_loader<T, Intermediate>`: `load_cpu[_typed]`, `finalise[_typed]`, `create_fallback[_typed]` | cooked payload to published value |

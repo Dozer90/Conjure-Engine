@@ -43,7 +43,9 @@
 #include "conjure/modules/module_registry.h"
 #include "conjure/modules/module_types.h"
 #include "conjure/scripting/native_api_hash.h"
+#include "conjure/scripting/script_assets.h"
 #include "conjure/text/font_document.h"
+#include "conjure/ui/register.h"
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
     #include "conjure/renderer/render_settings.h"
@@ -1768,8 +1770,9 @@ namespace {
     }
 
     /// <summary>
-    /// The warning about the asset 'id' of always_include, listed as 'path', whose type never goes into a pack: a font
-    /// file or a licence text, which a font document reads. Empty for any other. Its type is known after the cook.
+    /// The warning about the asset 'id' of always_include, listed as 'path', whose type never goes into a pack: a
+    /// script, a font file or a licence text, which a font document reads, or a list the editor keeps for itself.
+    /// Empty for any other. Its type is known after the cook.
     /// </summary>
     [[nodiscard]] std::string unpacked_type_warning(
       const assets::asset_database &database,
@@ -1780,6 +1783,17 @@ namespace {
         const assets::asset_type_desc *known = type.has_value() ? database.types().find(*type) : nullptr;
         if (known == nullptr || !has_flag(known->flags, assets::asset_type_flags::EXCLUDE_FROM_PACK)) {
             return {};
+        }
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+        if (known->name == scripting::SCRIPT_SOURCE_TYPE_NAME) {
+            return std::format(
+              "always_include '{}': Scripts can't be packed as files. They are compiled into Game.dll.",
+              path
+            );
+        }
+#endif
+        if (known->name == ui::UI_CONTRACTS_TYPE_NAME) {
+            return std::format("always_include '{}' is a file that is never packed; take it out of the list", path);
         }
         const std::vector<assets::asset_id> users = database.owners_of_side_file(path);
         const std::optional<std::string> user = users.empty() ? std::nullopt : database.asset_path_of(users.front());

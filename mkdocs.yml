@@ -1584,6 +1584,7 @@ nav:
                   - "null_host_recorder::ui_event_record": handbook/engine/scripting/null-script-host/null-host-recorder-ui-event-record.md
                   - "null_script_host": handbook/engine/scripting/null-script-host/null-script-host.md
                   - "null_script_host::slot_state": handbook/engine/scripting/null-script-host/null-script-host-slot-state.md
+              - "script_assets.h": handbook/engine/scripting/script-assets.md
               - "script_class_registry.h":
                   - handbook/engine/scripting/script-class-registry.md
                   - "script_class_info": handbook/engine/scripting/script-class-registry/script-class-info.md

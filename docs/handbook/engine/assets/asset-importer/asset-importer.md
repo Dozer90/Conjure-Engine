@@ -84,6 +84,12 @@ class CONJURE_API asset_importer
 
 <p>Worker thread. Const, deterministic, touches no shared state beyond the context.</p>
 
+#### `never_packed` {#function-never-packed}
+
+<div class="function-declaration" id="function-never-packed-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">virtual</span> <span class="k">bool</span> never_packed() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>True when every asset this importer makes is of an <code>EXCLUDE_FROM_PACK</code> type. A cook then leaves its files out unless the settings name them, whatever their records say: a broken one (a .meta copied with its file, a merge conflict in it) fails no export, and one whose file is gone is no warning in it. The default is <code>false</code>.</p>
+
 #### `version` {#function-version}
 
 <div class="function-declaration" id="function-version-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">virtual</span> <a href="../../core/types.html#symbol-u32">u32</a> version() <span class="k">const</span> <span class="k">noexcept</span> = <span class="mi">0</span>;</code></pre></div>

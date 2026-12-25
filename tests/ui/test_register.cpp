@@ -44,6 +44,28 @@ TEST_CASE("register - the importers claim their extensions, the longest suffix w
     CHECK(fixture.importers.find_for_path("assets://data/plain.json") == nullptr);
 }
 
+TEST_CASE("register - the generated code's contracts manifest is a source no pack holds") {
+    ui_import_fixture fixture;
+    const assets::asset_type_desc *manifest = fixture.types.find(UI_CONTRACTS_TYPE_NAME);
+    REQUIRE(manifest != nullptr);
+    CHECK(manifest->flags == assets::asset_type_flags::EXCLUDE_FROM_PACK);
+    CHECK(manifest->loader == nullptr);
+    const assets::asset_importer *importer = fixture.importers.find_for_path("scripts/Generated/UI/ui.contracts.json");
+    REQUIRE(importer != nullptr);
+    CHECK(importer->id() == UI_CONTRACTS_IMPORTER_ID);
+    CHECK(importer->never_packed());
+    CHECK(fixture.importers.find_for_path("contracts.json") == nullptr);
+    CHECK_FALSE(fixture.importers.find(UI_DOCUMENT_IMPORTER_ID)->never_packed());
+
+    // Its payload tells one text from another and holds none of it. The editor alone reads the file, so a text that is
+    // no manifest is no failed import.
+    const assets::imported_asset first = fixture.cook("ui.contracts.json", R"({"contracts": ["Hud"]})");
+    CHECK(first.type == assets::make_asset_type_id(UI_CONTRACTS_TYPE_NAME));
+    const std::string payload(reinterpret_cast<const char *>(first.payload.data()), first.payload.size());
+    CHECK(payload.find("Hud") == std::string::npos);
+    CHECK(fixture.cook("ui.contracts.json", "<<<<<<< ours").payload != first.payload);
+}
+
 TEST_CASE("register - registering twice fails") {
     ui_import_fixture fixture;
     CHECK_FALSE(register_asset_types(fixture.types, fixture.importers).has_value());

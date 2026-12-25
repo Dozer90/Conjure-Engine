@@ -161,7 +161,7 @@ A [token](../../../project-reference/glossary.md) is a name a widget draws with 
   steps, the accent fill family (`ACCENT_FILL`, `ACCENT_HOVERED`, `ACCENT_HELD`, `ACCENT_FILL_TEXT`), the disabled
   content and edge (`DISABLED_TEXT`, `DISABLED_LINE`), the popup surface and edge (`POPUP`, `POPUP_LINE`), the
   shade of a modal dim and a shadow (`SHADE`), `DIMMED_TEXT`, `DROP_LINE`, `SUNKEN_HELD`, the bands of the asset tiles
-  (`BAND_SCENE` to `BAND_FILE`, the same ten colours in every theme, moved only as far as 3:1 on `sunken` and `panel`
+  (`BAND_SCENE` to `BAND_FILE`, the same eleven colours in every theme, moved only as far as 3:1 on `sunken` and `panel`
   needs), and `FOCUS_RING` (`accent`). `derive_state_steps` and `derive_accent_fill` compute the steps for a fill of
   your own.
 - **Fixed constants** are the same in every theme: the axis colours (`AXIS_X` `#ef5b4f`, `AXIS_Y` `#4fcf6a`,

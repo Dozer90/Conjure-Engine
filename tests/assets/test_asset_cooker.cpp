@@ -77,6 +77,40 @@ namespace {
             }
     };
 
+    constexpr std::array<std::string_view, 1> COOKER_SOURCE_EXTENSIONS = {".src"};
+    constexpr std::string_view COOKER_SOURCE_NAME = "conjure.test.never_packed";
+
+    /// <summary>
+    /// Imports a ".src" file as an asset of an EXCLUDE_FROM_PACK type and says so (never_packed), as the importers of
+    /// scripts do.
+    /// </summary>
+    class cooker_source_importer final : public asset_importer {
+        public:
+            [[nodiscard]] std::string_view id() const noexcept override {
+                return COOKER_SOURCE_NAME;
+            }
+
+            [[nodiscard]] u32 version() const noexcept override {
+                return 1;
+            }
+
+            [[nodiscard]] std::span<const std::string_view> extensions() const noexcept override {
+                return COOKER_SOURCE_EXTENSIONS;
+            }
+
+            [[nodiscard]] bool never_packed() const noexcept override {
+                return true;
+            }
+
+            [[nodiscard]] core::result<import_output> import(import_context &) const override {
+                imported_asset primary = {};
+                primary.type = make_asset_type_id(COOKER_SOURCE_NAME);
+                import_output output = {};
+                output.assets.push_back(std::move(primary));
+                return output;
+            }
+    };
+
     struct cook_fixture {
         pipeline_fixture pipeline;
         asset_cooker cooker;
@@ -1098,6 +1132,59 @@ TEST_SUITE("assets/asset_cooker") {
             CHECK(report.failures[0].assetPath == "modules://alpha/gone.ta");
             CHECK(report.failures[0].message == DAMAGED_META);
             CHECK_FALSE(fixture.pipeline.fileSystem->exists("export/content.cpak"));
+        }
+    }
+
+    TEST_CASE("regression - #424 a broken record of a file that is never packed does not fail a cook of everything") {
+        // A script copied outside the editor together with its .meta: two files with one uuid. The game holds neither
+        // file, so nothing about their records may stop its export, nor be a warning in it.
+        conjure::testing::log_capture logs = {};
+        logs.allow_errors();
+        cook_fixture fixture(0, false);
+        CONJURE_REQUIRE_OK(fixture.pipeline.importers.register_importer(std::make_unique<cooker_source_importer>()));
+        asset_type_desc source = {};
+        source.id = make_asset_type_id(COOKER_SOURCE_NAME);
+        source.name = std::string(COOKER_SOURCE_NAME);
+        source.flags = asset_type_flags::EXCLUDE_FROM_PACK;
+        CONJURE_REQUIRE_OK(fixture.pipeline.manager->types().register_type(std::move(source)));
+        fixture.pipeline.write_source("door.src", "door");
+        fixture.pipeline.write_source("swing.src", "swing");
+        fixture.scan();
+        core::vfs::file_system &files = *fixture.pipeline.fileSystem;
+        asset_record_status expected = asset_record_status::OK;
+        std::string_view broken = "door.src";
+        SUBCASE("copied with its .meta") {
+            const core::result<std::vector<std::byte>> meta = files.read_file("assets/door.src.meta");
+            CONJURE_REQUIRE_OK(meta);
+            CONJURE_REQUIRE_OK(files.write_file("assets/door copy.src", bytes_of("door")));
+            CONJURE_REQUIRE_OK(files.write_file("assets/door copy.src.meta", meta.value()));
+            expected = asset_record_status::DUPLICATE_UUID;
+            broken = "door copy.src";
+        }
+        SUBCASE("a .meta that cannot be read") {
+            CONJURE_REQUIRE_OK(files.write_file("assets/door.src.meta", bytes_of("<<<<<<< ours")));
+            expected = asset_record_status::META_INVALID;
+        }
+        SUBCASE("renamed, its .meta left behind") {
+            CONJURE_REQUIRE_OK(files.remove("assets/door.src"));
+            CONJURE_REQUIRE_OK(files.write_file("assets/gate.src", bytes_of("door")));
+            expected = asset_record_status::MISSING_SOURCE;
+        }
+        cook_settings everything = fixture.settings_for({});
+        everything.includeAll = true;
+        cook_settings folder = fixture.settings_for({fixture.top});
+        folder.rootPrefixes = {"assets://"};
+        for (const cook_settings &settings : {everything, folder}) {
+            CAPTURE(settings.includeAll);
+            const core::result<cook_report> report = fixture.cooker.cook(settings);
+            CONJURE_REQUIRE_OK(report);
+            const std::vector<asset_record> records = fixture.pipeline.database->records();
+            CHECK(std::any_of(records.begin(), records.end(), [&](const asset_record &record) {
+                return record.relativePath == broken && record.status == expected;
+            }));
+            CHECK(report.value().failures.empty());
+            CHECK(report.value().warnings.empty());
+            CHECK(report.value().assetCount == 4);
         }
     }
 

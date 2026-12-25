@@ -181,7 +181,7 @@ namespace {
     // editor UX round 2, UPDATE and items 2, 3, 7 and 12: the owner's three icons (space.global, space.local,
     // snap.magnet) and the house icons of the Scene view's options strip and the Inspector's settings button; the
     // owner's review note on item 12: view.shading.occlusion, the Shaded menu's icon while it shows ambient occlusion.
-    constexpr std::array<std::string_view, 60> SPEC_NAMES = {
+    constexpr std::array<std::string_view, 61> SPEC_NAMES = {
         "window.minimise", "window.maximise", "window.close", "tool.select", "tool.move", "tool.rotate", "tool.scale",
         "tool.rect", "snap.grid", "play.play", "play.pause", "play.step", "play.stop", "persist.pin",
         "persist.pin.outline", "history.undo", "history.redo", "chevron.down", "action.add", "action.remove", "search",
@@ -192,7 +192,7 @@ namespace {
         "view.shading.occlusion", "asset.folder", "asset.folder.empty", "asset.file", "asset.problem",
         // The asset tiles' own filled set (#183).
         "tile.scene", "tile.prefab", "tile.model", "tile.texture", "tile.material", "tile.environment", "tile.sound",
-        "tile.music", "tile.font", "tile.ui", "tile.file", "tile.folder", "tile.folder.empty",
+        "tile.music", "tile.font", "tile.ui", "tile.script", "tile.file", "tile.folder", "tile.folder.empty",
     };
 
     // The owner's icons (editor UX round 2, UPDATE), shipped as his path data until the icon pass of #350.

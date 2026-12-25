@@ -87,16 +87,20 @@ actions, the kinds the store does not hold) are refused with `UI_NOT_YET_SUPPORT
 
 ## Importing and loading
 
-`register_asset_types(types, importers)` registers, once at engine start-up on the main thread, two asset types and
+`register_asset_types(types, importers)` registers, once at engine start-up on the main thread, three asset types and
 their importers. Registering twice fails with the registries' own errors.
 
 | Type | Name | Importer | Extension |
 |---|---|---|---|
 | `ui_document` | `UI_DOCUMENT_TYPE_NAME` (`"conjure.ui.document"`) | `UI_DOCUMENT_IMPORTER_ID` | `.ui.json` |
 | `registry_asset` | `UI_REGISTRY_TYPE_NAME` (`"conjure.ui.registry"`) | `UI_REGISTRY_IMPORTER_ID` | `.uiregistry.json` (`UI_REGISTRY_EXTENSION`) |
+| none (a source) | `UI_CONTRACTS_TYPE_NAME` (`"conjure.ui.contracts_manifest"`) | `UI_CONTRACTS_IMPORTER_ID` | `.contracts.json` (`UI_CONTRACTS_EXTENSION`) |
 
-Both types are `COOK_WHEN_REFERENCED`: an export cooks them only when something reaches them. Neither has a
-fallback, so a document that fails to load creates no instance. Both importers are deterministic: the output depends
+The contracts manifest is the list the editor writes beside the C# it makes of the UI documents. It is
+`EXCLUDE_FROM_PACK` with no loader, and an import keeps only the hash of the file: the editor alone reads it.
+
+Documents and registries are `COOK_WHEN_REFERENCED`: an export cooks them only when something reaches them. Neither has a
+fallback, so a document that fails to load creates no instance. Their importers are deterministic: the output depends
 only on the source text and the project's asset paths.
 
 The document importer reads the text strictly, compiles it and resolves every asset path to an asset id. It reports

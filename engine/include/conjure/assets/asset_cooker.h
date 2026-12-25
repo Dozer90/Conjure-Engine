@@ -60,7 +60,9 @@ namespace conjure::assets {
 
         // Every record instead of the closure of the roots, except NO_IMPORTER and MISSING_SOURCE records, which
         // are skipped with a warning; they still fail the cook when roots or alwaysInclude name them or a member
-        // depends on them. Records of a COOK_WHEN_REFERENCED type are not roots here either, unless named.
+        // depends on them. Records of a COOK_WHEN_REFERENCED type are not roots here either, unless named. The files of
+        // an importer that is never_packed() (scripts) are left out here and under rootPrefixes without a word,
+        // whatever their records say.
         bool includeAll = false;
         bool writeManifest = true;
     };

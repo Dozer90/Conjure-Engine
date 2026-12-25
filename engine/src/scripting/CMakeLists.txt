@@ -20,6 +20,7 @@ set(CONJURE_SCRIPTING_PUBLIC_HEADERS
     ${PROJECT_SOURCE_DIR}/engine/include/conjure/scripting/native_api.h
     ${PROJECT_SOURCE_DIR}/engine/include/conjure/scripting/native_api_hash.h
     ${PROJECT_SOURCE_DIR}/engine/include/conjure/scripting/null_script_host.h
+    ${PROJECT_SOURCE_DIR}/engine/include/conjure/scripting/script_assets.h
     ${PROJECT_SOURCE_DIR}/engine/include/conjure/scripting/script_class_registry.h
     ${PROJECT_SOURCE_DIR}/engine/include/conjure/scripting/script_component.h
     ${PROJECT_SOURCE_DIR}/engine/include/conjure/scripting/script_fields.h
@@ -78,6 +79,7 @@ conjure_add_module(scripting
         native_api_core.cpp
         null_script_host.cpp
         script_archive.h
+        script_assets.cpp
         script_class_registry.cpp
         script_component.cpp
         script_fields.cpp

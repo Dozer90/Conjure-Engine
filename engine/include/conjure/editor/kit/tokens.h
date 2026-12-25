@@ -99,6 +99,7 @@ namespace conjure::editor::kit {
         BAND_SOUND,
         BAND_FONT,
         BAND_UI,
+        BAND_SCRIPT,
         BAND_FILE,
         AXIS_X,                 // fixed constants
         AXIS_Y,
@@ -125,13 +126,14 @@ namespace conjure::editor::kit {
 
     /// <summary>
     /// The bands of the asset tiles (#183), in the order of the BAND_ tokens: scene, prefab, model, texture, material,
-    /// environment, sound, font, UI document, any other file. A type has the same colour in every theme, so it is
-    /// learnt once. The ten were searched for distance: any two of them, and any one and Midnight's accent, lie at
-    /// least 0.15 apart in OKLab, and 0.08 as someone with red or green blindness sees them. A theme's token is the
-    /// colour itself where it keeps MIN_ICON_CONTRAST on panel and sunken, else moved towards the pole further from
-    /// sunken until it does.
+    /// environment, sound, font, UI document, script, any other file. A type has the same colour in every theme, so
+    /// it is learnt once. They were searched for distance: any two of them, and any one and Midnight's accent, lie at
+    /// least 0.15 apart in OKLab, and 0.08 as someone with red or green blindness sees them. Beside the other ten and
+    /// the accent only pale colours keep that, so the script's is a pale green. A theme's token is the colour itself
+    /// where it keeps MIN_ICON_CONTRAST on panel and sunken, else moved towards the pole further from sunken until it
+    /// does.
     /// </summary>
-    inline constexpr std::array<theme_colour, 10> BAND_COLOURS = {{
+    inline constexpr std::array<theme_colour, 11> BAND_COLOURS = {{
         {0xdc, 0x18, 0x16, 0xff},
         {0x29, 0xdc, 0xfd, 0xff},
         {0xf2, 0x88, 0x29, 0xff},
@@ -141,6 +143,7 @@ namespace conjure::editor::kit {
         {0x8d, 0x53, 0xb1, 0xff},
         {0x80, 0x66, 0x51, 0xff},
         {0xec, 0xb2, 0xcb, 0xff},
+        {0xbe, 0xff, 0xdc, 0xff},
         {0x94, 0x99, 0x9d, 0xff},
     }};
 

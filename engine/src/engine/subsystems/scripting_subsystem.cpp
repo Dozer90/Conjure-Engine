@@ -19,6 +19,7 @@
 #include "conjure/scene/components.h"
 #include "conjure/scene/scene.h"
 #include "conjure/scene/scene_manager.h"
+#include "conjure/scripting/script_assets.h"
 #include "conjure/scripting/script_component.h"
 #include "conjure/scripting/script_host.h"
 #include "conjure/scripting/script_system.h"
@@ -71,6 +72,10 @@ core::result<void> scripting_subsystem::startup(engine_context &context) {
     const engine_config &config = *context.config;
     mInitialised = false;
     mFrameBlocksWritten = 0;
+
+    // The project's scripts are assets whether they run or not: a run without scripting, or a machine without .NET,
+    // would otherwise take them for files nothing reads.
+    CONJURE_TRY(scripting::register_asset_types(mServices->assetManager->types(), mServices->importers));
 
     if (!config.scripting.enabled) {
         if (headless_holds_scripts_back(config, context.project)) {

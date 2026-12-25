@@ -23,6 +23,7 @@ R36, R39, R54, R61, R64.
 | `script_host.h` | `script_backend`, `script_host_status`, `host_mode`, `host_capabilities`, `script_host_config`, `script_host`, `create_script_host()`, `is_runtime_available()` (the global .NET, or a managed directory that ships its own hostfxr: code sweep A10-1), `query_host_capabilities()`, `detect_host_mode()`, `validate_managed_directory()` |
 | `dotnet_script_host.h` | `dotnet_script_host` (the real CLR) |
 | `null_script_host.h` | `null_script_host`, `null_host_recorder` (fake classes, slots and a call log for tests and headless tools) |
+| `script_assets.h` | `register_asset_types()`, `SCRIPT_SOURCE_TYPE_NAME`, `SCRIPT_SOURCE_IMPORTER_ID`, `SCRIPT_SOURCE_EXTENSION`: a project's `.cs` files as assets (#424), never packed; an import keeps a file's hash and line count, never its text |
 | `script_class_registry.h` | `script_field_info`, `script_class_info`, `script_class_registry` (staged then committed tables), `script_name_hash()` |
 | `script_fields.h` | the field blob: `field_blob_writer`, `field_blob_reader`, `field_blob_field`, `write_field_value` / `read_field_value`, `is_value_compatible`, `json_to_blob` / `blob_to_json`, `remap_entity_fields_json`, `remap_marked_entity_fields_json`, `find_archive_references`, `entity_from_json` |
 | `script_component.h` | `script_component` (4 bytes), `script_entry`, `script_entry_flags`, `script_entry_id`, `script_set`, `script_store`, `script_component_ops()`, `script_component_serializer()`, `register_script_component()` |

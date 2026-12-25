@@ -354,9 +354,10 @@ that an `AssetId` field of a component written in C# holds. `project.json` lists
 `assets.always_include` (`project_description::alwaysInclude`): `scheme://path` each, inside the mount, else the project
 does not open. The cook takes them with `export_settings::alwaysInclude`; one that names no asset is the export warning
 `always_include '<path>' is not a known asset`. The step scans the asset database before it looks the list up, so files
-that came or went without a file watcher (a headless editor, hot reload off) count as they are on disk. A listed font
-file or licence text, whose type is never packed (`EXCLUDE_FROM_PACK`), is a warning that names the `.font.json` to
-list.
+that came or went without a file watcher (a headless editor, hot reload off) count as they are on disk. A listed file
+whose type is never packed (`EXCLUDE_FROM_PACK`) is a warning: for a font file or licence text it names the `.font.json`
+to list, for a script it says that scripts are compiled into `Game.dll`, and for the UI's contracts manifest that the
+entry can go.
 
 **The content folder of a module** that step 4 ships is cooked by step 2: every asset below `modules://<name>/` is a root
 (`cook_settings::rootPrefixes`), and no other module's is (`skipPrefixes`). The report warns about:

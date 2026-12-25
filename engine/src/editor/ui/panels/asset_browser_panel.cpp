@@ -640,6 +640,11 @@ namespace conjure::editor::ui {
                 continue;
             }
             const bool missing = record.status == assets::asset_record_status::MISSING_SOURCE;
+            // The scripts of the game are the files that are there, and no reference names one by its record: a script
+            // renamed outside the editor has its new row alone.
+            if (missing && look_of_asset(record.importerId).icon == SCRIPT_TILE_ICON) {
+                continue;
+            }
             if (!missing) {
                 there.insert(record.relativePath);
             }

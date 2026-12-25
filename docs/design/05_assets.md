@@ -1306,7 +1306,9 @@ so hot reload and the cooking closure reach everything a scene uses. `scene_mana
 calls `collect()` after unloading a scene.
 
 **Offers to `scripting`.** `conjure.scripting.script_source` (`.cs`, flag `EXCLUDE_FROM_PACK`,
-payload = content hash). Scripting subscribes to RELOADED for this type to rebuild the assembly.
+payload = content hash and line count, never source text; registered by `scripting::register_asset_types` in every run
+of a build with scripting, also one that starts no runtime, since 2026-12-26, #424). Its importer is `never_packed()`:
+no broken record of a script fails a cook. The editor, not this type, decides when scripts are compiled again.
 
 **Offers to `engine` (wave 4).** `asset_manager` constructed with `cache_asset_source` (editor/dev)
 or `pack_asset_source` (runtime, from `project.json`); `begin_frame` / `update` once per frame in

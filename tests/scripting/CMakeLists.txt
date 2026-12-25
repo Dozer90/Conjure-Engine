@@ -49,6 +49,7 @@ conjure_add_test_module(scripting
         test_null_script_host.cpp
         test_script_activity.cpp
         test_script_activity_managed.cpp
+        test_script_assets.cpp
         test_script_background_load.cpp
         test_script_class_registry.cpp
         test_script_collisions.cpp

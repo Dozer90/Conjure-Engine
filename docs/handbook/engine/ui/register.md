@@ -38,9 +38,12 @@ class importer_registry;
 
 | Name | Type | Value | Description |
 |---|---|---|---|
-| <a id="variable-UI_DOCUMENT_IMPORTER_ID"></a><code>UI_DOCUMENT_IMPORTER_ID</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code> | <code class="signature"><span class="s">"conjure.ui.document_<wbr>importer"</span></code> | The importers&#x27; ids: .<code>ui.json</code> documents and .<code>uiregistry.json</code> registries. |
+| <a id="variable-UI_CONTRACTS_EXTENSION"></a><code>UI_CONTRACTS_EXTENSION</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code> | <code class="signature"><span class="s">".contracts.json"</span></code> |  |
+| <a id="variable-UI_CONTRACTS_IMPORTER_ID"></a><code>UI_CONTRACTS_IMPORTER_ID</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code> | <code class="signature"><span class="s">"conjure.ui.contracts_<wbr>manifest_<wbr>importer"</span></code> |  |
+| <a id="variable-UI_CONTRACTS_TYPE_NAME"></a><code>UI_CONTRACTS_TYPE_NAME</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code> | <code class="signature"><span class="s">"conjure.ui.contracts_<wbr>manifest"</span></code> |  |
+| <a id="variable-UI_DOCUMENT_IMPORTER_ID"></a><code>UI_DOCUMENT_IMPORTER_ID</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code> | <code class="signature"><span class="s">"conjure.ui.document_<wbr>importer"</span></code> | The importers&#x27; ids: .<code>ui.json</code> documents, .<code>uiregistry.json</code> registries and .<code>contracts.json</code> manifests. |
 | <a id="variable-UI_DOCUMENT_TYPE_NAME"></a><code>UI_DOCUMENT_TYPE_NAME</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code> | <code class="signature"><span class="s">"conjure.ui.document"</span></code> | The asset types the module registers. |
-| <a id="variable-UI_REGISTRY_EXTENSION"></a><code>UI_REGISTRY_EXTENSION</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code> | <code class="signature"><span class="s">".uiregistry.json"</span></code> | The registry file&#x27;s extension. |
+| <a id="variable-UI_REGISTRY_EXTENSION"></a><code>UI_REGISTRY_EXTENSION</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code> | <code class="signature"><span class="s">".uiregistry.json"</span></code> | The registry file&#x27;s extension, and the contracts manifest&#x27;s. |
 | <a id="variable-UI_REGISTRY_IMPORTER_ID"></a><code>UI_REGISTRY_IMPORTER_ID</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code> | <code class="signature"><span class="s">"conjure.ui.registry_<wbr>importer"</span></code> |  |
 | <a id="variable-UI_REGISTRY_TYPE_NAME"></a><code>UI_REGISTRY_TYPE_NAME</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code> | <code class="signature"><span class="s">"conjure.ui.registry"</span></code> |  |
 
@@ -62,7 +65,7 @@ CONJURE_DECLARE_ASSET_TYPE(conjure::ui::registry_asset, "conjure.ui.registry")
     <a href="../assets/asset-type-registry/asset-type-registry.html">assets::asset_type_registry</a> &amp;types,
     <a href="../assets/asset-importer/importer-registry.html">assets::importer_registry</a> &amp;importers);</code></pre></div>
 
-<p>Registers the two types and their importers. Main thread, from the UI subsystem&#x27;s startup. Errors are those of the two registries (<code>TYPE_DUPLICATE</code>, <code>ALREADY_EXISTS</code>, ...).</p>
+<p>Registers the three types and their importers. Main thread, from the UI subsystem&#x27;s startup. Errors are those of the two registries (<code>TYPE_DUPLICATE</code>, <code>ALREADY_EXISTS</code>, ...).</p>
 
 <!-- doc-content:notes:start -->
 

@@ -44,6 +44,7 @@ and UI code share) is documented in the pages with the bindings that fill the re
 |---|---|
 | `conjure/scripting/script_runtime.h` | `script_runtime`, `script_runtime_config`, `script_runtime_stats`, `script_mode`, `collision_event`, `ui_event_source`, `ui_event_batch` |
 | `conjure/scripting/script_component.h` | `script_component`, `script_entry`, `script_entry_id`, `script_set`, `script_store`, `register_script_component()` |
+| `conjure/scripting/script_assets.h` | `register_asset_types()`: a project's `.cs` files as assets no pack holds, and the type's and the importer's names |
 | `conjure/scripting/script_class_registry.h` | `script_class_info`, `script_field_info`, `script_class_registry`, `script_name_hash()` |
 | `conjure/scripting/script_fields.h` | `field_blob_writer`, `field_blob_reader`, `json_to_blob()`, `blob_to_json()` |
 | `conjure/scripting/script_system.h` | `register_script_systems()` and the seven system names |

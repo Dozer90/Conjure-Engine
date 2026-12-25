@@ -122,6 +122,9 @@ TEST_SUITE("editor/ui/display_text") {
         // A clip alone could be any kind: the audio module's reads "Audio clip".
         CHECK(display::asset_type_title("conjure.audio.clip") == "Audio clip");
         CHECK(display::asset_type_title("mygame.audio.clip") == "Clip");
+        // A script is a script to its maker, and the generated UI code's list has the name the UI goes by.
+        CHECK(display::asset_type_title("conjure.scripting.script_source") == "Script");
+        CHECK(display::asset_type_title("conjure.ui.contracts_manifest") == "UI contracts");
         // An importer's id (an asset whose type is not registered) reads the same way.
         CHECK(display::asset_type_title("conjure.texture_importer") == "Texture importer");
         CHECK(display::asset_type_title("plain") == "Plain");

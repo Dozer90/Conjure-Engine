@@ -559,6 +559,18 @@ namespace {
     }
 
     /// <summary>
+    /// Where the last frame drew the tile captioned 'caption'.
+    /// </summary>
+    [[nodiscard, maybe_unused]] std::optional<kit::rect> tile_of(std::string_view caption) {
+        for (const kit::record_item &item : items_of(kit::widget_kind::GRID_TILE)) {
+            if (record().text_of(item) == caption) {
+                return item.bounds;
+            }
+        }
+        return std::nullopt;
+    }
+
+    /// <summary>
     /// The vertices of a colour token's solid colour that the panel's windows drew inside 'area' in the last frame.
     /// </summary>
     [[nodiscard]] usize vertices_of(kit::colour_token token, const kit::rect &area) {
@@ -2039,6 +2051,146 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         CHECK_FALSE(std::filesystem::exists(assets / "alone.txt"));
     }
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    TEST_CASE("regression - #424 a script dropped alone is imported, and Undo takes it away") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        const testing::temp_directory outside("drop");
+        const std::filesystem::path script = outside.write_file("Slime.cs", "class Slime {}\n");
+        const std::filesystem::path assets = editor.project_directory() / "assets";
+        asset_browser_panel panel = {};
+        const testing::log_capture logs;
+        const usize steps = editor.context().undo().size();
+        const std::array<std::string, 1> drop = {dropped_path(script)};
+        panel.import_files(editor.context(), drop);
+        finish_import(editor, panel);
+        CHECK(logs.count(core::log_level::WARN) == 0);
+        CHECK(editor_test::read_text_file(assets / "Slime.cs") == "class Slime {}\n");
+        const core::json::document info = editor.ok("asset.info", core::json::object({{"asset", "Slime.cs"}}));
+        CHECK(info.root()["status"].as_string() == "OK");
+        CHECK(info.root()["importer"].as_string() == "conjure.scripting.script_source_importer");
+        CHECK(editor.context().undo().size() == steps + 1);
+        (void) editor.ok("history.undo");
+        CHECK_FALSE(std::filesystem::exists(assets / "Slime.cs"));
+    }
+
+    TEST_CASE("asset_browser_panel - a script is listed as a Script, and a deleted one comes back with Undo") {
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path script = editor.project_directory() / "assets" / "scripts" / "Slime.cs";
+        const std::string source = "class Slime {}\r\n// \xC3\xA9";
+        REQUIRE(write_bytes(script, std::vector<std::byte>(
+          reinterpret_cast<const std::byte *>(source.data()),
+          reinterpret_cast<const std::byte *>(source.data() + source.size())
+        )));
+        (void) editor.ok("asset.import", core::json::object({{"source", "scripts/Slime.cs"}}));
+        const std::string uuid = uuid_of(editor, "scripts/Slime.cs");
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        frames(scope, panel, editor, 2);
+        open_folder(editor, panel, scope, "scripts");
+        REQUIRE(panel.rows_drawn() == 1);
+        const std::string row(record().text_of(items_of(kit::widget_kind::TABLE_ROW)[0]));
+        CAPTURE(row);
+        CHECK(row.starts_with("Slime.cs"));
+        CHECK(row.find("Script") != std::string::npos);
+        CHECK(row.find("Script source") == std::string::npos);
+        CHECK(row.ends_with("OK"));
+
+        (void) editor.ok("asset.delete", core::json::object({{"asset", uuid}}));
+        CHECK_FALSE(std::filesystem::exists(script));
+        (void) editor.ok("history.undo");
+        CHECK(editor_test::read_text_file(script) == source);
+        CHECK(uuid_of(editor, "scripts/Slime.cs") == uuid);
+    }
+
+    TEST_CASE("regression - #424 a script renamed outside the editor leaves no row of the file that is gone") {
+        // The .meta stays behind when another program renames a file, and its record with it. The scripts that compile
+        // are the files that are there, so a row for one that is not would name a script the game has not got.
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path assets = editor.project_directory() / "assets";
+        REQUIRE(write_bytes(assets / "scripts" / "Slime.cs", std::vector<std::byte>(3, std::byte{'/'})));
+        (void) editor_test::write_tiny_png(assets / "pictures" / "kept.png");
+        for (const std::string_view name : {"scripts/Slime.cs", "pictures/kept.png"}) {
+            (void) editor.ok("asset.import", core::json::object({{"source", name}}));
+        }
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        frames(scope, panel, editor, 2);
+        open_folder(editor, panel, scope, "scripts");
+        REQUIRE(listed_row("Slime.cs").has_value());
+        std::error_code error = {};
+        std::filesystem::rename(assets / "scripts" / "Slime.cs", assets / "scripts" / "Ooze.cs", error);
+        REQUIRE_FALSE(error);
+        REQUIRE(std::filesystem::remove(assets / "pictures" / "kept.png", error));
+        assets::asset_database *database = editor.context().asset_database();
+        REQUIRE(database != nullptr);
+        CONJURE_REQUIRE_OK(database->scan());
+        frames(scope, panel, editor, 2);
+        CHECK(panel.rows_drawn() == 1);
+        CHECK(listed_row("Ooze.cs").has_value());
+        CHECK_FALSE(listed_row("Slime.cs").has_value());
+        // Any other asset whose file is gone keeps its row: what refers to it is found by it.
+        open_folder(editor, panel, scope, "pictures");
+        CHECK(listed_row("kept.png").has_value());
+    }
+
+    TEST_CASE("asset_browser_panel - a script made with New script has a script's tile at once") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        editor.context().user_settings().assetsView = assets_view::TILES;
+        (void) editor.ok("script.create", core::json::object({{"name", "Mover"}}));
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        scope.set_mouse(math::vec2(1200.0f, 700.0f), false);
+        frames(scope, panel, editor, 2);
+        open_folder(editor, panel, scope, "scripts");
+        const std::optional<kit::rect> tile = tile_of("Mover");
+        REQUIRE(tile.has_value());
+        CHECK(vertices_of(kit::colour_token::BAND_SCRIPT, *tile) > 0);
+        CHECK(vertices_of(kit::colour_token::WARNING, *tile) == 0);
+        const core::json::document info = editor.ok("asset.info", core::json::object({{"asset", "scripts/Mover.cs"}}));
+        CHECK(info.root()["status"].as_string() == "OK");
+        CHECK(info.root()["type"].as_string() == "conjure.scripting.script_source");
+    }
+
+    TEST_CASE("asset_browser_panel - Undo of New script leaves neither a tile nor an asset, and Redo returns the one") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        editor.context().user_settings().assetsView = assets_view::TILES;
+        (void) editor.ok("script.create", core::json::object({{"name", "Keeper"}}));
+        (void) editor.ok("script.create", core::json::object({{"name", "Mover"}}));
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        scope.set_mouse(math::vec2(1200.0f, 700.0f), false);
+        frames(scope, panel, editor, 2);
+        open_folder(editor, panel, scope, "scripts");
+        REQUIRE(tile_of("Mover").has_value());
+        assets::asset_database *database = editor.context().asset_database();
+        REQUIRE(database != nullptr);
+        const std::optional<assets::asset_id> id = database->find_by_path("assets://scripts/Mover.cs");
+        REQUIRE(id.has_value());
+
+        (void) editor.ok("history.undo");
+        frames(scope, panel, editor, 2);
+        CHECK(tile_of("Keeper").has_value());
+        CHECK_FALSE(tile_of("Mover").has_value());
+        // No record is left that would still say what the file was.
+        CHECK_FALSE(database->find(*id).has_value());
+        CHECK_FALSE(database->find_by_path("assets://scripts/Mover.cs").has_value());
+
+        (void) editor.ok("history.redo");
+        frames(scope, panel, editor, 2);
+        const std::optional<kit::rect> back = tile_of("Mover");
+        REQUIRE(back.has_value());
+        CHECK(vertices_of(kit::colour_token::BAND_SCRIPT, *back) > 0);
+        CHECK(database->find_by_path("assets://scripts/Mover.cs") == id);
+    }
+#endif
+
     TEST_CASE("asset_browser_panel - several loose files dropped together behave like a folder, one step for all") {
         editor_test::headless_editor editor = {};
         (void) editor.ok("scene.save");
@@ -2567,7 +2719,8 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
                std::string_view("conjure.renderer.material"), std::string_view("conjure.renderer.environment"),
                std::string_view("conjure.audio.clip"), std::string_view("conjure.text.font"),
                std::string_view("conjure.text.font_file"), conjure::ui::UI_DOCUMENT_TYPE_NAME,
-               conjure::ui::UI_REGISTRY_TYPE_NAME, std::string_view("conjure.physics.collision_mesh"),
+               conjure::ui::UI_REGISTRY_TYPE_NAME, conjure::ui::UI_CONTRACTS_TYPE_NAME,
+               std::string_view("conjure.scripting.script_source"), std::string_view("conjure.physics.collision_mesh"),
              }) {
             CAPTURE(type);
             const asset_tile_look look = look_of_asset(type);
@@ -2583,6 +2736,14 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
           look_of_asset(conjure::ui::UI_DOCUMENT_TYPE_NAME));
         CHECK(look_of_asset(conjure::ui::UI_REGISTRY_IMPORTER_ID) ==
           look_of_asset(conjure::ui::UI_REGISTRY_TYPE_NAME));
+        CHECK(look_of_asset(conjure::ui::UI_CONTRACTS_IMPORTER_ID) ==
+          look_of_asset(conjure::ui::UI_CONTRACTS_TYPE_NAME));
+        CHECK(look_of_asset("conjure.scripting.script_source_importer") ==
+          look_of_asset("conjure.scripting.script_source"));
+        CHECK(look_of_asset("conjure.scripting.script_source").icon == SCRIPT_TILE_ICON);
+        CHECK(look_of_asset("conjure.scripting.script_source").band == kit::colour_token::BAND_SCRIPT);
+        // The manifest beside the generated UI code belongs to the UI, whatever folder it lies in.
+        CHECK(look_of_asset(conjure::ui::UI_CONTRACTS_TYPE_NAME).band == kit::colour_token::BAND_UI);
         CHECK(look_of_asset("game.quest") == asset_tile_look{});
         CHECK(look_of_asset("conjure.text.font_licence") == asset_tile_look{});
         CHECK(look_of_asset("") == asset_tile_look{});
@@ -2590,6 +2751,8 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         CHECK(asset_tile_caption("title_scene.scene.json", "tile.texture") == "title_scene");
         CHECK(asset_tile_caption("levels/forest/camp.prefab.json", "tile.texture") == "camp");
         CHECK(asset_tile_caption("hud.ui.json", "tile.texture") == "hud");
+        CHECK(asset_tile_caption("scripts/enemies/Slime.cs", SCRIPT_TILE_ICON) == "Slime");
+        CHECK(asset_tile_caption("scripts/Generated/UI/ui.contracts.json", "tile.ui") == "ui");
         CHECK(asset_tile_caption("grass.png", "tile.texture") == "grass");
         CHECK(asset_tile_caption("notes.v2.txt", "tile.texture") == "notes.v2");
         CHECK(asset_tile_caption("LICENSE", "tile.texture") == "LICENSE");

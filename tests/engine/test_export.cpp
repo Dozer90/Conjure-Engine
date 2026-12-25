@@ -7815,6 +7815,70 @@ TEST_SUITE("engine/export_script_assets") {
         CHECK(message.find(used) != std::string::npos);
     }
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    TEST_CASE("regression - #424 a script in always_include is a warning that says where scripts go") {
+        // The warning for a file that is never packed told its reader to list the .font.json that uses it.
+        log_capture logs = {};
+        const temp_directory directory("engine_export_listed_script");
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/enemies/Slime.cs", "class Slime {}\n"));
+        const core::result<export_report> ran = export_script_scene(
+          directory,
+          R"("fields": {})",
+          R"("assets": {"always_include": ["assets://enemies/Slime.cs"]})"
+        );
+        CONJURE_REQUIRE_OK(ran);
+        CHECK(exported_project_assets(directory) == "scenes/start.scene.json");
+        CHECK(count_warnings(
+          ran.value(),
+          "always_include 'assets://enemies/Slime.cs': Scripts can't be packed as files. They are compiled into "
+          "Game.dll."
+        ) == 1);
+        CHECK(count_warnings(ran.value(), ".font.json") == 0);
+        CHECK(count_warnings(ran.value(), "Slime.cs") == 1);
+    }
+
+    TEST_CASE("regression - #424 a script copied with its .meta does not stop the export of a whole project") {
+        // Two scripts with one uuid: the second one's record is broken, and a project without a startup scene exports
+        // every asset it has. No export packs a script, so none may fail over one.
+        log_capture logs = {};
+        logs.allow_errors();
+        const temp_directory directory("engine_export_copied_script");
+        for (const std::string_view name : {"Slime.cs", "Slime copy.cs"}) {
+            write_script_asset(
+              directory,
+              name,
+              "conjure.scripting.script_source_importer",
+              "33333333-0000-4000-8000-000000000001",
+              "class Slime {}\n"
+            );
+        }
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/data/notes.bytes", "notes"));
+        const project loaded = engine_test::write_project(directory.path() / "project", "copied_script");
+        const core::result<export_report> ran = export_content(loaded, directory.path() / "out");
+        CONJURE_REQUIRE_OK(ran);
+        CHECK(exported_project_assets(directory) == "data/notes.bytes");
+        CHECK(count_warnings(ran.value(), "Slime") == 0);
+    }
+#endif
+
+    TEST_CASE("export_pipeline - a contracts manifest in always_include is not said to belong to a font") {
+        log_capture logs = {};
+        const temp_directory directory("engine_export_listed_manifest");
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/scripts/ui.contracts.json", "{}\n"));
+        const core::result<export_report> ran = export_script_scene(
+          directory,
+          R"("fields": {})",
+          R"("assets": {"always_include": ["assets://scripts/ui.contracts.json"]})"
+        );
+        CONJURE_REQUIRE_OK(ran);
+        CHECK(exported_project_assets(directory) == "scenes/start.scene.json");
+        CHECK(count_warnings(
+          ran.value(),
+          "always_include 'assets://scripts/ui.contracts.json' is a file that is never packed; take it out of the list"
+        ) == 1);
+        CHECK(count_warnings(ran.value(), ".font.json") == 0);
+    }
+
     TEST_CASE("regression - F034 a module's content is in the exported game") {
         // The exported module.json named a content folder that no step wrote, so the module found nothing in the game.
         log_capture logs = {};

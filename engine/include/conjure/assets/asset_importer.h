@@ -240,6 +240,14 @@ namespace conjure::assets {
             [[nodiscard]] virtual core::json::document default_settings() const;
 
             /// <summary>
+            /// True when every asset this importer makes is of an EXCLUDE_FROM_PACK type. A cook then leaves its files
+            /// out unless the settings name them, whatever their records say: a broken one (a .meta copied with its
+            /// file, a merge conflict in it) fails no export, and one whose file is gone is no warning in it. The
+            /// default is false.
+            /// </summary>
+            [[nodiscard]] virtual bool never_packed() const noexcept;
+
+            /// <summary>
             /// Worker thread. Const, deterministic, touches no shared state beyond the context.
             /// </summary>
             [[nodiscard]] virtual core::result<import_output> import(import_context &context) const = 0;

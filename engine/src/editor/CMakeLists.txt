@@ -533,6 +533,7 @@ set(CONJURE_EDITOR_ICON_FILES
     ${CONJURE_EDITOR_ICON_DIR}/tile.music.svg
     ${CONJURE_EDITOR_ICON_DIR}/tile.prefab.svg
     ${CONJURE_EDITOR_ICON_DIR}/tile.scene.svg
+    ${CONJURE_EDITOR_ICON_DIR}/tile.script.svg
     ${CONJURE_EDITOR_ICON_DIR}/tile.sound.svg
     ${CONJURE_EDITOR_ICON_DIR}/tile.texture.svg
     ${CONJURE_EDITOR_ICON_DIR}/tile.ui.svg

@@ -24,6 +24,7 @@ namespace conjure::ui::detail {
 
     inline constexpr u32 UI_DOCUMENT_IMPORTER_VERSION = 1;
     inline constexpr u32 UI_REGISTRY_IMPORTER_VERSION = 1;
+    inline constexpr u32 UI_CONTRACTS_IMPORTER_VERSION = 1;
     inline constexpr u32 UI_REGISTRY_COOKED_MAGIC = 0x52495543u;     // "CUIR"
     inline constexpr u32 UI_REGISTRY_COOKED_VERSION = 1;
 
@@ -40,6 +41,19 @@ namespace conjure::ui::detail {
             [[nodiscard]] std::string_view id() const noexcept override;
             [[nodiscard]] u32 version() const noexcept override;
             [[nodiscard]] std::span<const std::string_view> extensions() const noexcept override;
+            [[nodiscard]] core::result<assets::import_output> import(assets::import_context &context) const override;
+    };
+
+    /// <summary>
+    /// `.contracts.json`: the hash of the file, 16 hexadecimal digits. The editor alone reads the manifest, so a text
+    /// that is none is no failed import.
+    /// </summary>
+    class ui_contracts_importer final : public assets::asset_importer {
+        public:
+            [[nodiscard]] std::string_view id() const noexcept override;
+            [[nodiscard]] u32 version() const noexcept override;
+            [[nodiscard]] std::span<const std::string_view> extensions() const noexcept override;
+            [[nodiscard]] bool never_packed() const noexcept override;
             [[nodiscard]] core::result<assets::import_output> import(assets::import_context &context) const override;
     };
 

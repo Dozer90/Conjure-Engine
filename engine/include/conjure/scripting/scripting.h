@@ -8,6 +8,7 @@
 #include "conjure/scripting/managed_build.h"
 #include "conjure/scripting/native_api.h"
 #include "conjure/scripting/null_script_host.h"
+#include "conjure/scripting/script_assets.h"
 #include "conjure/scripting/script_class_registry.h"
 #include "conjure/scripting/script_component.h"
 #include "conjure/scripting/script_fields.h"

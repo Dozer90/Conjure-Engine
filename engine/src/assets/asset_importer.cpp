@@ -162,6 +162,10 @@ asset_importer::asset_importer() {}
 
 asset_importer::~asset_importer() {}
 
+bool asset_importer::never_packed() const noexcept {
+    return false;
+}
+
 core::json::document asset_importer::default_settings() const {
     return core::json::document::object();
 }

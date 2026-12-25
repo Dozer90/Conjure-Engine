@@ -184,7 +184,10 @@ An error that `extendRoots` returns fails the call with that error, also writing
 an older version of the graph referenced (a texture deleted and replaced in its material) does not fail the cook.
 With `includeAll`, a stray file no importer handles and a source deleted from disk do not fail it either: they are
 left out and listed in `warnings`. A corrupt or duplicate `.meta`, a dependency cycle or a failed import still fail
-an `includeAll` cook.
+an `includeAll` cook. The files of an importer whose `never_packed()` is true (scripts, the UI's contracts manifest) are
+left out before any of that, under `includeAll` and `rootPrefixes` alike, with no warning: no pack holds them, so a
+script copied together with its `.meta` stops no export. One that `roots` or `alwaysInclude` names is taken as any other
+record.
 
 | `cook_settings` | Meaning |
 |---|---|

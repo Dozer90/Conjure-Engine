@@ -25,6 +25,11 @@ namespace conjure::editor::ui {
     inline constexpr std::string_view MUSIC_TILE_ICON = "tile.music";
 
     /// <summary>
+    /// A C# script's icon (#424).
+    /// </summary>
+    inline constexpr std::string_view SCRIPT_TILE_ICON = "tile.script";
+
+    /// <summary>
     /// A file type's icon (of the kit's "tile.*" set) and band.
     /// </summary>
     struct asset_tile_look {
@@ -44,7 +49,7 @@ namespace conjure::editor::ui {
             std::string_view type = {};
             asset_tile_look look = {};
         };
-        constexpr std::array<typed_look, 21> LOOKS = {{
+        constexpr std::array<typed_look, 25> LOOKS = {{
             {"conjure.scene.scene", {"tile.scene", kit::colour_token::BAND_SCENE}},
             {"conjure.scene.prefab", {"tile.prefab", kit::colour_token::BAND_PREFAB}},
             {"conjure.renderer.model", {"tile.model", kit::colour_token::BAND_MODEL}},
@@ -57,6 +62,8 @@ namespace conjure::editor::ui {
             {"conjure.text.font_file", {"tile.font", kit::colour_token::BAND_FONT}},
             {"conjure.ui.document", {"tile.ui", kit::colour_token::BAND_UI}},
             {"conjure.ui.registry", {"tile.ui", kit::colour_token::BAND_UI}},
+            {"conjure.ui.contracts_manifest", {"tile.ui", kit::colour_token::BAND_UI}},
+            {"conjure.scripting.script_source", {SCRIPT_TILE_ICON, kit::colour_token::BAND_SCRIPT}},
             {"conjure.physics.collision_mesh", {"tile.model", kit::colour_token::BAND_MODEL}},
             // Importers whose id is not their type's name.
             {"conjure.scene.scene_importer", {"tile.scene", kit::colour_token::BAND_SCENE}},
@@ -67,6 +74,8 @@ namespace conjure::editor::ui {
             {"conjure.text.font_file_importer", {"tile.font", kit::colour_token::BAND_FONT}},
             {"conjure.ui.document_importer", {"tile.ui", kit::colour_token::BAND_UI}},
             {"conjure.ui.registry_importer", {"tile.ui", kit::colour_token::BAND_UI}},
+            {"conjure.ui.contracts_manifest_importer", {"tile.ui", kit::colour_token::BAND_UI}},
+            {"conjure.scripting.script_source_importer", {SCRIPT_TILE_ICON, kit::colour_token::BAND_SCRIPT}},
         }};
         for (const typed_look &known : LOOKS) {
             if (known.type == type) {
@@ -100,8 +109,8 @@ namespace conjure::editor::ui {
         if (icon == asset_tile_look{}.icon) {
             return name;
         }
-        constexpr std::array<std::string_view, 5> DOUBLE_ENDINGS = {
-            ".scene.json", ".prefab.json", ".ui.json", ".uiregistry.json", ".font.json",
+        constexpr std::array<std::string_view, 6> DOUBLE_ENDINGS = {
+            ".scene.json", ".prefab.json", ".ui.json", ".uiregistry.json", ".contracts.json", ".font.json",
         };
         for (const std::string_view ending : DOUBLE_ENDINGS) {
             if (name.size() > ending.size() && core::str::ends_with(name, ending)) {

@@ -288,12 +288,14 @@ enum class colour_token : u8 {
   (`test_tokens.cpp`, which pins all thirteen state tokens in the six themes, and the tones' two): in a user theme a
   fill near a pole or under a content at its minimum (the lift, whose steps are compared with neither rest nor each
   other), a ghost's hover, or a between held step from a hovered step under 2 x `MIN_STATE_STEP` can still fall short.
-  Ten derived tokens are the bands of the asset tiles (since 2026-12-23, #183): `BAND_SCENE`, `BAND_PREFAB`,
-  `BAND_MODEL`, `BAND_TEXTURE`, `BAND_MATERIAL`, `BAND_ENVIRONMENT`, `BAND_SOUND`, `BAND_FONT`, `BAND_UI` and
-  `BAND_FILE`. Their colours (`BAND_COLOURS`) are the same in every theme, so a type's colour is learnt once; a token
-  moves towards the pole further from `sunken` only until it has 3:1 (`MIN_ICON_CONTRAST`) on `sunken` and `panel`. Any
-  two of them, and any one and Midnight's accent, lie at least 0.15 apart in OKLab, and 0.08 as someone with red or
-  green blindness sees them.
+  Eleven derived tokens are the bands of the asset tiles (since 2026-12-23, #183): `BAND_SCENE`, `BAND_PREFAB`,
+  `BAND_MODEL`, `BAND_TEXTURE`, `BAND_MATERIAL`, `BAND_ENVIRONMENT`, `BAND_SOUND`, `BAND_FONT`, `BAND_UI`,
+  `BAND_SCRIPT` (since 2026-12-26, #424) and `BAND_FILE`. Their colours (`BAND_COLOURS`) are the same in every theme,
+  so a type's colour is learnt once; a token moves towards the pole further from `sunken` only until it has 3:1
+  (`MIN_ICON_CONTRAST`) on `sunken` and `panel`. Any two of them, and any one and Midnight's accent, lie at least 0.15
+  apart in OKLab, and 0.08 as someone with red or green blindness sees them. Beside the other ten and the accent only
+  pale colours keep that. `BAND_SCRIPT` is `#beffdc`, a pale green: 0.166 from its nearest neighbours, `BAND_PREFAB`,
+  `BAND_TEXTURE` and `BAND_ENVIRONMENT`, and 0.124 from `BAND_UI` as someone with green blindness sees them.
   Seven derived tokens follow `PERSIST_HELD`. The first two are pulled back from their mix with
   `colour_math::pull_back_mix` (the rule behind `readable_mix`, moved from `theme.cpp` into `theme_colour_math.h` so
   the kit shares it):

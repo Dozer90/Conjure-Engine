@@ -15,10 +15,14 @@
 //
 //   CONJURE_TRY(ui::register_asset_types(types, importers));                       // engine start-up, main thread
 //
-// Two types, both cooked only when an export reaches them (COOK_WHEN_REFERENCED): UI documents (.ui.json, see
+// Two types are cooked only when an export reaches them (COOK_WHEN_REFERENCED): UI documents (.ui.json, see
 // ui_document.h) and the project's UI registry (.uiregistry.json), whose cooked form names each registration's
 // document by asset id and depends on every one of them, so cooking the registry cooks the documents it lists.
 // Neither type has a fallback: a document that fails to load creates no instance.
+//
+// And one source no pack holds (EXCLUDE_FROM_PACK): the contracts manifest (.contracts.json) that the editor writes
+// beside the C# it makes of the documents. Only the editor reads the file; an import keeps its hash and looks at
+// nothing else.
 
 namespace conjure::assets {
     class asset_type_registry;
@@ -32,17 +36,20 @@ namespace conjure::ui {
     /// </summary>
     inline constexpr std::string_view UI_DOCUMENT_TYPE_NAME = "conjure.ui.document";
     inline constexpr std::string_view UI_REGISTRY_TYPE_NAME = "conjure.ui.registry";
+    inline constexpr std::string_view UI_CONTRACTS_TYPE_NAME = "conjure.ui.contracts_manifest";
 
     /// <summary>
-    /// The importers' ids: .ui.json documents and .uiregistry.json registries.
+    /// The importers' ids: .ui.json documents, .uiregistry.json registries and .contracts.json manifests.
     /// </summary>
     inline constexpr std::string_view UI_DOCUMENT_IMPORTER_ID = "conjure.ui.document_importer";
     inline constexpr std::string_view UI_REGISTRY_IMPORTER_ID = "conjure.ui.registry_importer";
+    inline constexpr std::string_view UI_CONTRACTS_IMPORTER_ID = "conjure.ui.contracts_manifest_importer";
 
     /// <summary>
-    /// The registry file's extension.
+    /// The registry file's extension, and the contracts manifest's.
     /// </summary>
     inline constexpr std::string_view UI_REGISTRY_EXTENSION = ".uiregistry.json";
+    inline constexpr std::string_view UI_CONTRACTS_EXTENSION = ".contracts.json";
 
     /// <summary>
     /// One registration of a loaded registry: its name, its document and when it is created.
@@ -68,7 +75,7 @@ namespace conjure::ui {
     };
 
     /// <summary>
-    /// Registers the two types and their importers. Main thread, from the UI subsystem's startup. Errors are those of
+    /// Registers the three types and their importers. Main thread, from the UI subsystem's startup. Errors are those of
     /// the two registries (TYPE_DUPLICATE, ALREADY_EXISTS, ...).
     /// </summary>
     [[nodiscard]] CONJURE_API core::result<void> register_asset_types(

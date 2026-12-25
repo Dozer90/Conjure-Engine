@@ -8,6 +8,8 @@
 #include "conjure/core/error.h"
 
 #include <memory>
+#include <string>
+#include <utility>
 
 namespace conjure::ui {
 
@@ -35,8 +37,14 @@ namespace conjure::ui {
             assets::asset_type_flags::COOK_WHEN_REFERENCED
           )
         ));
+        assets::asset_type_desc contracts = {};
+        contracts.id = assets::make_asset_type_id(UI_CONTRACTS_TYPE_NAME);
+        contracts.name = std::string(UI_CONTRACTS_TYPE_NAME);
+        contracts.flags = assets::asset_type_flags::EXCLUDE_FROM_PACK;
+        CONJURE_TRY(types.register_type(std::move(contracts)));
         CONJURE_TRY(importers.register_importer(std::make_unique<detail::ui_document_importer>()));
         CONJURE_TRY(importers.register_importer(std::make_unique<detail::ui_registry_importer>()));
+        CONJURE_TRY(importers.register_importer(std::make_unique<detail::ui_contracts_importer>()));
         return core::status::success();
     }
 }
