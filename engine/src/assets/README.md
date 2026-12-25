@@ -291,10 +291,12 @@ hand gives nothing away, since the scan refuses it, and the record of a sub-asse
 nobody: the source that produces it takes the record over (a restored `.meta`). A meta that is there but cannot be read
 (the markers of a merge conflict) claims nothing, but its asset gives away nothing it has a record for while its source
 is at its path: no other asset takes one of its sub-asset uuids, and a copy whose meta repeats its top uuid is left out
-as `DUPLICATE_UUID`, at a scan and at `add_file()`. So what refers to the asset keeps resolving to it, and it is the
-asset it was once the meta can be read again (records that a start set aside for an unreadable meta are taken up by
-the scan of the next start, not by hot reload; until then a copy is still refused). Two things are not kept: a uuid the meta held for a sub-asset its source
-no longer produces (it has no record), and anything on a machine that has no record of the asset (a fresh clone with
+as `DUPLICATE_UUID`, at a scan and at `add_file()`. This protection lasts while the source remains in place
+between removal of a conflicted meta and its replacement. After a repair, `add_file()` retries either transient
+record. It restores the missing family at that path when the uuid matches. A new uuid gets its own family and
+the old one stays missing. Passing `false` for `createMissingMeta` requires a sidecar even on a writable mount.
+The protection covers neither a part the source no longer produces (it has no record) nor an asset on a
+machine that has no record of it (a fresh clone with
 the conflict committed), where the copy takes the uuid and keeps it after the repair, because nothing there says which
 of the two was the original. Next in the order, at an import, `add_file()` or `write_meta()` but not at a scan: with no record,
 the meta the last scan or import found keeping the uuid for a sub-asset its source does not produce now; and only then

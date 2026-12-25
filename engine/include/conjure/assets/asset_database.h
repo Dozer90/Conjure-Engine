@@ -555,7 +555,10 @@ namespace conjure::assets {
             // Editing (main thread)
 
             /// <summary>
-            /// Registers a source that exists on disk but was not scanned yet, creating its .meta.
+            /// Registers a source that exists on disk but was not scanned yet, or retries a source that
+            /// a scan excluded as META_INVALID or DUPLICATE_UUID. A repair keeps the family whose uuid
+            /// the sidecar names. The transient record goes only on success. With createMissingMeta false
+            /// a missing sidecar gives NOT_FOUND instead of creating a new identity.
             /// NOT_FOUND when the file is missing, ALREADY_EXISTS when it is known, INVALID_ARGUMENT
             /// when the path leaves its mount ("assets://../x", an absolute path), is inside the cache, or
             /// has no .meta and a name that is not portable (the answer create_asset and move_asset give).
@@ -570,11 +573,10 @@ namespace conjure::assets {
             /// of the two files can be the one to keep, and the message says how to keep each, except that the
             /// file of a read-only mount or of a sub-asset is not for removing: this file's .meta is. When another file
             /// has taken the asset's path, this file may be the asset: the message says to keep both and restart,
-            /// since the next scan() tells them apart. A source whose .meta a scan could not read is still
-            /// there, also once the .meta is repaired. A file that a scan left out as a copy counts as not
-            /// known here, and is asked again.
+            /// since the next scan() tells them apart. A source whose .meta a scan could not read still
+            /// keeps its uuid against copies, also once the .meta is repaired.
             /// </summary>
-            [[nodiscard]] core::result<asset_id> add_file(std::string_view assetPath);
+            [[nodiscard]] core::result<asset_id> add_file(std::string_view assetPath, bool createMissingMeta = true);
 
             /// <summary>
             /// Writes a new source and its .meta with the given importer, then registers it. The
@@ -948,27 +950,28 @@ namespace conjure::assets {
             [[nodiscard]] core::result<asset_id> register_source(
               u32 mountIndex,
               std::string_view relativePath,
-              bool &outMetaCreated
+              bool createMissingMeta
             );
 
             /// <summary>
-            /// Erases the record a scan made at 'assetPath' for a copy it left out (DUPLICATE_UUID), when there
-            /// is one. The caller rebuilds the indexes and the graphs: an entry went, so every index moved.
+            /// Retires the transient record at 'assetPath' and gives the new owner its place ahead of
+            /// older missing families. The caller rebuilds indexes and graphs when an entry went.
             /// </summary>
-            [[nodiscard]] bool erase_left_out_locked(const std::string &assetPath);
+            [[nodiscard]] bool erase_transient_locked(const std::string &assetPath, usize owner);
 
             /// <summary>
             /// Re-points the primary 'id' and its sub-assets to the source that carries its meta at a new
-            /// place (register_source decides that it is a move). The record keeps its uuid, its cached
-            /// files and its place in the dependency graph. IO_ERROR, with the record untouched, when the
-            /// source cannot be read there.
+            /// place or restores it after repair. The record keeps its uuid, cached files and place in
+            /// the dependency graph. A read failure or a failed write of the importer selected by
+            /// extension leaves the old record untouched.
             /// </summary>
             [[nodiscard]] core::result<asset_id> rebind_source(
               const asset_id &id,
               u32 mountIndex,
               std::string_view relativePath,
               const core::vfs::file_stat &stat,
-              const asset_meta &meta
+              const asset_meta &meta,
+              std::string_view beforePin
             );
             [[nodiscard]] core::result<void> apply_import_results(std::vector<source_job> &jobs, import_report &report);
             [[nodiscard]] core::result<void> write_import_log(const import_report &report) const;
