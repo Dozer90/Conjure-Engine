@@ -208,6 +208,13 @@ these rows 4 to 30 times slower. The configure now refuses such a tree and print
   with two components into one `command_buffer` and flushes it.
 - `ecs.query_changed_10k`: 10,000 `{position, marker}` entities; every iteration writes `marker` on the
   first 5 % (contiguous in chunk order) and runs a `changed<marker>` query that reads them into `position`.
+- `ecs.renderer_loop_*`, `ecs.sound_loop_*`, `ecs.physics_loop_*` (`20`, `200` and `1000_archetypes`): the same
+  100,000 `{position, velocity}` entities spread evenly over that many archetypes, which differ in the tags they
+  hold; every second archetype holds a `marker` as well. Each measures what a query costs per archetype in one
+  shape the engine uses. The renderer's loop makes its query anew, stays without a tag and reads an optional
+  column by chunk. The sound system's makes a view anew and goes row by row with an optional column. The physics
+  step's keeps its query object, resets it and visits only the chunks written since the last step, one in every
+  archetype.
 - `scene.transform_propagation_10k` / `_sparse`: `spawn_hierarchy` (100 roots, depth 3, four children per
   node, padded to 10,000) with random transforms; every iteration moves every root (or 10 % of them) and runs
   the TRANSFORM phase (`scene.apply_hierarchy_changes` + `scene.propagate_transforms`).
