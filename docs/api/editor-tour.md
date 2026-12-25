@@ -208,6 +208,8 @@ click on a colour opens the colour's own menu instead.
 From the top:
 
 1. **The entity block.** A checkbox that switches the entity on or off, and its name, which you can edit in place.
+   Switching the entity off hides it and all its children in the game. Their scripts stop updating,
+   their sounds fall silent, and they stop colliding.
    At the end of the row, the settings button (**Inspector settings**) opens a menu with one item, **Advanced**.
 2. **The Entity section.** The entity's **Layer**, chosen by the layer names of your project. With **Advanced** on,
    it also shows the entity's **Guid** (its unique id) and, where the entity has them, its **Parent** link and its

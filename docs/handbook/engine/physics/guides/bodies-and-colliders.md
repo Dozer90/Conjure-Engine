@@ -44,11 +44,11 @@ core::result<void> make_ball(ecs::world &world, ecs::entity ball, u8 ballLayer) 
 }
 ```
 
-The body appears at the next `push_transforms`; from then on the `rigid_body` fields marked runtime (`linearVelocity`,
-`angularVelocity`, `isSleeping`) are written back every step, and editing the authored ones (mass, damping, flags,
-layer, motion type) is picked up by the next push. So is an edit of a collider or a `physics_material` on a live body:
-the push rebuilds the shape or the friction and restitution of that body only, and a body made of colliders alone,
-without a `rigid_body`, follows its `local_transform`. The velocity fields show the velocity the body has: zero while it
+If the entity and its ancestors are enabled, the body appears at the next `push_transforms`. Physics writes
+`linearVelocity`, `angularVelocity`, and `isSleeping` back to the active body's `rigid_body` component. The next push
+picks up changes to mass, damping, flags, layer, and motion type. It also picks up collider and material edits.
+Only the edited body's shape or surface properties need updating. A body made of colliders alone follows its
+`local_transform`. The velocity fields read zero while the body
 is `STATIC`, and the velocity of its last move while it is kinematic and follows its transform. So a velocity written in
 the same write as a change from `STATIC` arrives with it, a body released with nothing else written starts at rest, and
 a velocity written to a `STATIC` body is dropped. A carried body that is let go (made `DYNAMIC`) keeps the velocity of
@@ -134,6 +134,29 @@ on it, and so does a kinematic plate or lift that starts to move. A body put on 
 factor or other lock flags wakes, and so does every dynamic body when the gravity changes. A crate does not wake when a
 static body, or one that starts asleep, is created where it sleeps, or when the body under it changes only its motion
 type; there `physics_world::wake(entity)` does it.
+
+## Switching an object off and on
+
+Call `set_enabled(wall, false)` on the scene to switch off a wall. You can also switch off a group by
+passing its parent. The scene switch removes the affected bodies immediately. This also works for
+colliders without a `rigid_body` and for characters. Active contacts end with `EXIT` or `TRIGGER_EXIT`. Switch
+off a solid floor and a sleeping crate on it wakes and falls.
+
+To bring a body back, enable the object and every ancestor. The next
+[physics push](physics-world-and-queries.md#creating-and-stepping) uses the current transform and
+colliders. A moving body resumes with its stored velocity. You can edit that velocity while the object is off.
+If physics suspended a live body with `START_ASLEEP`, it resumes awake if it was awake or you changed
+its velocity while off. A body that starts disabled has no saved wake state. Replacing the `rigid_body`
+gives the new component its own starting velocity and sleep state.
+
+A [one-step move](#motion-types-and-kinematics) still ends across a switch. Changing just the linear velocity
+keeps the new speed and lets the turn end, and vice versa. A platform released to dynamic motion keeps the
+move's velocity.
+
+> [!WARNING]
+> Switch an object off after a step but before the pull and the step's contacts still count. The pull leaves the
+> object's stored pose and velocity alone. Even if you enable it again before the next push, it resumes from
+> those stored values.
 
 ## Motion types and kinematics
 
