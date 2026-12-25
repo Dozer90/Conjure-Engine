@@ -91,12 +91,17 @@ the lit materials with a normal texture that a primitive with normal-only tangen
 (`normal_tangent_warning`). With the option on, a primitive without `TEXCOORD_0` gets the same tangents
 without that warning.
 
-In glTF importer version 4 the first eight parts keep their original slots, including repeated materials.
-For a later part the importer keeps slot eight if the material matches, then looks for the first matching
-slot, comparing the source material references. A part with no material can match an empty slot.
-If no slot matches, the part draws with slot eight. The first such part per mesh gets an import warning.
-Tangent diagnostics use the resolved slot. Reimport preserves the sub-asset paths and node layout. An
-override on a matched slot applies to the extra parts that now share it.
+In glTF importer version 5 the original whole mesh keeps its `mesh/<index>` id and its version 4 slots.
+The first eight primitives have independent slots, including repeated materials. A later primitive prefers
+slot eight if its source material matches, then the first matching slot, falling back to slot eight.
+A primitive without a material can match an empty slot.
+
+When a material would be substituted, the model uses numbered parts shared by every instance of the mesh.
+Part 1 stays on the node with its first eight slots and all later matching primitives. Remaining materials
+take slots in first-use order, eight per part. Each extra part is an identity child of the source node.
+Parts and children follow all original meshes and nodes. A re-export keeps `mesh/<index>/part/<n>` ids by
+compact mesh index and one-based part number. Above 32 parts the model keeps the whole mesh and warns
+once about the first substitution. Tangent diagnostics follow the materials the model actually draws.
 
 The glTF importer refuses non-finite material factors, light and camera values and node transforms
 (`PARSE_FAILURE` naming the field). Before it unpacks an accessor, it caps a mesh at the mesh asset's 2^28

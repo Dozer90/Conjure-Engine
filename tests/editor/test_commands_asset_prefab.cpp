@@ -10260,6 +10260,31 @@ TEST_SUITE("editor/commands_asset_prefab") {
             return editor.project_directory() / "assets/models/rig.gltf";
         }
 
+        std::string rig_model(u32 count, bool authoredChild = false) {
+            using testing::gltf_builder::gltf_test_builder;
+            gltf_test_builder builder = {};
+            testing::gltf_builder::node_input node = {};
+            node.name = "Rig";
+            for (u32 slot = 0; slot < count; ++slot) {
+                const auto quad = gltf_test_builder::quad(1.0f, builder.add_material({}));
+                if (slot == 0) {
+                    node.mesh = builder.add_mesh(quad);
+                } else {
+                    builder.add_primitive(*node.mesh, quad);
+                }
+            }
+            builder.add_node(node);
+            if (authoredChild) {
+                testing::gltf_builder::node_input child = {};
+                child.parent = 0;
+                child.name = "Rig part 2";
+                child.mesh = node.mesh;   // Part 1 must leave the authored child in its original kind.
+                child.translation.x = 3.0f;
+                builder.add_node(child);
+            }
+            return builder.build_embedded();
+        }
+
         std::vector<std::string> model_prefab_ids(
           const editor_test::headless_editor &editor,
           const std::vector<std::string_view> &names
@@ -10283,6 +10308,159 @@ TEST_SUITE("editor/commands_asset_prefab") {
             }
             return ids;
         }
+    }
+
+    TEST_CASE("regression - #373 prefab creation checks the order of part ids against the sidecar") {
+        editor_test::headless_editor editor = {};
+        const auto root = editor.project_directory() / "assets";
+        write_file(root / "rig.gltf", rig_model(17));
+        (void) editor.ok("asset.import", core::json::object({{"source", "rig.gltf"}}));
+        const auto args = core::json::object({{"asset", "rig.gltf"}, {"path", "fresh"}});
+        const auto file = root / "rig.gltf.meta";
+        const auto original = editor_test::read_text_file(file);
+        auto meta = assets::parse_asset_meta(original);
+        CONJURE_REQUIRE_OK(meta);
+        auto &entries = meta->subAssets;
+        const auto find = [&](std::string_view path) {
+            return std::ranges::find(entries, path, &assets::sub_asset_entry::subPath);
+        };
+        const auto second = find("mesh/0/part/2");
+        const auto third = find("mesh/0/part/3");
+        REQUIRE(second != entries.end());
+        REQUIRE(third != entries.end());
+        REQUIRE(second->id != third->id);
+        std::swap(second->id, third->id);
+        const auto swapped = assets::serialize_asset_meta(*meta);
+        write_file(file, swapped);
+        const auto refused = editor.send("prefab.create", args);
+        REQUIRE_FALSE(refused.ok);
+        CHECK(refused.errorMessage.find("sub-asset ids changed") != std::string::npos);
+        CHECK(editor_test::read_text_file(file) == swapped);
+        CHECK_FALSE(std::filesystem::exists(root / "fresh.prefab.json"));
+        CHECK_FALSE(std::filesystem::exists(root / "fresh.prefab.json.meta"));
+        write_file(file, original);
+        (void) editor.ok("prefab.create", args);
+        CHECK(prefab_entry_guids(editor_test::read_text_file(root / "fresh.prefab.json")).size() == 3);
+    }
+
+    TEST_CASE("regression - #373 saved overrides distinguish an authored child from its generated namesake") {
+        bool splitBefore = false;
+        bool keepBoth = false;
+        SUBCASE("the authored child stays as the ninth and tenth materials arrive") {
+            keepBoth = true;
+        }
+        SUBCASE("the authored child leaves as part two arrives") {
+            splitBefore = false;
+        }
+        SUBCASE("part two leaves as the authored child arrives") {
+            splitBefore = true;
+        }
+        editor_test::headless_editor editor = {};
+        write_file(editor.project_directory() / "incoming.gltf", rig_model(splitBefore ? 9u : 8u, !splitBefore));
+        (void) editor.ok("asset.import", core::json::object({
+          {"source", "incoming.gltf"}, {"destination", "models/rig.gltf"}
+        }));
+        const auto before = model_prefab_ids(editor, {"Rig", "Rig part 2"});
+        const auto place = [&]() {
+            const auto placed = editor.ok("prefab.instantiate", core::json::object({{"prefab", "models/rig"}}));
+            return std::string(placed.root()["guids"][0].as_string());
+        };
+        const auto root = place();
+        const auto members = member_guids(editor, root);
+        REQUIRE(members.size() == 1);
+        CHECK(prefab_link_of(editor, members.front()) == before[1]);
+        (void) editor.ok("component.set", core::json::object({
+          {"entity", members.front()}, {"path", "transform.position.x"}, {"value", 17.0f}
+        }));
+        (void) editor.ok("scene.save");
+        const auto reexport = [&](u32 count, bool authored) {
+            write_file(editor.project_directory() / "assets/models/rig.gltf", rig_model(count, authored));
+            (void) editor.ok("asset.reimport", core::json::object({{"asset", "models/rig.gltf"}}));
+            CONJURE_REQUIRE_NOT_NULL(editor.context().assets()).flush();
+        };
+        const testing::log_capture logs = {};
+        reexport(splitBefore ? 8u : 9u, keepBoth || splitBefore);
+        std::vector<std::string> after = {};
+        if (keepBoth) {
+            // The authored child shares the mesh and gains a child of its own. Prefab order is depth first.
+            const std::vector<std::string_view> names = {"Rig", "Rig part 2", "Rig part 2 part 2", "Rig part 2"};
+            after = model_prefab_ids(editor, names);
+            CHECK(after[1] == before[1]);
+            CHECK(after.back() != before[1]);
+            reexport(10, true);
+            CHECK(model_prefab_ids(editor, names) == after);
+            CHECK_FALSE(logs.contains(core::log_level::WARN, "could not match"));
+        } else {
+            after = model_prefab_ids(editor, {"Rig", "Rig part 2"});
+            CHECK(after[1] != before[1]);
+            CHECK(logs.contains(core::log_level::WARN, "could not match 1 node"));
+        }
+        CHECK(after[0] == before[0]);
+        (void) editor.ok("scene.open", core::json::object({{"path", TEST_SCENE}, {"discard", true}}));
+        CONJURE_REQUIRE_NOT_NULL(editor.context().assets()).flush();
+        const auto position = [&](const std::string &guid) {
+            const auto info = editor.ok("entity.get", core::json::object({{"entity", guid}}));
+            return info.root()["components"]["conjure.scene.local_transform"]["position"][0].as_f32();
+        };
+        CHECK(prefab_link_of(editor, members.front()) == before[1]);
+        CHECK(position(members.front()) == doctest::Approx(17.0f));
+        const auto rootId = core::uuid::parse(root);
+        REQUIRE(rootId.has_value());
+        const auto changes = scene::prefab::diff(editor.scene(), editor.scene().find_guid(*rootId));
+        CONJURE_REQUIRE_OK(changes);
+        const auto hasChange = [&](const std::string &id, scene::entity_diff_kind kind) {
+            return std::ranges::any_of(changes->entries, [&](const auto &change) {
+                return change.assetGuid.to_string() == id && change.kind == kind;
+            });
+        };
+        using kind = scene::entity_diff_kind;
+        CHECK(hasChange(before[1], keepBoth ? kind::MODIFIED : kind::ADDED));
+        CHECK(hasChange(after.back(), kind::REMOVED));
+        const auto fresh = member_guids(editor, place());
+        REQUIRE(fresh.size() == after.size() - 1);
+        CHECK(prefab_link_of(editor, fresh.back()) == after.back());
+        CHECK(position(fresh.back()) == doctest::Approx(splitBefore ? 3.0f : 0.0f));
+    }
+
+    TEST_CASE("regression - #373 a smaller export retires part two and a hand-edited prefab stays untouched") {
+        editor_test::headless_editor editor = {};
+        const auto file = import_match_model(editor, R"([{"name":"Rig","mesh":0}])");
+        const auto initial = model_prefab_ids(editor, {"Rig"});
+        const auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        const auto whole = database.find_by_path("assets://models/rig.gltf#mesh/0");
+        REQUIRE(whole.has_value());
+        const auto reexport = [&](u32 count) {
+            write_file(file, rig_model(count));
+            (void) editor.ok("asset.reimport", core::json::object({{"asset", "models/rig.gltf"}}));
+        };
+        reexport(9);
+        const auto split = model_prefab_ids(editor, {"Rig", "Rig part 2"});
+        CHECK(split[0] == initial[0]);
+        CHECK(database.find_by_path("assets://models/rig.gltf#mesh/0") == whole);
+        constexpr std::string_view PART = "assets://models/rig.gltf#mesh/0/part/2";
+        const auto part = database.find_by_path(PART);
+        REQUIRE(part.has_value());
+        reexport(10);
+        CHECK(database.find_by_path(PART) == part);
+        CHECK(model_prefab_ids(editor, {"Rig", "Rig part 2"}) == split);
+        reexport(8);
+        CHECK(database.find_by_path("assets://models/rig.gltf#mesh/0") == whole);
+        CHECK_FALSE(database.find_by_path(PART).has_value());
+        CHECK_FALSE(database.contains(*part));
+        CHECK_FALSE(CONJURE_REQUIRE_NOT_NULL(database.cache()).contains(*part));
+        CHECK(model_prefab_ids(editor, {"Rig"}) == initial);
+
+        const auto sibling = prefab_file(editor, "models/rig");
+        auto edited = core::json::document::parse(editor_test::read_text_file(sibling));
+        CONJURE_REQUIRE_OK(edited);
+        edited->set("name", "My edited rig");
+        const auto text = edited->to_string();
+        write_file(sibling, text);
+        const testing::log_capture logs = {};
+        reexport(9);
+        CHECK(database.find_by_path(PART) == part);
+        CHECK(editor_test::read_text_file(sibling) == text);
+        CHECK(logs.contains(core::log_level::WARN, "the prefab was edited since it was generated"));
     }
 
     TEST_CASE("regression - a generated model prefab keeps its links when applied independently or inside a car") {
