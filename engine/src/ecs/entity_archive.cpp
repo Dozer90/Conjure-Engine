@@ -240,6 +240,10 @@ std::optional<entity_archive> entity_archive::without_components(std::span<const
     for (const component_id id : components) {
         if (mRegistry->is_registered(id)) {
             left.set(id);
+            // The switch goes with its component.
+            if (mRegistry->info(id).offTag.is_valid()) {
+                left.set(mRegistry->info(id).offTag);
+            }
         }
     }
     const bool holds = std::any_of(mEntries.begin(), mEntries.end(), [&left](const archive_entry &entry) {
