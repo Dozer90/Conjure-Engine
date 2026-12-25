@@ -29,12 +29,16 @@ dependency `conjure::thirdparty::miniaudio`. The module never includes `ecs`: th
 | `audio_engine.h` | `audio_settings` (+ `validate`), `voice_transform`, `audio_engine_stats`, `audio_engine` |
 
 Private (`engine/src/audio/`): `spsc_ring.h`, `commands.h`, `stream_ring.{h,cpp}`, `stream_slot.{h,cpp}`, `mixer.{h,cpp}`,
-`stream_refills.{h,cpp}`, `group_table.{h,cpp}`, `device_notification.h`, `device_restart.h`, `device_watch.h`,
+`stream_refills.{h,cpp}`, `group_table.{h,cpp}`, `audio_engine_factory.h`, `device_notification.h`,
+`device_restart.h`, `device_watch.h`,
 `miniaudio_backend.{h,cpp}`, `decoder_impl.cpp` (the last two are the only
 files that include `miniaudio.h`), one `.cpp` per public header.
 
 ## How it works
 
+- **Output selection.** The private factory validates the settings and passes a stopped backend
+  to the engine. If the requested backend is unavailable in this build, the engine keeps a null
+  device. If a backend cannot open its device, a null stand-in renders until a retry succeeds.
 - **One mixer, two drivers.** `mixer::render(out, frames)` is the only mixing code. The miniaudio
   data callback calls it on the device thread; `null_backend::update(dt)` calls it on the main
   thread for `round(dt * sampleRate)` frames (fraction carried), in `MIX_BLOCK_FRAMES` blocks. The
@@ -243,6 +247,11 @@ device.
 `test_stream_slot.cpp` covers writer ownership and withdrawal. `test_stream_refills.cpp` holds
 the worker pool busy and compares two seconds of virtual device output to uninterrupted playback,
 including a restart. The virtual alarm advances only between callbacks.
+
+The live engine cases in `test_audio_engine.cpp` supply a silent backend through the same factory.
+It calls the mixer only on request. Without game updates the cursor must move more than three
+ring lengths after starting, seeking, reusing a stopped stream's slot and returning from a null
+stand-in. These cases allow underruns. The virtual device cases check timing and every sample.
 
 `tests/audio/` mirrors every public header (`test_<header>.cpp`) and adds `test_mixer.cpp` (private
 hot path through `audio/mixer.h`), `test_device_watch.cpp` (the rule for a device that went silent), `test_source_listener.cpp` (the engine driven the way

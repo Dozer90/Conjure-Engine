@@ -1,4 +1,5 @@
 #include "conjure/audio/audio_engine.h"
+#include "audio/audio_engine_factory.h"
 #include "audio/commands.h"
 #include "audio/device_restart.h"
 #include "audio/group_table.h"
@@ -1453,9 +1454,22 @@ core::result<void> audio_settings::validate() const {
 // Constructors and destructors
 
 audio_engine::audio_engine(audio_settings settings) :
+    audio_engine(audio_engine_factory::make(std::move(settings), create_backend)) {}
+
+// A delegating constructor need not elide the move from the factory. The device callback
+// and refill thread point into the heap state, whose address stays fixed either way.
+audio_engine::audio_engine(audio_engine &&) noexcept = default;
+
+audio_engine::audio_engine(
+  audio_settings settings,
+  std::unique_ptr<audio_backend> device,
+  std::optional<core::error> failure
+) :
     mState(std::make_unique<state>()) {
     state &engine = *mState;
     engine.settings = std::move(settings);
+    engine.device = std::move(device);
+    engine.backendError = std::move(failure);
 
     for (u32 index = 0; index < VOICE_TABLE_CAPACITY; ++index) {
         engine.voices[index].nextFree = index + 1 < VOICE_TABLE_CAPACITY ? index + 1 : INVALID_INDEX;
@@ -1468,12 +1482,9 @@ audio_engine::audio_engine(audio_settings settings) :
     engine.slotReserved.fill(INVALID_INDEX);
     engine.slotGeneration.fill(0);
 
-    bool settingsValid = true;
-    const core::result<void> validated = engine.settings.validate();
-    if (!validated.has_value()) {
-        CONJURE_LOG_ERROR(LOG_AUDIO, "invalid audio settings, using the null backend: {}", validated.get_error());
-        engine.backendError = validated.get_error();
-        settingsValid = false;
+    const bool invalid = engine.backendError && engine.backendError->is(audio_error::INVALID_SETTINGS);
+    if (invalid) {
+        CONJURE_LOG_ERROR(LOG_AUDIO, "invalid audio settings, using the null backend: {}", *engine.backendError);
         engine.settings.sampleRate = std::clamp(engine.settings.sampleRate, MIN_SAMPLE_RATE, MAX_SAMPLE_RATE);
         engine.settings.periodFrames = std::max<u32>(engine.settings.periodFrames, 1);
         engine.settings.dopplerFactor = std::isfinite(engine.settings.dopplerFactor)
@@ -1495,21 +1506,16 @@ audio_engine::audio_engine(audio_settings settings) :
     engine.desc.callback = &helpers::device_callback;
     engine.desc.user = &engine;
 
-    const audio_backend_kind requested = settingsValid ? engine.settings.backend : audio_backend_kind::NULL_BACKEND;
-    core::result<std::unique_ptr<audio_backend>> requestedBackend = create_backend(requested);
-    if (requestedBackend.has_value()) {
-        engine.device = std::move(requestedBackend).value();
-    } else {
+    const audio_backend_kind requested = invalid ? audio_backend_kind::NULL_BACKEND : engine.settings.backend;
+    if (engine.backendError && !invalid) {
         // Nothing to look for: this program has no such backend, so the null one is the device for good.
         CONJURE_LOG_WARN(
           LOG_AUDIO,
           "audio backend {} unavailable, using the null backend: {}",
           requested,
-          requestedBackend.get_error()
+          *engine.backendError
         );
-        engine.backendError = requestedBackend.get_error();
         engine.fellBackToNull.store(true, std::memory_order_relaxed);
-        engine.device = std::make_unique<null_backend>();
     }
     helpers::update_null_backend(engine);
     engine.deviceMixes.store(true, std::memory_order_release);
@@ -1579,6 +1585,9 @@ audio_engine::audio_engine(audio_settings settings) :
 }
 
 audio_engine::~audio_engine() {
+    if (!mState) {
+        return;
+    }
     state &engine = *mState;
 
     // A restart that is under way holds this state: it ends here, and one that is still queued opens no device.

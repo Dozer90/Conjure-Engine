@@ -34,6 +34,7 @@
 namespace conjure::audio {
 
     namespace detail {
+        struct audio_engine_factory;
         struct audio_engine_helpers;
     }
 
@@ -94,11 +95,20 @@ namespace conjure::audio {
 
     class CONJURE_API audio_engine {
         private:
+            friend struct detail::audio_engine_factory;
             friend struct detail::audio_engine_helpers;   // the main-thread algorithms of audio_engine.cpp
 
             struct state;
 
             std::unique_ptr<state> mState{};           // mixer, rings, tables, backend
+
+        private:
+            audio_engine(audio_engine &&) noexcept;
+            audio_engine(
+              audio_settings settings,
+              std::unique_ptr<audio_backend> device,
+              std::optional<core::error> failure
+            );
 
         public:
             /// <summary>
