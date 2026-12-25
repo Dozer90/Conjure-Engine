@@ -202,8 +202,13 @@ namespace conjure::audio {
 Formulas with `d = clamp(distance, minDistance, maxDistance)`: INVERSE `min / (min + rolloff * (d - min))`; LINEAR
 `1 - rolloff * (d - min) / (max - min)` clamped to `[0, 1]`; EXPONENTIAL `(d / min) ^ -rolloff`; NONE `1`. Pan is the
 listener-right component of the normalised direction; the mixer applies constant power
-(`left = cos((pan + 1) * PI / 4)`, `right = sin(...)`). Doppler: `(c - v_l . dir) / (c - v_s . dir)` raised to
-`dopplerFactor`, clamped to `[0.5, 2]`.
+(`left = cos((pan + 1) * PI / 4)`, `right = sin(...)`).
+
+For Doppler, let `dir` point from listener to source and `c` be the speed of sound. Project each velocity
+onto `dir` and clamp each signed speed to `[-0.99c, 0.99c]`. The pitch multiplier is
+`((c + listenerSpeed) / (c + sourceSpeed)) ^ dopplerFactor`, clamped to `[0.5, 2]`. This is equivalent
+to subtracting both projections with the opposite direction. An approaching source has negative
+`sourceSpeed`, so its pitch rises. A zero factor or coincident positions give 1.
 
 ### 2.6 Components (`components.h`)
 
@@ -287,20 +292,24 @@ during PRIMING so callers never observe a gap. Every voice `play()` leaves in PR
 slot, the free slot it found or the slot it steals, which no other voice takes, so it always starts (amended 2026-12-23,
 code sweep F024). `startPaused` starts the voice in PAUSED.
 
-### 3.2 `update(deltaSeconds)` (main thread, once per frame from `engine.audio_sync`)
+### 3.2 `update(deltaSeconds)` (main thread, once per frame from `audio_subsystem::begin_frame`)
 
 ```
-1. backend.update(dt)   miniaudio: poll device_state (3.8); null: advance the clock, render dt * rate frames (3.3)
-2. drain event ring     FINISHED / STOPPED: mirror state, awaitingAck = false; LOOPED / UNDERRUN: counters
-3. spatial pass         per PLAYING / PAUSED spatial voice: compute_spatial(...); push SET_GAIN when |delta| > 1e-4,
-                        SET_PAN when > 1e-3, SET_STEP when Doppler is on and the ratio moved > 1e-3
-4. streaming pass       per stream slot: ring free >= STREAM_CHUNK_FRAMES and no job in flight -> schedule
-                        run_decode_job (3.7); PRIMING slot with one chunk -> push PLAY
+1. recover device, flush spill, update backend with unscaled time (null renders dt * rate frames)
+2. drain events, reconcile voice state, start pending voices
+3. spatial pass         sync every live mixer voice except stopping and terminal voices
+                        SET_GAIN when |delta| > 1e-4 or the gain changes to or from exactly zero
+                        SET_PAN when |delta| > 1e-3, SET_STEP when |delta| > 1e-3 * max(1, lastStep)
+4. streaming pass       schedule decodes and start pending voices that are ready
 5. flush spill          move spilled commands into the ring in order while space allows
-6. stats                activeVoices, peak, callback counters (relaxed loads); null: write the stats snapshot
+6. stats                write the null snapshot and publish the mirrors
 ```
 
-Step 3 costs ~60 flops and one 48-byte push per voice; 256 voices stay far below 0.1 ms (A16).
+The budget for the spatial pass is below 0.1 ms for 256 voices (A16).
+
+SYNC supplies drawn positions later in the frame. On the null backend the next update renders before
+the spatial pass sends the new step, so the following render hears the change. Listener gain affects
+flat voices too. Even a gain at or below 0.0001 must fade all the way to silence and return from zero.
 
 ### 3.3 Mixer callback (device thread, or main thread on `null`)
 
@@ -819,20 +828,45 @@ warnings stay suppressed. Only `miniaudio_backend.cpp` and `decoder_impl.cpp` in
   `06_engine_loop.md` 2.3/2.10, R52) to `audio::audio_settings` with `jobs = &context.jobs`; construct `audio_engine`;
   call `audio::register_asset_types(assets.types(), importers)`; register `audio_source` (field `handle` `TRANSIENT`)
   and `audio_listener` into the `component_registry` from their reflection descriptions; set `engine_context::audio`.
-- `engine.audio_sync` (SYNC, `RUNS_WHILE_PAUSED`; reads `world_transform`, `audio_listener`; writes `audio_source`):
-  1. listener: the first entity with `audio_listener { active }` in iteration order -> `set_listener({ position,
-     forward, up, velocity from the previous frame's position, gain })`; none -> unchanged; several -> WARN once.
-  2. per `audio_source` chunk: `handle.voice` invalid and (`playOnStart` on first sight or `playbackRequest == PLAY`)
-     and `clip.get() != nullptr` -> `play(clip, params from fields, retain = true)`, store `voice` and `clipVersion`;
-     `playbackRequest` `PLAY` on a playing voice -> `seek(0)` (restart), `STOP` -> `stop`, `PAUSE` / `RESUME` ->
-     `pause` / `resume`; then `playbackRequest = NONE` and `isPlaying = is_playing(voice)` (R50);
-     `is_valid(voice)` false (finished or stolen) -> clear `handle`, `isPlaying = false`; `clip.version() != handle.clipVersion`
-     (hot reload) -> stop and replay; `changed<audio_source>` chunks -> `apply_source(voice, source, find_group(group))`.
-  3. one `set_positions(span)` with every spatial voice's world position and velocity, then `update(deltaTime)`.
-  Budget: < 0.1 ms at 256 sources, dominated by `update()` (A16).
-- `engine.audio_finish_one_shots` (FRAME_END): `end_frame()`; for each id in `finished_voices()` whose component has
-  `oneShot` -> `command_buffer.destroy_entity`, otherwise clear `handle.voice` and set `isPlaying = false`. Component
-  voices are retained, so `world::observe(audio_source, REMOVED)` -> `release(voice)` (`01_ecs.md` 8).
+- Project settings for Doppler factor and speed of sound are read at construction. Changes take effect on
+  the next project open. Each frame starts with the unscaled audio update (3.2).
+- `engine.audio_sync` (SYNC, `RUNS_WHILE_PAUSED`) reads `render_world_transform`, `audio_listener`,
+  `disabled`, `inactive`, and `name`, and writes `audio_source`.
+  1. Choose the first enabled, active listener on an enabled object with enabled ancestors. Submit its
+     drawn pose, velocity, and gain before starting voices. A different listener starts a fresh motion
+     sample. Losing the listener clears its
+     measured velocity. With no listener components, retain the last pose and gain, initially the defaults.
+  2. If listeners exist but none qualifies, save the previous state once and set gain to zero. This mutes
+     every group without pausing any voice. A qualifying listener replaces the saved state. Removing the
+     last listener restores it. Warn once during Play. Editing keeps the mute and rearms the warning for
+     the next Play. A paused game keeps the warning interval.
+  3. Visit switched-off components too. When the source, object, or a parent is off, release only the
+     entity's own voice, clear the whole handle and `isPlaying`, and consume requests. A dropped PLAY
+     warns with the object's name or index. Track the object and component reasons separately by full
+     entity ID until each comes back on. Destruction removes that record. Switching the object off and
+     on between syncs leaves playback unchanged. Switching the source component off directly releases
+     the voice at REMOVED, even if it comes back on before SYNC. An off and on pair in a single command
+     buffer leaves the component on throughout.
+  4. For an active source, PLAY replaces the voice. STOP, PAUSE, and RESUME act on the current voice.
+     A fresh `playOnStart` source tries to start when its clip is ready. Apply the component's parameters
+     to its live voice, update `isPlaying`, and submit the spatial voices together with `set_positions`.
+  5. Keep motion samples per owned voice and for the selected listener. Divide the change in drawn position
+     by the positive simulation delta. The first sample and speeds above 343 world units per second give
+     zero velocity. The jump still updates the reference position. This cutoff uses the default speed of
+     sound independently of the project's setting. While starts are held, simulation does not advance,
+     or the mixer is paused, keep the last velocity but follow the drawn position. The first running frame
+     measures zero again. Losing the pose or spatial mode clears the motion history.
+  The target for 256 sources is less than 0.1 ms (A16).
+- A direct one-shot started in UPDATE **after** muting SYNC takes zero gain from its first sample. For
+  a direct voice already playing, including one started in the same UPDATE as the switch, the spatial
+  pass queues a 5 ms fade. On the null backend at 60 frames per second and 48 kHz, the first update after
+  muting SYNC may render one full frame at the old gain. The second starts with the 240-frame fade and
+  ends silent. From the third onwards every sample is zero while muted. The miniaudio callback runs
+  asynchronously, so the same fade has no fixed alignment with game frames.
+- `engine.audio_finish_one_shots` (FRAME_END) releases finished component voices and clears `handle.voice`
+  and `isPlaying`. It preserves the started flag so `playOnStart` cannot restart a finished clip. Switching
+  off clears the entire handle. Only a finished voice still owned by its source can destroy a `oneShot` entity.
+  `audio_subsystem::end_frame` calls `end_frame()` after this processing.
 - Voice ownership (code sweep F144; none of the releases above existed, so every component voice stayed in the
   table and a destroyed emitter played on). The subsystem records which voice each entity owns (`entity -> voice_id`)
   and releases it when it ends (`audio_finish_one_shots`), when a `PLAY` request replaces it (implemented as release
