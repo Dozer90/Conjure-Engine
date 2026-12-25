@@ -464,6 +464,12 @@ look like a device that runs. A failed `start()` also drops the context, since a
 to a sound server that went away. The WASAPI context stays: it sets COM up for the thread that made it and has to be
 dropped there, and a search runs on a job worker.
 
+miniaudio posts no stopped notification when the system refuses to stop the device, which its own comment expects of a
+device that was unplugged, and its ALSA loop can go on for ever without an output. `miniaudio_backend::update()`
+therefore turns `RUNNING` into `LOST` itself when `ma_device_get_state()` says stopped, or when the data callback has not
+run for 3 s of `update()` time (four periods when that is longer; one update counts for at most 0.25 s, so a long frame
+alone is no loss). `ma_device_stop()` goes before `ma_device_uninit()`, which alone does not wake such a thread.
+
 ### 3.9 Device enumeration and selection
 
 `enumerate_devices()` runs `ma_context_get_devices` (playback only) and returns `audio_device_info { std::string name;
@@ -907,7 +913,8 @@ tests use `tests/.downloaded/audio/tone.{ogg,mp3,flac}` behind `precondition::DO
 | `test_audio_engine.cpp` | construction with `NULL_BACKEND`; `AUTO` without a device falls back to null with `fellBackToNull` and no error; invalid settings -> null + `last_backend_error`; `play` records clip, gain and state in `null_backend_stats` (`08_testing.md` 5.2); `is_playing` true immediately; a 0.5 s clip finishes after updates totalling 0.5 s plus one block and appears in `finished_voices()` exactly once; the one-shot slot is FREE after `end_frame` and its `voice_id` invalid; a retained voice stays FINISHED until `release`; `loop` wraps (LOOPED counted, cursor < clipFrames); `stop` ramps over 5 ms (no capture sample jump > 0.1); `pause` / `resume` freeze and continue the cursor; `seek`; `set_volume`; `set_pitch` (pitch 2 finishes in half the time); `set_pan` (left-only capture); a 3D voice at `maxDistance` renders at the attenuation floor and at distance 0 at full gain; `set_positions` equals individual `set_position`; listener gain scales everything; `set_paused(true)` renders zeros and holds cursors; 256 simultaneous voices all PLAYING; the 257th steals the lowest priority (victim STOPPED event) or fails `VOICE_LIMIT_REACHED` when all are high-priority loops; stale `voice_id` setters are no-ops; 10,000 `set_volume` calls in one frame are all applied (final value correct, `commandsSpilled > 0`); a streamed clip with `jobs == nullptr` plays to completion and matches the PCM render sample-for-sample; a streamed clip with a 2-worker `job_system` completes; `STREAM_SLOT_LIMIT` at 33 streamed voices; hot reload: a voice keeps playing the old `pcm_buffer` after the clip is republished; destruction with 100 live voices releases everything (`memory_guard` clean) |
 | `test_source_listener.cpp` | drives the engine the way `engine.audio_sync` will: builds `audio_source` structs plus positions, calls `play` / `apply_source` / `set_positions` / `set_listener` / `update` / `end_frame` for 120 frames; asserts voice count, finished one-shots, the listener position in stats and attenuation changing as the listener moves |
 | `test_mixer.cpp` | private: ramp step bounded; linear interpolation at fractional cursors matches a reference; stereo downmix for spatial voices; output clamp; a generation mismatch drops a stale command; event ring overflow sets `eventsDropped` without losing the FINISHED state |
-| `test_miniaudio_backend.cpp` `[audio_device]` | local only: enumerate >= 1 device; start / stop; `output_format().sampleRate == 48000`; play a 100 ms tone (assertion: no error and `renderCalls > 0`) |
+| `test_device_watch.cpp` | private: a running device without a call for 3 s is lost; a call or another state starts the count again; a long frame alone does not trip it; a long period gets four |
+| `test_miniaudio_backend.cpp` `[audio_device]` | local only: enumerate >= 1 device; start / stop; `output_format().sampleRate == 48000`; play a 100 ms tone (assertion: no error and `renderCalls > 0`); a device that goes silent is `LOST` and opens again |
 
 Benchmarks (`tests/benchmarks/bench_audio.cpp`, Development, outside ctest): `audio.update_256_voices` (< 0.1 ms
 main thread including `end_frame`), `audio.render_256_voices_480_frames` (< 0.5 ms, allocation-free),

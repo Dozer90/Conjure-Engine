@@ -1,6 +1,6 @@
 # conjure_audio_tests: one file per public header of conjure/audio plus the topic files of
-# docs/design/12_audio.md 10 (test_mixer over the private mixer, test_source_listener,
-# test_miniaudio_backend). Everything runs on the null backend; the [audio_device] cases require
+# docs/design/12_audio.md 10 (test_mixer over the private mixer, test_device_watch over
+# the private device_watch, test_source_listener, test_miniaudio_backend). Everything runs on the null backend; the [audio_device] cases require
 # precondition::AUDIO_DEVICE (probe in audio_test_support.cpp) and skip with exit 77 without one.
 
 if(NOT TARGET conjure::audio)
@@ -29,6 +29,7 @@ conjure_add_test_module(audio
         test_clip_asset.cpp
         test_components.cpp
         test_decoder.cpp
+        test_device_watch.cpp
         test_log_category.cpp
         test_miniaudio_backend.cpp
         test_mix_groups.cpp

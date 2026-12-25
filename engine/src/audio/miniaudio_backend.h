@@ -1,5 +1,7 @@
 #pragma once
 
+#include "audio/device_watch.h"
+
 #include "conjure/audio/audio_backend.h"
 #include "conjure/audio/audio_device.h"
 #include "conjure/audio/audio_types.h"
@@ -12,8 +14,8 @@
 #include <vector>
 
 // The real-device backend (docs/design/12_audio.md 3.8, 3.9): a miniaudio context and playback
-// device. The data callback runs the mix callback on the device thread; the notification callback
-// stores the device state into an atomic and nothing else. miniaudio converts the requested f32
+// device. The data callback counts its calls and runs the mix callback on the device thread; the
+// notification callback stores the device state into an atomic and nothing else. miniaudio converts the requested f32
 // stereo format to the device's native one. This header keeps miniaudio out of the public tree:
 // only miniaudio_backend.cpp includes miniaudio.h.
 
@@ -30,6 +32,8 @@ namespace conjure::audio {
             std::unique_ptr<impl> mImpl{};             // ma_context, ma_device, selected device id
             backend_desc mDesc = {};
             std::atomic<device_state> mDeviceState = device_state::STOPPED;
+            std::atomic<u32> mDataCalls = 0;           // of the data callback, never set back
+            detail::device_watch mWatch = {};
             bool mDeviceInitialised = false;
 
         public:
@@ -50,8 +54,9 @@ namespace conjure::audio {
             [[nodiscard]] core::result<std::vector<audio_device_info>> enumerate_devices() const override;
 
             /// <summary>
-            /// Nothing to poll: the device thread drives the mixer and the notification callback
-            /// publishes state changes.
+            /// Publishes LOST for a device that stopped without a notification: miniaudio says that it is
+            /// stopped, or it has not asked for sound for seconds (device_watch). Everything else comes from the
+            /// device thread and the notification callback. Not while another thread is in start().
             /// </summary>
             void update(f32 deltaSeconds) override;
 

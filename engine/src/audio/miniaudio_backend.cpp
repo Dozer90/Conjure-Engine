@@ -1,5 +1,6 @@
 #include "audio/miniaudio_backend.h"
 #include "audio/device_notification.h"
+#include "audio/device_watch.h"
 #include "conjure/audio/audio_error.h"
 #include "conjure/audio/log_category.h"
 
@@ -33,8 +34,12 @@ struct miniaudio_backend::impl {
 struct conjure::audio::miniaudio_callbacks {
     static void data(ma_device *device, void *output, const void *input, ma_uint32 frameCount) {
         static_cast<void>(input);
-        const miniaudio_backend *backend = static_cast<const miniaudio_backend *>(device->pUserData);
-        if (backend != nullptr && backend->mDesc.callback != nullptr) {
+        miniaudio_backend *backend = static_cast<miniaudio_backend *>(device->pUserData);
+        if (backend == nullptr) {
+            return;
+        }
+        backend->mDataCalls.fetch_add(1, std::memory_order_relaxed);
+        if (backend->mDesc.callback != nullptr) {
             backend->mDesc.callback(backend->mDesc.user, static_cast<f32 *>(output), frameCount);
         }
     }
@@ -198,7 +203,27 @@ core::result<std::vector<audio_device_info>> miniaudio_backend::enumerate_device
 }
 
 void miniaudio_backend::update(f32 deltaSeconds) {
-    static_cast<void>(deltaSeconds);
+    const device_state published = state();
+    const f32 periodSeconds = static_cast<f32>(mDesc.periodFrames) / static_cast<f32>(mDesc.format.sampleRate);
+    const u32 calls = mDataCalls.load(std::memory_order_relaxed);
+    const bool silent = mWatch.fell_silent(calls, deltaSeconds, periodSeconds, published);
+    if (published != device_state::RUNNING) {
+        return;
+    }
+    // The device thread posts no notification when the system refuses to stop the device, but it does end (#414).
+    const bool stopped = ma_device_get_state(&mImpl->device) == ma_device_state_stopped;
+    if (!silent && !stopped) {
+        return;
+    }
+    device_state expected = device_state::RUNNING;
+    if (mDeviceState.compare_exchange_strong(expected, device_state::LOST, std::memory_order_acq_rel)) {
+        CONJURE_LOG_DEBUG(
+          LOG_AUDIO,
+          "audio device '{}' {} without a notification",
+          mImpl->device.playback.name,
+          stopped ? "stopped" : "went silent"
+        );
+    }
 }
 
 
@@ -276,6 +301,7 @@ core::result<void> miniaudio_backend::open_device(const backend_desc &desc) {
         return backend_error(audio_error::BACKEND_INIT_FAILED, "ma_device_init", initialised);
     }
     mDeviceInitialised = true;
+    mWatch = {};
 
     const ma_result started = ma_device_start(&mImpl->device);
     if (started != MA_SUCCESS) {
@@ -313,8 +339,10 @@ void miniaudio_backend::uninit_device() noexcept {
     if (!mDeviceInitialised) {
         return;
     }
-    // ma_device_uninit stops the device and joins the device thread, so the callback is not running
-    // when this returns.
+    // Stop it first: ma_device_uninit alone does not wake a device thread that waits inside ALSA or PulseAudio for an
+    // output that has gone, and would wait for that thread for ever (#414). A device that has stopped already is
+    // left as it is. ma_device_uninit joins the thread, so the callback is not running when this returns.
+    static_cast<void>(ma_device_stop(&mImpl->device));
     ma_device_uninit(&mImpl->device);
     mDeviceInitialised = false;
 }

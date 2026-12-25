@@ -47,6 +47,7 @@ namespace {
     // device can take to start, while a healthy one answers within a single 10 ms period.
     constexpr u32 CALLBACK_SPIN_LIMIT = 400000000;
     constexpr u32 ENGINE_UPDATE_LIMIT = 5000000;
+    constexpr u32 SILENT_UPDATE_LIMIT = 1000000;
 
 #if CONJURE_PLATFORM_WINDOWS
     /// <summary>
@@ -134,6 +135,38 @@ TEST_SUITE("audio/miniaudio_backend") {
         REQUIRE_FALSE(entries.empty());
         CHECK(entries.back().level == core::log_level::WARN);
         created.value()->stop();
+    }
+
+    TEST_CASE("regression - #414 miniaudio_backend - [audio_device] a device that goes silent counts as lost and opens "
+              "again") {
+        // miniaudio does not always say that a device has stopped. The updates here pass seconds between two calls of
+        // a healthy device, which looks the same.
+        CONJURE_TEST_REQUIRE(testing::precondition::AUDIO_DEVICE);
+        testing::log_capture logs = {};
+        core::result<std::unique_ptr<audio_backend>> created = create_backend(audio_backend_kind::MINIAUDIO);
+        CONJURE_REQUIRE_OK(created);
+        audio_backend &backend = *created.value();
+        backend_desc desc = {};
+        desc.callback = &silence_callback;
+        CONJURE_REQUIRE_OK(backend.start(desc));
+        for (u32 update = 0; update < 1000; ++update) {
+            backend.update(0.0f);
+        }
+        CHECK(backend.state() == device_state::RUNNING);   // no time, no silence
+
+        u32 updates = 0;
+        while (backend.state() == device_state::RUNNING && updates < SILENT_UPDATE_LIMIT) {
+            backend.update(1.0f);
+            ++updates;
+        }
+        CHECK(backend.state() == device_state::LOST);
+        CHECK(updates >= 12);   // an update counts for a quarter of a second at most
+
+        CONJURE_REQUIRE_OK(backend.start(desc));
+        backend.update(1.0f);
+        CHECK(backend.state() == device_state::RUNNING);
+        backend.stop();
+        CHECK(backend.state() == device_state::STOPPED);
     }
 
 #if CONJURE_PLATFORM_WINDOWS

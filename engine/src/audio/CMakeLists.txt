@@ -45,6 +45,7 @@ conjure_add_module(audio
         components.cpp
         decoder_impl.cpp
         device_notification.h
+        device_watch.h
         group_table.cpp
         group_table.h
         log_category.cpp

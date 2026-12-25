@@ -29,7 +29,7 @@ dependency `conjure::thirdparty::miniaudio`. The module never includes `ecs`: th
 | `audio_engine.h` | `audio_settings` (+ `validate`), `voice_transform`, `audio_engine_stats`, `audio_engine` |
 
 Private (`engine/src/audio/`): `spsc_ring.h`, `commands.h`, `stream_ring.{h,cpp}`, `mixer.{h,cpp}`,
-`group_table.{h,cpp}`, `miniaudio_backend.{h,cpp}`, `decoder_impl.cpp` (the last two are the only
+`group_table.{h,cpp}`, `device_notification.h`, `device_watch.h`, `miniaudio_backend.{h,cpp}`, `decoder_impl.cpp` (the last two are the only
 files that include `miniaudio.h`), one `.cpp` per public header.
 
 ## How it works
@@ -150,6 +150,12 @@ files that include `miniaudio.h`), one `.cpp` per public header.
   A move alone does not count as running (`device_notification.h`): WASAPI reports it before it
   starts the device again, and nothing more when that start fails, so the state stays LOST until the
   device really runs and the restart still follows.
+  A device can also stop without a notification: miniaudio leaves it out when the system refuses to stop the
+  device, as after an unplug, and on ALSA its thread can go on for ever without an output. So
+  `miniaudio_backend::update()` publishes LOST too, when miniaudio says that a `RUNNING` device is stopped or when
+  the data callback has not run for 3 s of `update()` time (`device_watch.h`; four periods when that is longer, and
+  no single update counts for more than 0.25 s). The backend calls `ma_device_stop()` before `ma_device_uninit()`,
+  which alone does not wake such a thread and would wait for it for ever (#414).
   `null_backend::simulate_device_loss()` / `simulate_device_return()` /
   `simulate_failed_device_move()` / `fail_next_starts()` exercise the path headlessly, and `count_starts_in()`
   counts the starts for a test that destroys the engine.
@@ -194,7 +200,7 @@ files that include `miniaudio.h`), one `.cpp` per public header.
 | Thread | Does |
 |---|---|
 | Main | every `audio_engine` call except the lock-free readers; every mutating member asserts `core::jobs::is_main_thread()`; the only writer of the `voice_mirror` seqlocks |
-| Device (miniaudio data callback) | `mixer::render` only: no allocation, lock, log, asset access or decoding; publishes a slot's generation last |
+| Device (miniaudio data callback) | counts the call (an atomic), then `mixer::render` only: no allocation, lock, log, asset access or decoding; publishes a slot's generation last |
 | miniaudio notification callback | at most one atomic store of `device_state` |
 | Job workers | `run_decode_job` (one job per stream slot at a time, `jobInFlight` acquire/release), `restart_device` (one at a time, `restartInFlight` acquire/release; it alone uses the backend meanwhile), importer `import`, loader `load_cpu` |
 | Any | `is_valid`, `is_playing` (atomics), `voice()` (atomics plus the seqlock snapshot), `stats()` (relaxed counters; `outputFormat` fixed at construction), `output_format()`, `pcm_buffer` reads, `compute_*` |
@@ -224,7 +230,7 @@ device.
 ## Testing
 
 `tests/audio/` mirrors every public header (`test_<header>.cpp`) and adds `test_mixer.cpp` (private
-hot path through `audio/mixer.h`), `test_source_listener.cpp` (the engine driven the way
+hot path through `audio/mixer.h`), `test_device_watch.cpp` (the rule for a device that went silent), `test_source_listener.cpp` (the engine driven the way
 `engine.audio_sync` will) and `test_miniaudio_backend.cpp` (`[audio_device]`, skips without a device
 through `precondition::AUDIO_DEVICE`; its waits are bounded spins on conditions the device publishes). Clip data is generated
 in-test by `wav_builder.h` (16-bit and float WAV, sine / square / ramp); `.ogg` / `.mp3` / `.flac`
