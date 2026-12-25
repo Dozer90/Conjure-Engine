@@ -593,6 +593,33 @@ namespace conjure::editor::support {
             );
         }
 
+        /// <summary>
+        /// Refuses the settings of a merge that a start with a window would refuse, or that would leave the game
+        /// without sound (project::startup_problems()): INVALID_ARGS with the first problem of a check that 'current'
+        /// passes. A check that 'current' fails already refuses nothing: it names one problem and may hide others, so
+        /// such a project can be mended a setting at a time, in any order.
+        /// </summary>
+        [[nodiscard]] core::result<void> check_startup_settings(
+          const engine::project &current,
+          const engine::project &parsed
+        ) {
+            const std::vector<engine::startup_problem> problems = parsed.startup_problems();
+            if (problems.empty()) {
+                return core::result<void>::success();
+            }
+            const std::vector<engine::startup_problem> earlier = current.startup_problems();
+            for (const engine::startup_problem &problem : problems) {
+                const bool failedBefore =
+                  std::any_of(earlier.begin(), earlier.end(), [&problem](const engine::startup_problem &known) {
+                      return known.check == problem.check;
+                  });
+                if (!failedBefore) {
+                    return core::make_error(protocol_error_code::INVALID_ARGS, "{}", problem.message);
+                }
+            }
+            return core::result<void>::success();
+        }
+
         core::result<command_outcome> project_set_settings(command_invocation &invocation) {
             editor_context &context = invocation.context;
             engine::project *project = context.project();
@@ -653,6 +680,11 @@ namespace conjure::editor::support {
                 }
                 // The in-memory copy and the exact file should agree, including any original path spellings.
                 parsed = std::move(fromText);
+            }
+            // Refused now, under the row that was edited, instead of at the next opening, when only an edit of the file
+            // mends it. Never a replace: an undo or a batch rollback must be able to put back what was there.
+            if (!replace) {
+                CONJURE_TRY(check_startup_settings(*project, parsed.value()));
             }
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
             // Checked against the project as it still is and from the parsed project, which has already moved a

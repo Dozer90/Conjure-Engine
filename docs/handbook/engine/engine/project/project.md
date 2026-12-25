@@ -121,6 +121,12 @@ class CONJURE_API project
 
 <p>Writes &lt;root&gt;/project.json (pretty printed) from <code><a href="#function-to-json-1">to_json</a>()</code> through <code>core::json::document::write_file</code>, which replaces the file in one step after flushing the new contents to the storage device (one device flush per save): a failed save leaves the previous <code><a href="project.html">project</a>.json</code> whole. <code>INVALID_STATE</code> when the document cannot be serialised, <code>INVALID_ARGUMENT</code> when a directory (or a link to one) is at <code><a href="project.html">project</a>.json</code>, <code>IO_FAILURE</code> for anything else (on Windows also a read-only <code><a href="project.html">project</a>.json</code>, or one another program holds open without sharing deletion).</p>
 
+#### `startup_problems` {#function-startup-problems}
+
+<div class="function-declaration" id="function-startup-problems-1"><pre><code>[[<span class="na">nodiscard</span>]] std::vector&lt;<a href="startup-problem.html">startup_problem</a>&gt; startup_problems() <span class="k">const</span>;</code></pre></div>
+
+<p>What would keep an engine with a window from running this <code><a href="project.html">project</a></code> as it is set; empty when nothing would. The settings are applied to <code>engine_config::defaults()</code>, whatever this run is, and checked as a start checks them: <code>engine_config::validate()</code> and, with physics enabled, the physics section and layers (either refuses the start), then, with audio enabled, <code>audio_settings::validate()</code> (the game runs without sound). At most the first problem of each check: it may hide others of the same check. A build without physics or audio does not check it. Reading the physics section logs one <code>WARN</code> for each key it does not know, as a start does.</p>
+
 #### `to_json` {#function-to-json}
 
 <div class="function-declaration" id="function-to-json-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/json/document/json-document.html">core::json::document</a> to_json() <span class="k">const</span>;</code></pre></div>

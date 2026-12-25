@@ -95,6 +95,17 @@ namespace {
     }
 
     /// <summary>
+    /// project.set_settings arguments that merge one member of a section of project.json, 'value' as JSON text.
+    /// </summary>
+    core::json::document member_patch(std::string_view section, std::string_view key, std::string_view value) {
+        const core::result<core::json::document> parsed = core::json::document::parse(value);
+        REQUIRE_MESSAGE(parsed.has_value(), value);
+        core::json::document member = core::json::document::object();
+        member.set(key, parsed.value());
+        return core::json::object({{"settings", core::json::object({{section, member}})}});
+    }
+
+    /// <summary>
     /// project.set_settings arguments in the legacy spelling: rendering.anti_aliasing.msaa, which project::parse
     /// moves into rendering.defaults.anti_aliasing.msaa_sample_count unless the resulting document holds
     /// rendering.defaults.anti_aliasing, and then project.set_settings refuses it.
@@ -680,6 +691,98 @@ TEST_SUITE("editor/commands_scene_project") {
         ) == protocol_error_code::INVALID_ARGS);
         (void) editor.ok("project.save");
     }
+
+    TEST_CASE("regression - #405 project.set_settings refuses a value the project would not open with") {
+        // The values were saved, and only the next opening refused them: from then on the project was mended by hand.
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path file = editor.project_directory() / "project.json";
+        const std::string fileBefore = editor_test::read_text_file(file);
+        const core::json::document before = editor.context().project()->to_json();
+        const usize undoBefore = editor.context().undo().size();
+        const auto refused = [&](std::string_view section, std::string_view key, std::string_view value) {
+            CAPTURE(section);
+            CAPTURE(key);
+            const protocol_response response =
+              editor.send("project.set_settings", member_patch(section, key, value));
+            CHECK_FALSE(response.ok);
+            CHECK(response.errorCode == protocol_error_code::INVALID_ARGS);
+            CHECK_MESSAGE(response.errorMessage.find(" would ") != std::string::npos, response.errorMessage);
+            CHECK(editor_test::read_text_file(file) == fileBefore);
+            CHECK(editor.context().project()->to_json() == before);
+            CHECK(editor.context().undo().size() == undoBefore);
+        };
+        // This editor has no window: its own start would take the first two.
+        refused("window", "width", "0");
+        refused("rendering", "backend", "\"null\"");
+        refused("time", "max_fixed_steps_per_frame", "0");
+        refused("time", "time_scale", "-1");
+        refused("time", "fixed_hz", "5");
+        refused("audio", "master_gain", "-1");
+#if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+        refused("physics", "max_bodies", "0");
+#endif
+#if defined(CONJURE_WITH_AUDIO) && CONJURE_WITH_AUDIO
+        refused("audio", "sample_rate", "1");
+        refused("audio", "speed_of_sound", "0");
+#endif
+        // Both of two settings that need each other, in one request.
+        (void) editor.ok("project.set_settings", core::json::object({{"settings", core::json::object({
+          {"time", core::json::object({{"fixed_hz", 5}, {"max_frame_delta_seconds", 0.5}})},
+        })}}));
+    }
+
+    TEST_CASE("project.set_settings - a project that would not open is still edited, mended and undone") {
+        editor_test::headless_editor_options options = {};
+        options.extraProjectJson = R"("window": {"width": 0, "height": 0})";
+        editor_test::headless_editor editor(options);
+        const auto &window = editor.context().project()->description().window;
+        // An edit elsewhere keeps the problem the file came with; one that another check refuses is still refused.
+        (void) editor.ok("project.set_settings", member_patch("window", "vsync", "false"));
+#if defined(CONJURE_WITH_AUDIO) && CONJURE_WITH_AUDIO
+        CHECK(editor.fail("project.set_settings", member_patch("audio", "speed_of_sound", "0")) ==
+              protocol_error_code::INVALID_ARGS);
+#endif
+        // A setting at a time: the first of the two leaves the window without a height.
+        (void) editor.ok("project.set_settings", member_patch("window", "width", "640"));
+        (void) editor.ok("project.set_settings", member_patch("window", "height", "480"));
+        CHECK(editor.fail("project.set_settings", member_patch("window", "height", "0")) ==
+              protocol_error_code::INVALID_ARGS);
+        // An undo puts back what was there, whatever it was.
+        (void) editor.ok("history.undo");
+        CHECK(window.height == 0);
+        (void) editor.ok("history.undo");
+        CHECK(window.width == 0);
+    }
+
+#if defined(CONJURE_WITH_AUDIO) && CONJURE_WITH_AUDIO
+    TEST_CASE("project.set_settings - two values that one check refuses are mended in either order") {
+        // The check stops at the sample rate, so the speed of sound shows only once the sample rate is mended.
+        editor_test::headless_editor_options options = {};
+        options.extraProjectJson = R"("audio": {"sample_rate": 1, "speed_of_sound": 0})";
+        editor_test::headless_editor editor(options);
+        // The start says that it goes on without sound: that one error and no other.
+        editor.log().allow_errors();
+        REQUIRE(editor.log().count(core::log_level::ERR) == 1);
+        CHECK(editor.log().contains(core::log_level::ERR, "invalid audio settings, using the null backend"));
+        const core::json::document rate = member_patch("audio", "sample_rate", "48000");
+        const core::json::document speed = member_patch("audio", "speed_of_sound", "343");
+        SUBCASE("the one it names first") {
+            (void) editor.ok("project.set_settings", rate);
+            (void) editor.ok("project.set_settings", speed);
+        }
+        SUBCASE("the one it hides first") {
+            (void) editor.ok("project.set_settings", speed);
+            (void) editor.ok("project.set_settings", rate);
+        }
+        CHECK(editor.context().project()->startup_problems().empty());
+        // Mended, the project keeps both out again.
+        CHECK(editor.fail("project.set_settings", member_patch("audio", "speed_of_sound", "0")) ==
+              protocol_error_code::INVALID_ARGS);
+        CHECK(editor.fail("project.set_settings", member_patch("audio", "sample_rate", "1")) ==
+              protocol_error_code::INVALID_ARGS);
+        CHECK(editor.log().count(core::log_level::ERR) == 1);
+    }
+#endif
 
     TEST_CASE("regression - linux port 2 project.info reports a scheme-qualified startup scene with its scheme") {
         // On POSIX the generic form of "assets://levels/main.scene.json" collapses the scheme's "//", which

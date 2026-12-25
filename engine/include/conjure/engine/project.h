@@ -39,6 +39,25 @@ namespace conjure::engine {
     };
 
     /// <summary>
+    /// The checks of a start that project::startup_problems() makes, in its order.
+    /// </summary>
+    enum class startup_check : u8 {
+        CONFIGURATION,      // engine_config::validate()
+        PHYSICS,            // the physics section and layers
+        AUDIO,              // audio_settings::validate()
+    };
+
+    /// <summary>
+    /// Why a start with a window would refuse a project's settings, or run the game without sound.
+    /// </summary>
+    struct startup_problem {
+        startup_check check = startup_check::CONFIGURATION;     // the check that found it, which stops at its first one
+        std::string message = {};                               // one sentence
+
+        [[nodiscard]] bool operator==(const startup_problem &) const = default;
+    };
+
+    /// <summary>
     /// The "ui.text" object of project.json: the text renderer's budgets (docs/design/19_ui_system.md 12.1.7, 12.1.8).
     /// The defaults are the text module's (text::DEFAULT_GLYPH_POOL_PAGES, text::DEFAULT_RASTERISE_PER_FRAME). The
     /// engine reads them once, at startup, so a change made while it runs takes effect at its next start.
@@ -229,6 +248,17 @@ namespace conjure::engine {
             /// must not drop the debug layer of a Debug build (--gpu-validation sets any level).
             /// </summary>
             void apply_to(engine_config &config) const;
+
+            /// <summary>
+            /// What would keep an engine with a window from running this project as it is set; empty when nothing
+            /// would. The settings are applied to engine_config::defaults(), whatever this run is, and checked as a
+            /// start checks them: engine_config::validate() and, with physics enabled, the physics section and layers
+            /// (either refuses the start), then, with audio enabled, audio_settings::validate() (the game runs without
+            /// sound). At most the first problem of each check: it may hide others of the same check. A build without
+            /// physics or audio does not check it. Reading the physics section logs one WARN for each key it does not
+            /// know, as a start does.
+            /// </summary>
+            [[nodiscard]] std::vector<startup_problem> startup_problems() const;
 
             /// <summary>
             /// The module manifests this project names: &lt;root&gt;/module.json when it exists (required, the game

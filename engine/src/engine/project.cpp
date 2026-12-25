@@ -2,6 +2,13 @@
 
 #include "engine/export_folder.h"
 
+#if defined(CONJURE_WITH_AUDIO) && CONJURE_WITH_AUDIO
+    #include "engine/subsystems/audio_subsystem.h"
+#endif
+#if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+    #include "engine/subsystems/physics_subsystem.h"
+#endif
+
 #include "conjure/engine/engine_error.h"
 #include "conjure/engine/engine_version.h"
 #include "conjure/engine/log_category.h"
@@ -1152,6 +1159,44 @@ void project::apply_to(engine_config &config) const {
     if (config.startupSceneOverride.empty() && !desc.startupScene.empty()) {
         config.startupSceneOverride = desc.startupScene;
     }
+}
+
+std::vector<startup_problem> project::startup_problems() const {
+    std::vector<startup_problem> problems = {};
+    engine_config config = engine_config::defaults();
+    apply_to(config);
+
+    const core::result<void> configured = config.validate();
+    if (!configured.has_value()) {
+        problems.push_back({
+          startup_check::CONFIGURATION,
+          std::format("the project would not open: {}", configured.get_error().message())
+        });
+    }
+#if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+    if (config.physics.enabled) {
+        const core::result<physics::physics_settings> simulated =
+          physics_subsystem::make_physics_settings(config, this);
+        if (!simulated.has_value()) {
+            problems.push_back({
+              startup_check::PHYSICS,
+              std::format("the project would not open: {}", simulated.get_error().message())
+            });
+        }
+    }
+#endif
+#if defined(CONJURE_WITH_AUDIO) && CONJURE_WITH_AUDIO
+    if (config.audio.enabled) {
+        const core::result<void> audible = audio_subsystem::make_audio_settings(config, nullptr).validate();
+        if (!audible.has_value()) {
+            problems.push_back({
+              startup_check::AUDIO,
+              std::format("the game would have no sound: {}", audible.get_error().message())
+            });
+        }
+    }
+#endif
+    return problems;
 }
 
 std::vector<project_module_entry> project::module_manifests() const {

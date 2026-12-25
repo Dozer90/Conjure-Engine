@@ -461,6 +461,75 @@ TEST_SUITE("engine/project") {
         }
     }
 
+    TEST_CASE("project - startup_problems names what a start with a window refuses, a part at a time") {
+        const auto problems_of = [](std::string_view members) {
+            const core::result<project> parsed = project::parse(
+              std::format(R"({{"schema_version": 1, "name": "problems"{}{}}})", members.empty() ? "" : ", ", members),
+              std::filesystem::path(".")
+            );
+            REQUIRE_MESSAGE(parsed.has_value(), describe_error(parsed));
+            return parsed.value().startup_problems();
+        };
+        using enum startup_check;
+        CHECK(problems_of("").empty());
+        CHECK(problems_of(R"("window": {"width": 1, "height": 1}, "time": {"fixed_hz": 10})").empty());
+
+        // The window's size and the null device count although this run has no window.
+        struct sample {
+            std::string_view members = {};
+            std::string_view named = {};
+        };
+        const std::array<sample, 8> refused = {{
+            {R"("window": {"height": 0})", "window"},
+            {R"("rendering": {"backend": "null"})", "rendering.backend"},
+            {R"("time": {"max_fixed_steps_per_frame": 0})", "time.maxFixedStepsPerFrame"},
+            {R"("time": {"time_scale": -1})", "time.timeScale"},
+            {R"("time": {"fixed_hz": 5})", "time.maxFrameDeltaSeconds"},
+            {R"("time": {"max_frame_delta_seconds": 0.001})", "time.maxFrameDeltaSeconds"},
+            {R"("time": {"forced_frame_delta_seconds": 1})", "time.forcedFrameDeltaSeconds"},
+            {R"("audio": {"master_gain": -1})", "audio.masterGain"},
+        }};
+        for (const sample &entry : refused) {
+            CAPTURE(entry.members);
+            const std::vector<startup_problem> problems = problems_of(entry.members);
+            REQUIRE(problems.size() == 1);
+            CHECK(problems[0].check == CONFIGURATION);
+            CHECK(problems[0].message.starts_with("the project would not open: "));
+            CHECK(problems[0].message.find(entry.named) != std::string::npos);
+        }
+#if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+        for (const std::string_view members : {
+          std::string_view(R"("physics": {"max_bodies": 0})"),
+          std::string_view(R"("physics": {"gravity": [0, -2000, 0]})"),
+          std::string_view(R"("physics": {"collision_steps": 0})"),
+        }) {
+            CAPTURE(members);
+            const std::vector<startup_problem> problems = problems_of(members);
+            REQUIRE(problems.size() == 1);
+            CHECK(problems[0].check == PHYSICS);
+            CHECK(problems[0].message.starts_with("the project would not open: "));
+        }
+        // Nothing reads the limits of a physics that is off.
+        CHECK(problems_of(R"("physics": {"enabled": false, "max_bodies": 0})").empty());
+#endif
+#if defined(CONJURE_WITH_AUDIO) && CONJURE_WITH_AUDIO
+        for (const std::string_view members : {
+          std::string_view(R"("audio": {"sample_rate": 1})"),
+          std::string_view(R"("audio": {"doppler_factor": -1})"),
+          std::string_view(R"("audio": {"speed_of_sound": 0})"),
+          std::string_view(R"("audio": {"groups": [{"name": "Music"}, {"name": "Music"}]})"),
+        }) {
+            CAPTURE(members);
+            const std::vector<startup_problem> problems = problems_of(members);
+            REQUIRE(problems.size() == 1);
+            CHECK(problems[0].check == AUDIO);
+            CHECK(problems[0].message.starts_with("the game would have no sound: "));
+        }
+        CHECK(problems_of(R"("audio": {"enabled": false, "sample_rate": 1})").empty());
+        CHECK(problems_of(R"("window": {"width": 0}, "audio": {"sample_rate": 1})").size() == 2);
+#endif
+    }
+
     TEST_CASE("project - apply_to copies the project settings and honours headless") {
         core::result<project> parsed = project::parse(FULL_PROJECT, std::filesystem::path("."));
         CONJURE_REQUIRE_OK(parsed);
