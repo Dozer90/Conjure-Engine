@@ -294,7 +294,14 @@ is at its path: no other asset takes one of its sub-asset uuids, and a copy whos
 as `DUPLICATE_UUID`, at a scan and at `add_file()`. This protection lasts while the source remains in place
 between removal of a conflicted meta and its replacement. After a repair, `add_file()` retries either transient
 record. It restores the missing family at that path when the uuid matches. A new uuid gets its own family and
-the old one stays missing. Passing `false` for `createMissingMeta` requires a sidecar even on a writable mount.
+the old one stays missing. `meta_policy::REQUIRE_EXISTING` requires a sidecar even on a writable mount.
+If a repair leaves the choice of importer to the extension, its atomic write precedes publication of the
+family. A failure keeps the transient record ready for the next attempt.
+Hot reload retries a record set aside by the scan when the watcher reports a stable added or changed meta.
+It never creates a missing sidecar for that record. A failed repair gives one error for that change. A
+successful repair imports the source and retries loads of the restored asset and its parts, even when the
+blobs are unchanged. A queued source event or delayed retry can still take up a move under the uuid
+refused for that copy. A change of uuid waits for the stable sidecar event.
 The protection covers neither a part the source no longer produces (it has no record) nor an asset on a
 machine that has no record of it (a fresh clone with
 the conflict committed), where the copy takes the uuid and keeps it after the repair, because nothing there says which

@@ -3096,6 +3096,285 @@ TEST_SUITE("assets/hot_reload") {
         CHECK(logs.count(core::log_level::WARN) == 1);
     }
 
+    TEST_CASE("regression - #369 a repaired meta restores the original and retries its part without a scan") {
+        reload_fixture fixture = {};
+        auto &pipeline = fixture.pipeline;
+        auto &database = *pipeline.database;
+        auto &files = *pipeline.fileSystem;
+        conjure::testing::log_capture logs = {};
+        logs.allow_errors();
+        pipeline.write_source("robot.ta", "dep-path texture.ta\nsub Body\nrobot");
+        pipeline.scan_and_import();
+        const auto robot = pipeline.id_of("robot.ta");
+        const auto body = pipeline.id_of("robot.ta#Body");
+        const auto meta = files.read_file("assets/robot.ta.meta");
+        CONJURE_REQUIRE_OK(meta);
+        CONJURE_REQUIRE_OK(files.write_file("assets/robot.ta.meta", bytes_of("<<<<<<< ours\n")));
+        CONJURE_REQUIRE_OK(database.scan());
+        CONJURE_REQUIRE_OK(fixture.watcher.snapshot());
+        const auto transient = pipeline.id_of("robot.ta");
+        REQUIRE(database.status_of(transient) == asset_record_status::META_INVALID);
+        const auto handle = pipeline.manager->load(body);
+        pipeline.manager->flush();
+        REQUIRE(handle.state() == asset_state::FAILED);
+        REQUIRE(CONJURE_REQUIRE_NOT_NULL(pipeline.manager->last_error(body)).is(assets_error::NOT_FOUND));
+        pipeline.write_source("copy.ta", "sub Body\ncopy");
+        CONJURE_REQUIRE_OK(files.write_file("assets/copy.ta.meta", meta.value()));
+        fixture.tick();
+        CHECK_FALSE(database.find_by_path("assets://copy.ta").has_value());
+
+        std::string expected = "Body:robot";
+        SUBCASE("an in-place fix produces identical blobs") {
+            CHECK(database.status_of(robot) == asset_record_status::MISSING_SOURCE);
+        }
+        SUBCASE("a sidecar replaced in two steps and a changed source") {
+            CONJURE_REQUIRE_OK(files.remove("assets/robot.ta.meta"));
+            fixture.tick();
+            fixture.tick();   // the refused copy is asked again while the sidecar is absent
+            CHECK_FALSE(files.exists("assets/robot.ta.meta"));
+            CHECK_FALSE(database.find_by_path("assets://copy.ta").has_value());
+            CHECK(database.status_of(robot) == asset_record_status::MISSING_SOURCE);
+            pipeline.write_source("robot.ta", "dep-path texture.ta\nsub Body\nupdated");
+            expected = "Body:updated";
+        }
+        CONJURE_REQUIRE_OK(files.write_file("assets/robot.ta.meta", meta.value()));
+        fixture.tick();
+        CHECK_FALSE(database.contains(transient));
+        CHECK(pipeline.id_of("robot.ta") == robot);
+        CHECK(pipeline.id_of("robot.ta#Body") == body);
+        CHECK(database.status_of(robot) == asset_record_status::OK);
+        CHECK(database.status_of(body) == asset_record_status::OK);
+        CHECK(database.dependencies_of(robot) == std::vector<asset_id>{fixture.texture});
+        CHECK_FALSE(database.find_by_path("assets://copy.ta").has_value());
+        REQUIRE(handle.state() == asset_state::LOADED);
+        CHECK(CONJURE_REQUIRE_NOT_NULL(handle.get<test_asset>()).content == expected);
+        CHECK(fixture.tick() == 0);
+        CHECK(fixture.controller.last_report().sourcesReimported == 0);
+    }
+
+    TEST_CASE("regression - #369 a repaired copy gains its own primary and parts at the next stable change") {
+        reload_fixture fixture = {};
+        auto &pipeline = fixture.pipeline;
+        auto &database = *pipeline.database;
+        auto &files = *pipeline.fileSystem;
+        pipeline.write_source("robot.ta", "sub Body\nrobot");
+        pipeline.scan_and_import();
+        const auto robot = pipeline.id_of("robot.ta");
+        const auto body = pipeline.id_of("robot.ta#Body");
+        copy_outside_editor(files, "assets/robot.ta", "assets/copy.ta");
+        CONJURE_REQUIRE_OK(database.scan());
+        const auto transient = pipeline.id_of("copy.ta");
+        REQUIRE(database.status_of(transient) == asset_record_status::DUPLICATE_UUID);
+        CONJURE_REQUIRE_OK(fixture.watcher.snapshot());
+        auto meta = database.read_meta(robot);
+        CONJURE_REQUIRE_OK(meta);
+        REQUIRE(meta.value().subAssets.size() == 1);
+        meta.value().id = test_id(781);
+        meta.value().subAssets.front().id = test_id(782);
+        CONJURE_REQUIRE_OK(write_asset_meta(files, "assets/copy.ta.meta", meta.value()));
+        fixture.tick();
+        CHECK_FALSE(database.contains(transient));
+        CHECK(pipeline.id_of("copy.ta") == test_id(781));
+        CHECK(pipeline.id_of("copy.ta#Body") == test_id(782));
+        CHECK(pipeline.id_of("robot.ta") == robot);
+        CHECK(pipeline.id_of("robot.ta#Body") == body);
+        CHECK(fixture.controller.last_report().sourcesReimported == 1);
+    }
+
+    TEST_CASE("regression - #369 a copy set aside by a scan waits through a missing meta") {
+        pipeline_fixture pipeline(PROBED_DATABASE);
+        auto &files = *pipeline.fileSystem;
+        auto &database = *pipeline.database;
+        scripted_file_watcher watcher = {};
+        hot_reload_controller controller(database, *pipeline.manager, watcher, pipeline.jobs);
+        pipeline.write_source("robot.ta", "robot");
+        pipeline.scan_and_import();
+        copy_outside_editor(files, "assets/robot.ta", "assets/copy.ta");
+        SUBCASE("a retry queued before an export scanned the copy") {
+            watcher.queue(file_change_kind::ADDED, "assets/copy.ta");
+            controller.update();
+            REQUIRE_FALSE(database.find_by_path("assets://copy.ta").has_value());
+        }
+        SUBCASE("an added source reported after a scan") {
+            watcher.queue(file_change_kind::ADDED, "assets/copy.ta");
+        }
+        CONJURE_REQUIRE_OK(database.scan());
+        const auto transient = pipeline.id_of("copy.ta");
+        REQUIRE(database.status_of(transient) == asset_record_status::DUPLICATE_UUID);
+        pipeline.probe.reset_counts();
+        CONJURE_REQUIRE_OK(files.remove("assets/copy.ta.meta"));
+        watcher.queue(file_change_kind::REMOVED, "assets/copy.ta.meta");
+        controller.update();
+        controller.update();
+        CHECK_FALSE(files.exists("assets/copy.ta.meta"));
+        CHECK(pipeline.probe.count(probe_file_system::operation::WRITE_FILE_ATOMIC, ".meta") == 0);
+        CHECK(pipeline.id_of("copy.ta") == transient);
+    }
+
+    TEST_CASE("regression - #369 only the stable meta can give a scanned copy a different uuid") {
+        for (const bool delayed : {false, true}) {
+            for (const bool malformed : {false, true}) {
+                CAPTURE(delayed);
+                CAPTURE(malformed);
+                pipeline_fixture pipeline = {};
+                auto &files = *pipeline.fileSystem;
+                auto &database = *pipeline.database;
+                scripted_file_watcher watcher = {};
+                hot_reload_controller controller(database, *pipeline.manager, watcher, pipeline.jobs);
+                pipeline.write_source("robot.ta", "robot");
+                pipeline.scan_and_import();
+                const auto robot = pipeline.id_of("robot.ta");
+                copy_outside_editor(files, "assets/robot.ta", "assets/copy.ta");
+                watcher.queue(file_change_kind::ADDED, "assets/copy.ta");
+                if (delayed) {
+                    controller.update();   // the controller remembers the refused copy before the scan
+                }
+                CONJURE_REQUIRE_OK(database.scan());
+                const auto transient = pipeline.id_of("copy.ta");
+                REQUIRE(database.status_of(transient) == asset_record_status::DUPLICATE_UUID);
+                if (delayed) {
+                    CONJURE_REQUIRE_OK(files.remove("assets/copy.ta.meta"));
+                    watcher.queue(file_change_kind::REMOVED, "assets/copy.ta.meta");
+                    controller.update();   // ask the refused copy on the next pass
+                }
+                conjure::testing::log_capture logs = {};
+                auto meta = database.read_meta(robot);
+                CONJURE_REQUIRE_OK(meta);
+                meta.value().id = test_id(785);
+                const std::string intermediate = malformed ? "{" : serialize_asset_meta(meta.value());
+                CONJURE_REQUIRE_OK(files.write_file("assets/copy.ta.meta", bytes_of(intermediate)));
+                controller.update();   // a delayed retry or an ADDED source, no stable meta yet
+                CHECK(logs.count(core::log_level::WARN) == 0);
+                CHECK(logs.count(core::log_level::ERR) == 0);
+                CHECK(controller.last_report().sourcesReimported == 0);
+                CHECK(pipeline.id_of("copy.ta") == transient);
+                CHECK_FALSE(database.contains(test_id(785)));
+                const auto stillWriting = files.read_text_file("assets/copy.ta.meta");
+                CONJURE_REQUIRE_OK(stillWriting);
+                CHECK(stillWriting.value() == intermediate);
+
+                meta.value().id = test_id(786);
+                CONJURE_REQUIRE_OK(write_asset_meta(files, "assets/copy.ta.meta", meta.value()));
+                watcher.queue(delayed ? file_change_kind::ADDED : file_change_kind::MODIFIED, "assets/copy.ta.meta");
+                controller.update();
+                CHECK(pipeline.id_of("copy.ta") == test_id(786));
+                CHECK(database.status_of(test_id(786)) == asset_record_status::OK);
+                CHECK_FALSE(database.contains(test_id(785)));
+                CHECK_FALSE(database.contains(transient));
+                CHECK(pipeline.id_of("robot.ta") == robot);
+                CHECK(controller.last_report().sourcesReimported == 1);
+            }
+        }
+    }
+
+    TEST_CASE("regression - #369 a queued source can still take up a move with the same refused uuid") {
+        pipeline_fixture pipeline = {};
+        auto &files = *pipeline.fileSystem;
+        auto &database = *pipeline.database;
+        scripted_file_watcher watcher = {};
+        hot_reload_controller controller(database, *pipeline.manager, watcher, pipeline.jobs);
+        pipeline.write_source("robot.ta", "robot");
+        pipeline.scan_and_import();
+        const auto robot = pipeline.id_of("robot.ta");
+        copy_outside_editor(files, "assets/robot.ta", "assets/copy.ta");
+        CONJURE_REQUIRE_OK(database.scan());
+        const auto transient = pipeline.id_of("copy.ta");
+        REQUIRE(database.status_of(transient) == asset_record_status::DUPLICATE_UUID);
+        CONJURE_REQUIRE_OK(files.remove("assets/copy.ta"));
+        CONJURE_REQUIRE_OK(files.remove("assets/copy.ta.meta"));
+        move_outside_editor(files, "assets/robot.ta", "assets/copy.ta");
+        watcher.queue(file_change_kind::ADDED, "assets/copy.ta");
+        watcher.queue(file_change_kind::REMOVED, "assets/robot.ta");
+        watcher.queue(file_change_kind::REMOVED, "assets/robot.ta.meta");
+        controller.update();
+        CHECK_FALSE(database.contains(transient));
+        CHECK(pipeline.id_of("copy.ta") == robot);
+        CHECK(database.status_of(robot) == asset_record_status::OK);
+    }
+
+    TEST_CASE("regression - #369 a second stable change retries a failed importer write") {
+        pipeline_fixture pipeline(PROBED_DATABASE);
+        auto &files = *pipeline.fileSystem;
+        auto &database = *pipeline.database;
+        scripted_file_watcher watcher = {};
+        hot_reload_controller controller(database, *pipeline.manager, watcher, pipeline.jobs);
+        pipeline.write_source("robot.ta", "robot");
+        CONJURE_REQUIRE_OK(files.write_file("assets/robot.ta.meta", bytes_of("{")));
+        CONJURE_REQUIRE_OK(database.scan());
+        const auto transient = pipeline.id_of("robot.ta");
+        asset_meta repaired = {};
+        repaired.id = test_id(787);
+        CONJURE_REQUIRE_OK(write_asset_meta(files, "assets/robot.ta.meta", repaired));
+        conjure::testing::log_capture logs = {};
+        logs.allow_errors();
+        pipeline.probe.fail_call(probe_file_system::operation::WRITE_FILE_ATOMIC, "robot.ta.meta", 1);
+        watcher.queue(file_change_kind::MODIFIED, "assets/robot.ta.meta");
+        controller.update();
+        CHECK(pipeline.id_of("robot.ta") == transient);
+        CHECK_FALSE(database.contains(repaired.id));
+        CHECK(controller.last_report().sourcesReimported == 0);
+        CHECK(logs.count(core::log_level::ERR) == 1);
+        CONJURE_REQUIRE_OK(write_asset_meta(files, "assets/robot.ta.meta", repaired));
+        watcher.queue(file_change_kind::MODIFIED, "assets/robot.ta.meta");
+        controller.update();
+        CHECK(pipeline.id_of("robot.ta") == repaired.id);
+        CHECK(database.status_of(repaired.id) == asset_record_status::OK);
+        CHECK(controller.last_report().sourcesReimported == 1);
+        CHECK(logs.count(core::log_level::ERR) == 1);
+    }
+
+    TEST_CASE("regression - #369 a stable broken repair is diagnosed once and a vanished meta is never created") {
+        using operation = probe_file_system::operation;
+        pipeline_fixture pipeline(PROBED_DATABASE);
+        auto &files = *pipeline.fileSystem;
+        auto &database = *pipeline.database;
+        polling_file_watcher watcher(pipeline.probe, pipeline.jobs, 0.0);
+        hot_reload_controller controller(database, *pipeline.manager, watcher, pipeline.jobs);
+        pipeline.write_source("robot.ta", "robot");
+        CONJURE_REQUIRE_OK(files.write_file("assets/robot.ta.meta", bytes_of("{")));
+        CONJURE_REQUIRE_OK(database.scan());
+        const auto transient = pipeline.id_of("robot.ta");
+        watcher.add_root("assets");
+        CONJURE_REQUIRE_OK(watcher.snapshot());
+        pipeline.probe.reset_counts();
+        conjure::testing::log_capture logs = {};
+        logs.allow_errors();
+        // Each update polls once. A second scan of an intermediate write would make it stable.
+        for (const auto text : {"{\"", "{\"schema\"", "{\"schema\":"}) {
+            CONJURE_REQUIRE_OK(files.write_file("assets/robot.ta.meta", bytes_of(text)));
+            controller.update();
+            CHECK(logs.count(core::log_level::WARN) == 0);
+            CHECK(logs.count(core::log_level::ERR) == 0);
+        }
+        controller.update();
+        CHECK(logs.contains(core::log_level::ERR, "robot.ta.meta"));
+        for (u32 pass = 0; pass < 3; ++pass) {
+            controller.update();
+        }
+        CHECK(logs.count(core::log_level::WARN) == 0);
+        CHECK(logs.count(core::log_level::ERR) == 1);
+        CHECK(pipeline.id_of("robot.ta") == transient);
+
+        // The file disappeared after the watcher queued the change but before the controller saw it.
+        asset_meta repaired = {};
+        repaired.id = test_id(369);
+        repaired.importerId = std::string(test_importer::ID);
+        CONJURE_REQUIRE_OK(write_asset_meta(files, "assets/robot.ta.meta", repaired));
+        CONJURE_REQUIRE_OK(watcher.scan_now());
+        CONJURE_REQUIRE_OK(watcher.scan_now());
+        CONJURE_REQUIRE_OK(files.remove("assets/robot.ta.meta"));
+        controller.update();
+        CHECK_FALSE(files.exists("assets/robot.ta.meta"));
+        CHECK(pipeline.probe.count(operation::WRITE_FILE_ATOMIC, ".meta") == 0);
+        CHECK(pipeline.id_of("robot.ta") == transient);
+        CONJURE_REQUIRE_OK(write_asset_meta(files, "assets/robot.ta.meta", repaired));
+        CONJURE_REQUIRE_OK(watcher.scan_now());
+        CONJURE_REQUIRE_OK(watcher.scan_now());
+        controller.update();
+        CHECK(pipeline.id_of("robot.ta") == repaired.id);
+        CHECK(controller.last_report().sourcesReimported == 1);
+    }
+
     TEST_CASE("regression - code sweep F299 a refused copy waits while the asset's meta cannot be read") {
         reload_fixture fixture = {};
         conjure::testing::log_capture logs = {};
