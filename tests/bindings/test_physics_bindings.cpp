@@ -140,6 +140,120 @@ namespace {
 
 TEST_SUITE("bindings/physics_bindings") {
 
+    TEST_CASE("regression - #428 a reused slot does not inherit the previous object's warning") {
+        physics_fixture fixture = {};
+        auto &api = fixture.base.api();
+        const ecs::entity first = fixture.spawn_box(math::vec3(0.0f));
+        REQUIRE(api.entity_set_enabled(first.to_u64(), 0) == 0);
+        log_capture logs = {};
+        REQUIRE(api.physics_wake(first.to_u64()) == 0);
+        CHECK(logs.count(core::log_level::WARN) == 1);
+        CONJURE_REQUIRE_OK(fixture.base.active().destroy_now(first));
+        const ecs::entity replacement = fixture.spawn_box(math::vec3(0.0f));
+        REQUIRE(replacement.index == first.index);
+        REQUIRE(replacement.generation != first.generation);
+        REQUIRE(api.entity_set_enabled(replacement.to_u64(), 0) == 0);
+        REQUIRE(api.physics_wake(replacement.to_u64()) == 0);
+        REQUIRE(api.physics_wake(replacement.to_u64()) == 0);
+        CHECK(logs.count(core::log_level::WARN) == 2);
+    }
+
+    TEST_CASE("regression - #428 a disabled character no longer reports the ground it stood on") {
+        physics_fixture fixture = {};
+        auto &api = fixture.base.api();
+        static_cast<void>(fixture.spawn_ground());
+        const ecs::entity actor = fixture.spawn_character(math::vec3(0.0f, 0.05f, 0.0f));
+        fixture.run_steps(30);
+        REQUIRE(api.physics_character_is_grounded(actor.to_u64()) == 1);
+        ecs::entity target = actor;
+        SUBCASE("the character") {}
+        SUBCASE("its parent") {
+            target = fixture.base.create("parent");
+            CONJURE_REQUIRE_OK(fixture.base.active().set_parent(actor, target));
+        }
+        REQUIRE(api.entity_set_enabled(target.to_u64(), 0) == 0);
+        CHECK(api.physics_character_is_grounded(actor.to_u64()) == 0);
+        fixture.run_steps(1);
+        CHECK(api.physics_character_is_grounded(actor.to_u64()) == 0);
+    }
+
+    TEST_CASE("regression - #428 a prefab spawned in a query has no first step under a disabled parent") {
+        physics_fixture fixture = {};
+        auto &base = fixture.base;
+        const ecs::entity source = base.create("root");
+        const ecs::entity child = base.create("child", source);
+        scene::local_transform local = {};
+        local.position.x = 4.0f;
+        CONJURE_REQUIRE_OK(base.active().set_local_transform(child, local));
+        CONJURE_REQUIRE_OK(base.world.add<physics::box_collider>(source));
+        CONJURE_REQUIRE_OK(base.world.add<physics::character_controller>(child));
+        const ecs::entity holder = base.create("holder");
+        SUBCASE("disabled prefab root") {
+            CONJURE_REQUIRE_OK(base.active().set_enabled(source, false));
+        }
+        SUBCASE("disabled outside parent") {
+            CONJURE_REQUIRE_OK(base.active().set_enabled(holder, false));
+        }
+        const auto asset = base.publish_prefab(source, "gate", 1);
+        base.load_now(asset);
+        CONJURE_REQUIRE_OK(base.active().destroy_now(source));
+        const conjure_uuid prefab = uuid_of(asset);
+        uint64_t root = 0;
+        base.inside_scope([&](conjure_query_scope &) {
+            REQUIRE(base.api().prefab_instantiate(&prefab, holder.to_u64(), nullptr, &root) == 0);
+        });
+        const ecs::entity instance = marshal::to_entity(root);
+        REQUIRE(base.world.is_alive(instance));
+        // Physics can run before TRANSFORM links the children and supplies their inactive tags.
+        std::vector<ecs::entity> actors = {};
+        base.active().find_by_name(core::string_id("child"), actors);
+        REQUIRE(actors.size() == 1);
+        const conjure_vec3 walk = {3.0f, 0.0f, 0.0f};
+        log_capture logs = {};
+        CHECK(base.api().physics_character_move(actors.front().to_u64(), &walk) == 0);
+        CHECK(logs.count(core::log_level::WARN) == 1);
+        conjure_vec3 velocity = {};
+        CHECK(base.api().physics_character_velocity(actors.front().to_u64(), &velocity) == 0);
+        CHECK(velocity.x == 0.0f);
+        fixture.run_steps(1);
+        CHECK(base.physics->body_count() == 0);
+        base.step();
+        fixture.run_steps(1);
+        CHECK(base.physics->body_count() == 0);
+        const auto children = base.active().tree().children_of(instance);
+        REQUIRE(children.size() == 1);
+        const ecs::entity actor = children.front();
+        CHECK_FALSE(base.world.has<scene::interpolated_transform>(actor));
+        CONJURE_REQUIRE_OK(base.active().set_enabled(holder, true));
+        CONJURE_REQUIRE_OK(base.active().set_enabled(instance, true));
+        fixture.run_steps(1);
+        CHECK(base.physics->has_body(instance));
+        CHECK(base.physics->has_body(actor));
+        CHECK(base.physics->stats().characters == 1);
+    }
+
+    TEST_CASE("regression - #428 the delayed inactive tag does not repeat a pending child's warning") {
+        physics_fixture fixture = {};
+        auto &base = fixture.base;
+        const ecs::entity parent = base.create("holder");
+        const ecs::entity child = fixture.spawn_character(math::vec3(0.0f));
+        CONJURE_REQUIRE_OK(base.active().set_enabled(parent, false));
+        CONJURE_REQUIRE_OK(base.world.add<scene::parent>(child, scene::parent{parent}));
+        const conjure_vec3 walk = {3.0f, 0.0f, 0.0f};
+        log_capture logs = {};
+        REQUIRE(base.api().physics_character_move(child.to_u64(), &walk) == 0);
+        CHECK(logs.count(core::log_level::WARN) == 1);
+        CONJURE_REQUIRE_OK(base.world.add<scene::inactive>(child));
+        REQUIRE(base.api().physics_character_move(child.to_u64(), &walk) == 0);
+        CHECK(logs.count(core::log_level::WARN) == 1);
+        CONJURE_REQUIRE_OK(base.world.remove<scene::inactive>(child));
+        CONJURE_REQUIRE_OK(base.world.remove<scene::parent>(child));
+        fixture.run_steps(1);
+        REQUIRE(base.api().entity_set_enabled(child.to_u64(), 0) == 0);
+        REQUIRE(base.api().physics_character_move(child.to_u64(), &walk) == 0);
+        CHECK(logs.count(core::log_level::WARN) == 2);
+    }
+
     TEST_CASE("physics - raycast hits the ground within a millimetre") {
         physics_fixture fixture = {};
         conjure_native_api &api = fixture.base.api();

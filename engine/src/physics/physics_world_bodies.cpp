@@ -278,6 +278,9 @@ void physics_world::state::on_component_removed(
 ) {
     // Only what is on can go, or be switched off.
     if (id == ids.rigidBody) {
+        if (!suspended.empty()) {
+            suspended.erase(target);
+        }
         forget_told_off(target, switched_off_part::RIGID_BODY);
     } else if (id == ids.character) {
         forget_told_off(target, switched_off_part::CHARACTER);
@@ -329,7 +332,13 @@ void physics_world::state::on_component_removed(
         destroy_body(static_cast<u32>(row - records.data()), &deferred, true);
         return;
     }
-    mark_rebuild(target, record_dirty_flags::SHAPE | record_dirty_flags::PROPERTIES | record_dirty_flags::MOTION);
+    record_dirty_flags dirty = record_dirty_flags::SHAPE | record_dirty_flags::PROPERTIES | record_dirty_flags::MOTION;
+    if (id == ids.rigidBody) {
+        // A new component can arrive before the rebuild. An intervening object switch must not
+        // save the old row's wake state or one-step speeds against that new component.
+        dirty |= record_dirty_flags::RIGID_BODY_REMOVED;
+    }
+    mark_rebuild(target, dirty);
 }
 
 void physics_world::state::forget_told_off(ecs::entity target, switched_off_part part) noexcept {
@@ -348,9 +357,32 @@ void physics_world::state::forget_told_entity_off(ecs::entity target) noexcept {
 }
 
 void physics_world::state::on_entity_switched_off(ecs::entity target, ecs::command_buffer &deferred) {
-    forget_told_entity_off(target);
+    // A pending prefab child can already have warned about its disabled parent. The delayed inactive
+    // tag continues the same switch, so it must not rearm that warning.
+    if (!toldOff.empty() && (!is_pending(target) || !has_disabled_parent(target))) {
+        forget_told_entity_off(target);
+    }
     const body_record *row = find_row(target);
     if (row != nullptr) {
+        if (contactPhase == contact_phase::AFTER_STEP) {
+            // Raw contacts have body IDs. Finish the step while both IDs still have rows, once even if
+            // the switch takes a whole hierarchy away. Destruction below owes the next step an EXIT.
+            collect_events();
+            contactPhase = contact_phase::COLLECTED_EARLY;
+        }
+        if (row->kind == record_kind::BODY && row->motion != motion_type::STATIC
+          && (row->showsMoveLinear || row->showsMoveAngular
+            || has_flag(row->mirror.flags, rigid_body_flags::START_ASLEEP))
+          && !has_flag(row->dirty, record_dirty_flags::RIGID_BODY_REMOVED)
+          && world->is_component_enabled(target, ids.rigidBody)) {
+            suspended_motion saved = {};
+            saved.linear = row->mirror.linearVelocity;
+            saved.angular = row->mirror.angularVelocity;
+            saved.expireLinear = row->showsMoveLinear;
+            saved.expireAngular = row->showsMoveAngular;
+            saved.wasAwake = is_awake(*row);
+            suspended.insert_or_assign(target, saved);
+        }
         destroy_body(static_cast<u32>(row - records.data()), &deferred, true);
         return;
     }
@@ -373,6 +405,9 @@ void physics_world::state::on_entity_switched_on(ecs::entity target) {
 
 void physics_world::state::on_entity_destroyed(ecs::entity target, ecs::command_buffer &deferred) {
     CONJURE_UNUSED(deferred);
+    if (!suspended.empty()) {
+        suspended.erase(target);
+    }
     if (!toldOff.empty()) {
         toldOff.erase(target);
     }
@@ -601,6 +636,9 @@ body_record &physics_world::state::claim_row(const JPH::BodyID &bodyId, ecs::ent
     row = body_record();
     row.entity = target;
     row.bodyId = bodyId;
+    if (!suspended.empty()) {
+        suspended.erase(target);
+    }
     rowOfEntity.insert_or_assign(target, index);
     if (target.index >= liveRowByEntityIndex.size()) {
         // Grown in blocks like the rows; body creation allocates in Jolt anyway.
@@ -774,6 +812,30 @@ bool physics_world::state::create_body(ecs::entity target, ecs::command_buffer &
     const bool takesVelocity = motion != motion_type::STATIC;
     creation.mLinearVelocity = takesVelocity ? jolt::to_jolt(authored.linearVelocity) : JPH::Vec3::sZero();
     creation.mAngularVelocity = takesVelocity ? jolt::to_jolt(authored.angularVelocity) : JPH::Vec3::sZero();
+    bool resumeAwake = false;
+    bool expireLinear = false;
+    bool expireAngular = false;
+    if (!suspended.empty()) {
+        const auto saved = suspended.find(target);
+        if (saved != suspended.end()) {
+            const suspended_motion &previous = saved->second;
+            const bool linearEdited = authored.linearVelocity != previous.linear;
+            const bool angularEdited = authored.angularVelocity != previous.angular;
+            resumeAwake = previous.wasAwake || linearEdited || angularEdited;
+            // As in expire_kinematic_moves, release to DYNAMIC keeps the move's velocity. Leave the
+            // mirror at the value still in the component until the pull publishes the stopped velocity.
+            if (motion == motion_type::KINEMATIC) {
+                expireLinear = previous.expireLinear && !linearEdited;
+                expireAngular = previous.expireAngular && !angularEdited;
+                if (expireLinear) {
+                    creation.mLinearVelocity = JPH::Vec3::sZero();
+                }
+                if (expireAngular) {
+                    creation.mAngularVelocity = JPH::Vec3::sZero();
+                }
+            }
+        }
+    }
     // The kinematic trigger of the engine also reports static geometry. A static trigger does not: the flag
     // stays off and its layer keeps it from static bodies.
     creation.mCollideKinematicVsNonDynamic = built.isTrigger && motion == motion_type::KINEMATIC;
@@ -826,6 +888,8 @@ bool physics_world::state::create_body(ecs::entity target, ecs::command_buffer &
     row.colliderSignature = collider_signature(input);
     row.surface = surface;
     row.mirror = authored;
+    row.showsMoveLinear = expireLinear;
+    row.showsMoveAngular = expireAngular;
     if (motion == motion_type::STATIC) {
         // The velocity a STATIC rigid_body was authored with is none the body has (#358).
         note_frozen_velocity(row);
@@ -842,7 +906,7 @@ bool physics_world::state::create_body(ecs::entity target, ecs::command_buffer &
     // A static trigger is added active (START_ASLEEP means nothing on a static body): only an active sensor
     // sees sleeping bodies.
     const bool startAsleep = !staticSensor
-      && (motion == motion_type::STATIC || has_flag(authored.flags, rigid_body_flags::START_ASLEEP));
+      && (motion == motion_type::STATIC || (!resumeAwake && has_flag(authored.flags, rigid_body_flags::START_ASLEEP)));
     if (startAsleep) {
         sleepBatch.push_back(row.bodyId);
     } else {
@@ -1117,6 +1181,7 @@ void physics_world::state::destroy_all_bodies() {
     records.clear();
     rowOfEntity.clear();
     parked.clear();
+    suspended.clear();
     liveRowByEntityIndex.clear();
     pendingCreate.clear();
     pendingRebuild.clear();

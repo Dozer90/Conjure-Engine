@@ -160,7 +160,25 @@ namespace {
     /// </summary>
     [[nodiscard]] bool is_entity_off(ecs::entity target) noexcept {
         const ecs::world &entities = *active_world();
-        return entities.has<scene::disabled>(target) || entities.has<scene::inactive>(target);
+        if (entities.has<scene::disabled>(target) || entities.has<scene::inactive>(target)) {
+            return true;
+        }
+        if (world()->has_body(target)) {
+            return false;
+        }
+        // A newly spawned prefab can have parent links before TRANSFORM supplies inactive. The
+        // scene has no child lists to walk yet, just as at the first physics push.
+        for (u32 depth = 0; depth < scene::MAX_HIERARCHY_DEPTH; ++depth) {
+            const scene::parent *link = entities.get<scene::parent>(target);
+            if (link == nullptr || link->value.is_null()) {
+                break;
+            }
+            target = link->value;
+            if (entities.has<scene::disabled>(target) || entities.has<scene::inactive>(target)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /// <summary>

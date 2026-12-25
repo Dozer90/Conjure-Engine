@@ -33,7 +33,8 @@ namespace conjure::physics {
         SHAPE = 1 << 0,
         PROPERTIES = 1 << 1,
         LAYER = 1 << 2,
-        MOTION = 1 << 3
+        MOTION = 1 << 3,
+        RIGID_BODY_REMOVED = 1 << 4   // a surviving collider can keep the old row until rebuild
     };
     CONJURE_ENUM_FLAGS(record_dirty_flags);
 
@@ -96,6 +97,10 @@ namespace conjure::physics {
         // once, and the next pull writes zero (state::clear_frozen_velocities).
         bool showsLostVelocity = false;
         record_dirty_flags dirty = record_dirty_flags::NONE;
+        // The last pull showed a one-step move in the component. Its speed still expires if the object
+        // leaves before the next pull can show the stop, even if the push has already stopped the body.
+        bool showsMoveLinear = false;
+        bool showsMoveAngular = false;
         rigid_body mirror = {};                      // last pushed / pulled component value (field diffing)
         math::transform lastPulled = {};             // world pose written by the last pull (teleport detection)
         math::vec3 lastScale = math::vec3(1.0f);     // world scale the last shape build read

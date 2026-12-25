@@ -58,6 +58,28 @@
 namespace conjure::physics {
 
     /// <summary>
+    /// Only an object switched off with a one-step move or START_ASLEEP needs a record. The component keeps
+    /// the velocities. The saved values distinguish the last move from edits made since.
+    /// </summary>
+    struct suspended_motion {
+        math::vec3 linear = math::vec3(0.0f);
+        math::vec3 angular = math::vec3(0.0f);
+        bool expireLinear = false;
+        bool expireAngular = false;
+        bool wasAwake = false;
+    };
+
+    /// <summary>
+    /// An object switched off after the step must leave immediately. Finish that step's contacts before
+    /// freeing the row they identify. The usual collection then leaves its EXIT for the following step.
+    /// </summary>
+    enum class contact_phase : u8 {
+        IDLE,
+        AFTER_STEP,
+        COLLECTED_EARLY
+    };
+
+    /// <summary>
     /// A queued gameplay mutation (P9), applied in call order at the next push_transforms.
     /// </summary>
     struct body_command {
@@ -365,6 +387,7 @@ namespace conjure::physics {
         // The PARKED_ROW entities and what each failed with. Nothing walks it in a push: an entry leaves when
         // its entity's components, a collider or motion type edit or an asset reload change what it holds.
         core::flat_hash_map<ecs::entity, parked_body> parked = {};
+        core::flat_hash_map<ecs::entity, suspended_motion> suspended = {};
         // What first_dropped_request has answered for, one bit for each switched_off_part. The observers clear a
         // bit when its part is on again, so nobody looks here for an entity whose parts are on.
         core::flat_hash_map<ecs::entity, u32> toldOff = {};
@@ -412,6 +435,7 @@ namespace conjure::physics {
         // Contacts. activePairs holds the pairs whose ENTER was reported and whose EXIT was not yet; it never
         // holds more than pairTableCapacity entries, so it never grows after construction (P15).
         contact_pair_table activePairs = {};
+        contact_phase contactPhase = contact_phase::IDLE;
         u32 pairTableCapacity = 0;
         // Counts the entries added to and taken out of activePairs (track_pair, untrack_pair): an iterator
         // found while it had another value may be stale.

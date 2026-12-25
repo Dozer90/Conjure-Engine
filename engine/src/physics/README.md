@@ -87,6 +87,13 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
   64-entry `ObjectLayerPairFilterTable` derived from `physics_layer_table` (static-static never enabled),
   and mask filters for queries. The table comes from `project.json` `extensions.physics_layers`
   (`{"names": [...], "ignore": [[a, b], ...]}`, canonical `to_json`).
+- **Object switches (#428).** The observers of `scene::disabled` and `scene::inactive` take the body or character
+  away at once. If the step has finished but its contacts are still raw, the first switch collects them before
+  the body IDs lose their rows. The next step reports the exits. On return the next push creates a new body
+  from the components that are on. A body with `START_ASLEEP` that had woken, or whose speed changed while off,
+  resumes awake. For a one-step move the pull marks which velocities it showed. Even if the next pull misses
+  the stop, those parts expire on return unless edited or released to dynamic motion. Only those two cases
+  need a `suspended` entry. Removing the rigid body clears it, so a replacement starts fresh.
 - **Bodies follow components.** ADDED / REMOVED observers on the eight physics components and
   `scene::parent`, plus `observe_destroyed`, keep a pending-create list and per-row rebuild flags; the
   bodies are created, rebuilt and destroyed inside `push_transforms` (never from an observer, except that

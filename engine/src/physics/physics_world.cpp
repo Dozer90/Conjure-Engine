@@ -520,6 +520,7 @@ void physics_world::detach() {
     mState->ownDeferred->clear();
     mState->ownDeferred.reset();
     mState->world = nullptr;
+    mState->contactPhase = contact_phase::IDLE;
     mState->events.clear();
     mState->eventKeys.clear();
     mState->pendingExits.clear();
