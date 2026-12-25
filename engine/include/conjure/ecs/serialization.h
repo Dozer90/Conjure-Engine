@@ -27,6 +27,11 @@
 // therefore does not depend on component ids, which follow registration order and so the set of modules
 // and features a build happens to load (01_ecs.md D14). Reading accepts the keys in any order.
 //
+// A component that is switched off (component_flags::SWITCHABLE) has a second key beside its own,
+// "<name>:off": {}. One that is on has none, so a file without switched off components says nothing about
+// switches. The key goes where its component goes: beside a live component it is the live off tag, beside
+// one that is preserved it is preserved too, and without its component it is dropped.
+//
 // The default serializer walks core::reflect::type_info fields: scalars, strings, string_id, uuid, the
 // math types, enums, nested reflected structs and std::array of any of those through core::reflect;
 // entity fields with the archive encoding above; asset_ref fields (reflection kind ASSET_REF) as the uuid
@@ -175,7 +180,8 @@ namespace conjure::ecs {
     /// that assigned the ids in different orders write the same text. Unresolved components are
     /// re-emitted verbatim under their original names, in the same sorted order, except a preserved entry
     /// whose name now resolves to a (non-transient) component the entity holds: it is dropped in favour of
-    /// that component, so the name is written once. ARCHIVE_CORRUPT for an unregistered component id, or
+    /// that component, so the name is written once. A "<name>:off" key is only written beside the component it
+    /// was made for (see the head of this file). ARCHIVE_CORRUPT for an unregistered component id, or
     /// the component serializer's error. On failure the writer holds partial, unbalanced output; reset()
     /// or discard it before reuse.
     /// </summary>
@@ -187,7 +193,8 @@ namespace conjure::ecs {
     /// <summary>
     /// Parses an archive written by write_archive_json. Unknown component names, and the names of types the
     /// registry holds unavailable (component_registry::detach_ops: their module is not loaded), are preserved
-    /// in an unresolved_components component (one INFO log each); malformed component JSON fails the whole
+    /// in an unresolved_components component (one INFO log each). A "<name>:off" key without its component, or
+    /// for a type that cannot be switched off, is dropped with a WARN log. Malformed component JSON fails the whole
     /// load with SERIALIZATION_FAILED and an "<entity index>/<component>/<field>" path; an entity
     /// reference outside the archive fails with ARCHIVE_CORRUPT.
     /// </summary>

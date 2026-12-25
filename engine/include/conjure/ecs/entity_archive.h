@@ -151,9 +151,10 @@ namespace conjure::ecs {
             /// <summary>
             /// A copy of the archive without the components 'components' names: their mask bits and payloads are
             /// left out of every entry, and every other component is copied (ops.copy, or memcpy) with its entity
-            /// fields as they are. nullopt when no entry holds any of them, so the caller keeps this archive.
-            /// Used before a module's binary closes (07_modules.md 3.6): the caller swaps the copy in and drops this
-            /// archive while the binary is still mapped, so the values it made are destroyed by its own code.
+            /// fields as they are. The off tag of a named type goes with it. nullopt when no entry holds any of
+            /// them, so the caller keeps this archive. Used before a module's binary closes (07_modules.md 3.6): the
+            /// caller swaps the copy in and drops this archive while the binary is still mapped, so the values it
+            /// made are destroyed by its own code.
             /// </summary>
             [[nodiscard]] std::optional<entity_archive> without_components(
               std::span<const component_id> components
