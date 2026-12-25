@@ -16,6 +16,7 @@
 #include "conjure/engine/engine_error.h"
 #include "conjure/engine/export.h"
 #include "conjure/engine/project.h"
+#include "conjure/engine/project_scripts.h"
 #include "conjure/scene/scene_serializer.h"
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
@@ -43,9 +44,6 @@
 namespace conjure::editor::support {
 
     namespace {
-        // The game's scripts project below the project root, as script.create writes it (commands_script.cpp).
-        constexpr std::string_view SCRIPTS_PROJECT = "scripts/Game.csproj";
-
         core::json::document describe_project(const engine::project &project) {
             const engine::project_description &description = project.description();
             core::json::document layers = core::json::document::array();
@@ -134,7 +132,7 @@ namespace conjure::editor::support {
               std::filesystem::create_directories(core::native_path(folder), createFailure) && !createFailure;
             std::filesystem::create_directories(core::native_path(root / "assets" / "scenes"), ignored);
             std::filesystem::create_directories(core::native_path(root / "assets" / "prefabs"), ignored);
-            std::filesystem::create_directories(core::native_path(root / "scripts"), ignored);
+            std::filesystem::create_directories(core::native_path(engine::scripts_folder(root)), ignored);
             if (!std::filesystem::is_directory(core::native_path(root), ignored)) {
                 return io_error(std::format("cannot create '{}'", root.generic_string()));
             }
@@ -729,8 +727,7 @@ namespace conjure::editor::support {
         /// when the project has none.
         /// </summary>
         [[nodiscard]] std::filesystem::path game_scripts_project(editor_context &context) {
-            const std::filesystem::path scripts =
-              context.project()->root_directory() / std::filesystem::path(SCRIPTS_PROJECT);
+            const std::filesystem::path scripts = engine::game_project_file(context.project()->root_directory());
             std::error_code probe = {};
             if (!std::filesystem::is_regular_file(core::native_path(scripts), probe)) {
                 return {};

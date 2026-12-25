@@ -39,6 +39,7 @@ set(CONJURE_ENGINE_PUBLIC_HEADERS
     ${PROJECT_SOURCE_DIR}/engine/include/conjure/engine/main_camera.h
     ${PROJECT_SOURCE_DIR}/engine/include/conjure/engine/model_prefab.h
     ${PROJECT_SOURCE_DIR}/engine/include/conjure/engine/project.h
+    ${PROJECT_SOURCE_DIR}/engine/include/conjure/engine/project_scripts.h
     ${PROJECT_SOURCE_DIR}/engine/include/conjure/engine/ui_event_router.h
 )
 
@@ -83,6 +84,7 @@ set(CONJURE_ENGINE_SOURCES
     main_thread_queue.cpp
     main_thread_queue.h
     project.cpp
+    project_scripts.cpp
     runtime_components.h
     scripting_request.cpp
     scripting_request.h

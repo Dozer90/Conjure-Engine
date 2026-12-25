@@ -15,6 +15,7 @@
 #include "conjure/engine/application.h"
 #include "conjure/engine/export.h"
 #include "conjure/engine/project.h"
+#include "conjure/engine/project_scripts.h"
 
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     #include "conjure/scripting/managed_build.h"
@@ -30,7 +31,6 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
-#include <iterator>
 #include <memory>
 #include <optional>
 #include <span>
@@ -48,14 +48,18 @@
 namespace conjure::editor::support {
 
     namespace {
-        constexpr std::string_view SCRIPTS_DIRECTORY = "scripts";
-        constexpr std::string_view PROJECT_FILE_NAME = "Game.csproj";
-
         core::result<std::filesystem::path> scripts_root(editor_context &context) {
             if (context.project() == nullptr) {
                 return core::make_error(protocol_error_code::PROJECT_NOT_OPEN, "scripts live in a project");
             }
-            return context.project()->root_directory() / std::filesystem::path(SCRIPTS_DIRECTORY);
+            return engine::scripts_folder(context.project()->root_directory());
+        }
+
+        core::result<std::filesystem::path> game_project(editor_context &context) {
+            if (context.project() == nullptr) {
+                return core::make_error(protocol_error_code::PROJECT_NOT_OPEN, "scripts live in a project");
+            }
+            return engine::game_project_file(context.project()->root_directory());
         }
 
         /// <summary>
@@ -97,8 +101,7 @@ namespace conjure::editor::support {
             }
             // The top-level bin/ and obj/ hold MSBuild's output: the compile glob and script.list skip them, so a
             // source written there would never build or show.
-            const std::filesystem::path first = *relative.begin();
-            if (std::distance(relative.begin(), relative.end()) > 1 && (first == "bin" || first == "obj")) {
+            if (engine::is_script_build_output(relative)) {
                 return invalid_args(std::format(
                   "'{}' is inside MSBuild's output directory (scripts/bin or scripts/obj)",
                   text
@@ -172,8 +175,7 @@ namespace conjure::editor::support {
         /// callers write their script after this call through write_script, which removes a Game.csproj this call
         /// created when that write fails.
         /// </summary>
-        core::result<bool> ensure_csproj(command_invocation &invocation, const std::filesystem::path &root) {
-            const std::filesystem::path project = root / std::filesystem::path(PROJECT_FILE_NAME);
+        core::result<bool> ensure_csproj(command_invocation &invocation, const std::filesystem::path &project) {
             const auto existing = core::vfs::native_kind_of(project);
             if (existing.has_value()) {
                 return false;
@@ -219,51 +221,26 @@ namespace conjure::editor::support {
         /// </summary>
         core::result<void> write_script(
           command_invocation &invocation,
-          const std::filesystem::path &root,
+          const std::filesystem::path &project,
           const std::filesystem::path &file,
           std::string_view text,
           bool createdProject
         ) {
             core::result<void> written = write_text(file, text);
             if (!written.has_value()) {
-                tell_history(
-                  invocation,
-                  !createdProject || remove_generated_project(root / std::filesystem::path(PROJECT_FILE_NAME))
-                );
+                tell_history(invocation, !createdProject || remove_generated_project(project));
             }
             return written;
         }
 
         /// <summary>
-        /// Every .cs source under the scripts root, unsorted. The top-level bin/ and obj/ directories hold
-        /// MSBuild's output (generated AssemblyInfo and the like), which the project file leaves out of its
-        /// compile glob too, so they are not scripts. IO_ERROR when a directory cannot be listed: a partial list
-        /// would hide scripts and could let script.delete remove the project file.
+        /// Every script under the scripts root (engine::find_scripts). IO_ERROR when a folder cannot be listed: a
+        /// partial list would hide scripts and could let script.delete remove the project file.
         /// </summary>
         core::result<std::vector<std::filesystem::path>> script_sources(const std::filesystem::path &root) {
-            std::vector<std::filesystem::path> files = {};
-            std::error_code error = {};
-            if (!std::filesystem::is_directory(core::native_path(root), error)) {
-                return files;
-            }
-            const std::filesystem::path walkRoot = core::native_walk_root(root);
-            std::filesystem::recursive_directory_iterator iterator(walkRoot, error);
-            const std::filesystem::recursive_directory_iterator end = {};
-            while (!error && iterator != end) {
-                const std::filesystem::directory_entry &entry = *iterator;
-                std::error_code ignored = {};
-                if (entry.is_directory(ignored)) {
-                    const std::filesystem::path name = entry.path().filename();
-                    if (iterator.depth() == 0 && (name == "bin" || name == "obj")) {
-                        iterator.disable_recursion_pending();
-                    }
-                } else if (entry.is_regular_file(ignored) && entry.path().extension() == ".cs") {
-                    files.push_back(root / entry.path().lexically_relative(walkRoot));
-                }
-                iterator.increment(error);
-            }
-            if (error) {
-                return io_error(std::format("cannot list '{}': {}", root.generic_string(), error.message()));
+            core::result<std::vector<std::filesystem::path>> files = engine::find_scripts(root);
+            if (!files.has_value()) {
+                return io_error(files.get_error().message());
             }
             return files;
         }
@@ -431,15 +408,16 @@ namespace conjure::editor::support {
             }
             std::string text = core::str::replace_all(source, "{NAMESPACE}", ns);
             text = core::str::replace_all(text, "{NAME}", name);
-            CONJURE_TRY_ASSIGN(const bool createdProject, ensure_csproj(invocation, root));
-            CONJURE_TRY(write_script(invocation, root, file, text, createdProject));
+            CONJURE_TRY_ASSIGN(const std::filesystem::path project, game_project(context));
+            CONJURE_TRY_ASSIGN(const bool createdProject, ensure_csproj(invocation, project));
+            CONJURE_TRY(write_script(invocation, project, file, text, createdProject));
             const std::string relative = relative_script_path(root, file);
             command_outcome outcome = {};
             outcome.label = std::format("Create script '{}'", name);
             outcome.result = core::json::object({
               {"path", relative},
               {"className", std::format("{}.{}", ns, name)},
-              {"project", relative_script_path(root, root / std::filesystem::path(PROJECT_FILE_NAME))},
+              {"project", relative_script_path(root, project)},
             });
             outcome.inverse = delete_inverse(relative, createdProject);
             guard_native_file(*outcome.inverse, file, text);
@@ -473,8 +451,9 @@ namespace conjure::editor::support {
                 }
                 previous = std::move(text).value();
             }
-            CONJURE_TRY_ASSIGN(const bool createdProject, ensure_csproj(invocation, root));
-            CONJURE_TRY(write_script(invocation, root, file, source, createdProject));
+            CONJURE_TRY_ASSIGN(const std::filesystem::path project, game_project(invocation.context));
+            CONJURE_TRY_ASSIGN(const bool createdProject, ensure_csproj(invocation, project));
+            CONJURE_TRY(write_script(invocation, project, file, source, createdProject));
             command_outcome outcome = {};
             outcome.label = std::format("Write '{}'", relative);
             outcome.result = core::json::object({{"path", relative}, {"bytes", source.size()}, {"created", !existed}});
@@ -502,6 +481,7 @@ namespace conjure::editor::support {
             CONJURE_TRY_ASSIGN(const std::string_view pathText, require_string(invocation.args, "path"));
             CONJURE_TRY_ASSIGN(const std::filesystem::path file, script_file(invocation.context, pathText));
             CONJURE_TRY_ASSIGN(const std::filesystem::path root, scripts_root(invocation.context));
+            CONJURE_TRY_ASSIGN(const std::filesystem::path project, game_project(invocation.context));
             const core::result<std::string> text = read_text(file);
             std::error_code error = {};
             if (!text.has_value() || !std::filesystem::remove(core::native_path(file), error)) {
@@ -515,7 +495,6 @@ namespace conjure::editor::support {
             // was the last source (script.write recreates it from the template on redo).
             bool projectRemoved = false;
             if (bool_or(invocation.args, "project", false) && scripts_root_empty(root)) {
-                const std::filesystem::path project = root / std::filesystem::path(PROJECT_FILE_NAME);
                 projectRemoved = invocation.takingBack ? remove_generated_project(project) :
                   std::filesystem::remove(core::native_path(project), error);
             }
@@ -538,8 +517,8 @@ namespace conjure::editor::support {
             editor_context &context = invocation.context;
             CONJURE_TRY_ASSIGN(const std::filesystem::path root, scripts_root(context));
             core::json::document scripts = core::json::document::array();
-            CONJURE_TRY_ASSIGN(std::vector<std::filesystem::path> files, script_sources(root));
-            std::sort(files.begin(), files.end());
+            CONJURE_TRY_ASSIGN(const std::filesystem::path project, game_project(context));
+            CONJURE_TRY_ASSIGN(const std::vector<std::filesystem::path> files, script_sources(root));
             for (const std::filesystem::path &file : files) {
                 // The namespace and class come from the source: script.create accepts any namespace.
                 const std::string className = declared_class_name(file);
@@ -561,7 +540,7 @@ namespace conjure::editor::support {
             outcome.result = core::json::object({
               {"scripts", scripts},
               {"loadedClasses", classes},
-              {"project", (root / std::filesystem::path(PROJECT_FILE_NAME)).generic_string()},
+              {"project", project.generic_string()},
             });
             return outcome;
         }
@@ -631,6 +610,7 @@ namespace conjure::editor::support {
                 std::shared_ptr<std::optional<scripting::build_report>> mReport = nullptr;
                 std::shared_ptr<void> mBusyToken = nullptr;
                 std::string mConfiguration = "";
+                std::filesystem::path mProjectFile = {};
                 std::filesystem::path mWorkingDirectory = {};    // where dotnet build ran, and where the probe runs
                 async_reply mReply = {};
                 core::jobs::job_system *mJobs = nullptr;    // running: the probe gets a thread; else it runs inline
@@ -645,6 +625,7 @@ namespace conjure::editor::support {
                   std::shared_ptr<std::optional<scripting::build_report>> report,
                   std::shared_ptr<void> busyToken,
                   std::string configuration,
+                  std::filesystem::path projectFile,
                   std::filesystem::path workingDirectory,
                   core::jobs::job_system *jobs,
                   async_reply reply
@@ -653,6 +634,7 @@ namespace conjure::editor::support {
                     mReport(std::move(report)),
                     mBusyToken(std::move(busyToken)),
                     mConfiguration(std::move(configuration)),
+                    mProjectFile(std::move(projectFile)),
                     mWorkingDirectory(std::move(workingDirectory)),
                     mReply(reply),
                     mJobs(jobs) {}
@@ -798,9 +780,7 @@ namespace conjure::editor::support {
                             "dotnet build exited with {} ({} error(s)){}",
                             report.exitCode,
                             report.error_count(),
-                            isUnexplained
-                              ? long_project_file_message(mWorkingDirectory / std::filesystem::path(PROJECT_FILE_NAME))
-                              : std::string()
+                            isUnexplained ? long_project_file_message(mProjectFile) : std::string()
                           ),
                           std::move(result)
                         );
@@ -826,7 +806,7 @@ namespace conjure::editor::support {
                 return core::make_error(protocol_error_code::BUSY, "a script.compile is still running");
             }
             CONJURE_TRY_ASSIGN(const std::filesystem::path root, scripts_root(context));
-            const std::filesystem::path project = root / std::filesystem::path(PROJECT_FILE_NAME);
+            CONJURE_TRY_ASSIGN(const std::filesystem::path project, game_project(context));
             std::error_code ignored = {};
             if (!std::filesystem::exists(core::native_path(project), ignored)) {
                 return core::make_error(
@@ -864,7 +844,7 @@ namespace conjure::editor::support {
             // script.reload loads bin/<configuration>/Game.dll, so the build is told to put it there. Left to
             // MSBuild the folder depends on the environment: a Platform variable, which every Visual Studio
             // developer prompt sets, turns it into bin/<platform>/<configuration>/.
-            request.outputDirectory = root / "bin" / std::filesystem::path(std::string(configuration));
+            request.outputDirectory = engine::script_build_folder(context.project()->root_directory(), configuration);
             // Without a directory the property is left out and the project's own check names what is missing.
             const std::filesystem::path managed = managed_directory(context);
             if (!managed.empty()) {
@@ -892,6 +872,7 @@ namespace conjure::editor::support {
               report,
               std::move(busyToken),
               std::string(configuration),
+              request.projectPath,
               request.workingDirectory,
               context.engine_context().jobs,
               invocation.reply
@@ -953,8 +934,13 @@ namespace conjure::editor::support {
             }
             if (assembly.empty()) {
                 // The output of the last successful script.compile (bin/<configuration>/Game.dll).
-                CONJURE_TRY_ASSIGN(const std::filesystem::path root, scripts_root(context));
-                assembly = root / "bin" / std::filesystem::path(context.last_script_configuration()) / "Game.dll";
+                if (context.project() == nullptr) {
+                    return core::make_error(protocol_error_code::PROJECT_NOT_OPEN, "scripts live in a project");
+                }
+                assembly = engine::built_game_assembly(
+                  context.project()->root_directory(),
+                  context.last_script_configuration()
+                );
             }
             std::error_code probe = {};
             if (!std::filesystem::is_regular_file(core::native_path(assembly), probe)) {

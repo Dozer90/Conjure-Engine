@@ -14,6 +14,8 @@
 #include "conjure/core/native_path.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/core/uuid.h"
+#include "conjure/engine/project.h"
+#include "conjure/engine/project_scripts.h"
 #include "conjure/scene/scene.h"
 
 #include <algorithm>
@@ -53,10 +55,6 @@ namespace conjure::editor::ui {
 #else
         constexpr bool SCRIPTING_BUILT = false;
 #endif
-
-        // Where script.create puts a project's scripts and the project file script.compile builds.
-        constexpr std::string_view SCRIPTS_FOLDER = "scripts";
-        constexpr std::string_view SCRIPT_PROJECT_FILE = "Game.csproj";
 
         // The kit keys of the New script dialog's field, its template dropdown and that dropdown's list, and of the
         // Script errors dialog's list.
@@ -111,7 +109,7 @@ namespace conjure::editor::ui {
             if (project == nullptr) {
                 return {};
             }
-            return project->root_directory() / std::filesystem::path(SCRIPTS_FOLDER);
+            return engine::scripts_folder(project->root_directory());
         }
 
         /// <summary>
@@ -120,13 +118,13 @@ namespace conjure::editor::ui {
         /// (if constexpr), hence maybe_unused: Clang's -Wunneeded-internal-declaration would fail that build.
         /// </summary>
         [[nodiscard, maybe_unused]] bool script_project_exists(editor_context &context) {
-            const std::filesystem::path folder = scripts_folder(context);
-            if (folder.empty()) {
+            const engine::project *project = context.project();
+            if (project == nullptr) {
                 return false;
             }
             std::error_code ignored = {};
-            const std::filesystem::path project = folder / std::filesystem::path(SCRIPT_PROJECT_FILE);
-            return std::filesystem::exists(core::native_path(project), ignored);
+            const std::filesystem::path file = engine::game_project_file(project->root_directory());
+            return std::filesystem::exists(core::native_path(file), ignored);
         }
 
         /// <summary>

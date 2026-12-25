@@ -11,6 +11,7 @@
 #include "conjure/engine/engine_error.h"
 #include "conjure/engine/log_category.h"
 #include "conjure/engine/project.h"
+#include "conjure/engine/project_scripts.h"
 
 #include "conjure/assets/asset_cache.h"
 #include "conjure/assets/asset_cooker.h"
@@ -1482,7 +1483,7 @@ namespace {
     /// One script as stamp_scripts() found it: two that are equal were not saved in between.
     /// </summary>
     struct script_stamp {
-        std::string path = "";
+        std::filesystem::path path = {};
         u64 size = 0;
         u64 written = 0;
 
@@ -1490,27 +1491,27 @@ namespace {
     };
 
     /// <summary>
-    /// The .cs files below the folder of the project file 'scriptsProject', with their size and write time, in the
-    /// order of their paths; none without a project. Its own bin and obj folders are left out, as they are by the
-    /// build, which writes there.
+    /// The scripts below the folder of the project file 'scriptsProject' (find_scripts), with their size and write
+    /// time; none without a project.
     /// </summary>
     [[nodiscard]] std::vector<script_stamp> stamp_scripts(const std::filesystem::path &scriptsProject) {
         std::vector<script_stamp> scripts = {};
         if (scriptsProject.empty()) {
             return scripts;
         }
-        core::vfs::native_file_system files(scriptsProject.parent_path(), true);
-        const core::result<void> listed = files.enumerate(
-          "",
-          core::vfs::enumerate_flags::RECURSIVE | core::vfs::enumerate_flags::FILES,
-          [&scripts](std::string_view path, const core::vfs::file_stat &stat) {
-              if (path.ends_with(".cs") && !path.starts_with("bin/") && !path.starts_with("obj/")) {
-                  scripts.push_back({std::string(path), stat.size, stat.writeTimeNanoseconds});
-              }
-          }
-        );
-        if (!listed.has_value()) {
-            CONJURE_LOG_DEBUG(LOG_ENGINE, "export: {}", listed.get_error().message());
+        const core::result<std::vector<std::filesystem::path>> found =
+          find_scripts(scriptsProject.parent_path(), unreadable_folders::SKIP);
+        if (!found.has_value()) {
+            CONJURE_LOG_DEBUG(LOG_ENGINE, "export: {}", found.get_error().message());
+            return scripts;
+        }
+        for (const std::filesystem::path &script : found.value()) {
+            const core::result<core::vfs::native_file_identity> state = core::vfs::identify_native_file(script);
+            scripts.push_back({
+              script,
+              state.has_value() ? state.value().size : 0,
+              state.has_value() ? state.value().writeTime : 0
+            });
         }
         return scripts;
     }

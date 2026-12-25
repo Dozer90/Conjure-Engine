@@ -7,6 +7,7 @@
 #include "conjure/core/vfs/file_system.h"
 #include "conjure/core/vfs/native_file_system.h"
 #include "conjure/engine/project.h"
+#include "conjure/engine/project_scripts.h"
 #include "conjure/ui/contract.h"
 #include "conjure/ui/handles.h"
 #include "conjure/ui/ui_document.h"
@@ -26,7 +27,6 @@
 namespace conjure::editor::game_ui {
 
     namespace {
-        constexpr std::string_view GAME_PROJECT_FILE_NAME = "Game.csproj";
         constexpr std::string_view ASSETS_MOUNT_NAME = "assets";
         constexpr std::string_view MANIFEST_FORMAT = "conjure.ui_contracts";
         constexpr u32 MANIFEST_VERSION = 1;
@@ -763,7 +763,7 @@ namespace conjure::editor::game_ui {
         if (!is_namespace_name(input.rootNamespace)) {
             diagnostics.push_back(make_diagnostic(
               "UI_ROOT_NAMESPACE_INVALID",
-              GAME_PROJECT_FILE_NAME,
+              engine::GAME_PROJECT_FILE_NAME,
               "",
               std::format(
                 "the RootNamespace '{}' is not a C# namespace the generated code can use",
@@ -953,7 +953,7 @@ namespace conjure::editor::game_ui {
 
         CONJURE_TRY_ASSIGN(
           const std::optional<std::string> projectFile,
-          read_state(scriptsFolder / std::filesystem::path(GAME_PROJECT_FILE_NAME))
+          read_state(scriptsFolder / std::filesystem::path(engine::GAME_PROJECT_FILE_NAME))
         );
         if (projectFile.has_value()) {
             input.rootNamespace = read_root_namespace(*projectFile);

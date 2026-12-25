@@ -10,6 +10,7 @@
 #include "conjure/core/vfs/path_utils.h"
 #include "conjure/engine/export.h"
 #include "conjure/engine/project.h"
+#include "conjure/engine/project_scripts.h"
 #include "conjure/ui/contract.h"
 #include "conjure/ui/register.h"
 #include "conjure/ui/ui_document.h"
@@ -42,8 +43,6 @@ namespace conjure::editor::support {
         constexpr std::string_view FIRST_REGISTRY_PATH = "assets://ui/project.uiregistry.json";
         constexpr std::string_view ENGINE_FONT_PATH = "engine://fonts/inter/inter.font.json";
         constexpr std::string_view UI_DOCUMENTS_MOUNT = "assets";
-        constexpr std::string_view SCRIPTS_FOLDER = "scripts";
-        constexpr std::string_view GAME_PROJECT_FILE = "Game.csproj";
 
         [[nodiscard]] std::string revision_of(std::string_view text) {
             return std::format("{:016x}", core::hash::fnv1a64(text));
@@ -1117,10 +1116,9 @@ namespace conjure::editor::support {
         core::result<command_outcome> ui_generate(command_invocation &invocation) {
             editor_context &context = invocation.context;
             CONJURE_TRY_ASSIGN(const open_project session, require_open_project(context));
-            const std::filesystem::path scripts =
-              session.project->root_directory() / std::filesystem::path(SCRIPTS_FOLDER);
+            const std::filesystem::path scripts = engine::scripts_folder(session.project->root_directory());
             const std::filesystem::path folder = scripts / std::filesystem::path(editor::game_ui::GENERATED_UI_FOLDER);
-            const std::filesystem::path gameProject = scripts / std::filesystem::path(GAME_PROJECT_FILE);
+            const std::filesystem::path gameProject = engine::game_project_file(session.project->root_directory());
             if (invocation.args.contains("restore")) {
                 return ui_generate_restore(invocation, invocation.args["restore"], folder, gameProject);
             }
