@@ -313,6 +313,13 @@ class CONJURE_API asset_browser_panel final : public editor_panel
 
 <p>Builds the rows again when the database (its address, or the engine bound since: <code>scene_generation</code>), its records (<code>asset_database::revision</code>), the registered asset types, the open folder or the filter changed since the last build, and keeps them otherwise. An open folder that is gone gives way to the nearest one above it.</p>
 
+#### `delete_selected` {#function-delete-selected}
+
+<div class="function-declaration" id="function-delete-selected-1"><pre><code><span class="k">void</span> delete_selected(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
+<p>Del: deletes the selected file as its menu&#x27;s Delete does (<code>request_delete</code>). Nothing for a folder, or once the file is no longer listed.</p>
+
 #### `draw_delete_confirmation` {#function-draw-delete-confirmation}
 
 <div class="function-declaration" id="function-draw-delete-confirmation-1"><pre><code><span class="k">void</span> draw_delete_confirmation(
@@ -361,8 +368,10 @@ class CONJURE_API asset_browser_panel final : public editor_panel
 
 #### `draw_table` {#function-draw-table}
 
-<div class="function-declaration" id="function-draw-table-1"><pre><code><span class="k">void</span> draw_table(
+<div class="function-declaration" id="function-draw-table-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> draw_table(
     <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
+<p>Draws the open folder as a list; <code>true</code> while the list has the keyboard.</p>
 
 #### `draw_tile_menu` {#function-draw-tile-menu}
 
@@ -373,7 +382,7 @@ class CONJURE_API asset_browser_panel final : public editor_panel
 
 #### `draw_tiles` {#function-draw-tiles}
 
-<div class="function-declaration" id="function-draw-tiles-1"><pre><code><span class="k">void</span> draw_tiles(
+<div class="function-declaration" id="function-draw-tiles-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> draw_tiles(
     <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
 
 <p>The open folder as tiles (#183): the rows of <code>draw_table</code>, with its selection, opening and menu.</p>

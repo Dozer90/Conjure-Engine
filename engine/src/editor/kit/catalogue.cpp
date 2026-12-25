@@ -541,13 +541,14 @@ namespace conjure::editor::kit {
             {"table_column", TABLE_COLUMN_PROPS, "One column: a header and a width; rows are table_row widgets."},
         }};
 
-        constexpr std::array<prop_desc, 8> TABLE_VIEW_PROPS = {{
+        constexpr std::array<prop_desc, 9> TABLE_VIEW_PROPS = {{
             {"columns", LIST, "[]", {}, BOUND, "The columns (table_column)."},
             {"rows", INTEGER, "0", {}, BOUND, "How many rows it lists; only the visible ones are drawn."},
             {"sort", RECORD, "{}", {}, TWO_WAY, "The column it is sorted by and the direction."},
             {"size", VECTOR, "(0, 0)", {}, FIXED, "Its size; 0 takes what is left of the region."},
             {"selectable", BOOL, "false", {}, FIXED, "Rows hover and press."},
             {"dragSource", BOOL, "false", {}, FIXED, "A selectable row with a payload is dragged out of the view."},
+            {"keyed", BOOL, "false", {}, FIXED, "Each row's key is its identity."},
             {"persistScope", STRING, "", {}, FIXED, "Keeps dragged widths per user under this scope; empty: none."},
             {"toTop", BOOL, "false", {}, BOUND, "The rows are other ones than before: back to their top."},
         }};
@@ -568,14 +569,16 @@ namespace conjure::editor::kit {
             {"resized", "A column's edge dragged."},
         }};
 
-        constexpr std::array<prop_desc, 3> TABLE_ROW_PROPS = {{
+        constexpr std::array<prop_desc, 4> TABLE_ROW_PROPS = {{
             {"selected", BOOL, "false", {}, TWO_WAY, "The selected look."},
             {"payload", STRING, "", {}, BOUND, "What a drag of the row carries."},
             {"dragLabel", STRING, "", {}, BOUND, "Shown at the pointer while the row is carried."},
+            {"key", INTEGER, "0", {}, BOUND, "A keyed table's identity of the row."},
         }};
 
-        constexpr std::array<event_desc, 3> TABLE_ROW_EVENTS = {{
+        constexpr std::array<event_desc, 4> TABLE_ROW_EVENTS = {{
             {"pressed", "A click on the row (a selectable table)."},
+            {"reached", "The keyboard moved onto the row."},
             {"activated", "A double click or Enter on the row."},
             {"contextMenu", "The right button released on the row."},
         }};

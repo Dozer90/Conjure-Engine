@@ -37,6 +37,10 @@ namespace conjure::editor::kit {
         constexpr std::string_view SORT_DIRECTION_STATE = "sort.direction";
         constexpr std::string_view SORT_CHANGED_STATE = "sort.changed";
         constexpr std::string_view WIDTH_STATE = "width";
+        constexpr std::string_view TABLE_VIEW_CURSOR_STATE = "cursor";
+        constexpr std::string_view TABLE_VIEW_CURSOR_ID_STATE = "cursor.id";
+        constexpr std::string_view TABLE_VIEW_CURSOR_LOST_STATE = "cursor.lost";
+        constexpr std::string_view KEY_MOVE_STATE = "key.move";
         constexpr std::string_view TABLE_VIEW_DRAG_STATE = "drag";
         constexpr std::string_view DRAG_MOST_STATE = "drag.most";
         constexpr std::string_view TABLE_VIEW_DRAG_MOVED_STATE = "drag.moved";
@@ -264,6 +268,7 @@ namespace conjure::editor::kit {
         const f32 width = std::max(0.0f, window.WorkRect.Max.x - left);
         mColumns = arrange_columns(mProps.columns, left, width, tokens, dragged);
         rows_grips();
+        begin_keyboard();
     }
 
     table_view::~table_view() {
@@ -316,6 +321,49 @@ namespace conjure::editor::kit {
             mFrame->clipper.End();
             mFrame->clipping = false;
         }
+        keep_keyboard();
+    }
+
+    void table_view::begin_keyboard() {
+        if (!mProps.selectable) {
+            return;
+        }
+        // ImGui reports a move by a key and the focus a new window gives its first item alike, one frame after either.
+        // Only a move is asked for as the frame before begins.
+        const ImGuiContext &context = *ImGui::GetCurrentContext();
+        const i64 frame = context.FrameCount;
+        mKeyMoved = detail::read_state(*mFrame, KEY_MOVE_STATE, -1) == frame - 1;
+        if (context.NavMoveSubmitted && (context.NavMoveFlags & ImGuiNavMoveFlags_FocusApi) == 0) {
+            detail::write_state(*mFrame, KEY_MOVE_STATE, frame);
+        }
+        const u32 kept = detail::read_id_state(*mFrame, TABLE_VIEW_CURSOR_ID_STATE);
+        if (kept == 0 || kept != context.NavId || !detail::has_focus(*mFrame) || mProps.rows == 0) {
+            return;
+        }
+        const i64 row = mProps.toTop ? 0 : std::max<i64>(0, detail::read_state(*mFrame, TABLE_VIEW_CURSOR_STATE, 0));
+        mCursorId = kept;
+        mCursor = std::min(static_cast<usize>(row), mProps.rows - 1);
+        mCursorLost = detail::read_state(*mFrame, TABLE_VIEW_CURSOR_LOST_STATE, 0) != 0;
+        detail::include_row(*mFrame, mCursor);
+    }
+
+    void table_view::keep_keyboard() {
+        if (mFrame == nullptr || !mProps.selectable || !mFrame->visible || !mFrame->done) {
+            return;     // the caller stopped early: whether the keyboard's row went is not known
+        }
+        // It went, or others moved it out of the rows drawn. Its id stays, for when it comes back (undo).
+        const bool lost = !mCursorFound && mCursorId != 0;
+        if (mCursorFound || lost) {
+            detail::write_state(*mFrame, TABLE_VIEW_CURSOR_STATE, static_cast<i64>(mCursor));
+        }
+        if (mCursorFound) {
+            detail::write_id_state(*mFrame, TABLE_VIEW_CURSOR_ID_STATE, ImGui::GetCurrentContext()->NavId);
+        } else if (!lost && detail::has_focus(*mFrame)) {
+            detail::write_id_state(*mFrame, TABLE_VIEW_CURSOR_ID_STATE, 0);
+        } else if (!lost) {
+            return;     // the keyboard is elsewhere, and comes back to the row it left (a dialog closes)
+        }
+        detail::write_state(*mFrame, TABLE_VIEW_CURSOR_LOST_STATE, lost ? 1 : 0);
     }
 
     void table_view::rows_grips() {
@@ -566,6 +614,15 @@ namespace conjure::editor::kit {
         rows.PopClipRect();
     }
 
+    bool table_view::has_keyboard() const {
+        if (mFrame == nullptr || is_disabled() || !detail::has_focus(*mFrame)) {
+            return false;
+        }
+        // A text field being edited in a cell keeps its keys.
+        const ImGuiContext &context = *ImGui::GetCurrentContext();
+        return context.ActiveId == 0 || context.InputTextState.ID != context.ActiveId;
+    }
+
     /*===========================================================================*/
     /*===========================================================================*/
     // table_row
@@ -579,7 +636,7 @@ namespace conjure::editor::kit {
         }
         const detail::view_frame &frame = *table.mFrame;
         const token_set &tokens = frame.kit->tokens();
-        mScope.emplace(static_cast<u64>(index));
+        mScope.emplace(table.mProps.keyed ? props.key : static_cast<u64>(index));
         mOpen = true;
         mBounds = detail::next_row(frame);
 
@@ -604,7 +661,30 @@ namespace conjure::editor::kit {
         if (table.mProps.selectable && !mDisabled && item.id() != 0) {
             // The row is the item submitted last for both: the activation reads its hover and press, the drag source
             // takes it as its source.
+            ImGuiContext &context = *ImGui::GetCurrentContext();
             mActivated = row_activated(item);
+            mReached = table.mKeyMoved && context.NavJustMovedToId == item.id();
+            const bool upOrDown = context.NavMoveDir == ImGuiDir_Up || context.NavMoveDir == ImGuiDir_Down;
+            if (table.mCursorLost && index == table.mCursor && context.NavMoveSubmitted && upOrDown) {
+                // The keyboard's row went and this one took its place. ImGui would count from the place and pass it.
+                ImGui::NavMoveRequestCancel();
+                ImGui::SetFocusID(item.id(), frame.window);
+                context.NavCursorVisible = true;
+                context.NavHighlightItemUnderNav = true;
+                mReached = true;
+            }
+            const ImVec2 rightDown = context.IO.MouseClickedPos[ImGuiMouseButton_Right];
+            if (item.hovered() && ImGui::IsMouseReleased(ImGuiMouseButton_Right) &&
+                mBounds.contains(math::vec2(rightDown.x, rightDown.y))) {
+                // The keyboard goes to the row before its menu opens, as a grid's tile takes it: the menu gives it back
+                // here, so a key the menu names acts on the row the menu was opened on.
+                ImGui::FocusWindow(frame.window);
+                ImGui::SetFocusID(item.id(), frame.window);
+            }
+            if (context.NavId == item.id()) {
+                table.mCursor = index;
+                table.mCursorFound = true;
+            }
             if (table.mProps.dragSource && carry_row(props.payload, props.dragLabel)) {
                 // A row being carried keeps its look at rest: the held fill it would keep for the whole drag reads as
                 // a dark hole in the table (as a tree row's and a grid tile's).

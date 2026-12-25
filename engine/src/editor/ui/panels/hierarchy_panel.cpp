@@ -52,6 +52,7 @@ namespace conjure::editor::ui {
             const f32 width = kit::require_kit().tokens().px(kit::metric::OVERLINE);
             kit::painter::window().stroke(area, kit::colour_token::DROP_LINE, 0.0f, width);
             if (kit::mouse_released(kit::mouse_button::LEFT)) {
+                kit::focus_window();        // from Assets, whose Del would delete the file just dropped
                 place_asset(context, *asset, {});
             }
         }
@@ -511,6 +512,7 @@ namespace conjure::editor::ui {
         events = tree.events();
         keys = tree.has_keyboard();
         if (asset.has_value() && pointer.has_value() && kit::mouse_released(kit::mouse_button::LEFT)) {
+            kit::focus_window();            // from Assets, whose Del would delete the file just dropped
             place_asset(context, *asset, placement);
         }
     }

@@ -12,6 +12,7 @@
 #include "ui/draw_test_support.h"
 #include "ui/panel_test_support.h"
 
+#include "editor/kit/edit_session.h"
 #include "editor/ui/panels/asset_tile.h"
 
 #include "conjure/assets/asset_database.h"
@@ -2522,7 +2523,7 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         // On a scene: Open scene, and the right click selected the row.
         right_click(editor, panel, scope, row_of(editor, panel, scope, "scenes/test.scene.json"));
         CHECK(panel.selected_path() == TEST_SCENE);
-        CHECK(menu_labels() == std::vector<std::string>{"Reimport", "Open scene", "Copy UUID", "Delete"});
+        CHECK(menu_labels() == std::vector<std::string>{"Reimport", "Open scene", "Copy UUID", "Delete Del"});
         // Delete is the error tone's: a destructive action.
         const kit::record_item *remove = record().find(asset_browser_panel::DELETE_ITEM);
         REQUIRE(remove != nullptr);
@@ -2534,7 +2535,7 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
 
         // On a prefab: Instantiate instead.
         right_click(editor, panel, scope, row_of(editor, panel, scope, "prefabs/cell.prefab.json"));
-        CHECK(menu_labels() == std::vector<std::string>{"Reimport", "Instantiate", "Copy UUID", "Delete"});
+        CHECK(menu_labels() == std::vector<std::string>{"Reimport", "Instantiate", "Copy UUID", "Delete Del"});
         frames(scope, panel, editor, 1);
 
         // Escape closes the menu.
@@ -2760,6 +2761,286 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         CHECK(database.contains(*core::uuid::parse(copied == first ? second : first)));
     }
 
+    TEST_CASE("asset_browser_panel - #418 Del deletes the selected file as its menu does, in List and in Tiles") {
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path assets = editor.project_directory() / "assets";
+        for (const std::string_view name : {"a.png", "b.png", "c.png"}) {
+            (void) editor_test::write_tiny_png(assets / std::filesystem::path(name));
+            (void) editor.ok("asset.import", core::json::object({{"source", name}}));
+        }
+        (void) editor.ok("selection.set", core::json::object({
+          {"entities", core::json::array({editor.create_entity("Kept")})},
+        }));
+        kit::widget_kind kind = kit::widget_kind::TABLE_ROW;
+        std::string_view ending = ".png";
+        SUBCASE("as a list") {}
+        SUBCASE("as tiles") {
+            editor.context().user_settings().assetsView = assets_view::TILES;
+            kind = kit::widget_kind::GRID_TILE;
+            ending = "";
+        }
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+        editor_test::ui_kit uiKit;
+        frames(scope, panel, editor, 3);
+        const auto click_name = [&](std::string_view name) {
+            for (const kit::record_item &item : items_of(kind)) {
+                if (record().text_of(item).starts_with(name)) {
+                    click_at(editor, panel, scope, item.bounds.centre());
+                    return;
+                }
+            }
+            FAIL("not listed: " << name);
+        };
+        const auto press_key = [&](ImGuiKey key) {
+            ImGui::GetIO().AddKeyEvent(key, true);
+            draw_frame(scope, panel, editor);
+            ImGui::GetIO().AddKeyEvent(key, false);
+            frames(scope, panel, editor, 3);
+        };
+        const auto there = [&](std::string_view name) {
+            return std::filesystem::exists(assets / std::filesystem::path(name));
+        };
+        // Nothing selected, then a folder: nothing is sent.
+        const usize steps = editor.context().undo().size();
+        press_key(ImGuiKey_Delete);
+        click_name("scenes");
+        REQUIRE(panel.selected_path() == "assets://scenes");
+        press_key(ImGuiKey_Delete);
+        CHECK(editor.context().undo().size() == steps);
+        CHECK(std::filesystem::is_directory(assets / "scenes"));
+
+        // The file the arrows moved to, not the one clicked before; the entity selected in the scene stays.
+        click_name(std::string("a") + std::string(ending));
+        REQUIRE(panel.selected_path() == "assets://a.png");
+        press_key(kind == kit::widget_kind::TABLE_ROW ? ImGuiKey_DownArrow : ImGuiKey_RightArrow);
+        CHECK(panel.selected_path() == "assets://b.png");
+        press_key(ImGuiKey_Delete);
+        CHECK(there("a.png"));
+        CHECK_FALSE(there("b.png"));
+        CHECK(editor.context().undo().size() == steps + 1);
+        CHECK(editor.scene().roots().size() == 1);
+        // A second Del never takes the next file, which moved into its place.
+        press_key(ImGuiKey_Delete);
+        CHECK(there("a.png"));
+        CHECK(there("c.png"));
+        CHECK(editor.context().undo().size() == steps + 1);
+        (void) editor.ok("history.undo");
+        frames(scope, panel, editor, 3);
+        CHECK(there("b.png"));
+
+        // While the filter is typed, Del is the text's.
+        click_name(std::string("a") + std::string(ending));
+        const kit::record_item *filter = record().find(std::format("##{}", asset_browser_panel::FILTER_KEY));
+        REQUIRE(filter != nullptr);
+        click_at(editor, panel, scope, filter->bounds.centre());
+        kit_test::type_text("a");
+        frames(scope, panel, editor, 2);
+        press_key(ImGuiKey_Home);
+        REQUIRE(uiKit.kit().edits().buffer() == "a");
+        REQUIRE(panel.selected_path() == "assets://a.png");
+        press_key(ImGuiKey_Delete);
+        CHECK(uiKit.kit().edits().buffer().empty());
+        CHECK(there("a.png"));
+        press_key(ImGuiKey_Escape);
+
+        // The folders' tree has the keyboard: the selected file is not its.
+        click_name(std::string("a") + std::string(ending));
+        REQUIRE(panel.selected_path() == "assets://a.png");
+        for (const kit::record_item &item : items_of(kit::widget_kind::TREE_ROW)) {
+            if (record().text_of(item) == "assets") {
+                click_at(editor, panel, scope, item.bounds.centre());
+                break;
+            }
+        }
+        press_key(ImGuiKey_Delete);
+        CHECK(there("a.png"));
+
+        // The menu names the key.
+        for (const kit::record_item &item : items_of(kind)) {
+            if (record().text_of(item).starts_with("a")) {
+                right_click_at(editor, panel, scope, item.bounds.centre());
+                break;
+            }
+        }
+        const kit::record_item *remove = record().find(asset_browser_panel::DELETE_ITEM);
+        REQUIRE(remove != nullptr);
+        CHECK(record().text_of(*remove) == "Delete Del");
+    }
+
+    TEST_CASE("asset_browser_panel - #418 Del, Down, Del skips no file, in List and in Tiles") {
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path assets = editor.project_directory() / "assets";
+        for (const std::string_view name : {"a.png", "b.png", "c.png", "d.png"}) {
+            (void) editor_test::write_tiny_png(assets / std::filesystem::path(name));
+            (void) editor.ok("asset.import", core::json::object({{"source", name}}));
+        }
+        kit::widget_kind kind = kit::widget_kind::TABLE_ROW;
+        ImGuiKey next = ImGuiKey_DownArrow;
+        SUBCASE("as a list") {}
+        SUBCASE("as tiles") {
+            editor.context().user_settings().assetsView = assets_view::TILES;
+            kind = kit::widget_kind::GRID_TILE;
+            next = ImGuiKey_RightArrow;
+        }
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+        editor_test::ui_kit uiKit;
+        frames(scope, panel, editor, 3);
+        const auto press_key = [&](ImGuiKey key) {
+            ImGui::GetIO().AddKeyEvent(key, true);
+            draw_frame(scope, panel, editor);
+            ImGui::GetIO().AddKeyEvent(key, false);
+            frames(scope, panel, editor, 3);
+        };
+        const auto there = [&](std::string_view name) {
+            return std::filesystem::exists(assets / std::filesystem::path(name));
+        };
+        for (const kit::record_item &item : items_of(kind)) {
+            if (record().text_of(item).starts_with("b")) {
+                click_at(editor, panel, scope, item.bounds.centre());
+                break;
+            }
+        }
+        REQUIRE(panel.selected_path() == "assets://b.png");
+        press_key(ImGuiKey_Delete);
+        REQUIRE_FALSE(there("b.png"));
+        press_key(next);
+        CHECK(panel.selected_path() == "assets://c.png");
+        press_key(ImGuiKey_Delete);
+        CHECK_FALSE(there("c.png"));
+        CHECK(there("a.png"));
+        CHECK(there("d.png"));
+        // The last file goes: Up selects the one before it.
+        press_key(next);
+        REQUIRE(panel.selected_path() == "assets://d.png");
+        press_key(ImGuiKey_Delete);
+        CHECK_FALSE(there("d.png"));
+        press_key(ImGuiKey_UpArrow);
+        CHECK(panel.selected_path() == "assets://a.png");
+    }
+
+    TEST_CASE("asset_browser_panel - #418 a right click takes the keyboard from the Hierarchy to its row") {
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path assets = editor.project_directory() / "assets";
+        (void) editor_test::write_tiny_png(assets / "a.png");
+        (void) editor.ok("asset.import", core::json::object({{"source", "a.png"}}));
+        const std::string entity = editor.create_entity("Kept");
+        (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({entity})}}));
+        asset_browser_panel panel = {};
+        hierarchy_panel hierarchy = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+        editor_test::ui_kit uiKit;
+        const auto both = [&](int count) {
+            for (int index = 0; index < count; ++index) {
+                panel.update(editor.context());
+                hierarchy.update(editor.context());
+                scope.begin_frame();
+                {
+                    const editor_test::kit_frame kitFrame(editor.context());
+                    ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
+                    ImGui::SetNextWindowSize(ImVec2(900.0f, 500.0f), ImGuiCond_Always);
+                    panel.draw(editor.context());
+                    ImGui::SetNextWindowPos(ImVec2(920.0f, 0.0f), ImGuiCond_Always);
+                    ImGui::SetNextWindowSize(ImVec2(340.0f, 500.0f), ImGuiCond_Always);
+                    hierarchy.draw(editor.context());
+                }
+                scope.end_frame();
+            }
+        };
+        const auto centre_of = [&](kit::widget_kind kind, std::string_view name) {
+            for (const kit::record_item &item : items_of(kind)) {
+                if (record().text_of(item).starts_with(name)) {
+                    return item.bounds.centre();
+                }
+            }
+            FAIL("not listed: " << name);
+            return math::vec2(0.0f, 0.0f);
+        };
+        REQUIRE(editor_test::step_until([&] { both(1); }, [&] { return lists_disk_folders(editor); }));
+        both(2);
+        const math::vec2 kept = centre_of(kit::widget_kind::TREE_ROW, "Kept");
+        scope.set_mouse(kept, false);
+        both(1);
+        scope.set_mouse(kept, true);
+        both(1);
+        scope.set_mouse(kept, false);
+        both(2);
+        const auto keyboard_in = [](std::string_view name) {
+            const ImGuiWindow *window = ImGui::GetCurrentContext()->NavWindow;
+            return window != nullptr && std::string_view(window->RootWindow->Name).find(name) != std::string_view::npos;
+        };
+        REQUIRE(keyboard_in("Hierarchy"));
+        scope.set_mouse(centre_of(kit::widget_kind::TABLE_ROW, "a.png"), false);
+        both(1);
+        ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, true);
+        both(1);
+        ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, false);
+        both(2);
+        REQUIRE(record().find(asset_browser_panel::DELETE_ITEM) != nullptr);
+        const auto press_key = [&](ImGuiKey key) {
+            ImGui::GetIO().AddKeyEvent(key, true);
+            both(1);
+            ImGui::GetIO().AddKeyEvent(key, false);
+            both(3);
+        };
+        press_key(ImGuiKey_Escape);
+        REQUIRE(record().find(asset_browser_panel::DELETE_ITEM) == nullptr);
+        CHECK(keyboard_in("Assets"));
+        press_key(ImGuiKey_Delete);
+        CHECK_FALSE(std::filesystem::exists(assets / "a.png"));
+        CHECK(editor.scene().roots().size() == 1);
+    }
+
+    TEST_CASE("asset_browser_panel - #418 Del on the open scene asks as the menu does") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        frames(scope, panel, editor, 2);
+        click(editor, panel, scope, row_of(editor, panel, scope, "scenes/test.scene.json"));
+        ImGui::GetIO().AddKeyEvent(ImGuiKey_Delete, true);
+        draw_frame(scope, panel, editor);
+        ImGui::GetIO().AddKeyEvent(ImGuiKey_Delete, false);
+        frames(scope, panel, editor, 3);
+        CHECK(panel.has_pending_delete());
+        CHECK(record().find(asset_browser_panel::DELETE_DIALOG_KEY) != nullptr);
+        CHECK(std::filesystem::exists(test_scene_file(editor)));
+    }
+
+    TEST_CASE("asset_browser_panel - #418 a drop takes the keyboard from Assets, so Del there deletes no file") {
+        editor_test::headless_editor editor = {};
+        make_prefab(editor);
+        const std::string prefab = uuid_of(editor, "prefabs/cell.prefab.json");
+        imgui_frame_scope scope(math::vec2(1100.0f, 650.0f));
+        editor_test::ui_kit uiKit;
+        const auto keyboard_window = [] {
+            const ImGuiWindow *window = ImGui::GetCurrentContext()->NavWindow;
+            REQUIRE(window != nullptr);
+            return std::string_view(window->RootWindow->Name);
+        };
+        SUBCASE("the Hierarchy's rows") {
+            hierarchy_panel panel = {};
+            editor_ui_test::drop_asset(editor, panel, scope, prefab, math::vec2(150.0f, 420.0f));
+            CHECK(keyboard_window().find("Hierarchy") != std::string_view::npos);
+        }
+        SUBCASE("the Hierarchy without a scene") {
+            (void) editor.ok("scene.close", core::json::object({{"discard", true}}));
+            hierarchy_panel panel = {};
+            editor_ui_test::drop_asset(editor, panel, scope, prefab, math::vec2(150.0f, 420.0f));
+            CHECK(keyboard_window().find("Hierarchy") != std::string_view::npos);
+        }
+        SUBCASE("the Scene's picture") {
+            viewport_panel panel = {};
+            editor_ui_test::drop_asset(editor, panel, scope, prefab, math::vec2(490.0f, 380.0f));
+            CHECK(keyboard_window().find("Scene") != std::string_view::npos);
+        }
+    }
+
     TEST_CASE("asset_browser_panel - an audio clip's menu changes its kind, music or sound, as one undo step") {
         editor_test::headless_editor editor = {};
         (void) editor_test::write_silent_wav(editor.project_directory() / "assets" / "clip.wav", 0.1);
@@ -2804,7 +3085,7 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
                 const std::vector<std::string> labels = menu_labels();
                 return std::find(labels.begin(), labels.end(), item) != labels.end();
             }));
-            CHECK(menu_labels() == std::vector<std::string>{"Reimport", std::string(item), "Copy UUID", "Delete"});
+            CHECK(menu_labels() == std::vector<std::string>{"Reimport", std::string(item), "Copy UUID", "Delete Del"});
         };
         frames(scope, panel, editor, 3);
         open_menu_with("Change to music");
@@ -2905,7 +3186,7 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         // The menu is the list's, and it is the clicked asset's.
         right_click_at(editor, panel, scope, tile_at("two").bounds.centre());
         CHECK(panel.selected_path() == "assets://two.png");
-        CHECK(menu_labels() == std::vector<std::string>{"Reimport", "Copy UUID", "Delete"});
+        CHECK(menu_labels() == std::vector<std::string>{"Reimport", "Copy UUID", "Delete Del"});
         ImGui::ActivateItemByID(record().find(asset_browser_panel::COPY_UUID_ITEM)->id);
         frames(scope, panel, editor, 2);
         CHECK(std::string_view(ImGui::GetClipboardText()) == uuid_of(editor, "two.png"));
@@ -3390,7 +3671,7 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         }
         const usize before = editor.context().undo().size();
         right_click_at(editor, panel, scope, point);
-        REQUIRE(menu_labels() == std::vector<std::string>{"Reimport", "Create prefab", "Copy UUID", "Delete"});
+        REQUIRE(menu_labels() == std::vector<std::string>{"Reimport", "Create prefab", "Copy UUID", "Delete Del"});
         ImGui::ActivateItemByID(CONJURE_REQUIRE_NOT_NULL(record().find("create_prefab")).id);
         frames(scope, panel, editor, 2);
         CHECK(editor.scene().roots().empty());

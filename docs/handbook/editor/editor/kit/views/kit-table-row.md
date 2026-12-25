@@ -57,6 +57,7 @@ class CONJURE_API table_row final
 <tr><td>private</td><td><code class="signature">mLook</code></td><td><code class="signature"><a href="../record.html#symbol-kit-item-state-flags">item_state_flags</a></code></td><td><code class="signature">item_<wbr>state_<wbr>flags::<wbr>NONE</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mOpen</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mPressed</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mReached</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mRecordItem</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature">NO_RECORD_ITEM</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mScope</code></td><td><code class="signature">std::optional&lt;<a href="../widget/kit-id-scope.html">id_scope</a>&gt;</code></td><td><code class="signature">std::nullopt</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mSelected</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
@@ -111,6 +112,12 @@ class CONJURE_API table_row final
 <div class="function-declaration" id="function-pressed-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> pressed() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 <p>True in the frame the row was pressed (a selectable table&#x27;s; never while disabled).</p>
+
+#### `reached` {#function-reached}
+
+<div class="function-declaration" id="function-reached-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> reached() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>True in the frame the keyboard moved onto the row (the arrows, Page Up and Down, Home, End, Tab): a table whose selection follows the keyboard, as a tree&#x27;s and a grid&#x27;s do, selects it. Never because a window appeared or took the focus and ImGui put the keyboard on its first item. When the keyboard&#x27;s row went, the first Up or Down reaches the row that took its place. A selectable table&#x27;s row only, never while disabled.</p>
 
 #### `runs` {#function-runs}
 

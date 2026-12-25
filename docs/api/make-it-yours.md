@@ -502,13 +502,14 @@ redo and saving the scene are switched off.
 | Escape while you draw the box | **Scene** | give the box up |
 | F2 | **Hierarchy** | rename the selected entity; Enter keeps the new name, Escape cancels |
 | Del | **Hierarchy** | delete the selected entities |
+| Del | **Assets** | delete the selected file; Undo brings it back |
 | Ctrl+click | **Hierarchy** | add a row to the selection, or take it out |
 | Shift+click | **Hierarchy** | select every row between the last one and this one |
 | Alt+click | **Inspector**, while playing or paused | pin a value to keep when play stops, or unpin it |
 
 The **Scene** tool keys work while the **Scene** panel has the focus or the pointer is over it, and not while you type
 in a field. F works while the pointer is over the **Scene** view. F2 and Del work while the **Hierarchy** has the
-keyboard focus.
+keyboard focus, and Del also while the list or the tiles of **Assets** have it.
 
 ### In lists, fields and dialogs
 

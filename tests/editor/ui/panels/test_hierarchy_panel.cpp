@@ -10,6 +10,8 @@
 #include "ui/draw_test_support.h"
 #include "ui/panel_test_support.h"
 
+#include "editor/kit/edit_session.h"
+
 #include "conjure/assets/asset_database.h"
 #include "conjure/assets/asset_manager.h"
 #include "conjure/assets/asset_types.h"
@@ -1003,6 +1005,35 @@ TEST_SUITE("editor/ui/panels/hierarchy_panel") {
         const kit::record_item *field = record().find("##rename");
         REQUIRE(field != nullptr);
         CHECK(ImGui::GetActiveID() == field_of("rename"));
+    }
+
+    TEST_CASE("hierarchy_panel - #418 Del while a name is typed takes the text, never the entity") {
+        editor_test::headless_editor editor = {};
+        (void) editor.create_entity("First");
+        const std::string second = editor.create_entity("Second");
+        hierarchy_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 2000.0f));
+        ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;       // as the editor has it
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        click(editor, panel, scope, row_point("Second"));
+        press(editor, panel, scope, ImGuiKey_F2);
+        frames(editor, panel, scope, 2);
+        REQUIRE(ImGui::GetActiveID() == field_of("rename"));
+        REQUIRE(uiKit.kit().edits().buffer() == "Second");
+        // The whole name is selected as the edit starts.
+        press(editor, panel, scope, ImGuiKey_Delete);
+        CHECK(uiKit.kit().edits().buffer().empty());
+        CHECK(panel.is_renaming());
+        CHECK_FALSE(entity_of(editor, second).is_null());
+        press(editor, panel, scope, ImGuiKey_Escape);
+        frames(editor, panel, scope, 2);
+        CHECK_FALSE(panel.is_renaming());
+        CHECK(editor.scene().name_of(entity_of(editor, second)).view() == "Second");
+        // The edit over, the same key is the tree's again.
+        press(editor, panel, scope, ImGuiKey_Delete);
+        frames(editor, panel, scope, 2);
+        CHECK(entity_of(editor, second).is_null());
     }
 
     TEST_CASE("hierarchy_panel - shift-click selects the range from the anchor row") {

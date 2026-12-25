@@ -667,8 +667,9 @@ namespace conjure::editor::kit {
     ///   a click below the tiles clears.
     /// - The keyboard, while the view has it: Left and Right move to the tile before or after, Up and Down a row, Home
     ///   and End to the first and last tile, Page Up and Page Down a page of rows (each selecting the tile, or
-    ///   extending the range with Shift); Enter activates, once however long it is held. The view claims these keys
-    ///   from ImGui's navigation.
+    ///   extending the range with Shift); Enter activates, once however long it is held. When the keyboard's tile
+    ///   went, the first arrow selects the tile that took its place, and Enter opens nothing before that. The view
+    ///   claims these keys from ImGui's navigation.
     /// - Drag (dragSource): a tile with a payload dragged out carries it as GRID_DRAG_PAYLOAD, a kit tooltip showing
     ///   its caption at the pointer; the dragged tile keeps its look at rest while it is carried. dragged_tile() reads
     ///   it at a drop target.
@@ -699,6 +700,9 @@ namespace conjure::editor::kit {
             bool mFinished = false;
             bool mDisabled = false;                 // inside a disabled_scope as the view opened
             bool mNavPending = false;               // the keyboard moved the cursor: its tile takes ImGui's focus
+            bool mCursorFound = false;              // this frame drew the tile of mCursorStartId
+            bool mCursorMoved = false;              // the user or reveal() put the cursor somewhere this frame
+            bool mCursorLost = false;               // the keyboard's tile went and nothing moved the cursor since
             bool mDragging = false;                 // a tile of this view is being dragged
 
         public:
@@ -1071,6 +1075,8 @@ namespace conjure::editor::kit {
         bool selectable = false;                // rows hover and press (a widget in a cell still takes its own clicks)
         bool dragSource = false;                // a selectable table's row with a payload is dragged out of the view
                                                 // (onto a drop target), carrying GRID_DRAG_PAYLOAD as a tile does
+        bool keyed = false;                     // each row's table_row_props::key is its identity: its ImGui id, and
+                                                // with it the keyboard, follow it when rows before it come or go
         std::string_view persistScope = {};     // the width store keeps dragged widths as "<scope>/<header>" (#352;
                                                 // a renamed header loses its width); empty: the session only
         bool toTop = false;                     // the rows go back to their top: they are other rows than the last
@@ -1121,6 +1127,11 @@ namespace conjure::editor::kit {
             std::optional<painter> mRowsPaint = {}; // over the rows' window's draw list while it shows (the dividers')
             rect mRowsClip = {};                    // the rows' visible area, in screen pixels
             f32 mRowsBottom = 0.0f;                 // the last row's bottom, in screen pixels (the dividers' end)
+            usize mCursor = 0;                      // the keyboard's row: where it is, or was when it went
+            u32 mCursorId = 0;                      // its ImGui id, while the keyboard is on it; 0 otherwise
+            bool mCursorFound = false;              // this frame drew it
+            bool mCursorLost = false;               // it went (its file was deleted) and no key has moved on since
+            bool mKeyMoved = false;                 // a key asked for a move in the last frame: this one lands
 
             friend class table_row;
 
@@ -1181,6 +1192,12 @@ namespace conjure::editor::kit {
             }
 
             /// <summary>
+            /// True while the view has the keyboard, no text is typed and it is not disabled: the panel's own keys for
+            /// the selection (Delete) apply.
+            /// </summary>
+            [[nodiscard]] bool has_keyboard() const;
+
+            /// <summary>
             /// The columns across the rows' window this frame (their boxes along x).
             /// </summary>
             [[nodiscard]] const row_arrangement &columns() const noexcept {
@@ -1189,6 +1206,8 @@ namespace conjure::editor::kit {
 
         private:
             void finish();
+            void begin_keyboard();
+            void keep_keyboard();
             void rows_grips();
             void draw_header();
             void paint_divider(f32 left, f32 width, bool headerVisible) const;
@@ -1211,16 +1230,18 @@ namespace conjure::editor::kit {
                                                 // dragged_tile()) in a table with dragSource; empty: never dragged
         std::string_view dragLabel = {};        // shown in the kit's tooltip at the pointer while the row is carried;
                                                 // empty: the payload
+        u64 key = 0;                            // a keyed table's identity of the row (a hash of what it stands for)
     };
 
     /// <summary>
-    /// One row of a table_view while it is drawn (a TABLE_ROW item keyed "row" under its index): its fill, its rule,
-    /// and cells to draw texts or widgets in. A widget given a cell's rectangle takes the pointer over the row. The
-    /// layout cursor is put back under the row when it ends, whatever its cells submitted. Cannot be copied or moved.
+    /// One row of a table_view while it is drawn (a TABLE_ROW item keyed "row" under its index, or under its key in a
+    /// keyed table): its fill, its rule, and cells to draw texts or widgets in. A widget given a cell's rectangle
+    /// takes the pointer over the row. The layout cursor is put back under the row when it ends, whatever its cells
+    /// submitted. Cannot be copied or moved.
     /// </summary>
     class CONJURE_API table_row final {
         private:
-            std::optional<id_scope> mScope = std::nullopt;     // the row's index on ImGui's id stack
+            std::optional<id_scope> mScope = std::nullopt;     // the row's index or key on ImGui's id stack
             table_view *mTable = nullptr;
             rect mBounds = {};
             layout_state mAfter = {};
@@ -1229,6 +1250,7 @@ namespace conjure::editor::kit {
             bool mSelected = false;
             bool mDisabled = false;
             bool mPressed = false;
+            bool mReached = false;
             bool mActivated = false;
             bool mOpen = false;
 
@@ -1299,6 +1321,17 @@ namespace conjure::editor::kit {
             /// </summary>
             [[nodiscard]] bool pressed() const noexcept {
                 return mPressed;
+            }
+
+            /// <summary>
+            /// True in the frame the keyboard moved onto the row (the arrows, Page Up and Down, Home, End, Tab): a
+            /// table whose selection follows the keyboard, as a tree's and a grid's do, selects it. Never because a
+            /// window appeared or took the focus and ImGui put the keyboard on its first item. When the keyboard's row
+            /// went, the first Up or Down reaches the row that took its place. A selectable table's row only, never
+            /// while disabled.
+            /// </summary>
+            [[nodiscard]] bool reached() const noexcept {
+                return mReached;
             }
 
             /// <summary>

@@ -50,11 +50,12 @@
 //   stands there alone. Rows, tiles and the selection go by the asset's uuid, never by its path.
 // - The rows are kept between draws and built again only when the database's records (asset_database::revision),
 //   the registered asset types (a module loaded or unloaded), the open folder or the filter change (code sweep F530).
-// - A click selects a row (the selection is the panel's); the pointer resting on a row shows its whole path and, for
-//   an asset, its uuid. A double click on a row, or Enter on the row the keyboard is on (kit::table_row::activated),
-//   opens its asset: a scene is asked of the workspace (take_open_scene_request), which opens it as File > Open scene
-//   does, asking first while the open scene has unsaved changes; a prefab is instantiated into the open scene
-//   (prefab.instantiate); other assets have no opening.
+// - A click selects a row (the selection is the panel's), and so do the arrow keys, in List as in Tiles. Del deletes
+//   the selected file while the view has the keyboard, as the menu's Delete does; a folder it leaves alone.
+// - The pointer resting on a row shows its whole path and, for an asset, its uuid. A double click on a row, or Enter on
+//   the row the keyboard is on (kit::table_row::activated), opens its asset: a scene is asked of the workspace
+//   (take_open_scene_request), which opens it as File > Open scene does, asking first while the open scene has unsaved
+//   changes; a prefab is instantiated into the open scene (prefab.instantiate); other assets have no opening.
 // - A row's context menu (the right button released over it, which also selects it), in sentence case: Reimport, Change
 //   to music or Change to sound (an audio clip, the kind it is not; one undo step), Open scene (a scene, as a double
 //   click opens it), Instantiate (a prefab; disabled without an open scene), Copy UUID, then Delete. It closes when
@@ -500,12 +501,21 @@ namespace conjure::editor::ui {
             /// The selected row's index once after the view was switched, for the new view to scroll to.
             /// </summary>
             [[nodiscard]] std::optional<usize> row_to_reveal();
-            void draw_table(editor_context &context);
+            /// <summary>
+            /// Draws the open folder as a list; true while the list has the keyboard.
+            /// </summary>
+            [[nodiscard]] bool draw_table(editor_context &context);
 
             /// <summary>
             /// The open folder as tiles (#183): the rows of draw_table, with its selection, opening and menu.
             /// </summary>
-            void draw_tiles(editor_context &context);
+            [[nodiscard]] bool draw_tiles(editor_context &context);
+
+            /// <summary>
+            /// Del: deletes the selected file as its menu's Delete does (request_delete). Nothing for a folder, or once
+            /// the file is no longer listed.
+            /// </summary>
+            void delete_selected(editor_context &context);
             void draw_row_menu(editor_context &context, const asset_row &row, usize index);
 
             /// <summary>

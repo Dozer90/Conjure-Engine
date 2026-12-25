@@ -477,6 +477,9 @@ namespace conjure::editor::ui {
             }
         }
         draw_strip(context);
+        // Claimed every frame, as a route is honoured from the frame after it is claimed, and acted on while the list
+        // or the tiles have the keyboard.
+        const bool deletePressed = kit::shortcut(platform::key::DEL);
         // The Delete item runs inside a row's context menu, Import inside the question: their dialogs open here, at the
         // panel's own level, on the next draw.
         draw_delete_confirmation(context);
@@ -519,10 +522,10 @@ namespace conjure::editor::ui {
             }
             return;
         }
-        if (context.user_settings().assetsView == assets_view::TILES) {
-            draw_tiles(context);
-        } else {
-            draw_table(context);
+        const bool tiles = context.user_settings().assetsView == assets_view::TILES;
+        const bool keys = tiles ? draw_tiles(context) : draw_table(context);
+        if (keys && deletePressed) {
+            delete_selected(context);
         }
     }
 
@@ -946,7 +949,16 @@ namespace conjure::editor::ui {
         return row == mRows.end() ? std::nullopt : std::optional<usize>(static_cast<usize>(row - mRows.begin()));
     }
 
-    void asset_browser_panel::draw_table(editor_context &context) {
+    void asset_browser_panel::delete_selected(editor_context &context) {
+        const auto row = std::find_if(mRows.begin(), mRows.end(), [this](const asset_row &entry) {
+            return is_selected(entry);
+        });
+        if (row != mRows.end() && !row->folder) {
+            request_delete(context, row->uuid, row->path);
+        }
+    }
+
+    bool asset_browser_panel::draw_table(editor_context &context) {
         // A double click or Enter opens a row. Both views carry its uuid, independent of sorting and filtering.
         const std::optional<usize> shown = row_to_reveal();
         const kit::table_view_props props = {
@@ -954,6 +966,7 @@ namespace conjure::editor::ui {
           .rows = mRows.size(),
           .selectable = true,
           .dragSource = true,
+          .keyed = true,
           .persistScope = "table:assets",
           .toTop = std::exchange(mFolderOpened, false) && !shown.has_value(),
         };
@@ -971,6 +984,7 @@ namespace conjure::editor::ui {
                   .selected = is_selected(entry),
                   .payload = entry.uuid,
                   .dragLabel = entry.name,
+                  .key = entry.key,
                 };
                 const kit::table_row row(table, index, rowProps);
                 if (row.activated()) {
@@ -982,7 +996,7 @@ namespace conjure::editor::ui {
                     draw_row_menu(context, entry, index);
                 }
                 (void) kit::tooltip(entry.hint);
-                if (row.pressed()) {
+                if (row.pressed() || row.reached()) {
                     select(&entry);
                 }
                 // File names in the code font (3.16.2: MONO for values and paths); the rest in the UI font.
@@ -1003,13 +1017,16 @@ namespace conjure::editor::ui {
         if (!mMenuDrawn) {
             mMenuUuid.clear();
         }
+        const bool keys = table.has_keyboard();
         if (opened.has_value()) {
             open_row(context, *opened);
         }
+        return keys;
     }
 
-    void asset_browser_panel::draw_tiles(editor_context &context) {
+    bool asset_browser_panel::draw_tiles(editor_context &context) {
         kit::grid_view_events events = {};
+        bool keys = false;
         mClipKinds->begin();
         // A filter lists assets of many folders: a second line says which.
         const bool notes = !mFilter.empty();
@@ -1055,6 +1072,7 @@ namespace conjure::editor::ui {
                 }
             }
             events = grid.events();
+            keys = grid.has_keyboard();
         }
         mPictures->end(context);
         mClipKinds->end(context);
@@ -1076,6 +1094,7 @@ namespace conjure::editor::ui {
         if (events.activate.has_value()) {
             open_row(context, *events.activate);
         }
+        return keys;
     }
 
     void asset_browser_panel::draw_tile_menu(editor_context &context) {
@@ -1141,9 +1160,9 @@ namespace conjure::editor::ui {
         if (!menu.open()) {
             return;
         }
-        // The popup belongs to the row's place in the list. Rows that come or go above it (a folder made meanwhile) put
-        // another asset there: the menu closes, rather than act on an asset it was not opened on.
-        if (!mMenuUuid.empty() && mMenuRow == index && mMenuUuid != row.uuid) {
+        // The popup belongs to the asset, and stays where it opened. Rows that come or go above it (a folder made
+        // meanwhile) put another asset beside it: the menu closes, rather than look like that one's.
+        if (mMenuUuid == row.uuid && mMenuRow != index) {
             kit::close_current_popup();
             return;
         }
@@ -1203,7 +1222,7 @@ namespace conjure::editor::ui {
             kit::set_clipboard_text(row.uuid);
         }
         kit::menu_separator();
-        if (kit::menu_item(DELETE_ITEM, {.label = "Delete", .emphasis = kit::tone::ERR})) {
+        if (kit::menu_item(DELETE_ITEM, {.label = "Delete", .shortcut = "Del", .emphasis = kit::tone::ERR})) {
             request_delete(context, row.uuid, row.path);
         }
     }

@@ -28,6 +28,7 @@ namespace conjure::editor::kit {
         constexpr std::string_view END_KEY = "end";
         constexpr std::string_view CURSOR_STATE = "cursor";
         constexpr std::string_view CURSOR_ID_STATE = "cursor.id";
+        constexpr std::string_view CURSOR_LOST_STATE = "cursor.lost";
         constexpr std::string_view NAV_STATE = "nav";
         constexpr std::string_view NAV_SEEN_STATE = "nav.seen";
         constexpr std::string_view DRAG_STATE = "drag";
@@ -302,6 +303,7 @@ namespace conjure::editor::kit {
         const u64 identity = mProps.keyed ? tile.key : static_cast<u64>(index);
         const id_scope scope(identity);
         const u32 tileId = widget_id(TILE_KEY);
+        mCursorFound = mCursorFound || (mCursorStartId != 0 && tileId == mCursorStartId);
         if (mCursorStartId != 0 && tileId == mCursorStartId && index != mCursorStart) {
             // The keyboard's tile moved with tiles before it coming or going: it follows.
             if (mCursor == mCursorStart) {
@@ -320,6 +322,7 @@ namespace conjure::editor::kit {
             const bool focusMoved = context.NavId == item.id() && context.NavId != mNavSeen;
             if (focusMoved && detail::has_focus(*mFrame)) {
                 mCursor = index;
+                mCursorMoved = true;
             }
             if (mNavPending && index == mCursor && detail::has_focus(*mFrame)) {
                 ImGui::SetFocusID(item.id(), mFrame->window);
@@ -448,7 +451,8 @@ namespace conjure::editor::kit {
         if (stored >= 0 && tiles > 0) {
             const usize tile = static_cast<usize>(stored);
             mCursor = std::min(tile, tiles - 1);
-            mCursorStartId = tile < tiles ? detail::read_id_state(*mFrame, CURSOR_ID_STATE) : 0;
+            mCursorStartId = detail::read_id_state(*mFrame, CURSOR_ID_STATE);
+            mCursorLost = detail::read_state(*mFrame, CURSOR_LOST_STATE, 0) != 0;
         }
         mCursorStart = mCursor;
         mNavPending = detail::read_state(*mFrame, NAV_STATE, 0) != 0;
@@ -457,6 +461,8 @@ namespace conjure::editor::kit {
             mCursor = mReveal;
             mCursorStart = mReveal;
             mCursorStartId = 0;
+            mCursorMoved = true;
+            mCursorLost = false;
             detail::scroll_to_row(*mFrame, mReveal / mColumns);
         }
         read_keys();
@@ -535,17 +541,22 @@ namespace conjure::editor::kit {
             target = none ? 0 : (lastTile - from < page ? lastTile : from + page);
             extend = pageDownShift;
         }
+        if (mCursorLost && (left || leftShift || right || rightShift || up || upShift || down || downShift)) {
+            // The keyboard's tile went: the one that took its place is next, and not passed over.
+            target = from;
+        }
         if (target != NO_VIEW_ROW) {
             move_cursor(target, extend && mProps.multiSelect);
             return;
         }
-        if (enter && !none) {
+        if (enter && !none && !mCursorLost) {
             mEvents.activate = from;
         }
     }
 
     void grid_view::move_cursor(usize target, bool extend) {
         mCursor = target;
+        mCursorMoved = true;
         mEvents.select = tree_select{target, extend ? select_mode::RANGE : select_mode::REPLACE};
         detail::include_row(*mFrame, target / mColumns);
         detail::scroll_to_row(*mFrame, target / mColumns);
@@ -557,6 +568,7 @@ namespace conjure::editor::kit {
         if (item.pressed()) {
             mEvents.select = tree_select{index, mode_of(io, mProps.multiSelect)};
             mCursor = index;
+            mCursorMoved = true;
         }
         if (item.hovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
             mEvents.activate = index;
@@ -569,6 +581,7 @@ namespace conjure::editor::kit {
             // The keyboard goes to the tile too, as a left click takes it there: what the caller selects for the
             // menu and what Enter opens after it are one tile.
             mCursor = index;
+            mCursorMoved = true;
             ImGui::FocusWindow(mFrame->window);
             ImGui::SetFocusID(item.id(), mFrame->window);
         }
@@ -636,8 +649,13 @@ namespace conjure::editor::kit {
             }
         }
         if (mStepped) {
+            // The keyboard's tile went, or others moved it out of the rows drawn: none drawn was it, its place's
+            // included. Its id is kept, so it has the keyboard again when it comes back (undo, or scrolled to).
+            const bool lost = mCursorStartId != 0 && !mCursorFound && !mCursorMoved && mFrame->done;
+            const u32 cursorId = mCursorDrawn == mCursor ? mCursorDrawnId : 0;
             detail::write_state(*mFrame, CURSOR_STATE, mCursor == NO_VIEW_ROW ? -1 : static_cast<i64>(mCursor));
-            detail::write_id_state(*mFrame, CURSOR_ID_STATE, mCursorDrawn == mCursor ? mCursorDrawnId : 0);
+            detail::write_id_state(*mFrame, CURSOR_ID_STATE, lost ? mCursorStartId : cursorId);
+            detail::write_state(*mFrame, CURSOR_LOST_STATE, lost ? 1 : 0);
             detail::write_state(*mFrame, NAV_STATE, mNavPending ? 1 : 0);
             detail::write_id_state(*mFrame, NAV_SEEN_STATE, ImGui::GetCurrentContext()->NavId);
             // The carried tile: that this view carries it, where it was drawn and its identity in two halves (the

@@ -8,6 +8,7 @@
 #include "kit/text/bundled_font_support.h"
 #include "ui/draw_test_support.h"
 
+#include "editor/kit/edit_session.h"
 #include "editor/kit/typography.h"
 #include "editor/kit/view_frame.h"
 
@@ -15,6 +16,7 @@
 #include "conjure/core/math.h"
 #include "conjure/core/types.h"
 #include "conjure/editor/kit/controls.h"
+#include "conjure/editor/kit/fields.h"
 #include "conjure/editor/kit/kit_context.h"
 #include "conjure/editor/kit/layout.h"
 #include "conjure/editor/kit/paint.h"
@@ -3778,6 +3780,174 @@ TEST_SUITE("editor/kit/views") {
         click(frame, rows[0].bounds.centre(), body);
         press(frame, ImGuiKey_Enter, body);
         CHECK(table.activates.empty());
+    }
+
+    TEST_CASE("table_view - #418 a window that appears with a table as its first item reaches no row") {
+        kit_test::kit_test_frame frame(TABLE_DISPLAY);
+        enable_keyboard();
+        constexpr std::array<table_column, 1> COLUMNS = {{{.header = "Name"}}};
+        std::vector<usize> reached = {};
+        bool shown = false;
+        const std::function<void()> body = [&] {
+            (void) button("other", {.label = "Other"}, rect::at(math::vec2(600.0f, 20.0f), math::vec2(80.0f, 24.0f)));
+            if (!shown) {
+                return;
+            }
+            ImGui::SetNextWindowPos(ImVec2(0.0f, 60.0f));
+            ImGui::SetNextWindowSize(ImVec2(400.0f, 300.0f));
+            if (ImGui::Begin("Appearing")) {
+                table_view table("table", {.columns = COLUMNS, .rows = 4, .selectable = true});
+                while (table.step()) {
+                    for (usize index = table.first(); index < table.last(); ++index) {
+                        const table_row row(table, index);
+                        if (row.reached()) {
+                            reached.push_back(index);
+                        }
+                    }
+                }
+            }
+            ImGui::End();
+        };
+        frames(frame, body, 2);
+        shown = true;
+        frames(frame, body, 4);
+        CHECK(reached.empty());
+        // The first arrow does.
+        press(frame, ImGuiKey_DownArrow, body);
+        CHECK(reached.size() == 1);
+    }
+
+    TEST_CASE("table_view - #418 a keyed table's keyboard follows its row, and goes to the one that took its place") {
+        kit_test::kit_test_frame frame(TABLE_DISPLAY);
+        enable_keyboard();
+        constexpr std::array<table_column, 1> COLUMNS = {{{.header = "Name"}}};
+        std::vector<u64> keys = {11, 12, 13, 14, 15};
+        std::vector<u64> reached = {};
+        const std::function<void()> body = [&] {
+            const table_view_props props = {
+              .columns = COLUMNS,
+              .rows = keys.size(),
+              .size = math::vec2(400.0f, 300.0f),
+              .selectable = true,
+              .keyed = true,
+            };
+            table_view table("table", props);
+            while (table.step()) {
+                for (usize index = table.first(); index < table.last(); ++index) {
+                    const table_row row(table, index, {.key = keys[index]});
+                    if (row.reached()) {
+                        reached.push_back(keys[index]);
+                    }
+                }
+            }
+        };
+        frames(frame, body, 2);
+        click(frame, items_of(frame, widget_kind::TABLE_ROW)[2].bounds.centre(), body);
+        // A row before it goes: the keyboard is still on 13.
+        keys = {12, 13, 14, 15};
+        frames(frame, body, 2);
+        press(frame, ImGuiKey_DownArrow, body);
+        CHECK(reached == std::vector<u64>{14});
+        // The keyboard's row goes: Down reaches the one in its place, then the next.
+        keys = {12, 13, 15};
+        frames(frame, body, 3);
+        CHECK(reached == std::vector<u64>{14});
+        press(frame, ImGuiKey_DownArrow, body);
+        CHECK(reached == std::vector<u64>{14, 15});
+        // The last one goes: the one before it is the nearest, by Up as well.
+        keys = {12, 13};
+        frames(frame, body, 3);
+        press(frame, ImGuiKey_UpArrow, body);
+        CHECK(reached == std::vector<u64>{14, 15, 13});
+        press(frame, ImGuiKey_UpArrow, body);
+        CHECK(reached == std::vector<u64>{14, 15, 13, 12});
+    }
+
+    TEST_CASE("table_view - #418 the arrow keys reach one row at a time, and has_keyboard() is false while typing") {
+        kit_test::kit_test_frame frame(TABLE_DISPLAY);
+        ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+        constexpr std::array<table_column, 1> COLUMNS = {{{.header = "Name", .track = {slot_kind::FILL}}}};
+        std::vector<usize> reached = {};
+        bool keys = false;
+        bool typing = false;
+        std::string text = "cell";
+        const std::function<void()> body = [&] {
+            {
+                table_view_props props = {};
+                props.columns = COLUMNS;
+                props.rows = 4;
+                props.size = math::vec2(400.0f, 300.0f);
+                props.selectable = true;
+                table_view table("table", props);
+                while (table.step()) {
+                    for (usize index = table.first(); index < table.last(); ++index) {
+                        const table_row row(table, index);
+                        if (row.reached()) {
+                            reached.push_back(index);
+                        }
+                        if (typing && index == 0) {
+                            (void) text_field("text", text, {}, row.cell(0));
+                        }
+                    }
+                }
+                keys = table.has_keyboard();
+            }
+            (void) button("other", {.label = "Other"}, rect::at(math::vec2(500.0f, 20.0f), math::vec2(80.0f, 24.0f)));
+        };
+        const auto press_key = [&](ImGuiKey which) {
+            kit_test::key(which, true);
+            frames(frame, body);
+            kit_test::key(which, false);
+            frames(frame, body, 2);
+        };
+        frames(frame, body, 2);
+        CHECK(keys);                    // ImGui gives a new window's first row the keyboard
+        CHECK(reached.empty());         // which moves nobody onto it
+        const math::vec2 at = items_of(frame, widget_kind::TABLE_ROW)[1].bounds.centre();
+        frame.set_mouse(at, false);
+        frames(frame, body);
+        frame.set_mouse(at, true);
+        frames(frame, body);
+        frame.set_mouse(at, false);
+        frames(frame, body, 2);
+        CHECK(keys);
+        CHECK(reached.empty());         // the click is a press, not the keyboard
+        press_key(ImGuiKey_DownArrow);
+        CHECK(reached == std::vector<usize>{2});
+        press_key(ImGuiKey_UpArrow);
+        press_key(ImGuiKey_UpArrow);
+        CHECK(reached == std::vector<usize>{2, 1, 0});
+        CHECK(keys);
+        // A field typed in inside the view, then a widget beside it.
+        typing = true;
+        frames(frame, body, 2);
+        const record_item *field = frame.kit().record().find("##text");
+        REQUIRE(field != nullptr);
+        ImGui::ActivateItemByID(field->id);
+        ImGui::GetCurrentContext()->NavNextActivateFlags = ImGuiActivateFlags_PreferInput;
+        frames(frame, body, 2);
+        REQUIRE(ImGui::GetActiveID() == field->id);
+        CHECK_FALSE(keys);
+        // Del is the text's, all of it selected as the edit starts, and never the view's, not even as it goes down.
+        kit_test::key(ImGuiKey_Delete, true);
+        frames(frame, body);
+        CHECK_FALSE(keys);
+        CHECK(frame.kit().edits().buffer().empty());
+        kit_test::key(ImGuiKey_Delete, false);
+        frames(frame, body);
+        CHECK_FALSE(keys);
+        press_key(ImGuiKey_Escape);
+        CHECK(text == "cell");
+        const record_item *other = frame.kit().record().find("other");
+        REQUIRE(other != nullptr);
+        const math::vec2 beside = other->bounds.centre();
+        frame.set_mouse(beside, false);
+        frames(frame, body);
+        frame.set_mouse(beside, true);
+        frames(frame, body);
+        frame.set_mouse(beside, false);
+        frames(frame, body, 2);
+        CHECK_FALSE(keys);
     }
 
     TEST_CASE("table_row - a row with a payload drags out carrying it, at rest while carried, none without one") {

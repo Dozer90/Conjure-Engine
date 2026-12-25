@@ -158,8 +158,8 @@ What you can do here:
   to them, stay in the tree. Letter case does not matter.
 - **Add an entity.** The **+** button in the panel's header (**Add an entity**) adds an entity named **Entity**. It
   goes under the selected entity, or at the root when nothing is selected.
-- **Delete.** Press Del while the tree has the keyboard to delete the selection. Del works only here: from anywhere
-  else, use **Edit > Delete selection**.
+- **Delete.** Press Del while the tree has the keyboard to delete the selection. In the Assets panel Del deletes the
+  selected file instead; from anywhere else, use **Edit > Delete selection**.
 
 Right-click a row for its menu:
 
@@ -358,7 +358,11 @@ Right-click a file for its menu:
 | **Create prefab** | makes a prefab from the model, beside it (models only; [Models and their prefabs](#models-and-their-prefabs)) |
 | **Instantiate** | adds an instance of the prefab to the scene (prefabs only) |
 | **Copy UUID** | copies the asset's UUID, to paste into an asset slot in the Inspector |
-| **Delete** | deletes the asset's file; **Undo** brings it back, unless [another file has taken its place](#files-you-changed-outside-the-editor) or the file was [too large to undo](#changes-too-large-to-undo) |
+| **Delete** (Del) | deletes the asset's file; **Undo** brings it back, unless [another file has taken its place](#files-you-changed-outside-the-editor) or the file was [too large to undo](#changes-too-large-to-undo) |
+
+Del does the same for the selected file while the list or the tiles have the keyboard, and leaves folders alone. A click
+gives them the keyboard, and the arrow keys then move the selection. **Edit > Delete selection** always means the
+entities selected in the scene.
 
 Deleting the file of the scene you have open asks first, in a **Delete open scene** dialog: **Close and delete**
 closes the scene and deletes its file. Undo restores the file but does not reopen the scene. You cannot delete the
@@ -1102,9 +1106,10 @@ The editor remembers how you arranged each project's panels, and opens the proje
 | Q, W, E, R | Select, Move, Rotate, Scale | Scene panel focused or under the pointer |
 | F | frame the selection | pointer over the Scene view |
 | F2 | rename the selected entity | Hierarchy |
-| Del | delete the selection | Hierarchy |
+| Del | delete the selection (Hierarchy); delete the selected file (Assets) | Hierarchy, Assets |
 | Enter | frame the entity (Hierarchy); open the asset (Assets) | Hierarchy, Assets |
 | arrow keys | move through the tree; Left and Right collapse and expand | Hierarchy |
+| arrow keys | move the selection through the files | Assets |
 | Alt+click | pin or unpin a value | Inspector, while playing or paused |
 
 Shortcuts wait while a dialog is open, and Q, W, E, R and F do nothing while you are typing in a field.

@@ -50,10 +50,15 @@ class CONJURE_API table_view final
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
 <tr><td>private</td><td><code class="signature">mColumns</code></td><td><code class="signature"><a href="../layout/kit-row-arrangement.html">row_arrangement</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mCursor</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-usize">usize</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mCursorFound</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mCursorId</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mCursorLost</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFinished</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFrame</code></td><td><code class="signature"><a href="../views.html">detail::view_frame</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mHeader</code></td><td><code class="signature"><a href="../layout/kit-rect.html">rect</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mId</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mKeyMoved</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mProps</code></td><td><code class="signature"><a href="kit-table-view-props.html">table_view_props</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mRowsBottom</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">0.0</span>f</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mRowsClip</code></td><td><code class="signature"><a href="../layout/kit-rect.html">rect</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
@@ -79,6 +84,12 @@ class CONJURE_API table_view final
 <div class="function-declaration" id="function-first-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../../engine/core/types.html#symbol-usize">usize</a> first() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 <p>The first row of the current run.</p>
+
+#### `has_keyboard` {#function-has-keyboard}
+
+<div class="function-declaration" id="function-has-keyboard-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> has_keyboard() <span class="k">const</span>;</code></pre></div>
+
+<p>True while the view has the keyboard, no text is typed and it is not disabled: the panel&#x27;s own keys for the selection (Delete) apply.</p>
 
 #### `last` {#function-last}
 
@@ -113,6 +124,10 @@ class CONJURE_API table_view final
 
 ### Private
 
+#### `begin_keyboard` {#function-begin-keyboard}
+
+<div class="function-declaration" id="function-begin-keyboard-1"><pre><code><span class="k">void</span> begin_keyboard();</code></pre></div>
+
 #### `draw_header` {#function-draw-header}
 
 <div class="function-declaration" id="function-draw-header-1"><pre><code><span class="k">void</span> draw_header();</code></pre></div>
@@ -120,6 +135,10 @@ class CONJURE_API table_view final
 #### `finish` {#function-finish}
 
 <div class="function-declaration" id="function-finish-1"><pre><code><span class="k">void</span> finish();</code></pre></div>
+
+#### `keep_keyboard` {#function-keep-keyboard}
+
+<div class="function-declaration" id="function-keep-keyboard-1"><pre><code><span class="k">void</span> keep_keyboard();</code></pre></div>
 
 #### `paint_divider` {#function-paint-divider}
 

@@ -1354,7 +1354,12 @@ As built (2026-11-17), the shell around the panels (code sweep F105, F107):
   Save Scene As holds another action (a waiting Quit), *Trust and open* is refused: nothing is recorded, the trust
   question stays up and says "Answer the question about the open scene first, or choose Don't open." (amended
   2026-12-11, code sweep F103).
-- **Deleting from the Assets panel (amended 2026-12-24, #382).** Delete on the open scene asks (D20). On an asset whose
+- **Deleting from the Assets panel (amended 2026-12-24, #382).** Del does what the menu's Delete does, for the selected
+  file while the list or the tiles have the keyboard; a folder it leaves alone. The arrow keys move the selection in
+  both, and the Scene and the Hierarchy take the keyboard with a drop, so Del never means a file that was just placed
+  (amended 2026-12-26, #418). A right click takes the keyboard to its file, so Del after the menu closed means that one.
+  When the selected file went, the first arrow key selects the one that took its place, so Del, an arrow and Del pass
+  over none. Delete on the open scene asks (D20). On an asset whose
   file is gone it removes the record: at once when nothing uses it, else after "Remove missing asset", which names the
   first eight scenes and prefabs of the refusal and how many more, and whose Remove sends `force`. When the open scene's
   own file is gone the question is "Remove open scene": the open scene is the only copy, Save writes the file back, and

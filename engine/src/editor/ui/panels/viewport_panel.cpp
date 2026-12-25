@@ -677,6 +677,7 @@ namespace conjure::editor::ui {
             const f32 width = tokens.px(kit::metric::OVERLINE);
             outline.stroke(picture.inset(width, width), kit::colour_token::DROP_LINE, 0.0f, width);
             if (kit::mouse_released(kit::mouse_button::LEFT)) {
+                kit::focus_window();        // from Assets, whose Del would delete the file just dropped
                 const bool twoD = context.current_view_mode() == editor_context::view_mode::TWO_D;
                 math::vec3 position = drop_position(context, (*mouse - picture.min) / mRectSize, twoD);
                 const f32 step = mGizmo.snap_translate();
