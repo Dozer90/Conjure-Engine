@@ -212,10 +212,9 @@ namespace conjure::editor {
                     outside += side < 0.0f ? 1u : 0u;
                 }
                 if (outside == corners.size()) {
-                    return false;       // an edge of the outline has the whole box on its far side
-                }
-                if (points.size() == 2 && inside == corners.size()) {
-                    return false;       // bounds seen end on are a line, whose two sides are both far
+                    // An edge of the outline has the whole box on its far side. Bounds seen end on are a line, which
+                    // comes round twice, once from each end, so either side of it is a far one.
+                    return false;
                 }
                 within = within && inside == corners.size();
             }

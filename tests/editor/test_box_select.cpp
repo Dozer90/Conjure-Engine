@@ -169,7 +169,9 @@ TEST_SUITE("editor/box_select") {
         CHECK(styles_of(line, view, area_of(math::vec2(-1.0f, 0.5f), math::vec2(1.0f, -0.5f))) == "IO");
         CHECK(styles_of(line, view, area_of(math::vec2(0.5f, 0.5f), math::vec2(1.0f, -0.5f))).empty());
         const box_candidate slanted = candidate(2, math::vec3(0.0f), math::vec3(0.0f, 2.0f, 1.0f), 45.0f);
+        // Within the line's own bounds, once on either side of it.
         CHECK(styles_of(slanted, view, area_of(math::vec2(0.5f, 1.2f), math::vec2(1.0f, 0.6f))).empty());
+        CHECK(styles_of(slanted, view, area_of(math::vec2(-1.0f, -0.6f), math::vec2(-0.5f, -1.2f))).empty());
         CHECK(styles_of(slanted, view, area_of(math::vec2(-1.0f, 1.2f), math::vec2(-0.5f, 0.6f))) == "I");
     }
 
