@@ -62,4 +62,10 @@ TEST_SUITE("core/hash") {
         CHECK(hash::combine(0, 0) != 0);
         CHECK(hash::combine(1, 2) != hash::combine(1, 3));
     }
+
+    TEST_CASE("hash - combine keeps the values that saved prefab instances were made with") {
+        CHECK(hash::combine(0, 0) == 0x9E3779B97F4A7C15ull);
+        CHECK(hash::combine(1, 2) == 0x9E3779B97F4A8C16ull);
+        CHECK(hash::combine(hash::fnv1a64("a"), hash::fnv1a64("b")) == 0x393583666A74A00Eull);
+    }
 }

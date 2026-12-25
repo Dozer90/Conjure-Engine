@@ -80,7 +80,10 @@ namespace conjure::core::hash {
     /// Combines two 64-bit hashes order-dependently (boost::hash_combine style with a 64-bit mix).
     /// </summary>
     [[nodiscard]] constexpr u64 combine(u64 seed, u64 value) noexcept {
-        // Golden-ratio constant and shifts from the 64-bit variant of hash_combine.
+        // Golden-ratio constant and shifts from the 64-bit variant of hash_combine. The guids of a prefab instance's
+        // members come from it and are saved in scenes, so its values never change. It carries few bits downwards: a
+        // hasher that packs a field above the low bits mixes once more, unless its table does (core::flat_hash_map
+        // does; MSVC's std::unordered_map chooses the bucket by the low bits alone).
         return seed ^ (value + 0x9E3779B97F4A7C15ull + (seed << 12) + (seed >> 4));
     }
 }
