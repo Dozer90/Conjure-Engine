@@ -13,12 +13,14 @@
 #include "conjure/audio/clip.h"
 #include "conjure/audio/clip_asset.h"
 #include "conjure/audio/components.h"
+#include "conjure/audio/null_backend.h"
 #include "conjure/audio/voice.h"
 #include "conjure/core/log.h"
 #include "conjure/core/math.h"
 #include "conjure/core/string_id.h"
 #include "conjure/core/types.h"
 #include "conjure/core/uuid.h"
+#include "conjure/ecs/command_buffer.h"
 #include "conjure/ecs/component_registry.h"
 #include "conjure/ecs/world.h"
 #include "conjure/engine/application.h"
@@ -28,9 +30,11 @@
 #include "engine/subsystems/audio_components.h"
 #include "engine/subsystems/audio_subsystem.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -38,7 +42,9 @@
 // audio_subsystem (docs/design/06_engine_loop.md 3.4 step 11, 09 R50/R52): the settings mapping, the
 // component registration whatever the enabled flag says, and engine.audio_sync consuming playback requests,
 // publishing the listener and clearing stale state on the null backend, and the ownership of component
-// voices: every voice a source started is given back when it ends, is replaced or loses its component.
+// voices: every voice a source started is given back when it ends, is replaced, is switched off or loses its
+// component. A source that is switched off is silent and starts over when it is on again; listeners of which none
+// is on make everything silent.
 
 using namespace conjure;
 using namespace conjure::engine;
@@ -169,7 +175,73 @@ namespace {
             REQUIRE(found != nullptr);
             return *found;
         }
+
+        /// <summary>
+        /// A named entity with an audio_listener of that gain.
+        /// </summary>
+        [[nodiscard]] ecs::entity add_listener(std::string_view name, f32 gain = 1.0f) {
+            const core::result<ecs::entity> entity = app.context().scenes->active().create_entity(
+              core::string_id::intern(name)
+            );
+            CONJURE_REQUIRE_OK(entity);
+            audio::audio_listener listener = {};
+            listener.gain = gain;
+            CONJURE_REQUIRE_OK(app.context().world->add<audio::audio_listener>(entity.value(), listener));
+            return entity.value();
+        }
+
+        /// <summary>
+        /// Switches a component of an entity on or off.
+        /// </summary>
+        template <typename ComponentType>
+        void enable(ecs::entity entity, bool enabled) {
+            const ecs::component_id id = app.context().components->id_of<ComponentType>();
+            CONJURE_REQUIRE_OK(app.context().world->set_component_enabled(entity, id, enabled));
+        }
+
+        void step(u32 frames = 1) {
+            for (u32 frame = 0; frame < frames; ++frame) {
+                CONJURE_REQUIRE_OK(app.step_frame());
+            }
+        }
+
+        /// <summary>
+        /// Whether anything can be heard: the null backend's output once the components' state has reached the
+        /// mixer and its short ramps are over.
+        /// </summary>
+        [[nodiscard]] bool heard() {
+            step(2);
+            audio::null_backend *backend = app.context().audio->null_backend_instance();
+            REQUIRE(backend != nullptr);
+            backend->set_capture_frames(480);
+            backend->render_frames(960);
+            const std::span<const f32> samples = backend->captured();
+            const bool sounds = std::any_of(samples.begin(), samples.end(), [](f32 sample) {
+                return std::abs(sample) > 1.0e-4f;
+            });
+            backend->set_capture_frames(0);
+            return sounds;
+        }
+
+        /// <summary>
+        /// A looping voice of no component, as a one-shot a script plays has none. The case ends it.
+        /// </summary>
+        void play_directly() {
+            audio::play_params params = {};
+            params.loop = true;
+            const assets::asset_ref<audio::audio_clip> direct = app.context().assets->bind<audio::audio_clip>(clipId);
+            CONJURE_REQUIRE_OK(app.context().audio->play(direct, params));
+        }
     };
+
+    constexpr std::string_view SILENCE = "nothing is heard until one is";
+
+    [[nodiscard]] usize count_warnings(const log_capture &logs, std::string_view text) {
+        const std::vector<std::string> warnings = logs.messages(core::log_level::WARN);
+        return static_cast<usize>(std::count_if(warnings.begin(), warnings.end(), [text](const std::string &line) {
+            return line.find(text) != std::string::npos;
+        }));
+    }
 }
 
 TEST_SUITE("engine/audio_subsystem") {
@@ -564,5 +636,360 @@ TEST_SUITE("engine/audio_subsystem") {
         CHECK_FALSE(engine.is_valid(copyVoice));
         CHECK(engine.is_playing(originalVoice));
         CHECK(fixture.subsystem->owned_voice_count() == 1);
+    }
+
+    TEST_CASE("audio_subsystem - sources and listeners can be switched off") {
+        engine_config config = engine_test::inline_config();
+        config.audio.enabled = false;
+        application app(engine_test::make_desc(config));
+        CONJURE_REQUIRE_OK(app.initialise());
+        const ecs::component_registry &registry = *app.context().components;
+        CHECK(registry.info(registry.id_of<audio::audio_source>()).is_switchable());
+        CHECK(registry.info(registry.id_of<audio::audio_listener>()).is_switchable());
+        app.shutdown();
+    }
+
+    TEST_CASE("audio_subsystem - a source that is switched off is silent and starts over when it is on again") {
+        audio_fixture fixture = {};
+        audio::audio_engine &engine = *fixture.app.context().audio;
+
+        SUBCASE("play on start: from the beginning") {
+            const ecs::entity music = fixture.add_source("music", [](audio::audio_source &source) {
+                source.loop = true;
+            });
+            fixture.step(4);
+            const audio::voice_id before = fixture.source(music).handle.voice;
+            REQUIRE(engine.is_playing(before));
+            REQUIRE(engine.voice(before)->cursorFrames > 0);
+
+            // The voice goes at once, not at the next frame, and the component keeps no trace of it.
+            fixture.enable<audio::audio_source>(music, false);
+            CHECK(fixture.subsystem->owned_voice_count() == 0);
+            CHECK_FALSE(fixture.source(music).isPlaying);
+            CHECK_FALSE(fixture.heard());
+            CHECK(fixture.source(music).handle == audio::source_handle{});
+            fixture.step(8);
+            CHECK_FALSE(engine.is_valid(before));
+
+            fixture.enable<audio::audio_source>(music, true);
+            fixture.step();
+            const audio::voice_id after = fixture.source(music).handle.voice;
+            CHECK(fixture.source(music).isPlaying);
+            REQUIRE(engine.is_playing(after));
+            CHECK(after != before);
+            CHECK(engine.voice(after)->cursorFrames == 0);
+            CHECK(fixture.heard());
+        }
+        SUBCASE("without play on start: silent until it is played") {
+            const ecs::entity radio = fixture.add_source("radio", [](audio::audio_source &source) {
+                source.loop = true;
+                source.playOnStart = false;
+                source.playbackRequest = audio::audio_playback_request::PLAY;
+            });
+            fixture.step();
+            REQUIRE(fixture.source(radio).isPlaying);
+            fixture.enable<audio::audio_source>(radio, false);
+            fixture.step();
+            fixture.enable<audio::audio_source>(radio, true);
+            CHECK_FALSE(fixture.heard());
+            CHECK(fixture.subsystem->owned_voice_count() == 0);
+            fixture.source(radio).playbackRequest = audio::audio_playback_request::PLAY;
+            CHECK(fixture.heard());
+            CHECK(fixture.source(radio).isPlaying);
+        }
+        SUBCASE("a sound that had ended starts again too") {
+            const ecs::entity beep = fixture.add_source("beep", [](audio::audio_source &) {});
+            fixture.step(30);
+            REQUIRE_FALSE(fixture.source(beep).isPlaying);
+            REQUIRE(fixture.source(beep).handle.started_once());
+            fixture.enable<audio::audio_source>(beep, false);
+            SUBCASE("a frame later") {
+                fixture.step();
+            }
+            SUBCASE("in the same frame") {}
+            fixture.enable<audio::audio_source>(beep, true);
+            fixture.step();
+            CHECK(fixture.subsystem->stats().voicesStarted == 1);
+            CHECK(fixture.source(beep).isPlaying);
+        }
+        SUBCASE("off from the start: it plays once it is switched on") {
+            const ecs::entity late = fixture.add_source("late", [](audio::audio_source &source) {
+                source.loop = true;
+            });
+            fixture.enable<audio::audio_source>(late, false);
+            fixture.step(3);
+            CHECK(engine.active_voice_count() == 0);
+            fixture.enable<audio::audio_source>(late, true);
+            CHECK(fixture.heard());
+        }
+        SUBCASE("a copy of a playing source that is off lets the original play on") {
+            const ecs::entity original = fixture.add_source("original", [](audio::audio_source &source) {
+                source.loop = true;
+            });
+            fixture.step();
+            const audio::voice_id voice = fixture.source(original).handle.voice;
+            const audio::audio_source bytes = fixture.source(original);
+            const ecs::entity copy = fixture.add_source("copy", [&bytes](audio::audio_source &source) {
+                source = bytes;
+            });
+            fixture.enable<audio::audio_source>(copy, false);
+            fixture.step(3);
+            CHECK(engine.is_playing(voice));
+            CHECK(fixture.subsystem->owned_voice_count() == 1);
+        }
+    }
+
+    TEST_CASE("audio_subsystem - off and on in one frame starts a sound again, in one command buffer it plays on") {
+        audio_fixture fixture = {};
+        audio::audio_engine &engine = *fixture.app.context().audio;
+        ecs::world &world = *fixture.app.context().world;
+        const ecs::entity music = fixture.add_source("music", [](audio::audio_source &source) {
+            source.loop = true;
+        });
+        fixture.step(3);
+        const audio::voice_id before = fixture.source(music).handle.voice;
+        REQUIRE(engine.is_playing(before));
+        const ecs::component_id sourceId = world.registry().id_of<audio::audio_source>();
+        SUBCASE("called directly") {
+            fixture.enable<audio::audio_source>(music, false);
+            fixture.enable<audio::audio_source>(music, true);
+            fixture.step();
+            CHECK(fixture.source(music).handle.voice != before);
+            CHECK(fixture.source(music).isPlaying);
+        }
+        SUBCASE("recorded together") {
+            ecs::command_buffer commands(world);
+            commands.set_component_enabled(music, sourceId, false);
+            commands.set_component_enabled(music, sourceId, true);
+            CHECK(world.flush(commands).skipped == 0);
+            fixture.step();
+            CHECK(fixture.source(music).handle.voice == before);
+            CHECK(engine.is_playing(before));
+        }
+        CHECK(fixture.subsystem->owned_voice_count() == 1);
+    }
+
+    TEST_CASE("audio_subsystem - a one-shot source that is switched off has not finished") {
+        audio_fixture fixture = {};
+        ecs::world &world = *fixture.app.context().world;
+        const ecs::entity once = fixture.add_source("once", [](audio::audio_source &source) {
+            source.oneShot = true;
+        });
+        fixture.step();
+        REQUIRE(fixture.source(once).isPlaying);
+        fixture.enable<audio::audio_source>(once, false);
+        fixture.step(30);
+        REQUIRE(world.is_alive(once));
+        // On again it plays from the beginning, to its end this time.
+        fixture.enable<audio::audio_source>(once, true);
+        fixture.step();
+        REQUIRE(world.is_alive(once));
+        CHECK(fixture.source(once).isPlaying);
+        fixture.step(30);
+        CHECK_FALSE(world.is_alive(once));
+    }
+
+    TEST_CASE("audio_subsystem - play on a source that is off does nothing but say so") {
+        log_capture logs = {};
+        audio_fixture fixture = {};
+        ecs::world &world = *fixture.app.context().world;
+        const ecs::entity radio = fixture.add_source("radio", [](audio::audio_source &source) {
+            source.loop = true;
+            source.playOnStart = false;
+        });
+        fixture.enable<audio::audio_source>(radio, false);
+        constexpr std::string_view DROPPED = "'radio' is asked to play, but its audio_source is switched off";
+
+        SUBCASE("the request is dropped with one WARN and doesn't wait for the switch") {
+            fixture.source(radio).playbackRequest = audio::audio_playback_request::PLAY;
+            fixture.step(3);
+            CHECK(fixture.source(radio).playbackRequest == audio::audio_playback_request::NONE);
+            CHECK(count_warnings(logs, DROPPED) == 1);
+            CHECK(fixture.app.context().audio->active_voice_count() == 0);
+            fixture.enable<audio::audio_source>(radio, true);
+            CHECK_FALSE(fixture.heard());
+        }
+        SUBCASE("the other requests are dropped without a word") {
+            fixture.source(radio).playbackRequest = audio::audio_playback_request::STOP;
+            fixture.step();
+            CHECK(fixture.source(radio).playbackRequest == audio::audio_playback_request::NONE);
+            CHECK(logs.count(core::log_level::WARN) == 0);
+        }
+        SUBCASE("switched on and played") {
+            fixture.enable<audio::audio_source>(radio, true);
+            fixture.source(radio).playbackRequest = audio::audio_playback_request::PLAY;
+            CHECK(fixture.heard());
+            CHECK(count_warnings(logs, DROPPED) == 0);
+        }
+        SUBCASE("switched on in a command buffer and played before it is applied") {
+            ecs::command_buffer commands(world);
+            commands.set_component_enabled(radio, world.registry().id_of<audio::audio_source>(), true);
+            fixture.source(radio).playbackRequest = audio::audio_playback_request::PLAY;
+            CHECK(world.flush(commands).skipped == 0);
+            CHECK(fixture.heard());
+            CHECK(count_warnings(logs, DROPPED) == 0);
+        }
+    }
+
+    TEST_CASE("audio_subsystem - play on a source that is off is told once until the source is on again") {
+        log_capture logs = {};
+        audio_fixture fixture = {};
+        const auto add_silent = [&fixture](std::string_view name) {
+            const ecs::entity added = fixture.add_source(name, [](audio::audio_source &source) {
+                source.playOnStart = false;
+            });
+            fixture.enable<audio::audio_source>(added, false);
+            return added;
+        };
+        const auto ask = [&fixture](ecs::entity target, u32 frames) {
+            for (u32 frame = 0; frame < frames; ++frame) {
+                fixture.source(target).playbackRequest = audio::audio_playback_request::PLAY;
+                fixture.step();
+            }
+        };
+        constexpr std::string_view RADIO = "'radio' is asked to play";
+        constexpr std::string_view SIREN = "'siren' is asked to play";
+        const ecs::entity radio = add_silent("radio");
+        const ecs::entity siren = add_silent("siren");
+        ask(radio, 100);
+        CHECK(count_warnings(logs, RADIO) == 1);
+        CHECK(count_warnings(logs, "This is said once until it is on again.") == 1);
+        ask(siren, 10);
+        ask(radio, 10);
+        CHECK(count_warnings(logs, RADIO) == 1);
+        CHECK(count_warnings(logs, SIREN) == 1);
+
+        SUBCASE("on for some frames in between") {
+            fixture.enable<audio::audio_source>(radio, true);
+            fixture.step(3);
+            fixture.enable<audio::audio_source>(radio, false);
+            ask(radio, 10);
+            ask(siren, 10);
+            CHECK(count_warnings(logs, RADIO) == 2);
+            CHECK(count_warnings(logs, SIREN) == 1);
+        }
+        SUBCASE("on and off between two frames") {
+            fixture.enable<audio::audio_source>(radio, true);
+            fixture.enable<audio::audio_source>(radio, false);
+            ask(radio, 10);
+            CHECK(count_warnings(logs, RADIO) == 2);
+        }
+        SUBCASE("in the next run of the game, which starts with a scene that is loaded again") {
+            fixture.app.context().scenes->active().clear();
+            ask(add_silent("radio"), 10);
+            CHECK(count_warnings(logs, RADIO) == 2);
+        }
+    }
+
+    TEST_CASE("audio_subsystem - the first listener that is on hears") {
+        audio_fixture fixture = {};
+        audio::audio_engine &engine = *fixture.app.context().audio;
+        const ecs::entity first = fixture.add_listener("first", 0.5f);
+        const ecs::entity second = fixture.add_listener("second", 0.25f);
+        fixture.step();
+        CHECK(engine.listener().gain == 0.5f);
+        fixture.enable<audio::audio_listener>(first, false);
+        fixture.step();
+        CHECK(fixture.subsystem->stats().listenerSeen);
+        CHECK(engine.listener().gain == 0.25f);
+        fixture.enable<audio::audio_listener>(second, false);
+        fixture.enable<audio::audio_listener>(first, true);
+        fixture.step();
+        CHECK(engine.listener().gain == 0.5f);
+    }
+
+    TEST_CASE("audio_subsystem - nothing is heard while there are listeners and none of them is on") {
+        log_capture logs = {};
+        audio_fixture fixture = {};
+        audio::audio_engine &engine = *fixture.app.context().audio;
+        ecs::world &world = *fixture.app.context().world;
+        const ecs::entity ears = fixture.add_listener("ears", 0.5f);
+        const ecs::entity spare = fixture.add_listener("spare", 0.25f);
+        CONJURE_UNUSED(fixture.add_source("music", [](audio::audio_source &source) {
+            source.loop = true;
+        }));
+        fixture.play_directly();
+        fixture.enable<audio::audio_listener>(spare, false);
+        REQUIRE(fixture.heard());
+        REQUIRE(count_warnings(logs, SILENCE) == 0);
+
+        fixture.enable<audio::audio_listener>(ears, false);
+        CHECK_FALSE(fixture.heard());
+        CHECK_FALSE(fixture.subsystem->stats().listenerSeen);
+        // The sounds play on unheard, and one that starts now is no louder.
+        CHECK(engine.active_voice_count() == 2);
+        CONJURE_UNUSED(fixture.add_source("later", [](audio::audio_source &source) {
+            source.loop = true;
+        }));
+        CHECK_FALSE(fixture.heard());
+        CHECK(count_warnings(logs, SILENCE) == 1);
+
+        // Whatever ends it leaves no silence behind.
+        SUBCASE("one is switched on") {
+            fixture.enable<audio::audio_listener>(spare, true);
+            CHECK(fixture.heard());
+            CHECK(engine.listener().gain == 0.25f);
+        }
+        SUBCASE("the listeners are destroyed: heard as before the silence") {
+            CONJURE_REQUIRE_OK(world.destroy_entity(ears));
+            CHECK_FALSE(fixture.heard());
+            CONJURE_REQUIRE_OK(world.remove<audio::audio_listener>(spare));
+            CHECK(fixture.heard());
+            CHECK(engine.listener().gain == 0.5f);
+        }
+        SUBCASE("the world is cleared, as a scene that is loaded or restored does") {
+            world.clear();
+            CHECK(fixture.heard());
+            CHECK(engine.listener().gain == 0.5f);
+        }
+        engine.stop_all();
+        fixture.step(3);
+    }
+
+    TEST_CASE("audio_subsystem - a listener whose 'active' is false is no listener that is on") {
+        log_capture logs = {};
+        audio_fixture fixture = {};
+        const ecs::entity ears = fixture.add_listener("ears");
+        CONJURE_UNUSED(fixture.add_source("music", [](audio::audio_source &source) {
+            source.loop = true;
+        }));
+        REQUIRE(fixture.heard());
+        audio::audio_listener *listener = fixture.app.context().world->get<audio::audio_listener>(ears);
+        REQUIRE(listener != nullptr);
+        listener->active = false;
+        CHECK_FALSE(fixture.heard());
+        CHECK(count_warnings(logs, SILENCE) == 1);
+        listener->active = true;
+        CHECK(fixture.heard());
+    }
+
+    TEST_CASE("audio_subsystem - the silence is told once in every run of the game, never while editing") {
+        // The editor's states: it holds the starts back unless the game runs, and pauses the engine with the game.
+        log_capture logs = {};
+        audio_fixture fixture = {};
+        engine_context &context = fixture.app.context();
+        const ecs::entity ears = fixture.add_listener("ears");
+        context.audioStartsHeld = true;
+        fixture.enable<audio::audio_listener>(ears, false);
+        fixture.step(3);
+        CHECK(count_warnings(logs, SILENCE) == 0);
+        // Play.
+        context.audioStartsHeld = false;
+        fixture.step(3);
+        CHECK(count_warnings(logs, SILENCE) == 1);
+        // Pause and resume.
+        context.audioStartsHeld = true;
+        context.audio->set_paused(true);
+        fixture.step(3);
+        context.audioStartsHeld = false;
+        context.audio->set_paused(false);
+        fixture.step(3);
+        CHECK(count_warnings(logs, SILENCE) == 1);
+        // Stop, and play again.
+        context.audioStartsHeld = true;
+        fixture.step(3);
+        context.audioStartsHeld = false;
+        fixture.step(3);
+        CHECK(count_warnings(logs, SILENCE) == 2);
     }
 }
