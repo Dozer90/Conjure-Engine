@@ -3,6 +3,7 @@
 // A box costs FreeType less than a CJK outline, so these figures measure the pool, the jobs and the packing more than
 // the outlines. The work of every measured frame is counted afterwards: a frame that found its glyphs cached fails.
 
+#include "conjure/testing/doctest.h"
 #include "conjure/testing/truetype_builder.h"
 
 #include "conjure/bench/benchmark.h"
@@ -36,6 +37,9 @@ namespace {
     /// </summary>
     class text_pool_fixture {
         private:
+            // The font builder checks its options with REQUIRE, and this program runs no test case: without a context
+            // to report to, doctest reads through a null pointer even when the check holds.
+            doctest::Context mAsserts{};
             core::dynamic_library mLibrary = {};
             bool mInstalled = false;
 
@@ -45,7 +49,9 @@ namespace {
             std::string failure = {};       // why initialise() failed
 
         public:
-            text_pool_fixture() = default;
+            text_pool_fixture() {
+                mAsserts.setAsDefaultForAssertsOutOfTestCases();
+            }
 
             ~text_pool_fixture() {
                 if (mInstalled) {

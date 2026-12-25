@@ -75,7 +75,12 @@ namespace conjure::text {
                 const u64 packed = static_cast<u64>(key.sizeQuarterPx) | (static_cast<u64>(key.glyph) << 16)
                                    | (static_cast<u64>(key.outlineQuarterPx) << 32) | (static_cast<u64>(key.face) << 48)
                                    | (static_cast<u64>(key.phase) << 56);
-                return static_cast<usize>(core::hash::combine(key.family, packed));
+                // combine() leaves the glyph out of the low bits, and MSVC's containers choose the bucket by those
+                // alone: every glyph of a font and size would share one. A multiplication carries bits upwards only,
+                // so the high half is folded down on both sides of it.
+                u64 mixed = core::hash::combine(key.family, packed);
+                mixed = (mixed ^ (mixed >> 32)) * 0x9E3779B97F4A7C15ull;
+                return static_cast<usize>(mixed ^ (mixed >> 32));
             }
         };
 
