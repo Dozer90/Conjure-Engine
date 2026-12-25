@@ -68,10 +68,13 @@ namespace {
     /// Takes into a row's mirror what the pull wrote into the component, and nothing else: a field a system
     /// wrote after the push has to differ from the mirror still when the next push compares the two (#349).
     /// </summary>
-    void mirror_pulled_fields(rigid_body &mirror, const rigid_body &pulled) noexcept {
+    void mirror_pulled_fields(body_record &row, const rigid_body &pulled) noexcept {
+        rigid_body &mirror = row.mirror;
         mirror.linearVelocity = pulled.linearVelocity;
         mirror.angularVelocity = pulled.angularVelocity;
         mirror.isSleeping = pulled.isSleeping;
+        row.showsMoveLinear = row.moveExpiresLinear;
+        row.showsMoveAngular = row.moveExpiresAngular;
     }
 
     /// <summary>
@@ -169,6 +172,7 @@ void physics_world::push_transforms(f32 fixedDeltaTime, ecs::command_buffer *def
     s.pushRunning = true;
 
     // R6: the previous step's span dies here.
+    s.contactPhase = contact_phase::IDLE;
     s.events.clear();
     s.eventKeys.clear();
     s.stats.contactEvents = 0;
@@ -271,6 +275,7 @@ void physics_world::step(f32 fixedDeltaTime) {
         }
     }
     s.report_scratch_overflow();
+    s.contactPhase = contact_phase::AFTER_STEP;
     s.stats.stepMicroseconds = microseconds_since(start);
 }
 
@@ -444,9 +449,11 @@ void physics_world::state::push_changed_components(ecs::command_buffer &deferred
                 // A velocity written into the component is the caller's: the move it follows no longer ends it.
                 if (body.linearVelocity != row->mirror.linearVelocity) {
                     row->moveExpiresLinear = false;
+                    row->showsMoveLinear = false;
                 }
                 if (body.angularVelocity != row->mirror.angularVelocity) {
                     row->moveExpiresAngular = false;
+                    row->showsMoveAngular = false;
                 }
                 if (!row->movesWithTransform) {
                     // A kinematic body started with a velocity leaves what rests on it behind like one that
@@ -747,7 +754,11 @@ void physics_world::state::apply_commands(f32 fixedDeltaTime) {
                     note_kinematic_start(*row, glm::length(command.vectorA), -1.0f);   // as in visitBody (#348)
                 }
                 bodies.SetLinearVelocity(id, jolt::to_jolt(command.vectorA));
-                row->mirror.linearVelocity = command.vectorA;
+                // A native command changes Jolt alone. While the component still shows a one-step
+                // move, keep its published value for the switch observer until the pull replaces it.
+                if (!row->showsMoveLinear) {
+                    row->mirror.linearVelocity = command.vectorA;
+                }
                 row->moveExpiresLinear = false;   // queued after a move: the caller's velocity stays
                 break;
             case body_command::kind::SET_ANGULAR_VELOCITY:
@@ -755,7 +766,9 @@ void physics_world::state::apply_commands(f32 fixedDeltaTime) {
                     note_kinematic_start(*row, -1.0f, glm::length(command.vectorA));
                 }
                 bodies.SetAngularVelocity(id, jolt::to_jolt(command.vectorA));
-                row->mirror.angularVelocity = command.vectorA;
+                if (!row->showsMoveAngular) {
+                    row->mirror.angularVelocity = command.vectorA;
+                }
                 row->moveExpiresAngular = false;
                 break;
             case body_command::kind::TELEPORT: {
@@ -769,8 +782,13 @@ void physics_world::state::apply_commands(f32 fixedDeltaTime) {
                 note_support_change(before, support_state_of(*row));
                 if (row->motion != motion_type::STATIC) {
                     bodies.SetLinearAndAngularVelocity(id, JPH::Vec3::sZero(), JPH::Vec3::sZero());
-                    row->mirror.linearVelocity = math::vec3(0.0f);
-                    row->mirror.angularVelocity = math::vec3(0.0f);
+                    // As for a velocity command, the pull has yet to publish the stop.
+                    if (!row->showsMoveLinear) {
+                        row->mirror.linearVelocity = math::vec3(0.0f);
+                    }
+                    if (!row->showsMoveAngular) {
+                        row->mirror.angularVelocity = math::vec3(0.0f);
+                    }
                     row->movingLinear = false;
                     row->movingAngular = false;
                 }
@@ -1013,7 +1031,7 @@ void physics_world::state::pull_chunk(ecs::chunk_view &chunk) {
         body.linearVelocity = jolt::from_jolt(joltBody->GetLinearVelocity());
         body.angularVelocity = jolt::from_jolt(joltBody->GetAngularVelocity());
         body.isSleeping = !awakeNow;
-        mirror_pulled_fields(row->mirror, body);
+        mirror_pulled_fields(*row, body);
 
         locals[index].position = current.position;
         locals[index].rotation = current.rotation;
@@ -1072,7 +1090,7 @@ void physics_world::state::pull_parented_rows() {
         body->linearVelocity = jolt::from_jolt(joltBody->GetLinearVelocity());
         body->angularVelocity = jolt::from_jolt(joltBody->GetAngularVelocity());
         body->isSleeping = !awakeNow;
-        mirror_pulled_fields(row.mirror, *body);
+        mirror_pulled_fields(row, *body);
         write_local_pose(row.entity, current);
     }
 }

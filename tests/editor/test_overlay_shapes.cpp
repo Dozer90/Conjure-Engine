@@ -22,6 +22,7 @@
     #include "conjure/assets/asset_ref.h"
     #include "conjure/assets/asset_slot.h"
     #include "conjure/physics/collision_mesh_asset.h"
+    #include "conjure/physics/physics_world.h"
 #endif
 
 #include <array>
@@ -517,6 +518,37 @@ TEST_SUITE("editor/overlay_shapes") {
     }
 
 #if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+
+    TEST_CASE("regression - #428 the Scene overlay agrees with physics when a parent or child is off") {
+        editor_test::headless_editor editor = {};
+        const std::string parent = editor.create_entity("Parent");
+        const std::string child = editor.create_entity("Child", parent);
+        (void) editor.ok("component.add", core::json::object({{"entity", parent}, {"type", "box_collider"}}));
+        (void) editor.ok("component.add", core::json::object({{"entity", child}, {"type", "sphere_collider"}}));
+        physics::physics_world &simulation = CONJURE_REQUIRE_NOT_NULL(editor.context().physics());
+        convex_hull_cache hulls = {};
+        const auto check = [&](bool showBox, bool showSphere) {
+            editor.pump(1);
+            simulation.push_transforms(1.0f / 60.0f);
+            recording_sink sink = {};
+            const overlay_walk walk = emit_colliders(editor.scene(), hulls, sink);
+            CHECK(walk.complete);
+            CHECK(walk.shapes == simulation.body_count());
+            CHECK(sink.count(overlay_mark::COLLIDER) ==
+              (showBox ? 12u : 0u) + (showSphere ? 3 * OVERLAY_CIRCLE_SEGMENTS : 0u));
+        };
+        const auto toggle = [&](const std::string &guid, bool enabled) {
+            (void) editor.ok("entity.set_enabled", core::json::object({{"entity", guid}, {"enabled", enabled}}));
+        };
+        check(true, true);
+        toggle(parent, false);
+        check(false, false);
+        toggle(child, false);
+        toggle(parent, true);
+        check(true, false);
+        toggle(child, true);
+        check(true, true);
+    }
 
     TEST_CASE("emit_colliders - each collider at its entity's transform and its own offset, a trigger's apart") {
         editor_test::headless_editor editor = {};
