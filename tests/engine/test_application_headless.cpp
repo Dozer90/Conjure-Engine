@@ -6,6 +6,7 @@
 #include "conjure/testing/temp_directory.h"
 #include "engine_test_support.h"
 
+#include "conjure/assets/asset_cache.h"
 #include "conjure/assets/asset_cooker.h"
 #include "conjure/assets/asset_database.h"
 #include "conjure/assets/asset_importer.h"
@@ -13,6 +14,7 @@
 #include "conjure/assets/asset_meta.h"
 #include "conjure/assets/asset_pack.h"
 #include "conjure/assets/asset_types.h"
+#include "conjure/assets/assets_error.h"
 #include "conjure/assets/binary_asset.h"
 #include "conjure/core/event_bus.h"
 #include "conjure/core/file_lock.h"
@@ -58,6 +60,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <filesystem>
 #include <format>
 #include <fstream>
@@ -566,6 +569,93 @@ TEST_SUITE("engine/application_headless") {
         CHECK(app.context().filesystem->exists("assets://scenes/start.scene.json"));
         CHECK(app.run() == 0);
         CHECK(app.time().frameIndex == 5);
+    }
+
+    TEST_CASE("regression - #366 a headless load remembers same-size cache damage across a restart") {
+        temp_directory directory("headless_corrupt");
+        const project loaded = engine_test::write_project(directory.path(), "cache");
+        constexpr std::string_view DATA = "the river";
+        write_text(loaded.assets_directory() / "level.bytes", DATA);
+        assets::asset_id id = {};
+        const auto damage = [&](const assets::asset_database &database) {
+            const auto &cache = CONJURE_REQUIRE_NOT_NULL(database.cache());
+            const std::string path = cache.blob_path(id);
+            auto bytes = cache.vfs().read_file(path);
+            CONJURE_REQUIRE_OK(bytes);
+            REQUIRE_FALSE(bytes->empty());
+            bytes->back() ^= std::byte{1};
+            CONJURE_REQUIRE_OK(cache.vfs().write_file(path, *bytes));
+            CONJURE_REQUIRE_OK(cache.read_header(id));
+            CONJURE_CHECK_ERROR(cache.read(id), assets::assets_error::CACHE_CORRUPT);
+        };
+        const auto failLoad = [&](application &app, bool queued) {
+            auto &manager = CONJURE_REQUIRE_NOT_NULL(app.context().assets);
+            log_capture logs = {};
+            if (queued) {
+                const auto held = manager.load(id);
+                manager.flush();
+                CHECK(held.state() == assets::asset_state::FAILED);
+            }
+            CONJURE_CHECK_ERROR(manager.load_blocking(id), assets::assets_error::CACHE_CORRUPT);
+            CONJURE_CHECK_ERROR(manager.load_blocking(id), assets::assets_error::CACHE_CORRUPT);
+            CHECK(logs.count(core::log_level::WARN) == 1);
+            CHECK(logs.contains(core::log_level::WARN, id.to_string()));
+            CHECK(logs.count(core::log_level::ERR) == 0);
+        };
+        bool queued = false;
+        bool deferred = false;
+        bool damagedAgain = false;
+        SUBCASE("blocking load and shutdown before an update") {}
+        SUBCASE("queued load and a deferred import at the next start") {
+            queued = true;
+            deferred = true;
+        }
+        SUBCASE("fresh damage after a repair waits for the following start") {
+            damagedAgain = true;
+        }
+        {
+            const auto desc = project_desc(loaded, 0);
+            REQUIRE_FALSE(desc.config.assets.hotReload);
+            application app(desc);
+            CONJURE_REQUIRE_OK(app.initialise());
+            auto &database = CONJURE_REQUIRE_NOT_NULL(app.context().assetDatabase);
+            const auto found = database.find_by_path("assets://level.bytes");
+            REQUIRE(found.has_value());
+            id = *found;
+            CHECK_FALSE(database.is_stale(id));
+            damage(database);
+            failLoad(app, queued);
+            CHECK(database.is_stale(id));
+            app.shutdown();
+        }
+        {
+            application app(deferred ? deferring_desc(loaded) : project_desc(loaded, 0));
+            CONJURE_REQUIRE_OK(app.initialise());
+            auto &database = CONJURE_REQUIRE_NOT_NULL(app.context().assetDatabase);
+            CHECK(database.find_by_path("assets://level.bytes") == id);
+            CHECK(database.is_import_deferred(id) == deferred);
+            if (damagedAgain) {
+                CONJURE_REQUIRE_OK(CONJURE_REQUIRE_NOT_NULL(database.cache()).read(id));
+                damage(database);
+                failLoad(app, false);
+                app.context().assets->flush();
+                CHECK(database.is_stale(id));
+                CONJURE_CHECK_ERROR(database.cache()->read(id), assets::assets_error::CACHE_CORRUPT);
+            } else {
+                const auto handle = app.context().assets->load_blocking(id);
+                CONJURE_REQUIRE_OK(handle);
+                const auto &asset = CONJURE_REQUIRE_NOT_NULL(handle->get<assets::binary_asset>());
+                CHECK(std::ranges::equal(asset.bytes, std::as_bytes(std::span(DATA))));
+                CHECK_FALSE(database.is_stale(id));
+            }
+        }
+        if (damagedAgain) {
+            application app(project_desc(loaded, 0));
+            CONJURE_REQUIRE_OK(app.initialise());
+            auto &database = CONJURE_REQUIRE_NOT_NULL(app.context().assetDatabase);
+            CONJURE_REQUIRE_OK(app.context().assets->load_blocking(id));
+            CHECK_FALSE(database.is_stale(id));
+        }
     }
 
     TEST_CASE("regression - code sweep F732 a start can import the startup scene first and leave the rest for later") {

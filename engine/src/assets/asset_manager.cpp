@@ -159,6 +159,7 @@ struct asset_manager::state {
     std::vector<subscriber> subscribers = {};
     u64 nextSubscription = 1;
     asset_load_hook loadHook = {};
+    cache_repair_hook cacheRepairHook = {};
 
     core::flat_hash_map<asset_type_id, asset_payload> fallbacks = {};
     core::flat_hash_set<asset_type_id> fallbackAttempted = {};
@@ -473,7 +474,19 @@ struct asset_manager::state {
             stage = run_stage_inline(slot);   // retry once, with the new type
         }
         if (!stage.output.has_value()) {
-            fail(slot, data, std::move(stage.output).get_error());
+            core::error failure = std::move(stage.output).get_error();
+            // Both blocking and queued reads arrive here on the main thread, even before the first update.
+            if (cacheRepairHook && stage.header.type == asset_type_id::INVALID &&
+                failure.is(assets_error::CACHE_CORRUPT)) {
+                const auto marked = cacheRepairHook(slot.id);
+                if (!marked.has_value()) {
+                    failure = core::make_error(
+                      assets_error::CACHE_CORRUPT,
+                      std::format("{}; cannot save cache repair: {}", failure.message(), marked.get_error().message())
+                    );
+                }
+            }
+            fail(slot, data, std::move(failure));
             return;
         }
 
@@ -1279,6 +1292,7 @@ struct asset_manager::state {
         }
         shutDown = true;
         loadHook = {};   // it can point at a database that goes before the manager
+        cacheRepairHook = {};
         wait_for_jobs();
         drain_completions();
         for (auto &queue : queues) {
@@ -1561,6 +1575,11 @@ std::optional<asset_id> asset_manager::find(std::string_view assetPath) const {
         }
     }
     return std::nullopt;
+}
+
+void asset_manager::set_cache_repair_hook(cache_repair_hook hook) {
+    CONJURE_ASSERT(core::jobs::is_main_thread(), "asset_manager::set_cache_repair_hook is main-thread only");
+    mState->cacheRepairHook = std::move(hook);
 }
 
 void asset_manager::set_load_hook(asset_load_hook hook) {
