@@ -57,13 +57,20 @@
 #include "text/glyph_rasteriser.h"
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    #include "gltf_test_builder.h"
+    #include "conjure/assets/asset_cache.h"
+    #include "conjure/assets/asset_cooker.h"
+    #include "conjure/assets/asset_database.h"
     #include "conjure/assets/asset_ref.h"
     #include "conjure/assets/asset_types.h"
+    #include "conjure/core/json/writer.h"
     #include "conjure/core/uuid.h"
+    #include "conjure/engine/model_prefab.h"
     #include "conjure/renderer/components.h"
     #include "conjure/renderer/gpu_ids.h"
     #include "conjure/renderer/material_asset.h"
     #include "conjure/renderer/mesh_asset.h"
+    #include "conjure/renderer/model_asset.h"
     #include "conjure/renderer/render_scene.h"
     #include "conjure/renderer/render_settings.h"
     #include "conjure/renderer/render_target.h"
@@ -71,6 +78,7 @@
     #include "conjure/rhi/backend.h"
     #include "conjure/rhi/device.h"
     #include "conjure/scene/components.h"
+    #include "conjure/scene/prefab.h"
     #include "engine/subsystems/renderer_components.h"
 #endif
 
@@ -2359,6 +2367,176 @@ TEST_SUITE("engine/application") {
 
         app.shutdown();
         CONJURE_CHECK_ERROR(app.read_back_offscreen(), engine_error::NOT_AVAILABLE);
+    }
+
+    TEST_CASE("regression - #373 [gpu] all 20 materials reach a generated prefab and its cooked export") {
+        CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
+        REQUIRE_FALSE(engine_test::shader_directory().empty());
+        temp_directory source("model_source");
+        temp_directory exported("model_export");
+        const auto root = source.path();
+        const auto descFor = [](project loaded) {
+            auto config = engine_test::software_offscreen_config(100, 100);
+            config.projectPath = loaded.root_directory();
+            loaded.apply_to(config);
+            auto desc = engine_test::make_desc(config);
+            desc.project = std::move(loaded);
+            return desc;
+        };
+        const auto addCamera = [](application &app) {
+            auto &active = app.context().scenes->active();
+            const auto entity = active.create_entity(core::string_id("camera"));
+            CONJURE_REQUIRE_OK(entity);
+            scene::local_transform place = {};
+            place.position.z = 3.0f;
+            CONJURE_REQUIRE_OK(active.set_local_transform(entity.value(), place));
+            renderer::camera_component lens = {};
+            lens.cameraData.projection = renderer::projection_type::ORTHOGRAPHIC;
+            lens.cameraData.orthographicHeight = 5.0f;
+            lens.postProcess = false;
+            CONJURE_REQUIRE_OK(app.context().world->add<renderer::camera_component>(entity.value(), lens));
+        };
+        const auto read = [](application &app) {
+            app.context().assets->flush();
+            CONJURE_REQUIRE_OK(app.step_frame());
+            app.context().assets->flush();
+            CONJURE_REQUIRE_OK(app.step_frame());
+            auto image = app.read_back_offscreen();
+            CONJURE_REQUIRE_OK(image);
+            REQUIRE(image->width() == 100);
+            REQUIRE(image->height() == 100);
+            return std::move(image).value();
+        };
+        const auto checkSwatches = [](const core::image &image, bool legacy) {
+            // sRGB encodings of linear 0, 1/4, 1/2, 3/4 and 1. Every cell has a different colour.
+            constexpr std::array<u8, 5> CHANNEL = {0, 137, 188, 225, 255};
+            for (u32 index = 0; index < 20; ++index) {
+                CAPTURE(index);
+                const u32 finish = legacy && index >= 7 ? 1u : index;
+                const core::rgba8 expected = {CHANNEL[finish % 5], CHANNEL[finish / 5], 255, 255};
+                const auto colour = image.pixel(10 + 20 * (index % 5), 20 + 20 * (index / 5));
+                CHECK(near_colour(colour, expected, 2));
+            }
+        };
+        const auto writeModel = [&](bool oldSlots) {
+            gltf_builder::gltf_test_builder builder = {};
+            for (u32 index = 0; index < 20; ++index) {
+                gltf_builder::material_input finish = {};
+                finish.unlit = true;
+                finish.doubleSided = true;
+                finish.baseColour = math::vec4(
+                  static_cast<f32>(index % 5) * 0.25f, static_cast<f32>(index / 5) * 0.25f, 1.0f, 1.0f
+                );
+                const u32 material = builder.add_material(finish);
+                auto quad = gltf_builder::gltf_test_builder::quad(0.4f, oldSlots ? std::min(material, 7u) : material);
+                for (math::vec3 &position : quad.positions) {
+                    position.x += static_cast<f32>(index % 5) - 2.0f;
+                    position.y += 1.5f - static_cast<f32>(index / 5);
+                }
+                if (index == 0) {
+                    gltf_builder::node_input node = {};
+                    node.mesh = builder.add_mesh(std::move(quad));
+                    builder.add_node(node);
+                } else {
+                    builder.add_primitive(0, std::move(quad));
+                }
+            }
+            core::vfs::native_file_system files(root, false);
+            CONJURE_REQUIRE_OK(files.write_text_file("assets/palette.gltf", builder.build_embedded()));
+        };
+
+        // Start with the old whole-mesh slot mapping and a scene override on the final slot.
+        const project blank = engine_test::write_project(root, "palette", "");
+        writeModel(true);
+        core::image before = {};
+        assets::asset_id whole = {};
+        {
+            application app(descFor(blank));
+            CONJURE_REQUIRE_OK(app.initialise());
+            auto &context = app.context();
+            auto &database = CONJURE_REQUIRE_NOT_NULL(context.assetDatabase);
+            const auto id = database.find_by_path("assets://palette.gltf#mesh/0");
+            REQUIRE(id.has_value());
+            whole = *id;
+            auto &active = context.scenes->active();
+            const auto entity = active.create_entity(core::string_id("palette"));
+            CONJURE_REQUIRE_OK(entity);
+            renderer::mesh_renderer_component component = {};
+            std::vector<assets::asset_handle> held = {};
+            held.push_back(context.assets->load(whole));
+            component.mesh = context.assets->bind<renderer::mesh_asset>(whole);
+            for (u32 slot = 0; slot < 8; ++slot) {
+                const auto path = std::format("assets://palette.gltf#material/{}", slot == 7 ? 1u : slot);
+                const auto material = database.find_by_path(path);
+                REQUIRE(material.has_value());
+                held.push_back(context.assets->load(*material));
+                component.materials[slot] = context.assets->bind<renderer::material_asset>(*material);
+            }
+            CONJURE_REQUIRE_OK(context.world->add<renderer::mesh_renderer_component>(entity.value(), component));
+            addCamera(app);
+            core::vfs::native_file_system files(root / "assets", false);
+            CONJURE_REQUIRE_OK(scene::scene_serializer::save_scene_file(active, files, "old.scene.json"));
+            before = read(app);
+            checkSwatches(before, true);
+        }
+        writeModel(false);
+        {
+            application app(descFor(engine_test::write_project(root, "palette", "old.scene.json")));
+            CONJURE_REQUIRE_OK(app.initialise());
+            CHECK(app.context().assetDatabase->find_by_path("assets://palette.gltf#mesh/0") == whole);
+            const core::image after = read(app);
+            checkSwatches(after, true);
+            CHECK(std::ranges::equal(before.pixels(), after.pixels()));
+        }
+
+        const auto renderPrefab = [&](application &app, const assets::asset_id &id) {
+            const auto held = app.context().assets->load(id);
+            app.context().assets->flush();
+            const auto &prefab = CONJURE_REQUIRE_NOT_NULL(held.get<scene::prefab_asset>());
+            CONJURE_REQUIRE_OK(scene::prefab::instantiate(app.context().scenes->active(), prefab));
+            addCamera(app);
+            checkSwatches(read(app), false);
+        };
+        assets::asset_id prefabId = {};
+        {
+            application app(descFor(engine_test::write_project(root, "palette", "")));
+            CONJURE_REQUIRE_OK(app.initialise());
+            auto &context = app.context();
+            auto &database = CONJURE_REQUIRE_NOT_NULL(context.assetDatabase);
+            const auto &cache = CONJURE_REQUIRE_NOT_NULL(database.cache());
+            const auto modelId = database.find_by_path("assets://palette.gltf");
+            REQUIRE(modelId.has_value());
+            const auto blob = cache.read(*modelId);
+            CONJURE_REQUIRE_OK(blob);
+            const auto model = renderer::model_asset::parse_blob(blob->payload);
+            CONJURE_REQUIRE_OK(model);
+            const auto document = convert_model_to_prefab(*context.components, model.value());
+            CONJURE_REQUIRE_OK(document);
+            core::json::writer writer = {};
+            CONJURE_REQUIRE_OK(scene::scene_serializer::write_prefab(document.value(), writer));
+            core::vfs::native_file_system files(root / "assets", false);
+            CONJURE_REQUIRE_OK(files.write_text_file("palette.prefab.json", writer.finish()));
+            const auto id = database.add_file("assets://palette.prefab.json");
+            CONJURE_REQUIRE_OK(id);
+            prefabId = *id;
+            const auto imported = database.import(std::array{prefabId}, *context.jobs);
+            CONJURE_REQUIRE_OK(imported);
+            REQUIRE(imported->failures.empty());
+            renderPrefab(app, prefabId);
+            core::vfs::native_file_system destination(exported.path(), false);
+            assets::asset_cooker cooker(database, cache, destination, *context.jobs);
+            assets::cook_settings settings = {};
+            settings.roots = {prefabId};
+            settings.outputDirectory = "cooked";
+            CONJURE_REQUIRE_OK(cooker.cook(settings));
+        }
+        const project game = engine_test::write_project(
+          exported.path(), "exported", "", R"("cooked": true, "cooked_root": "cooked", "runtime_components": [])"
+        );
+        application app(descFor(game));
+        CONJURE_REQUIRE_OK(app.initialise());
+        CHECK(app.context().assetDatabase == nullptr);
+        renderPrefab(app, prefabId);
     }
 
     TEST_CASE("application - the off-screen ambient-occlusion debug view reads open floor as white [gpu]") {
