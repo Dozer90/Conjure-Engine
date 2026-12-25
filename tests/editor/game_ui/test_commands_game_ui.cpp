@@ -790,6 +790,53 @@ TEST_SUITE("editor/game_ui/commands") {
         CHECK(editor_test::read_text_file(project) == withReference);
     }
 
+    TEST_CASE("regression - code sweep F756 the undo and redo of ui.generate stay for another try when a file cannot "
+              "be written") {
+        editor_test::headless_editor_options options = {};
+        options.withScene = false;
+        editor_test::headless_editor editor(options);
+        const std::filesystem::path scripts = editor.project_directory() / "scripts";
+        const std::filesystem::path project = scripts / "Game.csproj";
+        const std::filesystem::path facade = scripts / std::filesystem::path(game_ui::GENERATED_UI_FOLDER) / "Hud.g.cs";
+        const std::filesystem::path manifest = facade.parent_path() / "ui_contracts.json";
+        write_file(project, GAME_PROJECT);
+        (void) editor.ok("ui.create", core::json::object({{"path", "ui/hud"}, {"kind", "SCREEN"}}));
+        (void) editor.ok("ui.generate");
+        const std::string withReference = editor_test::read_text_file(project);
+        const std::string facadeText = editor_test::read_text_file(facade);
+        const std::string manifestText = editor_test::read_text_file(manifest);
+        std::filesystem::path held = {};
+        SUBCASE("a generated file") {
+            held = facade;
+        }
+        SUBCASE("Game.csproj") {
+            held = project;
+        }
+        {
+            const editor_test::replace_blocker blocker(held);
+            if (!blocker.active()) {
+                return;
+            }
+            editor_test::check_step_stays(editor, "history.undo");
+        }
+        CHECK(editor_test::read_text_file(project) == withReference);
+        CHECK(editor_test::read_text_file(facade) == facadeText);
+        CHECK(editor_test::read_text_file(manifest) == manifestText);
+        (void) editor.ok("history.undo");
+        CHECK(editor_test::read_text_file(project) == GAME_PROJECT);
+        CHECK_FALSE(std::filesystem::exists(facade));
+        {
+            const editor_test::replace_blocker blocker(project);
+            editor_test::check_step_stays(editor, "history.redo");
+        }
+        CHECK(editor_test::read_text_file(project) == GAME_PROJECT);
+        CHECK_FALSE(std::filesystem::exists(facade));
+        CHECK_FALSE(std::filesystem::exists(manifest));
+        (void) editor.ok("history.redo");
+        CHECK(editor_test::read_text_file(project) == withReference);
+        CHECK(editor_test::read_text_file(facade) == facadeText);
+    }
+
     TEST_CASE("ui.generate - two documents with one contract name are refused naming both files, writing nothing") {
         editor_test::headless_editor_options options = {};
         options.withScene = false;

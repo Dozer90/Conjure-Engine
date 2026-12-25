@@ -24,9 +24,10 @@ namespace conjure::editor {
         constexpr usize MAX_ECHOED_NAME_BYTES = 128;
 
         /// <summary>
-        /// Whether a refused command of an undo or redo step left everything as it was. The commands that move files
-        /// say so. Any other is believed after a part of the step was taken back ('halfway'); one that is refused at
-        /// once would only be refused again.
+        /// Whether a refused command of an undo or redo step left everything as it was. The commands that write files
+        /// say so (support::tell_history). Any other is believed after a part of the step was taken back ('halfway');
+        /// one that is refused at once would only be refused again. The details of a batch are those of its child, not
+        /// its own.
         /// </summary>
         [[nodiscard]] bool changed_nothing(
           const protocol_request &request,
@@ -35,10 +36,10 @@ namespace conjure::editor {
         ) {
             const core::json::value unchanged = response.errorDetails.root()["unchanged"];
             const bool mayBeHalfDone = request.command == "asset.restore" || request.command == "prefab.apply";
-            if (mayBeHalfDone || request.command == "asset.delete") {
-                return unchanged.is_valid() ? unchanged.as_bool() : halfway && !mayBeHalfDone;
+            if (request.command != "editor.batch" && unchanged.is_valid()) {
+                return unchanged.as_bool();
             }
-            return halfway;
+            return halfway && !mayBeHalfDone;
         }
 
         /// <summary>

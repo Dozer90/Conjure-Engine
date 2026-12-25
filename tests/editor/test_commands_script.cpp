@@ -1597,6 +1597,101 @@ TEST_SUITE("editor/commands_script") {
         CHECK(editor.context().undo().size() == entries);
     }
 
+    TEST_CASE("regression - code sweep F756 a script step whose file cannot be written or deleted stays for another "
+              "try") {
+        // Such a step left the history at the first try, although nothing had changed: a file another program holds
+        // took the undo with it.
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path scripts = editor.project_directory() / "scripts";
+        const std::filesystem::path file = scripts / "Mover.cs";
+        SUBCASE("script.write") {
+            (void) editor.ok("script.write", editor_test::script_write_args("Mover.cs", "// first\n"));
+            (void) editor.ok("script.write", editor_test::script_write_args("Mover.cs", "// second\n"));
+            {
+                const editor_test::replace_blocker blocker(file);
+                if (!blocker.active()) {
+                    return;
+                }
+                editor_test::check_step_stays(editor, "history.undo");
+            }
+            CHECK(editor_test::read_text_file(file) == "// second\n");
+            (void) editor.ok("history.undo");
+            CHECK(editor_test::read_text_file(file) == "// first\n");
+            {
+                const editor_test::replace_blocker blocker(file);
+                editor_test::check_step_stays(editor, "history.redo");
+            }
+            CHECK(editor_test::read_text_file(file) == "// first\n");
+            (void) editor.ok("history.redo");
+            CHECK(editor_test::read_text_file(file) == "// second\n");
+        }
+        SUBCASE("script.create") {
+            (void) editor.ok("script.create", core::json::object({{"name", "Mover"}}));
+            const std::string source = editor_test::read_text_file(file);
+            {
+                const editor_test::replace_blocker blocker(file);
+                if (!blocker.active()) {
+                    return;
+                }
+                editor_test::check_step_stays(editor, "history.undo");
+            }
+            CHECK(editor_test::read_text_file(file) == source);
+            CHECK(std::filesystem::exists(scripts / "Game.csproj"));
+            (void) editor.ok("history.undo");
+            CHECK(tree_entries(scripts).empty());
+        }
+        SUBCASE("script.delete") {
+            write_file(file, "// mover\n");
+            (void) editor.ok("script.delete", core::json::object({{"path", "Mover.cs"}}));
+            (void) editor.ok("history.undo");
+            {
+                const editor_test::replace_blocker blocker(file);
+                if (!blocker.active()) {
+                    return;
+                }
+                editor_test::check_step_stays(editor, "history.redo");
+            }
+            CHECK(editor_test::read_text_file(file) == "// mover\n");
+            (void) editor.ok("history.redo");
+            CHECK_FALSE(std::filesystem::exists(file));
+        }
+        SUBCASE("a script that has to be made anew") {
+            const std::filesystem::path folder = scripts / "Sub";
+            write_file(folder / "Mover.cs", "// mover\n");
+            write_file(scripts / "Game.csproj", "<Project />\n");
+            (void) editor.ok("script.delete", core::json::object({{"path", "Sub/Mover.cs"}}));
+            // A file where its folder was: no platform makes the script there.
+            std::error_code error = {};
+            REQUIRE(std::filesystem::remove(folder, error));
+            write_file(folder, "in the way");
+            editor_test::check_step_stays(editor, "history.undo");
+            CHECK(editor_test::read_text_file(folder) == "in the way");
+            REQUIRE(std::filesystem::remove(folder, error));
+            (void) editor.ok("history.undo");
+            CHECK(editor_test::read_text_file(folder / "Mover.cs") == "// mover\n");
+        }
+    }
+
+    TEST_CASE("history.undo - a script step that fails a second time is skipped") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("script.create", core::json::object({{"name", "Mover"}}));
+        const std::filesystem::path file = editor.project_directory() / "scripts" / "Mover.cs";
+        const std::string source = editor_test::read_text_file(file);
+        const usize entries = editor.context().undo().size();
+        const testing::log_capture logs = {};
+        const editor_test::replace_blocker blocker(file);
+        if (!blocker.active()) {
+            return;
+        }
+        editor_test::check_step_stays(editor, "history.undo");
+        const core::json::document undone = editor.ok("history.undo");
+        REQUIRE(undone.root()["skipped"].size() == 1);
+        CHECK(undone.root()["skipped"][0].as_string() == "Create script 'Mover'");
+        CHECK(editor.context().undo().size() + 1 == entries);
+        CHECK(editor_test::read_text_file(file) == source);
+        CHECK(logs.contains(core::log_level::WARN, "Create script 'Mover'"));
+    }
+
     TEST_CASE("script.write - keeps script_file's path rules: names outside the portable rule and a backslash in a "
               "name are written as named") {
         // A guard: script paths are native paths with script_file's rules alone. Routing the write through

@@ -1044,9 +1044,11 @@ namespace conjure::editor::support {
         }
 
         /// <summary>
-        /// Writes Game.csproj's new text, or puts the generated folder back as 'states' had it when that fails.
+        /// Writes Game.csproj's new text, or puts the generated folder back as 'states' had it when that fails, and
+        /// tells history whether it could.
         /// </summary>
         [[nodiscard]] core::result<void> write_game_project(
+          command_invocation &invocation,
           const std::filesystem::path &file,
           std::string_view text,
           const std::filesystem::path &folder,
@@ -1057,6 +1059,7 @@ namespace conjure::editor::support {
                 return written;
             }
             const auto putBack = editor::game_ui::apply_generated_files(folder, states);
+            tell_history(invocation, putBack.has_value());
             return io_error(std::format(
               "cannot write '{}': {}{}",
               game_ui_path_text(file),
@@ -1070,6 +1073,7 @@ namespace conjure::editor::support {
         /// recorded; the undo and the redo of a generation.
         /// </summary>
         core::result<command_outcome> ui_generate_restore(
+          command_invocation &invocation,
           const core::json::value &restore,
           const std::filesystem::path &folder,
           const std::filesystem::path &gameProject
@@ -1083,20 +1087,30 @@ namespace conjure::editor::support {
             if (projectText.is_valid() && !projectText.is_string()) {
                 return invalid_args("args.restore.gameProject: expected the text of Game.csproj");
             }
-            CONJURE_TRY_ASSIGN(const std::optional<std::string> previousProject, read_project_file(gameProject));
+            const core::result<std::optional<std::string>> previousProject = read_project_file(gameProject);
+            if (!previousProject.has_value()) {
+                tell_history(invocation, true);
+                return core::error(previousProject.get_error());
+            }
+            bool unchanged = false;
             const core::result<std::vector<editor::game_ui::generated_file_state>> replaced =
-              editor::game_ui::apply_generated_files(folder, states.value());
+              editor::game_ui::apply_generated_files(folder, states.value(), &unchanged);
             if (!replaced.has_value()) {
+                tell_history(invocation, unchanged);
                 return io_error(replaced.get_error().message());
             }
             if (projectText.is_string()) {
-                CONJURE_TRY(write_game_project(gameProject, projectText.as_string(), folder, replaced.value()));
+                CONJURE_TRY(write_game_project(
+                  invocation, gameProject, projectText.as_string(), folder, replaced.value()
+                ));
             }
             command_outcome outcome = {};
             outcome.label = "Generate UI code";
             outcome.result = generation_result(states.value());
             outcome.result.set("referenceAdded", false);
-            outcome.inverse = restore_form(replaced.value(), projectText.is_string() ? previousProject : std::nullopt);
+            outcome.inverse = restore_form(
+              replaced.value(), projectText.is_string() ? previousProject.value() : std::nullopt
+            );
             return outcome;
         }
 
@@ -1108,7 +1122,7 @@ namespace conjure::editor::support {
             const std::filesystem::path folder = scripts / std::filesystem::path(editor::game_ui::GENERATED_UI_FOLDER);
             const std::filesystem::path gameProject = scripts / std::filesystem::path(GAME_PROJECT_FILE);
             if (invocation.args.contains("restore")) {
-                return ui_generate_restore(invocation.args["restore"], folder, gameProject);
+                return ui_generate_restore(invocation, invocation.args["restore"], folder, gameProject);
             }
             std::vector<ui::ui_diagnostic> diagnostics = {};
             const core::result<editor::game_ui::codegen_input> input =
@@ -1148,7 +1162,7 @@ namespace conjure::editor::support {
                 return io_error(states.get_error().message());
             }
             if (updatedProject.has_value()) {
-                CONJURE_TRY(write_game_project(gameProject, *updatedProject, folder, states.value()));
+                CONJURE_TRY(write_game_project(invocation, gameProject, *updatedProject, folder, states.value()));
             }
             // The folder as this generation left it, for each file it changed: the redo.
             std::vector<editor::game_ui::generated_file_state> after = {};

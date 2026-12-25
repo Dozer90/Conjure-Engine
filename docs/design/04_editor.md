@@ -443,17 +443,22 @@ A failed command that is not the first counts as having changed nothing (D4), ex
 compare them, a model and its prefab that are as they were, and one that reports `details.unchanged`. That is a
 metadata-only `asset.restore` (4.4) that wrote nothing or whose rollback put the settings back (2026-12-22, #341), an
 `asset.restore` or `asset.delete` whose files are as they were, and, since 2026-12-23 (#376), a redo's `prefab.apply`
-that is refused because a module change left the prefab incomplete. Any other first command that fails discards the
-step, as above. A kept step answers the command's own code with `Undo again to skip '<label>' if it still fails.` (or
-Redo) added and `details.blockedLabel` and `details.willSkip: true`, `undo_stack::keep_failed_step` puts the cursor back
-over it. When its first command failed, the revision, the dirty flag and `scene.changed` are untouched too. The user can
-bring the source back or release a locked file and try again. A second such failure in the same direction, with no
-change to the entries or the cursor in between (a new record or a coalesce resets it), discards the step whole, a
-grouped step or a play session's `File changes during play` entry (D21) with all its other commands, logs a Console
-warning naming it and adds its label to `skipped`; the loop goes on to the next step. A skipped step does not use up one
-of `count` unless the request sets `countSkipped`, which the History panel does so that a jump to a row stops at that
-row. When the last step is skipped the answer is `ok` with `applied` 0. Every answer carries `skipped`, and an error
-after steps were applied or skipped in the same call carries `applied`, `labels` and `skipped` in its details.
+that is refused because a module change left the prefab incomplete. Since 2026-12-25 (code sweep F756) `script.write`,
+`script.create`, `script.delete`, `project.set_settings` and the undo form of `ui.generate` say so too when a file could
+not be read, written or deleted and every file is as it was (`support::tell_history`, in an undo, a redo or a rollback
+only); when they left something behind, they say that, and the step is discarded, halfway through a step too. An
+`editor.batch` inside a step never says so, and the undo of the `ui.create` that made a project's first document is one.
+Any other first command that fails discards the step, as above. A kept step answers the command's own code with `Undo
+again to skip '<label>' if it still fails.` (or Redo) added and `details.blockedLabel` and `details.willSkip: true`,
+`undo_stack::keep_failed_step` puts the cursor back over it. When its first command failed, the revision, the dirty flag
+and `scene.changed` are untouched too. The user can bring the source back or release a locked file and try again. A
+second such failure in the same direction, with no change to the entries or the cursor in between (a new record or a
+coalesce resets it), discards the step whole, a grouped step or a play session's `File changes during play` entry (D21)
+with all its other commands, logs a Console warning naming it and adds its label to `skipped`; the loop goes on to the
+next step. A skipped step does not use up one of `count` unless the request sets `countSkipped`, which the History panel
+does so that a jump to a row stops at that row. When the last step is skipped the answer is `ok` with `applied` 0. Every
+answer carries `skipped`, and an error after steps were applied or skipped in the same call carries `applied`, `labels`
+and `skipped` in its details.
 
 **Two kinds of step do not fail as a whole (D30).** The files of a drop do not depend on each other
 (`undo_entry::independent`), so its undo goes on past one it cannot remove, names what stayed, and drops the redo steps:

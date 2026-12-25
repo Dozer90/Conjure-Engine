@@ -172,12 +172,13 @@ namespace conjure::editor::support {
         /// callers write their script after this call through write_script, which removes a Game.csproj this call
         /// created when that write fails.
         /// </summary>
-        core::result<bool> ensure_csproj(const std::filesystem::path &root) {
+        core::result<bool> ensure_csproj(command_invocation &invocation, const std::filesystem::path &root) {
             const std::filesystem::path project = root / std::filesystem::path(PROJECT_FILE_NAME);
             const auto existing = core::vfs::native_kind_of(project);
             if (existing.has_value()) {
                 return false;
             }
+            tell_history(invocation, true);     // for the two failures below
             if (existing.get_error().generic_code() != core::error_code::NOT_FOUND) {
                 return io_error(std::format("cannot check '{}': {}", project.generic_string(),
                   existing.get_error().message()));
@@ -213,18 +214,22 @@ namespace conjure::editor::support {
         /// 'createdProject' is true, the Game.csproj that ensure_csproj created is removed again (code sweep
         /// B3-ATOMIC-SAVE-C): the refused command records no undo entry, and a project file left behind would make
         /// the next script.write see it as the user's, so the undo of that write would keep it. Folders write_text or
-        /// ensure_csproj created stay, as they do after an undo. A removal that fails too is not reported; the
+        /// ensure_csproj created stay, as they do after an undo. A removal that fails too is told to history alone; the
         /// write's error is returned.
         /// </summary>
         core::result<void> write_script(
+          command_invocation &invocation,
           const std::filesystem::path &root,
           const std::filesystem::path &file,
           std::string_view text,
           bool createdProject
         ) {
             core::result<void> written = write_text(file, text);
-            if (!written.has_value() && createdProject) {
-                (void) remove_generated_project(root / std::filesystem::path(PROJECT_FILE_NAME));
+            if (!written.has_value()) {
+                tell_history(
+                  invocation,
+                  !createdProject || remove_generated_project(root / std::filesystem::path(PROJECT_FILE_NAME))
+                );
             }
             return written;
         }
@@ -426,8 +431,8 @@ namespace conjure::editor::support {
             }
             std::string text = core::str::replace_all(source, "{NAMESPACE}", ns);
             text = core::str::replace_all(text, "{NAME}", name);
-            CONJURE_TRY_ASSIGN(const bool createdProject, ensure_csproj(root));
-            CONJURE_TRY(write_script(root, file, text, createdProject));
+            CONJURE_TRY_ASSIGN(const bool createdProject, ensure_csproj(invocation, root));
+            CONJURE_TRY(write_script(invocation, root, file, text, createdProject));
             const std::string relative = relative_script_path(root, file);
             command_outcome outcome = {};
             outcome.label = std::format("Create script '{}'", name);
@@ -461,10 +466,15 @@ namespace conjure::editor::support {
             const bool existed = std::filesystem::exists(core::native_path(file), ignored);
             std::string previous = "";
             if (existed) {
-                CONJURE_TRY_ASSIGN(previous, read_text(file));
+                core::result<std::string> text = read_text(file);
+                if (!text.has_value()) {
+                    tell_history(invocation, true);
+                    return core::error(text.get_error());
+                }
+                previous = std::move(text).value();
             }
-            CONJURE_TRY_ASSIGN(const bool createdProject, ensure_csproj(root));
-            CONJURE_TRY(write_script(root, file, source, createdProject));
+            CONJURE_TRY_ASSIGN(const bool createdProject, ensure_csproj(invocation, root));
+            CONJURE_TRY(write_script(invocation, root, file, source, createdProject));
             command_outcome outcome = {};
             outcome.label = std::format("Write '{}'", relative);
             outcome.result = core::json::object({{"path", relative}, {"bytes", source.size()}, {"created", !existed}});
@@ -492,11 +502,14 @@ namespace conjure::editor::support {
             CONJURE_TRY_ASSIGN(const std::string_view pathText, require_string(invocation.args, "path"));
             CONJURE_TRY_ASSIGN(const std::filesystem::path file, script_file(invocation.context, pathText));
             CONJURE_TRY_ASSIGN(const std::filesystem::path root, scripts_root(invocation.context));
-            CONJURE_TRY_ASSIGN(const std::string previous, read_text(file));
+            const core::result<std::string> text = read_text(file);
             std::error_code error = {};
-            if (!std::filesystem::remove(core::native_path(file), error)) {
-                return io_error(std::format("cannot delete '{}'", file.generic_string()));
+            if (!text.has_value() || !std::filesystem::remove(core::native_path(file), error)) {
+                tell_history(invocation, true);
+                return text.has_value() ? io_error(std::format("cannot delete '{}'", file.generic_string())) :
+                  core::error(text.get_error());
             }
+            const std::string &previous = text.value();
             const std::string relative = relative_script_path(root, file);
             // args.project: the undo of the command that created the project file removes it again, provided it
             // was the last source (script.write recreates it from the template on redo).

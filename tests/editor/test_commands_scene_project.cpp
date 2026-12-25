@@ -2615,6 +2615,34 @@ TEST_SUITE("editor/commands_scene_project") {
         );
     }
 
+    TEST_CASE("regression - code sweep F756 the undo and redo of project.set_settings stay for another try when "
+              "project.json cannot be replaced") {
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path file = editor.project_directory() / "project.json";
+        const std::string original = editor_test::read_text_file(file);
+        (void) editor.ok("project.set_settings", window_width_patch(640));
+        const std::string edited = editor_test::read_text_file(file);
+        REQUIRE(edited != original);
+        {
+            const editor_test::replace_blocker blocker(file);
+            if (!blocker.active()) {
+                return;
+            }
+            editor_test::check_step_stays(editor, "history.undo");
+        }
+        CHECK(editor_test::read_text_file(file) == edited);
+        CHECK(editor.context().project()->to_json().root()["window"]["width"].as_u64() == 640);
+        (void) editor.ok("history.undo");
+        CHECK(editor_test::read_text_file(file) == original);
+        {
+            const editor_test::replace_blocker blocker(file);
+            editor_test::check_step_stays(editor, "history.redo");
+        }
+        CHECK(editor_test::read_text_file(file) == original);
+        (void) editor.ok("history.redo");
+        CHECK(editor_test::read_text_file(file) == edited);
+    }
+
     TEST_CASE("project.set_settings - a legacy rendering.anti_aliasing beside rendering.defaults.anti_aliasing is "
               "INVALID_ARGS, and an undo over a file that held both still works") {
         // The file holds the pair; project::parse dropped the legacy member when the project opened, so the editor's

@@ -874,7 +874,9 @@ When the first command of a step fails, these failures keep the step too:
 - an `asset.delete` that left every file in its place, such as the undo of an import whose file another program holds;
 - the undo of an `asset.delete` that could not bring back the record of a missing asset, or that failed on one of
   several assets and took the others back;
-- the undo or redo of a step that wrote [a model's prefab](#a-models-prefab), when it left the files as they were.
+- the undo or redo of a step that wrote [a model's prefab](#a-models-prefab), when it left the files as they were;
+- the undo or redo of a `script.create`, `script.write`, `script.delete`, `project.set_settings` or `ui.generate` that
+  could not read, write or delete a file, such as one another program holds, when it left every file as it was.
 
 Any other failure of the first command, and a halfway step that cannot be taken back whole, leaves the history and
 answers `INTERNAL`, and the scene is marked changed, since the step may have changed it. Either way, when the same
@@ -974,8 +976,9 @@ reach.
   describes. Later in a step, only that file is skipped, for good, with a warning; when the undo would have brought a
   file back, Redo and then Undo try it again.
 - **A file that can be read but not replaced or removed** fails the command that writes it, and with it the step.
-  [Undoing an importer change](#undoing-an-importer-change) lists when the step stays for another try. A step that is a
-  single `script.write` or `script.delete` answers `INTERNAL` and leaves the history.
+  [Undoing an importer change](#undoing-an-importer-change) lists when the step stays for another try. The undo
+  of a `ui.create` that made the project's first document with its registry and settings does not: it answers
+  `INTERNAL` and leaves the history.
 
 Three commands do not compare. The undo of an importer change writes the saved settings over the current ones, the undo
 of `project.set_settings` writes the whole of `project.json`, and the undo and redo of `ui.generate` write the files
@@ -989,8 +992,8 @@ for `asset.set`, on the same `path`. A change made outside in between starts a n
 The undo history keeps at most 1024 steps and 4 GiB, unless the user set other limits (`editor.preferences.set`), and at
 most 256 MiB of it in memory. Files that a step needs are kept on disk when those of one request pass 1 MiB together, in
 the project's `.conjure/undo` folder, so a large file does not push out the steps before it. A new step drops as many of
-the oldest steps as it needs room for, and nobody is asked. Importing a new file takes
-almost no undo space until the import is undone.
+the oldest steps as it needs room for, and nobody is asked. Importing a new file takes almost no undo space until the
+import is undone.
 
 A change that even an empty history could not hold is refused with `UNDO_TOO_LARGE`, and nothing is changed. The error's
 `details` are:

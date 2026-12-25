@@ -177,11 +177,13 @@ namespace conjure::editor::game_ui {
     /// Puts each named file of 'folder' in its state (writes the text, or removes the file), in reverse order, and
     /// returns the states it replaced in the order of 'states', so applying the result again redoes the change.
     /// INVALID_ARGUMENT, with nothing changed, for a name the generator does not own; otherwise all or nothing, with
-    /// the errors of write_generated_files.
+    /// the errors of write_generated_files. 'outUnchanged' tells after a failure whether the files changed before it
+    /// are back.
     /// </summary>
     [[nodiscard]] core::result<std::vector<generated_file_state>> apply_generated_files(
       const std::filesystem::path &folder,
-      std::span<const generated_file_state> states
+      std::span<const generated_file_state> states,
+      bool *outUnchanged = nullptr
     );
 
     /// <summary>

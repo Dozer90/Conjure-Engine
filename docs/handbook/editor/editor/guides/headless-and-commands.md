@@ -303,13 +303,14 @@ well, and when a command fails after others ran, they take those back with it. B
 files it would change with what the step recorded, and pass over a command whose file somebody else changed ([Undo and
 changes made outside](ai-protocol.md#undo-and-changes-made-outside)). Their `outUnchanged` is set when the step failed
 and everything is as it was: what had been applied was taken back, or nothing had been applied yet, since a file could
-not be read to compare it, the prefab of an Apply to redo does not load, or an `asset.restore` failed with
-`details.unchanged`. `history.*` then keeps the step for a retry ([Undoing an importer
-change](ai-protocol.md#undoing-an-importer-change)). `replaying()` is true meanwhile (and during a batch rollback), so a
-handler can accept a value an earlier state held that a client may not send, such as a legacy entity name.
-`run_step(request, entry)` runs one request like a batch child and appends its undo pair to an `undo_entry` the caller
-assembles, leaving the stack and any open transaction alone; `rollback_steps(entry, first)` takes the steps from `first`
-on back, newest first. [Play-mode persist](#play-mode-persist) builds its `Persist from play (N)` entry that way.
+not be read to compare it, the prefab of an Apply to redo does not load, or the command failed with
+`details.unchanged` (the asset, script, project settings and UI generation commands say so). `history.*` then keeps the
+step for a retry ([Undoing an importer change](ai-protocol.md#undoing-an-importer-change)). `replaying()` is true
+meanwhile (and during a batch rollback), so a handler can accept a value an earlier state held that a client may not
+send, such as a legacy entity name. `run_step(request, entry)` runs one request like a batch child and appends its undo
+pair to an `undo_entry` the caller assembles, leaving the stack and any open transaction alone; `rollback_steps(entry,
+first)` takes the steps from `first` on back, newest first. [Play-mode persist](#play-mode-persist) builds its `Persist
+from play (N)` entry that way.
 
 An `ASYNC` command parks its request and answers through its `async_reply`, frames later; an asynchronous command
 that changes the scene is recorded, bumps the revision and emits `scene.changed` when it completes, not when it is

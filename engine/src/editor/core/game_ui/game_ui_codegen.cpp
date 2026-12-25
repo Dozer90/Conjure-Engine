@@ -649,10 +649,11 @@ namespace conjure::editor::game_ui {
 
         // Puts each file in its state, in order, and returns the earlier state of every file it changed. All or
         // nothing: a name the generator does not own changes nothing, and when a change fails the files changed
-        // before it are put back, last first.
+        // before it are put back, last first; 'outUnchanged' tells whether that worked.
         core::result<std::vector<generated_file_state>> change_states(
           const std::filesystem::path &folder,
-          std::span<const generated_file_state> states
+          std::span<const generated_file_state> states,
+          bool *outUnchanged = nullptr
         ) {
             for (const generated_file_state &state : states) {
                 if (!is_owned_name(state.name)) {
@@ -683,6 +684,9 @@ namespace conjure::editor::game_ui {
                           restored.get_error().message()
                         );
                     }
+                }
+                if (outUnchanged != nullptr) {
+                    *outUnchanged = true;
                 }
                 return core::make_error(
                   failure.generic_code(),
@@ -994,10 +998,11 @@ namespace conjure::editor::game_ui {
 
     core::result<std::vector<generated_file_state>> apply_generated_files(
       const std::filesystem::path &folder,
-      std::span<const generated_file_state> states
+      std::span<const generated_file_state> states,
+      bool *outUnchanged
     ) {
         std::vector<generated_file_state> reversed(states.rbegin(), states.rend());
-        CONJURE_TRY_ASSIGN(std::vector<generated_file_state> earlier, change_states(folder, reversed));
+        CONJURE_TRY_ASSIGN(std::vector<generated_file_state> earlier, change_states(folder, reversed, outUnchanged));
         // The states it replaced, in the order of 'states'; a file already in its state replaces itself.
         std::vector<generated_file_state> replaced(states.begin(), states.end());
         for (generated_file_state &state : earlier) {

@@ -287,6 +287,13 @@ namespace conjure::editor::support {
     [[nodiscard]] core::result<void> require_no_transaction(editor_context &context, std::string_view command);
 
     /// <summary>
+    /// For a command that is about to fail in an undo, a redo or a rollback: tells history whether every file is as it
+    /// was (details.unchanged). Then the step stays for another try, otherwise it is discarded (04_editor.md 3.3).
+    /// Does nothing for a request of a client.
+    /// </summary>
+    void tell_history(command_invocation &invocation, bool unchanged);
+
+    /// <summary>
     /// Refuses, INVALID_ARGS, to discard changes that were made while the request waited for an export or the imports
     /// (command_invocation::mayDiscard): whoever sent it did not know of them.
     /// </summary>

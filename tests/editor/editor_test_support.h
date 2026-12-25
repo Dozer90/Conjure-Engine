@@ -459,6 +459,12 @@ namespace editor_test {
     };
 
     /// <summary>
+    /// Sends 'command' (history.undo or history.redo), which has to fail with IO_ERROR and keep its step for another
+    /// try: the entries, the cursor and the unsaved mark stay as they are.
+    /// </summary>
+    void check_step_stays(headless_editor &editor, std::string_view command);
+
+    /// <summary>
     /// The asset path of the scene a headless_editor starts with (withScene). The scene has no file until it is
     /// saved.
     /// </summary>

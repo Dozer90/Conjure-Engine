@@ -640,6 +640,12 @@ namespace conjure::editor::support {
         );
     }
 
+    void tell_history(command_invocation &invocation, bool unchanged) {
+        if (invocation.takingBack) {
+            invocation.errorDetails.set("unchanged", unchanged);
+        }
+    }
+
     core::result<void> require_current_discard(const command_invocation &invocation) {
         const editor_context &context = invocation.context;
         const bool isUnsaved = context.has_scene() && context.scene_dirty();

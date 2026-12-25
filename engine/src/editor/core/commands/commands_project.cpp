@@ -673,6 +673,7 @@ namespace conjure::editor::support {
               ? core::vfs::write_native_file_atomic(edited.file_path(), std::as_bytes(std::span(textArg.as_string())))
               : edited.save();
             if (!saved.has_value()) {
+                tell_history(invocation, true);
                 return io_error(std::format("cannot write project.json: {}", saved.get_error().message()));
             }
             const std::filesystem::path previousStartupScene = project->description().startupScene;

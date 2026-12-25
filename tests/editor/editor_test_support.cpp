@@ -16,6 +16,7 @@
 #include "conjure/editor/event_broadcaster.h"
 #include "conjure/editor/headless_runner.h"
 #include "conjure/editor/project_trust.h"
+#include "conjure/editor/undo_stack.h"
 #include "conjure/engine/engine_context.h"
 #include "conjure/engine/project.h"
 #include "conjure/scene/scene_serializer.h"
@@ -163,6 +164,23 @@ namespace editor_test {
             std::filesystem::permissions(mFolder, std::filesystem::perms::owner_all, ignored);
             std::filesystem::remove(mFolder / "replace_blocker_probe", ignored);
         }
+    }
+
+    void check_step_stays(headless_editor &editor, std::string_view command) {
+        const editor::undo_stack &stack = editor.context().undo();
+        const usize entries = stack.size();
+        const usize cursor = stack.cursor();
+        const bool wasDirty = editor.context().scene_dirty();
+
+        const editor::protocol_response refused = editor.send(command);
+
+        REQUIRE_FALSE(refused.ok);
+        CHECK(refused.errorCode == editor::protocol_error_code::IO_ERROR);
+        CHECK_MESSAGE(refused.errorMessage.find("again to skip") != std::string::npos, refused.errorMessage);
+        CHECK(refused.errorDetails.root()["willSkip"].as_bool());
+        CHECK(stack.size() == entries);
+        CHECK(stack.cursor() == cursor);
+        CHECK(editor.context().scene_dirty() == wasDirty);
     }
 
     void write_project(const std::filesystem::path &directory, std::string_view name, std::string_view extraMembers) {
