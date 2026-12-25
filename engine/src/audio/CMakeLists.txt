@@ -59,6 +59,8 @@ conjure_add_module(audio
         spsc_ring.h
         stream_ring.cpp
         stream_ring.h
+        stream_slot.cpp
+        stream_slot.h
         voice.cpp
     PUBLIC_DEPS
         conjure::core
