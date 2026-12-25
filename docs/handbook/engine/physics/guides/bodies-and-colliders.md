@@ -128,9 +128,13 @@ An entity may carry several colliders; they become one compound shape scaled by 
 Bodies follow the scene hierarchy: a body under a moving parent is re-posed when the parent moves, and the pull
 writes the body's pose back as a local transform relative to its parent.
 
-A body that rests long enough falls asleep, and only a contact with a body that is awake wakes it in the simulation. The
-push wakes the rest: a floor that is moved, resized, made a trigger, put on another layer or removed drops what rested
-on it, and so does a kinematic plate or lift that starts to move. A body put on another layer, given another gravity
+A body that rests long enough falls asleep. Contact with an awake body wakes it. If a ball knocks the
+bottom crate out of a stack, the crates above it wake and fall as the last contact breaks. Two crates
+that go to sleep together stay asleep. If a support stops moving before the last contact breaks,
+call `physics_world::wake(entity)` on the load to make sure it falls.
+
+The push also wakes bodies. Moving, resizing, or removing a floor drops what rested on it. So does
+making it a trigger, changing its layer, or starting a kinematic plate or lift. A body given another layer, gravity
 factor or other lock flags wakes, and so does every dynamic body when the gravity changes. A crate does not wake when a
 static body, or one that starts asleep, is created where it sleeps, or when the body under it changes only its motion
 type; there `physics_world::wake(entity)` does it.

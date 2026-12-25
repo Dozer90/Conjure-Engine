@@ -23,6 +23,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <span>
 #include <utility>
 
 namespace conjure::physics {
@@ -261,6 +262,10 @@ void physics_world::step(f32 fixedDeltaTime) {
     });
 
     s.contacts.bind_characters({});
+    const std::span<const u64> removed = s.contacts.take_removed_pairs();
+    if (!removed.empty()) {
+        s.wake_after_separation(removed);
+    }
     s.busy.store(false, std::memory_order_release);
     if (error != JPH::EPhysicsUpdateError::None) {
         ++s.stats.updateErrors;

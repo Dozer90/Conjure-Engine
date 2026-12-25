@@ -290,13 +290,22 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
     gravity, is undone, because the pass runs after the commands. One queued for the body that was
     changed itself holds: the pass leaves that body out of its own note, so a body can be teleported to a
     store and put to sleep there in one frame.
+  - **Dynamic supports (#361).** `OnContactRemoved` saves the two full body IDs per job slot. It never
+    inspects the bodies. `take_removed_pairs` consumes these lists after the jobs join, even if the caller
+    skips event collection. When their combined count exceeds `maxContactConstraints`, it warns and
+    discards the entire batch so scheduling cannot affect the result. Otherwise `wake_after_separation`
+    checks the sorted, distinct pairs against the live rows and Jolt's final contact cache. For two
+    dynamic solids with no contact left, it checks whether an awake one has pulled away from under
+    the other. The nearest point on its oriented bounds must be at or below the other's centre in the
+    direction of gravity. A negative `gravityFactor` on the load reverses that direction. Zero keeps
+    the world's direction. Both the point's speed, including rotation, and its separation speed
+    must exceed twice the sleep threshold.
+    The pass ignores two sleepers and wakes the loads in ID order, restarting their timers before pull.
+    A neighbouring body may stay awake longer. A support that stops before removal can escape this check.
   - **Not covered.** A new body is not noted, so a static body created where a body sleeps leaves it asleep
     inside. A body that changes motion type stays where it is and notes nothing. A sleeping KINEMATIC body
-    is left asleep. Only ordinary kinematic bodies are watched for their start. A DYNAMIC body shot
-    away from under calm, awake bodies
-    with an impulse or a velocity (the lowest crate of a stack on a plate without `ALLOW_SLEEPING`, or of
-    any stack in the steps before it sleeps) leaves them hanging. Nor is a kinematic body that shakes and
-    then drops: back and forth within about 3 cm it is faster than twice the threshold in every push and
+    is left asleep. A kinematic body that shakes and then drops can still leave its load behind.
+    Back and forth within about 3 cm it is faster than twice the threshold in every push and
     counts as moving, yet what rides on it stays inside its sleep sphere and goes calm, and the drop that
     follows is no start, so it is not noted. The same holds for what lies near the axis of a plate that
     turns slowly and then snaps away.
