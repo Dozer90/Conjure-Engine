@@ -253,10 +253,11 @@ struct conjure::audio::detail::audio_engine_helpers {
     /// Tells the mixer the effective paused flag of a group slot: the group's own flag or any
     /// ancestor's (A17), false for a free slot.
     /// </summary>
-    static void push_group_paused(engine_state &state, u8 groupIndex) {
+    static void push_group_paused(engine_state &state, u8 groupIndex, bool moreGroupPauses = false) {
         voice_command command = {};
         command.kind = command_kind::SET_GROUP_PAUSED;
         command.groupIndex = groupIndex;
+        command.moreGroupPauses = moreGroupPauses;
         command.fadeFrames = seconds_to_frames(DEFAULT_RAMP_SECONDS, state.mix.sample_rate());
         command.payload.flag = state.groups.effective_paused(groupIndex);
         push_command(state, command);
@@ -2457,8 +2458,10 @@ void audio_engine::set_group_paused(group_id group, bool paused) {
         return;
     }
     const group_change_list changed = engine.groups.set_paused(group, paused);
-    for (const u8 index : changed) {
-        helpers::push_group_paused(engine, index);
+    // Every effective flag that changed follows the same transition. The ring and its spill
+    // preserve this order, so the last command can start all the fades together.
+    for (usize index = 0; index < changed.size(); ++index) {
+        helpers::push_group_paused(engine, changed[index], index + 1 < changed.size());
     }
 }
 

@@ -54,6 +54,7 @@ namespace conjure::audio {
         command_kind kind = command_kind::PLAY;
         u8 groupIndex = 0;
         bool afterSeek = false;             // RESUME completes the internal streamed seek handshake
+        bool moreGroupPauses = false;       // SET_GROUP_PAUSED continues with the same flag and fade
         u32 voiceIndex = 0;                 // mixer slot
         u32 generation = 0;                 // slot generation the command belongs to
         u32 fadeFrames = 0;                 // stop, gain, pan, pause/resume or group move; zero parks seeks at once

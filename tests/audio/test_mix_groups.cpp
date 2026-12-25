@@ -982,6 +982,76 @@ TEST_SUITE("audio/mix_groups") {
         CHECK(advances(engine, voice));
     }
 
+    TEST_CASE("regression - #216 a spilled subtree pause or resume reaches every group on the same block") {
+        testing::log_capture logs = {};
+        audio_engine engine(testing::null_settings());
+        null_backend &backend = CONJURE_REQUIRE_NOT_NULL(engine.null_backend_instance());
+        const auto music = engine.create_group(named("Music"));
+        CONJURE_REQUIRE_OK(music);
+        const auto branch = engine.create_group(named("Branch", music.value()));
+        CONJURE_REQUIRE_OK(branch);
+        const auto held = engine.create_group(named("Held", branch.value()));
+        CONJURE_REQUIRE_OK(held);
+        const voice_id outside = play_loop_in(engine, MASTER_GROUP);
+        const voice_id heldVoice = play_loop_in(engine, held.value());
+        std::vector<voice_id> moving = {play_loop_in(engine, music.value()), play_loop_in(engine, branch.value())};
+        for (u32 index = 4; index < MAX_GROUPS; ++index) {
+            const group_id parent = index % 2 == 0 ? music.value() : branch.value();
+            const auto child = engine.create_group(named("Stem" + std::to_string(index), parent));
+            CONJURE_REQUIRE_OK(child);
+            moving.push_back(play_loop_in(engine, child.value()));
+        }
+
+        bool resume = false;
+        SUBCASE("pause") {}
+        SUBCASE("resume") {
+            resume = true;
+        }
+        backend.render_frames(MIX_BLOCK_FRAMES);
+        engine.set_group_paused(held.value(), true);
+        if (resume) {
+            engine.set_group_paused(music.value(), true);
+        }
+        backend.render_frames(MIX_BLOCK_FRAMES);
+        constexpr u64 FADE_FRAMES = 240;   // 5 ms at 48 kHz
+        const u64 frozen = MIX_BLOCK_FRAMES + FADE_FRAMES;
+        const auto check = [&](u64 expected, u64 blocks) {
+            CAPTURE(blocks);
+            for (const voice_id voice : moving) {
+                CAPTURE(voice.key.index);
+                CHECK(engine.voice(voice)->cursorFrames == expected);
+            }
+            CHECK(engine.voice(heldVoice)->cursorFrames == frozen);
+            CHECK(engine.voice(outside)->cursorFrames == blocks * MIX_BLOCK_FRAMES);
+        };
+        check(resume ? frozen : 2 * MIX_BLOCK_FRAMES, 2);
+
+        // Leave room for just the parent and one child. Render twice before update can deliver
+        // the rest, as when a real callback interrupts the producer and then finds an empty ring.
+        const u64 spilled = engine.stats().commandsSpilled;
+        for (u32 index = 0; index < COMMAND_RING_CAPACITY - 2; ++index) {
+            engine.set_loop(outside, true);
+        }
+        engine.set_group_paused(music.value(), !resume);
+        REQUIRE(engine.stats().commandsSpilled == spilled + moving.size() - 2);
+        CHECK(engine.group(branch.value())->effectivePaused == !resume);
+        CHECK(engine.group(held.value())->effectivePaused);
+        backend.render_frames(MIX_BLOCK_FRAMES);
+        check(resume ? frozen : 3 * MIX_BLOCK_FRAMES, 3);
+        backend.render_frames(MIX_BLOCK_FRAMES);
+        check(resume ? frozen : 4 * MIX_BLOCK_FRAMES, 4);
+
+        // The first block with the complete change starts every fade. The next proves that all
+        // affected cursors held at the same sample or continued together past the fade.
+        engine.update(0.0f);
+        const u64 stopped = 4 * MIX_BLOCK_FRAMES + FADE_FRAMES;
+        backend.render_frames(MIX_BLOCK_FRAMES);
+        check(resume ? frozen + MIX_BLOCK_FRAMES : stopped, 5);
+        backend.render_frames(MIX_BLOCK_FRAMES);
+        check(resume ? frozen + 2 * MIX_BLOCK_FRAMES : stopped, 6);
+        engine.end_frame();
+    }
+
     TEST_CASE("mix_groups - set_group_paused sends one command per group whose effective flag changes") {
         testing::log_capture logs = {};
         audio_engine engine(testing::null_settings());

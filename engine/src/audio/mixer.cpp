@@ -4,6 +4,7 @@
 #include "conjure/core/math.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstring>
 
@@ -113,8 +114,19 @@ void mixer::apply_command(const voice_command &command) noexcept {
             return;
         case command_kind::SET_GROUP_PAUSED:
             if (command.groupIndex < MAX_GROUPS) {
-                mGroupPaused[command.groupIndex] = command.payload.flag;
-                mGroupPauseFrames[command.groupIndex] = command.fadeFrames;
+                // The producer can be interrupted, the ring can spill or this block can run out
+                // of command budget. Keep the indices across blocks until the last one arrives.
+                static_assert(MAX_GROUPS <= 32);
+                mPendingGroupPauses |= u32{1} << command.groupIndex;
+                if (command.moreGroupPauses) {
+                    return;
+                }
+                while (mPendingGroupPauses != 0) {
+                    const usize index = static_cast<usize>(std::countr_zero(mPendingGroupPauses));
+                    mPendingGroupPauses &= mPendingGroupPauses - 1;
+                    mGroupPaused[index] = command.payload.flag;
+                    mGroupPauseFrames[index] = command.fadeFrames;
+                }
             }
             return;
         case command_kind::SET_MASTER_PAUSED:
