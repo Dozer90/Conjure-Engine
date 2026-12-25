@@ -51,6 +51,9 @@
 // not have it: a rigid_body that is off leaves colliders that make a static body, a collider that is off is
 // not in the shape, a character that is off is gone. The observers get REMOVED and ADDED for the switch, the
 // queries leave out what is off, and every other read goes through read_counting() or write_counting().
+// All physics components of an entity that is off itself, disabled or under a disabled parent (inactive), count
+// as switched off: it has no row, waits for none, and the observers of the two tags take its body away and ask
+// for it again.
 
 namespace conjure::physics {
 
@@ -200,6 +203,8 @@ namespace conjure::physics {
         ecs::component_id parent = {};
         ecs::component_id localTransform = {};
         ecs::component_id interpolatedTransform = {};
+        ecs::component_id disabled = {};
+        ecs::component_id inactive = {};
 
         [[nodiscard]] bool is_complete() const noexcept;
         [[nodiscard]] bool is_collider(ecs::component_id id) const noexcept;
@@ -487,12 +492,19 @@ namespace conjure::physics {
         }
 
         /// <summary>
-        /// Reads a physics component as far as it counts: null when the entity does not have it and when it is
-        /// switched off. Never stamps.
+        /// True for an entity that is off itself: disabled, or tagged as being under a disabled parent.
+        /// </summary>
+        [[nodiscard]] bool is_entity_off(ecs::entity target) const noexcept {
+            return world->has_raw(target, ids.disabled) || world->has_raw(target, ids.inactive);
+        }
+
+        /// <summary>
+        /// Reads a physics component as far as it counts: null when the entity does not have it, when it is
+        /// switched off and when the entity is off. Never stamps.
         /// </summary>
         template <typename ComponentType>
         [[nodiscard]] const ComponentType *read_counting(ecs::entity target) const noexcept {
-            return std::as_const(*world).get_enabled<ComponentType>(target);
+            return is_entity_off(target) ? nullptr : std::as_const(*world).get_enabled<ComponentType>(target);
         }
 
         /// <summary>
@@ -556,6 +568,23 @@ namespace conjure::physics {
         /// The part was on: the next request that is dropped because it is off is a first one again.
         /// </summary>
         void forget_told_off(ecs::entity target, switched_off_part part) noexcept;
+
+        /// <summary>
+        /// Forgets it for the entity itself when it has only one of the two tags: one that arrives switches off an
+        /// entity that was on, and one that leaves switches it on.
+        /// </summary>
+        void forget_told_entity_off(ecs::entity target) noexcept;
+
+        /// The entity was disabled, or a parent of it was: its body or character goes at once, as when its
+        /// components are removed, and it waits for none.
+        /// </summary>
+        void on_entity_switched_off(ecs::entity target, ecs::command_buffer &deferred);
+
+        /// <summary>
+        /// One of the two tags leaves the entity: the next push looks at what it has then. Not here, because the
+        /// tag is still there, and the other one may stay or leave with the same command buffer.
+        /// </summary>
+        void on_entity_switched_on(ecs::entity target);
 
         /// <summary>
         /// Puts the entity in pendingCreate: the next flush builds its body from its components. An entity
@@ -695,6 +724,13 @@ namespace conjure::physics {
         /// </summary>
         void queue_interpolated_removals(ecs::command_buffer &deferred);
         [[nodiscard]] math::transform compose_world_pose(ecs::entity target) const noexcept;
+
+        /// <summary>
+        /// True when a parent of the entity is disabled. An entity in the scene's hierarchy has the inactive tag
+        /// then. The children of a prefab that a script made while it went over a query get theirs only when the
+        /// frame links the hierarchy, after its fixed steps.
+        /// </summary>
+        [[nodiscard]] bool has_disabled_parent(ecs::entity target) const noexcept;
         [[nodiscard]] u8 resolve_layer(ecs::entity target, u8 requested) const;
 
         /*---------------------------------------------------------------*/
