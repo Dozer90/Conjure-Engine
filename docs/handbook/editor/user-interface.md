@@ -481,7 +481,10 @@ one. `editor_layer` owns it, next to its kit context.
   backend uploads it. The limit is `editor_max_texture_size()`, the RHI device's `maxTextureDimension2d` (16384
   without a device), lowered by `set_font_texture_cap`. The font folders are `<user config>/fonts` and then
   `<executable>/fonts`, unless `set_font_folders` replaced them. The applier hands the `codeLigatures` setting to the
-  typography every frame. How the atlas is baked is on [Typography](widget-kit.md#typography).
+  typography every frame. Characters outside the baked ones join the atlas when a text first shows them:
+  `upload_glyphs()` has the backend upload the texture again at the end of a frame that added any, and
+  `ready_glyphs()`, which `load_fonts()` calls, keeps room for the next frame's. How the atlas is baked and grows is on
+  [Typography](widget-kit.md#typography).
 - **Reaching the shown theme.** Panels call `support::shown_theme(context)` or `theme_roles(context)`
   (`ui/ui_common.h`): the attached layer's applier's `shown()`, or the library's active theme without a layer. The
   Theme editor reaches the applier to preview through with `support::theme_applier_of(context)`.

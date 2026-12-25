@@ -167,6 +167,8 @@ labels that do not show yet, and the pool rasterises them with the budget the fr
   is dragged, every frame has another one;
 - last, the prewarm lists of the labels' families.
 
+A character no font of the label has is left out: the label draws the box in its place itself, not a glyph.
+
 ## The hit list
 
 Paint adds every shown element with a non-empty rectangle to the context's hit list, in paint order. An entry holds

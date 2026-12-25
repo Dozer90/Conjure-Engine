@@ -320,6 +320,10 @@ Code's contextual alternates for the code roles. Its files are private to the ki
 | `typography.{h,cpp}` | `typography`: `rebuild` and `try_rebuild`, `font`, `measure`, `draw`, `cells`, `edit_cells`, `fitting_length`, the report |
 | `text/font_loader.{h,cpp}` | finding a family's files and weights in font folders, and `check_font_data` |
 | `text/baked_characters.h` | the 226 characters every role bakes: U+0020 to U+00FF, U+2026, and U+2192 |
+| `text/latin_characters.h` | the characters added when a text first uses them (`ADDED_BLOCKS`), the invisible ones left out, and the widths of the spaces |
+| `text/added_glyphs.{h,cpp}` | drawing those characters into the built atlas, and the room for them |
+| `text/accents.{h,cpp}` | accents stored apart from their letter: composing them, or placing them by hand |
+| `text/imgui_stb.h` | stb's rectangle packer and TrueType rasteriser, configured as ImGui configures them |
 | `text/byte_reader.h` | big-endian reads that give 0 outside the data |
 | `text/opentype_font.{h,cpp}` | an sfnt font owning its bytes: tables, metrics, advances, and the character map as stb_truetype selects it |
 | `text/glyph_substitution.{h,cpp}` | one `GSUB` feature, checked and replayed |
@@ -380,6 +384,39 @@ other than ImGui's stb_truetype one is not foreseen. `report()` says what the re
 weights of the roles, the ligature state, the scale, the requested and used rasteriser densities, the limit, the
 built texture's size, and whether it fell back.
 
+**Characters added on demand.** A role's font starts with the baked characters. The other characters of `ADDED_BLOCKS`
+(Latin script with its accents, everyday punctuation, currencies, arrows, mathematics, and the shapes logs use) cost
+nothing until a text holds one. `measure`, `fitting_length`, `draw` and `draw_edit` add what their text needs before
+they read an advance, so no width is measured without the glyph that is drawn, and the character shows in the frame
+that first uses it. A widget author has nothing to do as long as the text goes through the typography. Text that
+something else measures, as ImGui's text edit does, needs `prepare(role, text)` first; `edit_session` calls it.
+
+- **Where a glyph comes from.** The role's own file, then Inter in the role's weight, then Fira Code Regular. One from
+  the own file is the glyph ImGui's build would have baked, texel for texel. In a code role, one from another file is
+  centred in the cell, or narrowed to it when it is wider, so columns stay columns.
+- **What no file has.** A space becomes an empty advance of its width, and the non-breaking hyphen U+2011 a normal
+  hyphen. Any other character draws as `?`, as do the invisible ones (`INVISIBLE_CHARACTERS`: zero-width and direction
+  marks, which could disguise a name) and every other script.
+- **Room.** Added glyphs go into free rows of the same texture. `make_room()`, between two frames, doubles its height
+  when fewer than `MIN_FREE_GLYPHS` (500) average glyphs still fit or half of the free room is used, never past the
+  texture limit. At the limit a new character draws as `?`, with one WARN. Inside a frame the texture keeps its size,
+  because draw lists already hold its coordinates.
+- **The upload.** `texture_revision()` counts the changes to the texture. `editor_layer` calls
+  `theme_applier::upload_glyphs` after the last text of a frame, which has the renderer's backend upload the texture
+  when the count moved.
+- **A rebuild** drops the added glyphs, and the texts add them again.
+- **Stock widgets.** ImGui measures and draws their texts alone, so nothing prepares them. While a legacy module panel
+  is registered, `theme_applier::ready_glyphs` gives their two fonts every added character at once
+  (`add_stock_characters`). Without such a panel those fonts hold the baked characters only.
+
+**Accents stored apart.** A text can hold "e" and U+0301 in place of "é": macOS stores file names that way. Drawn as it
+stands, the accent would land on the next letter, so the typography draws the one character the two are together, in
+whatever order several accents were typed. An accent without such a character is placed on its letter by hand, and one
+placed above an i or a j takes the place of the dot. A letter and its accents are measured and cut as one character. The
+text itself never changes: copying, comparing and saving keep its characters. In a text field that holds such a text
+the edit session draws it in place of ImGui; the caret still stops between a letter and its accent, and Backspace
+removes the accent first.
+
 `font(role)` returns the baked font only while the atlas is the current context's and still carries this
 typography's stamp: every rebuild writes a process-wide serial into `ImFontAtlas::UserData`, so a rebuild by another
 typography is noticed even when ImGui's allocator hands the new fonts the old addresses. Otherwise it returns
@@ -423,13 +460,13 @@ character itself, or a private-use codepoint from 0xE000 under which the alterna
   `predict_packing` finds that they would crowd out ImGui's own glyphs or pass the texture limit. After the build,
   `stbtt_MakeGlyphBitmap` fills each rectangle. A refusal is one WARN per typography and font file, naming the roles.
 
-`ligature_atlas.cpp` compiles `imstb_rectpack.h` and `imstb_truetype.h` as static functions of the file, configured
-exactly as `imgui_draw.cpp` configures them, so the packing `predict_packing` foresees and the alternates' pixels come
-from the same code as ImGui's. stb's implementations are C, and their casts around the macros the file defines are
-C-style casts. GCC reports a warning inside a macro expansion at the macro's definition, which is in this file rather
-than in the third-party header, so the file silences `-Wold-style-cast` for that block alone with
-`#pragma GCC diagnostic push` and `pop` under `CONJURE_COMPILER_GCC`. Clang counts the expansions as the system
-header's and stays silent.
+`text/imgui_stb.h` compiles `imstb_rectpack.h` and `imstb_truetype.h` as static functions of the file that includes it,
+configured exactly as `imgui_draw.cpp` configures them. Only `ligature_atlas.cpp` and `added_glyphs.cpp` include it, so
+the packing `predict_packing` foresees, the alternates' pixels and the added glyphs come from the same code as ImGui's.
+stb's implementations are C, and their casts around the macros the header defines are C-style casts. GCC reports a
+warning inside a macro expansion at the macro's definition, which is in this header rather than in the third-party one,
+so it silences `-Wold-style-cast` for that block alone with `#pragma GCC diagnostic push` and `pop` under
+`CONJURE_COMPILER_GCC`. Clang counts the expansions as the system header's and stays silent.
 
 **Measuring and drawing.** `measure(role, text)` is the advance width and the role's line height; it never shapes,
 because every alternate keeps its cell. `draw(list, role, pos, colour, text, clipWidth)` treats `pos` as the top-left
@@ -486,7 +523,10 @@ one-slot pending commit that the field collects the next time it is drawn. A fie
   from, as a 64-bit float or a 64-bit integer, which Escape puts back.
 - Given the typography and a mono role, the session draws the edit's text itself, shaped, at ImGui's text origin and
   scroll, with ImGui's own text and caret drawn transparent; the run of cells that holds the caret is drawn as plain
-  characters, so typing `!`, `=`, `=` shows each step before it joins.
+  characters, so typing `!`, `=`, `=` shows each step before it joins. It does the same in any role for a text with
+  accents stored apart from their letters ([Typography](#typography)).
+- Given the typography, the session has the glyphs of the text added before ImGui measures it: the buffer's before the
+  edit runs, and those of a typed or pasted text in ImGui's edit callback.
 - The session belongs to the ImGui context it began in and follows it through an `ImGuiContextHookType_Shutdown`
   hook: a context destroyed with an edit open forgets the edit, so a later context at the same address never
   receives it. The first call in another live context forgets the edit too and follows that context.
@@ -724,7 +764,9 @@ says what each part of the kit is held to.
   with `GDEF` and `GSUB` from the public specification, so a case can compose damaged or hostile tables, and
   `bundled_font_support` reads the bundled fonts next to the test executable. `test_typography.cpp` checks every
   role's face, weight, size, and line height, shaped runs against plain ones, and each step the texture limit takes;
-  `test_ligature_atlas.cpp` checks `predict_packing` against ImGui's own build.
+  `test_ligature_atlas.cpp` checks `predict_packing` against ImGui's own build. `test_added_glyphs.cpp` draws every
+  everyday Latin character in all ten roles, compares added glyphs with baked ones texel by texel, and fills a texture
+  to its limit; `test_accents.cpp` checks how letters and accents compose.
 - **Conformance.** The cases tagged `[kit_conformance]` sweep every widget family, panel, menu, dialog, and the dock
   chrome for canary ink and stock items in all 15 built-in themes at 100 and 150 %, and include the stock colour
   table's cases and the reverse pass; see [Conformance](../development/testing-and-benchmarks.md#conformance).

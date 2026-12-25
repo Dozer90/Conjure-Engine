@@ -725,12 +725,18 @@ and no structural references, but every per-theme [conformance](#conformance) sw
 - the gallery's "Enum, a name disabled" field with its list open (8x greyed), the field and the list cropped together
   with an 8 px margin at 100 % (`OPEN_LIST_MARGIN`, times the scale), since a section golden never shows a popup open;
 - the default layout over the Grid Sweeper fixture of the structural comparison (`grid_sweeper_layout.{h,cpp}`), at
-  the editor's client area times the scale.
+  the editor's client area times the scale;
+- everyday Latin names, stored-apart accents, signs and shapes in the ten type roles, in Midnight only, since the
+  glyphs do not depend on the colours.
+
+`tests/editor/ui/test_editor_workspace.cpp` compares dialogs (unsaved changes, the undo limits, a drop's progress) and
+the Assets panel in the same way, in Midnight only.
 
 ### References
 
-A reference is `tests/editor/data/kit_golden/<name>/<variant>.jxl`. `<name>` is `layout`, `gallery/<section>`, or
-`gallery_open/choices` (the open list), and `<variant>` is `<theme>_<percent>`, for example
+A reference is `tests/editor/data/kit_golden/<name>/<variant>.jxl`. `<name>` is `layout`, `gallery/<section>`,
+`gallery_open/choices` (the open list), `latin/roles`, `dialogs/<dialog>` or `panels/<view>`, and `<variant>` is
+`<theme>_<percent>`, for example
 `gallery/buttons/autumn_150.jxl` or `layout/deep_ocean_150.jxl`. The files are lossless JPEG XL tagged sRGB, the
 repository's image format, committed directly in an ordinary folder: the repository tracks no file in Git LFS. The
 renderer's codec (`conjure/renderer/jpeg_xl.h`) reads and writes them. The cases that compare references therefore

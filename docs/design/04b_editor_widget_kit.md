@@ -423,7 +423,8 @@ Ten type roles. Colour is always a separate token.
   Code.
 - **Baking.** Ten roles are ten baked `ImFont`s in ImGui 1.91.9b, rebuilt when the scale changes, outside a frame
   (theme_applier's rule). Glyph ranges: U+0020 to U+00FF, plus U+2026 (…) and U+2192 (→), plus the private glyphs of
-  the code ligatures in the three mono roles.
+  the code ligatures in the three mono roles. (Amended 2026-12-26, #412: the other Latin letters, signs and shapes are
+  added when a text first uses them, see "Characters added on demand" below.)
 - **Scale** = `fonts.size / 13 × uiScale × content_scale()`. `platform::window::content_scale()` exists; `uiScale` is
   a new member of `editor_settings.json` (percent, default 100). At `fonts.size` 13 the kit draws the mockup's sizes, so
   body text becomes 12 px instead of today's 13; `docs/handbook/editor/editor/guides/fonts.md` must say so.
@@ -503,6 +504,33 @@ phase 0 memos or the build corrected this section, the build follows them:
 
   The default theme at kit scale 1 needs 512 x 1024. A 16384 GPU only ever reaches step 1, and steps 3 and 4 need a GPU
   below the 4096 Vulkan guarantees. A limit below 512 cannot be met: ImGui's narrowest atlas is 512 wide.
+- **Characters added on demand (2026-12-26, #412).** A name such as "Łódź" or "Việt" drew as question marks. The editor
+  now draws all everyday Latin letters, numbers, punctuation and symbols; a font for every other script comes with other
+  languages (#413).
+  - **Which.** `text/latin_characters.h` takes whole Unicode blocks: Latin and its phonetic letters, accents,
+    punctuation, superscripts, currencies, letter-like signs, arrows, mathematics, keys, table lines, shapes and other
+    signs, and five Greek letters used as signs. Whole blocks cost nothing, since a glyph is made only when a text holds
+    it. Invisible characters (zero-width, direction marks) keep the `?`: drawn as nothing, they could make a name read
+    as another one.
+  - **From where.** The role's own file, else Inter in the role's weight, else Fira Code. A glyph of the own file equals
+    the one ImGui's build makes, texel for texel. In the mono roles one from another file is centred in the cell or
+    narrowed to it. A space no file has keeps its width without ink, and U+2011 draws as the normal hyphen.
+  - **When.** Before the text is measured, in the frame that shows it, so no frame shows a placeholder and no layout
+    moves afterwards. A rebuild drops the added glyphs until a text asks for them again.
+  - **Room and upload.** The glyphs go into free rows of the atlas. Between frames the texture doubles in height when
+    fewer than 500 average glyphs fit or half of the free room is used, never past the GPU's limit; full there, it draws
+    new characters as `?` with one WARN. ImGui 1.91.9b has no texture protocol, so `typography::texture_revision()`
+    counts the changes and `theme_applier::upload_glyphs` has the backend upload the whole texture at the end of a frame
+    that changed it.
+  - **Accents stored apart** (`text/accents.h`; macOS stores file names so). A letter and its accents draw as the one
+    character Unicode has for them, in whatever order they were typed. An accent without such a character is placed on
+    its letter by hand and takes the place of an i's or a j's dot, because ImGui reads no placement rules from a font.
+    Only the drawing composes: the text keeps its characters. The edit session draws such a text itself, as it does the
+    code ligatures.
+  - **The stock widgets' two fonts** draw through ImGui alone, so nothing can add their characters in time. They get all
+    of them at once while a module's legacy panel is registered, and stay as baked without one.
+  - **Kerning.** The editor never kerns, so it reads a font for this without its kerning tables
+    (`text::kerning_tables::SKIP`): one whose kerning is damaged still gives its letters.
 - **The panels not migrated ignore the UI scale (review ruling).** `kit_context::apply_theme` writes ImGui's global
   style (the COMPAT look those panels draw with) at the theme's own scale, `fonts.size / 13`, never times `uiScale`
   (`apply_stock_style` with a UI scale of 1), while the tokens take the UI scale. The first build wrote the global

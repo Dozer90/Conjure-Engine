@@ -108,8 +108,10 @@ The user folder is searched first, so a file there also replaces a bundled famil
 - **Fallbacks.** A family without a usable file falls back as `resolve_theme_fonts` says: to the default family
   (Inter or Fira Code), else to the first family available, with one warning naming every replacement. With no
   usable file at all, ImGui's built-in font serves every text style, so the UI never goes blank.
-- **Characters.** The editor bakes U+0020 to U+00FF, the ellipsis (U+2026) and the arrow (U+2192). A character
-  outside them draws as ImGui's fallback glyph.
+- **Characters.** The editor bakes U+0020 to U+00FF, the ellipsis (U+2026) and the arrow (U+2192). The other letters
+  of Latin script, everyday signs and shapes are added when a text first shows them, from the family's own file, else
+  from Inter, else from Fira Code ([Characters added on demand](../../widget-kit.md#typography)). A character none of
+  the three has, and any other script, draws as `?`.
 
 > [!IMPORTANT]
 > After copying font files into `<user config>/fonts`, press Reload on the Fonts section's Font files row in the
@@ -165,7 +167,9 @@ the GPU takes (`ui::editor_max_texture_size(context)`: the device's limit, 16384
 the editor gives way one step at a time, with one warning per step: first the code ligatures, then sharpness (the
 text keeps its size and place but is rasterised less finely), and only past that ImGui's built-in font.
 `theme_applier::set_font_texture_cap(cap)` lowers the limit further, for an embedder that saves memory; it never
-raises it. A cap below 512 cannot be met, since ImGui's narrowest font texture is 512 wide.
+raises it. A cap below 512 cannot be met, since ImGui's narrowest font texture is 512 wide. The texture grows taller for
+added characters, up to the same limit. Once it is full there, a character not shown before draws as `?`, with one
+warning.
 
 A legacy module panel's stock ImGui widgets draw with the UI and code fonts at `fonts.size`, and ignore the UI
 scale.

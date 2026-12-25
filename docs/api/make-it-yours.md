@@ -315,8 +315,9 @@ What the editor accepts:
 - **Missing weights.** A Medium or SemiBold file that is missing falls back to Regular, with a warning.
 
 > [!NOTE]
-> The editor draws Western European characters (U+0020 to U+00FF), the ellipsis and the arrow. Any other character
-> shows as a placeholder, whatever the font.
+> The editor draws the letters of every everyday language in Latin script, such as Polish, Turkish, Vietnamese or
+> Yoruba, with the usual punctuation, currency signs, arrows and symbols. A character your font doesn't have comes from
+> Inter or Fira Code. Other scripts, such as Cyrillic or Chinese, show as question marks, whatever the font.
 
 ## Layouts
 
