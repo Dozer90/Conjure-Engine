@@ -5,6 +5,7 @@
 #   golden_test_support.{h,cpp}   the staged project and its .meta list, the SOFTWARE_GPU_ADAPTER probe, check_scene
 #   test_golden_scenes.cpp        golden_project and the eleven engine scenes
 #   test_golden_editor.cpp        imgui_frame (with the editor and Dear ImGui) and ai_screenshot (with the editor core)
+#   test_golden_selection.cpp     Scene selection coverage and per-root outlines before and after resizing
 #   test_golden_ui.cpp            the game UI's ui_pass against soft_raster in the same case (no committed reference)
 #
 # conjure_golden_tests is built in every build with the renderer, so a change that breaks it shows there. Only with
@@ -25,6 +26,7 @@ set(goldenSources
     golden_test_support.h
     test_golden_editor.cpp
     test_golden_scenes.cpp
+    test_golden_selection.cpp
     test_golden_ui.cpp
 )
 set(goldenDeps
