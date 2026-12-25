@@ -41,8 +41,9 @@ shows it as a **Script**. Only these files are compiled into your game.
 | what a build writes | `.conjure/scripts/`, which you can leave alone: the editor makes it again |
 
 You can move a script to another folder under `assets/`, or rename its file: your entities keep it, because they know
-it by the name of its class. Moving it out of `assets/` takes it out of your game. The Console names a `.cs` file that
-lies directly in the project's folder, or in a `scripts` folder beside `assets`:
+it by the name of its class. Moving it out of `assets/` takes it out of your game, and the entities that use it show
+[Missing Script](#missing-script). The Console names a `.cs` file that lies directly in the project's folder, or in a
+`scripts` folder beside `assets`:
 
 ```text
 Door.cs is outside assets, so it isn't compiled.
@@ -441,9 +442,9 @@ tagged with its namespace, **Game**.
 - **While you edit**, the section lists every field too: with this entity's own value where you set one, else with the
   value written in the code, such as `5.0f` for `Speed`.
 
-A script without any field to list says **No fields.** When no build holding the class is loaded, the section lists only
-the values this entity has of its own, under the note **Not in the loaded build.** Once [your scripts
-compile](#compile-your-scripts), every field is there.
+A script without any field to list says **No fields.** When the script is not compiled yet, or has an error, a note
+above the fields says so. Once [your scripts compile](#compile-your-scripts), the fields are as they are in your code.
+A section titled **Missing Script** has lost its script: [Missing Script](#missing-script) says how to get it back.
 
 <!-- screenshot: first-csharp-script/inspector-script-fields: the Inspector's Mover section alone, Player selected, listing Speed, Can move, Title, Start offset and Turn speed with their values; assets/scripts/Mover.cs holding the field example of this page, compiled and attached to Player, F5 pressed, then Pause clicked; Midnight theme, 100 % scale -->
 ![The Inspector's Mover section listing the script's fields](images/first-csharp-script/inspector-script-fields.jxl)
@@ -658,13 +659,47 @@ from `LocalTransform.Identity`.
 
 Fix the code and choose **Compile scripts**, or stop and press Play again: both start the script afresh.
 
+### Missing Script
+
+An entity knows its script by the name of the class, such as `Game.Mover`. When no script under `assets/` declares that
+class any more, the script's section in the Inspector is titled **Missing Script**, with a warning icon and the name of
+the lost class. That happens after you delete the file, move it out of `assets/`, or rename the class or its namespace.
+A script that only has an error, or is not compiled yet, is not missing.
+
+Nothing is lost: the section still shows the values you set, greyed, and they stay in your scene. The Console names each
+lost class once:
+
+```text
+Missing Script: Game.Mover on 'Player' and 3 more objects. No script in assets/ declares this class. Select one of them and use Locate or Remove.
+```
+
+Two buttons stand directly beneath the title:
+
+- **Locate** asks you for the script's file.
+    - A file under `assets/` is taken as it is. When it holds several scripts, **Which script?** lets you choose.
+    - For a file from anywhere else the editor asks **Copy this script into the project?** **Copy** puts a copy into
+      `assets/` and leaves the original where it is. It never overwrites a file.
+    - If the class has a new name, every entity in the open scene that lost the old one gets the new one. Their values
+      stay, and those that fit the new fields are used.
+- **Remove** takes this one script off this entity, with its values.
+
+Each is one step for **Undo**, which also takes a copied file away again. Both change the open scene only: open your
+other scenes and do the same there. On an instance of a prefab, choose **Apply** afterwards to change the prefab too.
+While the game plays, both buttons are greyed: stop the game first.
+
+If you only moved the file out of `assets/` by mistake, you can also move it back yourself. The editor finds it, and the
+section shows your script again.
+
 ### The usual mistakes
 
 | What you see | Why | What to do |
 |---|---|---|
-| Nothing moves, and the Console warns that `script class 'Game.Mover' is not in the loaded assembly`, with your class's name | No file under `assets/` holds the class any more, or it was renamed. | Put the file back into `assets/`. After a rename, remove the script and attach the new name. |
-| The script's section is titled **Script**, not **Mover**, and says **Not in the loaded build.** | No build holding the class is loaded. | Look for errors in the Console, and check that the class still has its name and its file is under `assets/`. |
-| The script's section says **Scripting is unavailable.** | Scripting could not start. | Check the Console for a scripting warning, and the .NET SDK. |
+| Nothing moves, and the Console warns that `script class 'Game.Mover' is not in the loaded assembly`, with your class's name | No file under `assets/` holds the class any more, or it was renamed. | Use **Locate** in the script's section ([Missing Script](#missing-script)). |
+| The script's section is titled **Missing Script** | No script under `assets/` declares its class. | Use **Locate** or **Remove** ([Missing Script](#missing-script)). |
+| The script's section says **Not compiled yet** | No build holds the script so far. | Choose **Assets** > **Compile scripts**. |
+| The script's section says that a file **has an error** | That file does not compile. | Rest the pointer on the note to read the first error, fix it and save. |
+| The script's section says **Can't be used as a script** | The class does not derive from `ScriptBehaviour`, is abstract or generic, or has no public constructor without parameters. | Change the class so that it fits. |
+| The script's section says **Scripts can't run: no .NET found** | The .NET runtime is not installed. | [Install the .NET SDK](#install-the-net-sdk) and start Conjure again. |
 | The script's section says **Not running.** while the game plays | The script has no running copy, so only this entity's own values are listed. | Check the Console, then stop and press Play again. |
 | Your change to the code makes no difference | The file is not saved, it has an error, or the game was already playing when you saved. | Save the file and look for errors in the Console. While the game plays, choose **Assets** > **Compile scripts**. |
 | Pressing Play opens **Script errors** | A script does not compile, and Play never starts with older code. | Fix the errors in the list, then press Play again. |

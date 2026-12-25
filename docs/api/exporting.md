@@ -104,6 +104,9 @@ Not in the game: assets://tools/obj/Door.cs (in a folder named bin or obj, where
 Swing.cs is outside assets, so it isn't compiled.
 ```
 
+Another warning names each entity whose script is missing, in every scene and prefab that goes into the game, with the
+class it lost ([Missing Script](first-csharp-script.md#missing-script)). The game runs without that script.
+
 ## What the folder holds
 
 | File or folder | What it is |
