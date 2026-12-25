@@ -231,7 +231,7 @@ A `physics_layer_mask` is the 32-bit set queries filter with: `all()`, `none()`,
 ## The character controller
 
 `character_controller` is a capsule (`radius`, `height` as the total height, feet at the entity origin) with
-`maxSlopeAngleDegrees`, `stepHeight`, `mass` (how hard it pushes dynamic bodies), `maxStrength`, `padding`, a
+`maxSlopeAngleRadians`, `stepHeight`, `mass` (how hard it pushes dynamic bodies), `maxStrength`, `padding`, a
 `layer` and `character_flags` (`STICK_TO_FLOOR`, `WALK_STAIRS`, `APPLY_GRAVITY`, all on by default). You set
 `velocity` (or call `physics_world::character_move(entity, velocity)`) before the step; after the pull the
 component reports the achieved `velocity`, the `ground` state (`ON_GROUND`, `ON_STEEP_GROUND`, `NOT_SUPPORTED`,
@@ -275,6 +275,18 @@ your own downward velocity keeps the character on the ground.
 > Set the horizontal part of `velocity` every step from the input and leave the vertical part to the controller
 > unless you jump; the controller snaps it to the ground's velocity while grounded. Do not add a platform's
 > velocity yourself and do not parent the character to the platform or lift it stands on: the step carries it.
+
+### Carrying a crate
+
+A character can walk with a dynamic crate resting on its head if the crate weighs no more than the character.
+The contact must be within the same slope limit as walkable ground. A heavier crate can hold the character
+in place. While carrying a crate, the character cannot climb stairs. A jump still pushes against the crate.
+
+The head is round, so the crate balances on one point. It stays there while the character stands still. Once
+the character walks, friction moves the bottom of the crate but not its centre, and the crate tips off, however
+gentle the start. The crate stays awake while it rests on the character. If you destroy
+the character, switch it off, teleport it, move its transform away, or shorten its capsule, the crate can
+fall and go to sleep on the floor.
 
 ## Collision meshes
 
