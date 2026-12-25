@@ -3130,7 +3130,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-<!-- notice: {"hostProvided": false, "id": "nvrhi", "license": "MIT", "name": "NVRHI", "note": "", "scope": "runtime", "url": "https://github.com/NVIDIA-RTX/NVRHI", "version": "bf0bbd9b666a7297492beb1999a4ddc0dfded143"} -->
+<!-- notice: {"hostProvided": false, "id": "nvrhi", "license": "MIT", "name": "NVRHI", "note": "Conjure modifies vulkan-queue.cpp to report device loss during Vulkan queue operations.", "scope": "runtime", "url": "https://github.com/NVIDIA-RTX/NVRHI", "version": "bf0bbd9b666a7297492beb1999a4ddc0dfded143"} -->
 <a id="notice-nvrhi"></a>
 
 ## NVRHI
@@ -3139,6 +3139,8 @@ SOFTWARE.
 - Licence: MIT
 - Source: <https://github.com/NVIDIA-RTX/NVRHI>
 - Ends up in: Runtime
+
+Conjure modifies vulkan-queue.cpp to report device loss during Vulkan queue operations.
 
 `LICENSE.txt`:
 

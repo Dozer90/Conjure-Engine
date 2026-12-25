@@ -252,6 +252,7 @@ conjure_third_party_notice(nvrhi
     NAME "NVRHI" VERSION bf0bbd9b666a7297492beb1999a4ddc0dfded143 LICENSE_ID "MIT" SCOPE RUNTIME
     URL "https://github.com/NVIDIA-RTX/NVRHI"
     FETCH nvrhi LICENSE_FILES LICENSE.txt
+    NOTE "Conjure modifies vulkan-queue.cpp to report device loss during Vulkan queue operations."
 )
 conjure_third_party_notice(directx_headers
     NAME "DirectX-Headers" VERSION ${directxHeadersTag} LICENSE_ID "MIT" SCOPE RUNTIME
@@ -309,6 +310,27 @@ if(CONJURE_WITH_RENDERER)
         target_link_libraries(conjure_thirdparty_nvrhi INTERFACE nvrhi_d3d12 d3d12 dxgi dxguid)
     endif()
     if(CONJURE_RHI_VULKAN)
+        # Use our queue implementation without changing the archive or the shared FetchContent tree.
+        # A new pin must carry its upstream changes into this copy before the guard can move.
+        set(queueSource "src/vulkan/vulkan-queue.cpp")
+        set(upstreamQueue "${nvrhi_SOURCE_DIR}/${queueSource}")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${upstreamQueue}")
+        file(SHA256 "${upstreamQueue}" upstreamQueueHash)
+        if(NOT upstreamQueueHash STREQUAL "0cf4b49a0e97d5ae69d3fa43ef629200dfc18628db5b8d9aedd0a987d434cc1e")
+            message(FATAL_ERROR "NVRHI's vulkan-queue.cpp changed (SHA-256 ${upstreamQueueHash}). "
+                                "Reconcile third_party/src/nvrhi/vulkan_queue.cpp before updating its pin.")
+        endif()
+        get_target_property(vulkanSources nvrhi_vk SOURCES)
+        list(LENGTH vulkanSources oldCount)
+        list(REMOVE_ITEM vulkanSources "${queueSource}" "${upstreamQueue}")
+        list(LENGTH vulkanSources newCount)
+        math(EXPR removedCount "${oldCount} - ${newCount}")
+        if(NOT removedCount EQUAL 1)
+            message(FATAL_ERROR "Expected exactly one NVRHI vulkan-queue.cpp in nvrhi_vk, found ${removedCount}")
+        endif()
+        list(APPEND vulkanSources "${CMAKE_CURRENT_SOURCE_DIR}/src/nvrhi/vulkan_queue.cpp")
+        set_property(TARGET nvrhi_vk PROPERTY SOURCES "${vulkanSources}")
+        target_include_directories(nvrhi_vk PRIVATE "${nvrhi_SOURCE_DIR}/src")
         target_link_libraries(nvrhi_vk PUBLIC nvrhi)
         target_link_libraries(conjure_thirdparty_nvrhi INTERFACE nvrhi_vk)
     endif()
