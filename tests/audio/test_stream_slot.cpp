@@ -7,6 +7,7 @@
 
 #include "conjure/core/jobs/job_system.h"
 
+#include <array>
 #include <memory>
 #include <vector>
 
@@ -53,5 +54,64 @@ TEST_SUITE("audio/stream_slot") {
         stream.run_decode_job();
         REQUIRE(stream.idle());
         CHECK(stream.decoder.position() == 723 + 2 * STREAM_RING_FRAMES);
+    }
+
+    TEST_CASE("stream_slot - live priming waits for the job and a pending handover can be cancelled") {
+        testing::wav_spec spec = {};
+        audio::detail::stream_slot stream = {};
+        stream.encoded = std::make_shared<const std::vector<byte>>(testing::build_wav(spec));
+        CONJURE_REQUIRE_OK(stream.decoder.open(*stream.encoded));
+        REQUIRE(stream.try_begin_job());
+        // A null device can play from the first chunk. Its refill job may still own the decoder
+        // when a real device takes over. Neither device needs to wait here on the main thread.
+        const std::array<f32, STREAM_CHUNK_FRAMES> chunk = {};
+        REQUIRE(stream.ring.push_frames(chunk) == STREAM_CHUNK_FRAMES);
+        CHECK(stream.primed(false));
+        CHECK_FALSE(stream.primed(true));
+        stream.register_refills();
+        CHECK_FALSE(stream.try_begin_refill());
+        stream.withdraw_refills();
+        CHECK_FALSE(stream.idle());
+        stream.run_decode_job();
+        CHECK(stream.idle());
+        CHECK(stream.primed(true));
+        CHECK_FALSE(stream.try_begin_refill());
+
+        // Leave the next transfer pending until the null job publishes its last write.
+        REQUIRE(stream.try_begin_job());
+        stream.register_refills();
+        stream.run_decode_job();
+        CHECK_FALSE(stream.idle());
+        REQUIRE(stream.try_begin_refill());
+        CHECK_FALSE(stream.try_begin_job());
+        CHECK_FALSE(stream.refill_chunk());
+        stream.withdraw_refills();
+        CHECK(stream.idle());
+    }
+
+    TEST_CASE("stream_slot - seek and reuse wait for a claimed live chunk to return") {
+        testing::wav_spec spec = {};
+        audio::detail::stream_slot stream = {};
+        stream.encoded = std::make_shared<const std::vector<byte>>(testing::build_wav(spec));
+        CONJURE_REQUIRE_OK(stream.decoder.open(*stream.encoded));
+        stream.register_refills();
+        CHECK_FALSE(stream.try_begin_job());
+        REQUIRE(stream.try_begin_refill());
+        stream.withdraw_refills();
+        CHECK_FALSE(stream.idle());
+        CHECK_FALSE(stream.try_begin_job());
+        CHECK_FALSE(stream.try_begin_refill());
+        static_cast<void>(stream.refill_chunk());
+        REQUIRE(stream.idle());
+        CHECK(stream.ring.available_frames() == STREAM_CHUNK_FRAMES);
+        stream.ring.reset(1);
+        stream.seekTarget = 17000;
+        stream.seekRequested = stream.seekTarget;
+        stream.seekPending = true;
+        REQUIRE(stream.try_begin_job());
+        stream.run_decode_job();
+        CHECK(stream.decoderStart == 17000);
+        CHECK(stream.decoder.position() == 17000 + STREAM_RING_FRAMES);
+        CHECK_FALSE(stream.try_begin_refill());
     }
 }
