@@ -8176,6 +8176,188 @@ TEST_SUITE("engine/export_script_assets") {
         CHECK_FALSE(std::filesystem::exists(content / "project.json"));
     }
 
+    TEST_CASE("regression - #389 an outside plugin keeps its id and the export warns about an edited copy") {
+        log_capture logs = {};
+        const temp_directory directory("engine_export_plugin_copy");
+        bool warm = false;
+        bool includeAll = false;
+        SUBCASE("a fresh checkout") {}
+        SUBCASE("the project used the copy before the plugin arrived") {
+            warm = true;
+        }
+        SUBCASE("a game without a scene asks for the excluded copy too") {
+            includeAll = true;
+            logs.allow_errors();
+        }
+        const project loaded = engine_test::write_project(
+          directory.path() / "project",
+          "content",
+          includeAll ? "" : "start.scene.json",
+          R"("modules": {"search_paths": ["../shelf"]})"
+        );
+        if (!includeAll) {
+            CONJURE_REQUIRE_OK(directory.write_text(
+              "project/assets/start.scene.json",
+              R"({"format": "conjure.scene", "version": 1, "name": "start", "settings": {}, "roots": [],
+              "archive": {"entities": []}})"
+            ));
+        }
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/wall.bytes", "edited"));
+        CONJURE_REQUIRE_OK(directory.write_text("shelf/extras/content/wall.bytes", "plugin"));
+        assets::asset_meta meta = {};
+        meta.id = assets::asset_id::generate();
+        meta.importerId = std::string(assets::binary_importer::ID);
+        meta.importerVersion = assets::binary_importer::VERSION;
+        core::vfs::native_file_system files(directory.path(), false);
+        constexpr std::string_view SOURCE = "shelf/extras/content/wall.bytes.meta";
+        constexpr std::string_view COPY = "project/assets/wall.bytes.meta";
+        CONJURE_REQUIRE_OK(assets::write_asset_meta(files, SOURCE, meta));
+        const auto original = files.read_file(SOURCE);
+        CONJURE_REQUIRE_OK(original);
+        CONJURE_REQUIRE_OK(files.write_file(COPY, *original));
+        // Equal size and write time must not let the copy's cache stand in for the plugin's bytes.
+        std::error_code error = {};
+        const auto stamp = std::filesystem::last_write_time(directory.file("project/assets/wall.bytes"), error);
+        REQUIRE_FALSE(error);
+        std::filesystem::last_write_time(directory.file("shelf/extras/content/wall.bytes"), stamp, error);
+        REQUIRE_FALSE(error);
+        if (warm) {
+            application before(project_desc(loaded, 0));
+            CONJURE_REQUIRE_OK(before.initialise());
+            CHECK(before.context().assetDatabase->find_by_path("assets://wall.bytes") == meta.id);
+            before.shutdown();
+        }
+        CONJURE_REQUIRE_OK(directory.write_text("shelf/extras/module.json", STEPWISE_CONTENT_PLUGIN));
+        constexpr std::string_view OWNER = "modules://extras/wall.bytes";
+        constexpr std::string_view ACTION = "Delete assets/wall.bytes.meta to give the copy an id of its own.";
+        {
+            application app(project_desc(loaded, 0));
+            CONJURE_REQUIRE_OK(app.initialise());
+            const auto &database = CONJURE_REQUIRE_NOT_NULL(app.context().assetDatabase);
+            CHECK(database.find_by_path(OWNER) == meta.id);
+            const auto copy = database.find_by_path("assets://wall.bytes");
+            REQUIRE(copy.has_value());
+            CHECK(database.status_of(*copy) == assets::asset_record_status::DUPLICATE_UUID);
+            CHECK(logs.contains(core::log_level::WARN, "assets://wall.bytes"));
+            CHECK(logs.contains(core::log_level::WARN, OWNER));
+            CHECK(logs.contains(core::log_level::WARN, "Scenes that use this id now show the plugin"));
+            CHECK(logs.contains(core::log_level::WARN, ACTION));
+            const auto handle = app.context().assets->load_blocking(meta.id);
+            CONJURE_REQUIRE_OK(handle);
+            const auto &asset = CONJURE_REQUIRE_NOT_NULL(handle->get<assets::binary_asset>());
+            CHECK(std::string_view(reinterpret_cast<const char *>(asset.bytes.data()), asset.bytes.size()) == "plugin");
+        }
+        const auto ran = export_content(loaded, directory.path() / "out");
+        CHECK(files.read_file(SOURCE).value() == *original);
+        CHECK(files.read_file(COPY).value() == *original);
+        if (includeAll) {
+            CONJURE_CHECK_ERROR(ran, engine_error::EXPORT_FAILED);
+            REQUIRE_FALSE(ran.has_value());
+            const std::string message(ran.get_error().message());
+            CHECK(message.find(OWNER) != std::string::npos);
+            CHECK(message.find("assets://wall.bytes") != std::string::npos);
+            CHECK(message.find(ACTION) != std::string::npos);
+            CHECK_FALSE(files.exists("out/cooked/content.cpak"));
+            return;
+        }
+        CONJURE_REQUIRE_OK(ran);
+        CHECK(count_warnings(*ran, OWNER) == 1);
+        CHECK(count_warnings(*ran, "assets://wall.bytes") == 1);
+        CHECK(count_warnings(*ran, "Scenes that use this id now show the plugin") == 1);
+        CHECK(count_warnings(*ran, ACTION) == 1);
+        CHECK(exported_module_assets(directory) == "extras/wall.bytes");
+        CHECK(exported_project_assets(directory) == "start.scene.json");
+    }
+
+    TEST_CASE("regression - #389 two outside plugins claiming the same id stop the export with both paths") {
+        log_capture logs = {};
+        logs.allow_errors();
+        const temp_directory directory("engine_export_plugin_clash");
+        const project loaded = engine_test::write_project(
+          directory.path() / "project",
+          "content",
+          {},
+          R"("modules": {"search_paths": ["../shelf"]})"
+        );
+        CONJURE_REQUIRE_OK(directory.write_text("shelf/extras/module.json", STEPWISE_CONTENT_PLUGIN));
+        CONJURE_REQUIRE_OK(directory.write_text(
+          "shelf/second/module.json",
+          R"({"schema": 1, "name": "second", "version": "1.0.0", "kind": "plugin", "engine": "*",
+          "content": ["content"]})"
+        ));
+        core::vfs::native_file_system files(directory.path(), false);
+        assets::asset_meta meta = {};
+        meta.id = assets::asset_id::generate();
+        meta.importerId = std::string(assets::binary_importer::ID);
+        meta.importerVersion = assets::binary_importer::VERSION;
+        for (const std::string_view plugin : {"extras", "second"}) {
+            const std::string file = std::format("shelf/{}/content/wall.bytes", plugin);
+            CONJURE_REQUIRE_OK(directory.write_text(file, plugin));
+            CONJURE_REQUIRE_OK(assets::write_asset_meta(files, file + ".meta", meta));
+        }
+        const auto ran = export_content(loaded, directory.path() / "out");
+        CONJURE_CHECK_ERROR(ran, engine_error::EXPORT_FAILED);
+        REQUIRE_FALSE(ran.has_value());
+        const std::string message(ran.get_error().message());
+        CHECK(message.find("modules://extras/wall.bytes") != std::string::npos);
+        CHECK(message.find("modules://second/wall.bytes") != std::string::npos);
+        CHECK(message.find("delete the .meta") == std::string::npos);
+        CHECK_FALSE(files.exists("out/cooked/content.cpak"));
+    }
+
+    TEST_CASE("regression - #389 a plugin linked into the project gets only its missing meta files") {
+        log_capture logs = {};
+        const temp_directory directory("engine_export_linked_plugin");
+        const project loaded = engine_test::write_project(directory.path() / "project", "content");
+        CONJURE_REQUIRE_OK(directory.write_text("project/modules/README", "local plugins"));
+        CONJURE_REQUIRE_OK(directory.write_text("shelf/extras/module.json", STEPWISE_CONTENT_PLUGIN));
+        CONJURE_REQUIRE_OK(directory.write_text("shelf/extras/content/loot.bytes", "gold:10"));
+        CONJURE_REQUIRE_OK(directory.write_text("shelf/extras/content/wall.bytes", "wall"));
+        const std::string failure =
+          link_folder(directory.file("shelf/extras"), directory.file("project/modules/extras"));
+        REQUIRE_MESSAGE(failure.empty(), "cannot link a folder: " << failure);
+        core::vfs::native_file_system files(directory.file("shelf/extras/content"), false);
+        assets::asset_meta meta = {};
+        meta.id = assets::asset_id::generate();
+        meta.importerId = std::string(assets::binary_importer::ID);
+        meta.importerVersion = assets::binary_importer::VERSION;
+        const std::string original = assets::serialize_asset_meta(meta) + "\n";
+        CONJURE_REQUIRE_OK(files.write_text_file("wall.bytes.meta", original));
+        SUBCASE("a missing sidecar and then a complete folder") {
+            CONJURE_REQUIRE_OK(export_content(loaded, directory.path() / "out"));
+            CHECK(exported_module_assets(directory) == "extras/loot.bytes, extras/wall.bytes");
+            CHECK(files.read_text_file("wall.bytes.meta").value() == original);
+            const auto first = files.read_file("loot.bytes.meta");
+            CONJURE_REQUIRE_OK(first);
+            CONJURE_REQUIRE_OK(assets::read_asset_meta(files, "loot.bytes.meta"));
+            const auto stamp = files.stat("loot.bytes.meta");
+            CONJURE_REQUIRE_OK(stamp);
+            CONJURE_REQUIRE_OK(export_content(loaded, directory.path() / "out"));
+            CHECK(files.read_file("loot.bytes.meta").value() == *first);
+            const auto reopened = files.stat("loot.bytes.meta");
+            CONJURE_REQUIRE_OK(reopened);
+            CHECK(reopened->writeTimeNanoseconds == stamp->writeTimeNanoseconds);
+            CHECK(files.read_text_file("wall.bytes.meta").value() == original);
+        }
+        SUBCASE("opening a linked folder does not fill in a pre-existing sidecar") {
+            meta.id = assets::asset_id::generate();
+            meta.importerId.clear();
+            const std::string bare = assets::serialize_asset_meta(meta) + "\n";
+            CONJURE_REQUIRE_OK(files.write_text_file("loot.bytes.meta", bare));
+            application app(project_desc(loaded, 0));
+            CONJURE_REQUIRE_OK(app.initialise());
+            CHECK(files.read_text_file("loot.bytes.meta").value() == bare);
+            CHECK(files.read_text_file("wall.bytes.meta").value() == original);
+        }
+        SUBCASE("a damaged sidecar stays untouched") {
+            logs.allow_errors();
+            CONJURE_REQUIRE_OK(files.write_text_file("loot.bytes.meta", "<<<<<<< ours\n"));
+            CONJURE_CHECK_ERROR(export_content(loaded, directory.path() / "out"), engine_error::EXPORT_FAILED);
+            CHECK(files.read_text_file("loot.bytes.meta").value() == "<<<<<<< ours\n");
+            CHECK(files.read_text_file("wall.bytes.meta").value() == original);
+        }
+    }
+
     TEST_CASE("export_pipeline - a plugin outside the project ships with the .meta files it came with") {
         log_capture logs = {};
         const temp_directory directory("engine_export_outside_plugin");

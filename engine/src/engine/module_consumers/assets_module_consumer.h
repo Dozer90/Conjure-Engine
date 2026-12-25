@@ -127,6 +127,10 @@ namespace conjure::engine {
         private:
             [[nodiscard]] module_record *find_record(modules::module_id id) noexcept;
             [[nodiscard]] const module_record *find_record(modules::module_id id) const noexcept;
-            [[nodiscard]] bool index_content(const std::string &moduleName, const std::filesystem::path &directory);
+            [[nodiscard]] bool index_content(
+              const std::string &moduleName,
+              const std::filesystem::path &moduleRoot,
+              const std::filesystem::path &directory
+            );
     };
 }

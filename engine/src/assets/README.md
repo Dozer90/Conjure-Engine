@@ -214,7 +214,11 @@ Mounts (`asset_mount`) address a root directory as `<name>://`. A mount added ov
 sources, metas and side files there, while the cache and the snapshot stay in the database's: the engine's content is
 mounted that way as `engine://`, read-only, so its metas are committed, every edit of its assets is refused with
 `PERMISSION_DENIED`, and its uuids are claimed before a writable mount's. The content of the project's modules is
-mounted that way too, as `modules://`, but writable, so that a scan can write its metas. It is the last mount:
+mounted as `modules://`. Its `pathAccess` callback distinguishes writable project modules, linked plugins that can
+create missing sidecars, and external plugins whose committed primary and part ids take precedence over writable
+copies. A plugin taking back an id from a project copy gets a fresh import even when size and write time agree.
+The scan warns which file scenes will show and how to give the copy its own id. The cook includes that warning
+even if the copy is outside the pack, or gives it as the failure if the cook requires the copy. This is the last mount:
 `open()` uses a snapshot whose mounts are the first ones configured, in their order, so a mount added after them costs
 no project a new import of everything. The hot reload controller and
 `find_by_file_path` see only the mounts on the database's own file system, the one the watcher watches.

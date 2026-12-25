@@ -180,9 +180,16 @@ uses it. A warning names each file that is left out:
 A content folder that is your assets folder, or lies in it, follows the rules for your own assets instead. The content of
 a module made only for the editor stays out.
 
-When the folder lies in your project, Conjure writes a `.meta` file beside each of its files the first time you open
-the project. Keep those with the files, in version control too. A plugin from somewhere else has to come with them:
-the export stops when an asset has none, and the **Console** names the file.
+When you open your project, Conjure creates missing `.meta` files for plugins in the project. This includes a plugin
+you link into the project, such as `modules/foo`. Keep the `.meta` files with the assets in version control.
+A plugin loaded from a folder outside the project must come with its own `.meta` files. If one is missing, the
+export stops and the **Console** names the asset.
+
+> [!WARNING]
+> If you copy an outside plugin's asset into your project with its `.meta` file, both files have the same id.
+> The plugin keeps that id. Your scenes can now show the plugin's version even if you edited the copy.
+> The warning names both files. To give the copy its own id, delete only the copy's `.meta` file, for example
+> `assets/wall.png.meta`. Reopen the project and select the copy again in the scenes where you want it.
 
 Fonts and UI documents are packed only when something uses them. Your game's UI joins the pack this way:
 
