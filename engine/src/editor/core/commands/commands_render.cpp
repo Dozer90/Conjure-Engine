@@ -237,6 +237,8 @@ namespace conjure::editor::support {
             if (camera != "editor") {
                 CONJURE_TRY_ASSIGN(const named_camera named, resolve_named_camera(invocation, camera));
                 resolved = renderer::resolve_camera_settings(resolved, *named.camera, named.overrides);
+            } else if (context.current_view_mode() == editor_context::view_mode::TWO_D) {
+                resolved.postProcessDisabled = true;
             }
             CONJURE_TRY_ASSIGN(core::json::document result, describe_resolution(resolved, candidates));
             command_outcome outcome = {};
@@ -309,12 +311,12 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "render.resolved_settings",
-            "The rendering settings a view resolves from its layers, the anti-aliasing group included, with where each "
-            "group came from. camera omitted or \"editor\": the engine defaults, the project's rendering.defaults and "
-            "per group the scene's winning render_settings component, the settings the Scene panel renders with (in "
-            "the 2D view mode the Scene panel also skips post-processing, which postProcessDisabled does not report); "
-            "\"game\" or a camera entity (guid, path or name): that camera's post_process groups on top, "
-            "postProcessDisabled when the camera turns post-processing off (settings keep the configured values). "
+            "Returns the rendering settings and source of each group, including anti-aliasing. Omitting camera or "
+            "using \"editor\" gives the Scene panel's settings from engine defaults, the project's rendering.defaults "
+            "and each group's winning render_settings component. In 2D the Scene panel skips post-processing, so "
+            "postProcessDisabled is true for the editor camera. For \"game\" or a camera entity (guid, path or name), "
+            "the camera's post_process groups apply on top and its own post-processing switch determines "
+            "postProcessDisabled. The settings retain their configured values in both cases. "
             "sources name the layer of each group (\"project\", \"scene\" or \"camera\"; shadows and antiAliasing "
             "have no camera layer), sceneEntities the guid of the scene layer's winner per group (null when none wins "
             "or it has no guid), ambiguous whether two components share that group's top priority. The antiAliasing "
