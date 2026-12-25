@@ -181,8 +181,14 @@ was imported and the slot is asked again, so a source whose import fails (its sl
 gets it after an import that another caller ran, such as a reimport from the editor. A cook reads its members' cached
 files when the closure is complete, imports the source of each member whose file is missing or damaged (once per cook,
 like every other source, with a WARN naming it) and builds the closure again, which asks `extendRoots` once more. A file
-that still cannot be read after that is the member's failure. A run without hot reload (a headless run, CI) repairs
-nothing while it runs: the next cook does, or a change to the source.
+that still cannot be read after that is the member's failure.
+
+Without hot reload a corrupt cache read fails the load once. The manager's cache repair hook runs on the main thread,
+including for blocking loads before the first update. The database marks the source for reimport and saves the same
+flag as for a change of importer. Damaged parts of one source share a request. While a deferred import still needs
+proof that another source lost a part, only the flag changes in the previous snapshot. If the write fails the load
+warning explains why the request was lost. The next import or start repairs the source once. Further damage after
+that repair can request another import at the following start. Scans still read only blob headers and sizes.
 
 The size and write time in a record are those the source file had when the record's hash was taken: by a scan, by
 `add_file()`, by a move, or by an import, which takes them before it reads the bytes. A scan does not read a source

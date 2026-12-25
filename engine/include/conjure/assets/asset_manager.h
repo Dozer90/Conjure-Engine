@@ -72,6 +72,11 @@ namespace conjure::assets {
     using asset_load_hook = std::function<void(std::span<const asset_id> ids)>;
 
     /// <summary>
+    /// Records a failed cache read for a later import (asset_manager::set_cache_repair_hook).
+    /// </summary>
+    using cache_repair_hook = std::function<core::result<void>(const asset_id &id)>;
+
+    /// <summary>
     /// Whether asset_manager::load_blocking logs its once-per-frame hitch WARN when it is called inside a frame
     /// (R23), and in whose words. WARN_INSIDE_FRAME is the default and the right choice for native game code, where
     /// a blocking load is a mistake worth seeing. WARN_INSIDE_FRAME_SCRIPT is the same WARN for a C# script's
@@ -267,6 +272,13 @@ namespace conjure::assets {
             /// refused first. So no script may run while the hook is what brings an asset into its source.
             /// </summary>
             void set_load_hook(asset_load_hook hook);
+
+            /// <summary>
+            /// Main thread. Runs on the main thread when a source read fails with CACHE_CORRUPT. The hook
+            /// must not call the manager. A failure is included in the load warning. An empty hook or shutdown()
+            /// removes it. What it captures must outlive it.
+            /// </summary>
+            void set_cache_repair_hook(cache_repair_hook hook);
 
             /// <summary>
             /// Refreshes an UNLOADED slot's type from its source, queues it and returns a handle.
