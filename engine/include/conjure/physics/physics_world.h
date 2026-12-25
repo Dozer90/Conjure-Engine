@@ -411,9 +411,10 @@ namespace conjure::physics {
             // Assets, shapes, introspection.
 
             /// <summary>
-            /// Marks every body whose colliders reference the asset for a shape rebuild.
+            /// Marks bodies whose colliders reference the asset for a shape rebuild. Pass the published
+            /// slot version to skip bodies that already used it or a later publish. Omit it to force a rebuild.
             /// </summary>
-            void on_asset_reloaded(assets::asset_id id);
+            void on_asset_reloaded(assets::asset_id id, std::optional<u32> version = {});
 
             /// <summary>
             /// Drops cached shapes no body references.

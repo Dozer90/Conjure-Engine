@@ -14,6 +14,7 @@
 #include "conjure/core/event_bus.h"
 #include "conjure/core/file_lock.h"
 #include "conjure/core/log.h"
+#include "conjure/core/math/glm_types.h"
 #include "conjure/core/process.h"
 #include "conjure/core/result.h"
 #include "conjure/core/string_id.h"
@@ -52,6 +53,7 @@
 #endif
 
 #include <algorithm>
+#include <array>
 #include <filesystem>
 #include <format>
 #include <fstream>
@@ -1111,6 +1113,139 @@ TEST_SUITE("engine/application_headless") {
     }
 
 #if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+    TEST_CASE("regression - #343 a collision mesh builds once and follows a change of importer and back") {
+        log_capture logs = {};
+        temp_directory directory("engine_mesh_importer");
+        project loaded = engine_test::write_project(directory.path(), "floor", "scenes/start.scene.json");
+        author_start_scene(loaded.assets_directory());
+        const std::filesystem::path floorPath = loaded.assets_directory() / "floor.obj";
+        write_text(floorPath, "v -1 0 -1\nv -1 0 1\nv 1 0 1\nv 1 0 -1\nf 1 2 3 4\n");
+
+        application app(project_desc(std::move(loaded), 2));
+        CONJURE_REQUIRE_OK(app.initialise());
+        assets::asset_database &database = CONJURE_REQUIRE_NOT_NULL(app.context().assetDatabase);
+        assets::asset_manager &manager = CONJURE_REQUIRE_NOT_NULL(app.context().assets);
+        physics::physics_world &simulation = CONJURE_REQUIRE_NOT_NULL(app.context().physics);
+        const auto id = database.find_by_path("assets://floor.obj");
+        REQUIRE(id.has_value());
+        const auto piece = app.context().scenes->active().create_entity(core::string_id("floor"));
+        CONJURE_REQUIRE_OK(piece);
+        physics::mesh_collider mesh = {};
+        mesh.mesh = manager.bind<physics::collision_mesh_asset>(*id);
+        CONJURE_REQUIRE_OK(app.context().world->add<physics::mesh_collider>(piece.value(), mesh));
+        // This second collider yields exactly one diagnostic per shape build, even for an in-place rebuild.
+        physics::box_collider box = {};
+        box.offset = math::vec3(8.0f, 0.0f, 0.0f);
+        box.isTrigger = true;
+        CONJURE_REQUIRE_OK(app.context().world->add<physics::box_collider>(piece.value(), box));
+        constexpr f32 STEP = 1.0f / 60.0f;
+        simulation.push_transforms(STEP);
+        REQUIRE_FALSE(simulation.has_body(piece.value()));
+
+        const auto held = manager.load_blocking(*id);
+        CONJURE_REQUIRE_OK(held);
+        SUBCASE("the first load event arrives before the body is built") {
+            manager.update();
+        }
+        SUBCASE("the body already used the first publish when its event arrives") {
+            simulation.push_transforms(STEP);
+            REQUIRE(simulation.has_body(piece.value()));
+            manager.update();
+        }
+        simulation.push_transforms(STEP);
+        REQUIRE(simulation.has_body(piece.value()));
+        CHECK(std::ranges::count_if(logs.messages(core::log_level::WARN), [](const std::string &message) {
+            return message.find("MIXED_TRIGGER_FLAGS") != std::string::npos;
+        }) == 1);
+        const auto touchesFloor = [&](f32 height) {
+            std::array<ecs::entity, 1> hit = {};
+            const math::vec3 point(0.2f, height + 0.05f, 0.0f);
+            return simulation.overlap_sphere(point, 0.1f, hit) == 1 && hit[0] == piece.value();
+        };
+        REQUIRE(touchesFloor(0.0f));
+        REQUIRE_FALSE(touchesFloor(2.0f));
+
+        const auto importAs = [&](std::string_view importer) {
+            CONJURE_REQUIRE_OK(database.set_importer(*id, importer));
+            const auto imported = database.import(std::span(&*id, 1), *app.context().jobs);
+            CONJURE_REQUIRE_OK(imported);
+            REQUIRE(imported.value().failures.empty());
+            manager.reload(*id);
+            manager.flush();
+            simulation.push_transforms(STEP);
+        };
+        importAs(assets::binary_importer::ID);
+        REQUIRE(held.value().get<assets::binary_asset>() != nullptr);
+        REQUIRE(mesh.mesh.get() == nullptr);
+        REQUIRE(simulation.has_body(piece.value()));
+        write_text(floorPath, "v -1 2 -1\nv -1 2 1\nv 1 2 1\nv 1 2 -1\nf 1 2 3 4\n");
+        CONJURE_REQUIRE_OK(database.scan());
+        importAs(physics::COLLISION_MESH_IMPORTER_ID);
+        REQUIRE(mesh.mesh.get() != nullptr);
+        CHECK_FALSE(touchesFloor(0.0f));
+        CHECK(touchesFloor(2.0f));
+    }
+
+    TEST_CASE("regression - #343 a blocking load on a collected slot keeps a new body asleep") {
+        log_capture logs = {};
+        temp_directory directory("engine_mesh_revisit");
+        project loaded = engine_test::write_project(directory.path(), "hull", "scenes/start.scene.json");
+        author_start_scene(loaded.assets_directory());
+        write_text(
+          loaded.assets_directory() / "hull.obj",
+          "v 0 0 0\nv 2 0 0\nv 0 2 0\nv 0 0 2\nf 1 3 2\nf 1 2 4\nf 1 4 3\nf 2 3 4\n"
+        );
+        application app(project_desc(std::move(loaded), 2));
+        CONJURE_REQUIRE_OK(app.initialise());
+        assets::asset_manager &manager = CONJURE_REQUIRE_NOT_NULL(app.context().assets);
+        physics::physics_world &simulation = CONJURE_REQUIRE_NOT_NULL(app.context().physics);
+        const auto id = app.context().assetDatabase->find_by_path("assets://hull.obj");
+        REQUIRE(id.has_value());
+        const auto hull = manager.bind<physics::collision_mesh_asset>(*id);
+        {
+            const auto first = manager.load_blocking(*id);
+            CONJURE_REQUIRE_OK(first);
+            REQUIRE(hull.get() != nullptr);
+        }
+        const u32 firstVersion = hull.version();
+        const auto piece = app.context().scenes->active().create_entity(core::string_id("hull"));
+        CONJURE_REQUIRE_OK(piece);
+        ecs::world &world = CONJURE_REQUIRE_NOT_NULL(app.context().world);
+        physics::rigid_body body = {};
+        body.flags |= physics::rigid_body_flags::START_ASLEEP;
+        SUBCASE("a convex collider with both publishes still queued") {
+            physics::convex_collider convex = {};
+            convex.mesh = hull;
+            CONJURE_REQUIRE_OK(world.add<physics::convex_collider>(piece.value(), convex));
+        }
+        SUBCASE("a mesh collider after the first event was delivered") {
+            manager.update();
+            body.motionType = physics::motion_type::KINEMATIC;
+            physics::mesh_collider mesh = {};
+            mesh.mesh = hull;
+            CONJURE_REQUIRE_OK(world.add<physics::mesh_collider>(piece.value(), mesh));
+        }
+        CONJURE_REQUIRE_OK(world.add<physics::rigid_body>(piece.value(), body));
+        physics::box_collider box = {};
+        box.isTrigger = true;
+        CONJURE_REQUIRE_OK(world.add<physics::box_collider>(piece.value(), box));
+        REQUIRE(manager.collect() > 0);
+        REQUIRE(hull.get() == nullptr);
+        const auto held = manager.load_blocking(*id);
+        CONJURE_REQUIRE_OK(held);
+        REQUIRE(hull.get() != nullptr);
+        REQUIRE(hull.version() != firstVersion);
+        constexpr f32 STEP = 1.0f / 60.0f;
+        simulation.push_transforms(STEP);
+        REQUIRE(simulation.is_sleeping(piece.value()));
+        manager.update();
+        simulation.push_transforms(STEP);
+        CHECK(simulation.is_sleeping(piece.value()));
+        CHECK(std::ranges::count_if(logs.messages(core::log_level::WARN), [](const std::string &message) {
+            return message.find("MIXED_TRIGGER_FLAGS") != std::string::npos;
+        }) == 1);
+    }
+
     TEST_CASE("application_headless - unloading a scene collects the physics shapes its bodies used") {
         log_capture logs = {};
         temp_directory directory("engine_project_physics_unload");

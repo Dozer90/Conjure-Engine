@@ -16,7 +16,7 @@
 // Startup step 12 (docs/design/06_engine_loop.md 3.4, 09 R44/R53): physics::physics_settings::from_json over
 // the raw project.json "physics" section and "extensions.physics_layers", validate() (PHYSICS_INIT_FAILED),
 // the Jolt world over the job system attached to the ECS world, the physics components and the collision
-// mesh asset type, and asset RELOADED events forwarded to physics_world::on_asset_reloaded. The components
+// mesh asset type, and reloads and mesh loads forwarded to physics_world::on_asset_reloaded. The components
 // are registered even when physics.enabled == false so scenes with bodies still load; the world is not
 // created then and the context pointer stays null. A scene unload marks the shape cache for collection, which
 // runs at the next end_frame (14_physics.md: after the unload flush, while no push, step or pull runs).
@@ -51,7 +51,7 @@ namespace conjure::engine {
             void shutdown(engine_context &context) override;
 
             /// <summary>
-            /// RELOADED asset events handed to the physics world so far.
+            /// Reloads and collision mesh loads handed to the physics world so far.
             /// </summary>
             [[nodiscard]] u32 reloads_forwarded() const noexcept {
                 return mReloadsForwarded;

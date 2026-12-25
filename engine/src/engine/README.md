@@ -212,7 +212,10 @@ load, the `STARTUP_SCENE_FAILED` error is kept in `application::startup_scene_fa
 `initialise()` (an editor engine starts over an empty world instead of failing; the editor's `--exec` output opens
 with it as the event `warning {code: "STARTUP_SCENE_FAILED", message}`, `04_editor.md` D22). `physics_subsystem`
 marks the shape cache on `scene_manager::on_before_unload` and calls `physics_world::collect_shapes()` at the next
-`end_frame`, after the unload destroyed the bodies (14_physics.md). `modules_subsystem` gives an `EDITOR` host
+`end_frame`, after the unload destroyed the bodies (14_physics.md). It forwards reloads and collision mesh
+loads with their slot version to `physics_world::on_asset_reloaded`. This includes meshes that return after
+an importer switch. A body built from the new version before event delivery keeps its contacts and sleep state.
+`modules_subsystem` gives an `EDITOR` host
 with a project shadow copies in `<project>/.conjure/module_cache` (07 D9); the runtime loads in place. The
 folder is shared per project and numbered from 1, so on Windows only one editor per project can load a native
 game module (open with the 07 D9 owner: a folder per editor instance). The scripting subsystem clears

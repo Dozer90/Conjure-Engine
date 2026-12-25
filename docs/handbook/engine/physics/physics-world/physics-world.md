@@ -241,9 +241,10 @@ class CONJURE_API physics_world
 #### `on_asset_reloaded` {#function-on-asset-reloaded}
 
 <div class="function-declaration" id="function-on-asset-reloaded-1"><pre><code><span class="k">void</span> on_asset_reloaded(
-    <a href="../../assets/asset-types.html#symbol-asset-id">assets::asset_id</a> id);</code></pre></div>
+    <a href="../../assets/asset-types.html#symbol-asset-id">assets::asset_id</a> id,
+    std::optional&lt;<a href="../../core/types.html#symbol-u32">u32</a>&gt; version = {});</code></pre></div>
 
-<p>Marks every body whose colliders reference the asset for a shape rebuild.</p>
+<p>Marks bodies whose colliders reference the asset for a shape rebuild. Pass the published slot version to skip bodies that already used it or a later publish. Omit it to force a rebuild.</p>
 
 #### `overlap_box` {#function-overlap-box}
 

@@ -9,6 +9,7 @@
 
 #include "conjure/core/json/document.h"
 #include "conjure/core/log.h"
+#include "conjure/physics/collision_mesh_asset.h"
 #include "conjure/physics/register.h"
 #include "conjure/scene/scene_manager.h"
 
@@ -68,8 +69,12 @@ core::result<void> physics_subsystem::startup(engine_context &context) {
     physics::physics_world *world = mServices->physics.get();
     u32 *counter = &mReloadsForwarded;
     mSubscription = mServices->assetManager->subscribe([world, counter](const assets::asset_event &event) {
-        if (event.kind == assets::asset_event_kind::RELOADED) {
-            world->on_asset_reloaded(event.id);
+        // Switching importers withdraws the old payload. Its replacement arrives as LOADED on the same
+        // slot. A body created since the publish may already use this version, even on a repeat visit.
+        const bool meshLoaded = event.kind == assets::asset_event_kind::LOADED
+          && event.type == assets::asset_type_traits<physics::collision_mesh_asset>::id();
+        if (event.kind == assets::asset_event_kind::RELOADED || meshLoaded) {
+            world->on_asset_reloaded(event.id, event.version);
             ++(*counter);
         }
     });

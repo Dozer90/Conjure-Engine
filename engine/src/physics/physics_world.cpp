@@ -739,7 +739,7 @@ std::optional<ground_state> physics_world::character_ground(ecs::entity target) 
 /*===========================================================================*/
 // Assets, shapes, introspection
 
-void physics_world::on_asset_reloaded(assets::asset_id id) {
+void physics_world::on_asset_reloaded(assets::asset_id id, std::optional<u32> version) {
     if (id.is_null()) {
         return;
     }
@@ -747,7 +747,7 @@ void physics_world::on_asset_reloaded(assets::asset_id id) {
         if (row.is_free()) {
             continue;
         }
-        if (row.convexAsset == id || row.meshAsset == id) {
+        if (row.sources.needs_rebuild(id, version)) {
             mState->mark_rebuild(row.entity, record_dirty_flags::SHAPE);
         }
     }
@@ -755,7 +755,7 @@ void physics_world::on_asset_reloaded(assets::asset_id id) {
     // mark_pending_create takes entries out of 'parked', so the entities are gathered first.
     mState->pendingScratch.clear();
     for (const auto &entry : mState->parked) {
-        if (entry.second.convexAsset == id || entry.second.meshAsset == id) {
+        if (entry.second.sources.needs_rebuild(id, version)) {
             mState->pendingScratch.push_back(entry.first);
         }
     }

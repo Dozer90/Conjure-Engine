@@ -37,6 +37,24 @@ namespace {
 
     constexpr u32 HIERARCHY_WALK_LIMIT = 64;
 
+    // Like the shape cache key, a build uses the version resident during this push. After a refusal or
+    // while parked, track all named assets so that a new publish can make the same colliders buildable.
+    [[nodiscard]] collider_assets collision_sources(
+      const shape_build_input &input,
+      const shape_build_result *built = nullptr
+    ) noexcept {
+        collider_assets sources = {};
+        if (input.convex != nullptr) {
+            sources.convexAsset = built != nullptr ? built->convexAsset : input.convex->mesh.id();
+            sources.convexVersion = input.convex->mesh.version();
+        }
+        if (input.mesh != nullptr) {
+            sources.meshAsset = built != nullptr ? built->meshAsset : input.mesh->mesh.id();
+            sources.meshVersion = input.mesh->mesh.version();
+        }
+        return sources;
+    }
+
     [[nodiscard]] JPH::EMotionType to_jolt(motion_type motion) noexcept {
         switch (motion) {
             case motion_type::STATIC:
@@ -336,12 +354,7 @@ void physics_world::state::park(ecs::entity target, const shape_build_input &inp
     parked_body record = {};
     record.colliderSignature = collider_signature(input);
     record.motion = input.motion;
-    if (input.convex != nullptr) {
-        record.convexAsset = input.convex->mesh.id();
-    }
-    if (input.mesh != nullptr) {
-        record.meshAsset = input.mesh->mesh.id();
-    }
+    record.sources = collision_sources(input);
     parked.insert_or_assign(target, record);
     rowOfEntity.insert_or_assign(target, PARKED_ROW);
     // Queued without looking for the component, unlike remove_interpolated(): the add that gives it can still
@@ -726,8 +739,7 @@ bool physics_world::state::create_body(ecs::entity target, ecs::command_buffer &
     }
     row.lastPulled = pose;
     row.lastScale = pose.scale;
-    row.convexAsset = built.convexAsset;
-    row.meshAsset = built.meshAsset;
+    row.sources = collision_sources(input, &built);
     row.staticSensor = staticSensor;
     if (staticSensor) {
         ++staticSensors;
@@ -1280,8 +1292,7 @@ void physics_world::state::apply_rebuilds(ecs::command_buffer &deferred) {
                 // And for the assets: the ones the colliders name now are the ones whose reload can make
                 // the build succeed, as for a parked entity (park()). The row would otherwise go on naming
                 // the assets of the shape it keeps, and the reload of the right one would pass it by.
-                row->convexAsset = input.convex != nullptr ? input.convex->mesh.id() : core::uuid();
-                row->meshAsset = input.mesh != nullptr ? input.mesh->mesh.id() : core::uuid();
+                row->sources = collision_sources(input);
             }
             if (!built.hasCollider) {
                 const u32 index = static_cast<u32>(row - records.data());
@@ -1353,8 +1364,7 @@ void physics_world::state::apply_rebuilds(ecs::command_buffer &deferred) {
                 apply_mass_properties(*row, authored);
                 row->shapeKey = built.leafKey;
                 row->lastScale = pose.scale;
-                row->convexAsset = built.convexAsset;
-                row->meshAsset = built.meshAsset;
+                row->sources = collision_sources(input, &built);
                 note_support_change(before, support_state_of(*row));
             }
         }

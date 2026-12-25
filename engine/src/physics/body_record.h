@@ -15,6 +15,8 @@
 #include <Jolt/Physics/Body/BodyID.h>
 #include <Jolt/Physics/Character/CharacterVirtual.h>
 
+#include <optional>
+
 // The entity <-> JPH::BodyID table (docs/design/14_physics.md 2.6, P7). Rows are indexed by
 // BodyID::GetIndex(); the awake flags live in a separate atomic array because Jolt's activation listener
 // writes them from job threads while the rows themselves move when the table grows.
@@ -34,6 +36,26 @@ namespace conjure::physics {
         MOTION = 1 << 3
     };
     CONJURE_ENUM_FLAGS(record_dirty_flags);
+
+    /// <summary>
+    /// The collision-mesh slots read by one build attempt. A blocking load can make a version available to
+    /// the push before the asset manager delivers its event. Each body may have seen a different version.
+    /// </summary>
+    struct collider_assets {
+        core::uuid convexAsset = {};
+        core::uuid meshAsset = {};
+        u32 convexVersion = 0;
+        u32 meshVersion = 0;
+
+        [[nodiscard]] bool needs_rebuild(core::uuid id, std::optional<u32> version) const noexcept {
+            // Two blocking loads separated by collect() can both be in the delivery queue. Ignore the
+            // older event too. Compare the distance so a counter wrapping between pushes still works.
+            const auto newer = [version](u32 used) {
+                return !version.has_value() || static_cast<i32>(*version - used) > 0;
+            };
+            return (convexAsset == id && newer(convexVersion)) || (meshAsset == id && newer(meshVersion));
+        }
+    };
 
     /// <summary>
     /// One body or character known to the world. A free row has an invalid bodyId. The fields the pull
@@ -99,8 +121,7 @@ namespace conjure::physics {
         math::vec3 carriedVelocity = math::vec3(0.0f);
         // Reload tracking: the assets the shape was built from, or after a build Jolt refused, which keeps the
         // shape, the assets the colliders name now.
-        core::uuid convexAsset = {};
-        core::uuid meshAsset = {};
+        collider_assets sources = {};
         JPH::Ref<JPH::CharacterVirtual> character = {};   // CHARACTER rows only
 
         [[nodiscard]] bool is_free() const noexcept {
@@ -117,7 +138,6 @@ namespace conjure::physics {
     struct parked_body {
         u64 colliderSignature = 0;
         motion_type motion = motion_type::STATIC;
-        core::uuid convexAsset = {};
-        core::uuid meshAsset = {};
+        collider_assets sources = {};
     };
 }

@@ -545,7 +545,9 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
   triangle primitive's index count must be a multiple of three, and a node with a negative determinant has
   its triangles' winding reversed. `collision_mesh_importer::VERSION` is 2 since those checks. Jolt
   simulates against the front face of a triangle (counter-clockwise seen from the side the body
-  approaches). `on_asset_reloaded` marks every body using the asset for a rebuild.
+  approaches). `on_asset_reloaded` compares the published version with the versions each body used for
+  its convex and mesh colliders. A body that already used that version stays untouched. The same check
+  applies to the last attempt on a parked body. Callers without a version can still request a rebuild.
 - **Settings.** `physics_settings::from_json` reads the snake_case keys of `project.json` `physics`;
   invalid settings are logged and replaced by validated defaults at construction. `maxJobs` must be
   at least 64; the world lowers a `maxJobs` above 2,048 and a `collisionSteps` above 53, each
