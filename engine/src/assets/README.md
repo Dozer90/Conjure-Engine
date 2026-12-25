@@ -347,6 +347,9 @@ retries it once if it failed `NOT_FOUND` and the record is OK.
 
 If a missing record waits at the path of a restored source, `add_file()` accepts the source when
 its `.meta` supplies a different, unused uuid. The live family gets the path lookups, as at scan.
+When both families have a part at the same path, `find_by_path` returns the part of the primary
+that owns the source path, even if the replacement later goes missing too. A part only the older
+family had still resolves to its missing record. References by uuid retain their original targets.
 Restoring only a missing record and its optional sidecar gives that family the same precedence.
 The older family keeps its uuids and is visible by path again if the restored family is removed.
 

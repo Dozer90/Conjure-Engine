@@ -867,6 +867,78 @@ TEST_SUITE("assets/asset_database") {
         }
     }
 
+    TEST_CASE("regression - #396 a shared part path follows the asset that owns the source path") {
+        pipeline_fixture fixture = {};
+        fixture.write_source("car.ta", "sub Wheel\nold car");
+        fixture.scan_and_import();
+        const asset_id lost = fixture.id_of("car.ta");
+        const asset_id oldWheel = fixture.id_of("car.ta#Wheel");
+        auto &files = *fixture.fileSystem;
+        auto &database = *fixture.database;
+        CONJURE_REQUIRE_OK(files.remove("assets/car.ta"));
+        CONJURE_REQUIRE_OK(files.remove("assets/car.ta.meta"));
+        CONJURE_REQUIRE_OK(database.mark_source_missing(lost));
+
+        fixture.write_source("car.ta", "sub Wheel\nnew car");
+        fixture.scan_and_import();
+        const asset_id owner = fixture.id_of("car.ta");
+        REQUIRE(owner != lost);
+        // Read the expected id from the new source's sidecar, independently of the part path lookup.
+        const auto meta = database.read_meta(owner);
+        CONJURE_REQUIRE_OK(meta);
+        const asset_id wheel = CONJURE_REQUIRE_NOT_NULL(meta.value().find_sub_asset("Wheel")).id;
+        REQUIRE(wheel != oldWheel);
+        CHECK(database.find_by_path("assets://car.ta#Wheel") == wheel);
+        CHECK(database.status_of(wheel) == asset_record_status::OK);
+        CHECK(database.status_of(oldWheel) == asset_record_status::MISSING_SOURCE);
+        CHECK(database.is_shadowed(oldWheel));
+
+        SUBCASE("the replacement is still present") {}
+        SUBCASE("both sources are now missing") {
+            CONJURE_REQUIRE_OK(files.remove("assets/car.ta"));
+            CONJURE_REQUIRE_OK(database.mark_source_missing(owner));
+            CHECK(database.status_of(wheel) == asset_record_status::MISSING_SOURCE);
+        }
+        asset_database reopened(files, fixture.importers, fixture.manager->types());
+        CONJURE_REQUIRE_OK(reopened.add_mount("assets", "assets"));
+        CONJURE_REQUIRE_OK(reopened.add_mount("engine", "engine"));
+        CONJURE_REQUIRE_OK(reopened.open(".conjure/cache", "test"));
+        CHECK(reopened.find_by_path("assets://car.ta") == owner);
+        CHECK(reopened.find_by_path("assets://car.ta#Wheel") == wheel);
+        CHECK(reopened.status_of(oldWheel) == asset_record_status::MISSING_SOURCE);
+
+        const auto backup = database.capture_missing_asset(lost);
+        CONJURE_REQUIRE_OK(backup);
+        for (u32 pass = 0; pass < 2; ++pass) {
+            CAPTURE(pass);
+            CONJURE_REQUIRE_OK(database.delete_asset(lost));
+            CHECK(database.find_by_path("assets://car.ta#Wheel") == wheel);
+            CONJURE_REQUIRE_OK(database.restore_missing_asset(lost, "assets://car.ta", backup.value()));
+            CHECK(database.find_by_path("assets://car.ta") == owner);
+            CHECK(database.find_by_path("assets://car.ta#Wheel") == wheel);
+            CHECK(database.status_of(oldWheel) == asset_record_status::MISSING_SOURCE);
+        }
+    }
+
+    TEST_CASE("regression - #396 a part only the missing source had remains visible by path") {
+        pipeline_fixture fixture = {};
+        fixture.write_source("car.ta", "sub Wheel\nold car");
+        fixture.scan_and_import();
+        const asset_id lost = fixture.id_of("car.ta");
+        const asset_id oldWheel = fixture.id_of("car.ta#Wheel");
+        CONJURE_REQUIRE_OK(fixture.fileSystem->remove("assets/car.ta"));
+        CONJURE_REQUIRE_OK(fixture.fileSystem->remove("assets/car.ta.meta"));
+        CONJURE_REQUIRE_OK(fixture.database->mark_source_missing(lost));
+        fixture.write_source("car.ta", "sub Door\nnew car");
+        fixture.scan_and_import();
+
+        CHECK(fixture.id_of("car.ta") != lost);
+        CHECK(fixture.id_of("car.ta#Wheel") == oldWheel);
+        CHECK(fixture.database->status_of(oldWheel) == asset_record_status::MISSING_SOURCE);
+        CHECK_FALSE(fixture.database->is_shadowed(oldWheel));
+        CHECK(fixture.database->status_of(fixture.id_of("car.ta#Door")) == asset_record_status::OK);
+    }
+
     TEST_CASE("regression - #382 a missing asset beside another one at its path is only its records") {
         pipeline_fixture fixture = {};
         fixture.write_source("top.ta", "sub Part\nmodel");

@@ -2995,7 +2995,7 @@ core::result<asset_id> asset_database::register_source(
 }
 
 void asset_database::prefer_restored_family_locked(std::optional<usize> waiting, usize firstNew) {
-    // Both the index and the next scan take the first record at each path. Removing the restored
+    // Both the index and the next scan take the first primary at each source path. Removing the restored
     // family again must expose the older record, even if all we restored was an orphaned .meta.
     if (waiting.has_value()) {
         std::rotate(
@@ -4430,6 +4430,7 @@ void asset_database::rebuild_indexes_locked() {
     mIndexById.reserve(mEntries.size());
     mIndexByPath.reserve(mEntries.size());
     mChildren.resize(mEntries.size());
+    std::vector<usize> sharedParts = {};
     for (usize index = 0; index < mEntries.size(); ++index) {
         const entry &item = mEntries[index];
         mIndexById.try_emplace(item.record.id, index);
@@ -4440,9 +4441,23 @@ void asset_database::rebuild_indexes_locked() {
         );
         if (!mIndexByPath.try_emplace(path, index).second) {
             mSharedPaths.insert(path);
+            if (item.record.is_sub_asset()) {
+                sharedParts.push_back(index);
+            }
         }
         for (const std::string &sideFile : item.sideFiles) {
             mSideFileOwners[sideFile].push_back(item.record.id);
+        }
+    }
+    // Import can append a new part after a missing one with the same path. A part may also precede its
+    // primary, so wait for all source paths before preferring the part of the primary that owns the path.
+    // If that primary has no such part, the first record still answers for it.
+    for (const usize index : sharedParts) {
+        const asset_record &part = mEntries[index].record;
+        const std::string &mount = mMounts[part.mountIndex].name;
+        const auto owner = mIndexByPath.find(make_asset_path(mount, part.relativePath));
+        if (owner != mIndexByPath.end() && mEntries[owner->second].record.id == part.parentId) {
+            mIndexByPath.at(make_asset_path(mount, part.relativePath, part.subPath)) = index;
         }
     }
     for (usize index = 0; index < mEntries.size(); ++index) {
