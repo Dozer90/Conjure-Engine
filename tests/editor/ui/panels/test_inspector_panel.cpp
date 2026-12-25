@@ -436,6 +436,7 @@ namespace {
         std::string_view code = "0";
         bool hidden = false;                    // [HideInInspector]
         scripting::script_field_kind element = scripting::script_field_kind::INT32;     // LIST only
+        std::string_view assetType = {};        // an AssetRef's type, or that of a list of them
     };
 
     [[nodiscard]] scripting::script_class_info declared_class(
@@ -454,6 +455,9 @@ namespace {
             info.defaultValue = core::json::document::parse(field.code.empty() ? "null" : field.code).value();
             if (field.hidden) {
                 info.meta = core::json::object({{"hidden", true}});
+            }
+            if (!field.assetType.empty()) {
+                info.meta = core::json::object({{"assetType", field.assetType}});
             }
             type.fields.push_back(std::move(info));
         }
@@ -2691,6 +2695,63 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         CHECK(own_fields(editor, guid, 1) == core::json::object({{"count", 8}}));
     }
 
+    TEST_CASE("inspector_panel - #417 a script's asset fields and lists are slots that take a dropped asset") {
+        using kind = scripting::script_field_kind;
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path folder = editor.project_directory() / "assets";
+        (void) editor_test::write_silent_wav(folder / "steps.wav", 0.1);
+        (void) editor_test::write_tiny_png(folder / "cell.png");
+        const auto import = [&](std::string_view source) {
+            const core::json::document done = editor.ok("asset.import", core::json::object({{"source", source}}));
+            return std::string(done.root()["uuid"].as_string());
+        };
+        const std::string sound = import("steps.wav");
+        const std::string picture = import("cell.png");
+        load_script_classes(editor, {declared_class("Game.Door", {
+          {"openSound", kind::ASSET, "\"\"", false, kind::INT32, "conjure.audio.clip"},
+          {"signs", kind::LIST, "[\"\", \"\"]", false, kind::ASSET, "conjure.renderer.texture"},
+          {"title", kind::STRING, "\"\""},
+        })});
+        const std::string guid = editor.create_entity("Door");
+        (void) editor.ok("script.attach", core::json::object({{"entity", guid}, {"className", "Game.Door"}}));
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(math::vec2(1100.0f, PANEL_SIZE.y + 200.0f));
+        editor_test::ui_kit uiKit;
+        const auto slot_of = [&](std::string_view field) {
+            const kit::record_item *row = row_in(SCRIPT_SECTION, std::format("/scripts/0/fields/{}", field));
+            REQUIRE(row != nullptr);
+            return inside(kit::widget_kind::ASSET_SLOT, row->bounds);
+        };
+        const auto drop = [&](std::string_view field, std::string_view asset) {
+            draw(editor, panel, scope);
+            draw(editor, panel, scope);
+            const kit::record_item *slot = slot_of(field);
+            REQUIRE(slot != nullptr);
+            const math::vec2 size(PANEL_SIZE.x, PANEL_SIZE.y);
+            editor_ui_test::drop_asset(editor, panel, scope, asset, slot->bounds.centre(), size);
+        };
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        // A string is still a text field.
+        CHECK(slot_of("title") == nullptr);
+        drop("openSound", picture);
+        CHECK(own_fields(editor, guid).root().size() == 0);
+        drop("openSound", sound);
+        REQUIRE(own_fields(editor, guid).root().size() == 1);
+        CHECK(own_fields(editor, guid).root()["openSound"].as_string() == sound);
+        drop("signs/1", sound);
+        CHECK(own_fields(editor, guid).root().size() == 1);
+        drop("signs/1", picture);
+        REQUIRE(own_fields(editor, guid).root()["signs"].size() == 2);
+        CHECK(own_fields(editor, guid).root()["signs"][0].as_string().empty());
+        CHECK(own_fields(editor, guid).root()["signs"][1].as_string() == picture);
+        (void) editor.ok("history.undo");
+        CHECK_FALSE(own_fields(editor, guid).root().contains("signs"));
+        CHECK(own_fields(editor, guid).root()["openSound"].as_string() == sound);
+    }
+
     TEST_CASE("regression - #421 a script that does not run in play lists its own values, each with a pin that works") {
         using kind = scripting::script_field_kind;
         editor_test::headless_editor editor = {};
@@ -4199,7 +4260,7 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
     TEST_CASE("inspector_panel - #417 a material lands in the element of Materials it is dropped on") {
         editor_test::headless_editor editor = {};
         const core::json::document made =
-          editor.ok("asset.create_material", core::json::object({{"path", "assets://stone.cmat"}}));
+          editor.ok("asset.create_material", core::json::object({{"path", "stone"}}));
         const std::string material = std::string(made.root()["uuid"].as_string());
         constexpr std::string_view MESH = "conjure.renderer.mesh_renderer";
         const std::string guid = editor.create_entity("Rock");

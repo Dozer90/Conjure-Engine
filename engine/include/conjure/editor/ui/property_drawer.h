@@ -111,6 +111,7 @@ namespace conjure::editor::ui {
         const asset_kind_fn *assetKind = nullptr;           // the kind of an asset; nullptr: a slot takes no drop
         std::string_view assetType = {};                    // the registered name of the type of asset an asset
                                                             // reference takes; empty: not known, any asset
+        std::string listLabel = "";                         // the label of the list this value is an element of
         u8 persistedComponents = 0;                         // a vector's component k shows PERSISTED when bit k is
                                                             // set (kit::vector_field_props::persisted)
         std::string_view help = {};                         // the row's tooltip: what the property does; empty: the
@@ -190,9 +191,12 @@ namespace conjure::editor::ui {
         bool readOnly = false;                  // its rows show the value and take no edit
         bool list = false;                      // a list, drawn as a group with a row per element: without this a
                                                 // list of two to four numbers draws as a vector of f32
-        // The integer kind of its number, or of each number of a list: its range, and what a real in its place reads
-        // as. nullopt: by the value's shape.
+        // What its value is, or each element of a list, where the shape does not say: an integer kind for a number (its
+        // range, and what a real in its place reads as), ASSET_REF for a string that is an asset's guid. nullopt: by
+        // the shape.
         std::optional<core::reflect::field_kind> kind = std::nullopt;
+        std::string_view assetType = {};        // ASSET_REF: the registered name of the type of asset it takes; empty:
+                                                // not known
     };
 
     /// <summary>
@@ -427,18 +431,18 @@ namespace conjure::editor::ui {
               field_walk &walk
             ) const;
             bool draw_json_members(
+              std::string_view label,
               core::json::document &value,
-              bool readOnly,
+              const json_member_info &known,
               field_walk &walk,
-              const json_member_fn *member = nullptr,
-              const json_member_info &element = {}
+              const json_member_fn *member = nullptr
             ) const;
             bool draw_json_value(
               std::string_view label,
               core::json::document &value,
-              bool readOnly,
+              const json_member_info &known,
               field_walk &walk,
-              const json_member_info &known
+              std::string_view listLabel = {}
             ) const;
             bool draw_leaf(
               core::reflect::field_kind kind,

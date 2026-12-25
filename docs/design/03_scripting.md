@@ -483,7 +483,8 @@ As built (2026-12-26, #421): in edit mode the inspector lists every field of the
 `[HideInInspector]`, at `field_value(field, own)`: the entry's own value where it fits, else the class default. It
 writes only the member that was edited, with `component.set`, so the entry, `component.get` and the scene file hold
 the fields somebody set and no others. `play_edit_log`, the Persist panel and the asset references of a scene read the
-same `field_value`. `commit_staging` stores the numbers of a DOUBLE default as reals (`field_numbers`), as it did those
+same `field_value`. An `AssetRef` field, or a list of them, is drawn as asset slots that take the meta's `assetType`
+(#417). `commit_staging` stores the numbers of a DOUBLE default as reals (`field_numbers`), as it did those
 of the single-precision kinds.
 
 Marked entity fields (`script_entry::entityFields`, `add_script`'s `entityFields` argument) keep references right

@@ -152,20 +152,20 @@ class CONJURE_API property_drawer_registry
 #### `draw_json_members` {#function-draw-json-members}
 
 <div class="function-declaration" id="function-draw-json-members-1"><pre><code><span class="k">bool</span> draw_json_members(
+    std::string_view label,
     <a href="../../../../engine/core/json/document/json-document.html">core::json::document</a> &amp;value,
-    <span class="k">bool</span> readOnly,
+    <span class="k">const</span> <a href="ui-json-member-info.html">json_member_info</a> &amp;known,
     <a href="ui-property-drawer-registry-field-walk.html">field_walk</a> &amp;walk,
-    <span class="k">const</span> <a href="../property-drawer.html#symbol-ui-json-member-fn">json_member_fn</a> *member = nullptr,
-    <span class="k">const</span> <a href="ui-json-member-info.html">json_member_info</a> &amp;element = {}) <span class="k">const</span>;</code></pre></div>
+    <span class="k">const</span> <a href="../property-drawer.html#symbol-ui-json-member-fn">json_member_fn</a> *member = nullptr) <span class="k">const</span>;</code></pre></div>
 
 #### `draw_json_value` {#function-draw-json-value}
 
 <div class="function-declaration" id="function-draw-json-value-1"><pre><code><span class="k">bool</span> draw_json_value(
     std::string_view label,
     <a href="../../../../engine/core/json/document/json-document.html">core::json::document</a> &amp;value,
-    <span class="k">bool</span> readOnly,
+    <span class="k">const</span> <a href="ui-json-member-info.html">json_member_info</a> &amp;known,
     <a href="ui-property-drawer-registry-field-walk.html">field_walk</a> &amp;walk,
-    <span class="k">const</span> <a href="ui-json-member-info.html">json_member_info</a> &amp;known) <span class="k">const</span>;</code></pre></div>
+    std::string_view listLabel = {}) <span class="k">const</span>;</code></pre></div>
 
 #### `draw_leaf` {#function-draw-leaf}
 

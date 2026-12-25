@@ -277,8 +277,8 @@ namespace conjure::editor::ui {
         }
 
         /// <summary>
-        /// What a script's class says of a field that the field's JSON does not: that it is a list, and the kind of
-        /// integer it holds. Nothing for a field the class does not have (nullptr).
+        /// What a script's class says of a field that the field's JSON does not: that it is a list, the kind of integer
+        /// it holds, and the type of asset. Nothing for a field the class does not have (nullptr).
         /// </summary>
         [[nodiscard]] json_member_info script_member_info(const scripting::script_field_info *field) noexcept {
             json_member_info known = {};
@@ -294,6 +294,10 @@ namespace conjure::editor::ui {
                 case scripting::script_field_kind::INT64:
                 case scripting::script_field_kind::ENTITY:
                     known.kind = core::reflect::field_kind::I64;
+                    break;
+                case scripting::script_field_kind::ASSET:
+                    known.kind = core::reflect::field_kind::ASSET_REF;
+                    known.assetType = field->meta.root()["assetType"].as_string();
                     break;
                 default:
                     break;

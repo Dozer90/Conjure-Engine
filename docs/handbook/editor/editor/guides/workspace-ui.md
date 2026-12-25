@@ -615,7 +615,9 @@ Alt+click on the row. An Alt+click on one component of a plain vector names that
 (`property_field::component`, 0 for x to 3 for w), so the caller can pin it alone. The inspector's pins and change
 dots are drawn this way. `draw_json` also asks the walk's `member` function, when it has one, what the caller knows of
 each member of the object (`json_member_info`): a `readOnly` one shows its value and takes no edit, a `list` is a group
-with a row per element even where it holds two to four numbers, and `kind` is the integer kind of its numbers.
+with a row per element even where it holds two to four numbers, and `kind` is what its value or its elements are: an
+integer kind, or `ASSET_REF` for asset slots that take the type `assetType` names. The inspector answers it for a
+script's fields from the loaded class.
 
 `gizmo_controller` drives ImGuizmo: the first manipulated frame opens an undo transaction and caches the selected
 entities' world matrices, every frame with a delta dispatches `component.set_many` on the local transforms

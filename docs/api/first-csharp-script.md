@@ -422,10 +422,11 @@ The Inspector labels each field in plain words: `CanMove` is **Can move**, `Star
 | `Vector2`, `Vector3`, `Vector4` | one number field for each component |
 | `Quaternion`, `Color` | four number fields |
 
-An enum, an `Entity`, an `AssetRef<T>`, and a `List<T>` or array of any type in the table are saved too. The
-Inspector shows an enum or an `Entity` as a plain number, an `AssetRef<T>` as the asset's id, and a list as a group
-with one row per item. An enum backed by `long` or `ulong` is not saved. A field of any other type is not saved, and
-the Console says so in a line such as `Game.Mover.Pose has an unsupported field type Matrix4x4; not serialised`.
+An enum, an `Entity`, an `AssetRef<T>`, and a `List<T>` or array of any type in the table are saved too. The Inspector
+shows an enum or an `Entity` as a plain number, an `AssetRef<T>` as a slot that you drag an asset of that type onto,
+as in [the other components](editor-tour.md#inspector), and a list as a group with one row per item. An enum backed by
+`long` or `ulong` is not saved. A field of any other type is not saved, and the Console says so in a line such as
+`Game.Mover.Pose has an unsupported field type Matrix4x4; not serialised`.
 
 The C# API also has `[Tooltip("...")]`, `[Range(min, max)]` and `[HideInInspector]`, which the **Behaviour** template
 uses. A `[HideInInspector]` field is saved but never listed. The Inspector does not read the other two: a `[Range]`

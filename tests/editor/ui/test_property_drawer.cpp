@@ -1617,26 +1617,23 @@ TEST_SUITE("editor/ui/property_drawer") {
             std::string_view refusal = {};      // empty: taken
         };
         constexpr std::array<drop_case, 11> CASES = {{
-            {"clip", "conjure.audio.clip", SOUND, ""},
-            {"clip", "conjure.audio.clip", MODEL, "Clip takes a sound file"},
-            {"clip", "conjure.audio.clip", NOTES, "Clip takes a sound file"},
-            {"texture", "conjure.renderer.texture", SOUND, "Texture takes an image file"},
-            {"mesh", "conjure.renderer.mesh", MODEL, "Mesh takes one mesh, not a whole model"},
-            {"mesh", "conjure.renderer.mesh", SHAPE, "Mesh takes one mesh, not a collision mesh"},
-            {"texture", "conjure.renderer.texture", SKY, "Texture takes a picture, not an environment image"},
-            {"mesh", "conjure.renderer.mesh", SOUND, "Mesh takes one mesh"},
-            {"mesh", "conjure.physics.collision_mesh", MODEL, "Mesh takes a collision mesh"},
-            {"level", "test.board_layout", SOUND, "Level takes assets of the type Board layout"},
-            {"anything", "", SOUND, ""},
+            {"Clip", "conjure.audio.clip", SOUND, ""},
+            {"Clip", "conjure.audio.clip", MODEL, "Clip takes a sound file"},
+            {"Clip", "conjure.audio.clip", NOTES, "Clip takes a sound file"},
+            {"Texture", "conjure.renderer.texture", SOUND, "Texture takes an image file"},
+            {"Mesh", "conjure.renderer.mesh", MODEL, "Mesh takes one mesh, not a whole model"},
+            {"Mesh", "conjure.renderer.mesh", SHAPE, "Mesh takes one mesh, not a collision mesh"},
+            {"Texture", "conjure.renderer.texture", SKY, "Texture takes a picture, not an environment image"},
+            {"Mesh", "conjure.renderer.mesh", SOUND, "Mesh takes one mesh"},
+            {"Mesh", "conjure.physics.collision_mesh", MODEL, "Mesh takes a collision mesh"},
+            {"Level", "test.board_layout", SOUND, "Level takes assets of the type Board layout"},
+            {"Anything", "", SOUND, ""},
         }};
         property_drawer_registry registry = {};
         for (const drop_case &tried : CASES) {
             CAPTURE(tried.field);
             CAPTURE(tried.type);
             CAPTURE(tried.dragged);
-            core::reflect::field_info field = {};
-            field.name = std::string(tried.field);
-            field.kind = field_kind::ASSET_REF;
             core::json::document value = text_value("");
             bool readOnly = false;
             bool carrying = false;
@@ -1646,8 +1643,8 @@ TEST_SUITE("editor/ui/property_drawer") {
                 if (carrying) {
                     kit_test::carry_tile(tried.dragged);
                 }
-                property_draw_context context = labelled("[0]");        // an element's label: the list's name says it
-                context.field = &field;
+                property_draw_context context = labelled("[0]");
+                context.listLabel = std::string(tried.field);           // the reason names the list, not the element
                 context.assetKind = &kinds;
                 context.assetType = tried.type;
                 context.readOnly = readOnly;
