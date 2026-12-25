@@ -406,6 +406,32 @@ as static.
 
 ### 3.3 Body creation, shapes and destruction
 
+**Object activity.** Physics creates a body or character only when its entity has neither `scene::disabled` nor
+`scene::inactive`. Attach excludes both tags by archetype. A switched-off component is absent for physics.
+`read_counting` checks both the object and the component. The bulk queries require enabled components,
+and their row lookups find nothing for an object that is off.
+Creation also checks ancestors. A prefab created during a query can have parent links before the scene propagates
+`inactive`.
+
+Adding either tag withdraws a pending creation or removes the live body or character immediately. If the step
+has finished and its contacts still refer to body IDs, the first such removal collects them while the rows
+are intact. The scheduled collection keeps that result. The next step gets the exits. Removing a tag requests
+creation at the next push, which checks both tags and uses the components that are on then.
+
+Each active pair ends once. Removing a
+solid floor wakes the dynamic bodies resting on it (3.9). On return, creation uses the current pose, colliders, and
+stored velocities. Only a suspended body can override `START_ASLEEP` by having been awake at removal or by a
+velocity change while off. An initially disabled body has no saved state. A one-step move still ends. The
+suspended state tracks linear and angular expiry separately, so a later change to one preserves just that part.
+Release to dynamic motion keeps the move's velocity (3.4).
+
+Switching off between step and pull leaves the component pose and speed untouched. Even if the object is
+already back on, the pull finds no row. The next push creates one at the current transform.
+Skipping the first pull of a move
+preserves the previous speed. Skipping the pull of its stop cannot restart the move. If the rigid body was
+removed and replaced across a switch, the old row must neither write back into the new component nor pass on
+its wake state or move expiry.
+
 Observer callbacks (owner thread, inside the structural call; they touch physics state only, never the ECS, except the
 deferred add / remove of `scene::interpolated_transform` described in step 6 and `destroy_body`, R47):
 
@@ -619,6 +645,10 @@ The call side of P18 (`physics_world::state::queue`): `WRONG_THREAD`, then `INVA
 value, then `NO_BODY` when there is neither a row nor a pending entry, then, when a row exists,
 `command_applies(command, target_of_components(entity))` or `WRONG_BODY_KIND` (`NOT_A_CHARACTER` for
 `character_move` in both places), then `COMMAND_QUEUE_FULL`.
+
+A pending prefab child may already have a disabled ancestor before the scene adds `inactive`. A native
+command can still enter the queue in that interval. Creation checks the ancestors. The C# bindings check
+the parent links at the call when the child has no live body (15, section 3.2).
 
 | Command | static, colliders alone | kinematic | kinematic, moves with transform | dynamic | character |
 |---|---|---|---|---|---|
@@ -848,6 +878,9 @@ the old velocity in a frozen body's component for that long, and a motion type w
 it.
 
 ### 3.8 Queries
+
+Switching off an object removes it immediately from rays, overlaps, and shape casts. After switching it back
+on, the next push returns it to queries.
 
 All `const`, callable from any thread while `!mStepping` (`STEP_IN_PROGRESS` assert + empty result otherwise).
 

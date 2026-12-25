@@ -76,6 +76,8 @@ public readonly partial struct Entity
     /// The self enabled state (no Disabled component); false for a dead entity. Setting it inside a query scope is
     /// deferred to the scope end, also on an entity reserved in that scope, which then exists with the state; setting
     /// it on a dead entity throws EntityNotAliveException.
+    /// Switching this entity off hides it and all its children, stops their script updates, silences their
+    /// sounds, and stops their collisions.
     /// </summary>
     public unsafe bool Enabled
     {
