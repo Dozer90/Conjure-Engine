@@ -112,7 +112,8 @@ nvrhi::IBindingSet *pass_shared::fullscreen_set(
   nvrhi::ITexture *texture1,
   nvrhi::IBuffer *buffer2,
   nvrhi::ISampler *sampler0,
-  nvrhi::ISampler *sampler1
+  nvrhi::ISampler *sampler1,
+  bool shortLived
 ) const {
     nvrhi::ITexture *white = resources->fallback_texture(material_texture::BASE_COLOUR).texture.Get();
     nvrhi::IBuffer *fallbackBuffer = frame->view(view->viewIndex).exposureState;
@@ -124,7 +125,7 @@ nvrhi::IBindingSet *pass_shared::fullscreen_set(
     desc.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(2, buffer2 != nullptr ? buffer2 : fallbackBuffer));
     desc.addItem(nvrhi::BindingSetItem::Sampler(0, sampler0 != nullptr ? sampler0 : linearClampSampler));
     desc.addItem(nvrhi::BindingSetItem::Sampler(1, sampler1 != nullptr ? sampler1 : pointClampSampler));
-    return bindingSets->get(layouts->fullscreen, desc);
+    return bindingSets->get(layouts->fullscreen, desc, shortLived);
 }
 
 nvrhi::IBindingSet *pass_shared::compute_set(nvrhi::IBindingLayout *layout, const nvrhi::BindingSetDesc &desc) const {
@@ -261,8 +262,8 @@ void conjure::renderer::draw_mesh_region(
 ) {
     nvrhi::ICommandList &commandList = context.command_list();
     render_stats &stats = context.stats();
-    // Shadow maps are single-sample; the prepass and forward passes draw into the view's (multisampled) targets.
-    const u32 sampleCount = kind == mesh_pass_kind::SHADOW ? 1u : shared.view->msaaSampleCount;
+    const bool single = kind == mesh_pass_kind::SHADOW || kind == mesh_pass_kind::SELECTION;
+    const u32 sampleCount = single ? 1u : shared.view->msaaSampleCount;
     for (usize index = 0; index < region.batches.size(); ++index) {
         const draw_batch &batch = region.batches[index];
         const gpu_mesh *mesh = region.meshes[index];
@@ -289,6 +290,10 @@ void conjure::renderer::draw_mesh_region(
                 }
                 variant = batch.variant == draw_variant::MASKED ? graphics_variant::DEPTH_PREPASS_MASKED
                   : graphics_variant::DEPTH_PREPASS;
+                break;
+            }
+            case mesh_pass_kind::SELECTION: {
+                variant = graphics_variant::SELECTION_MESH;
                 break;
             }
             case mesh_pass_kind::FORWARD_OPAQUE: {
@@ -329,6 +334,12 @@ void conjure::renderer::draw_mesh_region(
         gpu::draw_constants constants = {};
         constants.firstInstance = region.firstInstance + batch.firstItem;
         constants.flags = drawFlags;
+        if (kind == mesh_pass_kind::SELECTION) {
+            // selection_mesh.hlsl chooses the material's cutoff, a transparent texel, or no alpha test.
+            constants.flags = static_cast<u32>(batch.variant);
+            constants.param0 = static_cast<f32>(shared.view->selection.samplesPerAxis);
+            constants.param1 = shared.view->opaqueBatchCount != 0 ? 1.0f : 0.0f;
+        }
         commandList.setPushConstants(&constants, sizeof(constants));
 
         const submesh &part = mesh->submeshes[batch.submesh];
@@ -341,7 +352,9 @@ void conjure::renderer::draw_mesh_region(
         commandList.drawIndexed(arguments);
 
         ++stats.drawCalls;
-        stats.instancesDrawn += batch.instanceCount;
+        if (kind != mesh_pass_kind::SELECTION) {
+            stats.instancesDrawn += batch.instanceCount;
+        }
         stats.trianglesDrawn += (part.indexCount / 3) * batch.instanceCount;
     }
 }

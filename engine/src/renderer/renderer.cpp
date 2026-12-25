@@ -471,6 +471,8 @@ core::result<std::unique_ptr<renderer>> renderer::create(const renderer_desc &de
     }
     state.tonemap = std::make_unique<tonemap_pass>(shared);
     state.fxaa = std::make_unique<fxaa_pass>(shared);
+    state.selectionMask = std::make_unique<selection_mask_pass>(shared);
+    state.selectionEdge = std::make_unique<selection_edge_pass>(shared);
     state.screenSprites = std::make_unique<sprite_pass>(shared, sprite_space::SCREEN);
     state.blit = std::make_unique<blit_pass>(shared);
     state.ui = std::make_unique<ui_pass>(shared);
@@ -1566,6 +1568,18 @@ void prepare_view(renderer_state &state, frame_view_state &stateOfView, const re
       false,
       &stateOfView.opaqueBatchCount
     );
+    if (view.outline != nullptr && !view.outline->members.empty()
+      && state.pipelines->graphics(graphics_variant::SELECTION_EDGE) != nullptr) {
+        prepare_selection(
+          stateOfView,
+          scene,
+          state.drawLists.items(),
+          state.instanceData,
+          state.sprites,
+          clipFromWorld,
+          state.desc.device->capabilities().maxTextureDimension2d
+        );
+    }
 
     // Lights: directional first, then local lights by importance, clamped per view.
     std::vector<u32> &order = state.lightOrder;
@@ -2140,6 +2154,11 @@ void render_view_graph(renderer_state &state, frame_view_state &stateOfView, con
     if (lit && stateOfView.screenSprites) {
         graph.add_pass(*state.screenSprites);
     }
+    // Blend in the view's display space after AA. The ordinary blit still handles target encoding and placement.
+    if (!stateOfView.selection.bounds.is_empty()) {
+        graph.add_pass(*state.selectionMask);
+        graph.add_pass(*state.selectionEdge);
+    }
     if (!shared.graph.ldrIsTarget) {
         core::result<nvrhi::IGraphicsPipeline *> blitPipeline = state.pipelines->blit(stateOfView.targetFormat);
         state.blit->set_pipeline(blitPipeline.has_value() ? blitPipeline.value() : nullptr);
@@ -2308,6 +2327,20 @@ core::result<void> renderer::render(const render_scene &scene) {
     //    count is the override's when set_anti_aliasing gave one, else this scene's group's, and holds for every
     //    view of the frame: a scene that changes the group renders the new count from its own frame on.
     state.frameMsaaSampleCount = settle_msaa_sample_count(state);
+    // As for MSAA, create every needed pipeline before opening the command list. On a device refusal
+    // leave the view intact, omit only its outline and retry on the next request.
+    if (state.pipelines->graphics(graphics_variant::SELECTION_EDGE) == nullptr) {
+        for (const render_view &view : scene.views) {
+            if (view.outline == nullptr || view.outline->members.empty()) {
+                continue;
+            }
+            const core::result<void> ready = state.pipelines->ensure_selection();
+            if (state.selectionWarning.update(!ready.has_value())) {
+                CONJURE_LOG_WARN(LOG_RENDERER, "selection outline unavailable: {}", ready.get_error().message());
+            }
+            break;
+        }
+    }
 
     // 1. begin_frame.
     nvrhi::ITexture *backBuffer = nullptr;
@@ -2754,6 +2787,10 @@ core::result<depth_read_back> renderer::read_back_depth(render_target_id target)
 
 const render_stats &renderer::stats() const noexcept {
     return mImpl->stats;
+}
+
+bool renderer::selection_unavailable() const noexcept {
+    return mImpl->selectionWarning.active;
 }
 
 imgui_renderer *renderer::imgui() noexcept {

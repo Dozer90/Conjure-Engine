@@ -52,42 +52,62 @@ void sprite_pass::execute(pass_context &context) {
         if (run.space != mSpace || run.indexCount == 0) {
             continue;
         }
-        const gpu_texture &texture = mShared.resources->resolve_texture(run.texture);
-        nvrhi::IBindingSet *set = mShared.fullscreen_set(
-          texture.texture,
-          nullptr,
-          nullptr,
-          mShared.resources->sampler(sampler_filter::LINEAR, texture.wrap),
-          mShared.resources->sampler(sampler_filter::POINT, texture.wrap)
-        );
-        if (set == nullptr) {
-            continue;
-        }
-        nvrhi::GraphicsState state = {};
-        state.pipeline = pipeline;
-        state.framebuffer = framebuffer;
-        state.viewport = viewport;
-        state.addBindingSet(set);
-        state.addVertexBuffer(
-          nvrhi::VertexBufferBinding().setBuffer(mShared.frame->sprite_vertices()).setSlot(0).setOffset(0)
-        );
-        nvrhi::IndexBufferBinding indexBinding = {};
-        indexBinding.setBuffer(mShared.frame->sprite_indices()).setFormat(nvrhi::Format::R32_UINT).setOffset(0);
-        state.setIndexBuffer(indexBinding);
-        context.command_list().setGraphicsState(state);
-
-        gpu::draw_constants constants = {};
-        constants.flags = (mSpace == sprite_space::SCREEN ? gpu::DRAW_FLAG_SCREEN_SPACE : 0u) |
-          (texture.filter == sampler_filter::POINT ? gpu::DRAW_FLAG_POINT_SAMPLER : 0u);
-        context.command_list().setPushConstants(&constants, sizeof(constants));
-
-        nvrhi::DrawArguments arguments = {};
-        arguments.vertexCount = run.indexCount;
-        arguments.instanceCount = 1;
-        arguments.startIndexLocation = run.firstIndex;
-        context.command_list().drawIndexed(arguments);
-        ++context.stats().drawCalls;
-        context.stats().spritesDrawn += run.indexCount / 6;
-        context.stats().trianglesDrawn += run.indexCount / 3;
+        draw_sprite_run(context, mShared, framebuffer, pipeline, viewport, run, 0, nullptr);
     }
+}
+
+void conjure::renderer::draw_sprite_run(
+  pass_context &context,
+  const pass_shared &shared,
+  nvrhi::IFramebuffer *framebuffer,
+  nvrhi::IGraphicsPipeline *pipeline,
+  const nvrhi::ViewportState &viewport,
+  const sprite_run &run,
+  u32 group,
+  nvrhi::ITexture *sceneDepth
+) {
+    const gpu_texture &texture = shared.resources->resolve_texture(run.texture);
+    nvrhi::IBindingSet *set = shared.fullscreen_set(
+      texture.texture,
+      sceneDepth,
+      nullptr,
+      shared.resources->sampler(sampler_filter::LINEAR, texture.wrap),
+      shared.resources->sampler(sampler_filter::POINT, texture.wrap)
+    );
+    if (set == nullptr) {
+        return;
+    }
+    nvrhi::GraphicsState state = {};
+    state.pipeline = pipeline;
+    state.framebuffer = framebuffer;
+    state.viewport = viewport;
+    state.addBindingSet(set);
+    state.addVertexBuffer(
+      nvrhi::VertexBufferBinding().setBuffer(shared.frame->sprite_vertices()).setSlot(0).setOffset(0)
+    );
+    nvrhi::IndexBufferBinding indexBinding = {};
+    indexBinding.setBuffer(shared.frame->sprite_indices()).setFormat(nvrhi::Format::R32_UINT).setOffset(0);
+    state.setIndexBuffer(indexBinding);
+    context.command_list().setGraphicsState(state);
+
+    gpu::draw_constants constants = {};
+    constants.flags = (run.space == sprite_space::SCREEN ? gpu::DRAW_FLAG_SCREEN_SPACE : 0u) |
+      (texture.filter == sampler_filter::POINT ? gpu::DRAW_FLAG_POINT_SAMPLER : 0u);
+    if (group != 0) {
+        constants.firstInstance = group;
+        constants.param0 = static_cast<f32>(shared.view->selection.samplesPerAxis);
+        constants.param1 = sceneDepth != nullptr ? 1.0f : 0.0f;
+    }
+    context.command_list().setPushConstants(&constants, sizeof(constants));
+
+    nvrhi::DrawArguments arguments = {};
+    arguments.vertexCount = run.indexCount;
+    arguments.instanceCount = 1;
+    arguments.startIndexLocation = run.firstIndex;
+    context.command_list().drawIndexed(arguments);
+    ++context.stats().drawCalls;
+    if (group == 0) {
+        context.stats().spritesDrawn += run.indexCount / 6;
+    }
+    context.stats().trianglesDrawn += run.indexCount / 3;
 }

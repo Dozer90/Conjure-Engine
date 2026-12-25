@@ -39,6 +39,8 @@ namespace conjure::renderer {
         // and order, equal keys (including the default 0) keep input order. Each texture change starts
         // a new run and costs another draw call.
         u32 textureKey = 0;
+        u32 entityId = 0;
+        u32 entityGeneration = 0;
 
         [[nodiscard]] bool operator==(const sprite &other) const noexcept = default;
     };
@@ -118,6 +120,14 @@ namespace conjure::renderer {
 
             [[nodiscard]] std::span<const sprite_run> runs() const noexcept {
                 return mRuns;
+            }
+
+            /// <summary>
+            /// Input indices of the emitted quads in draw order, excluding sprites dropped at the cap.
+            /// A view can find the entity behind a quad without splitting the normal texture runs.
+            /// </summary>
+            [[nodiscard]] std::span<const u32> source_indices() const noexcept {
+                return {mOrder.data(), sprite_count()};
             }
 
             /// <summary>

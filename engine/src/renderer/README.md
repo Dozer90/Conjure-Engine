@@ -171,6 +171,23 @@ behind the volatile view-constant versions (Vulkan dropped the write) and the ti
 acquire submits nothing: it neither waits nor takes a slot, and the timer ring's `begin_frame` runs after the wait,
 so it moves only with the submitted frames.
 
+### Scene selection
+
+Only a view with an outline request can add `selection_mask` and `selection_edge`. On the first request
+`pipeline_cache::ensure_selection` builds three pipelines before the frame opens. With no matching visible
+instances or sprite quads the graph has neither pass. The view borrows the main draw list's transforms,
+material bindings and sorted sprite vertices. Contiguous selected mesh instances keep a single draw call
+across group boundaries. Their group number occupies the spare component of `gpu::instance::normal2`.
+
+One independent reverse-Z depth attachment selects the nearest mesh group per sample, from either side.
+Sprites test against that depth and keep their normal paint order. The R32 mask stores the group number,
+negative where all nine scene depths around the sample are nearer than the selected surface. The comparison
+projects the plane to each pixel and caps the allowance for a slope. The edge shader compares absolute group
+numbers after scene AA and before the blit. This leaves a seam between touching groups and dims a hidden
+edge without outlining the occluder itself. The projected bounds limit rasterisation and compositing.
+The mask takes four samples per pixel through 3840 × 2160 when the device can double each dimension.
+Larger views take one. Both scratch targets and the mask binding use the short eviction window during resizing.
+
 ### Steady-state frames allocate nothing
 
 `08_testing.md` 7.1 gates `renderer.extract_10k` and `renderer.null_frame_10k` at zero allocations after

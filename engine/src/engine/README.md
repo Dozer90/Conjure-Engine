@@ -157,6 +157,9 @@ a request or restore no frame has applied yet, so the call made last wins (exit 
 (RUNNING, a STEP_ONCE frame, forced fixed steps), so a game UI clock can tell a stepped frame under PAUSED, which
 the mode no longer shows by SYNC.
 
+The renderer extracts the entity index and generation with each mesh and sprite. A selection queued by
+the Scene panel can therefore distinguish an entity from one created later in the same slot.
+
 `renderer_subsystem::register_systems` adds `engine.render_bounds` (SYNC, `MAIN_THREAD | RUNS_WHILE_PAUSED`) before
 it looks at the renderer, so a headless run on the null device or with rendering disabled has it too (the bounds come
 from the mesh asset, not the GPU); `engine.render_sync` and `engine.render_extract` follow only when a renderer

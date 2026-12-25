@@ -41,10 +41,9 @@ namespace conjure::renderer {
 
     /// <summary>
     /// Binding sets keyed by their description so steady-state frames reuse them instead of creating
-    /// descriptor tables every frame. A set keeps its resources alive, so it is released at end_frame on the
-    /// transient pool's windows: once unused for more than TRANSIENT_MSAA_EVICTION_FRAMES frames when it binds a
-    /// multisampled texture (an MSAA set the pool released must not live on here), more than
-    /// TRANSIENT_EVICTION_FRAMES otherwise.
+    /// descriptor tables every frame. A set keeps its resources alive, so it follows the transient pool's
+    /// eviction windows. A set marked short-lived or binding a multisampled texture is released after more
+    /// than TRANSIENT_MSAA_EVICTION_FRAMES unused frames. Other sets use TRANSIENT_EVICTION_FRAMES.
     /// </summary>
     class binding_set_cache {
         private:
@@ -54,6 +53,7 @@ namespace conjure::renderer {
                 nvrhi::IBindingLayout *layout = nullptr;
                 u64 lastUsedFrame = 0;
                 bool bindsMultisampled = false;         // a texture item of the set has more than one sample
+                bool shortLived = false;                // most recent request's policy
             };
 
             nvrhi::IDevice &mDevice;    // set by the only constructor; outlives the cache
@@ -71,10 +71,14 @@ namespace conjure::renderer {
 
         public:
             /// <summary>
-            /// The set for this description and layout, created on first use; nullptr when the device
-            /// refuses.
+            /// The set for this description and layout, created on first use, or nullptr on device refusal.
+            /// Set shortLived when binding a short-lived transient. Reuse updates the set's eviction window.
             /// </summary>
-            [[nodiscard]] nvrhi::IBindingSet *get(nvrhi::IBindingLayout *layout, const nvrhi::BindingSetDesc &desc);
+            [[nodiscard]] nvrhi::IBindingSet *get(
+              nvrhi::IBindingLayout *layout,
+              const nvrhi::BindingSetDesc &desc,
+              bool shortLived = false
+            );
 
             /// <summary>
             /// Releases the sets unused for longer than their window (see the class summary).

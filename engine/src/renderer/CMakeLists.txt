@@ -120,6 +120,7 @@ set(CONJURE_RENDERER_SOURCES
     passes/exposure_pass.cpp
     passes/forward_pass.cpp
     passes/fxaa_pass.cpp
+    passes/selection_pass.cpp
     passes/light_cull_pass.cpp
     passes/msaa_resolve_pass.cpp
     passes/passes.h

@@ -135,6 +135,7 @@ namespace conjure::renderer {
         warn_latch uiOversizedListWarning = {};
         warn_latch uiDeviceRefusalWarning = {};
         warn_latch uiCommandWarning = {};
+        warn_latch selectionWarning = {};
         // Filled by renderer::render before the views are prepared; the frame path reads the scene's
         // settings groups only from here, never from the render_scene. Holds the clamp warnings of R19.
         frame_settings frameSettings = {};
@@ -173,6 +174,8 @@ namespace conjure::renderer {
         std::array<std::unique_ptr<bloom_up_pass>, BLOOM_MIP_COUNT - 1> bloomUp = {};
         std::unique_ptr<tonemap_pass> tonemap = nullptr;
         std::unique_ptr<fxaa_pass> fxaa = nullptr;
+        std::unique_ptr<selection_mask_pass> selectionMask = nullptr;
+        std::unique_ptr<selection_edge_pass> selectionEdge = nullptr;
         std::unique_ptr<sprite_pass> screenSprites = nullptr;
         std::unique_ptr<blit_pass> blit = nullptr;
         std::unique_ptr<ui_pass> ui = nullptr;

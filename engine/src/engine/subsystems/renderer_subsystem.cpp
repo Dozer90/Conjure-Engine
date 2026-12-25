@@ -729,6 +729,7 @@ void renderer_subsystem::extract(ecs::system_context &context, renderer::render_
           }
           item.worldBounds = local.transformed(transform.matrix);
           item.entityId = entity.index;
+          item.entityGeneration = entity.generation;
           item.layerMask = meshRenderer.layerMask;
           item.castsShadows = meshRenderer.castsShadows;
           item.receivesShadows = meshRenderer.receivesShadows;
@@ -753,8 +754,10 @@ void renderer_subsystem::extract(ecs::system_context &context, renderer::render_
     context.view<const renderer::sprite_component, const scene::render_world_transform>()
       .without<scene::disabled>()
       .without<scene::inactive>()
-      .for_each([&](ecs::entity, const renderer::sprite_component &sprite, const render_transform &transform) {
+      .for_each([&](ecs::entity entity, const renderer::sprite_component &sprite, const render_transform &transform) {
           renderer::sprite item = {};
+          item.entityId = entity.index;
+          item.entityGeneration = entity.generation;
           item.texture = instance.find_texture(sprite.texture.id());
           const u64 hash = sprite.texture.id().hash();
           item.textureKey = static_cast<u32>(hash ^ (hash >> 32)) & 0x7FFF'FFFFu;

@@ -18,8 +18,10 @@ kind: header
 | File | Description |
 |---|---|
 | [`mesh_instance`](render-scene/mesh-instance.md) |  |
+| [`outline_member`](render-scene/outline-member.md) | One entity in a view&#x27;s silhouette mask. Give the members of a hierarchy the same nonzero group (numbered consecutively from one) to outline its union. An entity slot reused since selection has a different generation and does not join the group. |
 | [`render_scene`](render-scene/render-scene.md) |  |
 | [`render_view`](render-scene/render-view.md) |  |
+| [`selection_outline`](render-scene/selection-outline.md) | An optional selection overlay for an individual view. Members are unique and ordered by <code>entityId</code>. Colour is straight-alpha display sRGB and width is measured in pixels of the view&#x27;s target. |
 | [`view_render_settings`](render-scene/view-render-settings.md) | The post-process and <code>SSAO</code> groups one view renders with. |
 
 ## Classes

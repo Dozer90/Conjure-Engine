@@ -33,6 +33,7 @@ conjure_add_shaders(
         "${CMAKE_CURRENT_SOURCE_DIR}/shared/mesh_pass.hlsli"
         "${CMAKE_CURRENT_SOURCE_DIR}/shared/noise.hlsli"
         "${CMAKE_CURRENT_SOURCE_DIR}/shared/octahedral.hlsli"
+        "${CMAKE_CURRENT_SOURCE_DIR}/shared/selection.hlsli"
         "${CMAKE_CURRENT_SOURCE_DIR}/shared/shadow_lookup.hlsli"
         "${CMAKE_CURRENT_SOURCE_DIR}/shared/shadows.hlsli"
         "${CMAKE_CURRENT_SOURCE_DIR}/shared/tonemap.hlsli"
@@ -77,4 +78,9 @@ conjure_add_shaders(
         "msaa_hdr_resolve.hlsl;cs_main;compute;"
         "fxaa.hlsl;vs_main;vertex;"
         "fxaa.hlsl;ps_main;pixel;"
+        "selection_mesh.hlsl;vs_main;vertex;"
+        "selection_mesh.hlsl;ps_main;pixel;"
+        "sprite.hlsl;ps_selection;pixel;SELECTION=1"
+        "selection_edge.hlsl;vs_main;vertex;"
+        "selection_edge.hlsl;ps_main;pixel;"
 )

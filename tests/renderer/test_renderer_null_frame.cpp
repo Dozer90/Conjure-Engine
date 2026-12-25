@@ -7,6 +7,7 @@
 
 #include "renderer/culling.h"
 #include "renderer/frame_resources.h"
+#include "renderer/passes/passes.h"
 
 #include "conjure/renderer/camera.h"
 #include "conjure/renderer/debug_draw.h"
@@ -18,6 +19,7 @@
 #include "conjure/renderer/render_scene.h"
 #include "conjure/renderer/render_settings.h"
 #include "conjure/renderer/renderer.h"
+#include "conjure/renderer/sprite_batch.h"
 #include "conjure/renderer/texture_asset.h"
 
 #include "conjure/core/jobs/job_system.h"
@@ -31,6 +33,7 @@
 #include <array>
 #include <functional>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -512,6 +515,159 @@ namespace {
 }
 
 TEST_SUITE("renderer/null_frame") {
+
+    TEST_CASE("null_frame - only a view with matching selection members draws a single outline mask") {
+        log_capture logs = {};
+        headless_renderer fixture = make_headless_renderer();
+        const scene_assets assets = upload_assets(*fixture);
+        render_scene scene = {};
+        for (u32 index = 0; index < 2; ++index) {
+            const render_target_id target = make_target(*fixture, math::uvec2(128, 96));
+            scene.views.push_back(look_at_view(math::vec3(0.0f, 0.0f, 5.0f), math::vec3(0.0f), target));
+        }
+        for (u32 index = 0; index < 1000; ++index) {
+            const f32 x = (static_cast<f32>(index % 40) - 19.5f) * 0.1f;
+            const f32 y = (static_cast<f32>(index / 40) - 12.0f) * 0.1f;
+            const math::vec3 position(x, y, 0.0f);
+            mesh_instance item = instance_at(assets.cube, assets.opaque, position, assets.cubeBounds, 0.08f);
+            item.entityId = index;
+            item.entityGeneration = 7;
+            scene.meshes.push_back(item);
+        }
+        const auto frame = [&](u32 expectedPasses, u32 extraDraws) {
+            CONJURE_REQUIRE_OK(fixture->render(scene));
+            const render_stats &stats = fixture->stats();
+            REQUIRE(stats.views.size() == 2);
+            CHECK(stats.count("selection_mask") == expectedPasses);
+            CHECK(stats.count("selection_edge") == expectedPasses);
+            CHECK(stats.views[0].drawCalls == stats.views[1].drawCalls + extraDraws);
+        };
+        const u32 startup = graphics_pipelines_created(*fixture.device);
+        frame(0, 0);
+        scene.views[0].outline = std::make_shared<selection_outline>();
+        frame(0, 0);
+        CHECK(graphics_pipelines_created(*fixture.device) == startup);
+        auto selection = std::make_shared<selection_outline>();
+        selection->members.push_back(outline_member{1, 1, 6});   // an entity replaced in the same slot
+        scene.views[0].outline = selection;
+        frame(0, 0);
+        selection->members.clear();
+        for (u32 index = 0; index < 1000; ++index) {
+            selection->members.push_back(outline_member{index, index + 1, 7});
+        }
+        frame(1, 2);   // all groups share one instance draw, plus the contour
+        for (outline_member &member : selection->members) {
+            member.group = 1;
+        }
+        frame(1, 2);
+        CHECK(graphics_pipelines_created(*fixture.device) == startup + 3);
+        scene.views[0].outline.reset();
+        frame(0, 0);
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("null_frame - the outline keeps four samples through 4K within device limits") {
+        render_scene scene = {};
+        scene.sprites.emplace_back().entityId = 1;
+        sprite_batcher sprites = {};
+        sprites.build(scene.sprites);
+        auto selection = std::make_shared<selection_outline>();
+        selection->members = {{1, 1}};
+        render_view view = {};
+        view.outline = selection;
+        const auto samples = [&](u32 width, u32 height, u32 limit) {
+            frame_view_state frame = {};
+            frame.view = &view;
+            frame.viewport = math::urect{0, 0, width, height};
+            prepare_selection(frame, scene, {}, {}, sprites, math::mat4(1.0f), limit);
+            REQUIRE_FALSE(frame.selection.bounds.is_empty());
+            return frame.selection.samplesPerAxis;
+        };
+        CHECK(samples(3840, 2160, 7680) == 2);
+        CHECK(samples(2160, 3840, 7680) == 2);
+        CHECK(samples(3840, 2160, 7679) == 1);
+        CHECK(samples(2160, 3840, 7679) == 1);
+        CHECK(samples(3840, 2161, 16384) == 1);
+    }
+
+    TEST_CASE("null_frame - a refused selection reports the fallback until a successful retry") {
+        log_capture logs = {};
+        logs.allow_errors();
+        headless_renderer fixture = make_headless_renderer();
+        const scene_assets assets = upload_assets(*fixture);
+        const render_target_id target = make_target(*fixture, math::uvec2(128, 96));
+        render_scene scene = {};
+        scene.views.push_back(look_at_view(math::vec3(0.0f, 0.0f, 5.0f), math::vec3(0.0f), target));
+        scene.meshes.push_back(instance_at(assets.cube, assets.opaque, math::vec3(0.0f), assets.cubeBounds));
+        scene.meshes.front().entityId = 1;
+        CONJURE_REQUIRE_OK(fixture->render(scene));
+        CHECK_FALSE(fixture->selection_unavailable());
+        auto selection = std::make_shared<selection_outline>();
+        selection->members = {{1, 1}};
+        scene.views.front().outline = selection;
+        fixture.device->inject_null_fault(rhi::null_fault::GRAPHICS_PIPELINE);
+        CONJURE_REQUIRE_OK(fixture->render(scene));
+        CHECK(fixture->selection_unavailable());
+        CHECK(fixture->stats().count("selection_mask") == 0);
+        CHECK(logs.contains(core::log_level::WARN, "selection outline unavailable"));
+        CONJURE_REQUIRE_OK(fixture->render(scene));
+        CHECK_FALSE(fixture->selection_unavailable());
+        CHECK(fixture->stats().count("selection_mask") == 1);
+    }
+
+    TEST_CASE("null_frame - Scene selection remains visible for sprites and blended meshes in the AO view") {
+        log_capture logs = {};
+        headless_renderer fixture = make_headless_renderer();
+        const scene_assets assets = upload_assets(*fixture);
+        const render_target_id target = make_target(*fixture, math::uvec2(128, 96), false);
+        render_scene scene = {};
+        scene.views.push_back(look_at_view(math::vec3(0.0f, 0.0f, 5.0f), math::vec3(0.0f), target));
+        render_view &view = scene.views.front();
+        view.debugMode = view_debug_mode::AMBIENT_OCCLUSION;
+        scene.meshes.push_back(instance_at(assets.cube, assets.blended, math::vec3(0.0f), assets.cubeBounds));
+        scene.meshes.front().entityId = 1;
+        scene.sprites.emplace_back().entityId = 2;
+        CONJURE_REQUIRE_OK(fixture->render(scene));
+        const u32 plain = fixture->stats().drawCalls;
+        auto selection = std::make_shared<selection_outline>();
+        selection->members = {{1, 1}, {2, 2}};
+        view.outline = selection;
+        CONJURE_REQUIRE_OK(fixture->render(scene));
+        CHECK(fixture->stats().count("world_sprites") == 0);
+        CHECK(fixture->stats().count("forward_blend") == 0);
+        CHECK(fixture->stats().count("selection_mask") == 1);
+        CHECK(fixture->stats().count("selection_edge") == 1);
+        CHECK(fixture->stats().drawCalls == plain + 3);
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("null_frame - a selected sprite uses its own draw order even without mesh depth") {
+        log_capture logs = {};
+        headless_renderer fixture = make_headless_renderer();
+        render_scene scene = {};
+        const render_target_id target = make_target(*fixture, math::uvec2(128, 96), false);
+        scene.views.push_back(look_at_view(math::vec3(0.0f, 0.0f, 5.0f), math::vec3(0.0f), target));
+        scene.views.front().viewport = math::urect{8, 16, 100, 60};
+        for (u32 index = 0; index < 3; ++index) {
+            sprite item = {};
+            item.entityId = index;
+            item.space = index == 0 ? sprite_space::SCREEN : sprite_space::WORLD;
+            item.order = static_cast<i16>(2 - index);
+            scene.sprites.push_back(item);
+        }
+        CONJURE_REQUIRE_OK(fixture->render(scene));
+        const u32 plain = fixture->stats().drawCalls;
+        auto selection = std::make_shared<selection_outline>();
+        selection->members = {{0, 1}, {1, 1}};
+        scene.views.front().outline = selection;
+        CONJURE_REQUIRE_OK(fixture->render(scene));
+        CHECK(fixture->stats().count("depth_prepass") == 0);
+        CHECK(fixture->stats().count("selection_mask") == 1);
+        CHECK(fixture->stats().count("selection_edge") == 1);
+        CHECK(fixture->stats().drawCalls == plain + 3);
+        CHECK(fixture->stats().spritesDrawn == 3);
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
 
     TEST_CASE("null_frame - 10k instances with 64 lights run every pass of the graph on the null device") {
         log_capture logs = {};

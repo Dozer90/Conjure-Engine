@@ -233,6 +233,11 @@ TEST_SUITE("renderer/sprite_batch") {
         batcher.build(sprites);
         CHECK(batcher.sprite_count() == MAX_SPRITES_PER_FRAME);
         CHECK(batcher.dropped_count() == 2);
+        const std::span<const u32> indices = batcher.source_indices();
+        REQUIRE(indices.size() == MAX_SPRITES_PER_FRAME);
+        CHECK(indices.front() == 4);
+        CHECK(indices[indices.size() - 2] == 0);
+        CHECK(indices.back() == 1);
         const std::span<const sprite_run> runs = batcher.runs();
         REQUIRE(runs.size() == 3);
         CHECK(runs[0].space == sprite_space::WORLD);

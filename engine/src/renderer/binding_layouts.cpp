@@ -204,12 +204,17 @@ u64 binding_set_cache::hash(nvrhi::IBindingLayout *layout, const nvrhi::BindingS
     return value;
 }
 
-nvrhi::IBindingSet *binding_set_cache::get(nvrhi::IBindingLayout *layout, const nvrhi::BindingSetDesc &desc) {
+nvrhi::IBindingSet *binding_set_cache::get(
+  nvrhi::IBindingLayout *layout,
+  const nvrhi::BindingSetDesc &desc,
+  bool shortLived
+) {
     const u64 key = hash(layout, desc);
     const auto range = mEntries.equal_range(key);
     for (auto iterator = range.first; iterator != range.second; ++iterator) {
         if (iterator->second.layout == layout && iterator->second.desc == desc) {
             iterator->second.lastUsedFrame = mFrameIndex;
+            iterator->second.shortLived = shortLived;
             ++mHits;
             return iterator->second.set.Get();
         }
@@ -225,6 +230,7 @@ nvrhi::IBindingSet *binding_set_cache::get(nvrhi::IBindingLayout *layout, const 
     record.layout = layout;
     record.lastUsedFrame = mFrameIndex;
     record.bindsMultisampled = binds_multisampled(desc);
+    record.shortLived = shortLived;
     const auto inserted = mEntries.emplace(key, std::move(record));
     return inserted->second.set.Get();
 }
@@ -232,8 +238,8 @@ nvrhi::IBindingSet *binding_set_cache::get(nvrhi::IBindingLayout *layout, const 
 void binding_set_cache::end_frame(u64 frameIndex) {
     mFrameIndex = frameIndex;
     for (auto iterator = mEntries.begin(); iterator != mEntries.end();) {
-        const u32 window = iterator->second.bindsMultisampled ? TRANSIENT_MSAA_EVICTION_FRAMES
-          : TRANSIENT_EVICTION_FRAMES;
+        const bool shortWindow = iterator->second.bindsMultisampled || iterator->second.shortLived;
+        const u32 window = shortWindow ? TRANSIENT_MSAA_EVICTION_FRAMES : TRANSIENT_EVICTION_FRAMES;
         const bool stale = frameIndex >= iterator->second.lastUsedFrame &&
           frameIndex - iterator->second.lastUsedFrame > window;
         if (stale) {

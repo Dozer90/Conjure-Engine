@@ -11,10 +11,10 @@
 #include <string_view>
 
 // Shader programs (docs/design/02_renderer.md 4.2, R18). In v1 only the built-in programs exist.
-// built_in_programs() is the one list of shaders the renderer loads: renderer::create finds the program
-// of every pipeline (and, in editor builds, of the Dear ImGui backend) with find_built_in() and checks it with
-// validate() before it creates a device shader of it, so a program missing here or a stage missing
-// from the shader library's index fails creation with renderer_error::SHADER_NOT_FOUND. The list is
+// built_in_programs() lists the shaders the renderer loads. Each pipeline resolves its program through
+// find_built_in() and validate() before creating a device shader. A missing program or stage fails with
+// renderer_error::SHADER_NOT_FOUND at startup for the game's programs and at first use for the Scene
+// selection overlay. A failed selection request leaves the rest of the view available. The list is
 // not what the build compiles: that is engine/shaders/CMakeLists.txt, which the tests hold against
 // this one in both directions. Custom user materials through shader_asset are future work; when they
 // arrive, a material whose custom shader fails to build draws the magenta fallback material.

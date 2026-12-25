@@ -41,3 +41,25 @@ float4 ps_main(sprite_output input) : SV_Target0 {
     float4 colour = texel * input.colour;
     return float4(colour.rgb * colour.a, colour.a);
 }
+
+#if defined(SELECTION)
+Texture2D<float> gSelectionSceneDepth : register(t1, space0);
+#define CONJURE_SELECTION_DEPTH gSelectionSceneDepth
+#include "selection.hlsli"
+
+float ps_selection(sprite_output input, out float depth : SV_Depth) : SV_Target0 {
+    float2 slope = selection_depth_slope(input.position.z);
+    float bias = log2(gDrawParam0);
+    float alpha = (gDrawFlags & CONJURE_DRAW_FLAG_POINT_SAMPLER) != 0
+      ? gSpriteTexture.SampleBias(gPointSampler, input.uv, bias).a
+      : gSpriteTexture.SampleBias(gLinearSampler, input.uv, bias).a;
+    if (alpha * input.colour.a < 0.5 / 255.0) {
+        discard;
+    }
+    bool screen = (gDrawFlags & CONJURE_DRAW_FLAG_SCREEN_SPACE) != 0;
+    // Screen-space quads are drawn last, in their painter's order, over every world-space primitive.
+    depth = screen ? 1.0 : input.position.z;
+    float group = float(gDrawFirstInstance);
+    return screen ? group : selection_group(group, input.position, slope);
+}
+#endif

@@ -1347,9 +1347,11 @@ nav:
               - "render_scene.h":
                   - handbook/engine/renderer/render-scene.md
                   - "mesh_instance": handbook/engine/renderer/render-scene/mesh-instance.md
+                  - "outline_member": handbook/engine/renderer/render-scene/outline-member.md
                   - "render_scene": handbook/engine/renderer/render-scene/render-scene.md
                   - "render_scene_pair": handbook/engine/renderer/render-scene/render-scene-pair.md
                   - "render_view": handbook/engine/renderer/render-scene/render-view.md
+                  - "selection_outline": handbook/engine/renderer/render-scene/selection-outline.md
                   - "view_render_settings": handbook/engine/renderer/render-scene/view-render-settings.md
               - "render_settings.h":
                   - handbook/engine/renderer/render-settings.md

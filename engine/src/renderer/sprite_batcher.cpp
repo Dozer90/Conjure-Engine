@@ -102,6 +102,8 @@ void sprite_batcher::build(std::span<const sprite> sprites) {
     // of the former and the first emittedScreen of the latter.
     for (usize slot = 0; slot < emitted; ++slot) {
         const usize sorted = slot < emittedWorld ? slot : worldCount + (slot - emittedWorld);
+        // Compact the retained indices into the prefix. The destination never follows the source.
+        mOrder[slot] = mOrder[sorted];
         const sprite &value = sprites[mOrder[sorted]];
         const u32 baseVertex = static_cast<u32>(mVertices.size());
         const u32 firstIndex = static_cast<u32>(mIndices.size());

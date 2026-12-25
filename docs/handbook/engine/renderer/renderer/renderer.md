@@ -258,6 +258,12 @@ class CONJURE_API renderer
 
 <p>Resizes the swapchain the <code><a href="renderer.html">renderer</a></code> presents to; the engine calls it for a framebuffer resize instead of <code>swapchain::resize</code>. The <code><a href="renderer.html">renderer</a></code> holds framebuffers over the back buffers (the view targets and the ImGui pass), and a swapchain cannot recreate buffers that are still referenced, so this waits for the GPU, drops those framebuffers and the binding sets and only then resizes. Fails with <code>INVALID_ARGUMENT</code> without a swapchain and otherwise with what <code>swapchain::resize</code> reports; after a failure the caches are empty and refill on the next frame.</p>
 
+#### `selection_unavailable` {#function-selection-unavailable}
+
+<div class="function-declaration" id="function-selection-unavailable-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> selection_unavailable() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>True after the device refuses the outline pipelines, until a later request succeeds. The Scene view can show its fallback marks while continuing to submit the selection for a retry.</p>
+
 #### `set_anti_aliasing` {#function-set-anti-aliasing}
 
 <div class="function-declaration" id="function-set-anti-aliasing-1"><pre><code><span class="k">void</span> set_anti_aliasing(

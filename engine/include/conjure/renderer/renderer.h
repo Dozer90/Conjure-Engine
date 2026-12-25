@@ -479,6 +479,12 @@ namespace conjure::renderer {
             [[nodiscard]] const render_stats &stats() const noexcept;
 
             /// <summary>
+            /// True after the device refuses the outline pipelines, until a later request succeeds. The Scene
+            /// view can show its fallback marks while continuing to submit the selection for a retry.
+            /// </summary>
+            [[nodiscard]] bool selection_unavailable() const noexcept;
+
+            /// <summary>
             /// The ImGui backend; null in Distribution builds, without a swapchain or when disabled.
             /// </summary>
             [[nodiscard]] imgui_renderer *imgui() noexcept;

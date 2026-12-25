@@ -48,6 +48,29 @@ namespace conjure::renderer {
         }
     };
 
+    struct selected_sprites {
+        sprite_run run = {};
+        u32 group = 0;
+    };
+
+    /// <summary>
+    /// Spans into the main view's instance and sprite uploads. Keep adjacent selected instances batched
+    /// even across group boundaries. The rasteriser chooses the nearest group in the shared mask.
+    /// </summary>
+    struct selection_draws {
+        draw_region meshes = {};
+        std::vector<selected_sprites> sprites = {};
+        math::urect bounds = {};
+        f32 width = 0.0f;
+        u32 samplesPerAxis = 1;
+
+        void clear() noexcept {
+            meshes.clear();
+            sprites.clear();
+            bounds = {};
+        }
+    };
+
     /// <summary>
     /// A shadow render of one cascade slice or one atlas tile.
     /// </summary>
@@ -125,6 +148,7 @@ namespace conjure::renderer {
         math::vec4 hdrClear = math::vec4(0.0f);
 
         draw_region main = {};                  // opaque and masked batches first, blended after
+        selection_draws selection = {};
         u32 opaqueBatchCount = 0;
         std::array<shadow_draw_list, MAX_SHADOW_CASCADES> cascades = {};
         u32 cascadeCount = 0;
@@ -216,6 +240,7 @@ namespace conjure::renderer {
             settings = view_render_settings{};
             hdrClear = math::vec4(0.0f);
             main.clear();
+            selection.clear();
             opaqueBatchCount = 0;
             for (shadow_draw_list &cascade : cascades) {
                 cascade.clear();
@@ -244,6 +269,8 @@ namespace conjure::renderer {
     /// Graph resources of the current view, filled by the passes that create or import them.
     /// </summary>
     struct view_graph_resources {
+        graph_resource selectionMask = INVALID_GRAPH_RESOURCE;
+        bool selectionCleared = false;          // never sample a pooled mask if its framebuffer was refused
         // The target's depth, imported before the passes when the view owns it (frame_view_state::targetDepth);
         // otherwise a transient created by the first pass that needs a depth buffer (msaa_depth_resolve under MSAA).
         // depth, viewNormals and hdr are always single-sample: under MSAA the resolves write them.
@@ -357,7 +384,8 @@ namespace conjure::renderer {
           nvrhi::ITexture *texture1,
           nvrhi::IBuffer *buffer2,
           nvrhi::ISampler *sampler0,
-          nvrhi::ISampler *sampler1
+          nvrhi::ISampler *sampler1,
+          bool shortLived = false
         ) const;
 
         /// <summary>
@@ -443,6 +471,7 @@ namespace conjure::renderer {
     enum class mesh_pass_kind : u8 {
         SHADOW,
         PREPASS,
+        SELECTION,
         FORWARD_OPAQUE,
         FORWARD_BLEND
     };
@@ -613,6 +642,56 @@ namespace conjure::renderer {
             ~sprite_pass() override;
 
         public:
+            [[nodiscard]] const char *name() const noexcept override;
+            void setup(pass_builder &builder) override;
+            void execute(pass_context &context) override;
+    };
+
+    /// <summary>
+    /// Draw the original sorted quad range. A nonzero group writes the mask instead of sprite colour.
+    /// </summary>
+    void draw_sprite_run(
+      pass_context &context,
+      const pass_shared &shared,
+      nvrhi::IFramebuffer *framebuffer,
+      nvrhi::IGraphicsPipeline *pipeline,
+      const nvrhi::ViewportState &viewport,
+      const sprite_run &run,
+      u32 group,
+      nvrhi::ITexture *sceneDepth
+    );
+
+    /// <summary>
+    /// Select from the sorted main list while it still names the scene's instances. Tags the unused
+    /// component of normal2 only in the selected view's instance range, before the single frame upload.
+    /// </summary>
+    void prepare_selection(
+      frame_view_state &view,
+      const render_scene &scene,
+      std::span<const draw_item> items,
+      std::span<gpu::instance> instances,
+      const sprite_batcher &sprites,
+      const math::mat4 &clipFromWorld,
+      u32 maxDimension
+    );
+
+    class selection_mask_pass final : public render_pass {
+        private:
+            pass_shared &mShared;
+
+        public:
+            explicit selection_mask_pass(pass_shared &shared);
+            [[nodiscard]] const char *name() const noexcept override;
+            void setup(pass_builder &builder) override;
+            void execute(pass_context &context) override;
+    };
+
+    class selection_edge_pass final : public render_pass {
+        private:
+            pass_shared &mShared;
+
+        public:
+            explicit selection_edge_pass(pass_shared &shared);
             [[nodiscard]] const char *name() const noexcept override;
             void setup(pass_builder &builder) override;
             void execute(pass_context &context) override;

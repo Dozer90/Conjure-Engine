@@ -15,10 +15,10 @@
 #include <memory>
 #include <unordered_map>
 
-// Every pipeline the renderer uses. Graphics variants are enumerated below; the mesh variants exist twice
-// (back-face culled and double-sided). create, called by renderer::create, builds every variant single-sample
-// (docs/design/02_renderer.md R7, 6: "fail at init, never mid-frame"). Three kinds are created later, all
-// outside frame recording:
+// Every pipeline the renderer uses. Material draws have back-face culled and double-sided variants.
+// Selection always sees both sides. create, called by renderer::create, builds the game's single-sample
+// variants (docs/design/02_renderer.md R7, 6). The following are created later, all outside frame recording.
+// - The Scene view's selection mask and outline, on the first selection request (ensure_selection).
 // - Blit pipelines: their colour format is the target's, so they are created per format at create
 //   (swapchain) and at create_render_target. A blit into a target that stores display values
 //   (shader_encodes_srgb: RGBA8_UNORM or BGRA8_UNORM, every swapchain and the headless runtime's target) uses the
@@ -36,7 +36,7 @@
 //
 // The cache names no shader blob of its own (R18, code sweep F395): every variant maps to one program
 // of shader_asset's built-in table (program_of), the blits to blit_program() and encoding_blit_program(),
-// the clears to clear_program(), the UI pipelines to the "ui" program, and create() resolves each through
+// the clears to clear_program() and the UI pipelines to the "ui" program. Each is resolved through
 // renderer/shader_program_loader.h, which validates the whole program against the shader library before a stage of
 // it is created.
 
@@ -59,6 +59,9 @@ namespace conjure::renderer {
         BRDF_LUT,
         DEPTH_RESOLVE,                  // msaa_depth_resolve: multisampled depth and normals to single-sample
         FXAA,
+        SELECTION_MESH,
+        SELECTION_SPRITE,
+        SELECTION_EDGE,
         COUNT
     };
 
@@ -76,10 +79,25 @@ namespace conjure::renderer {
     };
 
     /// <summary>
-    /// Mesh variants exist with back-face culling and without (double-sided materials).
+    /// Variants that use the mesh view and material layouts.
     /// </summary>
     [[nodiscard]] constexpr bool is_mesh_variant(graphics_variant variant) noexcept {
-        return variant <= graphics_variant::FORWARD_BLEND;
+        return variant <= graphics_variant::FORWARD_BLEND || variant == graphics_variant::SELECTION_MESH;
+    }
+
+    /// <summary>
+    /// Material culling applies to the scene and its shadows. The mask covers either side of a picked surface.
+    /// </summary>
+    [[nodiscard]] constexpr bool has_cull_variants(graphics_variant variant) noexcept {
+        return is_mesh_variant(variant) && variant != graphics_variant::SELECTION_MESH;
+    }
+
+    /// <summary>
+    /// Only a Scene view requesting a selection outline needs these pipelines.
+    /// </summary>
+    [[nodiscard]] constexpr bool is_selection_variant(graphics_variant variant) noexcept {
+        return variant == graphics_variant::SELECTION_MESH || variant == graphics_variant::SELECTION_SPRITE ||
+          variant == graphics_variant::SELECTION_EDGE;
     }
 
     /// <summary>
@@ -107,6 +125,9 @@ namespace conjure::renderer {
             case graphics_variant::BRDF_LUT:
             case graphics_variant::DEPTH_RESOLVE:
             case graphics_variant::FXAA:
+            case graphics_variant::SELECTION_MESH:
+            case graphics_variant::SELECTION_SPRITE:
+            case graphics_variant::SELECTION_EDGE:
             case graphics_variant::COUNT: {
                 return false;
             }
@@ -130,7 +151,7 @@ namespace conjure::renderer {
             nvrhi::IDevice *mDevice = nullptr;
             rhi::shader_library *mShaders = nullptr;
             const binding_layouts *mLayouts = nullptr;
-            // Per sample count slot; slot 0 (one sample) holds every variant, the others the multisampled ones.
+            // Slot 0 holds every variant once the Scene view requests selection. The others hold MSAA variants.
             std::array<graphics_set, SAMPLE_COUNT_SLOTS> mGraphics = {};
             std::array<graphics_set, SAMPLE_COUNT_SLOTS> mGraphicsDoubleSided = {};
             u32 mSampleCounts = 0;                          // bit value = a sample count whose set exists
@@ -161,8 +182,8 @@ namespace conjure::renderer {
 
         public:
             /// <summary>
-            /// Resolves the built-in program of every variant, of both blits and of the clear, and creates
-            /// every pipeline. Fails with renderer_error::SHADER_NOT_FOUND naming the key of the first stage
+            /// Resolves every program except the selection variants and creates the initial pipelines.
+            /// Fails with renderer_error::SHADER_NOT_FOUND naming the key of the first stage
             /// the library's index lacks (a program is checked whole before any of its shaders is
             /// created), the key of a listed blob that cannot be read (found when that stage is
             /// loaded) or the program the built-in table lacks, and with PIPELINE_CREATION_FAILED
@@ -175,10 +196,10 @@ namespace conjure::renderer {
             );
 
             /// <summary>
-            /// The pipeline of a variant at a sample count, the double-sided one for a mesh variant when asked
-            /// (other variants ignore doubleSided). nullptr for COUNT, for a count other than 1, 2, 4 or 8, for
+            /// The pipeline of a variant at a sample count. Only variants with two cull modes use doubleSided.
+            /// nullptr for COUNT, for a count other than 1, 2, 4 or 8, for
             /// a count above 1 of a variant that is not is_multisampled_variant, and for a count
-            /// ensure_sample_count() has not created.
+            /// ensure_sample_count() has not created. Selection variants stay null until ensure_selection succeeds.
             /// </summary>
             [[nodiscard]] nvrhi::IGraphicsPipeline *graphics(
               graphics_variant variant,
@@ -209,6 +230,12 @@ namespace conjure::renderer {
             /// tries the whole count again.
             /// </summary>
             [[nodiscard]] core::result<void> ensure_sample_count(u32 sampleCount);
+
+            /// <summary>
+            /// Builds the single-sample Scene selection pipelines once, on the render thread before recording.
+            /// Failure leaves the whole selection set absent so a later request can retry.
+            /// </summary>
+            [[nodiscard]] core::result<void> ensure_selection();
 
             /// <summary>
             /// The blit pipeline for a target colour format, created on first request (outside frames). Its
@@ -243,17 +270,17 @@ namespace conjure::renderer {
             }
 
             /// <summary>
-            /// Number of pipelines create() builds before any blit, clear or multisampled one: every graphics
-            /// variant, the mesh variants a second time double-sided, and every compute variant.
+            /// Number of pipelines create() builds before selection, blits, clears, UI or multisampling.
             /// </summary>
             [[nodiscard]] static constexpr u32 expected_pipeline_count() noexcept {
-                u32 count = static_cast<u32>(GRAPHICS_COUNT) + static_cast<u32>(COMPUTE_COUNT);
-                for (usize index = 0; index < GRAPHICS_COUNT; ++index) {
-                    if (is_mesh_variant(static_cast<graphics_variant>(index))) {
-                        ++count;
-                    }
-                }
-                return count;
+                return graphics_pipeline_count(false) + static_cast<u32>(COMPUTE_COUNT);
+            }
+
+            /// <summary>
+            /// The double-sided mesh mask, sprite mask and outline composite.
+            /// </summary>
+            [[nodiscard]] static constexpr u32 selection_pipeline_count() noexcept {
+                return graphics_pipeline_count(true);
             }
 
             /// <summary>
@@ -326,8 +353,24 @@ namespace conjure::renderer {
             [[nodiscard]] core::result<nvrhi::ShaderHandle> create_vertex_shader(graphics_variant variant);
             [[nodiscard]] core::result<void> create_input_layouts();
             [[nodiscard]] core::result<void> create_ui_shaders();
-            [[nodiscard]] core::result<void> create_graphics(graphics_variant variant);
+            [[nodiscard]] core::result<void> create_graphics_set(bool selection);
+            [[nodiscard]] core::result<void> create_graphics(
+              graphics_variant variant,
+              graphics_set &single,
+              graphics_set &singleDoubleSided
+            );
             [[nodiscard]] core::result<void> create_compute(compute_variant variant);
+
+            [[nodiscard]] static constexpr u32 graphics_pipeline_count(bool selection) noexcept {
+                u32 count = 0;
+                for (usize index = 0; index < GRAPHICS_COUNT; ++index) {
+                    const graphics_variant variant = static_cast<graphics_variant>(index);
+                    if (is_selection_variant(variant) == selection) {
+                        count += has_cull_variants(variant) ? 2u : 1u;
+                    }
+                }
+                return count;
+            }
 
             /// <summary>
             /// The storage slot of a sample count: log2 of 1, 2, 4 or 8; SAMPLE_COUNT_SLOTS for any other value.

@@ -50,10 +50,10 @@ TEST_SUITE("renderer/limits") {
     }
 
     TEST_CASE("limits - the anti-aliasing and UI passes are counted and multisampled transients have a short window") {
-        // Four cascades, eleven bloom passes and twenty single passes, three of them anti-aliasing
-        // (msaa_depth_resolve, msaa_hdr_resolve, fxaa) and one the game UI's ui_pass.
-        CHECK(MAX_PASSES_PER_VIEW == 35);
-        CHECK(MAX_PASSES_PER_VIEW == MAX_SHADOW_CASCADES + (2 * BLOOM_MIP_COUNT - 1) + 20);
+        // Four cascades, eleven bloom passes and twenty-two single passes, including both selection passes,
+        // the three anti-aliasing passes and the game UI's ui_pass.
+        CHECK(MAX_PASSES_PER_VIEW == 37);
+        CHECK(MAX_PASSES_PER_VIEW == MAX_SHADOW_CASCADES + (2 * BLOOM_MIP_COUNT - 1) + 22);
         CHECK(TRANSIENT_MSAA_EVICTION_FRAMES == 3);
         CHECK(TRANSIENT_MSAA_EVICTION_FRAMES < TRANSIENT_EVICTION_FRAMES);
         static_assert(std::is_same_v<decltype(TRANSIENT_MSAA_EVICTION_FRAMES), const u32>, "frame windows are u32");

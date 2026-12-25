@@ -107,6 +107,12 @@ namespace {
                 return {"msaa_depth_resolve", "", ""};
             case graphics_variant::FXAA:
                 return {"fxaa", "", ""};
+            case graphics_variant::SELECTION_MESH:
+                return {"selection_mesh", "", ""};
+            case graphics_variant::SELECTION_SPRITE:
+                return {"sprite", "SELECTION=1", ""};
+            case graphics_variant::SELECTION_EDGE:
+                return {"selection_edge", "", ""};
             case graphics_variant::COUNT:
                 break;
         }
@@ -188,6 +194,12 @@ const char *conjure::renderer::to_string(graphics_variant variant) noexcept {
             return "DEPTH_RESOLVE";
         case graphics_variant::FXAA:
             return "FXAA";
+        case graphics_variant::SELECTION_MESH:
+            return "SELECTION_MESH";
+        case graphics_variant::SELECTION_SPRITE:
+            return "SELECTION_SPRITE";
+        case graphics_variant::SELECTION_EDGE:
+            return "SELECTION_EDGE";
         case graphics_variant::COUNT:
             break;
     }
@@ -256,6 +268,13 @@ nvrhi::FramebufferInfo pipeline_cache::framebuffer_info(graphics_variant variant
             info.depthFormat = nvrhi::Format::D32;
             break;
         }
+        case graphics_variant::SELECTION_MESH:
+        case graphics_variant::SELECTION_SPRITE: {
+            info.addColorFormat(nvrhi::Format::R32_FLOAT);
+            info.depthFormat = nvrhi::Format::D32;
+            break;
+        }
+        case graphics_variant::SELECTION_EDGE:
         case graphics_variant::SCREEN_SPRITES:
         case graphics_variant::TONEMAP:
         case graphics_variant::FXAA: {
@@ -283,9 +302,7 @@ core::result<std::unique_ptr<pipeline_cache>> pipeline_cache::create(
     cache->mShaders = &shaders;
     cache->mLayouts = &layouts;
     CONJURE_TRY(cache->create_input_layouts());
-    for (usize index = 0; index < GRAPHICS_COUNT; ++index) {
-        CONJURE_TRY(cache->create_graphics(static_cast<graphics_variant>(index)));
-    }
+    CONJURE_TRY(cache->create_graphics_set(false));
     for (usize index = 0; index < COMPUTE_COUNT; ++index) {
         CONJURE_TRY(cache->create_compute(static_cast<compute_variant>(index)));
     }
@@ -498,10 +515,50 @@ core::result<void> pipeline_cache::create_input_layouts() {
     return core::result<void>();
 }
 
-core::result<void> pipeline_cache::create_graphics(graphics_variant variant) {
+core::result<void> pipeline_cache::ensure_selection() {
+    if (graphics(graphics_variant::SELECTION_EDGE) != nullptr) {
+        return core::result<void>();
+    }
+    return create_graphics_set(true);
+}
+
+core::result<void> pipeline_cache::create_graphics_set(bool selection) {
+    // Publish a complete set only. A refused outline pipeline must leave the game's pipelines usable.
+    graphics_set created = {};
+    graphics_set createdDoubleSided = {};
+    for (usize index = 0; index < GRAPHICS_COUNT; ++index) {
+        const graphics_variant variant = static_cast<graphics_variant>(index);
+        if (is_selection_variant(variant) == selection) {
+            CONJURE_TRY(create_graphics(variant, created, createdDoubleSided));
+        }
+    }
+    for (usize index = 0; index < GRAPHICS_COUNT; ++index) {
+        if (created[index] == nullptr) {
+            continue;
+        }
+        mGraphics[0][index] = std::move(created[index]);
+        ++mPipelinesCreated;
+        if (createdDoubleSided[index] != nullptr) {
+            mGraphicsDoubleSided[0][index] = std::move(createdDoubleSided[index]);
+            ++mPipelinesCreated;
+        }
+    }
+    return core::result<void>();
+}
+
+core::result<void> pipeline_cache::create_graphics(
+  graphics_variant variant,
+  graphics_set &single,
+  graphics_set &singleDoubleSided
+) {
     CONJURE_TRY_ASSIGN(const shader_asset program, resolve(*mShaders, key_of(variant)));
     nvrhi::GraphicsPipelineDesc desc = {};
-    CONJURE_TRY_ASSIGN(desc.VS, create_program_shader(*mDevice, *mShaders, program, nvrhi::ShaderType::Vertex));
+    if (variant == graphics_variant::SELECTION_SPRITE) {
+        // The world sprite pipeline already owns this vertex shader when the Scene view requests the mask.
+        desc.VS = graphics(graphics_variant::WORLD_SPRITES)->getDesc().VS;
+    } else {
+        CONJURE_TRY_ASSIGN(desc.VS, create_program_shader(*mDevice, *mShaders, program, nvrhi::ShaderType::Vertex));
+    }
     // A depth-only program (the unmasked shadow pass) has no pixel stage.
     if (!program.desc().pixelEntry.empty()) {
         CONJURE_TRY_ASSIGN(desc.PS, create_program_shader(*mDevice, *mShaders, program, nvrhi::ShaderType::Pixel));
@@ -534,6 +591,11 @@ core::result<void> pipeline_cache::create_graphics(graphics_variant variant) {
             desc.renderState.rasterState.slopeScaledDepthBias = SHADOW_SLOPE_SCALED_BIAS;
             break;
         }
+        case graphics_variant::SELECTION_MESH: {
+            desc.inputLayout = mMeshLayout;
+            desc.renderState.rasterState.cullMode = nvrhi::RasterCullMode::None;
+            break;
+        }
         case graphics_variant::DEPTH_PREPASS:
         case graphics_variant::DEPTH_PREPASS_MASKED: {
             desc.inputLayout = mMeshLayout;
@@ -554,6 +616,13 @@ core::result<void> pipeline_cache::create_graphics(graphics_variant variant) {
         }
         case graphics_variant::SKYBOX: {
             desc.renderState.rasterState.cullMode = nvrhi::RasterCullMode::None;
+            desc.renderState.depthStencilState = depth_state(true, false, nvrhi::ComparisonFunc::GreaterOrEqual);
+            break;
+        }
+        case graphics_variant::SELECTION_SPRITE: {
+            desc.inputLayout = mSpriteLayout;
+            desc.renderState.rasterState.cullMode = nvrhi::RasterCullMode::None;
+            // Test against the selected meshes. Between sprites, the last one painted wins as in WORLD_SPRITES.
             desc.renderState.depthStencilState = depth_state(true, false, nvrhi::ComparisonFunc::GreaterOrEqual);
             break;
         }
@@ -589,9 +658,13 @@ core::result<void> pipeline_cache::create_graphics(graphics_variant variant) {
         }
         case graphics_variant::TONEMAP:
         case graphics_variant::BRDF_LUT:
+        case graphics_variant::SELECTION_EDGE:
         case graphics_variant::FXAA: {
             desc.renderState.rasterState.cullMode = nvrhi::RasterCullMode::None;
             desc.renderState.depthStencilState = depth_state(false, false, nvrhi::ComparisonFunc::Always);
+            if (variant == graphics_variant::SELECTION_EDGE) {
+                desc.renderState.blendState.targets[0] = premultiplied_blend();
+            }
             break;
         }
         case graphics_variant::DEPTH_RESOLVE: {
@@ -607,8 +680,6 @@ core::result<void> pipeline_cache::create_graphics(graphics_variant variant) {
 
     const nvrhi::FramebufferInfo info = framebuffer_info(variant);
     const usize index = static_cast<usize>(variant);
-    graphics_set &single = mGraphics[0];
-    graphics_set &singleDoubleSided = mGraphicsDoubleSided[0];
     single[index] = mDevice->createGraphicsPipeline(desc, info);
     if (single[index] == nullptr) {
         return core::make_error(
@@ -617,8 +688,7 @@ core::result<void> pipeline_cache::create_graphics(graphics_variant variant) {
           to_string(variant)
         );
     }
-    ++mPipelinesCreated;
-    if (mesh) {
+    if (has_cull_variants(variant)) {
         desc.renderState.rasterState.cullMode = nvrhi::RasterCullMode::None;
         singleDoubleSided[index] = mDevice->createGraphicsPipeline(desc, info);
         if (singleDoubleSided[index] == nullptr) {
@@ -628,7 +698,6 @@ core::result<void> pipeline_cache::create_graphics(graphics_variant variant) {
               to_string(variant)
             );
         }
-        ++mPipelinesCreated;
     }
     return core::result<void>();
 }
@@ -699,7 +768,7 @@ nvrhi::IGraphicsPipeline *pipeline_cache::graphics(
     }
     // Only the multisampled variants are stored in the slots above one sample; the others stay null there.
     const usize index = static_cast<usize>(variant);
-    if (doubleSided && is_mesh_variant(variant)) {
+    if (doubleSided && has_cull_variants(variant)) {
         return mGraphicsDoubleSided[slot][index].Get();
     }
     return mGraphics[slot][index].Get();
@@ -742,7 +811,7 @@ core::result<void> pipeline_cache::ensure_sample_count(u32 sampleCount) {
             }
             const nvrhi::GraphicsPipelineHandle &single = doubleSided ? mGraphicsDoubleSided[0][index]
               : mGraphics[0][index];
-            // create() fails unless every single-sample pipeline of both cull modes exists, so a cache has them all.
+            // create() builds the single-sample pipeline of every variant supporting multisampling.
             CONJURE_ASSERT(single != nullptr, "pipeline {} has no single-sample pipeline", to_string(variant));
             // The single-sample state as it is, plus multisample rasterisation: on D3D12 that turns the debug
             // lines into quadrilateral lines covering samples, as Vulkan draws them; triangles are unaffected.

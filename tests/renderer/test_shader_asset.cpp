@@ -229,7 +229,7 @@ TEST_SUITE("renderer/shader_asset") {
 
     TEST_CASE("shader_asset - built_in_programs lists every pass program once") {
         const std::span<const shader_program_desc> programs = shader_asset::built_in_programs();
-        CHECK(programs.size() == 27);   // ui joined the table with the game UI (docs/design/19_ui_system.md 13.3)
+        CHECK(programs.size() == 30);
         std::set<std::string> keys = {};
         for (const shader_program_desc &program : programs) {
             CHECK_FALSE(program.name.empty());
@@ -260,6 +260,24 @@ TEST_SUITE("renderer/shader_asset") {
         CHECK(keys.contains("clear||"));
         CHECK(keys.contains("imgui||"));
         CHECK(keys.contains("ibl_brdf_lut||"));
+    }
+
+    TEST_CASE("shader_asset - the Scene outline reuses the sprite vertex stage with a separate mask pixel stage") {
+        for (const std::string_view name : {"selection_mesh", "selection_edge"}) {
+            CAPTURE(name);
+            const core::result<shader_asset> found = shader_asset::find_built_in(name);
+            CONJURE_REQUIRE_OK(found);
+            CHECK(found.value().desc().vertexEntry == "vs_main");
+            CHECK(found.value().desc().pixelEntry == "ps_main");
+        }
+        const core::result<shader_asset> sprite = shader_asset::find_built_in("sprite");
+        const core::result<shader_asset> mask = shader_asset::find_built_in("sprite", "SELECTION=1");
+        CONJURE_REQUIRE_OK(sprite);
+        CONJURE_REQUIRE_OK(mask);
+        CHECK(mask.value().desc().vertexEntry == sprite.value().desc().vertexEntry);
+        CHECK(mask.value().desc().vertexDefines == sprite.value().desc().vertexDefines);
+        CHECK(mask.value().desc().pixelEntry == "ps_selection");
+        CHECK(sprite.value().desc().pixelEntry == "ps_main");
     }
 
     TEST_CASE("shader_asset - the anti-aliasing programs are listed with their stages") {

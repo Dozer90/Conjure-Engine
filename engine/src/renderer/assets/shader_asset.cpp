@@ -14,15 +14,13 @@ namespace {
     /// Every shader permutation the renderer loads, as (name, vertexEntry, pixelEntry, computeEntry,
     /// pixelDefines, vertexDefines). This is the list pipeline_cache and imgui_renderer resolve their
     /// programs in (renderer/shader_program_loader.h; design R18, code sweep F395), so an entry missing
-    /// here fails renderer::create. The other list is engine/shaders/CMakeLists.txt, which names what the
-    /// build compiles: test_shader_asset holds the two against each other. The last four are the
-    /// anti-aliasing programs: the programs of the DEPTH_RESOLVE and FXAA graphics variants and of the
-    /// LIGHT_CULL_MSAA and MSAA_HDR_RESOLVE compute variants, which pipeline_cache creates at
-    /// renderer::create. "ui" is the game UI's program (docs/design/19_ui_system.md 13.3): pipeline_cache
-    /// resolves it at create and builds one pipeline per display-referred target format.
+    /// here fails program resolution. The other list is engine/shaders/CMakeLists.txt, which names what the
+    /// build compiles. test_shader_asset holds the two against each other. The Scene selection programs are
+    /// resolved on first selection. The sprite mask shares the sprite vertex shader, with SELECTION=1 naming
+    /// the separate pixel stage in the program key.
     /// </summary>
-    const std::array<shader_program_desc, 27> &program_table() {
-        static const std::array<shader_program_desc, 27> table = {{
+    const std::array<shader_program_desc, 30> &program_table() {
+        static const std::array<shader_program_desc, 30> table = {{
           {"shadow_depth", "vs_main", "", "", "", "ALPHA_MASK=0"},
           {"shadow_depth", "vs_main", "ps_main", "", "ALPHA_MASK=1", "ALPHA_MASK=1"},
           {"depth_prepass", "vs_main", "ps_main", "", "ALPHA_MASK=0", ""},
@@ -50,6 +48,9 @@ namespace {
           {"msaa_hdr_resolve", "", "", "cs_main", "", ""},
           {"fxaa", "vs_main", "ps_main", "", "", ""},
           {"ui", "vs_main", "ps_main", "", "", ""},
+          {"selection_mesh", "vs_main", "ps_main", "", "", ""},
+          {"sprite", "vs_main", "ps_selection", "", "SELECTION=1", ""},
+          {"selection_edge", "vs_main", "ps_main", "", "", ""},
         }};
         return table;
     }

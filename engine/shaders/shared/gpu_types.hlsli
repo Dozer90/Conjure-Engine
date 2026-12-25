@@ -126,7 +126,7 @@ struct gpu_instance {
     float4 world2;
     float4 normal0;                     // rows of the 3x3 normal matrix; .w = entity id bits
     float4 normal1;                     // .w = flags bits
-    float4 normal2;                     // .w unused
+    float4 normal2;                     // .w = group number in the Scene selection mask, zero otherwise
 };
 
 struct gpu_light {

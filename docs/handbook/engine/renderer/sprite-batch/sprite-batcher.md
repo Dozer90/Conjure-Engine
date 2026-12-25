@@ -97,6 +97,12 @@ class CONJURE_API sprite_batcher
 
 <p>Orders by space, layer, order and the low 31 bits of <code>textureKey</code>, all ascending.</p>
 
+#### `source_indices` {#function-source-indices}
+
+<div class="function-declaration" id="function-source-indices-1"><pre><code>[[<span class="na">nodiscard</span>]] std::span&lt;<span class="k">const</span> <a href="../../core/types.html#symbol-u32">u32</a>&gt; source_indices() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Input indices of the emitted quads in draw order, excluding sprites dropped at the cap. A view can find the entity behind a quad without splitting the normal texture runs.</p>
+
 #### `sprite_count` {#function-sprite-count}
 
 <div class="function-declaration" id="function-sprite-count-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/types.html#symbol-u32">u32</a> sprite_count() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>

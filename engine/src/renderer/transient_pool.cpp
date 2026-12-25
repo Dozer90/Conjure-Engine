@@ -182,6 +182,7 @@ nvrhi::ITexture *transient_pool::acquire(const graph_texture_desc &desc, u64 fra
         if (entry.inUse || !entry.desc.same_storage(desc)) {
             continue;
         }
+        entry.desc.shortLived = desc.shortLived;
         entry.inUse = true;
         entry.inUseFrame = frameIndex;
         entry.lastUsedFrame = frameIndex;
@@ -247,7 +248,8 @@ void transient_pool::end_frame(u64 frameIndex) {
         std::vector<pooled_texture> &entries = bucket->second;
         for (auto iterator = entries.begin(); iterator != entries.end();) {
             iterator->inUse = false;
-            const u32 window = iterator->desc.is_multisampled() ? mMsaaEvictionFrames : mEvictionFrames;
+            const bool shortWindow = iterator->desc.is_multisampled() || iterator->desc.shortLived;
+            const u32 window = shortWindow ? mMsaaEvictionFrames : mEvictionFrames;
             const bool stale = frameIndex >= iterator->lastUsedFrame
               && frameIndex - iterator->lastUsedFrame > window;
             if (stale) {

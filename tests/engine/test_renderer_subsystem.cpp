@@ -804,6 +804,22 @@ TEST_SUITE("engine/renderer_subsystem") {
         CHECK(view.debugMode == renderer_subsystem::to_view_debug_mode(debugView));
     }
 
+    TEST_CASE("renderer_subsystem - a sprite retains its entity slot and generation for Scene selection") {
+        log_capture logs = {};
+        direct_offscreen_startup fixture(math::uvec2(48, 24), rhi::device_desc{}.nullMaxTextureDimension2d);
+        CONJURE_REQUIRE_OK(fixture.started);
+        ecs::world world(*fixture.services.components);
+        const core::result<ecs::entity> created = world.create_entity();
+        CONJURE_REQUIRE_OK(created);
+        CONJURE_REQUIRE_OK(world.add<renderer::sprite_component>(created.value()));
+        CONJURE_REQUIRE_OK(world.add<scene::render_world_transform>(created.value()));
+        renderer::render_scene target = {};
+        fixture.extract(world, target);
+        REQUIRE(target.sprites.size() == 1);
+        CHECK(target.sprites[0].entityId == created.value().index);
+        CHECK(target.sprites[0].entityGeneration == created.value().generation);
+    }
+
     TEST_CASE("regression - code sweep L-perf-2 sprite sorting uses asset identity even before its upload") {
         log_capture logs = {};
         direct_offscreen_startup fixture(math::uvec2(48, 24), rhi::device_desc{}.nullMaxTextureDimension2d);
@@ -1206,6 +1222,7 @@ TEST_SUITE("engine/renderer_subsystem") {
             REQUIRE(found != cases.end());
             for (const renderer::mesh_instance &item : scene.meshes) {
                 if (item.entityId == found->entity.index) {
+                    CHECK(item.entityGeneration == found->entity.generation);
                     return item.materials[0];
                 }
             }

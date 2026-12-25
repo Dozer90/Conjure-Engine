@@ -17,6 +17,7 @@
 
 #include <nvrhi/nvrhi.h>
 
+#include <algorithm>
 #include <array>
 #include <initializer_list>
 #include <memory>
@@ -599,6 +600,63 @@ TEST_SUITE("renderer/transient_pool") {
         CHECK(fixture.pool->acquire(hdr_desc("single"), 2) == single);
         CHECK(fixture.pool->textures_created() == 2);
         fixture.pool->end_frame(2);
+    }
+
+    TEST_CASE("transient_pool - a reused single-sample texture follows its most recent eviction policy") {
+        pool_fixture fixture = {};
+        const graph_texture_desc ordinary = hdr_desc();
+        graph_texture_desc brief = ordinary;
+        brief.shortLived = true;
+        CHECK(ordinary.hash() == brief.hash());
+        CHECK(ordinary.same_storage(brief));
+        CHECK(brief.same_storage(ordinary));
+
+        nvrhi::ITexture *texture = fixture.pool->acquire(brief, 1);
+        REQUIRE(texture != nullptr);
+        fixture.pool->end_frame(1);
+        CHECK(fixture.pool->acquire(ordinary, 2) == texture);
+        fixture.pool->end_frame(2);
+        const u64 later = 3 + TRANSIENT_MSAA_EVICTION_FRAMES;
+        fixture.pool->end_frame(later);
+        CHECK(fixture.pool->live_texture_count() == 1);
+
+        const u64 reused = later + 1;
+        CHECK(fixture.pool->acquire(brief, reused) == texture);
+        CHECK(fixture.pool->textures_created() == 1);
+        CHECK(fixture.pool->live_multisampled_bytes() == 0);
+        fixture.pool->end_frame(reused);
+        fixture.pool->end_frame(reused + TRANSIENT_MSAA_EVICTION_FRAMES);
+        CHECK(fixture.pool->live_texture_count() == 1);
+        fixture.pool->end_frame(reused + TRANSIENT_MSAA_EVICTION_FRAMES + 1);
+        CHECK(fixture.pool->live_texture_count() == 0);
+    }
+
+    TEST_CASE("transient_pool - resized Scene masks release both textures and their framebuffer on the short window") {
+        pool_fixture fixture = {};
+        constexpr u32 SIZES = 30;
+        for (u32 frame = 1; frame <= SIZES; ++frame) {
+            CAPTURE(frame);
+            graph_texture_desc mask = hdr_desc("selection_mask");
+            mask.format = rhi::texture_format::R32_FLOAT;
+            mask.width += frame;
+            mask.shortLived = true;
+            graph_texture_desc depth = mask;
+            depth.format = rhi::texture_format::D32_FLOAT;
+            depth.debugName = "selection_depth";
+            nvrhi::ITexture &colourTarget = CONJURE_REQUIRE_NOT_NULL(fixture.pool->acquire(mask, frame));
+            nvrhi::ITexture &depthTarget = CONJURE_REQUIRE_NOT_NULL(fixture.pool->acquire(depth, frame));
+            nvrhi::FramebufferDesc framebuffer = {};
+            framebuffer.addColorAttachment(&colourTarget);
+            framebuffer.setDepthAttachment(&depthTarget);
+            REQUIRE(fixture.framebuffers->get(framebuffer) != nullptr);
+            fixture.pool->end_frame(frame);
+            const u32 kept = std::min(frame, TRANSIENT_MSAA_EVICTION_FRAMES + 1);
+            CHECK(fixture.pool->live_texture_count() == 2 * kept);
+            CHECK(fixture.framebuffers->size() == kept);
+        }
+        fixture.pool->end_frame(SIZES + TRANSIENT_MSAA_EVICTION_FRAMES + 1);
+        CHECK(fixture.pool->live_texture_count() == 0);
+        CHECK(fixture.framebuffers->size() == 0);
     }
 
     TEST_CASE("transient_pool - multisampled textures leave after the MSAA window, single-sample ones keep theirs") {

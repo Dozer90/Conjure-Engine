@@ -35,8 +35,8 @@
 #include <vector>
 
 // The pipeline cache, the shader program loader, the binding layouts and the binding set cache
-// (docs/design/02_renderer.md R2, R7, R18, 6, 10 "test_pipeline_cache"): everything is created at
-// start-up from the programs of shader_asset's built-in table, blits per target format on demand
+// (docs/design/02_renderer.md R2, R7, R18, 6, 10 "test_pipeline_cache"). The cache uses the programs of
+// shader_asset's built-in table, building the selection set on first request, blits per target format on demand
 // outside frames, multisampled pipelines per MSAA sample count on demand outside frames (anti-aliasing
 // design 2.2 decision 3, 3.3), a missing shader is reported with its key, and binding sets are reused.
 
@@ -209,18 +209,36 @@ TEST_SUITE("renderer/pipeline_cache") {
         CHECK(desc->bindings[1].size == 16);
     }
 
-    TEST_CASE(
-      "pipeline_cache - create builds every graphics variant (twice for mesh passes) and every compute variant"
-    ) {
+    TEST_CASE("pipeline_cache - create defers only the Scene selection variants until requested") {
         cache_fixture fixture = {};
         CHECK(fixture.pipelines->pipeline_count() == pipeline_cache::expected_pipeline_count());
         // 16 graphics variants, the 7 mesh ones again double-sided, 9 compute variants.
         CHECK(pipeline_cache::expected_pipeline_count() == 16 + 7 + 9);
+        CHECK(fixture.device->null_stats()->graphicsPipelinesCreated == 23);
+        for (u8 index = 0; index < static_cast<u8>(graphics_variant::COUNT); ++index) {
+            const graphics_variant variant = static_cast<graphics_variant>(index);
+            CAPTURE(to_string(variant));
+            const bool deferred = variant == graphics_variant::SELECTION_MESH ||
+              variant == graphics_variant::SELECTION_SPRITE || variant == graphics_variant::SELECTION_EDGE;
+            CHECK((fixture.pipelines->graphics(variant) == nullptr) == deferred);
+            CHECK((fixture.pipelines->graphics(variant, true) == nullptr) == deferred);
+        }
+
+        const usize loaded = fixture.shaders->loaded_blob_count();
+        CONJURE_REQUIRE_OK(fixture.pipelines->ensure_selection());
+        CHECK(pipeline_cache::selection_pipeline_count() == 3);
+        CHECK(fixture.pipelines->pipeline_count() == 19 + 7 + 9);
+        // Two full programs and the sprite pixel shader. The sprite vertex shader is already loaded.
+        CHECK(fixture.shaders->loaded_blob_count() == loaded + 5);
+        const u32 shadersCreated = fixture.device->null_stats()->shadersCreated;
+        CONJURE_REQUIRE_OK(fixture.pipelines->ensure_selection());
+        CHECK(fixture.device->null_stats()->shadersCreated == shadersCreated);
+        CHECK(fixture.pipelines->pipeline_count() == 19 + 7 + 9);
         for (u8 index = 0; index < static_cast<u8>(graphics_variant::COUNT); ++index) {
             const graphics_variant variant = static_cast<graphics_variant>(index);
             CAPTURE(to_string(variant));
             CHECK(fixture.pipelines->graphics(variant) != nullptr);
-            if (is_mesh_variant(variant)) {
+            if (is_mesh_variant(variant) && variant != graphics_variant::SELECTION_MESH) {
                 CHECK(fixture.pipelines->graphics(variant, true) != nullptr);
                 CHECK(fixture.pipelines->graphics(variant, true) != fixture.pipelines->graphics(variant, false));
                 CHECK(
@@ -248,7 +266,7 @@ TEST_SUITE("renderer/pipeline_cache") {
         CHECK(fixture.pipelines->compute(compute_variant::COUNT) == nullptr);
         const std::optional<rhi::null_device_stats> stats = fixture.device->null_stats();
         REQUIRE(stats.has_value());
-        CHECK(stats->graphicsPipelinesCreated == 23);
+        CHECK(stats->graphicsPipelinesCreated == 26);
         CHECK(stats->computePipelinesCreated == 9);
         // The mesh, position, sprite and debug layouts, and the game UI's (ui pipelines are built per target format,
         // not by create).
@@ -261,6 +279,92 @@ TEST_SUITE("renderer/pipeline_cache") {
         }
         CHECK(std::string(to_string(graphics_variant::FORWARD_OPAQUE)) == "FORWARD_OPAQUE");
         CHECK(std::string(to_string(compute_variant::LIGHT_CULL)) == "LIGHT_CULL");
+    }
+
+    TEST_CASE("pipeline_cache - the Scene mask writes the nearest group and composites its edge in sRGB") {
+        cache_fixture fixture = {};
+        CONJURE_REQUIRE_OK(fixture.pipelines->ensure_selection());
+        constexpr graphics_variant MESH = graphics_variant::SELECTION_MESH;
+        constexpr graphics_variant SPRITE = graphics_variant::SELECTION_SPRITE;
+        constexpr graphics_variant EDGE = graphics_variant::SELECTION_EDGE;
+        CHECK(is_mesh_variant(MESH));
+        CHECK_FALSE(is_mesh_variant(SPRITE));
+        CHECK_FALSE(is_mesh_variant(EDGE));
+        for (const graphics_variant variant : {MESH, SPRITE, EDGE}) {
+            CAPTURE(to_string(variant));
+            const core::result<shader_asset> program = pipeline_cache::program_of(variant);
+            CONJURE_REQUIRE_OK(program);
+            const nvrhi::IGraphicsPipeline &pipeline = CONJURE_REQUIRE_NOT_NULL(fixture.pipelines->graphics(variant));
+            const nvrhi::GraphicsPipelineDesc &desc = pipeline.getDesc();
+            const nvrhi::FramebufferInfo &info = pipeline.getFramebufferInfo();
+            CHECK(info.sampleCount == 1);
+            CHECK_FALSE(is_multisampled_variant(variant));
+            CHECK_FALSE(desc.renderState.rasterState.multisampleEnable);
+            CHECK(desc.renderState.rasterState.scissorEnable);
+            REQUIRE(info.colorFormats.size() == 1);
+            if (variant == EDGE) {
+                CHECK(program.value().desc().name == "selection_edge");
+                CHECK(info.colorFormats[0] == nvrhi::Format::SRGBA8_UNORM);
+                CHECK(info.depthFormat == nvrhi::Format::UNKNOWN);
+                CHECK_FALSE(desc.renderState.depthStencilState.depthTestEnable);
+                CHECK_FALSE(desc.renderState.depthStencilState.depthWriteEnable);
+                CHECK(desc.renderState.rasterState.cullMode == nvrhi::RasterCullMode::None);
+                CHECK(desc.inputLayout == nullptr);
+                REQUIRE(desc.bindingLayouts.size() == 1);
+                CHECK(desc.bindingLayouts[0] == fixture.layouts.fullscreen);
+                const nvrhi::BlendState::RenderTarget &blend = desc.renderState.blendState.targets[0];
+                CHECK(blend.blendEnable);
+                CHECK(blend.srcBlend == nvrhi::BlendFactor::One);
+                CHECK(blend.destBlend == nvrhi::BlendFactor::InvSrcAlpha);
+                CHECK(blend.srcBlendAlpha == nvrhi::BlendFactor::One);
+                CHECK(blend.destBlendAlpha == nvrhi::BlendFactor::InvSrcAlpha);
+                continue;
+            }
+            CHECK(info.colorFormats[0] == nvrhi::Format::R32_FLOAT);
+            CHECK(info.depthFormat == nvrhi::Format::D32);
+            CHECK(desc.renderState.depthStencilState.depthTestEnable);
+            CHECK(desc.renderState.depthStencilState.depthWriteEnable == (variant == MESH));
+            CHECK(desc.renderState.depthStencilState.depthFunc == nvrhi::ComparisonFunc::GreaterOrEqual);
+            CHECK_FALSE(desc.renderState.blendState.targets[0].blendEnable);
+            const graphics_variant source = variant == MESH ? graphics_variant::DEPTH_PREPASS
+              : graphics_variant::WORLD_SPRITES;
+            const nvrhi::IGraphicsPipeline &original = CONJURE_REQUIRE_NOT_NULL(fixture.pipelines->graphics(source));
+            CHECK(desc.inputLayout == original.getDesc().inputLayout);
+            if (variant == MESH) {
+                CHECK(program.value().desc().name == "selection_mesh");
+                CHECK(desc.renderState.rasterState.cullMode == nvrhi::RasterCullMode::None);
+                REQUIRE(desc.bindingLayouts.size() == 2);
+                CHECK(desc.bindingLayouts[0] == fixture.layouts.meshView);
+                CHECK(desc.bindingLayouts[1] == fixture.layouts.material);
+            } else {
+                CHECK(program.value().desc().name == "sprite");
+                CHECK(program.value().desc().pixelEntry == "ps_selection");
+                CHECK(desc.VS == original.getDesc().VS);
+                CHECK(desc.renderState.rasterState.cullMode == nvrhi::RasterCullMode::None);
+                REQUIRE(desc.bindingLayouts.size() == 1);
+                CHECK(desc.bindingLayouts[0] == fixture.layouts.fullscreen);
+            }
+        }
+    }
+
+    TEST_CASE("pipeline_cache - a refused Scene outline keeps no partial mask and a retry builds all") {
+        log_capture logs = {};
+        logs.allow_errors();
+        cache_fixture fixture = {};
+        const u32 before = fixture.pipelines->pipeline_count();
+        // Both masks have succeeded when the edge is refused.
+        fixture.device->inject_null_fault(rhi::null_fault::GRAPHICS_PIPELINE, 2);
+        const core::result<void> refused = fixture.pipelines->ensure_selection();
+        CONJURE_CHECK_ERROR(refused, renderer_error::PIPELINE_CREATION_FAILED);
+        CHECK(fixture.pipelines->pipeline_count() == before);
+        CHECK(fixture.pipelines->graphics(graphics_variant::SELECTION_MESH) == nullptr);
+        CHECK(fixture.pipelines->graphics(graphics_variant::SELECTION_MESH, true) == nullptr);
+        CHECK(fixture.pipelines->graphics(graphics_variant::SELECTION_SPRITE) == nullptr);
+        CHECK(fixture.pipelines->graphics(graphics_variant::SELECTION_EDGE) == nullptr);
+        CHECK(fixture.pipelines->graphics(graphics_variant::FORWARD_OPAQUE) != nullptr);
+        CONJURE_REQUIRE_OK(fixture.pipelines->ensure_selection());
+        CHECK(fixture.pipelines->pipeline_count() == before + pipeline_cache::selection_pipeline_count());
+        CHECK(fixture.pipelines->graphics(graphics_variant::SELECTION_EDGE) != nullptr);
     }
 
     TEST_CASE("pipeline_cache - the mesh and post pipelines carry the reverse-Z and blend states the design fixes") {
@@ -391,6 +495,7 @@ TEST_SUITE("renderer/pipeline_cache") {
 
     TEST_CASE("pipeline_cache - every graphics and compute variant resolves to a built-in program it is created from") {
         cache_fixture fixture = {};
+        CONJURE_REQUIRE_OK(fixture.pipelines->ensure_selection());
         for (u8 index = 0; index < static_cast<u8>(graphics_variant::COUNT); ++index) {
             const graphics_variant variant = static_cast<graphics_variant>(index);
             CAPTURE(to_string(variant));
@@ -799,6 +904,7 @@ TEST_SUITE("renderer/pipeline_cache") {
         log_capture logs = {};
         logs.allow_errors();
         cache_fixture fixture = {};
+        CONJURE_REQUIRE_OK(fixture.pipelines->ensure_selection());
         const u32 before = fixture.pipelines->pipeline_count();
         // The sixth pipeline of the count: the prepass and masked prepass in both cull modes come first, then
         // FORWARD_OPAQUE back-face culled, so the refusal falls on FORWARD_OPAQUE double-sided, mid-count.
@@ -858,6 +964,44 @@ TEST_SUITE("renderer/pipeline_cache") {
             CHECK(prepass.colorFormats[0] == nvrhi::Format::RG16_SNORM);
         }
         CHECK(pipeline_cache::framebuffer_info(graphics_variant::TONEMAP).sampleCount == 1);
+    }
+
+    TEST_CASE("binding_set_cache - a Scene mask binding follows the last request's eviction policy") {
+        cache_fixture fixture = {};
+        nvrhi::IDevice &native = *fixture.device->native_device();
+        const fullscreen_resources resources(native);
+        nvrhi::TextureDesc mask = {};
+        mask.width = 8;
+        mask.height = 8;
+        mask.format = nvrhi::Format::R32_FLOAT;
+        mask.isRenderTarget = true;
+        nvrhi::TextureHandle texture = native.createTexture(mask);
+        REQUIRE(texture != nullptr);
+        const nvrhi::BindingSetDesc desc = resources.describe(texture);
+        nvrhi::IBindingLayout *layout = fixture.layouts.fullscreen;
+        binding_set_cache cache(native);
+        nvrhi::IBindingSet *set = cache.get(layout, desc, true);
+        REQUIRE(set != nullptr);
+        SUBCASE("a new short-lived set") {
+            cache.end_frame(TRANSIENT_MSAA_EVICTION_FRAMES);
+            CHECK(cache.size() == 1);
+            cache.end_frame(TRANSIENT_MSAA_EVICTION_FRAMES + 1);
+            CHECK(cache.size() == 0);
+        }
+        SUBCASE("reuse switches windows without rebuilding the set") {
+            cache.end_frame(1);
+            CHECK(cache.get(layout, desc) == set);
+            const u64 later = 2 + TRANSIENT_MSAA_EVICTION_FRAMES;
+            cache.end_frame(later);
+            CHECK(cache.size() == 1);
+            CHECK(cache.get(layout, desc, true) == set);
+            CHECK(cache.hits() == 2);
+            CHECK(cache.misses() == 1);
+            cache.end_frame(later + TRANSIENT_MSAA_EVICTION_FRAMES);
+            CHECK(cache.size() == 1);
+            cache.end_frame(later + TRANSIENT_MSAA_EVICTION_FRAMES + 1);
+            CHECK(cache.size() == 0);
+        }
     }
 
     TEST_CASE("regression - code sweep W3-AA-L3 a cached binding set does not hold a multisampled texture 120 frames") {

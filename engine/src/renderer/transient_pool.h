@@ -13,11 +13,10 @@
 #include <vector>
 
 // Pooled transient resources of the render graph (docs/design/02_renderer.md R3, 2.7). Textures are
-// bucketed by the hash of their description without the debug name, and a hash match is confirmed
-// with same_storage before an entry is reused; one texture is never handed out twice within a frame;
-// a texture unused for longer than its eviction window (TRANSIENT_EVICTION_FRAMES single-sample,
-// TRANSIENT_MSAA_EVICTION_FRAMES multisampled) is released at end_frame (and the framebuffer cache
-// drops the framebuffers that referenced it), and a bucket left empty is erased with it. No aliasing.
+// bucketed by the hash of their storage fields, and a hash match is confirmed with same_storage before
+// an entry is reused. One texture is never handed out twice within a frame. A texture unused for longer
+// than its eviction window is released at end_frame, which drops its framebuffers and any empty bucket.
+// Multisampled textures and large short-lived targets such as the Scene selection mask use the short window.
 
 namespace conjure::renderer {
 
@@ -33,14 +32,15 @@ namespace conjure::renderer {
         bool isCubemap = false;
         nvrhi::Color clearValue = {};                   // optimized clear value for render targets
         const char *debugName = "transient";
+        bool shortLived = false;                       // Use the MSAA eviction window even at one sample.
 
         /// <summary>
-        /// Pool key: every field but the debug name.
+        /// The pool key excludes the debug name and the eviction policy.
         /// </summary>
         [[nodiscard]] u64 hash() const noexcept;
 
         /// <summary>
-        /// Equality without the debug name.
+        /// Storage equality excludes the debug name and the eviction policy.
         /// </summary>
         [[nodiscard]] bool same_storage(const graph_texture_desc &other) const noexcept;
 
@@ -105,7 +105,8 @@ namespace conjure::renderer {
 
         public:
             /// <summary>
-            /// A texture matching the description that is free this frame, created when none is.
+            /// A texture matching the description that is free this frame, created when none is. The most
+            /// recent request determines whether an idle single-sample texture uses the short window.
             /// Returns nullptr, with an ERROR, when the device refuses the description, and asserts, then
             /// returns nullptr with an ERROR, when the description has a multisample_problem() (without
             /// asking the device).
@@ -118,8 +119,8 @@ namespace conjure::renderer {
             [[nodiscard]] nvrhi::IBuffer *acquire_buffer(const graph_buffer_desc &desc, u64 frameIndex);
 
             /// <summary>
-            /// Releases every in-use mark and evicts resources unused for longer than their eviction window:
-            /// the MSAA window for multisampled textures, the other one for single-sample textures and buffers.
+            /// Releases every in-use mark and evicts resources unused for longer than their eviction window.
+            /// Multisampled and short-lived textures use the MSAA window.
             /// </summary>
             void end_frame(u64 frameIndex);
 
@@ -163,7 +164,7 @@ namespace conjure::renderer {
             }
 
             /// <summary>
-            /// Frames a single-sample texture or a buffer may stay unused before eviction
+            /// Frames an ordinary single-sample texture or a buffer may stay unused before eviction
             /// (TRANSIENT_EVICTION_FRAMES by default).
             /// </summary>
             void set_eviction_frames(u32 frames) noexcept {
@@ -171,8 +172,8 @@ namespace conjure::renderer {
             }
 
             /// <summary>
-            /// Frames a multisampled texture may stay unused before eviction (TRANSIENT_MSAA_EVICTION_FRAMES by
-            /// default).
+            /// Frames a multisampled or short-lived texture may stay unused before eviction
+            /// (TRANSIENT_MSAA_EVICTION_FRAMES by default).
             /// </summary>
             void set_msaa_eviction_frames(u32 frames) noexcept {
                 mMsaaEvictionFrames = frames;

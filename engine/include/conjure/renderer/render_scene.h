@@ -16,6 +16,7 @@
 #include "conjure/core/types.h"
 
 #include <array>
+#include <memory>
 #include <span>
 #include <thread>
 #include <vector>
@@ -37,6 +38,7 @@ namespace conjure::renderer {
         u32 layerMask = 1;
         bool castsShadows = true;
         bool receivesShadows = true;
+        u32 entityGeneration = 0;                       // distinguishes a replacement in the same entity slot
     };
 
     enum class view_flags : u8 {
@@ -67,6 +69,29 @@ namespace conjure::renderer {
     enum class view_debug_mode : u8 {
         NONE = 0,
         AMBIENT_OCCLUSION                               // the SSAO term as grey, white = unoccluded
+    };
+
+    /// <summary>
+    /// One entity in a view's silhouette mask. Give the members of a hierarchy the same nonzero group
+    /// (numbered consecutively from one) to outline its union. An entity slot reused since selection
+    /// has a different generation and does not join the group.
+    /// </summary>
+    struct outline_member {
+        u32 entityId = 0;
+        u32 group = 0;
+        u32 entityGeneration = 0;
+
+        [[nodiscard]] bool operator==(const outline_member &other) const noexcept = default;
+    };
+
+    /// <summary>
+    /// An optional selection overlay for an individual view. Members are unique and ordered by entityId.
+    /// Colour is straight-alpha display sRGB and width is measured in pixels of the view's target.
+    /// </summary>
+    struct selection_outline {
+        std::vector<outline_member> members = {};
+        core::rgba8 colour = {};
+        f32 width = 2.0f;
     };
 
     struct render_view {
@@ -101,6 +126,8 @@ namespace conjure::renderer {
         // debug mode with its white. Opaque black, the default, leaves the image exactly as it is without a
         // background. Ignored with view_flags::KEEP_COVERAGE_ALPHA, whose image is transparent where nothing drew.
         core::rgba8 background = {};
+        // Kept alive through extraction and rendering. Null or empty submits no mask or edge pass.
+        std::shared_ptr<const selection_outline> outline = {};
     };
 
     /// <summary>
