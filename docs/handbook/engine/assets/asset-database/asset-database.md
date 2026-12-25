@@ -94,9 +94,10 @@ class CONJURE_API asset_database
 #### `add_file` {#function-add-file}
 
 <div class="function-declaration" id="function-add-file-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<a href="../asset-types.html#symbol-asset-id">asset_id</a>&gt; add_file(
-    std::string_view assetPath);</code></pre></div>
+    std::string_view assetPath,
+    <span class="k">bool</span> createMissingMeta = true);</code></pre></div>
 
-<p>Registers a source that exists on disk but was not scanned yet, creating its .meta. <code>NOT_FOUND</code> when the file is missing, <code>ALREADY_EXISTS</code> when it is known, <code>INVALID_ARGUMENT</code> when the path leaves its mount (&quot;assets://../x&quot;, an absolute path), is inside the cache, or has no .meta and a name that is not portable (the answer <code>create_asset</code> and <code>move_asset</code> give). A sub-asset whose uuid in an existing .meta is already taken gets no record (<code>WARN</code>). A file whose .meta carries the uuid of an asset whose own source is gone is that asset, moved or renamed with its meta outside the editor: its record and sub-assets are re-pointed to the new path and its uuid is returned. Sub-assets the records know and the moved meta lacks are written into it. A move repairs nothing: a source whose import had failed, or whose meta lists a sub-asset uuid that another asset has now, is stale and is imported once more. <code>DUPLICATE_UUID</code> when the uuid&#x27;s source is still there (a copy), when the uuid is a sub-asset&#x27;s, or when either mount is read-only; the message names the asset that has the uuid and what to do. Either of the two files can be the one to keep, and the message says how to keep each, except that the file of a read-only mount or of a sub-asset is not for removing: this file&#x27;s .meta is. When another file has taken the asset&#x27;s path, this file may be the asset: the message says to keep both and restart, since the next <code><a href="#function-scan-1">scan</a>()</code> tells them apart. A source whose .meta a scan could not read is still there, also once the .meta is repaired. A file that a scan left out as a copy counts as not known here, and is asked again.</p>
+<p>Registers a source that exists on disk but was not scanned yet, or retries a source that a scan excluded as <code>META_INVALID</code> or <code>DUPLICATE_UUID</code>. A repair keeps the family whose uuid the sidecar names. The transient record goes only on success. With <code>createMissingMeta</code> <code>false</code> a missing sidecar gives <code>NOT_FOUND</code> instead of creating a new identity. <code>NOT_FOUND</code> when the file is missing, <code>ALREADY_EXISTS</code> when it is known, <code>INVALID_ARGUMENT</code> when the path leaves its mount (&quot;assets://../x&quot;, an absolute path), is inside the cache, or has no .meta and a name that is not portable (the answer <code>create_asset</code> and <code>move_asset</code> give). A sub-asset whose uuid in an existing .meta is already taken gets no record (<code>WARN</code>). A file whose .meta carries the uuid of an asset whose own source is gone is that asset, moved or renamed with its meta outside the editor: its record and sub-assets are re-pointed to the new path and its uuid is returned. Sub-assets the records know and the moved meta lacks are written into it. A move repairs nothing: a source whose import had failed, or whose meta lists a sub-asset uuid that another asset has now, is stale and is imported once more. <code>DUPLICATE_UUID</code> when the uuid&#x27;s source is still there (a copy), when the uuid is a sub-asset&#x27;s, or when either mount is read-only; the message names the asset that has the uuid and what to do. Either of the two files can be the one to keep, and the message says how to keep each, except that the file of a read-only mount or of a sub-asset is not for removing: this file&#x27;s .meta is. When another file has taken the asset&#x27;s path, this file may be the asset: the message says to keep both and restart, since the next <code><a href="#function-scan-1">scan</a>()</code> tells them apart. A source whose .meta a scan could not read still keeps its uuid against copies, also once the .meta is repaired.</p>
 
 #### `add_mount` {#function-add-mount}
 
@@ -566,12 +567,13 @@ class CONJURE_API asset_database
     <a href="../../core/types.html#symbol-u32">u32</a> mountIndex,
     std::string_view relativePath) <span class="k">const</span>;</code></pre></div>
 
-#### `erase_left_out_locked` {#function-erase-left-out-locked}
+#### `erase_transient_locked` {#function-erase-transient-locked}
 
-<div class="function-declaration" id="function-erase-left-out-locked-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> erase_left_out_locked(
-    <span class="k">const</span> std::string &amp;assetPath);</code></pre></div>
+<div class="function-declaration" id="function-erase-transient-locked-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> erase_transient_locked(
+    <span class="k">const</span> std::string &amp;assetPath,
+    <a href="../../core/types.html#symbol-usize">usize</a> owner);</code></pre></div>
 
-<p>Erases the record a scan made at <code>assetPath</code> for a copy it left out (<code>DUPLICATE_UUID</code>), when there is one. The caller rebuilds the indexes and the graphs: an entry went, so every index moved.</p>
+<p>Retires the transient record at <code>assetPath</code> and gives the new owner its place ahead of older missing families. The caller rebuilds indexes and graphs when an entry went.</p>
 
 #### `file_path_for` {#function-file-path-for}
 
@@ -690,9 +692,10 @@ class CONJURE_API asset_database
     <a href="../../core/types.html#symbol-u32">u32</a> mountIndex,
     std::string_view relativePath,
     <span class="k">const</span> <a href="../../core/vfs/file-system/vfs-file-stat.html">core::vfs::file_stat</a> &amp;stat,
-    <span class="k">const</span> <a href="../asset-meta/asset-meta.html">asset_meta</a> &amp;meta);</code></pre></div>
+    <span class="k">const</span> <a href="../asset-meta/asset-meta.html">asset_meta</a> &amp;meta,
+    std::string_view beforePin);</code></pre></div>
 
-<p>Re-points the primary <code>id</code> and its sub-assets to the source that carries its meta at a new place (<code>register_source</code> decides that it is a move). The record keeps its uuid, its cached files and its place in the dependency graph. <code>IO_ERROR</code>, with the record untouched, when the source cannot be read there.</p>
+<p>Re-points the primary <code>id</code> and its sub-assets to the source that carries its meta at a new place or restores it after repair. The record keeps its uuid, cached files and place in the dependency graph. A read failure or a failed write of the importer selected by extension leaves the old record untouched.</p>
 
 #### `rebuild_graphs_locked` {#function-rebuild-graphs-locked}
 
@@ -716,7 +719,7 @@ class CONJURE_API asset_database
 <div class="function-declaration" id="function-register-source-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<a href="../asset-types.html#symbol-asset-id">asset_id</a>&gt; register_source(
     <a href="../../core/types.html#symbol-u32">u32</a> mountIndex,
     std::string_view relativePath,
-    <span class="k">bool</span> &amp;outMetaCreated);</code></pre></div>
+    <span class="k">bool</span> createMissingMeta);</code></pre></div>
 
 #### `registration_fingerprint` {#function-registration-fingerprint}
 
@@ -775,6 +778,8 @@ class CONJURE_API asset_database
 <!-- doc-content:notes:end -->
 
 <!-- doc-legacy-anchors:start -->
+<a id="function-erase-left-out-locked"></a>
+<a id="function-erase-left-out-locked-1"></a>
 <a id="function-is-cache-source"></a>
 <a id="function-is-cache-source-1"></a>
 <!-- doc-legacy-anchors:end -->

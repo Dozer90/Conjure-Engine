@@ -3477,6 +3477,164 @@ TEST_SUITE("editor/commands_asset_prefab") {
         ) == protocol_error_code::ASSET_NOT_FOUND);
     }
 
+    TEST_CASE("regression - #391 import commands refuse bad metadata and cook a repair without a scan") {
+        using status = assets::asset_record_status;
+        for (const bool duplicate : {false, true}) {
+            for (const bool reimport : {false, true}) {
+                CAPTURE(duplicate);
+                CAPTURE(reimport);
+                editor_test::headless_editor editor = {};
+                auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+                const auto root = editor.project_directory() / "assets";
+                (void) editor_test::write_tiny_png(root / "owner.png");
+                (void) editor.ok("asset.import", core::json::object({{"source", "owner.png"}}));
+                const auto owner = database.find_by_path("assets://owner.png");
+                REQUIRE(owner.has_value());
+                const auto original = editor_test::read_text_file(root / "owner.png.meta");
+                const auto file = editor_test::write_tiny_png(root / "copy.png");
+                const auto before = editor_test::read_text_file(file);
+                const auto sidecar = root / "copy.png.meta";
+                const std::string refused = duplicate ? original + "  \n" : "<<<<<<< ours\n";
+                write_file(sidecar, refused);
+                editor.log().allow_errors();
+                CONJURE_REQUIRE_OK(database.scan());
+                const auto transient = database.find_by_path("assets://copy.png");
+                REQUIRE(transient.has_value());
+                const auto expected = duplicate ? status::DUPLICATE_UUID : status::META_INVALID;
+                REQUIRE(database.status_of(*transient) == expected);
+                const usize entries = editor.context().undo().size();
+                editor.clear_events();
+                const std::string_view command = reimport ? "asset.reimport" : "asset.import";
+                const std::string_view key = reimport ? "asset" : "source";
+                const auto check_refusal = [&](const protocol_response &reply) {
+                    CHECK_FALSE(reply.ok);
+                    CHECK(reply.errorCode == protocol_error_code::INVALID_ARGS);
+                    CHECK(reply.errorMessage.find("copy.png") != std::string::npos);
+                    CHECK(reply.errorMessage.find(assets::to_string(expected)) != std::string::npos);
+                    CHECK_FALSE(editor.saw_event("asset.imported"));
+                    CHECK(editor_test::read_text_file(sidecar) == refused);
+                    CHECK(editor_test::read_text_file(file) == before);
+                    CHECK(database.find_by_path("assets://copy.png") == transient);
+                    CHECK(editor.context().undo().size() == entries);
+                };
+                check_refusal(editor.send(command, core::json::object({{key, "copy.png"}})));
+                auto settings = core::json::object({{key, "copy.png"}, {"importer", "conjure.renderer.texture"}});
+                if (!reimport) {
+                    settings.set("options", core::json::object({{"mips", false}}));
+                }
+                check_refusal(editor.send(command, std::move(settings)));
+                if (!reimport) {
+                    const auto source = editor.project_directory() / "incoming" / "other.png";
+                    write_file(source, "refuse before replacing the destination");
+                    // Rollback can hide an overwrite by restoring the same bytes. A distinct file
+                    // timestamp proves that even the destination was never replaced.
+                    std::error_code error = {};
+                    const auto previous = std::filesystem::last_write_time(file, error);
+                    REQUIRE_FALSE(error);
+                    const auto stamp = previous - std::chrono::hours(24);
+                    std::filesystem::last_write_time(file, stamp, error);
+                    REQUIRE_FALSE(error);
+                    check_refusal(editor.send("asset.import", core::json::object({
+                      {"source", source.generic_string()}, {"destination", "copy.png"}, {"overwrite", true},
+                    })));
+                    CHECK(std::filesystem::last_write_time(file, error) == stamp);
+                    CHECK_FALSE(error);
+                }
+
+                auto repaired = assets::parse_asset_meta(original);
+                CONJURE_REQUIRE_OK(repaired);
+                const auto id = core::uuid::generate();
+                repaired.value().id = id;
+                write_file(sidecar, assets::serialize_asset_meta(repaired.value()));
+                const std::string reference = reimport ? transient->to_string() : "copy.png";
+                const auto result = editor.ok(command, core::json::object({{key, reference}}));
+                CHECK(result.root()["uuid"].as_string() == id.to_string());
+                CHECK(result.root()["status"].as_string() == "OK");
+                CHECK(editor.saw_event("asset.imported") == !reimport);
+                CHECK_FALSE(database.contains(*transient));
+                CHECK(database.find_by_path("assets://copy.png") == id);
+                CHECK(database.find_by_path("assets://owner.png") == owner);
+                CHECK(editor_test::read_text_file(root / "owner.png.meta") == original);
+                CHECK(editor.context().undo().size() == entries);
+                CONJURE_REQUIRE_OK(CONJURE_REQUIRE_NOT_NULL(database.cache()).read(id));
+            }
+        }
+    }
+
+    TEST_CASE("regression - #391 reimport by a retained uuid retries only that identity") {
+        editor_test::headless_editor editor = {};
+        auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        const auto root = editor.project_directory() / "assets";
+        (void) editor_test::write_tiny_png(root / "held.png");
+        (void) editor.ok("asset.import", core::json::object({{"source", "held.png"}}));
+        const auto id = database.find_by_path("assets://held.png");
+        REQUIRE(id.has_value());
+        const auto sidecar = root / "held.png.meta";
+        const auto original = editor_test::read_text_file(sidecar);
+        write_file(sidecar, "{");
+        editor.log().allow_errors();
+        CONJURE_REQUIRE_OK(database.scan());
+        REQUIRE(database.status_of(*id) == assets::asset_record_status::MISSING_SOURCE);
+        const auto args = core::json::object({{"asset", id->to_string()}});
+        const auto refused = editor.send("asset.reimport", args);
+        CHECK_FALSE(refused.ok);
+        CHECK(refused.errorMessage.find("held.png") != std::string::npos);
+        SUBCASE("the old owner is back") {
+            write_file(sidecar, original);
+            const auto answer = editor.ok("asset.reimport", args);
+            CHECK(answer.root()["uuid"].as_string() == id->to_string());
+            CHECK(answer.root()["status"].as_string() == "OK");
+            CHECK(database.find_by_path("assets://held.png") == id);
+        }
+        SUBCASE("the repaired file names a replacement") {
+            auto repaired = assets::parse_asset_meta(original);
+            CONJURE_REQUIRE_OK(repaired);
+            repaired.value().id = core::uuid::generate();
+            const auto text = assets::serialize_asset_meta(repaired.value());
+            write_file(sidecar, text);
+            CHECK_FALSE(editor.send("asset.reimport", args).ok);
+            CHECK(database.status_of(*id) == assets::asset_record_status::MISSING_SOURCE);
+            CHECK(editor_test::read_text_file(sidecar) == text);
+        }
+    }
+
+    TEST_CASE("regression - #391 a missing sidecar needs an explicit import to create a new identity") {
+        using status = assets::asset_record_status;
+        editor_test::headless_editor editor = {};
+        auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        const auto root = editor.project_directory() / "assets";
+        (void) editor_test::write_tiny_png(root / "owner.png");
+        (void) editor.ok("asset.import", core::json::object({{"source", "owner.png"}}));
+        (void) editor_test::write_tiny_png(root / "copy.png");
+        const auto sidecar = root / "copy.png.meta";
+        SUBCASE("invalid") {
+            write_file(sidecar, "{");
+        }
+        SUBCASE("duplicate") {
+            write_file(sidecar, editor_test::read_text_file(root / "owner.png.meta"));
+        }
+        editor.log().allow_errors();
+        CONJURE_REQUIRE_OK(database.scan());
+        const auto transient = database.find_by_path("assets://copy.png");
+        REQUIRE(transient.has_value());
+        REQUIRE((database.status_of(*transient) == status::META_INVALID ||
+          database.status_of(*transient) == status::DUPLICATE_UUID));
+        std::error_code error = {};
+        REQUIRE(std::filesystem::remove(sidecar, error));
+        const auto failed = editor.send("asset.reimport", core::json::object({{"asset", "copy.png"}}));
+        CHECK_FALSE(failed.ok);
+        CHECK(failed.errorMessage.find("copy.png.meta") != std::string::npos);
+        CHECK_FALSE(std::filesystem::exists(sidecar));
+        CHECK(database.find_by_path("assets://copy.png") == transient);
+        const auto answer = editor.ok("asset.import", core::json::object({{"source", "copy.png"}}));
+        const auto created = assets::parse_asset_meta(editor_test::read_text_file(sidecar));
+        CONJURE_REQUIRE_OK(created);
+        CHECK(answer.root()["uuid"].as_string() == created.value().id.to_string());
+        CHECK(answer.root()["status"].as_string() == "OK");
+        CHECK_FALSE(database.contains(*transient));
+        CHECK(database.find_by_path("assets://owner.png") != created.value().id);
+    }
+
     TEST_CASE("asset.reimport - cooks again and answers the record") {
         editor_test::headless_editor editor = {};
         (void) editor_test::write_tiny_png(editor.project_directory() / "assets" / "re.png");
