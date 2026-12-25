@@ -128,7 +128,7 @@ class CONJURE_API entity_archive
 <div class="function-declaration" id="function-without-components-1"><pre><code>[[<span class="na">nodiscard</span>]] std::optional&lt;<a href="entity-archive.html">entity_archive</a>&gt; without_components(
     std::span&lt;<span class="k">const</span> <a href="../component/component-id.html">component_id</a>&gt; components) <span class="k">const</span>;</code></pre></div>
 
-<p>A copy of the archive without the components <code>components</code> names: their mask bits and payloads are left out of every entry, and every other component is copied (<code>ops.copy</code>, or memcpy) with its entity fields as they are. nullopt when no entry holds any of them, so the caller keeps this archive. Used before a module&#x27;s binary closes: the caller swaps the copy in and drops this archive while the binary is still mapped, so the values it made are destroyed by its own code.</p>
+<p>A copy of the archive without the components <code>components</code> names: their mask bits and payloads are left out of every entry, and every other component is copied (<code>ops.copy</code>, or memcpy) with its entity fields as they are. The off tag of a named type goes with it. nullopt when no entry holds any of them, so the caller keeps this archive. Used before a module&#x27;s binary closes: the caller swaps the copy in and drops this archive while the binary is still mapped, so the values it made are destroyed by its own code.</p>
 
 ### Private
 

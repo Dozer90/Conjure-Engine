@@ -458,13 +458,54 @@ namespace {
     };
 
     /// <summary>
+    /// The component that the key 'key' of an archive switches off ("<name>:off"), or an empty view for a key
+    /// that names a component of its own.
+    /// </summary>
+    std::string_view switched_name(const component_registry &registry, std::string_view key) noexcept {
+        if (key.size() <= OFF_TAG_SUFFIX.size() || !key.ends_with(OFF_TAG_SUFFIX)) {
+            return std::string_view();
+        }
+        const component_id id = registry.find(core::string_id(key));
+        if (id.is_valid() && !registry.info(id).switches.is_valid()) {
+            return std::string_view();
+        }
+        return key.substr(0, key.size() - OFF_TAG_SUFFIX.size());
+    }
+
+    /// <summary>
+    /// True when a preserved component is written: 'unresolved' has one of that name, and the entry does not
+    /// hold a live component of the same name, which is written instead.
+    /// </summary>
+    bool writes_preserved(
+      const component_registry &registry,
+      const archive_entry &entry,
+      const unresolved_components &unresolved,
+      std::string_view name
+    ) noexcept {
+        const component_id resolved = registry.find(core::string_id(name));
+        if (resolved.is_valid() && resolved.value != 0 && entry.mask.test(resolved) &&
+          !registry.info(resolved).is_transient()) {
+            return false;
+        }
+        return std::any_of(
+          unresolved.entries.begin(),
+          unresolved.entries.end(),
+          [name](const unresolved_component &preserved) {
+              return preserved.name == name;
+          }
+        );
+    }
+
+    /// <summary>
     /// Gathers the keys write_archive_json emits for one entry and sorts them by name, in the byte order
     /// of the UTF-8 text (the order of core::json's canonical form), so the output does not depend on
     /// the ids the registry happened to assign. TRANSIENT components are left out. A preserved unknown
     /// component is left out as well when its name now resolves to a component the entity holds: that
     /// one is written under the same key, and a second key would make the file fail to load ("component
     /// listed twice"). Keys of the same name (an unknown component a file listed twice) keep the order of
-    /// the entry. ARCHIVE_CORRUPT for an unregistered component id.
+    /// the entry. The key that switches a component off ("<name>:off") is only written beside that component,
+    /// live beside live and preserved beside preserved: next to the other kind it would switch off a component
+    /// it was not written for. ARCHIVE_CORRUPT for an unregistered component id.
     /// </summary>
     core::result<void> collect_sorted_keys(
       const component_registry &registry,
@@ -480,6 +521,9 @@ namespace {
             if (info.is_transient()) {
                 continue;
             }
+            if (info.switches.is_valid() && !registry.tidied(entry.mask).test(component.id)) {
+                continue;
+            }
             if (component.id.value != 0) {
                 archive_key key = {};
                 key.liveName = display_name(info);
@@ -492,9 +536,11 @@ namespace {
             const unresolved_components &unresolved =
               *reinterpret_cast<const unresolved_components *>(component.bytes.data());
             for (const unresolved_component &preserved : unresolved.entries) {
-                const component_id resolved = registry.find(core::string_id(preserved.name));
-                if (resolved.is_valid() && resolved.value != 0 && entry.mask.test(resolved) &&
-                  !registry.info(resolved).is_transient()) {
+                if (!writes_preserved(registry, entry, unresolved, preserved.name)) {
+                    continue;
+                }
+                const std::string_view switched = switched_name(registry, preserved.name);
+                if (!switched.empty() && !writes_preserved(registry, entry, unresolved, switched)) {
                     continue;
                 }
                 archive_key key = {};
@@ -687,7 +733,14 @@ core::result<entity_archive> conjure::ecs::read_archive_json(
 
         archive_entry entry = {};
         unresolved_components unresolved = {};
+        // The keys that switch a component off come after the others, wherever the file has them: each goes
+        // where its component went.
+        std::vector<core::json::member> offKeys = {};
         for (const core::json::member member : components.members()) {
+            if (!switched_name(registry, member.key).empty()) {
+                offKeys.push_back(member);
+                continue;
+            }
             const component_id id = registry.find(core::string_id(member.key));
             if (!id.is_valid() || id.value == 0) {
                 CONJURE_LOG_INFO(LOG_ECS, "entity {}: unknown component '{}' preserved", entityIndex, member.key);
@@ -737,6 +790,47 @@ core::result<entity_archive> conjure::ecs::read_archive_json(
                 }
             }
             entry.mask.set(id);
+            entry.components.push_back(std::move(component));
+        }
+
+        for (const core::json::member &member : offKeys) {
+            const std::string_view switched = switched_name(registry, member.key);
+            const bool preserved = std::any_of(
+              unresolved.entries.begin(),
+              unresolved.entries.end(),
+              [switched](const unresolved_component &candidate) {
+                  return candidate.name == switched;
+              }
+            );
+            if (preserved) {
+                // Even when the tag is registered: live, it would have nothing to switch off, and the next save
+                // would lose it and switch the component on.
+                unresolved.entries.push_back(
+                  unresolved_component{std::string(member.key), core::json::to_string(member.item)}
+                );
+                continue;
+            }
+            const component_id type = registry.find(core::string_id(switched));
+            if (!type.is_valid() || !entry.mask.test(type) || !registry.info(type).is_switchable()) {
+                CONJURE_LOG_WARN(
+                  LOG_ECS,
+                  "entity {}: '{}' dropped: the entity has no component of that name that can be switched off",
+                  entityIndex,
+                  member.key
+                );
+                continue;
+            }
+            const component_id tag = registry.info(type).offTag;
+            if (entry.mask.test(tag)) {
+                destroy_entry(registry, entry);
+                return core::make_error(
+                  ecs_error::SERIALIZATION_FAILED,
+                  std::format("{}/{}: component listed twice", entityIndex, member.key)
+                );
+            }
+            archive_component component = {};
+            component.id = tag;
+            entry.mask.set(tag);
             entry.components.push_back(std::move(component));
         }
 

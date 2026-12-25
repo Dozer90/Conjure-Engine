@@ -17,6 +17,7 @@ conjure_add_test_module(ecs
         test_component_mask.cpp
         test_component_registry.cpp
         test_component_switch.cpp
+        test_component_switch_archive.cpp
         test_component_type_desc.cpp
         test_dynamic_components.cpp
         test_ecs.cpp

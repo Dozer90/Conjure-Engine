@@ -208,6 +208,42 @@ TEST_SUITE("scene/scene_serializer") {
         CONJURE_CHECK_OK(fixture.active().validate());
     }
 
+    TEST_CASE("scene_serializer - a switched off component stays off through save and load") {
+        const ecs::component_type_desc desc = ecs::describe_component<scripted>(ecs::component_flags::SWITCHABLE);
+        std::string text = {};
+        {
+            scene_fixture fixture = {};
+            const core::result<ecs::component_id> id = fixture.registry.register_described(desc);
+            CONJURE_REQUIRE_OK(id);
+            const ecs::entity on = fixture.create("on");
+            const ecs::entity off = fixture.create("off");
+            CONJURE_REQUIRE_OK(fixture.world.add<scripted>(on, scripted{"first", {}}));
+            CONJURE_REQUIRE_OK(fixture.world.add<scripted>(off, scripted{"second", on}));
+            CONJURE_REQUIRE_OK(fixture.world.set_component_enabled(off, id.value(), false));
+            text = save_text(fixture.active());
+        }
+        scene_fixture fixture = {};
+        const core::result<ecs::component_id> id = fixture.registry.register_described(desc);
+        CONJURE_REQUIRE_OK(id);
+        CONJURE_REQUIRE_OK(load_text(fixture, text));
+        u32 rows = 0;
+        ecs::entity on = {};
+        ecs::entity target = {};
+        fixture.world.view<const scripted>().including_off().for_each([&](ecs::entity entity, const scripted &value) {
+            ++rows;
+            const bool first = value.text == "first";
+            CHECK(fixture.world.is_component_enabled(entity, id.value()) == first);
+            if (first) {
+                on = entity;
+            } else {
+                target = value.target;
+            }
+        });
+        CHECK(rows == 2);
+        CHECK(target == on);
+        CHECK(save_text(fixture.active()) == text);
+    }
+
     TEST_CASE("scene_serializer - parent loop in a file is HIERARCHY_CYCLE") {
         scene_fixture fixture = {};
         const ecs::entity keep = fixture.create("keep");
