@@ -992,7 +992,7 @@ void physics_world::state::destroy_body(u32 rowIndex, ecs::command_buffer *defer
 
 support_state physics_world::state::support_state_of(const body_record &row) const noexcept {
     support_state result = {};
-    if (row.kind != record_kind::BODY) {
+    if (row.is_free()) {
         return result;
     }
     result.body = row.bodyId;
