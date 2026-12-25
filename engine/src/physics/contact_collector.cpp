@@ -117,6 +117,10 @@ void contact_collector::bind_pairs(const contact_pair_table *tracked) noexcept {
     mTracked = tracked;
 }
 
+void contact_collector::bind_characters(std::span<const body_record> records) noexcept {
+    mRecords = records;
+}
+
 void contact_collector::begin_step(untracked_pairs untracked) noexcept {
     mUntracked = mTracked != nullptr ? untracked : untracked_pairs::AS_RECORDED;
 }
@@ -214,12 +218,38 @@ JPH::ValidateResult contact_collector::OnContactValidate(
     return JPH::ValidateResult::AcceptAllContactsForThisBodyPair;
 }
 
+void contact_collector::apply_surface_velocity(
+  const JPH::Body &body1,
+  const JPH::Body &body2,
+  const JPH::ContactManifold &manifold,
+  JPH::ContactSettings &settings
+) const noexcept {
+    if (mRecords.empty() || settings.mIsSensor) {
+        return;
+    }
+    // Jolt orders both callbacks by body id. Its normal points from 1 to 2, while the surface velocity
+    // is that of 2 minus that of 1. Moving the capsule itself here would move the character twice.
+    const bool first = body1.IsKinematic();
+    const JPH::Body &support = first ? body1 : body2;
+    const JPH::Body &load = first ? body2 : body1;
+    if (!support.IsKinematic() || !load.IsDynamic()) {
+        return;
+    }
+    const body_record &row = mRecords[support.GetID().GetIndex()];
+    const JPH::Vec3 normal = first ? manifold.mWorldSpaceNormal : -manifold.mWorldSpaceNormal;
+    if (row.kind == record_kind::CHARACTER && !row.hasDesiredVelocity && row.can_carry(load, normal)) {
+        const JPH::Vec3 velocity = jolt::to_jolt(row.stepVelocity);
+        settings.mRelativeLinearSurfaceVelocity = first ? -velocity : velocity;
+    }
+}
+
 void contact_collector::OnContactAdded(
   const JPH::Body &body1,
   const JPH::Body &body2,
   const JPH::ContactManifold &manifold,
   JPH::ContactSettings &settings
 ) {
+    apply_surface_velocity(body1, body2, manifold, settings);
     raw_contact contact = {};
     contact.bodyA = body1.GetID().GetIndexAndSequenceNumber();
     contact.bodyB = body2.GetID().GetIndexAndSequenceNumber();
@@ -256,7 +286,8 @@ void contact_collector::OnContactPersisted(
   const JPH::ContactManifold &manifold,
   JPH::ContactSettings &settings
 ) {
-    CONJURE_UNUSED(settings);
+    // Apply friction even when the event budget below cannot retain a STAY for this pair.
+    apply_surface_velocity(body1, body2, manifold, settings);
     raw_contact contact = {};
     contact.bodyA = body1.GetID().GetIndexAndSequenceNumber();
     contact.bodyB = body2.GetID().GetIndexAndSequenceNumber();

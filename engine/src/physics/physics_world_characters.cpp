@@ -3,13 +3,17 @@
 
 #include "conjure/physics/log_category.h"
 
+#include "conjure/core/containers/small_vector.h"
 #include "conjure/core/log.h"
 #include "conjure/core/math/math_utils.h"
 #include "conjure/scene/components.h"
 
 #include <Jolt/Geometry/Plane.h>
+#include <Jolt/Physics/Body/Body.h>
 #include <Jolt/Physics/Body/BodyFilter.h>
 #include <Jolt/Physics/Body/BodyInterface.h>
+#include <Jolt/Physics/Body/BodyLockInterface.h>
+#include <Jolt/Physics/Body/MotionProperties.h>
 #include <Jolt/Physics/Character/CharacterVirtual.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
@@ -24,6 +28,44 @@ namespace conjure::physics {
 namespace {
 
     constexpr f32 MIN_CAPSULE_DIMENSION = 0.01f;
+
+    // Jolt retains a rejected contact in GetActiveContacts(), so a crate still on the head is visible
+    // again on the next step. A body filter on the query would lose it every other step.
+    // The inner capsule keeps its solid contact throughout.
+    class rider_filter final : public JPH::CharacterContactListener {
+        private:
+            // Jolt collects at most 256 hits by default. MoveToContact can append its one extra hit.
+            core::small_vector<JPH::BodyID, 257> mRiders = {};
+
+        public:
+            void remember(const body_record &row, const JPH::PhysicsSystem &system) {
+                // The virtual contacts include predictions. Check Jolt's last pair cache for an actual
+                // inner-body contact and resolve the full id against this push's bodies and masses.
+                for (const auto &contact : row.character->GetActiveContacts()) {
+                    if (contact.mMotionTypeB != JPH::EMotionType::Dynamic || contact.mIsSensorB
+                      || contact.mDistance > 0.0f || contact.mBodyB.IsInvalid()) {
+                        continue;
+                    }
+                    const JPH::Body *body = system.GetBodyLockInterfaceNoLock().TryGetBody(contact.mBodyB);
+                    if (body != nullptr && row.can_carry(*body, -contact.mContactNormal)
+                      && system.WereBodiesInContact(row.bodyId, contact.mBodyB)) {
+                        mRiders.push_back(contact.mBodyB);
+                    }
+                }
+            }
+
+            [[nodiscard]] bool empty() const noexcept {
+                return mRiders.empty();
+            }
+
+            bool OnContactValidate(
+              const JPH::CharacterVirtual *,
+              const JPH::BodyID &id,
+              const JPH::SubShapeID &
+            ) override {
+                return std::find(mRiders.begin(), mRiders.end(), id) == mRiders.end();
+            }
+    };
 
     /// <summary>
     /// The capsule of a character with its feet at the origin (character_capsule_of): Jolt positions a
@@ -74,6 +116,17 @@ namespace {
         settings.mMaxStrength = std::max(controller.maxStrength, 0.0f);
         settings.mCharacterPadding = std::max(controller.padding, 0.0f);
     }
+}
+
+bool body_record::can_carry(const JPH::Body &body, JPH::Vec3Arg normal) const noexcept {
+    if (!body.IsDynamic() || body.IsSensor() || character == nullptr) {
+        return false;
+    }
+    const f32 upward = normal.Dot(character->GetUp());
+    const f32 mass = character->GetMass();
+    // Jolt has already resolved mass zero from the shape. An immovable body has zero inverse mass.
+    return upward > 0.0f && upward >= character->GetCosMaxSlopeAngle() && mass > 0.0f
+      && body.GetMotionProperties()->GetInverseMass() >= 1.0f / mass;
 }
 
 character_capsule character_capsule_of(const character_controller &controller) noexcept {
@@ -159,6 +212,11 @@ void physics_world::state::rebuild_character(body_record &row, const character_c
 
     // The inner body keeps its id so the row (and every contact pair keyed on it) stays valid: the old
     // character's destructor frees the id and the new one is created with it.
+    const character_controller &previous = row.characterMirror;
+    if (controller.radius != previous.radius || controller.height != previous.height
+      || controller.padding != previous.padding || layer != row.layer) {
+        note_support_gone(support_state_of(row));
+    }
     const JPH::RVec3 position = row.character->GetPosition();
     const JPH::Quat rotation = row.character->GetRotation();
     const JPH::Vec3 velocity = row.character->GetLinearVelocity();
@@ -188,6 +246,9 @@ void physics_world::state::step_characters(f32 fixedDeltaTime) {
         }
         const character_controller *controller = read_counting<character_controller>(row.entity);
         if (controller == nullptr) {
+            if (!row.hasDesiredVelocity) {
+                row.stepVelocity = math::vec3(0.0f);
+            }
             continue;
         }
         JPH::CharacterVirtual &character = *row.character;
@@ -202,13 +263,14 @@ void physics_world::state::step_characters(f32 fixedDeltaTime) {
 
         // A queued character_move replaces the component's velocity for this step (the push never
         // writes the component, which the push system declares as a read).
-        JPH::Vec3 velocity = jolt::to_jolt(row.hasDesiredVelocity ? row.desiredVelocity : controller->velocity);
+        JPH::Vec3 velocity = jolt::to_jolt(row.hasDesiredVelocity ? row.stepVelocity : controller->velocity);
         row.hasDesiredVelocity = false;
 
         // The ground state is the one the last update left: where the character stands as this step starts.
         const JPH::CharacterBase::EGroundState groundState = character.GetGroundState();
         const bool grounded = groundState == JPH::CharacterBase::EGroundState::OnGround;
         const JPH::Vec3 up = character.GetUp();
+        const bool repositioned = row.skipGroundCarry;
         if (row.skipGroundCarry) {
             // Moved to a new position since its last step: that ground state describes the place it left, so
             // this step carries nothing (the teleport cleared carriedVelocity) and the next one looks again.
@@ -246,6 +308,17 @@ void physics_world::state::step_characters(f32 fixedDeltaTime) {
         velocity = character.CancelVelocityTowardsSteepSlopes(velocity);
         character.SetLinearVelocity(velocity);
 
+        // An upward move (including a rising lift) must still meet the body overhead. A stair also
+        // begins with an upward sweep, which a body touching the head would block at its very start.
+        rider_filter riders = {};
+        if (!repositioned && velocity.Dot(up) <= 0.0f) {
+            riders.remember(row, *physicsSystem);
+            if (!riders.empty()) {
+                character.SetListener(&riders);
+                extended.mWalkStairsStepUp = JPH::Vec3::sZero();
+            }
+        }
+        const JPH::RVec3 start = character.GetPosition();
         const JPH::ObjectLayer objectLayer = jolt::object_layer(row.layer, motion_type::KINEMATIC);
         character.ExtendedUpdate(
           fixedDeltaTime,
@@ -257,6 +330,11 @@ void physics_world::state::step_characters(f32 fixedDeltaTime) {
           JPH::ShapeFilter(),
           *tempAllocator
         );
+        character.SetListener(nullptr);
+        // Friction follows the motion actually achieved, including what the ground contributed.
+        // A character pressing into a wall must not drive a crate forward while standing still.
+        const JPH::Vec3 moved = JPH::Vec3(character.GetPosition() - start);
+        row.stepVelocity = jolt::from_jolt((moved - up * moved.Dot(up)) / fixedDeltaTime);
     }
 }
 

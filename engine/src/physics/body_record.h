@@ -12,6 +12,7 @@
 #include "conjure/ecs/entity.h"
 
 #include <Jolt/Core/Reference.h>
+#include <Jolt/Physics/Body/Body.h>
 #include <Jolt/Physics/Body/BodyID.h>
 #include <Jolt/Physics/Character/CharacterVirtual.h>
 
@@ -75,7 +76,7 @@ namespace conjure::physics {
         bool awaitingPull = false;                   // a teleport happened; push ignores local_transform until pulled
         bool movesWithTransform = false;             // KINEMATIC_MOVES_WITH_TRANSFORM
         bool implicitStatic = false;                 // colliders without a rigid_body
-        bool hasDesiredVelocity = false;             // CHARACTER rows: a character_move waits in desiredVelocity
+        bool hasDesiredVelocity = false;             // CHARACTER rows: a character_move waits in stepVelocity
         bool skipGroundCarry = false;                // CHARACTER rows: moved by a teleport since its last step (below)
         bool staticSensor = false;                   // a static trigger: an active kinematic sensor in Jolt (F408)
         // Entries of the contact pair table this row's body is part of (code sweep F416): kept by
@@ -112,9 +113,9 @@ namespace conjure::physics {
         u64 colliderSignature = 0;
         physics_material surface = {};
         character_controller characterMirror = {};   // CHARACTER rows: last pushed authored fields
-        // CHARACTER rows: the velocity queued by character_move, consumed by the next step so the push
-        // never writes character_controller (the push system declares the component as a read).
-        math::vec3 desiredVelocity = math::vec3(0.0f);
+        // CHARACTER rows: the velocity queued by character_move until the step consumes it. Before Jolt
+        // starts its jobs the step replaces it with the horizontal motion achieved, for contact friction.
+        math::vec3 stepVelocity = math::vec3(0.0f);
         // CHARACTER rows (code sweep F421): the horizontal velocity of the ground, which the step adds to the
         // velocity it gives Jolt and the pull takes out again before it writes character_controller, so the
         // component keeps the character's own velocity. Refreshed by every step that starts ON_GROUND, kept
@@ -132,6 +133,12 @@ namespace conjure::physics {
         [[nodiscard]] bool is_free() const noexcept {
             return bodyId.IsInvalid();
         }
+
+        /// <summary>
+        /// The character can walk beneath this body. The normal points from the capsule to the body.
+        /// Both the virtual sweep and the inner body's contact listener use the same slope and mass limits.
+        /// </summary>
+        [[nodiscard]] bool can_carry(const JPH::Body &body, JPH::Vec3Arg normal) const noexcept;
     };
 
     /// <summary>
