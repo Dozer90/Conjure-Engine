@@ -564,7 +564,10 @@ struct conjure::audio::detail::audio_engine_helpers {
         }
         refresh_spatial(state, slot);
         const u32 ramp = seconds_to_frames(DEFAULT_RAMP_SECONDS, state.mix.sample_rate());
-        if (force || std::abs(gain_of(state, slot) - slot.lastGain) > GAIN_EPSILON) {
+        // Even a very quiet voice must reach silence and be heard again when the listener returns.
+        const f32 gain = gain_of(state, slot);
+        const bool silenceChanged = (gain == 0.0f) != (slot.lastGain == 0.0f);
+        if (force || silenceChanged || std::abs(gain - slot.lastGain) > GAIN_EPSILON) {
             send_gain(state, slot, ramp);
         }
         if (force || std::abs(pan_of(state, slot) - slot.lastPan) > PAN_EPSILON) {
