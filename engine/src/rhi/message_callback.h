@@ -14,14 +14,15 @@ namespace conjure::rhi {
 
     /// <summary>
     /// The text of NVRHI's device-removal report. The pinned NVRHI sends it at MessageSeverity::Error, never Fatal,
-    /// when a queue submit catches vk::DeviceLostError (vulkan-queue.cpp) and when D3D12's GetDeviceRemovedReason
-    /// fails after executeCommandLists (d3d12-device.cpp). An NVRHI update must keep this spelling or change it here.
+    /// when a Vulkan queue operation detects loss or D3D12's GetDeviceRemovedReason fails after executeCommandLists.
+    /// An NVRHI update must keep this spelling or change it here.
     /// </summary>
     inline constexpr std::string_view NVRHI_DEVICE_REMOVED_MESSAGE = "Device Removed!";
 
     class message_callback final : public nvrhi::IMessageCallback {
         private:
             std::atomic<bool> mLost = false;
+            std::atomic<bool> mRemovalReported = false;
 
         public:
             message_callback();

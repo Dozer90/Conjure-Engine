@@ -63,8 +63,9 @@ cmake/ConjureShaders.cmake         conjure_add_shaders(); cmake/ConjureShaderInd
   `run_garbage_collection()` does nothing on a lost device, and a teardown whose `waitForIdle` fails skips
   garbage collection. If the device disappears during collection, the modified NVRHI Vulkan queue
   reports `Device Removed!` and retains its last confirmed completion. The same error during a
-  completion query, semaphore wait or sparse bind reaches the device callback. A timeout alone
-  leaves the device usable. The engine handles recovery (v1 quits, R8).
+  completion query, semaphore wait or sparse bind reaches the device callback. Every removal report
+  marks the device lost. The callback logs the first report per device, even after a silent loss poll.
+  A timeout alone leaves the device usable. The engine handles recovery (v1 quits, R8).
   `simulate_device_loss()` exists for those tests on every backend and sends
   NVRHI's own `Device Removed!` report;
   `inject_null_fault(null_fault::WAIT_IDLE | PRESENT)` arms one failure on the null backend so the

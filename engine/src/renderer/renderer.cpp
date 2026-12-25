@@ -2378,8 +2378,8 @@ core::result<void> renderer::render(const render_scene &scene) {
     // constants and the timer ring hold that many frames only. A frame skipped at the acquire above submits nothing,
     // so it neither waits nor takes a slot, and it leaves the timer ring where it was (code sweep A6-1): the ring
     // resolves a frame's queries MAX_FRAMES_IN_FLIGHT submitted frames on, right after that frame's wait.
-    // The wait goes through the rhi device: NVRHI's own Vulkan event-query wait throws vk::DeviceLostError when
-    // the GPU is lost while the CPU waits for it, which is when a hang becomes a loss.
+    // The RHI wait reports a device lost while the CPU waits for the GPU. Stop before recording
+    // another frame or reusing resources from the unfinished submission.
     const u64 frameSlot = state.framesSubmitted % MAX_FRAMES_IN_FLIGHT;
     nvrhi::IEventQuery *const frameEvent = state.frameEvents[frameSlot].Get();
     if (!state.desc.device->wait_for_submission(state.frameSubmissions[frameSlot], *frameEvent).has_value()) {

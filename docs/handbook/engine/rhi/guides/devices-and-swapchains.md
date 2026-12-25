@@ -130,12 +130,11 @@ adapter index past the last adapter.
 > On Vulkan, pass the window you will present to in `device_desc::window`. A device created headless has no
 > swapchain support, and `swapchain::create` on it fails with `SWAPCHAIN_CREATION_FAILED`.
 
-Once you have a device: `run_garbage_collection()` once per frame releases what finished command lists no
-longer need, and does nothing once the device is lost (on Vulkan, NVRHI's collection would throw on a lost device),
-so a teardown after a loss is safe. `wait_idle()` blocks until the GPU is idle, the last present included (and marks
-the device lost when the wait fails), `wait_for_submission()` waits for one submitted frame (see
-[Waiting for a submission](#waiting-for-a-submission)), and `native_device()` returns the non-owning NVRHI device that
-engine modules record through.
+Call `run_garbage_collection()` once per frame to release what finished command lists no longer need.
+It does nothing once the device is lost. `wait_idle()` blocks until the GPU is idle, including the last
+present, and marks the device lost if the wait fails. To wait for just one submitted frame, use
+[`wait_for_submission()`](#waiting-for-a-submission). `native_device()` returns the non-owning NVRHI
+device that engine modules record through.
 
 > [!TIP]
 > Turn `enableDebugLayer` on in Debug builds while developing GPU code. NVRHI's validation layer catches
@@ -247,19 +246,21 @@ device is safe. Recovery (recreating everything) is the engine's job; today it l
 
 The device learns of a loss in three ways, and `is_lost()` stays true after the first:
 
-- **NVRHI reports it.** NVRHI sends an `Error` message reading "Device Removed!" when a queue submit finds the device
-  lost (on D3D12, when `GetDeviceRemovedReason` fails after a submit). The device treats that message, and any
-  `Fatal` message, as the loss; it reaches your log under `LOG_RHI` as an ERROR that says "(device lost)".
+- **NVRHI reports it.** A submission can detect removal on either backend. On Vulkan, a timeline read,
+  semaphore wait or sparse bind can also report it. Each "Device Removed!" error marks the device lost.
+  Look for one `nvrhi: Device Removed! (device lost)` error under `LOG_RHI` per device, even if several queues
+  report it during collection. A prior silent poll leaves that first message visible. Each `Fatal` message
+  also marks the device lost and logs its own error.
 - **A call sees it.** A present, a resize, a Vulkan acquire, a failed `wait_idle()` or a `wait_for_submission()`
   that meets `DXGI_ERROR_DEVICE_REMOVED` or `VK_ERROR_DEVICE_LOST` marks the device lost.
 - **`is_lost()` asks the API.** When nothing has reported a loss yet, `is_lost()` polls: `GetDeviceRemovedReason` on
   D3D12, and on Vulkan, which has no device-removed query, a read of the graphics queue's timeline semaphore, which
   answers `VK_ERROR_DEVICE_LOST` on a lost device.
 
-So `is_lost()` can turn true between frames, before any call of yours has failed. Ask it before you call into NVRHI
-directly: some of NVRHI's Vulkan calls, such as its garbage collection and its event-query wait, throw
-`vk::DeviceLostError` on a lost device. The device's own calls already ask: once the device is lost,
-`run_garbage_collection()` does nothing and `wait_for_submission()` fails without waiting.
+Check `is_lost()` before calling NVRHI directly. A device can also disappear between that check and
+the next operation. If that happens during collection, the Vulkan queue keeps its last confirmed
+completion and reports the loss. Further calls to `run_garbage_collection()` do nothing, and
+`wait_for_submission()` fails without waiting.
 
 ```cpp
 #include "conjure/rhi/device.h"
@@ -299,10 +300,10 @@ can be tested on the null device: after the call `is_lost()` is true and the nex
 frame it submitted four frames earlier, so at most four frames are in flight
 ([Rendering a frame](../../renderer/guides/rendering-a-frame.md#frames-in-flight-and-window-resizes)).
 
-D3D12 and the null device wait on the event query. Vulkan waits on the graphics queue's timeline semaphore instead,
-because NVRHI's Vulkan event-query wait throws `vk::DeviceLostError` when the GPU is lost while the CPU waits, which is
-when a hung GPU becomes a lost one. The call fails with `rhi_error::DEVICE_LOST`, and marks the device lost, when the
-device is lost before or during the wait; on a device already lost it fails at once, without waiting.
+D3D12 and the null device wait on the event query. Vulkan waits directly on the graphics queue's timeline
+semaphore so the RHI can read the driver's result. If the GPU is lost while the CPU waits, the call
+marks the device lost and returns `rhi_error::DEVICE_LOST`. A device already known to be lost returns
+that error immediately.
 
 ```cpp
 #include "conjure/rhi/device.h"
