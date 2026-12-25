@@ -581,8 +581,20 @@ writes nothing, so set an infinity with `component.set` and the string `"inf"`. 
 as numbers instead of a swatch until every channel is a number again, and a rotation with such a component shows `nan`
 for its three angles; typing one angle repairs it, with the angles that are still not numbers taken as 0.
 
+A script's section lists the fields of its class from the script class registry, sorted by name. While editing, a field
+shows the value its entry holds, or the class default when the entry holds none or one that does not fit the field
+(`scripting::field_value`). An edit writes only the member it changed into the entry, so a field nobody touched keeps
+following the script's code; `component.get` and the scene file hold the entry's own fields alone. While playing, the
+section shows what the entry holds: a running script holds every field, and one without an instance only its own (the
+note **Not running.** says so). `[HideInInspector]` fields are left out of both. A default of an `Entity` field is read
+only, and so is a default that is not known because the class could not be created. Without the class in the loaded
+build, the section lists the entry's own fields under the note **Not in the loaded build.**; without a script runtime
+that is ready, the note is **Scripting is unavailable.**
+
 A script's fields are not reflected, so the Inspector draws them with `draw_json`, by the shape of each JSON value:
-a number as a number field, a string as a text field, a list of two to four numbers as a vector field. A script field
+a number as a number field, a string as a text field, a list of two to four numbers as a vector field. Where the class
+is loaded, the Inspector also says which fields are lists and which hold integers: a list is a group with a row per
+element, whatever its length, and an `int` or enum field takes no number outside the range of an `int`. A script field
 spells an infinity or NaN as reflection does, `"inf"`, `"-inf"` or `null`
 ([Scripts, components and the runtime](../../../engine/scripting/guides/scripts-and-components.md#fields)), so such a
 value does not draw as a number:
@@ -590,8 +602,8 @@ value does not draw as a number:
 - `"inf"` and `"-inf"` show as text in a text field, and NaN as `none`, read only.
 - A vector with such a component is a group with a row per component, each drawn by its own shape.
 - Text typed over `"inf"` is stored as a string. The script takes only `"inf"` and `"-inf"`: any other text, a
-  number typed there included, gives the field its class default, with a warning, when the script receives its
-  fields. Put a number back with `component.set` at the field's path (`script.scripts[0].fields.range`).
+  number typed there included, does not fit the field, so the row shows the class default and the script starts with
+  it, with a warning. The number typed into the row after that is stored as one.
 - A number field never produces one of these values: set them with `component.set` and the spelling.
 
 For tools of your own, `draw_object(type, object, readOnly, section, walk)` and `draw_json(label, value, readOnly,
@@ -600,7 +612,9 @@ pointer, and its `property_marks` ask the caller for each field's row marks (`pr
 container, component }`) and report a pin press: the row's status pin, Pin value or Unpin value in its menu, or an
 Alt+click on the row. An Alt+click on one component of a plain vector names that component
 (`property_field::component`, 0 for x to 3 for w), so the caller can pin it alone. The inspector's pins and change
-dots are drawn this way.
+dots are drawn this way. `draw_json` also asks the walk's `member` function, when it has one, what the caller knows of
+each member of the object (`json_member_info`): a `readOnly` one shows its value and takes no edit, a `list` is a group
+with a row per element even where it holds two to four numbers, and `kind` is the integer kind of its numbers.
 
 `gizmo_controller` drives ImGuizmo: the first manipulated frame opens an undo transaction and caches the selected
 entities' world matrices, every frame with a delta dispatches `component.set_many` on the local transforms

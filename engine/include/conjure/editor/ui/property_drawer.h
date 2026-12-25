@@ -163,6 +163,23 @@ namespace conjure::editor::ui {
     };
 
     /// <summary>
+    /// What the caller of draw_json knows about a member that its value's shape does not say.
+    /// </summary>
+    struct json_member_info {
+        bool readOnly = false;                  // its rows show the value and take no edit
+        bool list = false;                      // a list, drawn as a group with a row per element: without this a
+                                                // list of two to four numbers draws as a vector of f32
+        // The integer kind of its number, or of each number of a list: its range, and what a real in its place reads
+        // as. nullopt: by the value's shape.
+        std::optional<core::reflect::field_kind> kind = std::nullopt;
+    };
+
+    /// <summary>
+    /// Describes the member 'name' of the object draw_json draws (its own members, not those of an object inside it).
+    /// </summary>
+    using json_member_fn = std::function<json_member_info(std::string_view name)>;
+
+    /// <summary>
     /// Where a path-aware draw starts and what it shows around the fields.
     /// </summary>
     struct property_walk {
@@ -177,6 +194,7 @@ namespace conjure::editor::ui {
                                                 // entity guid, so an edit stays with the entity it began on
         std::string_view nameBase = {};         // the start of basePath the names the rows' menus copy leave out;
                                                 // empty: all of basePath ("conjure.scene": "parent.value")
+        const json_member_fn *member = nullptr; // draw_json: what is known of an object's members; nullptr: nothing
     };
 
     /// <summary>
@@ -385,12 +403,19 @@ namespace conjure::editor::ui {
               core::json::document &list,
               field_walk &walk
             ) const;
-            bool draw_json_members(core::json::document &value, bool readOnly, field_walk &walk) const;
+            bool draw_json_members(
+              core::json::document &value,
+              bool readOnly,
+              field_walk &walk,
+              const json_member_fn *member = nullptr,
+              const json_member_info &element = {}
+            ) const;
             bool draw_json_value(
               std::string_view label,
               core::json::document &value,
               bool readOnly,
-              field_walk &walk
+              field_walk &walk,
+              const json_member_info &known
             ) const;
             bool draw_leaf(
               core::reflect::field_kind kind,

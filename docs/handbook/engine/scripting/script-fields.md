@@ -54,6 +54,22 @@ kind: header
 
 <p>The JSON form of an entity reference in script fields: the packed id as a number (0 = <code>null</code>).</p>
 
+#### `field_numbers` {#function-field-numbers}
+
+<div class="function-declaration" id="function-field-numbers-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../core/json/document/json-document.html">core::json::document</a> field_numbers(
+    <span class="k">const</span> <a href="script-class-registry/script-field-info.html">script_field_info</a> &amp;field,
+    <span class="k">const</span> <a href="../core/json/value/json-value.html">core::json::value</a> &amp;value);</code></pre></div>
+
+<p>A copy of a value of this field with its numbers as the field holds them: single precision for a <code>FLOAT</code>, a vector, a <code>QUAT</code> and a <code>COLOR</code>, double for a <code>DOUBLE</code>, each a real even when it is whole (5 becomes 5.0), and so for every element of a <code>LIST</code> of those. Any other value, one that does not fit the field included, is copied as it is.</p>
+
+#### `field_value` {#function-field-value}
+
+<div class="function-declaration" id="function-field-value-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../core/json/value/json-value.html">core::json::value</a> field_value(
+    <span class="k">const</span> <a href="script-class-registry/script-field-info.html">script_field_info</a> &amp;field,
+    <span class="k">const</span> <a href="../core/json/value/json-value.html">core::json::value</a> &amp;own) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The value a script reads from this field when it starts: <code>own</code>, what the entity holds for it, where that fits the field (<code>is_value_compatible</code>), else the class default. An invalid <code>own</code> stands for a field the entity has no value for. The default is answered as it is registered: <code>null</code> where the class could not be created to read it.</p>
+
 #### `is_value_compatible` {#function-is-value-compatible}
 
 <div class="function-declaration" id="function-is-value-compatible-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <span class="k">bool</span> is_value_compatible(

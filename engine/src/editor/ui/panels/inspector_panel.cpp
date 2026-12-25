@@ -28,6 +28,8 @@
 
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     #include "conjure/scripting/script_component.h"
+    #include "conjure/scripting/script_fields.h"
+    #include "conjure/scripting/script_runtime.h"
 #endif
 
 #include <algorithm>
@@ -193,6 +195,106 @@ namespace conjure::editor::ui {
         [[nodiscard]] std::string_view class_namespace(std::string_view className) noexcept {
             const usize dot = className.rfind('.');
             return dot == std::string_view::npos ? std::string_view() : className.substr(0, dot);
+        }
+
+        // Why a script's section does not list what its class has, a line each: a note is one line, cut at the width.
+        using script_note = std::array<std::string_view, 2>;
+        constexpr script_note SCRIPTING_UNAVAILABLE_NOTE = {"Scripting is unavailable.", "The Console says why."};
+        constexpr script_note CLASS_NOT_LOADED_NOTE = {"Not in the loaded build.", "Choose Assets > Compile scripts."};
+        constexpr script_note SCRIPT_NOT_RUNNING_NOTE = {"Not running.", "Only its own values are listed."};
+
+        void note_lines(kit::property_section &section, const script_note &lines) {
+            for (const std::string_view line : lines) {
+                section.note(line);
+            }
+        }
+
+        /// <summary>
+        /// The rows of a script's section.
+        /// </summary>
+        struct script_rows {
+            core::json::document shown = core::json::document::object();    // the values by field name, in its order
+            std::vector<std::string> readOnly = {};                         // the names of those that take no edit
+            bool missing = false;               // the class has fields to list that 'shown' does not hold
+        };
+
+        /// <summary>
+        /// What a script's section lists of 'own', the fields its entry holds: they alone without 'defaults' (a running
+        /// script holds every field of its class), with it every field of the class, at the class default where the
+        /// entry holds none or one that does not fit. A field with [HideInInspector] is never listed; a held one the
+        /// class does not have is, and all of them are without a class. A default that names an entity is read only (an
+        /// entity's number means nothing to a person), and so is a field whose default is not known.
+        /// </summary>
+        [[nodiscard]] script_rows script_rows_of(
+          const scripting::script_class_info *type,
+          const core::json::value &own,
+          bool defaults
+        ) {
+            script_rows rows = {};
+            std::vector<std::string> names = {};
+            for (const core::json::member held : own.members()) {
+                names.emplace_back(held.key);
+            }
+            if (type != nullptr) {
+                for (const scripting::script_field_info &field : type->fields) {
+                    if (field.meta.root()["hidden"].as_bool(false)) {
+                        std::erase(names, field.name);
+                    } else if (defaults) {
+                        names.push_back(field.name);
+                    } else if (!own.contains(field.name)) {
+                        rows.missing = true;
+                    }
+                }
+            }
+            std::ranges::sort(names);
+            const auto repeated = std::ranges::unique(names);
+            names.erase(repeated.begin(), repeated.end());
+            for (const std::string &name : names) {
+                const core::json::value held = own[name];
+                const scripting::script_field_info *field = type != nullptr ? type->find_field(name) : nullptr;
+                if (field == nullptr) {
+                    rows.shown.set(name, held);
+                    continue;
+                }
+                const core::json::value value = defaults ? scripting::field_value(*field, held) : held;
+                if (!value.is_valid() || value.is_null()) {
+                    rows.shown.set(name, nullptr);
+                    rows.readOnly.push_back(name);
+                    continue;
+                }
+                rows.shown.set(name, scripting::field_numbers(*field, value));
+                const bool list = field->kind == scripting::script_field_kind::LIST;
+                const bool entity = (list ? field->elementKind : field->kind) == scripting::script_field_kind::ENTITY;
+                if (entity && !scripting::is_value_compatible(field->kind, field->elementKind, held)) {
+                    rows.readOnly.push_back(name);
+                }
+            }
+            return rows;
+        }
+
+        /// <summary>
+        /// What a script's class says of a field that the field's JSON does not: that it is a list, and the kind of
+        /// integer it holds. Nothing for a field the class does not have (nullptr).
+        /// </summary>
+        [[nodiscard]] json_member_info script_member_info(const scripting::script_field_info *field) noexcept {
+            json_member_info known = {};
+            if (field == nullptr) {
+                return known;
+            }
+            known.list = field->kind == scripting::script_field_kind::LIST;
+            switch (known.list ? field->elementKind : field->kind) {
+                case scripting::script_field_kind::INT32:
+                case scripting::script_field_kind::ENUM:
+                    known.kind = core::reflect::field_kind::I32;
+                    break;
+                case scripting::script_field_kind::INT64:
+                case scripting::script_field_kind::ENTITY:
+                    known.kind = core::reflect::field_kind::I64;
+                    break;
+                default:
+                    break;
+            }
+            return known;
         }
 #endif
 
@@ -1544,6 +1646,12 @@ namespace conjure::editor::ui {
         if (!section.open()) {
             return;
         }
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+        if (typeName == scripting::SCRIPT_COMPONENT_NAME && context.scripting() == nullptr) {
+            note_lines(section, SCRIPTING_UNAVAILABLE_NOTE);
+            return;
+        }
+#endif
         if (!predictedOpen) {
             // Opened by a click on its header in this frame.
             value = access::read_component(scene, entity, id.value());
@@ -1649,6 +1757,7 @@ namespace conjure::editor::ui {
         const std::string valueScope = guid.to_string();
         const entity_name_fn entityName = entity_names(scene);
         const asset_name_fn assetName = asset_names(context);
+        const scripting::script_runtime *runtime = context.scripting();
 
         bool changed = false;
         const usize count = live.root()["scripts"].size();
@@ -1699,11 +1808,27 @@ namespace conjure::editor::ui {
             if (!section.open()) {
                 continue;
             }
-            core::json::document fields = core::json::document::from_value(entry["fields"]);
-            if (!fields.root().is_object() || fields.root().size() == 0) {
+            const scripting::script_class_info *type =
+              runtime != nullptr ? runtime->classes().find(entry["hash"].as_u64(0)) : nullptr;
+            const script_rows rows = script_rows_of(type, entry["fields"], !playing);
+            if (runtime == nullptr || runtime->status() != scripting::script_host_status::READY) {
+                note_lines(section, SCRIPTING_UNAVAILABLE_NOTE);
+            } else if (type == nullptr) {
+                note_lines(section, CLASS_NOT_LOADED_NOTE);
+            } else if (rows.missing) {
+                note_lines(section, SCRIPT_NOT_RUNNING_NOTE);
+            } else if (rows.shown.root().size() == 0) {
                 section.note("No fields.");
+            }
+            if (rows.shown.root().size() == 0) {
                 continue;
             }
+            core::json::document fields = rows.shown;
+            const json_member_fn member = [&rows, type](std::string_view name) {
+                json_member_info known = script_member_info(type != nullptr ? type->find_field(name) : nullptr);
+                known.readOnly = std::ranges::find(rows.readOnly, name) != rows.readOnly.end();
+                return known;
+            };
             property_marks marks = {};
             if (playing) {
                 marks.marks = [&](const property_field &field) {
@@ -1740,9 +1865,24 @@ namespace conjure::editor::ui {
             walk.entityName = &entityName;
             walk.assetName = mAdvanced ? nullptr : &assetName;
             walk.valueScope = valueScope;
+            walk.member = &member;
             if (mDrawers->draw_json(title, fields, false, section, walk)) {
-                (void) value.set_pointer(fieldsPointer, fields);
-                changed = true;
+                // Only what was edited becomes the entity's own: a default written with it would no longer follow the
+                // script's code.
+                core::json::document own = entry["fields"].is_object() ?
+                  core::json::document::from_value(entry["fields"]) :
+                  core::json::document::object();
+                bool edited = false;
+                for (const core::json::member field : fields.root().members()) {
+                    if (!(field.item == rows.shown.root()[field.key])) {
+                        own.set(field.key, field.item);
+                        edited = true;
+                    }
+                }
+                if (edited) {
+                    (void) value.set_pointer(fieldsPointer, own);
+                    changed = true;
+                }
             }
         }
         if (changed) {

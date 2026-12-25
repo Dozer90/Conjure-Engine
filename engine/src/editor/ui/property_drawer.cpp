@@ -895,6 +895,20 @@ namespace conjure::editor::ui {
         }
 
         /// <summary>
+        /// The kind a JSON value of which the caller knows 'known' draws as when it is one field: none for a list, the
+        /// known kind for a number, else json_leaf_kind's.
+        /// </summary>
+        [[nodiscard]] std::optional<field_kind> known_leaf_kind(
+          const core::json::value &value,
+          const json_member_info &known
+        ) noexcept {
+            if (known.list && value.is_array()) {
+                return std::nullopt;
+            }
+            return known.kind.has_value() && value.is_number() ? known.kind : json_leaf_kind(value);
+        }
+
+        /// <summary>
         /// A list's summary in its group's values: "1 item", "3 items".
         /// </summary>
         [[nodiscard]] std::string items_text(usize count) {
@@ -1216,7 +1230,7 @@ namespace conjure::editor::ui {
         state.section = &section;
         state.valueScope = walk.valueScope;
         if (value.root().is_object() || (value.root().is_array() && !json_leaf_kind(value.root()).has_value())) {
-            return draw_json_members(value, readOnly, state);
+            return draw_json_members(value, readOnly, state, walk.member);
         }
         // A value that is no container is one row of its own: 'value' itself is not marked.
         property_draw_context context = {};
@@ -1375,7 +1389,9 @@ namespace conjure::editor::ui {
     bool property_drawer_registry::draw_json_members(
       core::json::document &value,
       bool readOnly,
-      field_walk &walk
+      field_walk &walk,
+      const json_member_fn *member,
+      const json_member_info &element
     ) const {
         bool changed = false;
         if (value.root().is_array()) {
@@ -1383,7 +1399,7 @@ namespace conjure::editor::ui {
             for (usize index = 0; index < count; ++index) {
                 core::json::document item = core::json::document::from_value(value.root()[index]);
                 const std::pair<usize, usize> mark = walk.enter_element(index);
-                const bool itemChanged = draw_json_value(element_label(index), item, readOnly, walk);
+                const bool itemChanged = draw_json_value(element_label(index), item, readOnly, walk, element);
                 walk.leave(mark);
                 if (itemChanged) {
                     (void) value.set_pointer(std::format("/{}", index), item);
@@ -1398,8 +1414,10 @@ namespace conjure::editor::ui {
         }
         for (const std::string &key : keys) {
             core::json::document item = core::json::document::from_value(value.root()[key]);
+            const json_member_info known = member != nullptr ? (*member)(key) : json_member_info{};
             const std::pair<usize, usize> mark = walk.enter_member(key);
-            const bool itemChanged = draw_json_value(display::field_title(key), item, readOnly, walk);
+            const bool shownOnly = readOnly || known.readOnly;
+            const bool itemChanged = draw_json_value(display::field_title(key), item, shownOnly, walk, known);
             walk.leave(mark);
             if (itemChanged) {
                 value.set(key, item);
@@ -1413,9 +1431,10 @@ namespace conjure::editor::ui {
       std::string_view label,
       core::json::document &value,
       bool readOnly,
-      field_walk &walk
+      field_walk &walk,
+      const json_member_info &known
     ) const {
-        const std::optional<field_kind> leafKind = json_leaf_kind(value.root());
+        const std::optional<field_kind> leafKind = known_leaf_kind(value.root(), known);
         const bool container = !leafKind.has_value() && (value.root().is_array() || value.root().is_object());
         property_draw_context context = {};
         context.label = std::string(label);
@@ -1443,7 +1462,8 @@ namespace conjure::editor::ui {
         if (!group.open()) {
             return false;
         }
-        return draw_json_members(value, readOnly, walk);
+        // The elements are what is known of the list, each a value of its own: one that is a vector draws as one.
+        return draw_json_members(value, readOnly, walk, nullptr, {.kind = known.kind});
     }
 
     bool property_drawer_registry::draw_leaf(

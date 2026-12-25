@@ -17,6 +17,7 @@ kind: header
 
 | File | Description |
 |---|---|
+| [`ui::json_member_info`](property-drawer/ui-json-member-info.md) | What the caller of <code>draw_json</code> knows about a member that its value&#x27;s shape does not say. |
 | [`ui::property_draw_context`](property-drawer/ui-property-draw-context.md) | What a drawer receives: the field description (attributes drive limits, steps and units), how the row reads, the marks its fields take and where it draws. The texts must outlive the draw. |
 | [`ui::property_drawer_registry::field_walk`](property-drawer/ui-property-drawer-registry-field-walk.md) | Where a path-aware draw is: the path and the pointer of the value being drawn, extended and cut back as the walk goes down and up, and what the caller gave it. |
 | [`ui::property_field`](property-drawer/ui-property-field.md) | A field a path-aware <code>draw_object</code> or <code>draw_json</code> draws, as its caller&#x27;s marks see it. The views are valid during the call only. |
@@ -72,6 +73,14 @@ using field_pin_fn = std::function<void(const property_field &field)>;
 ```
 
 Called in the frame a field&#x27;s pin (on its row or its group) is pressed, its row&#x27;s menu pins or unpins the value, or its row is Alt + clicked: the field&#x27;s <code>component</code> names the vector component that click landed on, nullopt for the whole value.
+
+### `ui::json_member_fn` {#symbol-ui-json-member-fn}
+
+```cpp
+using json_member_fn = std::function<json_member_info(std::string_view name)>;
+```
+
+Describes the member <code>name</code> of the object <code>draw_json</code> draws (its own members, not those of an object inside it).
 
 ## Forward Declarations
 

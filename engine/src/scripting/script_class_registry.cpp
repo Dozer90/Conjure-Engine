@@ -1,7 +1,6 @@
 #include "conjure/scripting/script_class_registry.h"
 
-#include "scripting/scripting_internal.h"
-
+#include "conjure/scripting/script_fields.h"
 #include "conjure/scripting/scripting_error.h"
 
 #include "conjure/core/assert.h"
@@ -115,10 +114,7 @@ void script_class_registry::commit_staging() {
     }
     for (script_class_info &info : mStaging.classes) {
         for (script_field_info &field : info.fields) {
-            auto normalised = detail::single_field_json(field, field.defaultValue.root());
-            if (normalised.has_value()) {
-                field.defaultValue = std::move(*normalised);
-            }
+            field.defaultValue = field_numbers(field, field.defaultValue.root());
         }
         info.sort_fields();
     }

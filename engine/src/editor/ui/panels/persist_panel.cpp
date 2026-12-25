@@ -23,6 +23,7 @@
     #include "conjure/scripting/native_api.h"
     #include "conjure/scripting/script_class_registry.h"
     #include "conjure/scripting/script_component.h"
+    #include "conjure/scripting/script_fields.h"
     #include "conjure/scripting/script_runtime.h"
 #endif
 
@@ -212,27 +213,28 @@ namespace conjure::editor::ui {
 #endif
 
         /// <summary>
-        /// The class default of the field 'name' of a script entry at 'place' (SCRIPT_FIELDS): the value a field the
-        /// edited form leaves out held. Invalid for any other place, a class the runtime does not know, or a field it
-        /// does not have.
+        /// The value play started with at the member 'name' of 'place', whose edited form holds 'own' there (invalid:
+        /// none): the class default for a script's field (SCRIPT_FIELDS) that holds none or one that does not fit;
+        /// 'own' for any other place, a class the runtime does not know, or a field it does not have.
         /// </summary>
-        [[nodiscard]] core::json::value class_default(
+        [[nodiscard]] core::json::value value_before(
           editor_context &context,
           const value_place &place,
-          std::string_view name
+          std::string_view name,
+          const core::json::value &own
         ) {
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
             if (place.kind != place_kind::SCRIPT_FIELDS) {
-                return {};
+                return own;
             }
             const scripting::script_class_info *type = script_class(context, place.classHash);
             const scripting::script_field_info *field = type != nullptr ? type->find_field(name) : nullptr;
-            return field != nullptr ? field->defaultValue.root() : core::json::value();
+            return field != nullptr ? scripting::field_value(*field, own) : own;
 #else
             (void) context;
             (void) place;
             (void) name;
-            return {};
+            return own;
 #endif
         }
 
@@ -522,8 +524,8 @@ namespace conjure::editor::ui {
             } else {
                 child = value[token];
             }
-            if (!child.is_valid() && classDefaults && end == std::string_view::npos) {
-                child = class_default(context, place, token);
+            if (classDefaults) {
+                child = value_before(context, place, token, child);
             }
             if (!child.is_valid()) {
                 return {};

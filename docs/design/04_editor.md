@@ -1114,7 +1114,8 @@ rows; the next list describes the UI now):
   compares every simulated frame, the selected entity only, collapsed headers included (read for the marker alone,
   without drawing their fields). An entity or component new in play counts as changed. The script component compares
   entry by entry, `started` and `created` skipped (`same_as_edited`), numbers by value, and a field the edited form
-  leaves out against the class default from the script runtime's class registry, so `conjure_editor_ui` links
+  leaves out, or holds a value for that does not fit it (2026-12-26, #421), against the class default from the script
+  runtime's class registry, so `conjure_editor_ui` links
   `conjure::scripting` privately (as `editor_core` does).
 - **Hierarchy.** `hierarchy_row_flags` gains `PINNED` and `TOUCHED` (rows stay 24 bytes); `refresh_if_dirty` takes the
   play controller and rebuilds when `marker_version()` moves, looking each pin and touched guid up once. The panel

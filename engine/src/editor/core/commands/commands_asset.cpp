@@ -2252,14 +2252,10 @@ namespace conjure::editor::support {
                 if (field.kind != kind::ASSET && !(field.kind == kind::LIST && field.elementKind == kind::ASSET)) {
                     continue;
                 }
-                auto value = entry.fields.root()[field.name];
-                if (!scripting::is_value_compatible(field.kind, field.elementKind, value)) {
-                    value = field.defaultValue.root();
-                    if (!scripting::is_value_compatible(field.kind, field.elementKind, value)) {
-                        continue;
-                    }
+                const auto value = scripting::field_value(field, entry.fields.root()[field.name]);
+                if (scripting::is_value_compatible(field.kind, field.elementKind, value)) {
+                    collect(value);
                 }
-                collect(value);
             }
         }
 

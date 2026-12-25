@@ -174,7 +174,7 @@ namespace conjure::editor {
     /// True when play changed the value at 'pointer' ("" = the whole component, same_as_edited) of a component: the
     /// running form differs from the edited form there, or only one of them has it. One script entry ("/scripts/1")
     /// compares as same_as_edited compares the scripts, and a script field the edited form leaves out compares with
-    /// its class default.
+    /// its class default, as a place inside such a field does with the same place there.
     /// </summary>
     [[nodiscard]] CONJURE_API bool changed_from_edited(
       editor_context &context,

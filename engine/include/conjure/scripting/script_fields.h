@@ -217,6 +217,26 @@ namespace conjure::scripting {
     ) noexcept;
 
     /// <summary>
+    /// The value a script reads from this field when it starts: 'own', what the entity holds for it, where that fits
+    /// the field (is_value_compatible), else the class default. An invalid 'own' stands for a field the entity has no
+    /// value for. The default is answered as it is registered: null where the class could not be created to read it.
+    /// </summary>
+    [[nodiscard]] CONJURE_API core::json::value field_value(
+      const script_field_info &field,
+      const core::json::value &own
+    ) noexcept;
+
+    /// <summary>
+    /// A copy of a value of this field with its numbers as the field holds them: single precision for a FLOAT, a
+    /// vector, a QUAT and a COLOR, double for a DOUBLE, each a real even when it is whole (5 becomes 5.0), and so for
+    /// every element of a LIST of those. Any other value, one that does not fit the field included, is copied as it is.
+    /// </summary>
+    [[nodiscard]] CONJURE_API core::json::document field_numbers(
+      const script_field_info &field,
+      const core::json::value &value
+    );
+
+    /// <summary>
     /// Encodes the fields of a class from a JSON object into a blob. Missing or mismatched JSON members
     /// take the field default; JSON keys not in the schema are ignored (they stay in script_entry.fields).
     /// Returns the bytes needed; with an output that is too small the content is cut at the overflow and

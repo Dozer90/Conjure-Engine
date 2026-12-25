@@ -198,7 +198,8 @@ A class's fields are described by `script_field_info {hash, name, kind, elementK
 `field_blob_writer` (`begin`, `write_int32`, `write_float`, `write_string`, `write_entity`,..., `finish`) and
 `field_blob_reader` (`next(field)`, `validate(blob)`) are the primitives, `json_to_blob(class, json, buffer)`
 and `blob_to_json(class, blob)` the conversions, `is_value_compatible` the type check `set_field` performs
-(`INVALID_ARGUMENT` on a mismatch). `remap_entity_fields_json` rewrites `ENTITY` fields (and lists of them)
+(`INVALID_ARGUMENT` on a mismatch). `field_value(field, own)` answers what a script starts with: the entity's own value
+where it fits, else the class default. `remap_entity_fields_json` rewrites `ENTITY` fields (and lists of them)
 through a map, which is how archives and prefabs keep script references pointing at the copied entities.
 
 JSON has no number for an infinity or NaN, so a `FLOAT`, a `DOUBLE`, each component of a `VEC2`, `VEC3`, `VEC4`,
@@ -226,7 +227,9 @@ JSON has no number for an infinity or NaN, so a `FLOAT`, a `DOUBLE`, each compon
 
 `FLOAT` fields, vectors, colours, quaternions and lists of them are stored in the short form of [an `f32` in
 JSON](../../core/guides/json.md#numbers): in the defaults the class registers, in what `blob_to_json` collects and in a
-save. A save shortens the long decimals an older file still holds, for fields the class describes. `DOUBLE` fields,
+save. A save shortens the long decimals an older file still holds, for fields the class describes. The registry keeps
+the default of a `DOUBLE` field as a real, also when it is whole (`5.0`); `field_numbers` gives any value of a field its
+numbers that way. In a save, `DOUBLE` fields,
 fields the class does not describe and every field of a class that is not loaded keep their numbers as they are. With
 the class not loaded, an instance saved lately can therefore show an override against an older prefab although the
 values are the same; it goes when the class loads or the prefab is saved.

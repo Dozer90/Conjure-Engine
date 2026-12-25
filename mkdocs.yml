@@ -2032,6 +2032,7 @@ nav:
                   - "ui::project_settings_panel::defaults_problem": handbook/editor/editor/ui/panels/project-settings-panel/ui-project-settings-panel-defaults-problem.md
               - "property_drawer.h":
                   - handbook/editor/editor/ui/property-drawer.md
+                  - "ui::json_member_info": handbook/editor/editor/ui/property-drawer/ui-json-member-info.md
                   - "ui::property_draw_context": handbook/editor/editor/ui/property-drawer/ui-property-draw-context.md
                   - "ui::property_drawer_registry": handbook/editor/editor/ui/property-drawer/ui-property-drawer-registry.md
                   - "ui::property_drawer_registry::field_walk": handbook/editor/editor/ui/property-drawer/ui-property-drawer-registry-field-walk.md

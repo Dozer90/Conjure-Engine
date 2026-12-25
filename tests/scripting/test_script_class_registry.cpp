@@ -112,6 +112,26 @@ TEST_SUITE("scripting/script_class_registry") {
         }
     }
 
+    TEST_CASE("regression - #421 a whole-number default of a double field is a real after commit") {
+        script_class_registry registry = {};
+        registry.begin_staging();
+        CONJURE_REQUIRE_OK(registry.stage_class(make_class("Game.Doubles", {}, {
+          make_field("five", script_field_kind::DOUBLE, "5"),
+          make_field("many", script_field_kind::LIST, "[1, 2]", script_field_kind::DOUBLE),
+          make_field("count", script_field_kind::INT32, "5"),
+        })));
+        registry.commit_staging();
+        const auto &type = CONJURE_REQUIRE_NOT_NULL(registry.find("Game.Doubles"));
+        const auto &five = CONJURE_REQUIRE_NOT_NULL(type.find_field("five"));
+        CHECK_FALSE(five.defaultValue.root().is_integer());
+        CHECK(five.defaultValue.root().as_f64() == 5.0);
+        const auto &many = CONJURE_REQUIRE_NOT_NULL(type.find_field("many"));
+        REQUIRE(many.defaultValue.root().size() == 2);
+        CHECK_FALSE(many.defaultValue.root()[1].is_integer());
+        const auto &count = CONJURE_REQUIRE_NOT_NULL(type.find_field("count"));
+        CHECK(count.defaultValue.root().is_integer());
+    }
+
     TEST_CASE("script_class_registry - fields are sorted by hash after commit") {
         script_class_registry registry = {};
         registry.begin_staging();

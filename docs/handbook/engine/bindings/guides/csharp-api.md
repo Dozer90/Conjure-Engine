@@ -87,13 +87,12 @@ use it to remove the right one.
 `Entity`, `Transform`, `GetComponent<T>()`, `HasComponent<T>()` and `Destroy()` are available on the base class.
 
 Public fields and `[SerializeField]` private fields are saved with the scene, shown in the inspector and preserved
-across hot reloads; everything else resets. The inspector draws a script's section from the entry's field JSON
-alone (only the fields the entry stores while editing, every live field in play), so today it reads none of
-`[Range]`, `[Tooltip]` and `[HideInInspector]`: a `[Range]` field is a plain number field that nothing clamps, a
-`[Tooltip]` shows no tooltip, and a `[HideInInspector]` field is still listed. The attributes are stored for later
-use: while an assembly loads, the managed side writes each field's tooltip text, finite `[Range]` bounds and hidden
-flag into its metadata (`tooltip`, `min`, `max`, `hidden`) in the native script class registry, and no editor code
-reads those keys yet. An enum
+across hot reloads; everything else resets. The inspector lists every field of the class, while editing with the
+entry's own value or else the class default, in play with the live value; a `[HideInInspector]` field is left out of
+both. It does not read `[Range]` and `[Tooltip]` yet: a `[Range]` field is a plain number field that nothing clamps,
+and a `[Tooltip]` shows no tooltip. While an assembly loads, the managed side writes each field's tooltip text, finite
+`[Range]` bounds and hidden flag into its metadata (`tooltip`, `min`, `max`, `hidden`) in the native script class
+registry. An enum
 field is stored as a 32-bit integer, so an enum backed by `long` or `ulong` is not serialised (an INFO log names
 the field). JSON has no NaN or infinity: a NaN default is stored as 0 and an infinite one as the largest finite
 value of its type (an INFO log names the field), and a `[Range]` bound that is not finite leaves that side open.

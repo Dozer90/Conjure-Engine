@@ -155,6 +155,22 @@ namespace {
         return numbers;
     }
 
+    // Already checked against a schema of doubles: one number, or a list of them. Non-finite markers stay as they are.
+    [[nodiscard]] core::json::document double_numbers(const core::json::value &value) {
+        if (!value.is_array()) {
+            return value.is_number() ? float_json(value.as_f64()) : core::json::document::from_value(value);
+        }
+        auto numbers = core::json::document::array();
+        for (const auto item : value) {
+            if (item.is_number()) {
+                numbers.push_back(item.as_f64());
+            } else {
+                numbers.push_back(item);
+            }
+        }
+        return numbers;
+    }
+
     [[nodiscard]] bool is_scalar_compatible(script_field_kind kind, const core::json::value &value) noexcept {
         switch (kind) {
             case script_field_kind::BOOL:
@@ -656,6 +672,29 @@ bool conjure::scripting::is_value_compatible(
         }
     }
     return true;
+}
+
+core::json::value conjure::scripting::field_value(
+  const script_field_info &field,
+  const core::json::value &own
+) noexcept {
+    return is_value_compatible(field.kind, field.elementKind, own) ? own : field.defaultValue.root();
+}
+
+core::json::document conjure::scripting::field_numbers(
+  const script_field_info &field,
+  const core::json::value &value
+) {
+    if (is_value_compatible(field.kind, field.elementKind, value)) {
+        const auto kind = field.kind == script_field_kind::LIST ? field.elementKind : field.kind;
+        if (kind == script_field_kind::DOUBLE) {
+            return double_numbers(value);
+        }
+        if (kind == script_field_kind::FLOAT || float_count(kind) != 0) {
+            return single_numbers(value);
+        }
+    }
+    return core::json::document::from_value(value);
 }
 
 std::optional<core::json::document> conjure::scripting::detail::single_field_json(

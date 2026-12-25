@@ -479,6 +479,13 @@ the live instance for display. Entity fields hold `uint64_t` ids; `remap_entity_
 rewrites them during scene load / prefab instantiation using the class schema (LIST of ENTITY included) and
 re-applies when live.
 
+As built (2026-12-26, #421): in edit mode the inspector lists every field of the class that is not
+`[HideInInspector]`, at `field_value(field, own)`: the entry's own value where it fits, else the class default. It
+writes only the member that was edited, with `component.set`, so the entry, `component.get` and the scene file hold
+the fields somebody set and no others. `play_edit_log`, the Persist panel and the asset references of a scene read the
+same `field_value`. `commit_staging` stores the numbers of a DOUBLE default as reals (`field_numbers`), as it did those
+of the single-precision kinds.
+
 Marked entity fields (`script_entry::entityFields`, `add_script`'s `entityFields` argument) keep references right
 while the class's metadata is not loaded (the null host, a class missing from the assembly). A saved script entry
 (the `{"scripts":[...]}` form `serialize_entity_scripts` and the serializer's `writeJson` write) carries them as
@@ -996,7 +1003,7 @@ per frame. Vectors and quaternions are `System.Numerics`.
 |---|---|
 | .NET runtime not installed / hostfxr missing | `initialise` fails with `RUNTIME_NOT_FOUND`; `script_runtime` stays `DISABLED`; entries keep JSON with slot -1; editor shows a "Scripting unavailable" banner and uses the null host; exported runtime shows message box and exits 3. |
 | ABI size/version/hash mismatch (stale `Conjure.Managed.dll`) | `ABI_MISMATCH` logged with both hashes; runtime `DISABLED`. |
-| Game assembly missing or fails to load | `ASSEMBLY_LOAD_FAILED`; previous assembly (if any) keeps running; scenes load; inspector shows "class not loaded". |
+| Game assembly missing or fails to load | `ASSEMBLY_LOAD_FAILED`; previous assembly (if any) keeps running; scenes load; inspector lists the entry's own fields under "Not in the loaded build." |
 | Class in scene not in assembly | `ENTRY_CLASS_MISSING`, warning once per class, JSON preserved; restored when the class returns. |
 | Field JSON unknown / type mismatch / blob corrupt | Default value, WARN naming entity, class, field; `FIELD_BLOB_INVALID` creates the instance with defaults. |
 | Exception in a callback | Logged with stack via `log_write(ERROR)`; third consecutive fault of that callback disables it (`script_mark_faulted` -> `ENTRY_FAULTED`, inspector badge). A success resets the counter. |

@@ -428,8 +428,8 @@ with one row per item. An enum backed by `long` or `ulong` is not saved. A field
 the Console says so in a line such as `Game.Mover.Pose has an unsupported field type Matrix4x4; not serialised`.
 
 The C# API also has `[Tooltip("...")]`, `[Range(min, max)]` and `[HideInInspector]`, which the **Behaviour** template
-uses. The Inspector does not read them: a `[Range]` field is a plain number field, and a `[HideInInspector]` field is
-still shown.
+uses. A `[HideInInspector]` field is saved but never listed. The Inspector does not read the other two: a `[Range]`
+field is a plain number field.
 
 ### When the Inspector shows them
 
@@ -437,9 +437,12 @@ Select the entity and find the script's section in the Inspector, titled with th
 tagged with its namespace, **Game**.
 
 - **While the game plays or is paused**, the section lists every field with its value at that moment.
-- **While you edit**, the section lists only the fields this entity has its own value for. A script you have just
-  attached has none, so its section says **No fields.** Every field then starts from the value written in the code,
-  such as `5.0f` for `Speed`.
+- **While you edit**, the section lists every field too: with this entity's own value where you set one, else with the
+  value written in the code, such as `5.0f` for `Speed`.
+
+A script without any field to list says **No fields.** When no build holding the class is loaded, the section lists only
+the values this entity has of its own, under the note **Not in the loaded build.** [Compile your
+scripts](#compile-your-scripts), and every field is there.
 
 <!-- screenshot: first-csharp-script/inspector-script-fields: the Inspector's Mover section alone, Player selected, listing Speed, Can move, Title, Start offset and Turn speed with their values; scripts/Mover.cs holding the field example of this page, compiled and attached to Player, F5 pressed, then Pause clicked; Midnight theme, 100 % scale -->
 ![The Inspector's Mover section listing the script's fields](images/first-csharp-script/inspector-script-fields.jxl)
@@ -450,12 +453,14 @@ tagged with its namespace, **Game**.
 - **A checkbox:** click it.
 - **Text:** click the field and type.
 
-To give an entity its own starting value, change the field while the game plays, pin it, and stop
-([Tune values and keep them](#tune-values-and-keep-them)). From then on the field is listed while you edit too, and
-you can change it there. Save the scene with Ctrl+S to keep it.
+A field you change while you edit becomes this entity's own starting value. Save the scene with Ctrl+S to keep it. You
+can also find the right value while the game plays, and [keep it](#tune-values-and-keep-them).
 
 An entity's own value wins over the value in the code. If you later change `Speed = 5.0f` in the code, entities with
-their own **Speed** keep it, and all others start from the new value.
+their own **Speed** keep it, and all others start from the new value. Typing the code's value into the field does not
+undo this: the entity then has its own value, which happens to be the same. **Edit** > **Undo** does.
+
+An `Entity` field that still has the code's value takes no edit while you edit the scene.
 
 ## Attach and run
 
@@ -588,8 +593,7 @@ the field as changed during play: when you stop, it goes back to its value from 
 
 The **Persist** panel lists what you pinned. When you stop, Conjure puts the pinned values into your scene as one
 undo step, **Persist from play**, with the number of values kept. Save the scene to keep them in its file. A field you
-pinned becomes this entity's own value, so the Inspector lists it while you edit too. [The editor
-tour](editor-tour.md) covers pins and the Persist panel in full.
+pinned becomes this entity's own value. [The editor tour](editor-tour.md) covers pins and the Persist panel in full.
 
 ## When something goes wrong
 
@@ -648,7 +652,9 @@ Fix the code and compile again, or stop and press Play again: both start the scr
 | What you see | Why | What to do |
 |---|---|---|
 | Nothing moves, and the Console warns that a `script class ... is not in the loaded assembly` | The script was not built, or its class was renamed. | Choose **Assets** > **Compile scripts**. After a rename, remove the script and attach the new name. |
-| The script's section is titled **Script**, not **Mover** | No build holding the class is loaded. | Compile your scripts. |
+| The script's section is titled **Script**, not **Mover**, and says **Not in the loaded build.** | No build holding the class is loaded. | Compile your scripts. |
+| The script's section says **Scripting is unavailable.** | Scripting could not start. | Check the Console for a scripting warning, and the .NET SDK. |
+| The script's section says **Not running.** while the game plays | The script has no running copy, so only this entity's own values are listed. | Check the Console, then stop and press Play again. |
 | Your scripts stopped running after you reopened the project | The editor does not load your last build when it opens a project. | Compile your scripts once after the project opens. |
 | Your change to the code makes no difference | The game runs the last build. | Save the file, then compile again. |
 | The keys do nothing | The Game panel does not have the focus. | Click inside the Game panel. |

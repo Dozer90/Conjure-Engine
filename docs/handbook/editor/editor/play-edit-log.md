@@ -63,7 +63,7 @@ class editor_context;
     <span class="k">const</span> <a href="../../engine/core/json/document/json-document.html">core::json::document</a> &amp;before,
     std::string_view pointer);</code></pre></div>
 
-<p>True when play changed the value at <code>pointer</code> (&quot;&quot; = the whole component, <code>same_as_edited</code>) of a component: the running form differs from the edited form there, or only one of them has it. One script entry (&quot;/scripts/1&quot;) compares as <code>same_as_edited</code> compares the scripts, and a script field the edited form leaves out compares with its class default.</p>
+<p>True when play changed the value at <code>pointer</code> (&quot;&quot; = the whole component, <code>same_as_edited</code>) of a component: the running form differs from the edited form there, or only one of them has it. One script entry (&quot;/scripts/1&quot;) compares as <code>same_as_edited</code> compares the scripts, and a script field the edited form leaves out compares with its class default, as a place inside such a field does with the same place there.</p>
 
 #### `same_as_edited` {#function-same-as-edited}
 

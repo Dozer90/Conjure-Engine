@@ -467,6 +467,46 @@ TEST_SUITE("scripting/script_fields") {
         CHECK_FALSE(is_value_compatible(script_field_kind::COUNT, script_field_kind::COUNT, root["i"]));
     }
 
+    TEST_CASE("field_value - the entity's own value where it fits the field, else the class default") {
+        const script_field_info speed = make_field("speed", script_field_kind::INT32, "5");
+        const core::json::document own = json(R"({"number": 7, "text": "seven"})");
+        CHECK(field_value(speed, own.root()["number"]).as_i64() == 7);
+        CHECK(field_value(speed, own.root()["text"]).as_i64() == 5);
+        CHECK(field_value(speed, own.root()["missing"]).as_i64() == 5);
+        // The class could not be created to read its defaults.
+        const script_field_info unknown = make_field("speed", script_field_kind::INT32, "null");
+        CHECK(field_value(unknown, own.root()["missing"]).is_null());
+        CHECK(field_value(unknown, own.root()["number"]).as_i64() == 7);
+    }
+
+    TEST_CASE("field_numbers - a real field's numbers are reals of its precision, any other value is copied") {
+        const core::json::document values = json(R"({
+            "whole": 5, "long": 0.12345678901234568, "wide": 0.10000000149011612,
+            "list": [1, 0.12345678901234568, null], "vector": [1, 2, 3], "infinite": "inf", "text": "words"
+        })");
+        const core::json::value root = values.root();
+        const script_field_info precise = make_field("precise", script_field_kind::DOUBLE, "0.0");
+        CHECK_FALSE(field_numbers(precise, root["whole"]).root().is_integer());
+        CHECK(field_numbers(precise, root["whole"]).root().as_f64() == 5.0);
+        CHECK(field_numbers(precise, root["long"]).root().as_f64() == 0.12345678901234568);
+        CHECK(field_numbers(precise, root["infinite"]).root().as_string() == "inf");
+        CHECK(field_numbers(precise, root["text"]).root().as_string() == "words");
+        const script_field_info list =
+          make_field("list", script_field_kind::LIST, "[]", script_field_kind::DOUBLE);
+        const core::json::document numbers = field_numbers(list, root["list"]);
+        REQUIRE(numbers.root().size() == 3);
+        CHECK_FALSE(numbers.root()[0].is_integer());
+        CHECK(numbers.root()[1].as_f64() == 0.12345678901234568);
+        CHECK(numbers.root()[2].is_null());
+        const script_field_info ratio = make_field("ratio", script_field_kind::FLOAT, "0.0");
+        CHECK_FALSE(field_numbers(ratio, root["whole"]).root().is_integer());
+        CHECK(field_numbers(ratio, root["wide"]).root().as_f64() == 0.1);
+        const script_field_info spatial = make_field("spatial", script_field_kind::VEC3, "[0,0,0]");
+        CHECK_FALSE(field_numbers(spatial, root["vector"]).root()[2].is_integer());
+        const script_field_info count = make_field("count", script_field_kind::INT32, "0");
+        CHECK(field_numbers(count, root["whole"]).root().is_integer());
+    }
+
     TEST_CASE("field_blob_writer - typed helpers produce the documented payloads") {
         std::array<u8, 256> buffer = {};
         field_blob_writer writer(buffer);

@@ -276,12 +276,14 @@ namespace {
 
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     /// <summary>
-    /// Makes a script class known to the runtime, so play mode runs live instances of it.
+    /// Makes a script class known to the runtime, so play mode runs live instances of it; 'code' is the JSON of every
+    /// field's class default.
     /// </summary>
     void register_script_class(
       editor_test::headless_editor &editor,
       std::string_view name,
-      std::initializer_list<std::pair<std::string_view, scripting::script_field_kind>> fields
+      std::initializer_list<std::pair<std::string_view, scripting::script_field_kind>> fields,
+      std::string_view code = "0"
     ) {
         scripting::script_runtime *runtime = editor.context().scripting();
         REQUIRE(runtime != nullptr);
@@ -293,7 +295,7 @@ namespace {
             info.name = std::string(field);
             info.hash = scripting::script_name_hash(field);
             info.kind = kind;
-            info.defaultValue = core::json::document::parse("0").value();
+            info.defaultValue = core::json::document::parse(code).value();
             type.fields.push_back(std::move(info));
         }
         type.sort_fields();
@@ -885,6 +887,63 @@ TEST_SUITE("editor/ui/panels/persist_panel") {
         CHECK(persist_panel::before_summary(editor.context(), pins(editor)[1]) == "0");
         CHECK(summary_of(editor, 0) == "5");
         CHECK(summary_of(editor, 1) == "0.5");
+        (void) editor.ok("play.stop");
+    }
+#endif
+
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    TEST_CASE("regression - #421 one component of a script's unset vector reads its class default before play") {
+        editor_test::headless_editor editor = {};
+        register_script_class(
+          editor,
+          "Game.Aimed",
+          {{"heading", scripting::script_field_kind::VEC3}},
+          "[1.5, 2.5, 3.5]"
+        );
+        const std::string aimed = editor.create_entity("Aimed");
+        (void) editor.ok("script.attach", args({{"entity", aimed}, {"className", "Game.Aimed"}}));
+        (void) editor.ok("play.start");
+        editor.pump(2);
+        pin(editor, args({{"entity", aimed}, {"path", "script.scripts[0].fields.heading[1]"}}));
+        REQUIRE(pins(editor).size() == 1);
+        CHECK(persist_panel::before_summary(editor.context(), pins(editor)[0]) == "2.5");
+        // Unchanged, like the field it is a part of.
+        CHECK(editor.context().play().changed_by(pins(editor)[0]) == edit_origin::NONE);
+        (void) editor.ok("component.set", args({
+          {"entity", aimed},
+          {"path", "script.scripts[0].fields.heading"},
+          {"value", core::json::document::parse("[1.5, 4.5, 3.5]").value()},
+        }));
+        editor.pump(1);
+        CHECK(persist_panel::before_summary(editor.context(), pins(editor)[0]) == "2.5");
+        CHECK(summary_of(editor, 0) == "4.5");
+        CHECK(editor.context().play().changed_by(pins(editor)[0]) != edit_origin::NONE);
+        (void) editor.ok("play.stop");
+    }
+#endif
+
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    TEST_CASE("persist_panel - a script value that does not fit its field reads the class default before play") {
+        editor_test::headless_editor editor = {};
+        register_script_class(editor, "Game.Counter", {{"count", scripting::script_field_kind::INT32}});
+        const std::string counter = editor.create_entity("Counter");
+        // As left by a field whose type changed in the code: the script starts with the default.
+        (void) editor.ok("script.attach", args({
+          {"entity", counter},
+          {"className", "Game.Counter"},
+          {"fields", args({{"count", "many"}})},
+        }));
+        (void) editor.ok("play.start");
+        editor.pump(2);
+        const std::string count = "script.scripts[0].fields.count";
+        pin(editor, args({{"entity", counter}, {"path", count}}));
+        REQUIRE(pins(editor).size() == 1);
+        // Nothing changed it: the running script holds the default it started with.
+        CHECK(persist_panel::before_summary(editor.context(), pins(editor)[0]) == "0");
+        CHECK(editor.context().play().changed_by(pins(editor)[0]) == edit_origin::NONE);
+        (void) editor.ok("component.set", args({{"entity", counter}, {"path", count}, {"value", 5}}));
+        editor.pump(1);
+        CHECK(editor.context().play().changed_by(pins(editor)[0]) != edit_origin::NONE);
         (void) editor.ok("play.stop");
     }
 #endif

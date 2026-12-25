@@ -2327,7 +2327,10 @@ date below, and since then the approved editor, not the mockup, is the reference
   - the panel begins flush (`panel_shell::set_flush`, no window padding), so its sections fill across it; a row is keyed
     by its JSON pointer and a nested struct or list is a group of rows, a list closed at first ("2 items");
   - a script's entry is a section of its own, titled by its class with its namespace as the tag ("Script" for a class
-    the runtime does not know); its class, hash and started flag are no rows (no values);
+    the runtime does not know); its class, hash and started flag are no rows (no values); its rows are the fields of the
+    class, stopped as in play (2026-12-26, #421), and two caption lines above them say why some are missing: "Not in the
+    loaded build." / "Choose Assets > Compile scripts.", "Scripting is unavailable." / "The Console says why.", and in
+    play "Not running." / "Only its own values are listed.";
   - a script section's pin keeps that script's values (`scripts[i].fields`) and its Remove that script alone
     (`component.set`, `component.remove` for the last), its Copy as JSON that script alone (a one-script component): the
     whole script component's pin has no place in the panel;

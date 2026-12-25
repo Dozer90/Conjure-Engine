@@ -422,6 +422,96 @@ namespace {
         CONJURE_REQUIRE_OK(classes.stage_class(std::move(type)));
         classes.commit_staging();
     }
+
+    /// <summary>
+    /// A field of a script class as its code declares it: 'code' is the default's JSON, "" for a class whose
+    /// constructor failed (no default known).
+    /// </summary>
+    struct declared_field {
+        std::string_view name = {};
+        scripting::script_field_kind kind = scripting::script_field_kind::INT32;
+        std::string_view code = "0";
+        bool hidden = false;                    // [HideInInspector]
+        scripting::script_field_kind element = scripting::script_field_kind::INT32;     // LIST only
+    };
+
+    [[nodiscard]] scripting::script_class_info declared_class(
+      std::string_view name,
+      std::initializer_list<declared_field> fields
+    ) {
+        scripting::script_class_info type = {};
+        type.fullName = std::string(name);
+        type.hash = scripting::script_name_hash(name);
+        for (const declared_field &field : fields) {
+            scripting::script_field_info info = {};
+            info.name = std::string(field.name);
+            info.hash = scripting::script_name_hash(field.name);
+            info.kind = field.kind;
+            info.elementKind = field.element;
+            info.defaultValue = core::json::document::parse(field.code.empty() ? "null" : field.code).value();
+            if (field.hidden) {
+                info.meta = core::json::object({{"hidden", true}});
+            }
+            type.fields.push_back(std::move(info));
+        }
+        return type;
+    }
+
+    /// <summary>
+    /// Makes these script classes, and only these, the loaded build's, as compiling the scripts does.
+    /// </summary>
+    void load_script_classes(
+      editor_test::headless_editor &editor,
+      std::initializer_list<scripting::script_class_info> types
+    ) {
+        scripting::script_runtime *runtime = editor.context().scripting();
+        REQUIRE(runtime != nullptr);
+        scripting::script_class_registry &classes = runtime->classes_mutable();
+        classes.begin_staging();
+        for (const scripting::script_class_info &type : types) {
+            CONJURE_REQUIRE_OK(classes.stage_class(type));
+        }
+        classes.commit_staging();
+    }
+
+    /// <summary>
+    /// The fields the entity's nth script holds itself, as component.get answers them.
+    /// </summary>
+    [[nodiscard]] core::json::document own_fields(
+      editor_test::headless_editor &editor,
+      const std::string &guid,
+      usize index = 0
+    ) {
+        const core::json::document got =
+          editor.ok("component.get", core::json::object({{"entity", guid}, {"path", "script"}}));
+        return core::json::document::from_value(got.root()["value"]["scripts"][index]["fields"]);
+    }
+
+    /// <summary>
+    /// The names of the rows a script's section lists, in their order.
+    /// </summary>
+    [[nodiscard]] std::vector<std::string> script_row_names(std::string_view section) {
+        std::vector<std::string> names = {};
+        bool within = false;
+        for (const kit::record_item &item : record().items()) {
+            if (item.kind == kit::widget_kind::SECTION) {
+                within = record().key_of(item) == section;
+            } else if (within && item.kind == kit::widget_kind::PROPERTY_ROW) {
+                const std::string_view key = record().key_of(item);
+                names.emplace_back(key.substr(key.rfind('/') + 1));
+            }
+        }
+        return names;
+    }
+
+    /// <summary>
+    /// True when the last frame drew this text as a label.
+    /// </summary>
+    [[nodiscard]] bool label_shown(std::string_view text) {
+        return std::ranges::any_of(record().items(), [text](const kit::record_item &item) {
+            return item.kind == kit::widget_kind::LABEL && text_of(item) == text;
+        });
+    }
 #endif
 
     void move_to(editor_test::headless_editor &editor, const std::string &guid, f32 x, f32 y, f32 z) {
@@ -2178,6 +2268,462 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         activate(editor, panel, scope, header_pin(SCRIPT_SECTION));
         CHECK(pins(editor).empty());
         (void) editor.ok("play.stop");
+    }
+#endif
+
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    TEST_CASE("regression - #421 a stopped script lists every field of its class, at the code's default") {
+        using kind = scripting::script_field_kind;
+        editor_test::headless_editor editor = {};
+        load_script_classes(editor, {declared_class("Game.Swing", {
+          {"Width", kind::FLOAT, "2.5"},
+          {"TurnDegreesPerSecond", kind::FLOAT, "90"},
+          {"Title", kind::STRING, "\"Swing\""},
+        })});
+        const std::string guid = editor.create_entity("Swinging");
+        (void) editor.ok("script.attach", core::json::object({{"entity", guid}, {"className", "Game.Swing"}}));
+        (void) editor.ok("scene.save");
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        const u64 revision = editor.context().revision();
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        const std::vector<std::string> listed = {"Title", "TurnDegreesPerSecond", "Width"};
+        CHECK(script_row_names(SCRIPT_SECTION) == listed);
+        CHECK_FALSE(label_shown("No fields."));
+        CHECK_FALSE(label_shown("Not in the loaded build."));
+        CHECK(text_of(number_in(SCRIPT_SECTION, "/scripts/0/fields/TurnDegreesPerSecond", 0)) == "90");
+        CHECK(text_of(number_in(SCRIPT_SECTION, "/scripts/0/fields/Width", 0)) == "2.5");
+        // Listing them is not an edit: the entity still holds none of them.
+        CHECK(own_fields(editor, guid).root().size() == 0);
+        CHECK(editor.context().revision() == revision);
+        CHECK_FALSE(editor.context().scene_dirty());
+
+        // An edit makes that one value the entity's own, undo takes it back.
+        const u32 width = number_in(SCRIPT_SECTION, "/scripts/0/fields/Width", 0).id;
+        type_into(editor, panel, scope, width, "4");
+        REQUIRE(own_fields(editor, guid).root().size() == 1);
+        CHECK(own_fields(editor, guid).root()["Width"].as_f64() == 4.0);
+        // Back at the default by hand, it stays the entity's own.
+        type_into(editor, panel, scope, width, "2.5");
+        REQUIRE(own_fields(editor, guid).root().size() == 1);
+        CHECK(own_fields(editor, guid).root()["Width"].as_f64() == 2.5);
+        (void) editor.ok("history.undo");
+        (void) editor.ok("history.undo");
+        CHECK(own_fields(editor, guid).root().size() == 0);
+
+        // Playing lists the same rows in the same order.
+        (void) editor.ok("play.start");
+        editor.pump(2);
+        draw(editor, panel, scope);
+        CHECK(script_row_names(SCRIPT_SECTION) == listed);
+        (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("regression - #421 a script's unset fields follow the code after a compile, its own values stay") {
+        using kind = scripting::script_field_kind;
+        editor_test::headless_editor editor = {};
+        load_script_classes(editor, {declared_class("Game.Mover", {
+          {"Speed", kind::INT32, "5"},
+          {"Steps", kind::INT32, "3"},
+        })});
+        const std::string guid = editor.create_entity("Moving");
+        (void) editor.ok("script.attach", core::json::object({
+          {"entity", guid},
+          {"className", "Game.Mover"},
+          {"fields", core::json::object({{"Speed", 8}})},
+        }));
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        const auto shown = [](std::string_view name) {
+            return std::string(text_of(number_in(SCRIPT_SECTION, std::format("/scripts/0/fields/{}", name), 0)));
+        };
+        CHECK(shown("Speed") == "8");
+        CHECK(shown("Steps") == "3");
+        // Both defaults change in the code, and it gets a third field.
+        load_script_classes(editor, {declared_class("Game.Mover", {
+          {"Speed", kind::INT32, "6"},
+          {"Steps", kind::INT32, "4"},
+          {"Added", kind::INT32, "1"},
+        })});
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        CHECK(script_row_names(SCRIPT_SECTION) == std::vector<std::string>{"Added", "Speed", "Steps"});
+        CHECK(shown("Speed") == "8");
+        CHECK(shown("Steps") == "4");
+        CHECK(shown("Added") == "1");
+        // Speed becomes a text in the code: the number the entity holds does not fit it, so the game reads the default.
+        load_script_classes(editor, {declared_class("Game.Mover", {{"Speed", kind::STRING, "\"fast\""}})});
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        const kit::record_item *speed = row_in(SCRIPT_SECTION, "/scripts/0/fields/Speed");
+        REQUIRE(speed != nullptr);
+        const kit::record_item *text = inside(kit::widget_kind::TEXT_FIELD, speed->bounds);
+        REQUIRE(text != nullptr);
+        CHECK(text_of(*text) == "fast");
+        CHECK(own_fields(editor, guid).root()["Speed"].as_i64() == 8);
+    }
+
+    TEST_CASE("regression - #421 a script whose class is not loaded lists its own values and says why") {
+        using kind = scripting::script_field_kind;
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Scripted");
+        (void) editor.ok("script.attach", core::json::object({
+          {"entity", guid},
+          {"className", "Game.Gone"},
+          {"fields", core::json::object({{"speed", 2}})},
+        }));
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        CHECK(script_row_names(SCRIPT_SECTION) == std::vector<std::string>{"speed"});
+        CHECK(label_shown("Not in the loaded build."));
+        CHECK(label_shown("Choose Assets > Compile scripts."));
+        CHECK_FALSE(label_shown("No fields."));
+        // Compiled: its fields are there and the note is gone.
+        load_script_classes(editor, {declared_class("Game.Gone", {
+          {"speed", kind::INT32, "1"},
+          {"count", kind::INT32, "7"},
+        })});
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        CHECK(script_row_names(SCRIPT_SECTION) == std::vector<std::string>{"count", "speed"});
+        CHECK_FALSE(label_shown("Not in the loaded build."));
+        // Without a script runtime, compiling would not help.
+        editor.context().scripting()->shutdown();
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        CHECK(label_shown("Scripting is unavailable."));
+        CHECK_FALSE(label_shown("Not in the loaded build."));
+        CHECK_FALSE(label_shown("Choose Assets > Compile scripts."));
+    }
+
+    TEST_CASE("inspector_panel - No fields. is what a script without a field to list says") {
+        editor_test::headless_editor editor = {};
+        load_script_classes(editor, {
+          declared_class("Game.Empty", {}),
+          declared_class("Game.Secret", {{"inner", scripting::script_field_kind::INT32, "1", true}}),
+        });
+        const std::string guid = editor.create_entity("Scripted");
+        std::string_view name = {};
+        SUBCASE("a class without fields") {
+            name = "Game.Empty";
+        }
+        SUBCASE("a class that hides its only one") {
+            name = "Game.Secret";
+        }
+        (void) editor.ok(
+          "script.attach",
+          core::json::object({{"entity", guid}, {"className", std::string(name)}})
+        );
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        CHECK(script_row_names(SCRIPT_SECTION).empty());
+        CHECK(label_shown("No fields."));
+        (void) editor.ok("play.start");
+        editor.pump(2);
+        draw(editor, panel, scope);
+        CHECK(script_row_names(SCRIPT_SECTION).empty());
+        CHECK(label_shown("No fields."));
+        (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("regression - #421 a [HideInInspector] field of a script is listed neither stopped nor playing") {
+        using kind = scripting::script_field_kind;
+        editor_test::headless_editor editor = {};
+        load_script_classes(editor, {declared_class("Game.Mover", {
+          {"secret", kind::INT32, "1", true},
+          {"speed", kind::INT32, "5"},
+        })});
+        const std::string guid = editor.create_entity("Moving");
+        // Held by the entity, it is hidden all the same.
+        (void) editor.ok("script.attach", core::json::object({
+          {"entity", guid},
+          {"className", "Game.Mover"},
+          {"fields", core::json::object({{"secret", 2}})},
+        }));
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        CHECK(script_row_names(SCRIPT_SECTION) == std::vector<std::string>{"speed"});
+        // An edit of another field leaves it as it is.
+        type_into(editor, panel, scope, number_in(SCRIPT_SECTION, "/scripts/0/fields/speed", 0).id, "6");
+        CHECK(own_fields(editor, guid).root()["secret"].as_i64() == 2);
+        CHECK(own_fields(editor, guid).root()["speed"].as_i64() == 6);
+        (void) editor.ok("play.start");
+        editor.pump(2);
+        draw(editor, panel, scope);
+        REQUIRE(own_fields(editor, guid).root().contains("secret"));
+        CHECK(script_row_names(SCRIPT_SECTION) == std::vector<std::string>{"speed"});
+        (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("regression - #421 a whole number in a script's double field is edited as a double") {
+        using kind = scripting::script_field_kind;
+        editor_test::headless_editor editor = {};
+        load_script_classes(editor, {declared_class("Game.Precise", {
+          {"held", kind::DOUBLE},
+          {"unset", kind::DOUBLE, "5"},
+        })});
+        const std::string guid = editor.create_entity("Precise");
+        (void) editor.ok("script.attach", core::json::object({
+          {"entity", guid},
+          {"className", "Game.Precise"},
+          {"fields", core::json::object({{"held", 5}})},
+        }));
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        for (const std::string_view name : {"held", "unset"}) {
+            CAPTURE(name);
+            const std::string row = std::format("/scripts/0/fields/{}", name);
+            type_into(editor, panel, scope, number_in(SCRIPT_SECTION, row, 0).id, "5.123456789012");
+            // Every digit: neither a whole number's field nor one of single precision.
+            CHECK(own_fields(editor, guid).root()[name].as_f64() == 5.123456789012);
+        }
+    }
+
+    TEST_CASE("regression - #421 a script's list has a row per element, and an edit of one leaves the others exact") {
+        using kind = scripting::script_field_kind;
+        editor_test::headless_editor editor = {};
+        load_script_classes(editor, {declared_class("Game.Lists", {
+          {"counts", kind::LIST, "[3, 5, 8]", false, kind::INT32},
+          {"path", kind::LIST, "[[0.5, 1.5, 2.5], [3.5, 4.5, 5.5]]", false, kind::VEC3},
+          {"weights", kind::LIST, "[0.123456789012, 5]", false, kind::DOUBLE},
+        })});
+        const std::string guid = editor.create_entity("Listed");
+        (void) editor.ok("script.attach", core::json::object({{"entity", guid}, {"className", "Game.Lists"}}));
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        const auto place = [](std::string_view rest) { return std::format("/scripts/0/fields/{}", rest); };
+        // Two or three numbers are no vector where the class says it is a list; a Vector3 in a list still is one.
+        for (const std::string_view list : {"counts", "path", "weights"}) {
+            CAPTURE(list);
+            CHECK(in_section(SCRIPT_SECTION, kit::widget_kind::PROPERTY_GROUP, place(list)) != nullptr);
+            CHECK(row_in(SCRIPT_SECTION, place(list)) == nullptr);
+        }
+        CHECK(text_of(number_in(SCRIPT_SECTION, place("path/1"), 2)) == "5.5");
+
+        drag_number(editor, panel, scope, number_in(SCRIPT_SECTION, place("counts/0"), 0));
+        core::json::document own = own_fields(editor, guid);
+        REQUIRE(own.root()["counts"].size() == 3);
+        CHECK(own.root()["counts"][0].is_integer());
+        CHECK(own.root()["counts"][0].as_i64() > 3);
+        CHECK(own.root()["counts"][1].is_integer());
+        CHECK(own.root()["counts"][1].as_i64() == 5);
+        CHECK(own.root()["counts"][2].is_integer());
+        CHECK(own.root()["counts"][2].as_i64() == 8);
+
+        type_into(editor, panel, scope, number_in(SCRIPT_SECTION, place("weights/1"), 0).id, "6.123456789012");
+        own = own_fields(editor, guid);
+        REQUIRE(own.root()["weights"].size() == 2);
+        CHECK(own.root()["weights"][0].as_f64() == 0.123456789012);
+        CHECK(own.root()["weights"][1].as_f64() == 6.123456789012);
+
+        type_into(editor, panel, scope, number_in(SCRIPT_SECTION, place("path/1"), 1).id, "7.25");
+        own = own_fields(editor, guid);
+        CHECK(own.root()["path"] == core::json::document::parse("[[0.5, 1.5, 2.5], [3.5, 7.25, 5.5]]").value().root());
+    }
+
+    TEST_CASE("regression - #421 a script's int takes no number outside an int's range, alone and in a list") {
+        using kind = scripting::script_field_kind;
+        editor_test::headless_editor editor = {};
+        load_script_classes(editor, {declared_class("Game.Ranges", {
+          {"big", kind::INT64, "1"},
+          {"count", kind::INT32, "1"},
+          {"counts", kind::LIST, "[1, 2]", false, kind::INT32},
+          {"mode", kind::ENUM, "1"},
+        })});
+        const std::string guid = editor.create_entity("Ranged");
+        (void) editor.ok("script.attach", core::json::object({{"entity", guid}, {"className", "Game.Ranges"}}));
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        for (const std::string_view name : {"big", "count", "counts/1", "mode"}) {
+            const std::string row = std::format("/scripts/0/fields/{}", name);
+            type_into(editor, panel, scope, number_in(SCRIPT_SECTION, row, 0).id, "5000000000");
+        }
+        const core::json::document own = own_fields(editor, guid);
+        CHECK(own.root()["big"].as_i64() == 5000000000);
+        CHECK(own.root()["count"].as_i64() == 2147483647);
+        CHECK(own.root()["counts"][0].as_i64() == 1);
+        CHECK(own.root()["counts"][1].as_i64() == 2147483647);
+        CHECK(own.root()["mode"].as_i64() == 2147483647);
+    }
+
+    TEST_CASE("regression - #421 an unset list of a script shows no change dot in play until an element changes") {
+        using kind = scripting::script_field_kind;
+        editor_test::headless_editor editor = {};
+        load_script_classes(editor, {declared_class("Game.Named", {
+          {"names", kind::LIST, R"(["first", "second"])", false, kind::STRING},
+        })});
+        const std::string guid = editor.create_entity("Named");
+        (void) editor.ok("script.attach", core::json::object({{"entity", guid}, {"className", "Game.Named"}}));
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        const auto dot = [](kit::widget_kind row, std::string_view key) {
+            const kit::record_item *found = in_section(SCRIPT_SECTION, row, key);
+            REQUIRE_MESSAGE(found != nullptr, key);
+            return inside(kit::widget_kind::DOT, found->bounds) != nullptr;
+        };
+        (void) editor.ok("play.start");
+        editor.pump(2);
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        REQUIRE(own_fields(editor, guid).root()["names"].size() == 2);
+        CHECK_FALSE(dot(kit::widget_kind::PROPERTY_GROUP, "/scripts/0/fields/names"));
+        CHECK_FALSE(dot(kit::widget_kind::PROPERTY_ROW, "/scripts/0/fields/names/0"));
+        CHECK_FALSE(dot(kit::widget_kind::PROPERTY_ROW, "/scripts/0/fields/names/1"));
+        (void) editor.ok("component.set", core::json::object({
+          {"entity", guid},
+          {"path", "script.scripts[0].fields.names"},
+          {"value", core::json::array({"first", "last"})},
+        }));
+        editor.pump(1);
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        CHECK_FALSE(dot(kit::widget_kind::PROPERTY_ROW, "/scripts/0/fields/names/0"));
+        CHECK(dot(kit::widget_kind::PROPERTY_ROW, "/scripts/0/fields/names/1"));
+        (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("regression - #421 a script's default Entity and a default that is not known take no edit") {
+        using kind = scripting::script_field_kind;
+        editor_test::headless_editor editor = {};
+        load_script_classes(editor, {declared_class("Game.Follower", {
+          {"broken", kind::INT32, ""},
+          {"speed", kind::INT32, "5"},
+          {"target", kind::ENTITY, "0"},
+        })});
+        const std::string guid = editor.create_entity("Following");
+        (void) editor.ok("script.attach", core::json::object({{"entity", guid}, {"className", "Game.Follower"}}));
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        CHECK(script_row_names(SCRIPT_SECTION) == std::vector<std::string>{"broken", "speed", "target"});
+        const kit::record_item &target = number_in(SCRIPT_SECTION, "/scripts/0/fields/target", 0);
+        CHECK(target.fill == kit::colour_token::CLEAR);
+        CHECK(number_in(SCRIPT_SECTION, "/scripts/0/fields/speed", 0).fill == kit::colour_token::SUNKEN);
+        type_into(editor, panel, scope, target.id, "42");
+        CHECK(own_fields(editor, guid).root().size() == 0);
+        const kit::record_item *broken = row_in(SCRIPT_SECTION, "/scripts/0/fields/broken");
+        REQUIRE(broken != nullptr);
+        CHECK(inside(kit::widget_kind::NUMBER_FIELD, broken->bounds) == nullptr);
+        // An Entity the entity holds itself is edited as before.
+        (void) editor.ok("component.set", core::json::object({
+          {"entity", guid},
+          {"path", "script.scripts[0].fields"},
+          {"value", core::json::object({{"target", 0}})},
+        }));
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        CHECK(number_in(SCRIPT_SECTION, "/scripts/0/fields/target", 0).fill == kit::colour_token::SUNKEN);
+    }
+
+    TEST_CASE("regression - #421 an edit of one script leaves what the entity's other script holds") {
+        using kind = scripting::script_field_kind;
+        editor_test::headless_editor editor = {};
+        load_script_classes(editor, {
+          declared_class("Game.First", {{"speed", kind::INT32, "5"}, {"steps", kind::INT32, "3"}}),
+          declared_class("Game.Second", {{"count", kind::INT32, "7"}, {"size", kind::INT32, "9"}}),
+        });
+        const std::string guid = editor.create_entity("Scripted");
+        (void) editor.ok("script.attach", core::json::object({
+          {"entity", guid},
+          {"className", "Game.First"},
+          {"fields", core::json::object({{"speed", 6}})},
+        }));
+        (void) editor.ok("script.attach", core::json::object({{"entity", guid}, {"className", "Game.Second"}}));
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        constexpr std::string_view SECOND = "conjure.scripting.script_component[1]";
+        type_into(editor, panel, scope, number_in(SECOND, "/scripts/1/fields/count", 0).id, "8");
+        CHECK(own_fields(editor, guid, 0) == core::json::object({{"speed", 6}}));
+        CHECK(own_fields(editor, guid, 1) == core::json::object({{"count", 8}}));
+    }
+
+    TEST_CASE("regression - #421 a script that does not run in play lists its own values, each with a pin that works") {
+        using kind = scripting::script_field_kind;
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Still");
+        (void) editor.ok("script.attach", core::json::object({
+          {"entity", guid},
+          {"className", "Game.Mover"},
+          {"fields", core::json::object({{"speed", 6}})},
+        }));
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        // Play starts without the class, so the script gets no instance; its class is known only after that.
+        (void) editor.ok("play.start");
+        editor.pump(2);
+        load_script_classes(editor, {declared_class("Game.Mover", {
+          {"speed", kind::INT32, "5"},
+          {"steps", kind::INT32, "3"},
+        })});
+        // Play added no field to the one the entity holds.
+        REQUIRE(own_fields(editor, guid).root().size() == 1);
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        CHECK(script_row_names(SCRIPT_SECTION) == std::vector<std::string>{"speed"});
+        CHECK(label_shown("Not running."));
+        CHECK(label_shown("Only its own values are listed."));
+        alt_click_row(editor, panel, scope, SCRIPT_SECTION, "/scripts/0/fields/speed");
+        REQUIRE(pins(editor).size() == 1);
+        CHECK(pins(editor)[0].pointer == "/scripts/0/fields/speed");
+        (void) editor.ok("play.stop");
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        CHECK(script_row_names(SCRIPT_SECTION) == std::vector<std::string>{"speed", "steps"});
+        CHECK_FALSE(label_shown("Not running."));
     }
 #endif
 

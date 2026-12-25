@@ -15,9 +15,11 @@
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     #include "conjure/scripting/script_class_registry.h"
     #include "conjure/scripting/script_component.h"
+    #include "conjure/scripting/script_fields.h"
     #include "conjure/scripting/script_runtime.h"
 #endif
 
+#include <algorithm>
 #include <array>
 #include <utility>
 
@@ -160,6 +162,21 @@ namespace conjure::editor {
         }
 
         /// <summary>
+        /// True when a script's field holds 'live' while its edited form holds 'own' for it (invalid: none): the same
+        /// value, or the one the script started with, which is the class default where 'own' does not fit the field.
+        /// </summary>
+        [[nodiscard]] bool same_script_field(
+          const scripting::script_field_info *field,
+          const core::json::value &live,
+          const core::json::value &own
+        ) {
+            if (own.is_valid() && same_json_value(live, own)) {
+                return true;
+            }
+            return field != nullptr && same_json_value(live, scripting::field_value(*field, own));
+        }
+
+        /// <summary>
         /// One script entry of the running component against the same entry of the edited form. The running one carries
         /// its started and created flags (runtime state, not values) and every field of its class; the edited form
         /// holds only the fields set while editing, so a field it leaves out compares with the class default.
@@ -194,15 +211,9 @@ namespace conjure::editor {
                 for (const core::json::member field : liveFields.members()) {
                     const core::json::value set =
                       beforeFields.is_object() ? beforeFields[field.key] : core::json::value();
-                    if (set.is_valid()) {
-                        if (!same_json_value(field.item, set)) {
-                            return false;
-                        }
-                        continue;
-                    }
                     const scripting::script_field_info *info = type != nullptr ? type->find_field(field.key) : nullptr;
                     // A class the runtime does not know has no running instance to add fields: nothing to compare.
-                    if (info != nullptr && !same_json_value(field.item, info->defaultValue.root())) {
+                    if ((set.is_valid() || info != nullptr) && !same_script_field(info, field.item, set)) {
                         return false;
                     }
                 }
@@ -234,10 +245,19 @@ namespace conjure::editor {
         }
 
         /// <summary>
-        /// The script entry index and field name of a pointer to a script's field ("/scripts/1/fields/speed" is 1 and
-        /// "speed"); nullopt for any other pointer.
+        /// A place in a script's field: "/scripts/1/fields/path/2/0" is 'inside' "/2/0" of the field "path" of
+        /// script 1.
         /// </summary>
-        [[nodiscard]] std::optional<std::pair<usize, std::string_view>> script_field_of(std::string_view pointer) {
+        struct script_field_pointer {
+            usize script = 0;
+            std::string_view field = {};
+            std::string_view inside = {};       // "" for the field itself
+        };
+
+        /// <summary>
+        /// The script's field a pointer names or points into; nullopt for any other pointer.
+        /// </summary>
+        [[nodiscard]] std::optional<script_field_pointer> script_field_of(std::string_view pointer) noexcept {
             constexpr std::string_view SCRIPTS = "/scripts/";
             constexpr std::string_view FIELDS = "/fields/";
             if (!pointer.starts_with(SCRIPTS)) {
@@ -255,11 +275,12 @@ namespace conjure::editor {
                 }
                 index = index * 10 + static_cast<usize>(digit - '0');
             }
-            const std::string_view field = rest.substr(slash + FIELDS.size());
-            if (field.empty() || field.find('/') != std::string_view::npos) {
+            const std::string_view tail = rest.substr(slash + FIELDS.size());
+            const usize inside = std::min(tail.find('/'), tail.size());
+            if (inside == 0) {
                 return std::nullopt;
             }
-            return std::make_pair(index, field);
+            return script_field_pointer{index, tail.substr(0, inside), tail.substr(inside)};
         }
 #endif
     }
@@ -635,12 +656,26 @@ namespace conjure::editor {
             // One script entry compares as the whole component's scripts do.
             return !same_script(context, now, then);
         }
-        if (component == scripting::SCRIPT_COMPONENT_NAME && !then.is_valid()) {
+        if (component == scripting::SCRIPT_COMPONENT_NAME) {
             if (const auto field = script_field_of(pointer); field.has_value()) {
-                const core::json::value entry = before.root()["scripts"][field->first];
+                const core::json::value entry = before.root()["scripts"][field->script];
                 const scripting::script_class_info *type = class_of(context, entry);
-                const scripting::script_field_info *info = type != nullptr ? type->find_field(field->second) : nullptr;
-                return info != nullptr && now.is_valid() && !same_json_value(now, info->defaultValue.root());
+                const scripting::script_field_info *info = type != nullptr ? type->find_field(field->field) : nullptr;
+                if (!now.is_valid()) {
+                    return then.is_valid();
+                }
+                if (field->inside.empty() || info == nullptr) {
+                    return (then.is_valid() || info != nullptr) && !same_script_field(info, now, then);
+                }
+                // Inside the field: against the same place in what the entity holds, or in the whole value the script
+                // started with.
+                if (then.is_valid() && same_json_value(now, then)) {
+                    return false;
+                }
+                const core::json::document started =
+                  core::json::document::from_value(scripting::field_value(*info, entry["fields"][field->field]));
+                const core::json::value there = started.at_pointer(field->inside);
+                return !there.is_valid() || !same_json_value(now, there);
             }
         }
 #else
