@@ -578,11 +578,11 @@ namespace conjure::editor::help {
         {"audio", "master_gain",
           "The volume of the whole game, from 0 (silent) to 2 (double). Applies when the project opens next."},
         {"audio", "doppler_factor",
-          "How much movement changes a sound's pitch, from 0 (not at all) to 10. It has no effect yet, as the engine "
-          "doesn't measure how fast sounds move."},
+          "How much movement changes a sound's pitch, from 0 (not at all) to 10. Applies when the project opens "
+          "next."},
         {"audio", "speed_of_sound",
-          "How fast sound travels, in metres per second, always above 0. Only the Doppler effect uses it, which has "
-          "no effect yet, as the engine doesn't measure how fast sounds move."},
+          "How fast sound travels, in metres per second, always above 0. Only the Doppler effect uses it. "
+          "Applies when the project opens next."},
         {"audio", "groups",
           "The mix groups sounds can play through, each with its volume and the group it belongs to. Applies when "
           "the project opens next."},

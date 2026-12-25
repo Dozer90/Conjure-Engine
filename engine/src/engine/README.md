@@ -494,11 +494,11 @@ renderer runs, its `render_frame` verdict is replaced for the next `frames` fram
   (R53) and the scene `layers` list.
 - The renderer and audio component types are registered into the ECS whenever the libraries are compiled,
   even with rendering or audio disabled, so a headless server still loads scenes that carry them.
-- `audio_subsystem` owns the retained voices of `audio_source` components. It keeps an `entity -> voice_id`
-  record and releases a voice when it ends, when a `PLAY` request replaces it and when the component or entity
-  goes (a `REMOVED` observer). When the mixer steals a voice, sync remembers its one-shot emitter until the
-  end of the next frame that runs simulation. A paused frame keeps the emitter, but a single step or a
-  forced fixed step can retire it. A pending play request, a restart or removal of the source protects
+- `audio_subsystem` owns the retained voices of `audio_source` components. It keeps each entity's voice and
+  motion sample and releases a voice when it ends, when a `PLAY` request replaces it and when the component
+  or entity goes (a `REMOVED` observer). When the mixer steals a voice, sync remembers its one-shot emitter
+  until the end of the next frame that runs simulation. A paused frame keeps the emitter, but a single step or
+  a forced fixed step can retire it. A pending play request, a restart or removal of the source protects
   its entity from that cleanup. A component whose `handle` names a voice its entity does not own is a copy (duplicate,
   prefab, restored snapshot). It starts fresh so it cannot act on the original's voice (code sweep F144).
   SYNC releases a source's voice and clears playback if the component, its object or any parent is off.
@@ -514,6 +514,10 @@ renderer runs, its `render_frame` verdict is replaced for the next `frames` fram
   While editing, including after Stop, the same scene stays silent and the warning waits for the next Play.
   An eligible listener supplies its own pose and gain. Removing all listeners restores the state saved
   before muting.
+  The mixer gets the spatial sources' and listener's velocities from successive drawn positions per simulated
+  second. A new voice or listener, the first frame after a pause and speeds above 343 m/s start a fresh sample
+  with zero velocity. During a pause, pan and distance still follow the drawn positions while Doppler keeps the
+  last velocities. The mixer applies the configured Doppler factor and speed of sound to that motion (#403).
 - `ecs_module_consumer` keeps trivially copyable columns in place across a reload instead of snapshotting
   them: component ids are stable per name and a layout change is refused at `validate()`. `validate()` also
   refuses (`REGISTRATION_CONFLICT`) a system whose name its phase already holds in the scheduler or that the
