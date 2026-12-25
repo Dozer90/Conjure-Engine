@@ -41,7 +41,8 @@ enum class component_flags : u32 {
     TRIVIAL = 1 << 1,          // memcpy relocate/copy, no destructor
     DYNAMIC = 1 << 2,          // registered at runtime (C#), fields described by data
     TRANSIENT = 1 << 3,        // never serialised, no reflection required
-    EDITOR_HIDDEN = 1 << 4     // internal types (unresolved_components); area H calls this INTERNAL
+    EDITOR_HIDDEN = 1 << 4,    // internal types (unresolved_components); area H calls this INTERNAL
+    SWITCHABLE = 1 << 5        // an entity can hold it switched off (world::set_component_enabled)
 };
 ```
 
@@ -92,6 +93,7 @@ struct type_info;
 | <a id="variable-MAX_COMPONENT_ALIGNMENT"></a><code>MAX_COMPONENT_ALIGNMENT</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../core/types.html#symbol-u32">u32</a></code> | <code class="signature"><span class="mi">64</span></code> | Strictest component alignment accepted. |
 | <a id="variable-MAX_COMPONENT_SIZE"></a><code>MAX_COMPONENT_SIZE</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../core/types.html#symbol-u32">u32</a></code> | <code class="signature"><span class="mi">4096</span></code> | Largest component in bytes; larger data belongs behind an asset handle. |
 | <a id="variable-MAX_COMPONENTS"></a><code>MAX_COMPONENTS</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../core/types.html#symbol-u32">u32</a></code> | <code class="signature"><span class="mi">1024</span></code> | Most component types one registry can hold. |
+| <a id="variable-OFF_TAG_SUFFIX"></a><code>OFF_TAG_SUFFIX</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code> | <code class="signature"><span class="s">":off"</span></code> | What the registry puts behind a <code>SWITCHABLE</code> type&#x27;s name to name its off tag. |
 
 ## Macros
 

@@ -100,6 +100,16 @@ template <typename... ComponentTypes> class view
 
 <p>Invokes <code>callable(<a href="../chunk-view/chunk-view.html">chunk_view</a> &amp;)</code> for every matching chunk.</p>
 
+#### `including_off` {#function-including-off}
+
+<div class="function-declaration" id="function-including-off-1"><pre><code><a href="view.html">view</a> &amp;including_off() &amp;;</code></pre></div>
+
+<p>Also visits the entities where a required component is switched off, and hands out an off <code><a href="maybe.html">maybe</a>&lt;T&gt;</code> like one that is on. <code>chunk_view::is_enabled</code> tells them apart. Widens this named <code><a href="view.html">view</a></code> in place and returns it for chaining.</p>
+
+<div class="function-declaration" id="function-including-off-2"><pre><code>[[<span class="na">nodiscard</span>]] <a href="view.html">view</a> including_off() &amp;&amp;;</code></pre></div>
+
+<p>Also visits the entities where a required component is switched off. Widens this temporary <code><a href="view.html">view</a></code> and returns it by value (a move), so binding the chain to a reference cannot dangle; discarding the result warns.</p>
+
 #### `is_valid` {#function-is-valid}
 
 <div class="function-declaration" id="function-is-valid-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> is_valid() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
@@ -134,11 +144,11 @@ template <typename... ComponentTypes> class view
 
 <div class="function-declaration" id="function-without-1"><pre><code><span class="k">template</span> &lt;<span class="k">typename</span> OtherType&gt; <a href="view.html">view</a> &amp;without() &amp;;</code></pre></div>
 
-<p>Excludes entities holding a component. Narrows this named <code><a href="view.html">view</a></code> in place and returns it for chaining.</p>
+<p>Excludes entities holding a component, on or off. Narrows this named <code><a href="view.html">view</a></code> in place and returns it for chaining.</p>
 
 <div class="function-declaration" id="function-without-2"><pre><code><span class="k">template</span> &lt;<span class="k">typename</span> OtherType&gt; [[<span class="na">nodiscard</span>]] <a href="view.html">view</a> without() &amp;&amp;;</code></pre></div>
 
-<p>Excludes entities holding a component. Narrows this temporary <code><a href="view.html">view</a></code> and returns it by value (a move), so binding the chain to a reference cannot dangle; discarding the result warns.</p>
+<p>Excludes entities holding a component, on or off. Narrows this temporary <code><a href="view.html">view</a></code> and returns it by value (a move), so binding the chain to a reference cannot dangle; discarding the result warns.</p>
 
 ### Private
 
@@ -163,6 +173,10 @@ template <typename... ComponentTypes> class view
 
 <div class="function-declaration" id="function-filter-changed-1"><pre><code><span class="k">template</span> &lt;<span class="k">typename</span> OtherType&gt; <span class="k">void</span> filter_changed(
     <a href="../../core/types.html#symbol-u64">u64</a> sinceVersion);</code></pre></div>
+
+#### `include_switched_off` {#function-include-switched-off}
+
+<div class="function-declaration" id="function-include-switched-off-1"><pre><code><span class="k">void</span> include_switched_off();</code></pre></div>
 
 #### `invoke_row` {#function-invoke-row}
 

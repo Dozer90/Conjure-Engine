@@ -34,7 +34,8 @@ class CONJURE_API chunk_view
     <a href="../../core/types.html#symbol-u32">u32</a> chunkIndex,
     <span class="k">const</span> <a href="../component-registry/component-registry.html">component_registry</a> &amp;registry,
     <a href="../../core/types.html#symbol-u64">u64</a> stampVersion,
-    <span class="k">const</span> <a href="../system/system-context.html">system_context</a> *context) <span class="k">noexcept</span>;</code></td><td>A view of one chunk. Built by queries and the world; <code>context</code> is the running system when the view was created through one (Debug access validation).</td></tr>
+    <span class="k">const</span> <a href="../system/system-context.html">system_context</a> *context,
+    <span class="k">bool</span> includesSwitchedOff = false) <span class="k">noexcept</span>;</code></td><td>A view of one chunk. Built by queries and the world; <code>context</code> is the running system when the view was created through one (Debug access validation). A component that is switched off in this chunk is absent for the view, unless <code>includesSwitchedOff</code> (<code><a href="../query/query-desc.html">query_desc</a></code>) is set.</td></tr>
 <tr><td>public</td><td><code class="signature">chunk_view(
     <span class="k">const</span> <a href="chunk-view.html">chunk_view</a> &amp;) <span class="k">noexcept</span> = <span class="k">default</span>;</code></td><td></td></tr>
 </tbody>
@@ -58,6 +59,7 @@ class CONJURE_API chunk_view
 <tr><td>private</td><td><code class="signature">mChunk</code></td><td><code class="signature"><a href="../chunk-view.html">chunk</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mChunkIndex</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mContext</code></td><td><code class="signature">[[<span class="na">maybe_<wbr>unused</span>]] <span class="k">const</span> <a href="../system/system-context.html">system_<wbr>context</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Includes<wbr>Switched<wbr>Off</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mRegistry</code></td><td><code class="signature"><span class="k">const</span> <a href="../component-registry/component-registry.html">component_<wbr>registry</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Stamp<wbr>Version</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 </tbody>
@@ -129,7 +131,14 @@ class CONJURE_API chunk_view
 <div class="function-declaration" id="function-has-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> has(
     <a href="../component/component-id.html">component_id</a> id) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>True when the archetype holds <code>id</code> (tags included).</p>
+<p>True when the archetype holds <code>id</code> (tags included). False for a component that is switched off, unless the query includes those.</p>
+
+#### `is_enabled` {#function-is-enabled}
+
+<div class="function-declaration" id="function-is-enabled-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> is_enabled(
+    <a href="../component/component-id.html">component_id</a> id) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>True when the archetype holds <code>id</code> and it is on, whatever the query includes. This is how a loop that includes switched off components tells them apart.</p>
 
 #### `is_valid` {#function-is-valid}
 
@@ -148,6 +157,15 @@ class CONJURE_API chunk_view
 <div class="function-declaration" id="function-stamp-version-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/types.html#symbol-u64">u64</a> stamp_version() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 <p>The version non-const access stamps.</p>
+
+### Private
+
+#### `visible_column` {#function-visible-column}
+
+<div class="function-declaration" id="function-visible-column-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/types.html#symbol-u16">u16</a> visible_column(
+    <a href="../component/component-id.html">component_id</a> id) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The column this view shows for <code>id</code>: <code>chunk_layout::NO_COLUMN</code> for a tag, an absent component and one that is switched off (unless the query includes those).</p>
 
 ## Operator Overloads
 

@@ -37,6 +37,11 @@
 // Component ids are dense 16-bit indices assigned per name in registration order and never reused for
 // the registry's lifetime. A component_mask is one bit per id (1024 bits, 128 bytes) and is what
 // archetype matching compares.
+//
+// A SWITCHABLE type can be switched off on one entity and keeps its value there. The state is a tag of its
+// own, "<name>:off", which the registry registers with the type. A component is "held" when the entity has
+// it, on or off, and "on" when it is held without that tag. Queries and observers go by "on", access by id
+// (get, has, set) goes by "held".
 
 namespace conjure::core::json {
     class value;
@@ -91,7 +96,8 @@ namespace conjure::ecs {
         TRIVIAL = 1 << 1,          // memcpy relocate/copy, no destructor
         DYNAMIC = 1 << 2,          // registered at runtime (C#), fields described by data
         TRANSIENT = 1 << 3,        // never serialised, no reflection required
-        EDITOR_HIDDEN = 1 << 4     // internal types (unresolved_components); area H calls this INTERNAL (R32)
+        EDITOR_HIDDEN = 1 << 4,    // internal types (unresolved_components); area H calls this INTERNAL (R32)
+        SWITCHABLE = 1 << 5        // an entity can hold it switched off (world::set_component_enabled)
     };
     CONJURE_ENUM_FLAGS(component_flags);
 
@@ -137,6 +143,8 @@ namespace conjure::ecs {
         std::vector<u32> entityFieldOffsets = {};      // byte offsets of every entity-typed field
         std::vector<u32> assetRefFieldOffsets = {};    // byte offsets of every assets::asset_ref field (R25)
         std::vector<std::byte> defaultValue = {};      // default bytes of trivial types; empty = zero-fill
+        component_id offTag = {};                      // the tag that switches this type off; INVALID without one
+        component_id switches = {};                    // on such a tag: the type it switches off
 
         /// <summary>
         /// True when the type has the TAG flag (no storage).
@@ -158,7 +166,20 @@ namespace conjure::ecs {
         [[nodiscard]] bool is_transient() const noexcept {
             return has_flag(flags, component_flags::TRANSIENT);
         }
+
+        /// <summary>
+        /// True when an entity can hold the type switched off. A type that lost the flag in a module reload
+        /// keeps its offTag, so ask this and not whether the tag exists.
+        /// </summary>
+        [[nodiscard]] bool is_switchable() const noexcept {
+            return has_flag(flags, component_flags::SWITCHABLE);
+        }
     };
+
+    /// <summary>
+    /// What the registry puts behind a SWITCHABLE type's name to name its off tag.
+    /// </summary>
+    inline constexpr std::string_view OFF_TAG_SUFFIX = ":off";
 
     /// <summary>
     /// A set of component ids: one bit per id. Archetype matching is a handful of 64-bit operations.

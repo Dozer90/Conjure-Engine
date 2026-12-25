@@ -123,7 +123,8 @@ namespace conjure::ecs {
 
             /// <summary>
             /// Records adding a component with an initial value (moved in). On an entity that already
-            /// has it the value is applied like set(). An unregistered type asserts and records nothing.
+            /// has it the value is applied like set(), and a component that is switched off stays off. An
+            /// unregistered type asserts and records nothing.
             /// </summary>
             template <typename ComponentType>
             void add(entity target, ComponentType value = {}) {
@@ -189,9 +190,17 @@ namespace conjure::ecs {
             void set_raw(entity target, component_id id, std::span<const std::byte> payload);
 
             /// <summary>
-            /// Untyped remove.
+            /// Untyped remove. Cancels a pending add of the component and its switch: a component removed and
+            /// added again in one buffer is on.
             /// </summary>
             void remove_raw(entity target, component_id id);
+
+            /// <summary>
+            /// Records switching a component on or off (world::set_component_enabled). The last switch of the
+            /// buffer wins. One recorded for an entity that does not hold the component once the buffer has
+            /// been applied has no effect. A type that is not SWITCHABLE asserts and records nothing.
+            /// </summary>
+            void set_component_enabled(entity target, component_id id, bool enabled);
 
             /// <summary>
             /// Records instantiating one copy of an archive at flush; ids are reserved now and the root

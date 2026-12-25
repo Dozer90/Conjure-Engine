@@ -38,16 +38,24 @@ struct component_info
 <tr><td>public</td><td><code class="signature">flags</code></td><td><code class="signature"><a href="../component.html#symbol-component-flags">component_flags</a></code></td><td><code class="signature">component_<wbr>flags::<wbr>NONE</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">id</code></td><td><code class="signature"><a href="component-id.html">component_id</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">name</code></td><td><code class="signature"><a href="../../core/string-id/string-id.html">core::string_id</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">offTag</code></td><td><code class="signature"><a href="component-id.html">component_id</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">ops</code></td><td><code class="signature"><a href="component-ops.html">component_ops</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">reflection</code></td><td><code class="signature"><span class="k">const</span> <a href="../../core/reflect/type-info/reflect-type-info.html">core::<wbr>reflect::<wbr>type_<wbr>info</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">serializer</code></td><td><code class="signature"><a href="component-serializer.html">component_serializer</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">size</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">switches</code></td><td><code class="signature"><a href="component-id.html">component_id</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 </tbody>
 </table>
 
 ## Functions
 
 ### Public
+
+#### `is_switchable` {#function-is-switchable}
+
+<div class="function-declaration" id="function-is-switchable-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> is_switchable() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>True when an entity can hold the type switched off. A type that lost the flag in a module reload keeps its <code>offTag</code>, so ask this and not whether the tag exists.</p>
 
 #### `is_tag` {#function-is-tag}
 
