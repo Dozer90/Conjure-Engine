@@ -40,8 +40,9 @@ ecs::entity conjure::engine::find_main_camera(const ecs::world &world, u32 &exam
     bool bestIsMain = false;
     i32 bestPriority = 0;
     for (const ecs::archetype *archetype : world.archetypes()) {
-        const bool holdsCamera = archetype->has(cameraId) && archetype->has(transformId);
-        if (!holdsCamera || archetype->has(disabledId) || archetype->has(inactiveId)) {
+        // A camera that is switched off is no candidate, as in the extraction's view.
+        const bool showsCamera = archetype->is_enabled(cameraId) && archetype->has(transformId);
+        if (!showsCamera || archetype->has(disabledId) || archetype->has(inactiveId)) {
             continue;
         }
         for (u32 chunk = 0; chunk < archetype->chunk_count(); ++chunk) {
