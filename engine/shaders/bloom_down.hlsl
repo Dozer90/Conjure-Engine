@@ -6,6 +6,7 @@
 #include "colour.hlsli"
 
 Texture2D gSource : register(t0, space0);
+CONJURE_IMAGE_FORMAT_RGBA16F
 RWTexture2D<float4> gDestination : register(u0, space0);
 SamplerState gLinearClampSampler : register(s0, space0);
 

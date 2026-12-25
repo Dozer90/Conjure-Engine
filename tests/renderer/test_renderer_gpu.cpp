@@ -4035,6 +4035,31 @@ TEST_SUITE("renderer/gpu") {
         CHECK(logs.count(core::log_level::ERR) == 0);
     }
 
+    TEST_CASE("regression - #248 [gpu] Vulkan SSAO and bloom write storage images without format mismatches") {
+        CONJURE_TEST_REQUIRE(precondition::SOFTWARE_VULKAN_ADAPTER);
+        log_capture logs = {};
+        headless_renderer fixture = make_software_vulkan_renderer();
+        note_missing_validation(logs);
+        const render_target_id target = make_target(*fixture, PLACED_VIEW_SIZE);
+        render_scene scene = placement_scene(*fixture);
+        scene.views.push_back(placement_view(0.0f, target));
+        for (const u32 samples : {1u, 4u}) {
+            CAPTURE(samples);
+            fixture->set_anti_aliasing(anti_aliasing_settings{.msaaSampleCount = samples});
+            const core::image image = render_and_read(*fixture, scene, target);
+            CHECK(colour_count(image) > 200);
+            const render_stats &stats = fixture->stats();
+            CHECK(stats.executed("ssao_gtao"));
+            CHECK(stats.executed("ssao_blur_h"));
+            CHECK(stats.executed("ssao_blur_v"));
+            CHECK(stats.executed("bloom_down_0"));
+            CHECK(stats.executed("bloom_up_0"));
+            CHECK(stats.executed("msaa_hdr_resolve") == (samples > 1));
+        }
+        CHECK_FALSE(logs.contains("StorageImage-FormatMismatch"));
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
     TEST_CASE("regression - code sweep F047 [gpu] Vulkan a view at an odd pixel of a larger target shows what it "
               "shows alone") {
         CONJURE_TEST_REQUIRE(precondition::SOFTWARE_VULKAN_ADAPTER);

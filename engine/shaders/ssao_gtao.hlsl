@@ -11,7 +11,9 @@
 
 Texture2D<float> gDepth : register(t0, space0);
 Texture2D<float2> gViewNormals : register(t1, space0);
+CONJURE_IMAGE_FORMAT_R16F
 RWTexture2D<float> gAmbientOcclusion : register(u0, space0);
+CONJURE_IMAGE_FORMAT_R16F
 RWTexture2D<float> gViewDepthOut : register(u1, space0);    // linear view depth of the AO texel (bilateral upsample)
 
 // The view-space position of the depth texel centred on 'pixel' (full-resolution pixels), for gtao.hlsli.
