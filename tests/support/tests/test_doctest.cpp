@@ -6,6 +6,7 @@
 #include "conjure/core/process.h"
 #include "conjure/core/result.h"
 
+#include <initializer_list>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -56,6 +57,36 @@ namespace another_probe {
 }
 
 TEST_SUITE("testing/doctest") {
+
+    TEST_CASE("regression - #400 an unreachable subcase fails once and leaves the next case runnable") {
+        const process_result run =
+          run_support_child({"-tc=support_child - stalled plan*", "--order-by=file", "--no-colors"}, {}, 10.0);
+        REQUIRE_FALSE(run.timedOut);
+        CHECK(run.exitCode == 1);
+        CHECK(output_contains(run.standardOutput, "test cases: 2 | 1 passed | 1 failed"));
+        // Two successful setup passes, then the same unmet REQUIRE twice.
+        CHECK(output_contains(run.standardOutput, "assertions: 4 | 2 passed | 2 failed"));
+        constexpr std::string_view REASON = "support_child - stalled plan between groups: repeated the same subcase";
+        const usize at = run.standardError.find(REASON);
+        REQUIRE(at != std::string::npos);
+        CHECK(run.standardError.find(REASON, at + 1) == std::string::npos);
+        CHECK(output_contains(run.standardError, "Nest them."));
+        CHECK_FALSE(output_contains(run.standardOutput, "reached an unprepared check"));
+        CHECK(output_contains(run.standardOutput, "ran the next case"));
+    }
+
+    TEST_CASE("regression - #400 distinct three-level subcases all run even when two leaves fail") {
+        const process_result run = run_support_child({"-tc=support_child - three nested levels"});
+        CHECK(run.exitCode == 0);
+        CHECK_FALSE(output_contains(run.standardError, "repeated the same subcase"));
+        for (const char *leaf : {"one", "two", "three", "four", "five", "six"}) {
+            CAPTURE(leaf);
+            const std::string marker = std::string("visited leaf ") + leaf;
+            const usize at = run.standardOutput.find(marker);
+            REQUIRE(at != std::string::npos);
+            CHECK(run.standardOutput.find(marker, at + 1) == std::string::npos);
+        }
+    }
 
     TEST_CASE("describe_error - ok for values and the error text otherwise") {
         int evaluations = 0;

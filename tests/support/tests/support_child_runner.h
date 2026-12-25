@@ -22,13 +22,14 @@ namespace conjure::testing {
     /// </summary>
     [[nodiscard]] inline core::process_result run_support_child(
       std::vector<std::string> arguments,
-      std::vector<std::pair<std::string, std::string>> environmentOverrides = {}
+      std::vector<std::pair<std::string, std::string>> environmentOverrides = {},
+      f64 timeoutSeconds = 120.0
     ) {
         core::process_desc desc = {};
         desc.executable = CONJURE_SUPPORT_CHILD_PATH;
         desc.arguments = std::move(arguments);
         desc.environment = std::move(environmentOverrides);
-        desc.timeoutSeconds = 120.0;
+        desc.timeoutSeconds = timeoutSeconds;
 
         constexpr std::string_view CLEARED_VARIABLES[] = {
             "CONJURE_TEST_ISOLATED",

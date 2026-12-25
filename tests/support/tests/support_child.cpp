@@ -17,7 +17,9 @@
 #include "conjure/core/result.h"
 
 #include <cstdio>
+#include <initializer_list>
 #include <memory>
+#include <string_view>
 #include <vector>
 
 #if defined(CONJURE_SUPPORT_RUNTIME_PATH)
@@ -281,6 +283,51 @@ TEST_SUITE("testing/support_child") {
         std::puts("reached after the null pointer");
         std::fflush(stdout);
         CHECK(value == 0);
+    }
+
+    // Keep the old runner's unbounded diagnostics out of the pipe. Even a decorator expecting a failed
+    // assertion must not turn an incomplete traversal into a successful case.
+    TEST_CASE("support_child - stalled plan between groups" * doctest::no_output() * doctest::should_fail()) {
+        bool prepared = false;
+        SUBCASE("first setup") {
+            prepared = true;
+        }
+        SUBCASE("second setup") {
+            prepared = true;
+        }
+        REQUIRE(prepared);
+        SUBCASE("first check") {
+            std::puts("reached an unprepared check");
+        }
+        SUBCASE("second check") {
+            std::puts("reached an unprepared check");
+        }
+    }
+
+    TEST_CASE("support_child - stalled plan sentinel") {
+        std::puts("ran the next case");
+    }
+
+    TEST_CASE("support_child - three nested levels" * doctest::expected_failures(2)) {
+        SUBCASE("outer") {
+            SUBCASE("middle") {
+                for (const char *name : {"leaf one", "leaf two", "leaf three"}) {
+                    SUBCASE(name) {
+                        std::printf("visited %s\n", name);
+                        CHECK(std::string_view(name) == "leaf one");
+                    }
+                }
+                SUBCASE("same name") {
+                    std::puts("visited leaf four");
+                }
+                SUBCASE("same name") {
+                    std::puts("visited leaf five");
+                }
+                SUBCASE("last") {
+                    std::puts("visited leaf six");
+                }
+            }
+        }
     }
 
     TEST_CASE("support_child - passes") {

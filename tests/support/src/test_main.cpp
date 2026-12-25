@@ -74,6 +74,12 @@ namespace {
 #endif
 
     class conjure_listener final : public doctest::IReporter {
+        private:
+            std::vector<doctest::SubcaseSignature> mPrevious = {};
+            std::vector<doctest::SubcaseSignature> mEntered = {};
+            bool mHasPrevious = false;
+            bool mStalled = false;
+
         public:
             explicit conjure_listener(const doctest::ContextOptions &) {}
             ~conjure_listener() override = default;
@@ -90,14 +96,50 @@ namespace {
             }
 
             void test_case_start(const doctest::TestCaseData &) override {
+                mPrevious.clear();
+                mEntered.clear();
+                mHasPrevious = false;
+                mStalled = false;
                 // Re-register the ring in case a test cleared the sink list, then start clean.
                 detail::install_global_log_ring(detail::global_log_ring_capacity());
                 detail::clear_global_log_ring();
             }
 
-            void test_case_reenter(const doctest::TestCaseData &) override {}
+            void subcase_start(const doctest::SubcaseSignature &subcase) override {
+                mEntered.push_back(subcase);
+            }
+
+            void test_case_reenter(const doctest::TestCaseData &test) override {
+                // Only compare completed passes for which doctest schedules another. A REQUIRE before the
+                // planned branch can leave even an empty path repeating. A signature includes file, line and
+                // name, so siblings generated on one line and siblings with identical names stay distinct.
+                if (mHasPrevious && mEntered == mPrevious) {
+                    // doctest 2.4.11 checks this stack immediately after the listener returns. Cancel just
+                    // this case's next pass. Throwing here would escape the test runner's exception handler.
+                    doctest::detail::g_cs->nextSubcaseStack.clear();
+                    mStalled = true;
+                    std::fprintf(
+                      stderr,
+                      "%s: repeated the same subcase path. Two groups of SUBCASEs in a row run separately. "
+                      "Nest them.\n",
+                      test.m_name
+                    );
+                    return;
+                }
+                mHasPrevious = true;
+                mPrevious.swap(mEntered);
+                mEntered.clear();
+            }
 
             void test_case_end(const doctest::CurrentTestCaseStats &stats) override {
+                // The runner counted an ordinary failed REQUIRE already. An expected failure decorator can
+                // forgive an assertion, but a stalled traversal is a harness failure in its own right.
+                if (mStalled && stats.testCaseSuccess) {
+                    doctest::detail::ContextState &state = *doctest::detail::g_cs;
+                    state.testCaseSuccess = false;
+                    state.failure_flags = doctest::TestCaseFailureReason::AssertFailure;
+                    ++state.numTestCasesFailed;
+                }
                 if (stats.testCaseSuccess) {
                     return;
                 }
@@ -114,7 +156,6 @@ namespace {
             }
 
             void test_case_exception(const doctest::TestCaseException &) override {}
-            void subcase_start(const doctest::SubcaseSignature &) override {}
             void subcase_end() override {}
             void log_assert(const doctest::AssertData &) override {}
             void log_message(const doctest::MessageData &) override {}
