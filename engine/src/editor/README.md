@@ -401,12 +401,11 @@ step 16, when the bindings module is built: `CONJURE_EDITOR_WITH_BINDINGS`); `vi
 `view.debug_draw` answer `NOT_AVAILABLE` (the first on the null device, the second without `--offscreen`)
 and `script.compile` / `module.build` spawn `dotnet` / `cmake` when present (`module.build` always runs the
 `cmake` on the PATH; `config` and `target` must be plain names, and only MSVC / GCC / Clang / CMake diagnostic
-lines count as errors or warnings). `--offscreen` (refused without `--headless`, exit 3) asks for a real device
-without a swapchain, which `engine_config::validate` allows a headless editor only on the software adapter: with
-`--software-adapter` the device is WARP (D3D12) or a CPU driver (Vulkan) and `view.screenshot` has pixels; without
-it the editor logs a warning and falls back to the null device. `--offscreen` always asks for
-`rhi_backend_choice::AUTO`, and `--rhi` has no effect with `--headless` (`application_desc::from_options` warns). A
-screenshot draws the scene
+lines count as errors or warnings). `--offscreen` requires `--headless` (exit 3 otherwise) and renders without a
+swapchain. The editor uses `--rhi` to select the backend, defaulting to `auto`. Add `--software-adapter` for WARP
+(`d3d12`) or a CPU driver (`vulkan`). Without it the editor warns and falls back to the null device. Explicit
+`--rhi null` needs no software adapter and produces no fallback warning. With `--headless` alone rendering stays
+off and the engine warns if a real backend was requested. A screenshot draws the scene
 through its camera into a render target (`core/scene_view.h`: `scene_view`, `make_editor_camera_view`,
 `resolve_camera_view`; the viewport panel shows the editor camera the same way; the target is `RGBA8_UNORM`, the
 runtime swapchain's display-referred format, so the scene reaches it through the blit and the read-back holds
