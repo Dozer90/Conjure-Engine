@@ -197,6 +197,12 @@ namespace conjure::editor {
     /// </summary>
     [[nodiscard]] CONJURE_API editor_display_mode display_mode_for(const editor_options &options) noexcept;
 
+    /// <summary>
+    /// Opens a file of the project in the program the person's system uses for its kind, or shows it in the system's
+    /// file manager. An error's message is a sentence for the person.
+    /// </summary>
+    using file_open_fn = std::function<core::result<void>(const std::filesystem::path &file, bool showInFolder)>;
+
     class CONJURE_API editor_context {
         public:
             /// <summary>
@@ -349,6 +355,7 @@ namespace conjure::editor {
             bool mUnrecordedPromptEnabled = false;      // the same, for the question before a change without undo
             bool mScriptMovePromptEnabled = false;      // the same, for the question about scripts outside the assets
             bool mSystemDialogs = false;                // a person may be shown the system's file picker
+            file_open_fn mFileOpener = {};              // empty unless a person's window is there
             bool mUnattended = false;                   // --exec or --export: nobody watches
 
         public:
@@ -694,7 +701,8 @@ namespace conjure::editor {
 
             /// <summary>
             /// Whether the path fields' "..." shows the system's file picker, which waits for the person. The
-            /// application turns it on for a session run by a person, as the trust prompt; scripts never meet one.
+            /// application turns it on for a session run by a person, as the trust prompt; no command shows one. It
+            /// also lets the editor's layer set file_opener().
             /// </summary>
             void set_system_dialogs_enabled(bool enabled) noexcept {
                 mSystemDialogs = enabled;
@@ -702,6 +710,18 @@ namespace conjure::editor {
 
             [[nodiscard]] bool system_dialogs_enabled() const noexcept {
                 return mSystemDialogs;
+            }
+
+            /// <summary>
+            /// What script.open hands a file to. The editor's layer sets it for a session run by a person while its
+            /// window is there, where a protocol client may use it too; empty in a --headless, --exec or --export run.
+            /// </summary>
+            void set_file_opener(file_open_fn opener) {
+                mFileOpener = std::move(opener);
+            }
+
+            [[nodiscard]] const file_open_fn &file_opener() const noexcept {
+                return mFileOpener;
             }
 
             /// <summary>

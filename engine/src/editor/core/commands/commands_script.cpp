@@ -20,6 +20,7 @@
 #include "conjure/engine/export.h"
 #include "conjure/engine/project.h"
 #include "conjure/engine/project_scripts.h"
+#include "conjure/platform/platform_error.h"
 
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     #include "conjure/scripting/managed_build.h"
@@ -453,6 +454,95 @@ namespace conjure::editor::support {
               {"loadedClasses", classes},
               {"project", shown_path(project.project_file())},
             });
+            return outcome;
+        }
+
+        /// <summary>
+        /// The full name of the class in 'files' whose hash is 'hash', "" when there is none.
+        /// </summary>
+        std::string class_of_hash(std::span<const csharp::source_file> files, u64 hash) {
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+            for (const csharp::source_file &file : files) {
+                for (const csharp::class_declaration &declaration : file.classes) {
+                    if (!declaration.isFileLocal && scripting::script_name_hash(declaration.fullName) == hash) {
+                        return declaration.fullName;
+                    }
+                }
+            }
+#else
+            (void) files;
+            (void) hash;
+#endif
+            return {};
+        }
+
+        /// <summary>
+        /// The file that declares 'className', or with an empty one the class whose name has the hash 'classHash' (all
+        /// a script component keeps of a class no build has loaded), as an asset path. PATH_NOT_FOUND when none
+        /// does, INVALID_ARGS naming the files when several do.
+        /// </summary>
+        core::result<std::string> file_declaring(
+          const script_project &project,
+          std::string className,
+          u64 classHash
+        ) {
+            const std::vector<engine::project_script> scripts = project.scripts();
+            std::vector<csharp::source_file> declared = {};
+            for (listed_source &source : read_sources(files_of(scripts))) {
+                declared.push_back(std::move(source.file));
+            }
+            if (className.empty()) {
+                className = class_of_hash(declared, classHash);
+            }
+            if (className.empty()) {
+                return path_not_found("No script file declares this script's class.");
+            }
+            const std::vector<usize> found = csharp::files_of_class(declared, className);
+            if (found.empty()) {
+                return path_not_found(std::format("No script file declares the class {}.", className));
+            }
+            if (found.size() == 1) {
+                return scripts[found.front()].assetPath;
+            }
+            std::string names = {};
+            for (usize index = 0; index < found.size(); ++index) {
+                const bool last = index + 1 == found.size();
+                const std::string_view separator = index == 0 ? "" : (last ? " and " : ", ");
+                names += std::format("{}{}", separator, scripts[found[index]].assetPath);
+            }
+            return invalid_args(std::format("{} is declared in {} files: {}.", className, found.size(), names));
+        }
+
+        core::result<command_outcome> script_open(command_invocation &invocation) {
+            editor_context &context = invocation.context;
+            const file_open_fn &opener = context.file_opener();
+            if (!opener) {
+                return not_available("script.open opens a program on a person's desktop: this session has none");
+            }
+            CONJURE_TRY_ASSIGN(const script_project project, require_script_project(context));
+            const std::string className = std::string(string_or(invocation.args, "class", ""));
+            const u64 classHash = invocation.args["hash"].as_u64(0);
+            std::string path = std::string(string_or(invocation.args, "path", ""));
+            const int named = (path.empty() ? 0 : 1) + (className.empty() ? 0 : 1) + (classHash == 0 ? 0 : 1);
+            if (named != 1) {
+                return invalid_args("args: one of path, class and hash names the script");
+            }
+            if (path.empty()) {
+                CONJURE_TRY_ASSIGN(path, file_declaring(project, className, classHash));
+            }
+            CONJURE_TRY_ASSIGN(const script_place place, find_script_place(project, path));
+            std::error_code error = {};
+            if (!std::filesystem::is_regular_file(core::native_path(place.file), error)) {
+                return path_not_found(std::format("There is no script file {}.", place.assetPath));
+            }
+            const core::result<void> opened = opener(place.file, bool_or(invocation.args, "showInFolder", false));
+            if (!opened.has_value()) {
+                const core::error &failure = opened.get_error();
+                return failure.is(platform::platform_error::FEATURE_UNAVAILABLE) ? not_available(failure.message()) :
+                  io_error(failure.message());
+            }
+            command_outcome outcome = {};
+            outcome.result = core::json::object({{"path", place.assetPath}});
             return outcome;
         }
 
@@ -1519,6 +1609,22 @@ namespace conjure::editor::support {
             R"("project":{"type":"string"}}})",
             command_flags::REQUIRES_PROJECT | command_flags::READ_ONLY,
             &script_list
+          )
+        );
+        add_command(
+          registry,
+          make_command(
+            "script.open",
+            "Opens a script in the program the person's system uses for .cs files, or with showInFolder shows it in "
+            "the file manager. path is an asset path, or relative to assets://scripts; class (Game.Swing), or hash "
+            "as a script component's entries give it, finds the file that declares it, of a partial class the file "
+            "that names its base. INVALID_ARGS names the files when several declare the class. NOT_AVAILABLE "
+            "without a person at the editor's window (--headless, --exec, --export).",
+            R"({"type":"object","properties":{"path":{"type":"string"},"class":{"type":"string"},)"
+            R"("hash":{"type":"integer"},"showInFolder":{"type":"boolean"}}})",
+            R"({"type":"object","properties":{"path":{"type":"string"}}})",
+            command_flags::REQUIRES_PROJECT,
+            &script_open
           )
         );
         add_command(

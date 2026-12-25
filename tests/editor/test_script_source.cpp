@@ -48,6 +48,15 @@ namespace {
         std::sort(out.begin(), out.end());
         return out;
     }
+
+    /// Which of 'sources' a person means by the class 'fullName'.
+    std::vector<usize> files_of(const std::vector<std::string_view> &sources, std::string_view fullName) {
+        std::vector<csharp::source_file> files = {};
+        for (const std::string_view source : sources) {
+            files.push_back(csharp::read_source(source));
+        }
+        return csharp::files_of_class(files, fullName);
+    }
 }
 
 TEST_SUITE("editor/script_source") {
@@ -354,5 +363,47 @@ TEST_SUITE("editor/script_source") {
           names{"Game.A", "Scripts.Base"});
         // A using in Game.csproj shows in no source.
         CHECK(script_names({scripts, "namespace Game { class A : Base { } }"}) == names{"Game.A", "Scripts.Base"});
+    }
+
+    /*---------------------------------------------------------------------------*/
+    // The file of a class
+
+    TEST_CASE("files_of_class - the file that declares it, whatever the file or its other classes are called") {
+        const std::vector<std::string_view> sources = {
+            "using Conjure; namespace Game; class Door : ScriptBehaviour { }",
+            "using Conjure; namespace Game; class Gate : ScriptBehaviour { class Bolt : ScriptBehaviour { } } "
+            "class Swing : ScriptBehaviour { }",
+            "namespace Other; class Swing { }",
+        };
+        CHECK(files_of(sources, "Game.Swing") == std::vector<usize>{1});
+        CHECK(files_of(sources, "Game.Gate+Bolt") == std::vector<usize>{1});
+        CHECK(files_of(sources, "Other.Swing") == std::vector<usize>{2});
+        CHECK(files_of(sources, "Swing").empty());
+        CHECK(files_of(sources, "").empty());
+    }
+
+    TEST_CASE("files_of_class - of a partial class the part that names its base, wherever it stands") {
+        const std::string_view extra = "namespace Game; partial class Player : System.IDisposable { }";
+        const std::string_view base = "using Conjure; namespace Game; partial class Player : Actor { }";
+        const std::string_view actor = "using Conjure; namespace Game; abstract class Actor : ScriptBehaviour { }";
+        CHECK(files_of({extra, base, actor}, "Game.Player") == std::vector<usize>{1});
+        CHECK(files_of({base, actor, extra}, "Game.Player") == std::vector<usize>{0});
+        // An abstract class is no script itself, but its base still says which part is meant.
+        const std::string_view part = "namespace Game; partial class Actor : System.IDisposable { }";
+        const std::string_view abstractBase =
+          "using Conjure; namespace Game; abstract partial class Actor : ScriptBehaviour { }";
+        CHECK(files_of({part, abstractBase}, "Game.Actor") == std::vector<usize>{1});
+        // A base from a library, which the sources do not show: the part that names one.
+        const std::string_view plain = "namespace Game; partial class Enemy { }";
+        const std::string_view library = "namespace Game; partial class Enemy : Toolkit.EnemyBase { }";
+        CHECK(files_of({plain, library}, "Game.Enemy") == std::vector<usize>{1});
+        // No part names anything: the first.
+        CHECK(files_of({"partial class Data { }", "partial class Data { }"}, "Data") == std::vector<usize>{0});
+    }
+
+    TEST_CASE("files_of_class - every file that declares the class whole, but no file-local one") {
+        const std::string_view swing = "using Conjure; namespace Game; class Swing : ScriptBehaviour { }";
+        CHECK(files_of({swing, "class Other { }", swing}, "Game.Swing") == std::vector<usize>{0, 2});
+        CHECK(files_of({"namespace Game; file class Swing { }", swing}, "Game.Swing") == std::vector<usize>{1});
     }
 }

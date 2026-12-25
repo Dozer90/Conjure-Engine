@@ -74,7 +74,7 @@ namespace {
         "prefab.create", "prefab.instantiate", "prefab.apply", "prefab.revert", "prefab.unpack",
         "ui.create", "ui.get", "ui.edit", "ui.generate",
         "script.create", "script.read", "script.write", "script.delete", "script.list", "script.compile",
-        "script.reload", "script.gc", "script.attach",
+        "script.open", "script.reload", "script.gc", "script.attach",
         "play.start", "play.stop", "play.pause", "play.resume", "play.step", "play.state",
         "play.persist", "play.unpersist", "play.persisted",
         "input.inject", "input.clear",

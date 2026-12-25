@@ -584,7 +584,9 @@ namespace {
             while (list.step()) {
                 for (usize index = list.first(); index < list.last(); ++index) {
                     if (props.look == list_look::LOG) {
-                        list.line(index, lines[index]);
+                        if (list.line(index, lines[index])) {
+                            pressed = index;
+                        }
                     } else if (list.entry(index, entries[index])) {
                         pressed = index;
                     }
@@ -2251,6 +2253,37 @@ TEST_SUITE("editor/kit/views") {
         }
         CHECK(labels == 0);
         frame.kit().set_metrics(nullptr);
+    }
+
+    TEST_CASE("list_view - #422 a pressable log line shows the pointer and tells of its click, the others neither") {
+        kit_test::kit_test_frame frame;
+        list_fixture list;
+        list.props.look = list_look::LOG;
+        list.props.size = math::vec2(600.0f, 100.0f);
+        list.lines = {
+            log_line{.category = "CS1002", .message = "Swing.cs(3,1): ; expected", .pressable = true},
+            log_line{.category = "MSB1", .message = "no file"},
+        };
+        const std::function<void()> body = [&] {
+            list.draw();
+        };
+        frames(frame, body, 2);
+        const rect first = items_of(frame, widget_kind::LOG_ROW)[0].bounds;
+        const rect second = items_of(frame, widget_kind::LOG_ROW)[1].bounds;
+        CHECK(items_of(frame, widget_kind::LOG_ROW)[0].fill == colour_token::CLEAR);
+        frame.set_mouse(first.centre(), false);
+        frames(frame, body, 2);
+        CHECK(items_of(frame, widget_kind::LOG_ROW)[0].fill == colour_token::GHOST_HOVERED);
+        CHECK_FALSE(list.pressed.has_value());
+        click(frame, first.centre(), body);
+        CHECK(list.pressed == std::optional<usize>(0));
+        list.pressed.reset();
+        // The second click of a double click does not tell again.
+        click(frame, first.centre(), body);
+        CHECK_FALSE(list.pressed.has_value());
+        click(frame, second.centre(), body);
+        CHECK_FALSE(list.pressed.has_value());
+        CHECK(items_of(frame, widget_kind::LOG_ROW)[1].fill == colour_token::CLEAR);
     }
 
     TEST_CASE("list_view - follow keeps the view at its bottom as lines are added, until the user scrolls up") {

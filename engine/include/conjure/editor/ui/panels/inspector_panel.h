@@ -105,6 +105,8 @@ namespace conjure::editor::ui {
             /// The items of a section's context menu, of the entity pin's and of the settings menu, keyed by their
             /// labels.
             /// </summary>
+            static constexpr std::string_view OPEN_SCRIPT_ITEM = "Open script";
+            static constexpr std::string_view SHOW_IN_FOLDER_ITEM = "Show in folder";
             static constexpr std::string_view REMOVE_ITEM = "Remove";
             static constexpr std::string_view COPY_JSON_ITEM = "Copy as JSON";
             static constexpr std::string_view PIN_WITH_CHILDREN_ITEM = "Pin with children";

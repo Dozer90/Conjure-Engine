@@ -150,18 +150,18 @@ namespace conjure::editor::kit {
         return mFrame != nullptr ? detail::run_last(*mFrame) : 0;
     }
 
-    void list_view::line(usize index, const log_line &line) {
+    bool list_view::line(usize index, const log_line &line) {
         CONJURE_ASSERT(mProps.look == list_look::LOG, "list_view::line draws the lines of a LOG list");
         CONJURE_ASSERT(mFrame == nullptr || mFrame->clipping, "list_view::line draws the rows of a step()");
         if (mFrame == nullptr || !mFrame->clipping || mProps.look != list_look::LOG || index >= mProps.rows) {
-            return;
+            return false;
         }
         kit_context &kit = *mFrame->kit;
         const rect bounds = detail::next_row(*mFrame);
         const id_scope scope(static_cast<u64>(index));
         widget_options options = {};
         options.kind = widget_kind::LOG_ROW;
-        options.interactive = false;
+        options.interactive = line.pressable;
         options.focusable = false;
         widget_scope item(ROW_KEY, bounds, options);
 
@@ -170,9 +170,11 @@ namespace conjure::editor::kit {
         const auto ink = [disabled](colour_token colour) {
             return disabled ? colour_token::DISABLED_TEXT : colour;
         };
-        item.describe(colour_token::CLEAR, colour_token::CLEAR, ink(colours.message), type_role::LOG);
+        const colour_token fill = line.pressable ? detail::look_of_row(false, item.look(), disabled).fill :
+          colour_token::CLEAR;
+        item.describe(fill, colour_token::CLEAR, ink(colours.message), type_role::LOG);
         if (!item.visible()) {
-            return;
+            return item.pressed();
         }
         // The columns of the frame's first line, moved down to this one.
         const f32 offset = bounds.min.y - mColumns.level.min.y;
@@ -180,6 +182,9 @@ namespace conjure::editor::kit {
             return rect{column.min + math::vec2(0.0f, offset), column.max + math::vec2(0.0f, offset)};
         };
         const painter paint = item.paint();
+        if (fill != colour_token::CLEAR) {
+            paint.fill(detail::fill_of_row(bounds, kit.tokens()), fill, kit.tokens().px(metric::RADIUS_FIELD));
+        }
         if (mProps.showTime) {
             paint.text_in(type_role::LOG, moved(mColumns.time), ink(colour_token::FAINT), line.time);
         }
@@ -201,6 +206,8 @@ namespace conjure::editor::kit {
             (several || kit.metrics().measure(type_role::LOG, line.message).x > message.width() + CUT_TOLERANCE)) {
             (void) tooltip(line.message);
         }
+        // Once for a double click: its second release does not tell again.
+        return line.pressable && item.pressed() && ImGui::GetIO().MouseClickedLastCount[ImGuiMouseButton_Left] == 1;
     }
 
     bool list_view::entry(usize index, const history_entry &entry) {

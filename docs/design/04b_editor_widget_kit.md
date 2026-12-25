@@ -2364,6 +2364,11 @@ date below, and since then the approved editor, not the mockup, is the reference
   - a script section's pin keeps that script's values (`scripts[i].fields`) and its Remove that script alone
     (`component.set`, `component.remove` for the last), its Copy as JSON that script alone (a one-script component): the
     whole script component's pin has no place in the panel;
+  - a script opens by a double click on its section's title, and by Open script and Show in folder, first in the
+    section's menu; a class no build has loaded is found by its entry's hash, and one no file declares is refused in
+    the Console. `property_section::open_requested()` is true only when both clicks were on that header; each folds or unfolds as one alone does, so the section ends as it was. When a
+    click folds a section at the end of a scrolled grid, the grid keeps the room below it for ImGui's double-click time,
+    so the second click meets the same header (2026-12-26, #422);
   - left out (3.16.11): the Layer slot, the prefab banner's Open and Revert (no command) and its override count, and
     the header checkbox (no component has an enabled state); the stock path and parent lines go (the Hierarchy's). The
     layer came on 2026-12-09 as the Entity section's Layer row (3.16.3);

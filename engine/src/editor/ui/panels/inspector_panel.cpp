@@ -54,6 +54,22 @@
 namespace conjure::editor::ui {
 
     namespace {
+        /// <summary>
+        /// script.open's arguments for an entry of a script component: its class, or the hash the entry always has
+        /// while no loaded build knows the class.
+        /// </summary>
+        [[nodiscard]] core::json::document open_script_args(const core::json::value &entry, bool showInFolder) {
+            core::json::document args = core::json::document::object();
+            const std::string_view className = entry["class"].as_string("");
+            if (className.empty()) {
+                args.set("hash", entry["hash"].as_u64(0));
+            } else {
+                args.set("class", className);
+            }
+            args.set("showInFolder", showInFolder);
+            return args;
+        }
+
         using kit::pin_state;
 
         /*-------------------------------------------------------------------*/
@@ -1858,6 +1874,9 @@ namespace conjure::editor::ui {
             if (section.pin_pressed()) {
                 toggle_pin(context, guid, state, typeName, fieldsPath);
             }
+            if (section.open_requested()) {
+                support::fire_command(context, "script.open", open_script_args(entry, false));
+            }
             draw_component_menu(context, section, guid, typeName, &live, index);
             if (!section.open()) {
                 continue;
@@ -1971,6 +1990,16 @@ namespace conjure::editor::ui {
         const kit::popup_menu menu(COMPONENT_MENU_KEY, {.anchor = mMenuAnchor});
         if (!menu.open()) {
             return;
+        }
+        if (value != nullptr && scriptEntry.has_value()) {
+            const core::json::value entry = value->root()["scripts"][*scriptEntry];
+            if (kit::menu_item(OPEN_SCRIPT_ITEM, {.label = OPEN_SCRIPT_ITEM})) {
+                support::fire_command(context, "script.open", open_script_args(entry, false));
+            }
+            if (kit::menu_item(SHOW_IN_FOLDER_ITEM, {.label = SHOW_IN_FOLDER_ITEM})) {
+                support::fire_command(context, "script.open", open_script_args(entry, true));
+            }
+            kit::menu_separator();
         }
         scene::scene &scene = context.scene();
         const ecs::entity entity = scene.find_guid(guid);

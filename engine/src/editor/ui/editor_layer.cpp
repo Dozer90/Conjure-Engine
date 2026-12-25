@@ -10,6 +10,7 @@
 
 #include "conjure/engine/engine_context.h"
 #include "conjure/engine/project.h"
+#include "conjure/platform/file_opener.h"
 #include "conjure/platform/file_picker.h"
 #include "conjure/platform/platform_error.h"
 #include "conjure/platform/window.h"
@@ -77,6 +78,26 @@ namespace conjure::editor::ui {
             };
             return hook;
         }
+
+        /// <summary>
+        /// What script.open hands a file to (#422): the desktop, for a session run by a person at a real window; empty
+        /// in a --headless, --exec or --export run. It holds the window: on_detach drops it. As with the file picker,
+        /// the time the desktop takes does not count against pending requests.
+        /// </summary>
+        [[nodiscard]] file_open_fn system_file_opener(editor_context &context, platform::window *window) {
+            if (!context.system_dialogs_enabled() || window == nullptr) {
+                return {};
+            }
+            return [window, owner = &context](const std::filesystem::path &file, bool showInFolder) {
+                const std::string path = support::utf8_from_path(file);
+                const auto asked = std::chrono::steady_clock::now();
+                const core::result<void> opened = showInFolder ? platform::show_in_file_manager(*window, path) :
+                  platform::open_with_default_program(*window, path);
+                const std::chrono::duration<f64> blocked = std::chrono::steady_clock::now() - asked;
+                owner->dispatcher().extend_deadlines(blocked.count());
+                return opened;
+            };
+        }
     }
 
     editor_layer::editor_layer(editor_context &context) :
@@ -96,6 +117,7 @@ namespace conjure::editor::ui {
     core::result<void> editor_layer::on_attach(engine::engine_context &engineContext) {
         apply_window_icon(engineContext);
         mKit.set_picker(system_path_picker(*mContext, engineContext.window));
+        mContext->set_file_opener(system_file_opener(*mContext, engineContext.window));
         mWorkspace = std::make_unique<editor_workspace>();
         mProjectRoot.clear();
         if (const engine::project *project = mContext->project(); project != nullptr) {
@@ -125,6 +147,7 @@ namespace conjure::editor::ui {
         unregister_host();
         release_module_icons();
         mKit.set_picker({});
+        mContext->set_file_opener({});
         // The Theme editor that previewed goes with the workspace; the next layer shows the active theme.
         mThemes.clear_preview();
         if (mWorkspace == nullptr) {

@@ -951,4 +951,62 @@ namespace conjure::editor::csharp {
             }
         }
     }
+
+    std::vector<usize> files_of_class(std::span<const source_file> files, std::string_view fullName) {
+        const auto declares = [fullName](const class_declaration &declaration) {
+            return !declaration.isFileLocal && declaration.fullName == fullName;
+        };
+        std::vector<usize> found = {};
+        bool allPartial = true;
+        for (usize index = 0; index < files.size(); ++index) {
+            const std::vector<class_declaration> &classes = files[index].classes;
+            if (std::ranges::any_of(classes, declares)) {
+                found.push_back(index);
+            }
+            allPartial = allPartial && std::ranges::all_of(classes, [&declares](const class_declaration &declaration) {
+                return !declares(declaration) || declaration.isPartial;
+            });
+        }
+        if (found.size() < 2 || !allPartial) {
+            return found;
+        }
+        for (const usize candidate : found) {
+            // The class as this part alone would declare it, whole: a script only when the part names the base.
+            std::vector<source_file> alone(files.begin(), files.end());
+            for (const usize other : found) {
+                if (other != candidate) {
+                    std::erase_if(alone[other].classes, declares);
+                }
+            }
+            for (class_declaration &declaration : alone[candidate].classes) {
+                if (declares(declaration)) {
+                    declaration.isAbstract = false;
+                    declaration.isGeneric = false;
+                }
+            }
+            find_script_classes(alone);
+            const bool isScript = std::ranges::any_of(
+              alone[candidate].classes,
+              [&declares](const class_declaration &declaration) {
+                  return declares(declaration) && declaration.isScript;
+              }
+            );
+            if (isScript) {
+                return {candidate};
+            }
+        }
+        // A base from a library is not known as one: the first part that names anything behind its colon.
+        for (const usize candidate : found) {
+            const bool namesBase = std::ranges::any_of(
+              files[candidate].classes,
+              [&declares](const class_declaration &declaration) {
+                  return declares(declaration) && !declaration.baseNames.empty();
+              }
+            );
+            if (namesBase) {
+                return {candidate};
+            }
+        }
+        return {found.front()};
+    }
 }

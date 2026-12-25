@@ -325,6 +325,9 @@ props so they take the row's persisted, read-only, and mixed marks.
   keeps the click. Then call `open_popup(key)` and draw a `context_menu(key, props)` whose `target` is
   `context_target::NONE`. A text being typed does not stop the menu; the field lets go of it as after a click elsewhere,
   and a drag does stop it. `property_group` has the same call.
+- **Opening what a section stands for.** `property_section::open_requested()` is true in the frame a double click on the
+  header ends, when both clicks were on that header and outside its pin and checkbox. Each click folds or unfolds the
+  section as one alone does, so it ends as it was.
 
 | `property_row_props` member | Purpose |
 |---|---|
@@ -463,7 +466,7 @@ how many rows there are, draws the rows the view asks for in a `while (view.step
 |---|---|
 | `tree_view` | a hierarchy: selection, expansion, keyboard moves, drag and drop, inline rename; `events()` reports what the user asked for. A `tree_row` ends with its count, then a pin (`pinned`) and the change dot; with `markers` it keeps the pin and dot columns even when empty, so they line up down the tree |
 | `grid_view` | tiles with thumbnails or type icons, dragged out as `GRID_DRAG_PAYLOAD`. With `bands` a tile stands on a strip in its `band` colour and its icon is large; with `notes` it has a second line, `note`; `mark` puts an icon in its corner. `toTop` and `reveal(index)` scroll. Enter activates once however long it is held |
-| `list_view` | console lines (`LOG`) or undo history entries (`HISTORY`), optionally following the bottom; with `list_view_props::resizable` a `LOG` list's time, level and category columns resize, one unbroken 1 px `line2` line down each gap, and `arrange_log_line` takes the dragged widths |
+| `list_view` | console lines (`LOG`) or undo history entries (`HISTORY`), optionally following the bottom; with `list_view_props::resizable` a `LOG` list's time, level and category columns resize, one unbroken 1 px `line2` line down each gap, and `arrange_log_line` takes the dragged widths; a line with `log_line::pressable` shows the pointer, and `line()` returns true when it is clicked |
 | `table_view`, `table_row` | sortable, resizable columns of cells: a resizable column shows one unbroken 1 px `line2` line from the header's top through every row, and one after the `FILL` column is dragged by its leading edge |
 | `empty_state` | an icon, one line, and an optional action where there is nothing to show |
 

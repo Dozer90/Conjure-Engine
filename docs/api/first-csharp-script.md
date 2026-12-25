@@ -67,8 +67,11 @@ script.compile added the Conjure.Ui reference to scripts/Game.csproj, which this
 
 ### A code editor
 
-You write scripts in a code editor of your choice. The Conjure editor creates script files and builds them, but it
-does not open or edit them: open the files in `scripts/` from your code editor.
+You write scripts in a code editor of your choice. The Conjure editor creates script files, builds them and opens them
+for you: once a script is attached to an entity, double-click the script's name in the Inspector, or right-click it and
+choose **Open script**. The file opens in the program your system uses for `.cs` files. **Show in folder**, in the same
+menu, shows where the file is. Before that, open the file from your project's `assets/scripts` folder. When no
+program is set, Windows asks you to choose one; on Linux and macOS, set one in your system.
 
 > [!NOTE]
 > Your code editor may mark the `Conjure` names as unknown, or report that `ConjureManagedDir` must name the directory
@@ -602,8 +605,8 @@ pinned becomes this entity's own value. [The editor tour](editor-tour.md) covers
 
 When a build fails, the **Script errors** dialog says how many errors and warnings the build found, such as **The
 build found 1 error(s) and 0 warning(s).**, and lists them. Each row shows the error code, the file with the line and
-column, and the message, for example `CS1002` and `Mover.cs(19,40): ; expected`. Choose **Close**, fix the line in
-your code editor, save and compile again.
+column, and the message, for example `CS1002` and `Mover.cs(19,40): ; expected`. Click a row to open its file, fix the
+line in your code editor, save, choose **Close** and compile again. The file opens at its top, not at the line.
 
 <!-- screenshot: first-csharp-script/script-errors: the Script errors dialog listing one error, CS1002 with Mover.cs(19,40): ; expected; scripts/Mover.cs holding the steering example of this page with the semicolon removed from the end of its line float move = Axis(Key.W, Key.S);, Assets > Compile scripts clicked and the build finished; Midnight theme, 100 % scale -->
 ![The Script errors dialog listing error CS1002, ; expected, in Mover.cs](images/first-csharp-script/script-errors.jxl)

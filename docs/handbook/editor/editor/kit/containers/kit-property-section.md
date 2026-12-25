@@ -72,6 +72,7 @@ class CONJURE_API property_section final : public layout_host
 <tr><td>private</td><td><code class="signature">mMenuAt</code></td><td><code class="signature"><a href="../../../../engine/core/math/glm-types.html#symbol-vec2">math::vec2</a></code></td><td><code class="signature"><a href="../../../../engine/core/math/glm-types.html#symbol-vec2">math::vec2</a>(<span class="mi">0.0</span>f)</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Menu<wbr>Requested</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mOpen</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Open<wbr>Requested</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Piece<wbr>Bottoms</code></td><td><code class="signature">std::<wbr>array&lt;<wbr>f32,<wbr> MAX_<wbr>DIVIDER_<wbr>PIECES&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mPieceCount</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-usize">usize</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mPieceHasRow</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
@@ -146,6 +147,12 @@ class CONJURE_API property_section final : public layout_host
 <div class="function-declaration" id="function-open-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> open() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 <p>True while the section is open: submit its rows then (a row of a closed section asserts).</p>
+
+#### `open_requested` {#function-open-requested}
+
+<div class="function-declaration" id="function-open-requested-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> open_requested() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>True in the frame a double click on the header ended, both clicks on this header outside its trailing parts: open what the section stands for (a script&#x27;s file). Each click folds or unfolds the section as one alone does, so it ends as it was.</p>
 
 #### `pin_pressed` {#function-pin-pressed}
 

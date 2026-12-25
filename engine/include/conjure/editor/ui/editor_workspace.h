@@ -224,6 +224,8 @@ namespace conjure::editor::ui {
                 std::string message = "";
                 std::string text = "";                  // the line's message: "<location>: <message>", or the
                                                         // message alone without a location
+                std::string script = "";                // the script it names, relative to <project>/scripts: a click
+                                                        // opens it; "" for another file or none
                 bool isError = false;                   // the severity: an error, or else a warning
             };
 
@@ -259,6 +261,7 @@ namespace conjure::editor::ui {
             std::vector<script_diagnostic> mScriptDiagnostics = {};    // the last failed compile's, for Script errors
             script_errors_width mScriptErrorsWidth = {};    // of mScriptDiagnostics, reset whenever they change
             std::string mScriptMessageWaiting = "";     // a compile's message held while another dialog is up
+            std::string mScriptOpenRefusal = "";        // of the last line clicked in Script errors, held likewise
             // Create prefab's prefab.create, answered once the new prefab loaded; made by the first Create.
             std::unique_ptr<support::tracked_command> mPrefabRequest{};
             std::string mPrefabMessageWaiting = "";     // a refusal that came after the dialog closed, held likewise
@@ -841,7 +844,7 @@ namespace conjure::editor::ui {
               kit::modal_dialog &dialog,
               bool appearing
             );
-            [[nodiscard]] bool draw_script_errors_dialog(kit::modal_dialog &dialog);
+            [[nodiscard]] bool draw_script_errors_dialog(editor_context &context, kit::modal_dialog &dialog);
             [[nodiscard]] bool draw_attach_script_dialog(editor_context &context, kit::modal_dialog &dialog);
             [[nodiscard]] bool draw_create_prefab_dialog(
               editor_context &context,

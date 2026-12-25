@@ -212,7 +212,7 @@ no prefab request waiting). Their four dialogs:
   hint says the file is `scripts/<name>.cs` in the `Game` namespace.
 - *Script errors* says "The build found N error(s) and M warning(s)." over a console-look `kit::list_view` of code,
   location (relative to `scripts/` when inside it), and message. It shows up to `MAX_ERROR_ROWS` (10) rows before
-  it scrolls, and has a Close button.
+  it scrolls, and has a Close button. A line that names a script opens it at a click (`script.open`).
 - *Attach script* lists the sorted, de-duplicated union of the scripts among `script.list`'s
   `scripts[].classes[]` and its `loadedClasses`, read once as the dialog opens, and sends
   `script.attach {entity, className}`. With no class, Attach is disabled and a hint says that no script was found,

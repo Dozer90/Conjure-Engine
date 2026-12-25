@@ -1531,7 +1531,7 @@ namespace conjure::editor::ui {
                 close = draw_new_script_dialog(context, dialog, appearing);
                 break;
             case dialog_kind::SCRIPT_ERRORS:
-                close = draw_script_errors_dialog(dialog);
+                close = draw_script_errors_dialog(context, dialog);
                 break;
             case dialog_kind::ATTACH_SCRIPT:
                 close = draw_attach_script_dialog(context, dialog);

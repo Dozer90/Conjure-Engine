@@ -182,7 +182,8 @@ once `scripts/Game.csproj` exists (the first script makes it) and no build is ru
   saved during the build: while editing, the editor then compiles again by itself; while playing, the message names the
   script, the game keeps the scripts it runs, and the person chooses Compile scripts again.
 - A build that failed with at least one error opens Script errors: the error and warning counts over a list of code,
-  location (relative to `scripts/` for a file in that folder), and message, ten rows high before it scrolls.
+  location (relative to `scripts/` for a file in that folder), and message, ten rows high before it scrolls. A click on
+  a line that names a script opens it with `script.open`; a refusal is a message once the dialog is closed.
 - Any other failure, a build with only warnings included, is a message with the command's text.
 - A build cancelled because the engine went away (a project switch, closing the editor) shows nothing.
 - What an answer opens waits while another dialog, Save scene as, or the trust question is up.

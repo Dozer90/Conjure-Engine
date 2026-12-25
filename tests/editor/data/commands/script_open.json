@@ -1,0 +1,22 @@
+{
+  "setup": [
+    {
+      "cmd": "script.create",
+      "args": {
+        "name": "CellBehaviour"
+      }
+    }
+  ],
+  "request": {
+    "cmd": "script.open",
+    "args": {
+      "class": "Game.CellBehaviour"
+    }
+  },
+  "expect": {
+    "ok": false,
+    "error": {
+      "code": "NOT_AVAILABLE"
+    }
+  }
+}

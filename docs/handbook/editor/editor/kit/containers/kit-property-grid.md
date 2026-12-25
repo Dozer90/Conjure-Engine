@@ -60,6 +60,7 @@ class CONJURE_API property_grid final
 <tr><td>private</td><td><code class="signature">mResizable</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mReveal</code></td><td><code class="signature"><a href="kit-property-reveal.html">property_reveal</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mRuleNext</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">true</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mTop</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">0.0</span>f</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mWidth</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">0.0</span>f</code></td><td></td></tr>
 </tbody>
 </table>
@@ -110,12 +111,26 @@ class CONJURE_API property_grid final
 
 ### Private
 
+#### `hold_height` {#function-hold-height}
+
+<div class="function-declaration" id="function-hold-height-1"><pre><code><span class="k">void</span> hold_height();</code></pre></div>
+
+<p>After a click folded a section near the end of a scrolled window, room below the grid that keeps the window from scrolling while the click may still become a double click.</p>
+
 #### `lit` {#function-lit}
 
 <div class="function-declaration" id="function-lit-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> lit(
     <a href="../../../../engine/core/types.html#symbol-u32">u32</a> id) <span class="k">const</span>;</code></pre></div>
 
 <p>True while the reveal&#x27;s highlight of <code>id</code> shows (its band lies under what the header or row draws).</p>
+
+#### `note_header_click` {#function-note-header-click}
+
+<div class="function-declaration" id="function-note-header-click-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> note_header_click(
+    <a href="../../../../engine/core/types.html#symbol-u32">u32</a> section,
+    <span class="k">bool</span> folded);</code></pre></div>
+
+<p>Notes a click on the header <code>section</code>, which the click <code>folded</code> or opened; <code>true</code> when it is the second of a double click whose first was on the same header.</p>
 
 #### `paint_highlight` {#function-paint-highlight}
 

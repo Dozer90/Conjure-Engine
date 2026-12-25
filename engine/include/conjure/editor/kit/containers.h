@@ -1273,6 +1273,7 @@ namespace conjure::editor::kit {
             f32 mLabelWidth = 0.0f;         // a section's label width until it is dragged, in screen pixels
             f32 mLeastLabel = 0.0f;         // a dragged label width's bounds, in screen pixels (resizable)
             f32 mMostLabel = 0.0f;
+            f32 mTop = 0.0f;                // the layout cursor at the grid's top
             bool mResizable = false;
             bool mPinColumn = true;
             bool mMet = false;              // the reveal's target was met this frame
@@ -1345,6 +1346,18 @@ namespace conjure::editor::kit {
         private:
             void scroll_to(const rect &bounds) const;
             void paint_highlight(const rect &bounds, u32 id) const;
+
+            /// <summary>
+            /// After a click folded a section near the end of a scrolled window, room below the grid that keeps the
+            /// window from scrolling while the click may still become a double click.
+            /// </summary>
+            void hold_height();
+
+            /// <summary>
+            /// Notes a click on the header 'section', which the click 'folded' or opened; true when it is the second of
+            /// a double click whose first was on the same header.
+            /// </summary>
+            [[nodiscard]] bool note_header_click(u32 section, bool folded);
 
             /// <summary>
             /// True while the reveal's highlight of 'id' shows (its band lies under what the header or row draws).
@@ -1425,6 +1438,7 @@ namespace conjure::editor::kit {
             bool mPinPressed = false;
             bool mCheckPressed = false;
             bool mMenuRequested = false;
+            bool mOpenRequested = false;
             bool mRowOpen = false;
             bool mRevealHere = false;           // the grid's pending reveal names this section
             // An open section's change dot waits for its rows (drawn at the end when none drew one): its place, its
@@ -1491,6 +1505,15 @@ namespace conjure::editor::kit {
             /// </summary>
             [[nodiscard]] bool menu_requested() const noexcept {
                 return mMenuRequested;
+            }
+
+            /// <summary>
+            /// True in the frame a double click on the header ended, both clicks on this header outside its trailing
+            /// parts: open what the section stands for (a script's file). Each click folds or unfolds the section as
+            /// one alone does, so it ends as it was.
+            /// </summary>
+            [[nodiscard]] bool open_requested() const noexcept {
+                return mOpenRequested;
             }
 
             /// <summary>

@@ -6432,6 +6432,80 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK(workspace.script_error_count() == 1);
     }
 
+    TEST_CASE("editor_workspace - #422 a line of Script errors opens the script it names [scripting]"
+      * doctest::timeout(60)) {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("script.create", core::json::object({{"name", "Mover"}}));
+        const testing::temp_directory tools("editor_workspace_open_error");
+        const std::string project = project_text(editor);
+        editor_test::use_fake_dotnet(editor, tools, std::format(
+          "when build echo-exit 1 {0}/assets/scripts/Mover.cs(3,1): error CS1002: ; expected [{0}/Game.csproj]\n",
+          project
+        ));
+        usize opened = 0;
+        bool refuses = false;
+        editor.context().set_file_opener([&](const std::filesystem::path &file, bool) -> core::result<void> {
+            if (refuses) {
+                return core::make_error(core::error_code::IO_FAILURE, "The system refused.");
+            }
+            opened += file.filename() == std::filesystem::path("Mover.cs") ? 1u : 0u;
+            return core::result<void>::success();
+        });
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        click_menu(editor, workspace, scope, "Assets", "Compile scripts");
+        pump_answer(editor, workspace, scope);
+        REQUIRE(popup_open(editor, workspace, scope, "script_errors"));
+        const std::vector<const kit::record_item *> rows = dialog_log_rows("script_errors");
+        REQUIRE(rows.size() == 1);
+        const math::vec2 line = rows[0]->bounds.centre();
+        const auto click_line = [&] {
+            ImGuiIO &io = ImGui::GetIO();
+            io.AddMousePosEvent(line.x, line.y);
+            draw_frame(editor, workspace, scope);
+            io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+            draw_frame(editor, workspace, scope);
+            io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+            draw_frame(editor, workspace, scope);
+        };
+        // Longer than a double click waits for its second one.
+        const auto rest = [&] {
+            for (int frame = 0; frame < 30; ++frame) {
+                draw_frame(editor, workspace, scope);
+            }
+        };
+        // A double click opens the file once.
+        click_line();
+        click_line();
+        CHECK(opened == 1);
+        CHECK(popup_open(editor, workspace, scope, "script_errors"));
+        // A refusal is said once the dialog, which covers the Console, is closed, unless a later click opened the file.
+        refuses = true;
+        rest();
+        click_line();
+        refuses = false;
+        rest();
+        click_line();
+        CHECK(opened == 2);
+        click_dialog_button(editor, workspace, scope, "script_errors", "confirm");
+        draw_frame(editor, workspace, scope);
+        CHECK_FALSE(popup_open(editor, workspace, scope, "message"));
+        click_menu(editor, workspace, scope, "Assets", "Compile scripts");
+        pump_answer(editor, workspace, scope);
+        REQUIRE(popup_open(editor, workspace, scope, "script_errors"));
+        refuses = true;
+        rest();
+        click_line();
+        CHECK_FALSE(popup_open(editor, workspace, scope, "message"));
+        click_dialog_button(editor, workspace, scope, "script_errors", "confirm");
+        draw_frame(editor, workspace, scope);
+        CHECK(popup_open(editor, workspace, scope, "message"));
+        CHECK(label_contains("The system refused."));
+    }
+
     TEST_CASE("editor_workspace - a build that succeeds reloads the scripts and logs it, with no dialog [scripting]"
       * doctest::timeout(60)) {
         editor_test::headless_editor editor = {};

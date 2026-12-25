@@ -27,6 +27,7 @@
 #include "conjure/engine/export.h"
 #include "conjure/engine/project.h"
 #include "conjure/engine/project_scripts.h"
+#include "conjure/platform/platform_error.h"
 #include "conjure/scene/hierarchy.h"
 #include "conjure/scene/prefab.h"
 #include "conjure/scene/scene.h"
@@ -798,6 +799,96 @@ TEST_SUITE("editor/commands_script") {
             CHECK(written.root()["path"].as_string() == "assets://scripts/Flipped.cs");
             CHECK(editor_test::read_text_file(scripts / "Flipped.cs") == "// flipped");
         }
+    }
+
+    /*---------------------------------------------------------------------------*/
+    // script.open (#422)
+
+    TEST_CASE("script.open - hands the file that declares a class, or a path, to the system's program") {
+        editor_test::headless_editor editor = {};
+        const std::string toys =
+          "using Conjure; namespace Game; class Swing : ScriptBehaviour { } class Slide : ScriptBehaviour { }";
+        (void) editor.ok("script.write", editor_test::script_write_args("play/Toys.cs", toys));
+        (void) editor.ok("script.create", core::json::object({{"name", "Door"}}));
+        std::vector<std::pair<std::filesystem::path, bool>> opened = {};
+        editor.context().set_file_opener([&opened](const std::filesystem::path &file, bool showInFolder) {
+            opened.emplace_back(file, showInFolder);
+            return core::result<void>::success();
+        });
+        const std::filesystem::path scripts = editor.project_directory() / "assets" / "scripts";
+        const usize steps = editor.context().undo().size();
+        CHECK(editor.ok("script.open", core::json::object({{"class", "Game.Slide"}})).root()["path"].as_string() ==
+          "assets://scripts/play/Toys.cs");
+        (void) editor.ok("script.open", core::json::object({{"path", "Door.cs"}, {"showInFolder", true}}));
+        REQUIRE(opened.size() == 2);
+        CHECK(std::filesystem::equivalent(opened[0].first, scripts / "play" / "Toys.cs"));
+        CHECK_FALSE(opened[0].second);
+        CHECK(std::filesystem::equivalent(opened[1].first, scripts / "Door.cs"));
+        CHECK(opened[1].second);
+        // A line of the build's errors names its file by the whole path.
+        const std::u8string whole = (scripts / "Door.cs").generic_u8string();
+        const core::json::document absolute = core::json::object({{"path", std::string(whole.begin(), whole.end())}});
+        CHECK(editor.ok("script.open", absolute).root()["path"].as_string() == "assets://scripts/Door.cs");
+        REQUIRE(opened.size() == 3);
+        CHECK(std::filesystem::equivalent(opened[2].first, scripts / "Door.cs"));
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+        // The hash a script component keeps, also of a class no build has loaded.
+        const core::json::document hashed = core::json::object({{"hash", scripting::script_name_hash("Game.Slide")}});
+        CHECK(editor.ok("script.open", hashed).root()["path"].as_string() == "assets://scripts/play/Toys.cs");
+        CHECK(opened.size() == 4);
+#endif
+        CHECK(editor.context().undo().size() == steps);
+    }
+
+    TEST_CASE("script.open - opens nothing outside the scripts, of another kind, that is gone or named twice") {
+        editor_test::headless_editor editor = {};
+        const std::string swing = "using Conjure; namespace Game; class Swing : ScriptBehaviour { }";
+        (void) editor.ok("script.write", editor_test::script_write_args("Swing.cs", swing));
+        (void) editor.ok("script.write", editor_test::script_write_args("Swing - Copy.cs", swing));
+        write_file(editor.project_directory() / "Outside.cs", swing);
+        write_file(editor.project_directory() / "assets" / "scripts" / "notes.txt", "text");
+        usize opened = 0;
+        editor.context().set_file_opener([&opened](const std::filesystem::path &, bool) {
+            ++opened;
+            return core::result<void>::success();
+        });
+        for (const std::string_view path : {"../../Outside.cs", "notes.txt", "Game.csproj"}) {
+            CAPTURE(path);
+            CHECK(editor.fail("script.open", core::json::object({{"path", path}})) ==
+              protocol_error_code::INVALID_ARGS);
+        }
+        CHECK(editor.fail("script.open", core::json::object({{"path", "Gone.cs"}})) ==
+          protocol_error_code::PATH_NOT_FOUND);
+        CHECK(editor.fail("script.open", core::json::object({{"class", "Game.Gone"}})) ==
+          protocol_error_code::PATH_NOT_FOUND);
+        CHECK(editor.fail("script.open", core::json::object({{"hash", 7}})) == protocol_error_code::PATH_NOT_FOUND);
+        CHECK(editor.fail("script.open", core::json::object({{"hash", 7}, {"class", "Game.Swing"}})) ==
+          protocol_error_code::INVALID_ARGS);
+        CHECK(editor.fail("script.open", core::json::document::object()) == protocol_error_code::INVALID_ARGS);
+        CHECK(editor.fail("script.open", core::json::object({{"path", "Swing.cs"}, {"class", "Game.Swing"}})) ==
+          protocol_error_code::INVALID_ARGS);
+        const protocol_response twice = editor.send("script.open", core::json::object({{"class", "Game.Swing"}}));
+        CHECK(twice.errorCode == protocol_error_code::INVALID_ARGS);
+        CHECK(twice.errorMessage == "Game.Swing is declared in 2 files: assets://scripts/Swing - Copy.cs "
+          "and assets://scripts/Swing.cs.");
+        CHECK(opened == 0);
+    }
+
+    TEST_CASE("script.open - without a person's desktop it is NOT_AVAILABLE, and a refusal keeps its words") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("script.create", core::json::object({{"name", "Door"}}));
+        const core::json::document door = core::json::object({{"path", "Door.cs"}});
+        CHECK(editor.fail("script.open", door) == protocol_error_code::NOT_AVAILABLE);
+        editor.context().set_file_opener([](const std::filesystem::path &, bool) -> core::result<void> {
+            return core::make_error(platform::platform_error::FEATURE_UNAVAILABLE, "No program could be started.");
+        });
+        const protocol_response refused = editor.send("script.open", door);
+        CHECK(refused.errorCode == protocol_error_code::NOT_AVAILABLE);
+        CHECK(refused.errorMessage == "No program could be started.");
+        editor.context().set_file_opener([](const std::filesystem::path &, bool) -> core::result<void> {
+            return core::make_error(core::error_code::IO_FAILURE, "The system refused.");
+        });
+        CHECK(editor.fail("script.open", door) == protocol_error_code::IO_ERROR);
     }
 
     TEST_CASE("script.list - lists sources and the classes the null runtime knows") {

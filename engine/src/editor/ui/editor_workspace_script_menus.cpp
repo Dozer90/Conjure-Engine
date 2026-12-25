@@ -173,10 +173,41 @@ namespace conjure::editor::ui {
         }
 
         /// <summary>
+        /// 'file' relative to 'folder', when it is absolute and lies inside the folder as spelt (lexically, so a file
+        /// the build named through another spelling of the folder does not); empty otherwise.
+        /// </summary>
+        [[nodiscard]] std::filesystem::path relative_inside(
+          std::string_view file,
+          const std::filesystem::path &folder
+        ) {
+            const std::filesystem::path path = support::path_from_utf8(file);
+            if (folder.empty() || !path.is_absolute()) {
+                return {};
+            }
+            const std::filesystem::path relative = path.lexically_normal().lexically_relative(
+              folder.lexically_normal()
+            );
+            const bool inside = !relative.empty() && relative != std::filesystem::path(".") &&
+              *relative.begin() != std::filesystem::path("..");
+            return inside ? relative : std::filesystem::path();
+        }
+
+        /// <summary>
+        /// A diagnostic's 'file' when it is a script, as script.open takes it; "" for a file that would be refused (the
+        /// project file, one the build generated) and for none.
+        /// </summary>
+        [[nodiscard]] std::string diagnostic_script(
+          std::string_view file,
+          const std::filesystem::path &assetsFolder
+        ) {
+            const bool isScript = core::str::iends_with(file, ".cs") && !relative_inside(file, assetsFolder).empty();
+            return isScript ? std::string(file) : std::string();
+        }
+
+        /// <summary>
         /// Where a diagnostic of script.compile's answer points: "<file>(<line>,<column>)", "<file>(<line>)" without
-        /// a column and "<file>" without a line; "" when it names no file. An absolute file inside 'projectFolder' as
-        /// spelt (lexically, so a file the build named through another spelling of the folder keeps its whole path)
-        /// is shown relative to it, with forward slashes; any other file as the build named it.
+        /// a column and "<file>" without a line; "" when it names no file. A file inside 'projectFolder'
+        /// (relative_inside) is shown relative to it, with forward slashes; any other file as the build named it.
         /// </summary>
         [[nodiscard]] std::string diagnostic_location(
           const core::json::value &diagnostic,
@@ -187,16 +218,9 @@ namespace conjure::editor::ui {
                 return {};
             }
             std::string shown(file);
-            const std::filesystem::path path = support::path_from_utf8(file);
-            if (!projectFolder.empty() && path.is_absolute()) {
-                const std::filesystem::path relative = path.lexically_normal().lexically_relative(
-                  projectFolder.lexically_normal()
-                );
-                const bool inside = !relative.empty() && relative != std::filesystem::path(".") &&
-                  *relative.begin() != std::filesystem::path("..");
-                if (inside) {
-                    shown = support::utf8_from_path(relative);
-                }
+            const std::filesystem::path relative = relative_inside(file, projectFolder);
+            if (!relative.empty()) {
+                shown = support::utf8_from_path(relative);
             }
             const u64 line = diagnostic["line"].as_u64();
             const u64 column = diagnostic["column"].as_u64();
@@ -367,6 +391,7 @@ namespace conjure::editor::ui {
         mScriptErrorsWidth = {};
         mScriptErrorsWaiting = false;
         mScriptMessageWaiting.clear();
+        mScriptOpenRefusal.clear();
         // The twin of the protocol's script.compile, then script.reload (poll_script_requests, once the build
         // answered).
         const core::result<void> started = mCompileRequest->start(
@@ -418,6 +443,10 @@ namespace conjure::editor::ui {
         }
         if (!mScriptMessageWaiting.empty()) {
             show_message(std::exchange(mScriptMessageWaiting, std::string()));
+            return;
+        }
+        if (!mScriptOpenRefusal.empty()) {
+            show_message(std::exchange(mScriptOpenRefusal, std::string()));
             return;
         }
         if (!mPrefabMessageWaiting.empty()) {
@@ -505,6 +534,8 @@ namespace conjure::editor::ui {
         if (answer.errorCode == protocol_error_code::COMPILE_FAILED && diagnostics.size() > 0) {
             mScriptDiagnostics.clear();
             mScriptDiagnostics.reserve(diagnostics.size());
+            const std::filesystem::path assets =
+              context.project() != nullptr ? context.project()->assets_directory() : std::filesystem::path();
             for (usize index = 0; index < diagnostics.size(); ++index) {
                 const core::json::value diagnostic = diagnostics[index];
                 script_diagnostic entry = {};
@@ -512,6 +543,7 @@ namespace conjure::editor::ui {
                 entry.location = diagnostic_location(diagnostic, folder);
                 entry.message = std::string(diagnostic["message"].as_string());
                 entry.text = diagnostic_text(entry.location, entry.message);
+                entry.script = diagnostic_script(diagnostic["file"].as_string(), assets);
                 entry.isError = diagnostic["severity"].as_string() == "error";
                 mScriptDiagnostics.push_back(std::move(entry));
             }
@@ -677,7 +709,7 @@ namespace conjure::editor::ui {
         }
     }
 
-    bool editor_workspace::draw_script_errors_dialog(kit::modal_dialog &dialog) {
+    bool editor_workspace::draw_script_errors_dialog(editor_context &context, kit::modal_dialog &dialog) {
         const usize errors = script_error_count();
         const usize warnings = mScriptDiagnostics.size() - errors;
         const std::string summary = std::format("The build found {} error(s) and {} warning(s).", errors, warnings);
@@ -719,8 +751,18 @@ namespace conjure::editor::ui {
                       .category = diagnostic.code,
                       .message = diagnostic.text,
                       .level = diagnostic.isError ? core::log_level::ERR : core::log_level::WARN,
+                      .pressable = !diagnostic.script.empty(),
                     };
-                    list.line(index, line);
+                    if (list.line(index, line)) {
+                        const core::result<void> opened = support::run_status(
+                          context,
+                          "script.open",
+                          core::json::object({{"path", diagnostic.script}})
+                        );
+                        // The last click's refusal is said once this dialog is closed: it covers the Console.
+                        mScriptOpenRefusal = opened.has_value() ? std::string() :
+                          std::string(opened.get_error().message());
+                    }
                 }
             }
         }

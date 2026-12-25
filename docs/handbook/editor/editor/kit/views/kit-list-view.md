@@ -90,11 +90,11 @@ class CONJURE_API list_view final
 
 #### `line` {#function-line}
 
-<div class="function-declaration" id="function-line-1"><pre><code><span class="k">void</span> line(
+<div class="function-declaration" id="function-line-1"><pre><code><span class="k">bool</span> line(
     <a href="../../../../engine/core/types.html#symbol-usize">usize</a> index,
     <span class="k">const</span> <a href="kit-log-line.html">log_line</a> &amp;line);</code></pre></div>
 
-<p>Draws log line <code>index</code> of the current run (a passive <code>LOG_ROW</code> item keyed &quot;row&quot; under its index, recording the whole message). Asserts on a <code>HISTORY</code> list.</p>
+<p>Draws log line <code>index</code> of the current run (a passive <code>LOG_ROW</code> item keyed &quot;row&quot; under its index, recording the whole message). A pressable one takes the pointer: <code>true</code> in the frame it is clicked, once for a double click (never while disabled); <code>false</code> for every other line. Asserts on a <code>HISTORY</code> list.</p>
 
 #### `reveal` {#function-reveal}
 

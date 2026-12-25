@@ -834,6 +834,7 @@ namespace conjure::editor::kit {
         std::string_view category = {};
         std::string_view message = {};
         core::log_level level = core::log_level::INFO;
+        bool pressable = false;     // the line shows it is under the pointer and list_view::line tells of a click
     };
 
     /// <summary>
@@ -981,10 +982,11 @@ namespace conjure::editor::kit {
             [[nodiscard]] usize last() const noexcept;
 
             /// <summary>
-            /// Draws log line 'index' of the current run (a passive LOG_ROW item keyed "row" under its index, recording
-            /// the whole message). Asserts on a HISTORY list.
+            /// Draws log line 'index' of the current run (a passive LOG_ROW item keyed "row" under its index,
+            /// recording the whole message). A pressable one takes the pointer: true in the frame it is clicked, once
+            /// for a double click (never while disabled); false for every other line. Asserts on a HISTORY list.
             /// </summary>
-            void line(usize index, const log_line &line);
+            bool line(usize index, const log_line &line);
 
             /// <summary>
             /// Draws history entry 'index' of the current run (a HISTORY_ROW item keyed "row" under its index); true in

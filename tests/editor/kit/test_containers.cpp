@@ -33,6 +33,7 @@
 #include <cfloat>
 #include <cmath>
 #include <filesystem>
+#include <format>
 #include <functional>
 #include <limits>
 #include <optional>
@@ -1908,6 +1909,134 @@ TEST_SUITE("editor/kit/containers") {
         (void) frame.frame(body);
         right_click(frame, label.centre(), body);
         CHECK(asked);
+    }
+
+    TEST_CASE("property_section - #422 a double click on the header asks to open what it stands for, folding nothing") {
+        kit_test::kit_test_frame frame(math::vec2(INSPECTOR, 400.0f));
+        u32 firstAsked = 0;
+        u32 secondAsked = 0;
+        bool firstOpen = false;
+        bool secondOpen = false;
+        bool swapped = false;
+        const std::function<void()> body = [&] {
+            property_grid grid("inspector");
+            const property_section_props props = {.title = "Light", .checked = true};
+            const auto draw = [&](std::string_view key, u32 &asked, bool &open) {
+                property_section section(grid, key, props);
+                asked += section.open_requested() ? 1u : 0u;
+                open = section.open();
+            };
+            if (swapped) {
+                draw("second", secondAsked, secondOpen);
+                return;
+            }
+            draw("first", firstAsked, firstOpen);
+            draw("second", secondAsked, secondOpen);
+        };
+        // Longer than ImGui's double-click time, so the next press is a click of its own.
+        const auto wait = [&] {
+            for (u32 passed = 0; passed < 25; ++passed) {
+                (void) frame.frame(body);
+            }
+        };
+        (void) frame.frame(body);
+        const math::vec2 first = recorded(frame, "first").bounds.centre();
+        // One click only folds, and a second one after a while only unfolds.
+        click(frame, first, body);
+        CHECK_FALSE(firstOpen);
+        wait();
+        click(frame, first, body);
+        CHECK(firstOpen);
+        CHECK(firstAsked == 0);
+        wait();
+        // Two in time: once, with the section as it was; a third click asks for nothing more.
+        click(frame, first, body);
+        CHECK(firstAsked == 0);
+        click(frame, first, body);
+        CHECK(firstAsked == 1);
+        CHECK(firstOpen);
+        click(frame, first, body);
+        CHECK(firstAsked == 1);
+        wait();
+        // A click on each of two headers is no double click.
+        click(frame, first, body);
+        click(frame, recorded(frame, "second").bounds.centre(), body);
+        CHECK(firstAsked == 1);
+        CHECK(secondAsked == 0);
+        wait();
+        // Nor when another header came under the pointer between the two clicks.
+        click(frame, first, body);
+        swapped = true;
+        const bool openBefore = secondOpen;
+        click(frame, first, body);
+        CHECK(secondOpen != openBefore);
+        CHECK(secondAsked == 0);
+        swapped = false;
+        wait();
+        // The checkbox keeps its own clicks.
+        const math::vec2 check = recorded(frame, "enabled").bounds.centre();
+        click(frame, check, body);
+        click(frame, check, body);
+        CHECK(firstAsked == 1);
+    }
+
+    TEST_CASE("property_section - #422 folded at the end of a scrolled list, the header stays for the second click") {
+        constexpr f32 HEIGHT = 300.0f;
+        kit_test::kit_test_frame frame(math::vec2(INSPECTOR, HEIGHT));
+        u32 firstAsked = 0;
+        u32 lastAsked = 0;
+        bool lastOpen = false;
+        bool toEnd = false;
+        const std::function<void()> body = [&] {
+            property_grid grid("inspector");
+            const auto rows = [](property_section &section, u32 count) {
+                for (u32 index = 0; section.open() && index < count; ++index) {
+                    const property_row row(section, std::format("row{}", index), {.label = "Row"});
+                    (void) row.line(0);
+                }
+            };
+            {
+                property_section first(grid, "first", {.title = "First"});
+                firstAsked += first.open_requested() ? 1u : 0u;
+                rows(first, 14);
+            }
+            property_section last(grid, "last", {.title = "Last"});
+            lastAsked += last.open_requested() ? 1u : 0u;
+            lastOpen = last.open();
+            rows(last, 6);
+            if (std::exchange(toEnd, false)) {
+                ImGui::SetScrollY(10000.0f);
+            }
+        };
+        (void) frame.frame(body);
+        (void) frame.frame(body);
+        toEnd = true;
+        for (u32 settle = 0; settle < 3; ++settle) {
+            (void) frame.frame(body);
+        }
+        const rect header = recorded(frame, "last").bounds;
+        REQUIRE(header.min.y > 0.0f);
+        REQUIRE(header.max.y < HEIGHT);
+        click(frame, header.centre(), body);
+        CHECK_FALSE(lastOpen);
+        (void) frame.frame(body);
+        CHECK(recorded(frame, "last").bounds == header);
+        click(frame, header.centre(), body);
+        CHECK(lastAsked == 1);
+        CHECK(firstAsked == 0);
+        CHECK(lastOpen);
+        // A single click: once it can no longer become a double click the list closes up.
+        for (u32 passed = 0; passed < 25; ++passed) {
+            (void) frame.frame(body);
+        }
+        CHECK(recorded(frame, "last").bounds == header);
+        click(frame, header.centre(), body);
+        for (u32 passed = 0; passed < 25; ++passed) {
+            (void) frame.frame(body);
+        }
+        CHECK_FALSE(lastOpen);
+        CHECK(recorded(frame, "last").bounds.max.y == doctest::Approx(HEIGHT).epsilon(0.01));
+        CHECK(lastAsked == 1);
     }
 
     TEST_CASE("property_section - the trailing checkbox, tag and change dot, each only when given, report presses") {

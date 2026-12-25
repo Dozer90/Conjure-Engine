@@ -1757,6 +1757,12 @@ namespace conjure::editor::kit {
         constexpr std::string_view MARKS_KEY = "#marks";
         constexpr std::string_view GRIP_KEY = "#label_grip";
 
+        // What a property_grid keeps under its own id: the header the last single click landed on (0 for none), the
+        // grid's height in the last frame, and whether a click that folded a section holds that height.
+        constexpr std::string_view CLICKED_HEADER = "#clicked_header";
+        constexpr std::string_view GRID_HEIGHT = "#grid_height";
+        constexpr std::string_view HOLDS_HEIGHT = "#holds_height";
+
         // A section's chosen label width, under its width key's id (property_section_props::widthKey) in the grid's
         // scope: never the section's own id, which keeps its open state. The drag belongs to the strip that started
         // it; its starting width, like the chosen width, to the width key, so sections that share one drag together.
@@ -2398,9 +2404,15 @@ namespace conjure::editor::kit {
         mRuleNext(props.firstRule) {
         CONJURE_ASSERT(!key.empty(), "a property_grid needs a key");
         mLeft = layout_cursor().x;
+        mTop = layout_cursor().y;
         const bool sized = props.width > 0.0f && std::isfinite(props.width);
         mWidth = sized ? props.width : std::max(0.0f, available_width());
         push_key(key);
+        if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) &&
+            ImGui::GetIO().MouseClickedCount[ImGuiMouseButton_Left] == 1) {
+            // A first click, wherever it lands: no header has it yet (property_section::open_requested).
+            ImGui::GetStateStorage()->SetInt(widget_id(CLICKED_HEADER), 0);
+        }
         if (props.resizable) {
             // The bounds of a section's dragged width; a narrowed panel clamps what is shown, and keeps the choice
             // for when the panel grows again.
@@ -2416,6 +2428,7 @@ namespace conjure::editor::kit {
     }
 
     property_grid::~property_grid() {
+        hold_height();
         ImGui::PopStyleVar();
         ImGui::PopID();
         if (mReveal == nullptr || !mReveal->mPending || mMet) {
@@ -2425,6 +2438,44 @@ namespace conjure::editor::kit {
         if (mReveal->mMisses >= REVEAL_PATIENCE) {
             mReveal->mPending = false;
         }
+    }
+
+    bool property_grid::note_header_click(u32 section, bool folded) {
+        ImGuiStorage &state = *ImGui::GetStateStorage();
+        const u32 clickedKey = widget_id(CLICKED_HEADER);
+        const int clicks = ImGui::GetIO().MouseClickedLastCount[ImGuiMouseButton_Left];
+        if (clicks == 1) {
+            state.SetInt(clickedKey, std::bit_cast<int>(section));
+            if (folded) {
+                state.SetBool(widget_id(HOLDS_HEIGHT), true);
+            }
+            return false;
+        }
+        return clicks == 2 && std::bit_cast<u32>(state.GetInt(clickedKey)) == section;
+    }
+
+    void property_grid::hold_height() {
+        ImGuiStorage &state = *ImGui::GetStateStorage();
+        const u32 heightKey = widget_id(GRID_HEIGHT);
+        const u32 holdKey = widget_id(HOLDS_HEIGHT);
+        const f32 height = layout_cursor().y - mTop;
+        f32 room = 0.0f;
+        if (state.GetBool(holdKey)) {
+            const ImGuiIO &io = ImGui::GetIO();
+            const f64 sinceClick = ImGui::GetTime() - io.MouseClickedTime[ImGuiMouseButton_Left];
+            // Held on while the button is down: the second click counts where it is released.
+            if (sinceClick <= static_cast<f64>(io.MouseDoubleClickTime) || io.MouseDown[ImGuiMouseButton_Left]) {
+                // How far the window would scroll by itself once it is this much shorter than in the last frame.
+                const f32 shorter = std::max(0.0f, state.GetFloat(heightKey) - height);
+                room = std::clamp(ImGui::GetScrollY() - (ImGui::GetScrollMaxY() - shorter), 0.0f, shorter);
+            } else {
+                state.SetBool(holdKey, false);
+            }
+        }
+        if (room > 0.0f) {
+            ImGui::ItemSize(ImVec2(0.0f, room));
+        }
+        state.SetFloat(heightKey, height + room);
     }
 
     f32 property_grid::label_width() const noexcept {
@@ -2589,9 +2640,13 @@ namespace conjure::editor::kit {
             widget_options options = detail::options_of(widget_kind::SECTION);
             options.allowOverlap = true;
             widget_scope scope(key, mHeader, options);
-            if (scope.pressed() || (!scope.disabled() && arrow_toggles(scope.id(), mOpen))) {
+            const bool pressed = scope.pressed();
+            if (pressed || (!scope.disabled() && arrow_toggles(scope.id(), mOpen))) {
                 mOpen = !mOpen;
                 store_open(mId, mOpen);
+            }
+            if (pressed && ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
+                mOpenRequested = grid.note_header_click(mId, !mOpen);
             }
             mMenuRequested = scope.hovered() && menu_clicked(mHeader);
             if (mMenuRequested) {

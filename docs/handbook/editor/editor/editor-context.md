@@ -89,6 +89,14 @@ using response_sink = std::function<void(const protocol_response &response)>;
 
 Receives the responses of one in-process client (the headless runner, tests).
 
+### `file_open_fn` {#symbol-file-open-fn}
+
+```cpp
+using file_open_fn = std::function<core::result<void>(const std::filesystem::path &file, bool showInFolder)>;
+```
+
+Opens a file of the project in the program the person&#x27;s system uses for its kind, or shows it in the system&#x27;s file manager. An error&#x27;s message is a sentence for the person.
+
 ## Forward Declarations
 
 ### `module_manager` {#symbol-module-manager}

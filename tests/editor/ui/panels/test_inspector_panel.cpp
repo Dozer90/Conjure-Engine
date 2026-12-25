@@ -2856,6 +2856,77 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
 #endif
 
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    TEST_CASE("inspector_panel - #422 a script opens by a double click on its name and from its menu") {
+        editor_test::headless_editor editor = {};
+        const std::string toys =
+          "using Conjure; namespace Game; class Swing : ScriptBehaviour { } class Slide : ScriptBehaviour { }";
+        (void) editor.ok("script.write", editor_test::script_write_args("Toys.cs", toys));
+        register_script_class(editor, "Game.Slide", {"speed"});
+        const std::string guid = editor.create_entity("Scripted");
+        (void) editor.ok("script.attach", core::json::object({{"entity", guid}, {"className", "Game.Slide"}}));
+        // A class no build has loaded opens too: its file is found by the entry's hash. One no file declares does not.
+        const std::string fresh = "using Conjure; namespace Game; class Fresh : ScriptBehaviour { }";
+        (void) editor.ok("script.write", editor_test::script_write_args("New.cs", fresh));
+        (void) editor.ok("script.attach", core::json::object({{"entity", guid}, {"className", "Game.Fresh"}}));
+        (void) editor.ok("script.attach", core::json::object({{"entity", guid}, {"className", "Game.Gone"}}));
+        select(editor, guid);
+        std::vector<std::pair<std::string, bool>> opened = {};
+        editor.context().set_file_opener([&opened](const std::filesystem::path &file, bool showInFolder) {
+            opened.emplace_back(file.filename().string(), showInFolder);
+            return core::result<void>::success();
+        });
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        const auto rows = [] {
+            return script_row_names(SCRIPT_SECTION).size();
+        };
+        REQUIRE(rows() == 1);
+        const auto click = [&](const math::vec2 &at) {
+            ImGuiIO &io = ImGui::GetIO();
+            io.AddMousePosEvent(at.x, at.y);
+            draw(editor, panel, scope);
+            io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+            draw(editor, panel, scope);
+            io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+            draw(editor, panel, scope);
+        };
+        const math::vec2 title = centre_of(*section_of(SCRIPT_SECTION));
+        click(title);
+        CHECK(opened.empty());
+        CHECK(rows() == 0);
+        click(title);
+        draw(editor, panel, scope);
+        REQUIRE(opened.size() == 1);
+        CHECK(opened[0] == std::pair<std::string, bool>("Toys.cs", false));
+        CHECK(rows() == 1);
+        // A component that is no script opens nothing.
+        const math::vec2 transform = centre_of(*section_of(TRANSFORM));
+        click(transform);
+        click(transform);
+        CHECK(opened.size() == 1);
+        draw(editor, panel, scope);
+        right_click(editor, panel, scope, centre_of(*section_of(SCRIPT_SECTION)));
+        click_menu_item(editor, panel, scope, inspector_panel::OPEN_SCRIPT_ITEM);
+        right_click(editor, panel, scope, centre_of(*section_of(SCRIPT_SECTION)));
+        click_menu_item(editor, panel, scope, inspector_panel::SHOW_IN_FOLDER_ITEM);
+        REQUIRE(opened.size() == 3);
+        CHECK_FALSE(opened[1].second);
+        CHECK(opened[2] == std::pair<std::string, bool>("Toys.cs", true));
+        right_click(editor, panel, scope, centre_of(*section_of("conjure.scripting.script_component[1]")));
+        click_menu_item(editor, panel, scope, inspector_panel::OPEN_SCRIPT_ITEM);
+        REQUIRE(opened.size() == 4);
+        CHECK(opened[3] == std::pair<std::string, bool>("New.cs", false));
+        right_click(editor, panel, scope, centre_of(*section_of("conjure.scripting.script_component[2]")));
+        click_menu_item(editor, panel, scope, inspector_panel::OPEN_SCRIPT_ITEM);
+        CHECK(opened.size() == 4);
+    }
+#endif
+
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     TEST_CASE("inspector_panel - a script section's Copy as JSON copies that script alone, as a one-script component") {
         editor_test::headless_editor editor = {};
         register_script_class(editor, "Game.Mover", {"speed"});

@@ -45,6 +45,7 @@
 #include "conjure/platform/key.h"
 #include "conjure/platform/mouse_button.h"
 #include "conjure/platform/null_backend.h"
+#include "conjure/platform/platform_error.h"
 #include "conjure/platform/window.h"
 
 #include <imgui.h>
@@ -279,6 +280,25 @@ TEST_SUITE("editor/ui/editor_layer") {
         CHECK(second.kit().picker().unavailable.find("type the path") != std::string::npos);
         second.on_detach(editor.context().engine_context());
         CHECK(second.kit().picker().unavailable.empty());
+    }
+
+    TEST_CASE("editor_layer - #422 files are handed to the desktop for a person only, until detach") {
+        editor_test::headless_editor editor = {};
+        editor_layer scripted(editor.context());
+        CONJURE_REQUIRE_OK(scripted.on_attach(editor.context().engine_context()));
+        CHECK_FALSE(static_cast<bool>(editor.context().file_opener()));
+        scripted.on_detach(editor.context().engine_context());
+        // As if a person ran it: the null window has no desktop, and says so.
+        editor.context().set_system_dialogs_enabled(true);
+        editor_layer layer(editor.context());
+        CONJURE_REQUIRE_OK(layer.on_attach(editor.context().engine_context()));
+        REQUIRE(static_cast<bool>(editor.context().file_opener()));
+        const core::result<void> opened =
+          editor.context().file_opener()(editor.project_directory() / "project.json", false);
+        REQUIRE_FALSE(opened.has_value());
+        CHECK(opened.get_error().is(platform::platform_error::FEATURE_UNAVAILABLE));
+        layer.on_detach(editor.context().engine_context());
+        CHECK_FALSE(static_cast<bool>(editor.context().file_opener()));
     }
 
     TEST_CASE("editor_layer - on_update refreshes and on_imgui draws only inside an ImGui frame") {

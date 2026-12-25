@@ -1211,6 +1211,7 @@ nav:
                   - "mouse_move_event": handbook/engine/platform/event/mouse-move-event.md
                   - "mouse_scroll_event": handbook/engine/platform/event/mouse-scroll-event.md
                   - "text_event": handbook/engine/platform/event/text-event.md
+              - "file_opener.h": handbook/engine/platform/file-opener.md
               - "file_picker.h":
                   - handbook/engine/platform/file-picker.md
                   - "file_picker": handbook/engine/platform/file-picker/file-picker.md

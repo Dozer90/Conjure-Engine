@@ -18,6 +18,7 @@ test harness - consumes three types: `window`, `event` and `input_state`.
 | `backend.h` | `backend_kind` (`NULL_BACKEND`, `GLFW`), `parse_backend_kind` (`UNKNOWN_BACKEND`), `is_backend_compiled`, `default_backend_kind` |
 | `monitor.h`, `native_handle.h` | `video_mode`, `monitor_info`; `native_handle_kind` (`WINDOWS`, `COCOA`, `X11`, `WAYLAND`), `native_window_handle` |
 | `platform_error.h`, `log_category.h`, `platform.h` | `platform_error` bound to the `"platform"` category; `LOG_PLATFORM`; umbrella plus `backend_version_string` |
+| `file_opener.h` | `open_with_default_program`, `show_in_file_manager`: a file in the program set for its kind, or in the file manager (#422) |
 | `file_picker.h` | `file_picker` (`pick`, `available`, `unavailable_reason`), `file_picker_request`: the system's open-file and pick-folder dialog, which waits for the person (#316) |
 | `user_directories.h` | `user_config_directory()`: the per-user configuration folder (`%APPDATA%/Conjure`, `$XDG_CONFIG_HOME/conjure` or `~/.config/conjure`, `~/Library/Application Support/Conjure`), design P16 |
 
@@ -128,8 +129,9 @@ clipboard, monitors), `user_config_directory()` (it reads the process environmen
 thread could change) and every `input` mutation (`apply`, `inject`, `end_frame`, `release_all`) is **main thread
 only** and asserts `core::jobs::is_main_thread()` in Debug and Development. `input::snapshot()` may be read from
 any thread between two `end_frame()` calls; the reference must not be held across one. GLFW callbacks run on the
-main thread inside `glfwPollEvents`, or a file picker's `glfwWaitEventsTimeout`, and only append to the window's event
-vector. The module creates no threads but the file picker's, while its dialog is up.
+main thread inside `glfwPollEvents`, or the `glfwWaitEventsTimeout` of a file picker or of the Windows file opener, and
+only append to the window's event vector. The module creates no threads but the file picker's, while its dialog is up,
+and on Windows the file opener's, while the shell takes a file.
 
 ## Dependencies
 

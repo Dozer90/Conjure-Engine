@@ -13,8 +13,8 @@ map's values `parent.<key>.child`; Required is relative to the parent. A note le
 about each element or value; `Notes:` before a table or list is about the arguments or the result as a whole.
 
 - protocolVersion: `1`
-- schemaHash: `3f31cfe378e41d05`
-- commands: 131
+- schemaHash: `1b8f5eea9a347c11`
+- commands: 132
 
 ## `asset.create_folder`
 
@@ -2340,6 +2340,29 @@ Result:
 - `scripts[].notCompiled`: `string`
 - `loadedClasses`: `array<any>`
 - `project`: `string`
+
+## `script.open`
+
+Flags: `requires_project`
+
+Opens a script in the program the person's system uses for .cs files, or with showInFolder shows it in the file
+manager. path is an asset path, or relative to assets://scripts; class (Game.Swing), or hash as a script component's
+entries give it, finds the file that declares it, of a partial class the file that names its base. INVALID_ARGS
+names the files when several declare the class. NOT_AVAILABLE without a person at the editor's window (--headless,
+--exec, --export).
+
+Arguments:
+
+| Argument | Type | Required | Notes |
+|---|---|---|---|
+| `path` | `string` | no | |
+| `class` | `string` | no | |
+| `hash` | `integer` | no | |
+| `showInFolder` | `boolean` | no | |
+
+Result:
+
+- `path`: `string`
 
 ## `script.read`
 

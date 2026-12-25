@@ -66,6 +66,7 @@ class CONJURE_API editor_context
 <tr><td>private</td><td><code class="signature">mEvents</code></td><td><code class="signature"><a href="../event-broadcaster/event-broadcaster.html">event_broadcaster</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Export<wbr>Cancel</code></td><td><code class="signature">std::weak_ptr&lt;<span class="k">bool</span>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Export<wbr>Status</code></td><td><code class="signature"><a href="export-status.html">export_status</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mFileOpener</code></td><td><code class="signature"><a href="../editor-context.html#symbol-file-open-fn">file_open_fn</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFrameTasks</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr>std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="frame-task.html">frame_<wbr>task</a>&gt;&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Held<wbr>Requests</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="editor-context-held-request.html">held_<wbr>request</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mHost</code></td><td><code class="signature"><a href="editor-host.html">editor_host</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
@@ -298,6 +299,10 @@ class CONJURE_API editor_context
 <div class="function-declaration" id="function-export-cancel-flag-1"><pre><code>[[<span class="na">nodiscard</span>]] std::shared_ptr&lt;<span class="k">bool</span>&gt; export_cancel_flag() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 <p>The cancel flag of the running <code>project.export</code>, <code>null</code> when none runs: set to <code>true</code>, it makes the export&#x27;s task cancel the export at its next tick.</p>
+
+#### `file_opener` {#function-file-opener}
+
+<div class="function-declaration" id="function-file-opener-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> <a href="../editor-context.html#symbol-file-open-fn">file_open_fn</a> &amp;file_opener() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 #### `filesystem` {#function-filesystem}
 
@@ -637,6 +642,13 @@ class CONJURE_API editor_context
 <div class="function-declaration" id="function-set-export-status-1"><pre><code><span class="k">void</span> set_export_status(
     <a href="export-status.html">export_status</a> status);</code></pre></div>
 
+#### `set_file_opener` {#function-set-file-opener}
+
+<div class="function-declaration" id="function-set-file-opener-1"><pre><code><span class="k">void</span> set_file_opener(
+    <a href="../editor-context.html#symbol-file-open-fn">file_open_fn</a> opener);</code></pre></div>
+
+<p>What <code>script.open</code> hands a file to. The editor&#x27;s layer sets it for a session run by a person while its window is there, where a protocol client may use it too; empty in a --headless, --exec or --export run.</p>
+
 #### `set_keeps_column_widths` {#function-set-keeps-column-widths}
 
 <div class="function-declaration" id="function-set-keeps-column-widths-1"><pre><code><span class="k">void</span> set_keeps_column_widths(
@@ -717,7 +729,7 @@ class CONJURE_API editor_context
 <div class="function-declaration" id="function-set-system-dialogs-enabled-1"><pre><code><span class="k">void</span> set_system_dialogs_enabled(
     <span class="k">bool</span> enabled) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Whether the path fields&#x27; &quot;...&quot; shows the system&#x27;s file picker, which waits for the person. The application turns it on for a session run by a person, as the trust prompt; scripts never meet one.</p>
+<p>Whether the path fields&#x27; &quot;...&quot; shows the system&#x27;s file picker, which waits for the person. The application turns it on for a session run by a person, as the trust prompt; no command shows one. It also lets the editor&#x27;s layer set <code><a href="#function-file-opener-1">file_opener</a>()</code>.</p>
 
 #### `set_trust` {#function-set-trust}
 

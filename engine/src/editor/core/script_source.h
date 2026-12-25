@@ -56,4 +56,13 @@ namespace conjure::editor::csharp {
     /// takes no parameters.
     /// </summary>
     void find_script_classes(std::span<source_file> files);
+
+    /// <summary>
+    /// The files, as indices into 'files', a person means by the class 'fullName': the one that declares it; of a
+    /// partial class the first whose part names the script base (abstract and generic classes too), else the first
+    /// that names any base or interface (a base from a library is not recognised), else the first part. More than one
+    /// only when several files declare the class whole, which does not compile. A file-local class is left out. Empty
+    /// when no file declares the class.
+    /// </summary>
+    [[nodiscard]] std::vector<usize> files_of_class(std::span<const source_file> files, std::string_view fullName);
 }
