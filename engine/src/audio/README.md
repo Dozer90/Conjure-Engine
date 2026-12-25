@@ -122,12 +122,12 @@ files that include `miniaudio.h`), one `.cpp` per public header.
   seeds it from the parent (a group under a paused parent starts frozen), and the same walk
   recomputes it in `set_paused()` and `remove()` (the subtrees of the reparented children drop a
   pause the retired group held). The engine sends `SET_GROUP_PAUSED` with the effective flag for
-  each changed slot, so the mixer still tests one bit per voice; `group_info` and `null_group_stats`
-  report both flags. A subtree pause is therefore one command per group, not one atomic step: on a
-  real device the callback may drain the ring between two of them, so groups of one subtree can
-  freeze or resume apart: normally one 256-frame block, longer when the main thread is preempted
-  between two pushes (nothing bounds that), and an `update()` apart if the ring spills. Voices that
-  must stay sample-synchronised share a group or are held with `set_paused()`. The whole-mixer
+  each changed slot. `group_info` and `null_group_stats` report both flags. A call to
+  `set_group_paused()` marks all but its last command with `moreGroupPauses`. The mixer gathers
+  the changed slots in a 32-bit mask across blocks. When the final command arrives, it applies
+  their common flag and fade together before mixing any voice. A ring spill, an interrupted
+  producer or a block's command budget can delay the whole change. Every affected group still
+  starts its fade on the same block. The mixer tests one group flag per voice. The whole-mixer
   pause of `set_paused()` is a separate flag (`SET_MASTER_PAUSED`) and is not part of
   `effectivePaused`. Settings groups name their parents (`group_desc::parentName`) because ids do
   not exist before construction.

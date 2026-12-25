@@ -124,6 +124,7 @@ namespace conjure::audio {
             std::array<bool, MAX_GROUPS> mGroupPaused = {};
             bool mMasterPaused = false;
             std::array<u32, MAX_GROUPS> mGroupPauseFrames = {};
+            u32 mPendingGroupPauses = 0;   // changed slots of an incomplete subtree pause or resume
             u32 mMasterPauseFrames = 0;
             command_ring mCommands = {};
             event_ring mEvents = {};
