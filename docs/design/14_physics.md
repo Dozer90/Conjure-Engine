@@ -228,7 +228,7 @@ CONJURE_ENUM_FLAGS(character_flags);
 struct character_controller {                         // "conjure.physics.character_controller"
     f32 radius = 0.3f;
     f32 height = 1.8f;                                // total capsule height, feet at the entity origin
-    f32 maxSlopeAngleDegrees = 45.0f;
+    f32 maxSlopeAngleRadians = std::numbers::pi_v<f32> / 4.0f;
     f32 stepHeight = 0.4f;
     f32 mass = 70.0f;                                 // CharacterVirtualSettings::mMass (push on dynamic bodies)
     f32 maxStrength = 100.0f;
@@ -318,6 +318,7 @@ struct body_record {                 // indexed by JPH::BodyID::GetIndex(); grow
     math::vec3 lastScale = math::vec3(1.0f);     // world scale used to build the shape (characters: the render scale)
     bool staticSensor = false;                   // a static trigger: an active kinematic sensor in Jolt (P21)
     bool skipGroundCarry = false;                // CHARACTER rows: moved by a teleport since the last step (P20)
+    math::vec3 stepVelocity = math::vec3(0.0f);  // queued move, then achieved horizontal velocity for friction (3.5)
     math::vec3 carriedVelocity = math::vec3(0.0f);   // CHARACTER rows: the ground velocity step adds and pull removes (P20)
     JPH::Ref<JPH::CharacterVirtual> character;   // CHARACTER rows only
 };
@@ -672,7 +673,8 @@ for each CHARACTER row (table order = creation order, deterministic):
     settings = ExtendedUpdateSettings{ stickToFloor ? (0, -stepHeight, 0) : 0, walkStairs ? (0, stepHeight, 0) : 0 }
     velocity = queued character_move, else component.velocity          // the character's own (P20)
     grounded = character->GetGroundState() == OnGround                 // as the last update left it
-    if row.skipGroundCarry: row.skipGroundCarry = false                // teleported: carriedVelocity is zero
+    repositioned = row.skipGroundCarry
+    if repositioned: row.skipGroundCarry = false                       // teleported: carriedVelocity is zero
     else if grounded: character->UpdateGroundVelocity()
                       row.carriedVelocity = horizontal part of character->GetGroundVelocity()
     else if ground state is OnSteepGround or NotSupported: row.carriedVelocity = 0   // ground that does not carry
@@ -680,8 +682,12 @@ for each CHARACTER row (table order = creation order, deterministic):
                                : velocity += gravity * dt              // 'grounded' is stale after a teleport
     velocity += row.carriedVelocity                                    // kept while InAir: a jump keeps it
     velocity = character->CancelVelocityTowardsSteepSlopes(velocity); character->SetLinearVelocity(velocity)
+    if not repositioned and velocity.dot(up) <= 0: filter resting loads and skip stairs if carrying one
+    start = character->GetPosition()
     character->ExtendedUpdate(dt, gravity, settings, broadPhaseFilter(layer), objectFilter(layer),
                               ignoreInnerBody, {}, *tempAllocator)
+    character->SetListener(nullptr)
+    row.stepVelocity = horizontal part of (character->GetPosition() - start) / dt
 error = physicsSystem->Update(dt, settings.collisionSteps, tempAllocator.get(), &mJobSystem)
 if error != EPhysicsUpdateError::None:
     mStats.updateErrors++; rate-limited WARN naming ManifoldCacheFull / BodyPairCacheFull / ContactConstraintsFull
@@ -690,6 +696,23 @@ mStepping = false
 
 Characters update before the body step so their pushes on dynamic bodies resolve in the same step (Jolt's sample
 ordering); updates are sequential in v1. `physics_world::step(f32)` is the entry used by the system and by tests.
+
+**Bodies on a character's head.** A solid dynamic body can ride a character of positive mass if its resolved mass
+is at most the character's and the normal from the capsule to the body points upwards within
+`maxSlopeAngleRadians` of up. A body with zero inverse mass remains an obstacle. Before a level or descending
+move, `rider_filter` checks the previous virtual contacts at or below zero separation against the inner body's
+last contact pairs and the current bodies. It rejects those loads in `OnContactValidate` for this move. Jolt
+keeps the rejected contacts available for the next step. This lets the character walk without wedging the
+capsule between the floor and a crate. The load blocks the upward part of a stair step. Jumps and rising lifts
+keep overhead collisions, and a move to a new position through a teleport invalidates the old contacts.
+
+The inner capsule stays solid. The character has already moved, so friction uses its actual horizontal
+displacement divided by the step duration, including any movement of the ground. A wall that stops the
+character also stops it driving a crate forwards. During `PhysicsSystem::Update` the collector reads the rows
+until the jobs join. For new and continuing contacts that pass the same mass and normal checks, it sets
+`mRelativeLinearSurfaceVelocity` before applying the event budget. Jolt takes body 2's surface velocity minus
+body 1's, so the character contributes a negative velocity as body 1 and a positive velocity as body 2.
+Friction limits the acceleration of the load. It can slide off.
 
 ### 3.6 Contact collection and `physics.contact_events` (FIXED_END, `MAIN_THREAD`)
 
@@ -926,6 +949,12 @@ than they have held.
   and on any floor the timer has nearly run out in the last steps before a body sleeps. Such a body would fall 3 mm in
   its first step without its support and go to sleep there, in the air. `ActivateBodies` also starts the timer of a body
   that is awake anew.
+- **A character's inner capsule** keeps a resting crate awake. Destroying the character, switching it off,
+  teleporting it, moving it through its transform, or rebuilding it with a different radius, height, padding,
+  or layer notes the old support. Waking the crate resets its sleep timer so it can fall and settle on the floor.
+  A turn in place notes the old support only when the dot product of the old and new capsule axes is below
+  `0.99999`. This allows about a quarter of a degree per step. Rounding during yaw cannot trigger a search,
+  and a slower tilt keeps the crate in contact and awake.
 - **A kinematic body that starts to move** is noted as well: its contact wakes a rider that sleeps and does nothing for
   one that is awake and calm, so a lift without `ALLOW_SLEEPING` that went down at 1 m/s or more left its crate in the
   air. The push in which the body starts to move notes the space it is in (`note_kinematic_start`). The row keeps one
@@ -949,7 +978,7 @@ than they have held.
   the gravity, is undone, because the pass runs after the commands.
 - **Not covered.** A new body is not noted, so a static body created where a body sleeps leaves it asleep inside (a note
   per new body would wake every `START_ASLEEP` body at scene load). A body that changes motion type notes nothing. A
-  sleeping KINEMATIC body is left asleep. A character is no support for the pass (#359). Only kinematic bodies are
+  sleeping KINEMATIC body is left asleep. Only kinematic bodies are
   watched for their start, so a DYNAMIC body shot away from under bodies that are calm and awake leaves them hanging.
   Nor is a kinematic body that shakes within about 3 cm and then drops: it counts as moving while what rides on it goes
   calm, so its drop is no start.
