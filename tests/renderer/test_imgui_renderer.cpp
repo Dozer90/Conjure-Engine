@@ -289,6 +289,86 @@ TEST_SUITE("renderer/imgui_renderer") {
 #endif
     }
 
+#ifndef IMGUI_HAS_TEXTURES
+    TEST_CASE("imgui_renderer - [gpu] a font texture that grows with frames in flight, then a new backend, draw it") {
+        CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
+        // What the editor's typography does when a text brings new characters: texels written into the atlas, then the
+        // atlas twice as tall. Each step is drawn by a frame whose commands hold the texture id from before it.
+        log_capture logs = {};
+        imgui_scope imgui = {};
+        backend_fixture fixture = make_device_fixture(true);
+        attach_backend(fixture, nullptr, rhi::texture_format::RGBA8_UNORM);
+        ImFontAtlas &atlas = *ImGui::GetIO().Fonts;
+        unsigned char *pixels = nullptr;
+        int width = 0;
+        int height = 0;
+        atlas.GetTexDataAsRGBA32(&pixels, &width, &height);
+        REQUIRE(pixels != nullptr);
+        constexpr int BLOCK = 4;
+        const auto fill_block = [&](int top, unsigned int texel) {
+            for (int y = top; y < top + BLOCK; ++y) {
+                for (int x = width - BLOCK; x < width; ++x) {
+                    atlas.TexPixelsRGBA32[y * width + x] = texel;
+                }
+            }
+        };
+        // A frame that shows the 4 x 4 block at the texture's right edge, 'top' rows down.
+        const auto block_frame = [&](int top) {
+            ImGui::NewFrame();
+            const f32 rows = static_cast<f32>(atlas.TexHeight);
+            const f32 middle = 1.0f - 2.0f / static_cast<f32>(width);
+            const f32 row = (static_cast<f32>(top) + 2.0f) / rows;
+            ImGui::GetBackgroundDrawList()->AddImage(
+              atlas.TexID,
+              ImVec2(0.0f, 0.0f),
+              ImVec2(32.0f, 32.0f),
+              ImVec2(middle, row),
+              ImVec2(middle, row)
+            );
+            ImGui::Render();
+            return ImGui::GetDrawData();
+        };
+        const std::vector<math::uvec2> probe = {math::uvec2(16, 16)};
+        const int first = height - BLOCK;
+        fill_block(first, IM_COL32(200, 200, 200, 255));
+        fixture.backend->invalidate_font_atlas();
+        render_once(fixture, block_frame(first));
+        render_once(fixture, block_frame(first));
+
+        // New texels at the same size, with those frames still queued.
+        fill_block(first, IM_COL32(120, 120, 120, 255));
+        fixture.backend->invalidate_font_atlas();
+        CHECK(draw_and_read_red(fixture, block_frame(first), probe) == std::vector<u8>{120});
+        CHECK(fixture.backend->stats().texturesUpdated == 1);
+
+        // Twice as tall, again behind queued frames.
+        render_once(fixture, block_frame(first));
+        render_once(fixture, block_frame(first));
+        const usize texels = static_cast<usize>(width) * static_cast<usize>(height);
+        unsigned int *taller = static_cast<unsigned int *>(IM_ALLOC(texels * 2 * sizeof(unsigned int)));
+        std::copy_n(atlas.TexPixelsRGBA32, texels, taller);
+        std::fill_n(taller + texels, texels, 0u);
+        IM_FREE(atlas.TexPixelsRGBA32);
+        atlas.TexPixelsRGBA32 = taller;
+        atlas.TexHeight = height * 2;
+        const int second = atlas.TexHeight - BLOCK;
+        fill_block(second, IM_COL32(60, 60, 60, 255));
+        fixture.backend->invalidate_font_atlas();
+        CHECK(draw_and_read_red(fixture, block_frame(second), probe) == std::vector<u8>{60});
+        CHECK(fixture.backend->stats().texturesCreated == 1);
+        CHECK(fixture.backend->stats().texturesDestroyed == 1);
+        CHECK(fixture.backend->texture_count() == 1);
+        CHECK(draw_and_read_red(fixture, block_frame(first), probe) == std::vector<u8>{120});
+
+        // A backend made anew, as after a lost device, is told nothing and draws the current texture.
+        fixture.backend = nullptr;
+        attach_backend(fixture, nullptr, rhi::texture_format::RGBA8_UNORM);
+        CHECK(draw_and_read_red(fixture, block_frame(second), probe) == std::vector<u8>{60});
+        CHECK(fixture.backend->font_atlas_invalidations() == 0);
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+#endif
+
     TEST_CASE("imgui_renderer - registered renderer textures draw through the resolver and stale ones fall back") {
         imgui_scope imgui = {};
         headless_renderer renderer = make_headless_renderer();
