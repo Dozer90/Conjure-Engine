@@ -237,6 +237,18 @@ TEST_SUITE("scripting/script_hot_reload") {
         CHECK(logs.contains(core::log_level::WARN, "did not unload"));
         CHECK(fixture.field_i64(variant, "Variant") == 2);        // the reload itself succeeded
         CHECK(fixture.runtime.entry(leaky)->is_live());
+        CHECK(fixture.field_i64(leaky, "Armed") == 0);
+        // Finalising an invoke stub can keep the type alive through another collection. Use the loader's
+        // own bound (AssemblyLoader.MaxCollectPasses), and still require every retired context to be gone.
+        constexpr u32 MAX_COLLECT_PASSES = 10;
+        u32 passes = 0;
+        i32 remaining = 0;
+        do {
+            remaining = fixture.runtime.host().managed_api().collect_garbage();
+            ++passes;
+        } while (remaining > 0 && passes < MAX_COLLECT_PASSES);
+        MESSAGE("timer unload collection passes = ", passes);
+        CHECK(remaining == 0);
         CHECK(logs.count(core::log_level::ERR) == 0);
     }
 
