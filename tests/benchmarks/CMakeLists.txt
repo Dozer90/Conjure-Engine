@@ -58,6 +58,15 @@ set(CONJURE_BENCHMARK_SCENARIOS
     ecs.iterate_100k
     ecs.spawn_destroy_10k
     ecs.query_changed_10k
+    ecs.renderer_loop_20_archetypes
+    ecs.renderer_loop_200_archetypes
+    ecs.renderer_loop_1000_archetypes
+    ecs.sound_loop_20_archetypes
+    ecs.sound_loop_200_archetypes
+    ecs.sound_loop_1000_archetypes
+    ecs.physics_loop_20_archetypes
+    ecs.physics_loop_200_archetypes
+    ecs.physics_loop_1000_archetypes
     scene.transform_propagation_10k
     scene.transform_propagation_10k_sparse
     scene.snapshot_capture_restore_10k
