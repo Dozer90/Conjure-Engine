@@ -430,6 +430,103 @@ TEST_SUITE("engine/audio_subsystem") {
         CHECK(fixture.subsystem->stats().voicesStarted == 0);
     }
 
+    TEST_CASE("regression - #408 a one-shot whose voice was stolen is cleaned up when simulation runs") {
+        log_capture logs = {};
+        audio_fixture fixture = {};
+        audio::audio_engine &engine = *fixture.app.context().audio;
+        ecs::world &world = *fixture.app.context().world;
+        const auto oneShot = [](audio::audio_source &source) {
+            source.oneShot = true;
+        };
+        const ecs::entity quiet = fixture.add_source("quiet", oneShot);
+        fixture.source(quiet).volume = 0.1f;   // lowest gain breaks the priority tie, independent of ECS order
+        for (u32 index = 1; index < audio::MAX_VOICES; ++index) {
+            CAPTURE(index);
+            static_cast<void>(fixture.add_source("other", oneShot));
+        }
+        CONJURE_REQUIRE_OK(fixture.app.step_frame());
+        CHECK(fixture.subsystem->stats().voicesStarted == audio::MAX_VOICES);
+        const audio::voice_id stolen = fixture.source(quiet).handle.voice;
+        CHECK(engine.is_playing(stolen));
+
+        const ecs::entity extra = fixture.add_source("extra", oneShot);
+        CONJURE_REQUIRE_OK(fixture.app.step_frame());
+        CHECK_FALSE(engine.is_playing(stolen));
+        CHECK(engine.is_playing(fixture.source(extra).handle.voice));
+
+        // The mixer acknowledges the steal next frame. Sync clears the handle before the finished list
+        // can identify its owner. The other clips are still playing throughout these checks.
+        SUBCASE("only the stolen one-shot goes") {
+            CONJURE_REQUIRE_OK(fixture.app.step_frame());
+            CHECK_FALSE(world.is_alive(quiet));
+            CHECK(fixture.subsystem->stats().oneShotsFinished == 1);
+            CHECK(fixture.subsystem->owned_voice_count() == audio::MAX_VOICES);
+        }
+        SUBCASE("a play request waiting when the voice is lost survives until starts are released") {
+            fixture.app.context().audioStartsHeld = true;
+            fixture.source(quiet).playbackRequest = audio::audio_playback_request::PLAY;
+            CONJURE_REQUIRE_OK(fixture.app.step_frame());
+            REQUIRE(world.is_alive(quiet));
+            CHECK(fixture.source(quiet).playbackRequest == audio::audio_playback_request::PLAY);
+            CHECK_FALSE(fixture.source(quiet).handle.voice.is_valid());
+            fixture.app.context().audioStartsHeld = false;
+            CONJURE_REQUIRE_OK(fixture.app.step_frame());
+            REQUIRE(world.is_alive(quiet));
+            CHECK(engine.is_playing(fixture.source(quiet).handle.voice));
+        }
+        SUBCASE("the lost voice is noticed while paused") {
+            fixture.app.set_simulation_mode(simulation_mode::PAUSED);
+            CONJURE_REQUIRE_OK(fixture.app.step_frame());
+            REQUIRE(world.is_alive(quiet));
+            CHECK_FALSE(fixture.source(quiet).handle.voice.is_valid());
+            CONJURE_REQUIRE_OK(fixture.app.step_frame());   // even the published finished list has moved on
+            REQUIRE(world.is_alive(quiet));
+            fixture.app.set_simulation_mode(simulation_mode::RUNNING);
+
+            SUBCASE("the first running frame removes the one-shot") {
+                CONJURE_REQUIRE_OK(fixture.app.step_frame());
+                CHECK_FALSE(world.is_alive(quiet));
+                CHECK(fixture.subsystem->stats().oneShotsFinished == 1);
+            }
+            SUBCASE("the source is no longer a one-shot") {
+                fixture.source(quiet).oneShot = false;
+                CONJURE_REQUIRE_OK(fixture.app.step_frame());
+                CHECK(world.is_alive(quiet));
+                CHECK(fixture.subsystem->stats().oneShotsFinished == 0);
+            }
+            SUBCASE("the entity was destroyed in the meantime") {
+                CONJURE_REQUIRE_OK(world.destroy_entity(quiet));
+                CONJURE_REQUIRE_OK(fixture.app.step_frame());
+                CHECK(fixture.subsystem->stats().oneShotsFinished == 0);
+            }
+            SUBCASE("a replacement on the same entity keeps its own lifetime") {
+                const audio::audio_source replacement = fixture.source(quiet);
+                CONJURE_REQUIRE_OK(world.remove<audio::audio_source>(quiet));
+                CONJURE_REQUIRE_OK(world.add<audio::audio_source>(quiet, replacement));
+                CONJURE_REQUIRE_OK(fixture.app.step_frame());
+                CHECK(world.is_alive(quiet));
+                CHECK(fixture.subsystem->stats().oneShotsFinished == 0);
+            }
+            SUBCASE("a play request arrived after sync dropped the voice") {
+                fixture.app.context().audioStartsHeld = true;
+                fixture.source(quiet).playbackRequest = audio::audio_playback_request::PLAY;
+                CONJURE_REQUIRE_OK(fixture.app.step_frame());
+                REQUIRE(world.is_alive(quiet));
+                CHECK(fixture.source(quiet).playbackRequest == audio::audio_playback_request::PLAY);
+                CHECK(fixture.subsystem->stats().oneShotsFinished == 0);
+            }
+            SUBCASE("the source plays again before cleanup") {
+                fixture.source(quiet).playbackRequest = audio::audio_playback_request::PLAY;
+                CONJURE_REQUIRE_OK(fixture.app.step_frame());
+                REQUIRE(world.is_alive(quiet));
+                CHECK(engine.is_playing(fixture.source(quiet).handle.voice));
+                CHECK(fixture.subsystem->stats().oneShotsFinished == 0);
+            }
+        }
+        CHECK_FALSE(engine.is_valid(stolen));
+        CHECK(world.is_alive(extra));
+    }
+
     TEST_CASE("audio_subsystem - a copied source gets its own voice and never touches the original's") {
         log_capture logs = {};
         audio_fixture fixture = {};

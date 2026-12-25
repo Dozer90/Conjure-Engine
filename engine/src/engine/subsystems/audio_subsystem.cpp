@@ -130,6 +130,7 @@ core::result<void> audio_subsystem::register_systems(ecs::scheduler &scheduler, 
           sourceId,
           ecs::component_event::REMOVED,
           [this](ecs::world &, ecs::entity target, ecs::component_id, ecs::command_buffer &) {
+              mStolenOneShots.erase(target);
               this->release_voice_of(target);
           }
         ));
@@ -161,6 +162,7 @@ void audio_subsystem::shutdown(engine_context &context) {
     }
     mObservers.clear();
     mVoices.clear();
+    mStolenOneShots.clear();
     context.audio = nullptr;
     mContext = nullptr;
     mServices->audio.reset();
@@ -209,6 +211,7 @@ void audio_subsystem::sync(ecs::system_context &context) {
     context.view<audio::audio_source, ecs::maybe<const scene::world_transform>>().for_each(
       [&](ecs::entity entity, audio::audio_source &source, const scene::world_transform *transform) {
           adopt_or_reset(entity, source);
+          const bool waits = held && source.playbackRequest == audio::audio_playback_request::PLAY;
           bool valid = engine.is_valid(source.handle.voice);
           if (!valid && source.handle.voice.is_valid()) {
               // The engine let the voice go by itself (it was stolen for a more important one): the state
@@ -216,12 +219,16 @@ void audio_subsystem::sync(ecs::system_context &context) {
               // start it again.
               mVoices.erase(entity);
               source.handle.voice = {};
+              // A stolen voice has already lost its slot. Keep the owner until FRAME_END can run again,
+              // even if the mixer's notification expires during a pause.
+              if (source.oneShot && !waits) {
+                  mStolenOneShots.insert(entity);
+              }
           }
           if (!valid) {
               source.isPlaying = false;
           }
 
-          const bool waits = held && source.playbackRequest == audio::audio_playback_request::PLAY;
           switch (waits ? audio::audio_playback_request::NONE : source.playbackRequest) {
               case audio::audio_playback_request::PLAY:
                   // The old voice is given back, not only stopped: a retained voice that is merely
@@ -303,6 +310,19 @@ void audio_subsystem::finish_one_shots(ecs::system_context &context) {
     audio::audio_engine &engine = *mServices->audio;
     const std::span<const audio::voice_id> finished = engine.finished_voices();
     mStats.oneShotsFinished = 0;
+    if (!mStolenOneShots.empty()) {
+        const ecs::world &world = context.world();
+        for (const ecs::entity entity : mStolenOneShots) {
+            const audio::audio_source *source = world.get<audio::audio_source>(entity);
+            if (source == nullptr || !source->oneShot || !source->handle.started_once()
+              || source->handle.voice.is_valid() || source->playbackRequest == audio::audio_playback_request::PLAY) {
+                continue;
+            }
+            context.commands().destroy_entity(entity);
+            ++mStats.oneShotsFinished;
+        }
+        mStolenOneShots.clear();
+    }
     if (finished.empty()) {
         return;
     }
@@ -345,6 +365,7 @@ void audio_subsystem::start_voice(ecs::entity entity, audio::audio_source &sourc
     source.handle.voice = started.value();
     source.handle.clipVersion = source.clip.version();
     source.handle.flags |= audio::source_handle::FLAG_STARTED_ONCE;
+    mStolenOneShots.erase(entity);
     mVoices.insert_or_assign(entity, started.value());
     ++mStats.voicesStarted;
 }

@@ -30,7 +30,7 @@
 //     listener. While engine_context::audioStartsHeld is set (the editor, whenever the game is not running),
 //     playOnStart and PLAY requests wait;
 //   engine.audio_finish_one_shots (FRAME_END, MAIN_THREAD): releases the voices that ended this frame,
-//     clears isPlaying and destroys the entities of oneShot sources.
+//     clears isPlaying and destroys the entities of oneShot sources, including those whose voices were stolen.
 //
 // Voice ownership (code sweep F144). A component voice is retained: the audio engine keeps it until
 // audio_engine::release, so the subsystem is what gives it back. It records which voice each entity owns
@@ -63,6 +63,7 @@ namespace conjure::engine {
             audio_sync_stats mStats = {};
             std::vector<audio::voice_transform> mPositions = {};
             core::flat_hash_map<ecs::entity, audio::voice_id> mVoices = {};    // the voice each source entity owns
+            core::flat_hash_set<ecs::entity> mStolenOneShots = {};             // until the next running FRAME_END
             std::vector<ecs::observer_id> mObservers = {};                     // on the world, until shutdown
             bool mEnabled = false;
 
