@@ -261,10 +261,10 @@ Two components follow rules worth knowing before you set them:
   sprites in the same space, the one with the higher **Layer** draws in front, and within one layer the one with the
   higher **Order**. Sprites with the same layer and order stack the same way every time the game starts, whatever order
   their pictures load in. To choose which is in front, give them different orders.
-- **Mesh renderer**: the **Materials** list has eight slots, one for each of the mesh's first eight parts. A mesh from a
-  model with more parts than that draws each later part with the slot whose part has the same material. A part whose
-  material none of the first eight has draws with the last slot's, **Materials** [7], and the import warns, naming the
-  mesh: reorder the parts in your modelling tool so each material appears among the first eight, or split the mesh.
+- **Mesh renderer** has eight **Materials** slots. Changing a slot changes every surface that shares it.
+  For an imported model, check the child entities for extra materials. If one mesh needs more than 32
+  groups of slots, the Console names the mesh and the first material replaced by **Materials** [7].
+  Split that mesh in your modelling tool and export the model again.
 
 A prefab instance's root shows a **Prefab** banner with the prefab's path and, if the instance has overrides, how many.
 **Revert** puts the instance back as its prefab has it, and **Apply** writes the instance's changes back into the
@@ -417,6 +417,11 @@ When you import a `.gltf` or `.glb` model, or drop one on the Assets panel, the 
 `tree.glb` comes with `tree.prefab.json`. The prefab holds the model's parts as entities, with their meshes, materials
 and lights. Dragging the model into the scene places this prefab, also when you have changed it.
 
+Each mesh can show eight materials on one entity. If a mesh needs more, look under that entity in the
+Hierarchy. For example, a `Rig` with 20 different materials keeps the first eight on `Rig`, the next eight
+on `Rig part 2`, and the last four on `Rig part 3`. Select the child to change its materials in the Inspector.
+Copies already in your scenes keep their old appearance until you update them.
+
 - **A model without a prefab,** for example one you copied into the folder with your file manager, gets one when you
   drag it into the scene. Or right-click it and choose **Create prefab**. That item is greyed while the game plays, and
   for a model that has a problem. If the prefab is there already, nothing is made, and the Console says so.
@@ -425,10 +430,12 @@ and lights. Dragging the model into the scene places this prefab, also when you 
   parts, the new shapes show by themselves. After you added or removed parts, always do both: until then a part can show
   the shape of another one.
 - **When you have changed the prefab,** for example with **Apply**, Reimport leaves it as it is, and the Console says
-  so. Your changes are never overwritten.
+  so. To try the new material layout while keeping those edits, import a copy of the model under another name
+  and place its new prefab beside the old one.
 - **When you rename parts of the model,** move them under another part or remove them, the editor no longer recognises
-  them. It knows a part by its name, so give parts next to each other different names. The Console says how many it did
-  not find again: check the changes you made to those parts in your scenes. The model's top part may change its name.
+  them. Give parts next to each other different names. The editor can tell a child it created for extra materials
+  from a part you named the same way. The Console counts the parts it could no longer match. Check the changes
+  you made to those parts in your scenes. The model's top part may change its name.
 - **When a model with one top part gets several,** or the other way round, Reimport leaves the prefab as it is, and the
   Console says so.
 - **When another file has the prefab's name,** no prefab is made, and the Console says so. The model is imported all the
