@@ -200,6 +200,11 @@ A name too long for its place ends in `…` after a whole word. Rest the pointer
 once, over the value, and goes when the pointer leaves the name. You can still click the field under it. Project
 settings, Themes and the Profiler show long names the same way.
 
+Rest the pointer on a property a little longer and a tooltip says what it does, with its unit and limits where they
+matter. The fields of your own scripts have no such text. To copy a property's exact name, such as `position`,
+right-click its row and choose **Copy field name**. An AI agent and the editor's commands use that name. A right
+click on a colour opens the colour's own menu instead.
+
 From the top:
 
 1. **The entity block.** A checkbox that switches the entity on or off, and its name, which you can edit in place.
@@ -561,7 +566,8 @@ or another asset that is not a scene is kept with the same warning, and the game
 
 Change a value and it is saved to `project.json` at once. Most settings take effect in the editor the next time
 the project opens. [Exporting](exporting.md#exporting-your-game) uses your current settings.
-**Undo** takes a change back. Hover over a row to see where it lives in `project.json`.
+**Undo** takes a change back. Hover over a row to read what the setting does, or right-click it to copy its name in
+`project.json`.
 A value the project cannot use keeps the old value and shows why under its row. Each section has its own line between
 the names and the values, which you drag as in the Inspector. [Project settings](project-settings.md) lists every
 section and row.

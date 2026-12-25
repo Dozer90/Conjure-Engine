@@ -219,7 +219,9 @@ Steady dispatch allocates nothing on either side. When and in what order the run
 window) and can poll the write time of the assembly and of the `.pdb` next to it itself
 (`set_watch_interval_seconds`; the newer of the two stamps counts). A reload the watch requested that fails with
 `ASSEMBLY_LOAD_FAILED` (the build may still be writing or locking the files) is retried up to three times, one
-debounce window apart, with a WARN each; a reload asked for with `request()` is not retried. `state()` is `IDLE`,
+debounce window apart, with a WARN each; a reload asked for with `request()` is not retried. The interval is 0, which
+watches nothing, until you set it, and the controller the engine makes for `scripting.hot_reload` leaves it there, so
+that project setting has no effect yet. `state()` is `IDLE`,
 `PENDING` or `RELOADING`; `reload_count()` (every attempt, retries included), `request_count()` and `last_result()`
 report what happened.
 

@@ -310,6 +310,14 @@ stays.
 With `replace: true`, `settings` supplies the whole project. The editor validates the result, saves
 `project.json` atomically, and returns the updated project information.
 
+A merge is also refused, with `INVALID_ARGS`, when the project could not start with its result. The editor asks
+`project::startup_problems()`, which checks the settings as a start with a window does: the engine configuration, the
+physics settings while physics is enabled, and the audio settings while audio is enabled. A window size of 0, the null
+graphics device and a sample rate outside 8000 to 192000 are refused this way. A problem the project already has stops
+no other edit, so a broken project can be mended one setting at a time. Settings that need each other go into one
+request or in the right order: `time.fixed_hz` below 10 needs a longer `time.max_frame_delta_seconds`. A `replace` is
+not checked this way, so an undo and a batch rollback can always put back what was there.
+
 Undo sends a replacement. Before an edit, the editor reads the original bytes and parses them as a project.
 If the settings match the open project, the inverse carries those bytes in `text` so Undo preserves the file
 exactly. The editor omits `text` for an unreadable or invalid file, a conflicting edit on disk, or a file

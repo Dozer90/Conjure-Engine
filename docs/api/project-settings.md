@@ -25,15 +25,21 @@ or close it.
   settings in the editor before the change, Undo restores the file byte for byte, including its spacing and
   line breaks. Undo always rewrites the whole file, so it also undoes edits made to `project.json` in a text
   editor after the change.
-- **Hover over a row** to see where it lives in `project.json`, such as `window.width in project.json`.
+- **Hover over a row** to read what the setting does: its unit, limits and default where they matter, and when a change
+  takes effect.
+- **Right-click a row** and choose **Copy name in project.json** to copy the setting's exact name, such as
+  `window.width`. That is the name to look for in the file, or to give an AI agent.
 - **A name too long for its place** ends in `…` after a whole word. Rest the pointer on it and the whole name shows at
   once, over the value. You can still click the field under it. To give all names of a section more room, drag the
   line between the names and the values.
 - **A value the project cannot use** is not saved. The row keeps its old value and shows why underneath, in the
-  error colour.
+  error colour. That includes every value that would stop the project from opening, such as a window **Width** of 0,
+  and every audio value that would leave the game without sound, such as a **Sample rate** of 100.
+- **Two settings can depend on each other.** **Max frame delta seconds** cannot be shorter than one fixed step, so to
+  set **Fixed Hz** below 10, raise **Max frame delta seconds** first.
 - **Read-only rows** show their value as faint text, not as a field. Lists and settings with settings inside them,
-  apart from **Gravity**, are read only, and so are a few rows of the Project section. A value too long for its row
-  shows whole when you hover over it.
+  apart from **Gravity**, are read only, and so are a few rows of the Project section. A list's tooltip says how to
+  change it. A value too long for its row shows whole when you hover over it.
 
 [Exporting](exporting.md#exporting-your-game) uses the settings you see now, including changes you just made or
 undid. If you change **Assets root** or any setting under **Modules**, reopen the project before exporting so
@@ -154,9 +160,9 @@ does inside: `tempAllocatorBytes`, `maxBodyPairs` or `maxContactEventsPerStep`.
 
 | Row | What it is | At first |
 |---|---|---|
-| **Enabled** | draws the game | on |
-| **Backend** | the graphics backend: **Auto**, **D3D12**, **Vulkan** or **Null device** (draws nothing) | **Auto** |
-| **GPU validation** | how much the graphics device checks itself: `off`, `debug_layer` or `gpu_based`; an exported game always has it `off` | `off` |
+| **Enabled** | draws your exported game; with it off, the exported game shows no picture. The editor always draws, whatever you choose here | on |
+| **Backend** | the graphics backend of the game and the editor: **Auto**, **D3D12** or **Vulkan** | **Auto** |
+| **GPU validation** | checks the drawing for mistakes and reports them in the Console: **Off**, **Debug layer** (slower) or **GPU based** (much slower); an exported game always has it off | **Off** |
 
 Under them, the **Defaults** group holds four groups, **Post process**, **Shadows**, **Ambient occlusion** and
 **Anti-aliasing**, with a row for every setting of each. They are the scene's rendering settings where a camera sets
@@ -164,7 +170,9 @@ none of its own. A row shows the value in effect, and its tooltip gives the engi
 set the value. Unlike the rest of the panel, these apply at once: the Scene view and the Game panel change as you
 edit.
 
-- Right-click the value of a row your file sets and choose **Use engine default** to take it out of the file.
+- Right-click a row your file sets and choose **Use engine default** to take the value out of the file.
+- **Exposure compensation** makes the picture brighter above 0 and darker below it: 1 doubles the brightness and -1
+  halves it. With automatic exposure, the lowest and highest exposure value still limit the brightness.
 - **MSAA sample count** is a choice of **Off**, **2x**, **4x** and **8x**. Counts your computer cannot draw are greyed,
   and the row's tooltip says that you can still set them in `project.json` for computers that can.
 - **FXAA subpixel** shows only while the post filter is FXAA, or while your file sets it.
@@ -214,8 +222,8 @@ export warns about that one.
 |---|---|---|
 | **Enabled** | runs your C# scripts | on |
 | **Required** | with it on, a game that finds no .NET runtime does not start; with it off, it starts without its scripts | on |
-| **Assembly** | the built game assembly the game loads, relative to the project folder; an export points it at its own copy | |
-| **Hot reload** | loads your scripts again when the built assembly changes, while you work; an exported game ignores it | on |
+| **Assembly** | the built game assembly that loads when the project opens, relative to the project folder; an export points it at its own copy | |
+| **Hot reload** | meant to load your scripts again after a build outside the editor. It has no effect yet; **Compile scripts** in the editor always loads them | on |
 | **Export mode** | **Framework-dependent**: the exported game uses the .NET runtime installed on the player's computer. **Self-contained**: it would carry its own, which the installed editor cannot export ([Exporting](exporting.md#when-an-export-fails)) | **Framework-dependent** |
 | **Debug symbols** | ships your scripts' `.pdb` files with an export | off |
 

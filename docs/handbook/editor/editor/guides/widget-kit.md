@@ -301,11 +301,16 @@ row's persisted, read-only, and mixed marks.
   does a press of the status pin, and `alt_pin_at()` gives the click's point. The row claims the click before its
   values are drawn, so they start no edit, drag, or popup. Without `pinnable` it is an ordinary click. A
   `property_group` works the same way.
+- **A menu of its own.** `menu_requested()` is true in the frame a right click on the row ends, anywhere right of the
+  status column. Ask after the values are submitted: a value that opened a menu of its own, such as a colour swatch,
+  keeps the click. Then call `open_popup(key)` and draw a `context_menu(key, props)` whose `target` is
+  `context_target::NONE`. A text being typed does not stop the menu; the field lets go of it as after a click elsewhere,
+  and a drag does stop it. `property_group` has the same call.
 
 | `property_row_props` member | Purpose |
 |---|---|
 | `label` | the row's label, in `BODY` muted |
-| `hint` | the row's tooltip over its label and values; empty: none |
+| `hint` | the row's tooltip over its label and values, what the property does; empty: none |
 | `marks` | a `row_marks`: the status column's pin or change dot, and the persisted mark, during play |
 | `pinLabel`, `changeLabel` | the status pin's accessible name and tooltip, the change dot's tooltip |
 | `lines` | how many value lines the row has (a matrix's four) |
@@ -404,10 +409,11 @@ hover-open submenus, a click outside closing them, Escape closing the top one. T
   item shows an optional icon, its label, a shortcut hint or a detail, and a check mark.
 - **Opened by a widget.** `open_popup(key)` in the frame the opener was pressed, then a `popup_menu(key)` of menu
   items or a `popup_list(key, rows, props)` of rows each frame. `context_menu(key, props)` opens on a right click
-  over the last item or the window. `close_popup`, `close_current_popup`, and `is_popup_open` manage them.
-  A `list_row` whose `enabled` is `false` is drawn disabled and is never chosen. It takes no hover or keyboard focus,
-  so Up and Down skip it. If `popup_list_props::selected` names a disabled row, the list opens with the keyboard on
-  the nearest enabled row (the earlier one when two are as near), so Enter right after opening chooses that row.
+  over the last item or the window, or only by `open_popup(key)` when its `target` is `context_target::NONE`.
+  `close_popup`, `close_current_popup`, and `is_popup_open` manage them. A `list_row` whose `enabled` is `false` is
+  drawn disabled and is never chosen. It takes no hover or keyboard focus, so Up and Down skip it. If
+  `popup_list_props::selected` names a disabled row, the list opens with the keyboard on the nearest enabled row (the
+  earlier one when two are as near), so Enter right after opening chooses that row.
 - **Dialogs.** `modal_dialog(key, props)` dims what is behind it and opens centred. Its `buttons(row)` draws the
   confirm, alternative, and cancel buttons and returns the `dialog_choice`. Escape cancels; Enter confirms unless the
   confirm button is disabled or `destructive`. In a `destructive` row the keyboard focus starts on the cancel button, so

@@ -1007,7 +1007,7 @@ All containers are RAII scope objects and cannot be copied.
 |---|---|
 | `panel_shell` | the body of every panel. Publishes the tab decoration (icon, badge, status dot, unsaved), adds header actions, wraps the content below its strips in a scrolling child, and offers `footer(start, end)`: 24 px, `CAPTION` in `faint` |
 | `toolbar_strip`, `toolbar_group` | strip sizes MAIN 40, SUB 32, TOOL 30. Groups are PLAIN or SEGMENTED (`sunken`, padding 2, gap 2, radius 1.2r). `spacer()` is flexible; `separator()` |
-| `property_grid`, `property_section`, `property_row` | section header 28: chevron, icon, title, then a trailing pin, checkbox or mono tag; the header's pin shows only while pins can exist (`property_grid_props::pinColumn`, play; since 2026-12-09 it reserves no row slot). Body padding 8 10 10, row gap 5. Row slots `[status 11][label 78][values...]`, gap 6, since 2026-12-09 (`property_row_slots {status, label, values}`; they were `[change 6][label 78][values...][pin 20]`): the status column shows the row's pin while anything in it is pinned, else its play change dot, so a label starts at the same x on every row; a pinnable row is pinned by an Alt + left click, which its values never see, and its label then takes `persist`. `row_marks {changedByPlay, persisted, pinnable, pinned}` replaces `property_field_hooks`; `note()` adds an inline `CAPTION` note. As built, `property_row_props` holds `label`, `hint` (the row's tooltip), `marks`, `pinLabel`, `changeLabel`, `lines`, `readOnly` and `mixed`. A row's or a group's label is always one line: one its slot cuts ends after its last whole word that fits, and shows whole in place while the pointer rests on it (since 2026-12-25, #399, 3.16.12; Project settings wrapped it before, with `wrapLabel`, which is gone). Since 2026-12-22 (#327) each open section of a resizable grid has its own label width, kept by `property_section_props::widthKey`, and its own `line2` divider (3.16.12) |
+| `property_grid`, `property_section`, `property_row` | section header 28: chevron, icon, title, then a trailing pin, checkbox or mono tag; the header's pin shows only while pins can exist (`property_grid_props::pinColumn`, play; since 2026-12-09 it reserves no row slot). Body padding 8 10 10, row gap 5. Row slots `[status 11][label 78][values...]`, gap 6, since 2026-12-09 (`property_row_slots {status, label, values}`; they were `[change 6][label 78][values...][pin 20]`): the status column shows the row's pin while anything in it is pinned, else its play change dot, so a label starts at the same x on every row; a pinnable row is pinned by an Alt + left click, which its values never see, and its label then takes `persist`. `row_marks {changedByPlay, persisted, pinnable, pinned}` replaces `property_field_hooks`; `note()` adds an inline `CAPTION` note. As built, `property_row_props` holds `label`, `hint` (the row's tooltip), `marks`, `pinLabel`, `changeLabel`, `lines`, `readOnly` and `mixed`. A right click on a row or a group, right of its status column, answers `menu_requested()` (since 2026-12-25, #328, 3.16.12). A row's or a group's label is always one line: one its slot cuts ends after its last whole word that fits, and shows whole in place while the pointer rests on it (since 2026-12-25, #399, 3.16.12; Project settings wrapped it before, with `wrapLabel`, which is gone). Since 2026-12-22 (#327) each open section of a resizable grid has its own label width, kept by `property_section_props::widthKey`, and its own `line2` divider (3.16.12) |
 | `tree_view` | `ImGuiListClipper`, 22 px rows, indent 6 + 16 per depth, chevron, type icon, name, trailing badge, count or dot (since 2026-12-09 a pin and a dot in marker columns of their own, `tree_row::pinned` and `tree_row::markers`, placed at `tree_row_parts::pin` and `dot`); selected row `accentSoft` with radius 4; drag and drop with an insert line; inline rename |
 | `list_view` | log rows (time, level, category, message columns) and history rows. Since 2026-12-22 (#327) a `LOG` list with `list_view_props::resizable` drags its time, level and category columns, one unbroken 1 px `line2` line down each gap (3.16.12) |
 | `split_view` | since 2026-12-23 (code sweep F531): two panes and the divider between them. A drag resizes the first pane, a double click gives it its width back, and the width is kept per user; when both do not fit, the first gives way, down to nothing. The Assets panel's tree and table |
@@ -1015,7 +1015,7 @@ All containers are RAII scope objects and cannot be copied.
 | `grid_view` | 72 px thumbnails with 76 px captions. Since 2026-12-23 (#183) `grid_view_props::bands` stands each thumbnail square on a 4 px band in the tile's `band` colour that follows its rounded corners, with a 58 px filled icon and a 16 px `mark` in the top right corner; a tile without a band reaches down over the strip. `notes` adds a second caption line, whose path loses its first folders when it is too long; `toTop` and `reveal` scroll. Enter activates once however long it is held, and the right button moves the keyboard to its tile |
 | `status_strip` | 24 px; segments measured in the same frame; gap 16; no separators; gradient fill |
 | `overlay_card`, `banner` | overlay card: corner-anchored, `overlay` fill, radius 5 or 6. Banner: prefab tone (`prefabSoft`, `prefabLine`) or play tone (`playSoft`, `playText`) |
-| `menu_bar`, `menu`, `menu_item`, `context_menu`, `modal_dialog`, `tooltip` | re-implemented on ImGui's popup stack, keeping navigation, hover-open submenus, shortcuts, checks and the error tone |
+| `menu_bar`, `menu`, `menu_item`, `context_menu`, `modal_dialog`, `tooltip` | re-implemented on ImGui's popup stack, keeping navigation, hover-open submenus, shortcuts, checks and the error tone. `context_menu`'s target is the last item, the window, or none (opened by `open_popup()` alone, since 2026-12-25) |
 | `empty_state`, `picture` | `picture` replaces `ImGui::Image` for the Scene and Game views |
 
 `editor_panel` changes with phase 2: `draw_contents(editor_context &, kit::panel_shell &)` and a new `icon()`.
@@ -2469,11 +2469,12 @@ date below, and since then the approved editor, not the mockup, is the reference
     the footer and the row's tooltip say "Frozen while playing" (4a drew every row disabled, 3.36 to 3.57:1);
   - a count reads as people read it, "1 agent, 2 connections", "1 undo command" (`display::noun_for`), never "(s)";
   - Project settings: rows and sections in sentence words (`display::field_title`: "Max fixed steps per frame"), the
-    row's tooltip naming the member ("time.max_fixed_steps_per_frame in project.json"); a unit symbol in a member's
-    name keeps its case ("Fixed Hz": `display::UNIT_SYMBOLS`, Hz, kHz, MHz and GHz); a label its slot would cut wrapped
-    between words onto lines of its own until 2026-12-25 (#399, below: one line, whole under the pointer), and the row's
-    tooltip names the member alone (before, it led with the cut label); the apply note and a refused edit's error wrap
-    into whole lines; an empty section or list says "None" (Layers said "(none)", Extensions nothing);
+    row's tooltip naming the member ("time.max_fixed_steps_per_frame in project.json", until #328, below); a unit symbol
+    in a member's name keeps its case ("Fixed Hz": `display::UNIT_SYMBOLS`, Hz, kHz, MHz and GHz); a label its slot
+    would cut wrapped between words onto lines of its own until 2026-12-25 (#399, below: one line, whole under the
+    pointer), and the row's tooltip named the member alone until the same day (#328, below: what the setting does); the
+    apply note and a refused edit's error wrap into whole lines; an empty section or list says "None" (Layers said
+    "(none)", Extensions nothing);
   - Assets: Type and Status as names ("Material", "Audio clip", "Missing source"), not ids;
   - a colour swatch is HDR (no hex, unclamped) only where its field's limits reach past 0 to 1 or its value already does;
   - the 2D view's cursor chip ends in its zoom, muted ("zoom 100%"; none in 3D): 100 % is
@@ -2711,6 +2712,20 @@ date below, and since then the approved editor, not the mockup, is the reference
   - the row's own hint is the only tooltip. It shows after its delay, under the revealed label, or above it at the
     display's bottom;
   - sentences wrap as before: notes, errors, dialogs, empty states and tooltips.
+
+- **A property's tooltip says what it does (2026-12-25, #328).** It replaces the tooltip that named the member in
+  `project.json`, and the Inspector's many rows without one:
+  - every built-in field, project setting and rendering default has one to three short sentences: what changing it does,
+    then its unit, limits and default where they matter, then when it applies. No name of the code or the file. A
+    rendering default adds the engine's default, as its row shows it, while the file has no key. A list the panel only
+    shows adds how to change it;
+  - the texts are one table in the editor (`editor/core/property_help_texts.h`), so no exported game carries them. A
+    field of a game's own module shows its tooltip attribute. A script's fields have no text;
+  - the exact name is in the row's context menu: "Copy field name" in the Inspector ("cameraData.nearPlane"), "Copy name
+    in project.json" in the Project settings ("window.width");
+  - a right click anywhere on a row or a group right of its status column opens the menu
+    (`menu_requested()`), the indent of a nested row included, also while a text is typed, whose edit then ends as at a
+    click elsewhere. A value with a menu of its own (a colour swatch) keeps the click, and a drag asks for none.
 
 ## 3.16.13 Risks
 

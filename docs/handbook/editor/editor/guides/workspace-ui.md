@@ -494,7 +494,11 @@ physics, rendering, audio, assets, scripting, modules, extensions) and one for t
   `time.fixed_hz` reads "Fixed Hz", never "Fixed hz".
 - A label is one line. One too long for its slot ends in an ellipsis after a whole word, and shows whole in place
   while the pointer rests on it.
-- A row's tooltip names its member in the file ("time.max_fixed_steps_per_frame in project.json").
+- A row's tooltip says what the setting does ([Property help](#property-help)). A list the panel only shows adds how to
+  change it.
+- A right click on a row or a group offers "Copy name in project.json", which copies the member's name in the file
+  ("time.max_fixed_steps_per_frame", "layers[3]" for a layer). The Folder row has no name there, so no menu.
+- The graphics backend's choices leave out the null device, which no editor or game with a window starts with.
 
 Each edit sends one `project.set_settings` request. It merges the changed member, validates the result, and
 writes the whole file. [Undo](ai-protocol.md#project-settings-and-undo) restores the original bytes when the
@@ -503,25 +507,42 @@ file matched the editor's settings and used the current format.
 Text and number fields send when the edit is committed (Enter, loss of focus, or the end of a drag).
 Check boxes and choices send at once. A list of three numbers such as `physics.gravity` is a vector field
 whose components send on commit. An unchanged value sends nothing. A refused edit keeps the old value and
-shows the error under its row. The project folder, schema and engine versions, asset and cooked roots, `cooked`, every
-nested object and every other list are shown read only. `apply_setting(context, section, key, value)` is what a
-committed field calls.
+shows the error under its row; a value the project [could not open with](ai-protocol.md#project-settings-and-undo) is
+refused too. The project folder, schema and engine versions, asset and cooked roots, `cooked`, every nested object and
+every other list are shown read only. `apply_setting(context, section, key, value)` is what a committed field calls.
 
 The rendering section's **Defaults** are the exception, in a build with the renderer: one group per settings group
 (Post process, Shadows, Ambient occlusion, Anti-aliasing) with a row for every field, whether the file has its key
-or not, showing the value in effect. A row's tooltip names its key in the file and, while the file has no such key,
-the engine default. Each edit sends one leaf of `rendering.defaults` (`apply_render_default`), which the renderer
-checks and applies from the next frame, so the picture follows the edit and its undo. A row whose key is in the
-file offers "Use engine default" on a right click over its value, which removes the key. FXAA subpixel shows only
-while the post filter is FXAA or the file holds its key. Problems the editor found when it read the file's defaults
-show under their row, their group or the Defaults header until the file is fixed. Each problem can be fixed on its
-own while the others stay, because `project.set_settings` refuses an edit only for a problem the edit adds or
-leaves in what it sets ([Rendering settings](ai-protocol.md#rendering-settings)).
+or not, showing the value in effect. A row's tooltip says what the setting does and, while the file has no such key,
+names the engine default as the row shows it ("Off", "ACES fitted"). Each edit sends one leaf of `rendering.defaults`
+(`apply_render_default`), which the renderer checks and applies from the next frame, so the picture follows the edit and
+its undo. The menu of a row whose key is in the file (`DEFAULTS_ROW_MENU_KEY`) also offers "Use engine default", which
+removes the key. FXAA subpixel shows only while the post filter is FXAA or the file holds its key. Problems the editor
+found when it read the file's defaults show under their row, their group or the Defaults header until the file is fixed.
+Each problem can be fixed on its own while the others stay, because `project.set_settings` refuses an edit only for a
+problem the edit adds or leaves in what it sets ([Rendering settings](ai-protocol.md#rendering-settings)).
 
 The MSAA sample count is a choice of Off, 2x, 4x and 8x. The counts this machine's GPU cannot render are greyed and
 cannot be picked; without a renderer only Off can be. While any count is greyed, the row's tooltip explains that
 this machine cannot render it, and that `project.json` can still set it for GPUs that can. A count the file already
 holds shows as the value even when it is greyed; the renderer then uses the largest supported count below it.
+
+## Property help
+
+What a property does is written once, in the table of the private `editor/core/property_help_texts.h`: one text for each
+built-in component field, rendering setting and project setting. The table is compiled into the editor alone, so no
+exported game carries the texts. `help::field_text(type, field)` answers for a reflected field and falls back to the
+field's own `tooltip` attribute, so a component of a game's module keeps the text its module gives it.
+`help::setting_text(section, key)` answers for a project setting. The Inspector, the Project settings panel and the
+commands `reflection.components` and `reflection.type` all ask there.
+
+`tests/editor/test_property_help.cpp` fails by name for a built-in field or a setting without a text, and for a text
+whose field or setting is gone. When you add either, write its text: what the person sees change first, then the unit,
+limits and default where they matter, then when it takes effect, without a name from the code or the file.
+
+The exact name is in the row's context menu instead. "Copy field name" copies the field's path in its component
+("cameraData.nearPlane"). A row of the Inspector's Entity section names the component as well ("layer.index",
+"parent.value"), because that section holds several.
 
 ## Property drawers, gizmo, hierarchy cache
 
@@ -689,7 +710,7 @@ one). Nothing is rendered, so every panel can be drawn against the null device i
 | `gizmo_controller &viewport_panel::gizmo()` / `void pick_at(editor_context &, const math::vec2 &, bool)` / `pictures_drawn()` / `views_submitted()` / `is_shown()` | the Scene panel |
 | `game_view_status game_panel::status()` / `pictures_drawn()` / `views_submitted()` / `routes_mouse_to_game()` / `routes_keyboard_to_game()` | the Game panel |
 | `bool project_settings_panel::apply_setting(editor_context &, string_view section, string_view key, const json::document &)` / `last_error()` | Project settings |
-| `bool project_settings_panel::apply_render_default(editor_context &, string_view group, string_view field, const json::document &value)`; `DEFAULTS_KEY`, `ENGINE_DEFAULT_MENU_KEY`, `ENGINE_DEFAULT_ITEM` | one leaf of `rendering.defaults` (`group` its project key, `field` the reflected name, a null value for the engine default); the Defaults group's key, and the right-click menu's key and item |
+| `bool project_settings_panel::apply_render_default(editor_context &, string_view group, string_view field, const json::document &value)`; `DEFAULTS_KEY`, `DEFAULTS_ROW_MENU_KEY`, `ENGINE_DEFAULT_ITEM` | one leaf of `rendering.defaults` (`group` its project key, `field` the reflected name, a null value for the engine default); the Defaults group's key, the key of a Defaults row's right-click menu, and its item for a key in the file |
 | `static string persist_panel::value_summary(editor_context &, const persist_entry &, usize)` / `before_summary(...)` / `target_text(...)` / `rows_drawn()` / `skips_drawn()` / `optional<persist_entry> take_go_to_request()` | the Persist panel; the pin a row asked to go to, once |
 | `void inspector_panel::reveal_pin(const persist_entry &)` / `bool changed_in_play(string_view)` / `bool advanced()` / `void set_advanced(bool)` | the inspector's pins and markers, and its Advanced setting |
 | `bool hierarchy_cache::refresh_if_dirty(const scene::scene &, const selection_set &, const play_controller * = nullptr)` / `invalidate()` / `set_filter` / `set_expanded(const scene::scene &, entity, bool)` / `reveal` / `refresh_labels` / `rows()` | the hierarchy rows |
