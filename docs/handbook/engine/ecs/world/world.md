@@ -80,6 +80,13 @@ class CONJURE_API world
 
 ### Public
 
+#### `active_mask_of` {#function-active-mask-of}
+
+<div class="function-declaration" id="function-active-mask-of-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../component/component-mask.html">component_mask</a> active_mask_of(
+    <a href="../entity/entity.html">entity</a> target) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The components of an entity that are on; empty for a dead one.</p>
+
 #### `add` {#function-add}
 
 <div class="function-declaration" id="function-add-1"><pre><code><span class="k">template</span> &lt;<span class="k">typename</span> ComponentType&gt; [[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;ComponentType *&gt; add(
@@ -95,7 +102,7 @@ class CONJURE_API world
     <a href="../component/component-id.html">component_id</a> id,
     std::span&lt;<span class="k">const</span> std::byte&gt; initial = {});</code></pre></div>
 
-<p>Adds a component from bytes (<code>ops.copy</code> or memcpy; empty = default value) and returns the stored data: <code>nullptr</code> for a tag, and also when an <code>ADDED</code> observer&#x27;s deferred work removed the component again or destroyed the entity, as with <code><a href="#function-add-1">add</a>()</code>. Same errors as <code><a href="#function-add-1">add</a>()</code>.</p>
+<p>Adds a component from bytes (<code>ops.copy</code> or memcpy; empty = default value) and returns the stored data: <code>nullptr</code> for a tag, and also when an <code>ADDED</code> observer&#x27;s deferred work removed the component again or destroyed the entity, as with <code><a href="#function-add-1">add</a>()</code>. Same errors as <code><a href="#function-add-1">add</a>()</code>. Adding the off tag of a type switches it off, with the errors of <code>set_component_enabled</code> for the type.</p>
 
 #### `archetypes` {#function-archetypes}
 
@@ -176,6 +183,13 @@ class CONJURE_API world
 
 <p>The component for reading. <code>nullptr</code> when dead or absent. Never stamps.</p>
 
+#### `get_enabled` {#function-get-enabled}
+
+<div class="function-declaration" id="function-get-enabled-1"><pre><code><span class="k">template</span> &lt;<span class="k">typename</span> ComponentType&gt; [[<span class="na">nodiscard</span>]] <span class="k">const</span> ComponentType *get_enabled(
+    <a href="../entity/entity.html">entity</a> target) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The component for reading when it is on: <code>nullptr</code> when dead, absent or switched off, where <code><a href="#function-get-1">get</a>()</code> still hands out the value of an off component. Never stamps.</p>
+
 #### `get_raw` {#function-get-raw}
 
 <div class="function-declaration" id="function-get-raw-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">void</span> *get_raw(
@@ -203,7 +217,7 @@ class CONJURE_API world
 <div class="function-declaration" id="function-has-1"><pre><code><span class="k">template</span> &lt;<span class="k">typename</span> ComponentType&gt; [[<span class="na">nodiscard</span>]] <span class="k">bool</span> has(
     <a href="../entity/entity.html">entity</a> target) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>True when the entity is alive and holds the component.</p>
+<p>True when the entity is alive and holds the component, on or off.</p>
 
 #### `has_raw` {#function-has-raw}
 
@@ -211,14 +225,14 @@ class CONJURE_API world
     <a href="../entity/entity.html">entity</a> target,
     <a href="../component/component-id.html">component_id</a> id) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>True when the entity is alive and its archetype holds <code>id</code>.</p>
+<p>True when the entity is alive and its archetype holds <code>id</code>, on or off.</p>
 
 #### `instance_count` {#function-instance-count}
 
 <div class="function-declaration" id="function-instance-count-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/types.html#symbol-u32">u32</a> instance_count(
     <a href="../component/component-id.html">component_id</a> id) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Number of alive entities holding <code>id</code>.</p>
+<p>Number of alive entities holding <code>id</code>, on or off.</p>
 
 #### `instantiate` {#function-instantiate}
 
@@ -245,6 +259,14 @@ class CONJURE_API world
 
 <p>True when the entity is alive with this generation. Any thread while locked.</p>
 
+#### `is_component_enabled` {#function-is-component-enabled}
+
+<div class="function-declaration" id="function-is-component-enabled-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> is_component_enabled(
+    <a href="../entity/entity.html">entity</a> target,
+    <a href="../component/component-id.html">component_id</a> id) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>True when the entity is alive, holds <code>id</code> and it is on. A type that cannot be switched is on wherever it is held. Any thread while locked.</p>
+
 #### `is_locked` {#function-is-locked}
 
 <div class="function-declaration" id="function-is-locked-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> is_locked() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
@@ -262,7 +284,7 @@ class CONJURE_API world
 <div class="function-declaration" id="function-mask-of-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../component/component-mask.html">component_mask</a> mask_of(
     <a href="../entity/entity.html">entity</a> target) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The component set of an entity; empty for a dead one.</p>
+<p>The component set of an entity, switched off ones included; empty for a dead one.</p>
 
 #### `name` {#function-name}
 
@@ -318,7 +340,7 @@ class CONJURE_API world
     <a href="../entity/entity.html">entity</a> target,
     <a href="../component/component-id.html">component_id</a> id);</code></pre></div>
 
-<p>Removes a component by id.</p>
+<p>Removes a component by id. Its switch goes with it, so the component is on when it is added again. Removing the off tag of a type switches it on.</p>
 
 #### `set` {#function-set}
 
@@ -327,6 +349,15 @@ class CONJURE_API world
     ComponentType value);</code></pre></div>
 
 <p>Replaces the value of an existing component and stamps its column. Not structural. <code>ENTITY_NOT_ALIVE</code>, <code>COMPONENT_NOT_PRESENT</code>.</p>
+
+#### `set_component_enabled` {#function-set-component-enabled}
+
+<div class="function-declaration" id="function-set-component-enabled-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; set_component_enabled(
+    <a href="../entity/entity.html">entity</a> target,
+    <a href="../component/component-id.html">component_id</a> id,
+    <span class="k">bool</span> enabled);</code></pre></div>
+
+<p>Switches a component of the entity on or off. Off, it keeps its value, and get, set and has work as before, but queries skip it and observers hear <code>REMOVED</code>; switching it on fires <code>ADDED</code>. Structural, like adding a tag: the entity moves to another archetype. The state it already has is a success that changes nothing. <code>UNKNOWN_COMPONENT</code>, <code>COMPONENT_NOT_SWITCHABLE</code>, <code>ENTITY_NOT_ALIVE</code>, <code>COMPONENT_NOT_PRESENT</code>, structural errors.</p>
 
 #### `set_owner_thread` {#function-set-owner-thread}
 
@@ -491,6 +522,13 @@ class CONJURE_API world
 
 <div class="function-declaration" id="function-is-reserved-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> is_reserved(
     <a href="../entity/entity.html">entity</a> target) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+#### `move_and_announce` {#function-move-and-announce}
+
+<div class="function-declaration" id="function-move-and-announce-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; move_and_announce(
+    <a href="../entity/entity.html">entity</a> target,
+    <a href="world-entity-record.html">entity_record</a> &amp;record,
+    <a href="../archetype/archetype.html">archetype</a> &amp;destination);</code></pre></div>
 
 #### `move_entity` {#function-move-entity}
 

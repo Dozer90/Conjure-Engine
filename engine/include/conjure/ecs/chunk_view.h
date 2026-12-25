@@ -43,6 +43,7 @@ namespace conjure::ecs {
             u64 mStampVersion = 0;
             [[maybe_unused]] const system_context *mContext = nullptr;   // read only by the Debug/Dev write check
             u32 mChunkIndex = 0;
+            bool mIncludesSwitchedOff = false;
 
         public:
             /// <summary>
@@ -52,7 +53,8 @@ namespace conjure::ecs {
 
             /// <summary>
             /// A view of one chunk. Built by queries and the world; 'context' is the running system when
-            /// the view was created through one (Debug access validation).
+            /// the view was created through one (Debug access validation). A component that is switched off
+            /// in this chunk is absent for the view, unless 'includesSwitchedOff' (query_desc) is set.
             /// </summary>
             chunk_view(
               archetype &owner,
@@ -60,7 +62,8 @@ namespace conjure::ecs {
               u32 chunkIndex,
               const component_registry &registry,
               u64 stampVersion,
-              const system_context *context
+              const system_context *context,
+              bool includesSwitchedOff = false
             ) noexcept;
 
             ~chunk_view() = default;
@@ -143,9 +146,16 @@ namespace conjure::ecs {
             }
 
             /// <summary>
-            /// True when the archetype holds 'id' (tags included).
+            /// True when the archetype holds 'id' (tags included). False for a component that is switched
+            /// off, unless the query includes those.
             /// </summary>
             [[nodiscard]] bool has(component_id id) const noexcept;
+
+            /// <summary>
+            /// True when the archetype holds 'id' and it is on, whatever the query includes. This is how a
+            /// loop that includes switched off components tells them apart.
+            /// </summary>
+            [[nodiscard]] bool is_enabled(component_id id) const noexcept;
 
             /// <summary>
             /// Start of a component column, or nullptr for a tag or an absent component. forWrite
@@ -167,5 +177,12 @@ namespace conjure::ecs {
             /// Version last stamped on a column; 0 when absent.
             /// </summary>
             [[nodiscard]] u64 column_version(component_id id) const noexcept;
+
+        private:
+            /// <summary>
+            /// The column this view shows for 'id': chunk_layout::NO_COLUMN for a tag, an absent component
+            /// and one that is switched off (unless the query includes those).
+            /// </summary>
+            [[nodiscard]] u16 visible_column(component_id id) const noexcept;
     };
 }
