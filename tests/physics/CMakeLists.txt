@@ -28,6 +28,7 @@ conjure_add_test_module(physics
         test_jolt_job_system.cpp
         test_layers.cpp
         test_log_category.cpp
+        test_object_activity.cpp
         test_physics.cpp
         test_physics_debug_draw.cpp
         test_physics_error.cpp
