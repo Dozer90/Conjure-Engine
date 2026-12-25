@@ -38,14 +38,16 @@ chunk_view::chunk_view(
   u32 chunkIndex,
   const component_registry &registry,
   u64 stampVersion,
-  const system_context *context
+  const system_context *context,
+  bool includesSwitchedOff
 ) noexcept :
     mArchetype(&owner),
     mChunk(&target),
     mRegistry(&registry),
     mStampVersion(stampVersion),
     mContext(context),
-    mChunkIndex(chunkIndex) {}
+    mChunkIndex(chunkIndex),
+    mIncludesSwitchedOff(includesSwitchedOff) {}
 
 
 /*===========================================================================*/
@@ -64,7 +66,14 @@ std::span<const entity> chunk_view::entities() const noexcept {
 }
 
 bool chunk_view::has(component_id id) const noexcept {
-    return mArchetype != nullptr && mArchetype->has(id);
+    if (mArchetype == nullptr) {
+        return false;
+    }
+    return mIncludesSwitchedOff ? mArchetype->has(id) : mArchetype->is_enabled(id);
+}
+
+bool chunk_view::is_enabled(component_id id) const noexcept {
+    return mArchetype != nullptr && mArchetype->is_enabled(id);
 }
 
 void *chunk_view::column_data(component_id id, bool forWrite) noexcept {
@@ -72,7 +81,7 @@ void *chunk_view::column_data(component_id id, bool forWrite) noexcept {
         return nullptr;
     }
     const chunk_layout &layout = mArchetype->layout();
-    const u16 column = layout.column_of(id);
+    const u16 column = visible_column(id);
     if (column == chunk_layout::NO_COLUMN) {
         return nullptr;
     }
@@ -93,7 +102,7 @@ const void *chunk_view::column_data(component_id id) const noexcept {
         return nullptr;
     }
     const chunk_layout &layout = mArchetype->layout();
-    const u16 column = layout.column_of(id);
+    const u16 column = visible_column(id);
     if (column == chunk_layout::NO_COLUMN) {
         return nullptr;
     }
@@ -105,7 +114,7 @@ u32 chunk_view::column_stride(component_id id) const noexcept {
         return 0;
     }
     const chunk_layout &layout = mArchetype->layout();
-    const u16 column = layout.column_of(id);
+    const u16 column = visible_column(id);
     if (column == chunk_layout::NO_COLUMN) {
         return 0;
     }
@@ -116,9 +125,21 @@ u64 chunk_view::column_version(component_id id) const noexcept {
     if (mChunk == nullptr) {
         return 0;
     }
-    const u16 column = mArchetype->layout().column_of(id);
+    const u16 column = visible_column(id);
     if (column == chunk_layout::NO_COLUMN) {
         return 0;
     }
     return mChunk->version(column);
+}
+
+
+/*===========================================================================*/
+/*===========================================================================*/
+// Private methods
+
+u16 chunk_view::visible_column(component_id id) const noexcept {
+    if (!mIncludesSwitchedOff && !mArchetype->is_enabled(id)) {
+        return chunk_layout::NO_COLUMN;
+    }
+    return mArchetype->layout().column_of(id);
 }

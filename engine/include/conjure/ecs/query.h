@@ -42,19 +42,25 @@ namespace conjure::ecs {
     }
 
     /// <summary>
-    /// What a query matches: archetypes containing every bit of 'with' and none of 'without'; with a
-    /// non-empty 'changed' mask a chunk is visited only when one of the listed columns changed after
-    /// sinceVersion. 'optional' and 'writes' record what a view's pack reads when present and what it
+    /// What a query matches: archetypes in which every bit of 'with' is on and which hold none of
+    /// 'without'; with a non-empty 'changed' mask a chunk is visited only when one of the listed columns
+    /// changed after sinceVersion. A switched off component is still held, so 'without' excludes it too: the
+    /// usual "all without T, add T" loop leaves an off T and its value alone. 'withoutEnabled' excludes the
+    /// archetypes where one of its bits is on and keeps those where it is off. With includeSwitchedOff,
+    /// 'with' asks only whether the component is held, and the chunk views hand out off columns too.
+    /// 'optional' and 'writes' record what a view's pack reads when present and what it
     /// writes; the query itself does not consult them. Stamping follows the constness of the span a
     /// chunk_view hands out, and Debug write validation uses the bound system's system_desc.
     /// </summary>
     struct query_desc {
         component_mask with = {};
         component_mask without = {};
+        component_mask withoutEnabled = {};
         component_mask optional = {};
         component_mask writes = {};
         component_mask changed = {};
         u64 sinceVersion = 0;
+        bool includeSwitchedOff = false;
     };
 
     class CONJURE_API query {
