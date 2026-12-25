@@ -13,7 +13,9 @@
 #include "conjure/audio/clip.h"
 #include "conjure/audio/clip_asset.h"
 #include "conjure/audio/components.h"
+#include "conjure/audio/mix_groups.h"
 #include "conjure/audio/null_backend.h"
+#include "conjure/audio/spatialisation.h"
 #include "conjure/audio/voice.h"
 #include "conjure/core/log.h"
 #include "conjure/core/math.h"
@@ -29,12 +31,14 @@
 #include "conjure/scene/scene.h"
 #include "conjure/scene/scene_manager.h"
 #include "conjure/scene/scene_serializer.h"
+#include "conjure/scene/scene_snapshot.h"
 #include "engine/subsystems/audio_components.h"
 #include "engine/subsystems/audio_subsystem.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <initializer_list>
 #include <memory>
 #include <span>
 #include <string>
@@ -233,6 +237,15 @@ namespace {
             params.loop = true;
             const assets::asset_ref<audio::audio_clip> direct = app.context().assets->bind<audio::audio_clip>(clipId);
             CONJURE_REQUIRE_OK(app.context().audio->play(direct, params));
+        }
+
+        [[nodiscard]] bool captured_silence() {
+            const auto &backend = CONJURE_REQUIRE_NOT_NULL(app.context().audio->null_backend_instance());
+            const auto samples = backend.captured();
+            REQUIRE_FALSE(samples.empty());
+            return std::all_of(samples.begin(), samples.end(), [](f32 sample) {
+                return sample == 0.0f;
+            });
         }
     };
 
@@ -621,6 +634,255 @@ TEST_SUITE("engine/audio_subsystem") {
         CONJURE_REQUIRE_OK(active.set_enabled(toggle, true));
         CONJURE_REQUIRE_OK(fixture.app.step_frame());
         CHECK(fixture.app.context().audio->listener().gain == 0.25f);
+    }
+
+    TEST_CASE("regression - #428 no active listener silences music and one-shots from the first block") {
+        audio_fixture fixture = {};
+        audio::audio_engine &engine = *fixture.app.context().audio;
+        scene::scene &active = fixture.app.context().scenes->active();
+        auto &backend = CONJURE_REQUIRE_NOT_NULL(engine.null_backend_instance());
+        const ecs::entity ears = fixture.add_listener("ears", 0.5f);
+        auto &world = *fixture.app.context().world;
+        SUBCASE("inactive listener") {
+            CONJURE_REQUIRE_NOT_NULL(world.get<audio::audio_listener>(ears)).active = false;
+        }
+        SUBCASE("disabled object") {
+            CONJURE_REQUIRE_OK(active.set_enabled(ears, false));
+        }
+        SUBCASE("disabled parent") {
+            const auto parent = active.create_entity(core::string_id("parent"));
+            CONJURE_REQUIRE_OK(parent);
+            CONJURE_REQUIRE_OK(active.set_parent(ears, parent.value()));
+            CONJURE_REQUIRE_OK(active.set_enabled(parent.value(), false));
+        }
+        const ecs::entity music = fixture.add_source("music", [](audio::audio_source &source) {
+            source.loop = true;
+        });
+        const ecs::entity once = fixture.add_source("once", [](audio::audio_source &source) {
+            source.oneShot = true;
+            source.spatial = true;
+        });
+        log_capture logs = {};
+        CONJURE_REQUIRE_OK(fixture.app.step_frame());
+        CHECK_FALSE(fixture.subsystem->stats().listenerSeen);
+        CHECK(engine.listener().gain == 0.0f);
+        CHECK(fixture.source(music).isPlaying);
+        CHECK(fixture.source(once).isPlaying);
+        // PlayOneShot bypasses components. It too must start silent, without changing the master group.
+        const auto master = engine.group(audio::MASTER_GROUP);
+        REQUIRE(master.has_value());
+        CHECK(master->gain == 1.0f);
+        const auto direct = engine.play(fixture.source(music).clip);
+        CONJURE_REQUIRE_OK(direct);
+        backend.set_capture_frames(4800);
+        CONJURE_REQUIRE_OK(fixture.app.step_frame());
+        CHECK(engine.is_playing(direct.value()));
+        CHECK(fixture.captured_silence());
+        for (u32 frame = 0; frame < 8; ++frame) {
+            CAPTURE(frame);
+            CONJURE_REQUIRE_OK(fixture.app.step_frame());
+        }
+        CHECK(fixture.captured_silence());
+        CHECK_FALSE(world.is_alive(once));
+        CHECK_FALSE(engine.is_valid(direct.value()));
+        CHECK(logs.count(core::log_level::WARN) == 1);
+        CHECK(logs.contains(core::log_level::WARN, "listener"));
+
+        const ecs::entity fallback = fixture.add_listener("fallback", 0.75f);
+        CONJURE_REQUIRE_OK(fixture.app.step_frame());
+        CHECK(engine.listener().gain == 0.75f);
+        CONJURE_REQUIRE_OK(fixture.app.step_frame());
+        CHECK_FALSE(fixture.captured_silence());
+        CONJURE_REQUIRE_OK(active.set_enabled(fallback, false));
+        CONJURE_REQUIRE_OK(fixture.app.step_frame());
+        CHECK(engine.listener().gain == 0.0f);
+        CHECK(logs.count(core::log_level::WARN) == 2);
+    }
+
+    TEST_CASE("regression - #428 a live direct one-shot fades out and back in with the last listener") {
+        audio_fixture fixture = {};
+        audio::audio_engine &engine = *fixture.app.context().audio;
+        auto &backend = CONJURE_REQUIRE_NOT_NULL(engine.null_backend_instance());
+        const ecs::entity ears = fixture.add_listener("ears", 0.75f);
+        CONJURE_REQUIRE_OK(fixture.app.step_frame());
+        const auto clip = fixture.app.context().assets->bind<audio::audio_clip>(fixture.clipId);
+        // At half pitch the one-shot lasts twelve renders, long enough to hear the same voice return.
+        const auto direct = engine.play(clip, audio::play_params{.pitch = 0.5f});
+        CONJURE_REQUIRE_OK(direct);
+        backend.set_capture_frames(800);
+        CONJURE_REQUIRE_OK(fixture.app.step_frame());
+        REQUIRE_FALSE(fixture.captured_silence());
+
+        bool deactivate = false;
+        SUBCASE("switch the object") {}
+        SUBCASE("change the listener's active field") {
+            deactivate = true;
+        }
+        const auto toggle = [&](bool enabled) {
+            if (deactivate) {
+                auto *listener = fixture.app.context().world->get<audio::audio_listener>(ears);
+                CONJURE_REQUIRE_NOT_NULL(listener).active = enabled;
+            } else {
+                CONJURE_REQUIRE_OK(fixture.app.context().scenes->active().set_enabled(ears, enabled));
+            }
+            CONJURE_REQUIRE_OK(fixture.app.step_frame());
+            CHECK(engine.listener().gain == (enabled ? 0.75f : 0.0f));
+        };
+        const auto render = [&] {
+            const u64 before = backend.stats().framesRendered;
+            CONJURE_REQUIRE_OK(fixture.app.step_frame());
+            REQUIRE(backend.stats().framesRendered == before + 800);
+            REQUIRE(backend.captured().size() == 800 * audio::MIX_CHANNELS);
+            CHECK(engine.is_playing(direct.value()));
+        };
+        toggle(false);
+        // A direct voice has no component to resend its gain. The first update after the muting
+        // SYNC may render at full gain before it queues the fade. The second starts with the
+        // 5 ms fade and ends silent. Every sample from the third update onwards must be zero.
+        render();
+        const bool wasAudible = !fixture.captured_silence();
+        render();
+        const auto fade = backend.captured().first(240 * audio::MIX_CHANNELS);
+        const auto tail = backend.captured().subspan(fade.size());
+        if (wasAudible) {
+            CHECK(std::any_of(fade.begin(), fade.end(), [](f32 sample) {
+                return sample != 0.0f;
+            }));
+        }
+        CHECK(std::all_of(tail.begin(), tail.end(), [](f32 sample) {
+            return sample == 0.0f;
+        }));
+        render();
+        CHECK(fixture.captured_silence());
+        render();
+        CHECK(fixture.captured_silence());
+        toggle(true);
+        render();
+        render();
+        CHECK_FALSE(fixture.captured_silence());
+    }
+
+    TEST_CASE("regression - #428 a direct one-shot crosses zero even below the gain change threshold") {
+        audio_fixture fixture = {};
+        auto &engine = *fixture.app.context().audio;
+        auto &backend = CONJURE_REQUIRE_NOT_NULL(engine.null_backend_instance());
+        auto &active = fixture.app.context().scenes->active();
+        const ecs::entity ears = fixture.add_listener("ears", 1.0f);
+        // Start each direction independently. Missing the mute must not make a missing restore pass.
+        bool startMuted = false;
+        SUBCASE("quiet to silent") {}
+        SUBCASE("silent to quiet") {
+            startMuted = true;
+            CONJURE_REQUIRE_OK(active.set_enabled(ears, false));
+        }
+        CONJURE_REQUIRE_OK(fixture.app.step_frame());
+        const auto clip = fixture.app.context().assets->bind<audio::audio_clip>(fixture.clipId);
+        const auto direct = engine.play(clip, audio::play_params{.volume = 0.00005f});
+        CONJURE_REQUIRE_OK(direct);
+        backend.set_capture_frames(800);
+        const auto render = [&] {
+            const u64 before = backend.stats().framesRendered;
+            CONJURE_REQUIRE_OK(fixture.app.step_frame());
+            REQUIRE(backend.stats().framesRendered == before + 800);
+            REQUIRE(backend.captured().size() == 800 * audio::MIX_CHANNELS);
+            REQUIRE(engine.is_playing(direct.value()));
+        };
+        render();
+        REQUIRE(fixture.captured_silence() == startMuted);
+        const bool enable = startMuted;
+        CONJURE_REQUIRE_OK(active.set_enabled(ears, enable));
+        render();   // SYNC publishes the changed listener after this render.
+        CHECK(engine.listener().gain == (enable ? 1.0f : 0.0f));
+        render();   // First update after SYNC can still render the previous gain in full.
+        render();   // The second starts with the 240-frame fade and ends at the new gain.
+        const auto tail = backend.captured().subspan(240 * audio::MIX_CHANNELS);
+        const bool silent = std::all_of(tail.begin(), tail.end(), [](f32 sample) {
+            return sample == 0.0f;
+        });
+        CHECK(silent == !enable);
+        render();   // From the third update onward the muted voice contributes only zeros.
+        CHECK(fixture.captured_silence() == !enable);
+    }
+
+    TEST_CASE("regression - #428 losing the last inactive listener restores a scene with no listener") {
+        audio_fixture fixture = {};
+        scene::scene_manager &scenes = *fixture.app.context().scenes;
+        audio::audio_engine &engine = *fixture.app.context().audio;
+        auto &backend = CONJURE_REQUIRE_NOT_NULL(engine.null_backend_instance());
+        backend.set_capture_frames(256);
+        const audio::listener_state original = {.position = math::vec3(3.0f, 0.0f, -1.0f), .gain = 0.375f};
+        engine.set_listener(original);
+        core::vfs::memory_file_system files = {};
+        CONJURE_REQUIRE_OK(scene::scene_serializer::save_scene_file(scenes.active(), files, "empty.scene.json"));
+        const auto edit = scene::capture(scenes.active());
+        CONJURE_REQUIRE_OK(edit);
+        const ecs::entity music = fixture.add_source("music", [](audio::audio_source &source) {
+            source.loop = true;
+        });
+        CONJURE_REQUIRE_OK(fixture.app.step_frame());
+        CONJURE_REQUIRE_OK(fixture.app.step_frame());
+        CHECK(engine.listener() == original);
+        REQUIRE(fixture.source(music).isPlaying);
+        CHECK_FALSE(fixture.captured_silence());
+        const ecs::entity ears = fixture.add_listener("ears", 1.0f);
+        CONJURE_REQUIRE_OK(scenes.active().set_enabled(ears, false));
+        CONJURE_REQUIRE_OK(fixture.app.step_frame());
+        CONJURE_REQUIRE_OK(fixture.app.step_frame());
+        CHECK(fixture.captured_silence());
+        CHECK(engine.listener().gain == 0.0f);
+
+        SUBCASE("the last listener is destroyed") {
+            CONJURE_REQUIRE_OK(scenes.active().destroy_now(ears));
+        }
+        SUBCASE("a scene without listeners replaces this one") {
+            CONJURE_REQUIRE_OK(scenes.load_file(files, "empty.scene.json"));
+        }
+        SUBCASE("Stop restores the edit snapshot and holds starts") {
+            fixture.app.context().audioStartsHeld = true;
+            fixture.app.set_simulation_mode(simulation_mode::PAUSED);
+            CONJURE_REQUIRE_OK(scene::restore(scenes.active(), edit.value()));
+            engine.stop_all();
+        }
+        CONJURE_REQUIRE_OK(fixture.app.step_frame());
+        CHECK(engine.listener() == original);
+        CHECK_FALSE(fixture.subsystem->stats().listenerSeen);
+        const auto direct = engine.play(fixture.app.context().assets->bind<audio::audio_clip>(fixture.clipId));
+        CONJURE_REQUIRE_OK(direct);
+        CONJURE_REQUIRE_OK(fixture.app.step_frame());
+        CHECK_FALSE(fixture.captured_silence());
+    }
+
+    TEST_CASE("regression - #428 a paused game with a disabled listener stays muted through resume") {
+        audio_fixture fixture = {};
+        auto &context = fixture.app.context();
+        auto &backend = CONJURE_REQUIRE_NOT_NULL(context.audio->null_backend_instance());
+        const ecs::entity ears = fixture.add_listener("ears");
+        fixture.enable<audio::audio_listener>(ears, false);
+        const ecs::entity music = fixture.add_source("music", [](audio::audio_source &source) {
+            source.loop = true;
+        });
+        log_capture logs = {};
+        context.audioStartsHeld = true;
+        fixture.app.set_simulation_mode(simulation_mode::PAUSED);
+        fixture.step();
+        CHECK(context.audio->listener().gain == 0.0f);
+        CHECK(count_warnings(logs, SILENCE) == 0);
+        backend.set_capture_frames(800);
+        for (const bool paused : {false, true, false}) {
+            CAPTURE(paused);
+            context.audioStartsHeld = paused;
+            fixture.app.set_simulation_mode(paused ? simulation_mode::PAUSED : simulation_mode::RUNNING);
+            context.audio->set_paused(paused);
+            for (u32 frame = 0; frame < 2; ++frame) {
+                const u64 before = backend.stats().framesRendered;
+                fixture.step();
+                REQUIRE(backend.stats().framesRendered == before + 800);
+                CHECK(fixture.captured_silence());
+                CHECK(context.audio->listener().gain == 0.0f);
+            }
+            CHECK(count_warnings(logs, SILENCE) == 1);
+        }
+        CHECK(fixture.source(music).isPlaying);
     }
 
     TEST_CASE("audio_subsystem - a game that pauses its simulation still starts sounds") {

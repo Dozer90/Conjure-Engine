@@ -9,6 +9,7 @@
 #include "conjure/assets/asset_source.h"
 #include "conjure/assets/cooked_blob.h"
 #include "conjure/audio/audio_engine.h"
+#include "conjure/audio/audio_types.h"
 #include "conjure/audio/clip.h"
 #include "conjure/audio/clip_asset.h"
 #include "conjure/audio/components.h"
@@ -27,6 +28,7 @@
 #include "conjure/scripting/script_runtime.h"
 #include "engine/subsystems/audio_components.h"
 
+#include <algorithm>
 #include <limits>
 #include <memory>
 #include <utility>
@@ -296,6 +298,86 @@ TEST_SUITE("bindings/audio_bindings") {
             CONJURE_REQUIRE_OK(app->step_frame());
             CHECK(api.audio_is_playing(id) == 1);
             CHECK(voice() != first);
+        }
+        app->shutdown();
+    }
+
+    TEST_CASE("regression - #428 PlayOneShot in UPDATE respects the last listener switching off") {
+        std::unique_ptr<engine::application> app = make_app(headless_config());
+        CONJURE_REQUIRE_OK(app->initialise());
+        auto &runtime = CONJURE_REQUIRE_NOT_NULL(app->context().scripting);
+        auto &host = static_cast<scripting::null_script_host &>(runtime.host());
+        conjure_native_api &api = runtime.native_api();
+        auto &engineAudio = CONJURE_REQUIRE_NOT_NULL(app->context().audio);
+        auto &backend = CONJURE_REQUIRE_NOT_NULL(engineAudio.null_backend_instance());
+        const auto ears = app->context().scenes->active().create_entity(core::string_id("ears"));
+        CONJURE_REQUIRE_OK(ears);
+        CONJURE_REQUIRE_OK(app->context().world->add<audio::audio_listener>(ears.value()));
+        const auto cooked = audio::cook_clip(make_test_wav(), audio::clip_import_settings{});
+        CONJURE_REQUIRE_OK(cooked);
+        const assets::cooked_blob_header header = {
+            .type = assets::asset_type_traits<audio::audio_clip>::id(),
+            .typeVersion = 1,
+            .importerVersion = 1,
+            .id = test_uuid(3)
+        };
+        auto memory = std::make_unique<assets::memory_asset_source>();
+        memory->add(assets::make_cooked_blob(header, {}, cooked.value()), "assets://audio/tone.wav");
+        app->context().assets->add_source(std::move(memory));
+        {
+            const auto loaded = app->context().assets->load_blocking(header.id);
+            CONJURE_REQUIRE_OK(loaded);
+            const conjure_uuid clip = uuid_of(header.id);
+            CONJURE_REQUIRE_OK(app->step_frame());
+            REQUIRE(engineAudio.listener().gain == 1.0f);
+            bool sameUpdate = false;
+            SUBCASE("the listener was off at the last SYNC") {
+                REQUIRE(api.entity_set_enabled(ears.value().to_u64(), 0) == 0);
+                CONJURE_REQUIRE_OK(app->step_frame());
+                REQUIRE(engineAudio.listener().gain == 0.0f);
+            }
+            SUBCASE("the script switches it off and plays in the same UPDATE") {
+                sameUpdate = true;
+            }
+            bool called = false;
+            host.set_phase_hook([&](scripting::script_phase phase, f32) {
+                if (phase != scripting::script_phase::UPDATE) {
+                    return;
+                }
+                if (sameUpdate) {
+                    CHECK(api.entity_set_enabled(ears.value().to_u64(), 0) == 0);
+                }
+                CHECK(api.audio_play_one_shot(&clip, nullptr, 1.0f, 1.0f, 0) == 0);
+                called = true;
+            });
+            CONJURE_REQUIRE_OK(app->step_frame());
+            host.set_phase_hook({});
+            REQUIRE(called);
+            REQUIRE(engineAudio.listener().gain == 0.0f);
+            // With the switch and PlayOneShot in the same UPDATE, the first render after SYNC
+            // may still play in full. The second begins with the 5 ms fade and ends silent.
+            // From the third on every sample is zero. A call after a muting SYNC starts silent
+            // and must stay silent for the whole one-shot (4800 frames at 48 kHz).
+            backend.set_capture_frames(800);
+            for (u32 update = 1; update <= 6; ++update) {
+                CAPTURE(update);
+                const u64 before = backend.stats().framesRendered;
+                CONJURE_REQUIRE_OK(app->step_frame());
+                REQUIRE(backend.stats().framesRendered == before + 800);
+                if (update < 6) {
+                    CHECK(engineAudio.active_voice_count() == 1);
+                }
+                const auto samples = backend.captured();
+                REQUIRE(samples.size() == 800 * audio::MIX_CHANNELS);
+                if (sameUpdate && update == 1) {
+                    continue;
+                }
+                const usize fadeFrames = sameUpdate && update == 2 ? 240u : 0u;
+                const auto silent = samples.subspan(fadeFrames * audio::MIX_CHANNELS);
+                CHECK(std::all_of(silent.begin(), silent.end(), [](f32 sample) {
+                    return sample == 0.0f;
+                }));
+            }
         }
         app->shutdown();
     }

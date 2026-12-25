@@ -508,6 +508,12 @@ renderer runs, its `render_frame` verdict is replaced for the next `frames` fram
   its parents) and the source component each warn once per off interval, naming the object or giving its
   index if unnamed. A new scene starts with fresh warnings. The first enabled listener with Active checked
   on an enabled object with enabled ancestors supplies the pose and gain (#428).
+  If listeners exist but none qualify, SYNC sets listener gain to zero before starting sources.
+  This mutes every voice, including music and direct one-shots, without pausing playback. During Play
+  the game warns once each time it enters this state. Pause and resume keep the same warning interval.
+  While editing, including after Stop, the same scene stays silent and the warning waits for the next Play.
+  An eligible listener supplies its own pose and gain. Removing all listeners restores the state saved
+  before muting.
 - `ecs_module_consumer` keeps trivially copyable columns in place across a reload instead of snapshotting
   them: component ids are stable per name and a layout change is refused at `validate()`. `validate()` also
   refuses (`REGISTRATION_CONFLICT`) a system whose name its phase already holds in the scheduler or that the
