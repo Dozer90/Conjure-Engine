@@ -51,8 +51,7 @@ namespace {
       nvrhi::ITexture *texture0,
       nvrhi::ITexture *texture1,
       nvrhi::ITexture *output,
-      nvrhi::ITexture *depthOutput,
-      u32 flags
+      nvrhi::ITexture *depthOutput
     ) {
         nvrhi::BindingSetDesc &desc = shared.binding_desc();
         desc.addItem(nvrhi::BindingSetItem::ConstantBuffer(0, shared.frame->view_constants()));
@@ -72,8 +71,7 @@ namespace {
         state.pipeline = shared.pipelines->compute(variant);
         state.addBindingSet(set);
         context.command_list().setComputeState(state);
-        gpu::draw_constants constants = {};
-        constants.flags = flags;
+        const gpu::draw_constants constants = {};
         context.command_list().setPushConstants(&constants, sizeof(constants));
         const math::uvec2 half = half_size(shared.view->size());
         context.command_list().dispatch((half.x + 7) / 8, (half.y + 7) / 8, 1);
@@ -112,8 +110,7 @@ void ssao_gtao_pass::execute(pass_context &context) {
       context.texture(mShared.graph.depth),
       context.texture(mShared.graph.viewNormals),
       context.texture(mShared.graph.aoHalf),
-      context.texture(mShared.graph.aoDepthHalf),
-      0
+      context.texture(mShared.graph.aoDepthHalf)
     );
 }
 
@@ -154,11 +151,10 @@ void ssao_blur_pass::execute(pass_context &context) {
     dispatch_ssao(
       context,
       mShared,
-      compute_variant::SSAO_BLUR,
+      mVertical ? compute_variant::SSAO_BLUR_V : compute_variant::SSAO_BLUR_H,
       input,
       context.texture(mShared.graph.depth),
       output,
-      nullptr,
-      mVertical ? 1u : 0u
+      nullptr
     );
 }

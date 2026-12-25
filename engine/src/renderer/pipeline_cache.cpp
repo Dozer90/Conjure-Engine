@@ -125,8 +125,10 @@ namespace {
                 return {"light_cull", "", ""};
             case compute_variant::SSAO_GTAO:
                 return {"ssao_gtao", "", ""};
-            case compute_variant::SSAO_BLUR:
-                return {"ssao_blur", "", ""};
+            case compute_variant::SSAO_BLUR_H:
+                return {"ssao_blur_h", "", ""};
+            case compute_variant::SSAO_BLUR_V:
+                return {"ssao_blur_v", "", ""};
             case compute_variant::EXPOSURE_HISTOGRAM:
                 return {"exposure_histogram", "", ""};
             case compute_variant::EXPOSURE_ADAPT:
@@ -212,8 +214,10 @@ const char *conjure::renderer::to_string(compute_variant variant) noexcept {
             return "LIGHT_CULL";
         case compute_variant::SSAO_GTAO:
             return "SSAO_GTAO";
-        case compute_variant::SSAO_BLUR:
-            return "SSAO_BLUR";
+        case compute_variant::SSAO_BLUR_H:
+            return "SSAO_BLUR_H";
+        case compute_variant::SSAO_BLUR_V:
+            return "SSAO_BLUR_V";
         case compute_variant::EXPOSURE_HISTOGRAM:
             return "EXPOSURE_HISTOGRAM";
         case compute_variant::EXPOSURE_ADAPT:
@@ -720,7 +724,8 @@ core::result<void> pipeline_cache::create_compute(compute_variant variant) {
             desc.bindingLayouts.push_back(mLayouts->ssaoGtao);
             break;
         }
-        case compute_variant::SSAO_BLUR: {
+        case compute_variant::SSAO_BLUR_H:
+        case compute_variant::SSAO_BLUR_V: {
             desc.bindingLayouts.push_back(mLayouts->ssao);
             break;
         }

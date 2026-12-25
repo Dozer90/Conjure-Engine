@@ -68,7 +68,8 @@ namespace conjure::renderer {
     enum class compute_variant : u8 {
         LIGHT_CULL = 0,
         SSAO_GTAO,
-        SSAO_BLUR,
+        SSAO_BLUR_H,
+        SSAO_BLUR_V,
         EXPOSURE_HISTOGRAM,
         EXPOSURE_ADAPT,
         BLOOM_DOWN,

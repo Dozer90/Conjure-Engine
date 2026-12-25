@@ -19,6 +19,7 @@
 
 Texture2DMS<float4> gMsaaHdr : register(t0, space0);
 StructuredBuffer<gpu_exposure_state> gExposure : register(t1, space0);
+CONJURE_IMAGE_FORMAT_RGBA16F
 RWTexture2D<float4> gHdr : register(u0, space0);
 
 // The largest finite half-float.

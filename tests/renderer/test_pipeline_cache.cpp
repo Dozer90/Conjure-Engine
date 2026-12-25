@@ -212,8 +212,8 @@ TEST_SUITE("renderer/pipeline_cache") {
     TEST_CASE("pipeline_cache - create defers only the Scene selection variants until requested") {
         cache_fixture fixture = {};
         CHECK(fixture.pipelines->pipeline_count() == pipeline_cache::expected_pipeline_count());
-        // 16 graphics variants, the 7 mesh ones again double-sided, 9 compute variants.
-        CHECK(pipeline_cache::expected_pipeline_count() == 16 + 7 + 9);
+        // 16 graphics variants, the 7 mesh ones again double-sided, 10 compute variants.
+        CHECK(pipeline_cache::expected_pipeline_count() == 16 + 7 + 10);
         CHECK(fixture.device->null_stats()->graphicsPipelinesCreated == 23);
         for (u8 index = 0; index < static_cast<u8>(graphics_variant::COUNT); ++index) {
             const graphics_variant variant = static_cast<graphics_variant>(index);
@@ -227,13 +227,13 @@ TEST_SUITE("renderer/pipeline_cache") {
         const usize loaded = fixture.shaders->loaded_blob_count();
         CONJURE_REQUIRE_OK(fixture.pipelines->ensure_selection());
         CHECK(pipeline_cache::selection_pipeline_count() == 3);
-        CHECK(fixture.pipelines->pipeline_count() == 19 + 7 + 9);
+        CHECK(fixture.pipelines->pipeline_count() == 19 + 7 + 10);
         // Two full programs and the sprite pixel shader. The sprite vertex shader is already loaded.
         CHECK(fixture.shaders->loaded_blob_count() == loaded + 5);
         const u32 shadersCreated = fixture.device->null_stats()->shadersCreated;
         CONJURE_REQUIRE_OK(fixture.pipelines->ensure_selection());
         CHECK(fixture.device->null_stats()->shadersCreated == shadersCreated);
-        CHECK(fixture.pipelines->pipeline_count() == 19 + 7 + 9);
+        CHECK(fixture.pipelines->pipeline_count() == 19 + 7 + 10);
         for (u8 index = 0; index < static_cast<u8>(graphics_variant::COUNT); ++index) {
             const graphics_variant variant = static_cast<graphics_variant>(index);
             CAPTURE(to_string(variant));
@@ -267,7 +267,7 @@ TEST_SUITE("renderer/pipeline_cache") {
         const std::optional<rhi::null_device_stats> stats = fixture.device->null_stats();
         REQUIRE(stats.has_value());
         CHECK(stats->graphicsPipelinesCreated == 26);
-        CHECK(stats->computePipelinesCreated == 9);
+        CHECK(stats->computePipelinesCreated == 10);
         // The mesh, position, sprite and debug layouts, and the game UI's (ui pipelines are built per target format,
         // not by create).
         CHECK(stats->inputLayoutsCreated == 5);

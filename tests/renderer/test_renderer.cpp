@@ -74,7 +74,7 @@ TEST_SUITE("renderer/renderer") {
         // Every graphics variant, the mesh ones twice, and every compute variant (the four anti-aliasing variants
         // included); no blit yet (headless).
         CHECK(stats->graphicsPipelinesCreated >= 23);
-        CHECK(stats->computePipelinesCreated == 9);
+        CHECK(stats->computePipelinesCreated == 10);
         CHECK(stats->bindingLayoutsCreated >= 11);
         CHECK(stats->commandListsSubmitted >= 1);   // the BRDF LUT bake
         CHECK(stats->draws >= 1);

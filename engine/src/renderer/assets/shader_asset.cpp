@@ -19,8 +19,8 @@ namespace {
     /// resolved on first selection. The sprite mask shares the sprite vertex shader, with SELECTION=1 naming
     /// the separate pixel stage in the program key.
     /// </summary>
-    const std::array<shader_program_desc, 30> &program_table() {
-        static const std::array<shader_program_desc, 30> table = {{
+    const std::array<shader_program_desc, 31> &program_table() {
+        static const std::array<shader_program_desc, 31> table = {{
           {"shadow_depth", "vs_main", "", "", "", "ALPHA_MASK=0"},
           {"shadow_depth", "vs_main", "ps_main", "", "ALPHA_MASK=1", "ALPHA_MASK=1"},
           {"depth_prepass", "vs_main", "ps_main", "", "ALPHA_MASK=0", ""},
@@ -38,7 +38,8 @@ namespace {
           {"imgui", "vs_main", "ps_main", "", "", ""},
           {"light_cull", "", "", "cs_main", "", ""},
           {"ssao_gtao", "", "", "cs_main", "", ""},
-          {"ssao_blur", "", "", "cs_main", "", ""},
+          {"ssao_blur_h", "", "", "cs_horizontal", "", ""},
+          {"ssao_blur_v", "", "", "cs_vertical", "", ""},
           {"exposure_histogram", "", "", "cs_main", "", ""},
           {"exposure_adapt", "", "", "cs_main", "", ""},
           {"bloom_down", "", "", "cs_main", "", ""},

@@ -32,9 +32,9 @@
 // shader_asset.h (docs/design/02_renderer.md 4.2, 3.12, R18): the table of built-in programs (the shaders
 // the renderer loads, the four anti-aliasing programs included; test_pipeline_cache.cpp holds the pipelines
 // against it), its agreement with the compiled index, the validation of a shader library against a program, and
-// three properties of the SPIR-V the build writes for those programs that the Vulkan backend depends on and the
+// properties of the SPIR-V the build writes for those programs that the Vulkan backend depends on and the
 // null device cannot see (code sweep W5-VULKAN-MESHES): matrices laid out row by row as the DXIL build reads them,
-// push-constant blocks without a descriptor binding, and no texture or sampler stored into a variable. The SPIR-V
+// push-constant blocks without a binding, no opaque stores and storage images matching their views. The SPIR-V
 // case scans the blobs of the index; a build without the Vulkan backend writes none and the case says so.
 
 using namespace conjure;
@@ -65,6 +65,10 @@ namespace {
     constexpr u32 DECORATION_BINDING = 33;
     constexpr u32 DECORATION_DESCRIPTOR_SET = 34;
     constexpr u32 STORAGE_CLASS_PUSH_CONSTANT = 9;
+    constexpr u32 IMAGE_FORMAT_RGBA16F = 2;
+    constexpr u32 IMAGE_FORMAT_R16F = 9;
+    constexpr u32 IMAGE_FORMAT_R8 = 15;
+    constexpr u32 UAV_BINDING_BASE = 384;   // ConjureShaders.cmake and NVRHI's VulkanBindingOffsets
 
     /// <summary>
     /// What scan_spirv found in one module. SPIR-V names a matrix member's layout from its own column-major view of
@@ -77,6 +81,8 @@ namespace {
         u32 colMajorMembers = 0;        // matrix members decorated ColMajor
         u32 boundPushConstants = 0;     // Binding or DescriptorSet decorations on a PushConstant variable
         u32 opaqueStores = 0;           // OpStore through a pointer to an image, sampler or sampled image (or arrays)
+        usize storageImageCount = 0;    // storage image bindings across all descriptor sets
+        std::unordered_map<u32, u32> storageImages = {};   // set zero binding -> OpTypeImage format
     };
 
     /// <summary>
@@ -93,6 +99,9 @@ namespace {
         std::unordered_map<u32, u32> pointeeTypes = {};      // pointer type id -> pointee type id
         std::unordered_map<u32, u32> resultTypes = {};       // pointer-valued result id -> its pointer type id
         std::unordered_set<u32> pushConstants = {};          // PushConstant variable ids
+        std::unordered_map<u32, u32> storageFormats = {};   // image type id -> format
+        std::unordered_map<u32, u32> bindings = {};         // variable id -> binding
+        std::unordered_set<u32> setZero = {};
         std::vector<u32> boundTargets = {};                  // targets of Binding and DescriptorSet decorations
         std::vector<u32> storedPointers = {};                // pointer operands of every OpStore
         u32 rowMajor = 0;
@@ -109,6 +118,10 @@ namespace {
             if ((opcode == OP_TYPE_IMAGE || opcode == OP_TYPE_SAMPLER || opcode == OP_TYPE_SAMPLED_IMAGE) &&
                 !operands.empty()) {
                 typeOpcodes[operands[0]] = opcode;
+                if (opcode == OP_TYPE_IMAGE && operands.size() >= 8 && operands[6] == 2) {
+                    // Sampled = 2 denotes a storage image. Include Unknown (0) so it fails a typed view check.
+                    storageFormats[operands[0]] = operands[7];
+                }
             } else if ((opcode == OP_TYPE_ARRAY || opcode == OP_TYPE_RUNTIME_ARRAY) && operands.size() >= 2) {
                 typeOpcodes[operands[0]] = opcode;
                 elementTypes[operands[0]] = operands[1];
@@ -127,6 +140,11 @@ namespace {
             } else if (opcode == OP_DECORATE && operands.size() >= 2) {
                 if (operands[1] == DECORATION_BINDING || operands[1] == DECORATION_DESCRIPTOR_SET) {
                     boundTargets.push_back(operands[0]);
+                }
+                if (operands.size() >= 3 && operands[1] == DECORATION_BINDING) {
+                    bindings[operands[0]] = operands[2];
+                } else if (operands.size() >= 3 && operands[1] == DECORATION_DESCRIPTOR_SET && operands[2] == 0) {
+                    setZero.insert(operands[0]);
                 }
             } else if (opcode == OP_MEMBER_DECORATE && operands.size() >= 3) {
                 rowMajor += operands[2] == DECORATION_ROW_MAJOR ? 1u : 0u;
@@ -152,6 +170,28 @@ namespace {
         scan.wellFormed = true;
         scan.rowMajorMembers = rowMajor;
         scan.colMajorMembers = colMajor;
+        for (const auto &[variable, binding] : bindings) {
+            const auto pointer = resultTypes.find(variable);
+            if (pointer == resultTypes.end()) {
+                continue;
+            }
+            const auto image = pointeeTypes.find(pointer->second);
+            if (image == pointeeTypes.end()) {
+                continue;
+            }
+            u32 type = image->second;
+            for (usize depth = 0; depth < elementTypes.size() && elementTypes.contains(type); ++depth) {
+                type = elementTypes.at(type);
+            }
+            const auto format = storageFormats.find(type);
+            if (format == storageFormats.end()) {
+                continue;
+            }
+            ++scan.storageImageCount;
+            if (setZero.contains(variable)) {
+                scan.storageImages.emplace(binding, format->second);
+            }
+        }
         for (const u32 target : boundTargets) {
             scan.boundPushConstants += pushConstants.contains(target) ? 1u : 0u;
         }
@@ -229,7 +269,7 @@ TEST_SUITE("renderer/shader_asset") {
 
     TEST_CASE("shader_asset - built_in_programs lists every pass program once") {
         const std::span<const shader_program_desc> programs = shader_asset::built_in_programs();
-        CHECK(programs.size() == 30);
+        CHECK(programs.size() == 31);
         std::set<std::string> keys = {};
         for (const shader_program_desc &program : programs) {
             CHECK_FALSE(program.name.empty());
@@ -480,6 +520,96 @@ TEST_SUITE("renderer/shader_asset") {
             };
             CHECK(scan_spirv(spirv_module(instructions)).opaqueStores == 3);
         }
+    }
+
+    TEST_CASE("regression - #248 each SSAO blur direction has its own compute entry") {
+        const auto horizontal = shader_asset::find_built_in("ssao_blur_h");
+        const auto vertical = shader_asset::find_built_in("ssao_blur_v");
+        CONJURE_REQUIRE_OK(horizontal);
+        CONJURE_REQUIRE_OK(vertical);
+        CHECK(horizontal->desc().computeEntry == "cs_horizontal");
+        CHECK(vertical->desc().computeEntry == "cs_vertical");
+    }
+
+    TEST_CASE("shader_asset - the SPIR-V scan distinguishes typed and untyped storage images from sampled images") {
+        const std::vector<std::vector<u32>> instructions = {
+          {OP_DECORATE, 20, DECORATION_DESCRIPTOR_SET, 0},
+          {OP_DECORATE, 20, DECORATION_BINDING, UAV_BINDING_BASE},
+          {OP_DECORATE, 21, DECORATION_BINDING, UAV_BINDING_BASE + 1},
+          {OP_DECORATE, 21, DECORATION_DESCRIPTOR_SET, 0},
+          {OP_DECORATE, 22, DECORATION_BINDING, 0},
+          {OP_DECORATE, 22, DECORATION_DESCRIPTOR_SET, 0},
+          {OP_TYPE_IMAGE, 40, 1, 1, 0, 0, 0, 2, IMAGE_FORMAT_R16F},
+          {OP_TYPE_IMAGE, 41, 1, 1, 0, 0, 0, 2, 0},
+          {OP_TYPE_IMAGE, 42, 1, 1, 0, 0, 0, 1, 0},
+          {OP_TYPE_POINTER, 30, 0, 40},
+          {OP_TYPE_POINTER, 31, 0, 41},
+          {OP_TYPE_POINTER, 32, 0, 42},
+          {OP_VARIABLE, 30, 20, 0},
+          {OP_VARIABLE, 31, 21, 0},
+          {OP_VARIABLE, 32, 22, 0},
+        };
+        const spirv_scan scan = scan_spirv(spirv_module(instructions));
+        REQUIRE(scan.storageImages.size() == 2);
+        CHECK(scan.storageImages.at(UAV_BINDING_BASE) == IMAGE_FORMAT_R16F);
+        CHECK(scan.storageImages.at(UAV_BINDING_BASE + 1) == 0);
+    }
+
+    TEST_CASE("shader_asset - the SPIR-V image count includes bindings outside set zero and shared image types") {
+        const std::vector<std::vector<u32>> instructions = {
+          {OP_DECORATE, 20, DECORATION_DESCRIPTOR_SET, 0},
+          {OP_DECORATE, 20, DECORATION_BINDING, UAV_BINDING_BASE},
+          {OP_DECORATE, 21, DECORATION_DESCRIPTOR_SET, 1},
+          {OP_DECORATE, 21, DECORATION_BINDING, UAV_BINDING_BASE},
+          {OP_DECORATE, 22, DECORATION_DESCRIPTOR_SET, 1},
+          {OP_DECORATE, 22, DECORATION_BINDING, UAV_BINDING_BASE + 1},
+          {OP_TYPE_IMAGE, 40, 1, 1, 0, 0, 0, 2, IMAGE_FORMAT_R16F},
+          {OP_TYPE_RUNTIME_ARRAY, 41, 40},
+          {OP_TYPE_POINTER, 30, 0, 40},
+          {OP_TYPE_POINTER, 31, 0, 41},
+          {OP_VARIABLE, 30, 20, 0},
+          {OP_VARIABLE, 30, 21, 0},
+          {OP_VARIABLE, 31, 22, 0},
+        };
+        const spirv_scan scan = scan_spirv(spirv_module(instructions));
+        CHECK(scan.storageImageCount == 3);
+        REQUIRE(scan.storageImages.size() == 1);
+        CHECK(scan.storageImages.at(UAV_BINDING_BASE) == IMAGE_FORMAT_R16F);
+    }
+
+    TEST_CASE("regression - #248 Vulkan storage images match the views used for SSAO, bloom and HDR resolve") {
+        if (!rhi::is_backend_compiled(rhi::graphics_backend::VULKAN)) {
+            MESSAGE("the Vulkan backend is not compiled (CONJURE_RHI_VULKAN off): the build writes no SPIR-V to scan");
+            return;
+        }
+        const std::vector<scanned_blob> scans = scanned_spirv_blobs();
+        // Every storage image in the index must have a format assertion below, even when the compiler has
+        // inferred a concrete format for a missing annotation.
+        usize storageImageCount = 0;
+        for (const scanned_blob &blob : scans) {
+            storageImageCount += blob.scan.storageImageCount;
+        }
+        CHECK(storageImageCount == 7);
+        const auto checkImage = [&scans](std::string_view name, u32 slot, u32 format) {
+            CAPTURE(name);
+            CAPTURE(slot);
+            for (const scanned_blob &blob : scans) {
+                if (blob.name == name) {
+                    const auto image = blob.scan.storageImages.find(UAV_BINDING_BASE + slot);
+                    REQUIRE(image != blob.scan.storageImages.end());
+                    CHECK(image->second == format);
+                    return;
+                }
+            }
+            FAIL("missing compute shader in the Vulkan index");
+        };
+        checkImage("ssao_gtao.cs_main.spv", 0, IMAGE_FORMAT_R16F);
+        checkImage("ssao_gtao.cs_main.spv", 1, IMAGE_FORMAT_R16F);
+        checkImage("ssao_blur_h.cs_horizontal.spv", 0, IMAGE_FORMAT_R16F);
+        checkImage("ssao_blur_v.cs_vertical.spv", 0, IMAGE_FORMAT_R8);
+        checkImage("bloom_down.cs_main.spv", 0, IMAGE_FORMAT_RGBA16F);
+        checkImage("bloom_up.cs_main.spv", 0, IMAGE_FORMAT_RGBA16F);
+        checkImage("msaa_hdr_resolve.cs_main.spv", 0, IMAGE_FORMAT_RGBA16F);
     }
 
     TEST_CASE("regression - code sweep W5-VULKAN-MESHES the SPIR-V of every blob reads matrices row by row, binds no "
