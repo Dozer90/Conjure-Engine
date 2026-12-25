@@ -1,5 +1,6 @@
 #include "conjure/renderer/gltf_importer.h"
 #include "conjure/renderer/log_category.h"
+#include "renderer/assets/blob_io.h"
 #include "renderer/import/file_bytes.h"
 #include "renderer/import/tangent_generator.h"
 
@@ -13,6 +14,7 @@
 #include <glm/gtc/type_ptr.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <format>
@@ -51,6 +53,7 @@ namespace {
     // mesh, and the failed allocation ends the process (code sweep A8-1).
     constexpr usize MAX_IMPORTED_VERTICES = usize{1} << 28;
     constexpr usize MAX_IMPORTED_INDICES = usize{1} << 30;
+    constexpr usize MAX_MESH_PARTS = 32;
 
     // A view-less sparse POSITION accessor is all zeros except its sparse elements, so only those are
     // file data. The rest are vertices at the origin that no byte of the file backs; without this cap a
@@ -501,10 +504,112 @@ namespace {
         return {};
     }
 
+    struct mesh_part {
+        mesh_asset asset = {};
+        std::array<u32, MAX_MATERIAL_SLOTS> materials = {};
+        u32 gltfMesh = 0;
+        u32 number = 0;
+    };
+
+    struct part_primitive {
+        usize index = 0;
+        u32 slot = 0;
+    };
+
+    // Every primitive owns a disjoint vertex range. Keep the mesh-wide decisions about missing attributes
+    // and tangents, then pack one part at a time. No other part contributes to a vertex's normal or tangent.
+    [[nodiscard]] core::result<void> append_mesh_parts(
+      const cgltf_data &data,
+      const cgltf_mesh &mesh,
+      const mesh_geometry &geometry,
+      std::span<const primitive_vertices> ranges,
+      const mesh_asset &whole,
+      tangent_generation missingTangents,
+      std::vector<mesh_part> &parts
+    ) {
+        if (mesh.primitives_count <= MAX_MATERIAL_SLOTS) {
+            return core::result<void>();
+        }
+        // Assign the remaining materials in order of first use, including a missing material. Only a
+        // primitive that the whole mesh would draw with the wrong material needs a new slot.
+        std::vector<const cgltf_material *> extra = {};
+        std::vector<std::vector<part_primitive>> groups = {};
+        for (usize index = MAX_MATERIAL_SLOTS; index < mesh.primitives_count; ++index) {
+            const cgltf_material *material = mesh.primitives[index].material;
+            if (mesh.primitives[geometry.submeshMaterialSlots[index]].material == material) {
+                if (!groups.empty()) {
+                    groups.front().push_back({index, geometry.submeshMaterialSlots[index]});
+                }
+                continue;
+            }
+            if (groups.empty()) {
+                groups.emplace_back();
+                for (usize earlier = 0; earlier < index; ++earlier) {
+                    groups.front().push_back({earlier, geometry.submeshMaterialSlots[earlier]});
+                }
+            }
+            const auto match = std::find(extra.begin(), extra.end(), material);
+            const usize ordinal = static_cast<usize>(match - extra.begin());
+            if (match == extra.end()) {
+                if (extra.size() == (MAX_MESH_PARTS - 1) * MAX_MATERIAL_SLOTS) {
+                    return core::result<void>();   // Leave the whole mesh and its substitution warning.
+                }
+                extra.push_back(material);
+                if (ordinal % MAX_MATERIAL_SLOTS == 0) {
+                    groups.emplace_back();
+                }
+            }
+            groups[1 + ordinal / MAX_MATERIAL_SLOTS].push_back({index, static_cast<u32>(ordinal % MAX_MATERIAL_SLOTS)});
+        }
+
+        for (usize group = 0; group < groups.size(); ++group) {
+            mesh_part part = {};
+            part.materials.fill(INVALID_INDEX);
+            part.gltfMesh = index_of(data, &mesh);
+            part.number = static_cast<u32>(group + 1);
+            mesh_geometry slice = {};
+            for (const part_primitive &primitive : groups[group]) {
+                const primitive_vertices range = ranges[primitive.index];
+                const u32 base = static_cast<u32>(slice.positions.size());
+                const auto append = [range](const auto &source, auto &target) {
+                    if (!source.empty()) {
+                        const auto values = std::span(source).subspan(range.first, range.count);
+                        target.insert(target.end(), values.begin(), values.end());
+                    }
+                };
+                append(geometry.positions, slice.positions);
+                append(geometry.normals, slice.normals);
+                append(geometry.tangents, slice.tangents);
+                append(geometry.uv0, slice.uv0);
+                append(geometry.uv1, slice.uv1);
+                append(geometry.colours, slice.colours);
+                const submesh &source = whole.submeshes()[primitive.index];
+                const auto indices = std::span(geometry.indices).subspan(source.firstIndex, source.indexCount);
+                for (const u32 index : indices) {
+                    slice.indices.push_back(base + (index - range.first));
+                }
+                slice.submeshIndexCounts.push_back(source.indexCount);
+                slice.submeshMaterialSlots.push_back(primitive.slot);
+                part.materials[primitive.slot] = index_of(data, mesh.primitives[primitive.index].material);
+            }
+            // The mesh blob reader bounds names in bytes. Avoid cutting through a UTF-8 character.
+            const std::string suffix = std::format(" part {}", part.number);
+            std::string name = whole.name().size() > detail::MAX_BLOB_NAME_LENGTH - suffix.size()
+              ? std::format("mesh_{}", part.gltfMesh)
+              : std::string(whole.name());
+            name += suffix;
+            CONJURE_TRY_ASSIGN(part.asset, mesh_asset::from_geometry(slice, std::move(name), missingTangents));
+            parts.push_back(std::move(part));
+        }
+        return core::result<void>();
+    }
+
     [[nodiscard]] core::result<imported_mesh> import_mesh(
+      const cgltf_data &data,
       const cgltf_mesh &mesh,
       std::string name,
-      tangent_generation missingTangents
+      tangent_generation missingTangents,
+      std::vector<mesh_part> &parts
     ) {
         // Every primitive becomes one submesh; the geometry arrays are concatenated with offsets.
         mesh_geometry geometry = {};
@@ -735,6 +840,7 @@ namespace {
         }
         imported_mesh imported = {};
         imported.asset = std::move(built).value();
+        CONJURE_TRY(append_mesh_parts(data, mesh, geometry, vertexRanges, imported.asset, missingTangents, parts));
         imported.fileTangents = std::move(fileTangents);
         imported.unusedTangents = unusedTangents;
         return imported;
@@ -750,7 +856,8 @@ namespace {
       const cgltf_data &data,
       const cgltf_mesh &mesh,
       std::string_view meshName,
-      const imported_mesh &imported
+      const imported_mesh &imported,
+      bool split
     ) {
         std::vector<const cgltf_material *> affected = {};
         bool anyFileTangents = false;
@@ -761,7 +868,7 @@ namespace {
             }
             // Diagnose the material the imported submesh will actually draw, including a fallback.
             const u32 slotOwner = imported.asset.submeshes()[primitiveIndex].materialSlot;
-            const cgltf_material *material = mesh.primitives[slotOwner].material;
+            const cgltf_material *material = mesh.primitives[split ? primitiveIndex : slotOwner].material;
             // The unlit path of the forward shader never samples the normal texture.
             if (material == nullptr || material->unlit || material->normal_texture.texture == nullptr) {
                 continue;
@@ -1205,6 +1312,20 @@ namespace {
 /*===========================================================================*/
 // gltf_importer
 
+std::vector<std::string> conjure::renderer::gltf_mesh_sub_paths(std::span<const u8> partCounts) {
+    std::vector<std::string> paths = {};
+    paths.reserve(partCounts.size());
+    for (usize mesh = 0; mesh < partCounts.size(); ++mesh) {
+        paths.push_back(std::format("mesh/{}", mesh));
+    }
+    for (usize mesh = 0; mesh < partCounts.size(); ++mesh) {
+        for (u32 part = 1; part <= partCounts[mesh]; ++part) {
+            paths.push_back(std::format("mesh/{}/part/{}", mesh, part));
+        }
+    }
+    return paths;
+}
+
 gltf_importer::gltf_importer() {}
 
 gltf_importer::~gltf_importer() {}
@@ -1377,6 +1498,8 @@ core::result<gltf_import_result> gltf_importer::import_bytes(
     const tangent_generation missingTangents = options.generateTangents ? tangent_generation::FROM_UVS
       : tangent_generation::FROM_NORMAL;
     std::vector<u32> meshIndexByGltfMesh(data.meshes_count, INVALID_INDEX);
+    std::vector<mesh_part> parts = {};
+    std::vector<u8> partCounts = {};
     for (cgltf_size index = 0; index < data.meshes_count; ++index) {
         const cgltf_mesh &mesh = data.meshes[index];
         if (mesh.primitives_count == 0) {
@@ -1385,19 +1508,32 @@ core::result<gltf_import_result> gltf_importer::import_bytes(
         }
         const std::string meshName = mesh.name != nullptr ? std::string(mesh.name) : std::format("mesh_{}", index);
         imported_mesh imported = {};
-        CONJURE_TRY_ASSIGN(imported, import_mesh(mesh, meshName, missingTangents));
+        const usize previous = parts.size();
+        CONJURE_TRY_ASSIGN(imported, import_mesh(data, mesh, meshName, missingTangents, parts));
+        const bool split = parts.size() != previous;
         meshIndexByGltfMesh[index] = static_cast<u32>(result.meshes.size());
-        std::string warning = material_slot_warning(data, mesh, imported.asset);
+        std::string warning = split ? std::string() : material_slot_warning(data, mesh, imported.asset);
         if (!warning.empty()) {
             result.warnings.push_back(std::move(warning));
         }
         if (!options.generateTangents) {
-            warning = normal_tangent_warning(data, mesh, meshName, imported);
+            warning = normal_tangent_warning(data, mesh, meshName, imported, split);
             if (!warning.empty()) {
                 result.warnings.push_back(std::move(warning));
             }
         }
+        partCounts.push_back(static_cast<u8>(parts.size() - previous));
         result.meshes.push_back(std::move(imported.asset));
+    }
+
+    // Every old mesh keeps its compact index and subpath. All occurrences of one source mesh share its parts.
+    result.meshSubPaths = gltf_mesh_sub_paths(partCounts);
+    const usize firstPart = result.meshes.size();
+    for (mesh_part &part : parts) {
+        if (part.number == 1) {
+            meshIndexByGltfMesh[part.gltfMesh] = static_cast<u32>(result.meshes.size());
+        }
+        result.meshes.push_back(std::move(part.asset));
     }
 
     // Node tree: the default scene, the first scene, or every parentless node.
@@ -1433,6 +1569,23 @@ core::result<gltf_import_result> gltf_importer::import_bytes(
             if (data.nodes[index].parent == nullptr) {
                 CONJURE_TRY(import_tree(context, data.nodes[index]));
             }
+        }
+    }
+    // Part one stays on the authored node with its original slots. Append identity children only after
+    // the entire authored tree, so every earlier parent index, light and camera stays where it was.
+    const usize authoredNodes = result.model.nodes().size();
+    for (usize parent = 0; parent < authoredNodes; ++parent) {
+        const u32 mesh = result.model.nodes()[parent].mesh;
+        if (mesh == INVALID_INDEX || mesh < firstPart) {
+            continue;
+        }
+        for (usize index = mesh - firstPart + 1; index < parts.size() && parts[index].number != 1; ++index) {
+            model_node child = {};
+            child.name = std::format("{} part {}", result.model.nodes()[parent].name, parts[index].number);
+            child.parent = static_cast<u32>(parent);
+            child.mesh = static_cast<u32>(firstPart + index);
+            child.materials = parts[index].materials;
+            static_cast<void>(result.model.add_node(std::move(child)));
         }
     }
     // The model's mesh / material tables are filled by index so node references stay valid.
@@ -1585,9 +1738,9 @@ core::result<assets::import_output> gltf_asset_importer::import(assets::import_c
         static_cast<void>(model.add_material(id));
     }
     for (usize index = 0; index < result.meshes.size(); ++index) {
-        const assets::asset_id id = context.sub_asset_id(std::format("mesh/{}", index));
+        const assets::asset_id id = context.sub_asset_id(result.meshSubPaths[index]);
         assets::imported_asset asset = {};
-        asset.subPath = std::format("mesh/{}", index);
+        asset.subPath = result.meshSubPaths[index];
         asset.displayName = std::string(result.meshes[index].name());
         asset.type = assets::asset_type_traits<mesh_asset>::id();
         asset.payload = result.meshes[index].write_blob();

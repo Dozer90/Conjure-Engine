@@ -103,6 +103,15 @@ conjure_add_test_module(engine
 # (modules/shadow_copy.h) are tested through the engine/src include path.
 target_include_directories(conjure_engine_tests PRIVATE "${PROJECT_SOURCE_DIR}/engine/src")
 
+if(TARGET conjure::renderer)
+    # The model and export cases use the renderer tests' in-memory glTF files.
+    target_sources(conjure_engine_tests PRIVATE
+        "${PROJECT_SOURCE_DIR}/tests/renderer/gltf_test_builder.cpp"
+        "${PROJECT_SOURCE_DIR}/tests/renderer/gltf_test_builder.h"
+    )
+    target_include_directories(conjure_engine_tests PRIVATE "${PROJECT_SOURCE_DIR}/tests/renderer")
+endif()
+
 # The renderer-backed cases read the index conjure_shaders built (the same arrangement as tests/renderer).
 if(TARGET conjure_shaders)
     add_dependencies(conjure_engine_tests conjure_shaders)
