@@ -1,6 +1,7 @@
 #include "conjure/testing/doctest.h"
 
 #include "conjure/testing/assert_capture.h"
+#include "conjure/testing/folder_link.h"
 #include "conjure/testing/log_capture.h"
 #include "conjure/testing/temp_directory.h"
 
@@ -502,6 +503,40 @@ TEST_SUITE("engine/module_consumers") {
         fixture.consumer->detach(fixture.id, nullptr);
         CHECK(fixture.sources->roots().empty());
         CHECK(fixture.consumer->content().roots().empty());
+    }
+
+    TEST_CASE("regression - #389 linking a plugin cannot grant writes back into the project or another plugin") {
+        testing::log_capture logs = {};
+        content_fixture fixture = {};
+        CONJURE_REQUIRE_OK(fixture.directory.write_text("project/modules/README", "plugins"));
+        CONJURE_REQUIRE_OK(fixture.directory.write_text("outside/pack/module.json", "{}"));
+        const auto link = [&](std::string_view target, std::string_view where) {
+            const std::string failure =
+              testing::link_folder(fixture.directory.file(target), fixture.directory.file(where));
+            REQUIRE_MESSAGE(failure.empty(), "cannot link a folder: " << failure);
+        };
+        std::string target = "project/other";
+        bool redirectContent = false;
+        SUBCASE("the linked plugin folder itself points back into the project") {}
+        SUBCASE("the linked plugin redirects its content back to the project") {
+            redirectContent = true;
+        }
+        SUBCASE("the linked plugin redirects its content to a different plugin") {
+            redirectContent = true;
+            target = "outside/other";
+        }
+        CONJURE_REQUIRE_OK(fixture.directory.write_text(target + "/content/wall.bytes", "wall"));
+        if (redirectContent) {
+            link(target + "/content", "outside/pack/content");
+            link("outside/pack", "project/modules/pack");
+        } else {
+            link(target, "project/modules/pack");
+        }
+        fixture.attach("project/modules/pack", "content");
+        CHECK(fixture.sources->roots().empty());
+        CHECK_FALSE(fixture.sources->write_text_file("pack/wall.bytes.meta", "{}").has_value());
+        CHECK_FALSE(std::filesystem::exists(fixture.directory.file(target + "/content/wall.bytes.meta")));
+        fixture.consumer->detach(fixture.id, nullptr);
     }
 
     TEST_CASE("assets_module_consumer - content that overlaps the assets folder or holds the project is not indexed") {

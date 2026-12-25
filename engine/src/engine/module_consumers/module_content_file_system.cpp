@@ -44,7 +44,8 @@ module_content_file_system::~module_content_file_system() {}
 
 core::result<void> module_content_file_system::add_root(
   std::string_view moduleName,
-  std::shared_ptr<core::vfs::file_system> backend
+  std::shared_ptr<core::vfs::file_system> backend,
+  bool linked
 ) {
     if (moduleName.empty() || moduleName.find_first_of("/\\") != std::string_view::npos || backend == nullptr) {
         return error(error_code::INVALID_ARGUMENT, "module content root needs a plain name and a backend");
@@ -53,8 +54,18 @@ core::result<void> module_content_file_system::add_root(
     if (mRoots.contains(moduleName)) {
         return error(error_code::ALREADY_EXISTS, std::format("module content '{}' is already mounted", moduleName));
     }
-    mRoots.emplace(std::string(moduleName), std::move(backend));
+    mRoots.emplace(std::string(moduleName), mounted_root{std::move(backend), linked});
     return core::result<void>::success();
+}
+
+assets::meta_access module_content_file_system::access_for(std::string_view path) const {
+    const auto name = split_first(path).first;
+    const std::lock_guard<std::mutex> lock(mMutex);
+    const auto found = mRoots.find(name);
+    if (found == mRoots.end() || found->second.backend->is_read_only()) {
+        return assets::meta_access::READ_ONLY;
+    }
+    return found->second.linked ? assets::meta_access::CREATE_MISSING : assets::meta_access::WRITABLE;
 }
 
 core::result<void> module_content_file_system::remove_root(std::string_view moduleName) {
@@ -114,7 +125,7 @@ core::result<void> module_content_file_system::enumerate(
     const std::pair<std::string_view, std::string_view> parts = split_first(directory);
     if (parts.first.empty()) {
         // The root lists every module as a directory (and their trees when recursive).
-        std::vector<std::pair<std::string, std::shared_ptr<core::vfs::file_system>>> roots = {};
+        std::vector<std::pair<std::string, mounted_root>> roots = {};
         {
             const std::lock_guard<std::mutex> lock(mMutex);
             roots.assign(mRoots.begin(), mRoots.end());
@@ -123,7 +134,7 @@ core::result<void> module_content_file_system::enumerate(
           || has_flag(flags, core::vfs::enumerate_flags::DIRECTORIES);
         for (const auto &entry : roots) {
             // A folder deleted while its module is loaded must not end the listing of the other modules' content.
-            if (!entry.second->exists("")) {
+            if (!entry.second.backend->exists("")) {
                 continue;
             }
             if (wantDirectories) {
@@ -138,7 +149,7 @@ core::result<void> module_content_file_system::enumerate(
             const core::vfs::enumerate_callback forward = [&](std::string_view path, const core::vfs::file_stat &stat) {
                 callback(prefix + "/" + std::string(path), stat);
             };
-            CONJURE_TRY(entry.second->enumerate("", flags, forward));
+            CONJURE_TRY(entry.second.backend->enumerate("", flags, forward));
         }
         return core::result<void>::success();
     }
@@ -181,7 +192,7 @@ bool module_content_file_system::is_read_only() const noexcept {
         return false;
     }
     for (const auto &entry : mRoots) {
-        if (!entry.second->is_read_only()) {
+        if (!entry.second.backend->is_read_only()) {
             return false;
         }
     }
@@ -211,7 +222,7 @@ core::result<module_content_file_system::route> module_content_file_system::reso
         );
     }
     route target = {};
-    target.backend = found->second;
+    target.backend = found->second.backend;
     target.remainder = std::string(parts.second);
     return target;
 }

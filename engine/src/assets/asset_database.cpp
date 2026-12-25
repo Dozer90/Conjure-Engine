@@ -601,6 +601,7 @@ struct asset_database::source_job {
     std::string filePath = {};
     u32 mountIndex = 0;
     std::string relativePath = {};
+    meta_access access = meta_access::WRITABLE;
     asset_meta meta = {};
     const asset_importer *importer = nullptr;
     std::unique_ptr<sub_asset_table> subAssets = nullptr;   // not movable itself (mutex)
@@ -658,7 +659,8 @@ core::result<void> asset_database::add_mount(
   std::string_view mountName,
   std::string_view rootPath,
   core::vfs::file_system &fileSystem,
-  bool readOnly
+  bool readOnly,
+  std::function<meta_access(std::string_view)> pathAccess
 ) {
     CONJURE_ASSERT(core::jobs::is_main_thread(), "asset_database::add_mount is main-thread only");
     if (
@@ -675,7 +677,9 @@ core::result<void> asset_database::add_mount(
         return core::error(core::error_code::ALREADY_EXISTS, std::format("mount '{}' already exists", mountName));
     }
     const std::unique_lock lock(mMutex);
-    mMounts.push_back(asset_mount{std::string(mountName), path_utils::normalize(rootPath), &fileSystem, readOnly});
+    mMounts.push_back(asset_mount{
+      std::string(mountName), path_utils::normalize(rootPath), &fileSystem, readOnly, std::move(pathAccess)
+    });
     return core::status::success();
 }
 
@@ -723,6 +727,7 @@ core::result<scan_report> asset_database::scan() {
         u32 mountIndex = 0;
         std::string relativePath = {};
         core::vfs::file_stat stat = {};
+        meta_access access = meta_access::WRITABLE;
     };
     std::vector<scanned_source> sources = {};
     for (u32 mountIndex = 0; mountIndex < mMounts.size(); ++mountIndex) {
@@ -758,7 +763,7 @@ core::result<scan_report> asset_database::scan() {
                   }
                   return;
               }
-              sources.push_back(scanned_source{mountIndex, std::string(relative), stat});
+              sources.push_back(scanned_source{mountIndex, std::string(relative), stat, mount.access_for(relative)});
           }
         );
         if (!enumerated.has_value()) {
@@ -789,7 +794,7 @@ core::result<scan_report> asset_database::scan() {
     core::flat_hash_map<asset_id, std::string> readOnlyClaims = {};   // uuid -> asset path, sub path included
     for (const scanned_source &source : sources) {
         const asset_mount &mount = mMounts[source.mountIndex];
-        if (!mount.readOnly) {
+        if (source.access != meta_access::READ_ONLY) {
             continue;
         }
         const core::result<asset_meta> declared =
@@ -817,7 +822,8 @@ core::result<scan_report> asset_database::scan() {
         }
         const std::optional<asset_path_parts> parts = split_asset_path(item.originalPath);
         const std::optional<u32> mountIndex = parts.has_value() ? mount_index(parts->mount) : std::nullopt;
-        if (!mountIndex.has_value() || mMounts[*mountIndex].readOnly || readOnlyClaims.contains(item.id) ||
+        if (!mountIndex.has_value() || mMounts[*mountIndex].access_for(parts->relativePath) != meta_access::WRITABLE ||
+            readOnlyClaims.contains(item.id) ||
             !scannedPaths.contains(item.originalPath)) {
             continue;
         }
@@ -1115,6 +1121,9 @@ core::result<scan_report> asset_database::scan() {
               mount.name,
               metaRead.get_error().message()
             );
+        } else if (source.access == meta_access::READ_ONLY) {
+            // An external plugin may carry an unimportable file such as a README without a sidecar.
+            CONJURE_LOG_WARN(LOG_ASSETS, "{}: {}", assetPath, metaRead.get_error().message());
         } else if (metaRead.get_error().is(assets_error::NOT_FOUND) &&
                    !first_unportable_name(source.relativePath).empty()) {
             // Put here outside the editor, on a platform that takes the name. It gets no meta: the project
@@ -1141,6 +1150,9 @@ core::result<scan_report> asset_database::scan() {
             if (written.has_value()) {
                 ++report.metasCreated;
                 metaCreated = true;
+                if (source.access == meta_access::CREATE_MISSING && importer != nullptr) {
+                    mNewLinkedMetas.insert_or_assign(assetPath, serialize_asset_meta(fresh));
+                }
                 const auto lost = previousByPath.find(assetPath);
                 if (lost != previousByPath.end()) {
                     const asset_record &previousRecord = previous[lost->second].record;
@@ -1234,18 +1246,22 @@ core::result<scan_report> asset_database::scan() {
             }
         }
         if (owner != nullptr) {
-            CONJURE_LOG_WARN(
-              LOG_ASSETS,
-              "{} declares uuid {} already owned by {}; excluded",
-              assetPath,
-              meta->id,
-              *owner
-            );
             const entry *old = previous_for(asset_id(), assetPath);
             const bool keepTransient = old != nullptr && old->record.status == asset_record_status::DUPLICATE_UUID;
             primary.record.id = keepTransient ? old->record.id : transient_id();
             primary.record.status = asset_record_status::DUPLICATE_UUID;
             primary.record.importerId = meta->importerId;
+            std::string warning =
+              std::format("{} declares uuid {} already owned by {}; excluded", assetPath, meta->id, *owner);
+            if (mount.name == "assets" && owner->starts_with("modules://") && readOnlyClaims.contains(meta->id)) {
+                warning += std::format(
+                  ". Scenes that use this id now show the plugin version. Delete {} to give the copy an id of its own."
+                  " Then select the copy again in your scenes.",
+                  metaPath
+                );
+                report.copyWarnings.emplace_back(primary.record.id, warning);
+            }
+            CONJURE_LOG_WARN(LOG_ASSETS, "{}", warning);
             leftOutCopies.try_emplace(
               assetPath,
               left_out_file{primary.record.sourceSize, primary.record.sourceWriteTime, meta->id}
@@ -1279,7 +1295,7 @@ core::result<scan_report> asset_database::scan() {
                 ? std::string("names no importer")
                 : std::format("names importer '{}', which is not registered", meta->importerId)
             );
-        } else if (importer == nullptr && meta->importerId.empty()) {
+        } else if (importer == nullptr && meta->importerId.empty() && source.access == meta_access::WRITABLE) {
             importer = mImporters->find_for_path(source.relativePath);
             if (importer != nullptr) {
                 asset_meta pinned = *meta;
@@ -1315,6 +1331,13 @@ core::result<scan_report> asset_database::scan() {
 
         // A new asset at a reused path inherits nothing from the asset that used the path before.
         const entry *old = metaCreated || replacesMoved ? nullptr : previous_for(meta->id, assetPath);
+        // A plugin reclaiming its id may have different bytes even if the copy has the same size and timestamp.
+        // Never reuse the copy's import, dependencies or part records for the plugin.
+        const bool reclaimed = !mount.readOnly && source.access == meta_access::READ_ONLY && old != nullptr &&
+          (old->record.mountIndex != source.mountIndex || old->record.relativePath != source.relativePath);
+        if (reclaimed) {
+            old = nullptr;
+        }
         const bool primaryImported = old != nullptr && old->record.type != asset_type_id::INVALID;
         bool needsHash = true;
         if (old != nullptr) {
@@ -1418,7 +1441,7 @@ core::result<scan_report> asset_database::scan() {
             // import produces it again. A fresh clone (no previous primary) creates every one.
             // Its uuid is still this asset's: without a record to say so, the claim is kept for import().
             // (A new asset at the path of one that moved takes nothing from the sub-assets that were there.)
-            const entry *oldSub = replacesMoved ? nullptr : previous_for(sub.id, subAssetPath);
+            const entry *oldSub = replacesMoved || reclaimed ? nullptr : previous_for(sub.id, subAssetPath);
             if (oldSub == nullptr && primaryImported && !mCache->contains(sub.id)) {
                 if (subAssetClaims.try_emplace(sub.id, sub_asset_claim{meta->id}).second) {
                     claimedOnly.push_back(&sub);
@@ -1691,6 +1714,7 @@ core::result<import_report> asset_database::run_import(
             job.id = found->record.id;
             job.mountIndex = found->record.mountIndex;
             job.relativePath = found->record.relativePath;
+            job.access = mMounts[job.mountIndex].access_for(job.relativePath);
             job.assetPath = make_asset_path(mMounts[found->record.mountIndex].name, found->record.relativePath);
             job.filePath = file_path_for(found->record.mountIndex, found->record.relativePath);
             sourceJobs.push_back(std::move(job));
@@ -1749,8 +1773,8 @@ core::result<import_report> asset_database::run_import(
         std::sort(scanOrder.begin(), scanOrder.end(), [&](usize left, usize right) {
             const source_job &first = sourceJobs[left];
             const source_job &second = sourceJobs[right];
-            const bool firstReadOnly = mMounts[first.mountIndex].readOnly;
-            if (firstReadOnly != mMounts[second.mountIndex].readOnly) {
+            const bool firstReadOnly = first.access == meta_access::READ_ONLY;
+            if (firstReadOnly != (second.access == meta_access::READ_ONLY)) {
                 return firstReadOnly;
             }
             if (first.mountIndex != second.mountIndex) {
@@ -2333,7 +2357,15 @@ core::result<void> asset_database::apply_import_results(std::vector<source_job> 
     core::flat_hash_set<asset_id> droppedSubAssets = {};
 
     // The uuids an import gave to sub-assets its meta did not list yet go into the meta (it is append-only).
-    const auto write_new_sub_assets = [this](source_job &job) {
+    const auto write_new_sub_assets = [this](source_job &job, const std::string &created) {
+        if (job.access == meta_access::CREATE_MISSING) {
+            // Deferred imports may run long after the initial scan. Only complete our own unchanged sidecar.
+            const auto current = file_system_of(job.mountIndex).read_text_file(meta_path_of(job.filePath));
+            if (!current.has_value() || *current != created || serialize_asset_meta(job.meta) != created) {
+                CONJURE_LOG_WARN(LOG_ASSETS, "{}: its .meta changed before the first import finished", job.assetPath);
+                return;
+            }
+        }
         job.meta.subAssets = job.subAssets->entries();
         core::result<void> written = write_asset_meta(
           file_system_of(job.mountIndex),
@@ -2373,6 +2405,15 @@ core::result<void> asset_database::apply_import_results(std::vector<source_job> 
         // mChildren was built before this merge; the entries appended below are new sub-assets
         // of a successful job, which are in its producedIds, so the stale index is sufficient.
         const std::vector<usize> children = mChildren[job.entryIndex];
+        std::string created = {};
+        if (job.access == meta_access::CREATE_MISSING) {
+            const auto pending = mNewLinkedMetas.find(job.assetPath);
+            if (pending != mNewLinkedMetas.end()) {
+                created = std::move(pending->second);
+                mNewLinkedMetas.erase(pending);
+            }
+        }
+        const bool mayCompleteMeta = job.access == meta_access::WRITABLE || !created.empty();
 
         if (job.failure.has_value()) {
             // A meta naming an unknown importer is a configuration state, not a broken import:
@@ -2434,8 +2475,8 @@ core::result<void> asset_database::apply_import_results(std::vector<source_job> 
             // A sub-asset that is new in this run may have its cached file in place under a uuid only this run
             // knows. Keeping the uuid lets the next import write the same file again, instead of leaving an
             // orphan behind and giving the sub-asset another uuid. Its record comes with that import.
-            if (job.partlyCommitted && job.subAssets->changed() && !mMounts[job.mountIndex].readOnly) {
-                write_new_sub_assets(job);
+            if (job.partlyCommitted && job.subAssets->changed() && mayCompleteMeta) {
+                write_new_sub_assets(job, created);
             }
             continue;
         }
@@ -2537,7 +2578,7 @@ core::result<void> asset_database::apply_import_results(std::vector<source_job> 
             }
         }
 
-        if (job.subAssets->changed() && mMounts[job.mountIndex].readOnly) {
+        if (job.subAssets->changed() && !mayCompleteMeta) {
             CONJURE_LOG_ERROR(
               LOG_ASSETS,
               "{}: its meta lacks sub-assets the import produced, and the mount '{}' is read-only",
@@ -2545,7 +2586,7 @@ core::result<void> asset_database::apply_import_results(std::vector<source_job> 
               mMounts[job.mountIndex].name
             );
         } else if (job.subAssets->changed()) {
-            write_new_sub_assets(job);
+            write_new_sub_assets(job, created);
         }
     }
 
@@ -2628,7 +2669,8 @@ core::result<asset_id> asset_database::add_file(std::string_view assetPath, meta
     if (known.has_value()) {
         const auto status = status_of(*known);
         const bool retry = status.has_value() && is_transient(*status);
-        const bool waiting = status == asset_record_status::MISSING_SOURCE && !mMounts[*mountIndex].readOnly;
+        const bool waiting = status == asset_record_status::MISSING_SOURCE &&
+          mMounts[*mountIndex].access_for(relative) != meta_access::READ_ONLY;
         if (!waiting && !retry) {
             return core::error(core::error_code::ALREADY_EXISTS, std::format("'{}' is already known", assetPath));
         }
@@ -2881,7 +2923,7 @@ core::result<asset_id> asset_database::register_source(
     asset_meta meta = {};
     if (metaRead.has_value()) {
         meta = std::move(metaRead).value();
-    } else if (mMounts[mountIndex].readOnly) {
+    } else if (mMounts[mountIndex].access_for(relativePath) == meta_access::READ_ONLY) {
         return core::make_error(
           assets_error::META_INVALID,
           std::format(
@@ -2906,13 +2948,16 @@ core::result<asset_id> asset_database::register_source(
             meta.settings = byExtension->default_settings();
         }
         CONJURE_TRY(write_asset_meta(fileSystem, metaPath, meta));
+        if (mMounts[mountIndex].access_for(relativePath) == meta_access::CREATE_MISSING && byExtension != nullptr) {
+            mNewLinkedMetas.insert_or_assign(assetPath, serialize_asset_meta(meta));
+        }
     } else {
         return metaRead.get_error();
     }
 
     // Prepare the scan's choice of importer in memory. A refused uuid must leave the sidecar alone.
     std::string beforePin = {};
-    if (retry && !mMounts[mountIndex].readOnly && meta.importerId.empty()) {
+    if (retry && mMounts[mountIndex].access_for(relativePath) == meta_access::WRITABLE && meta.importerId.empty()) {
         if (const auto *byExtension = mImporters->find_for_path(relativePath); byExtension != nullptr) {
             beforePin = serialize_asset_meta(meta);
             meta.importerId = std::string(byExtension->id());
@@ -2961,7 +3006,8 @@ core::result<asset_id> asset_database::register_source(
                 return rebind_source(meta.id, mountIndex, relativePath, stat.value(), meta, beforePin);
             }
             bool moved = !existing->is_sub_asset() && !is_transient(existing->status) &&
-              !mMounts[existing->mountIndex].readOnly && !mMounts[mountIndex].readOnly &&
+              mMounts[existing->mountIndex].access_for(existing->relativePath) != meta_access::READ_ONLY &&
+              mMounts[mountIndex].access_for(relativePath) != meta_access::READ_ONLY &&
               (existing->mountIndex != mountIndex || existing->relativePath != relativePath);
             if (moved) {
                 core::vfs::file_system &oldSystem = file_system_of(existing->mountIndex);
@@ -3002,7 +3048,8 @@ core::result<asset_id> asset_database::register_source(
                   make_asset_path(mMounts[mountIndex].name, relativePath),
                   left_out_file{stat.value().size, static_cast<i64>(stat.value().writeTimeNanoseconds), meta.id}
                 );
-                if (existing->is_sub_asset() || mMounts[existing->mountIndex].readOnly) {
+                if (existing->is_sub_asset() ||
+                    mMounts[existing->mountIndex].access_for(existing->relativePath) == meta_access::READ_ONLY) {
                     // The engine's own font, copied with its .meta to change it, or another asset's source.
                     return core::make_error(
                       assets_error::DUPLICATE_UUID,
@@ -4320,7 +4367,7 @@ core::vfs::file_system &asset_database::file_system_of(u32 mountIndex) const noe
 }
 
 core::result<void> asset_database::ensure_writable(u32 mountIndex, std::string_view relativePath) const {
-    if (mountIndex < mMounts.size() && mMounts[mountIndex].readOnly) {
+    if (mountIndex < mMounts.size() && mMounts[mountIndex].access_for(relativePath) != meta_access::WRITABLE) {
         return core::error(
           core::error_code::PERMISSION_DENIED,
           std::format(

@@ -58,6 +58,18 @@ enum class asset_record_status : u8 {
 
 Why a record may not be loadable.
 
+### `meta_access` {#symbol-meta-access}
+
+```cpp
+enum class meta_access : u8 {
+    WRITABLE,
+    CREATE_MISSING,
+    READ_ONLY
+};
+```
+
+How the database handles source metadata. A linked plugin can create missing sidecars and finish them with the first import&#x27;s part ids. A read-only root supplies all its sidecars and reserves their ids.
+
 ### `meta_policy` {#symbol-meta-policy}
 
 ```cpp

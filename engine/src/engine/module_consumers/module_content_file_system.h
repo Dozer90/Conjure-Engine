@@ -1,5 +1,6 @@
 #pragma once
 
+#include "conjure/assets/asset_database.h"
 #include "conjure/core/result.h"
 #include "conjure/core/types.h"
 #include "conjure/core/vfs/file_system.h"
@@ -20,13 +21,18 @@ namespace conjure::engine {
 
     class module_content_file_system final : public core::vfs::file_system {
         private:
+            struct mounted_root {
+                std::shared_ptr<core::vfs::file_system> backend = nullptr;
+                bool linked = false;
+            };
+
             struct route {
                 std::shared_ptr<core::vfs::file_system> backend = nullptr;
                 std::string remainder = {};
             };
 
             mutable std::mutex mMutex = {};
-            std::map<std::string, std::shared_ptr<core::vfs::file_system>, std::less<>> mRoots = {};
+            std::map<std::string, mounted_root, std::less<>> mRoots = {};
 
         public:
             module_content_file_system();
@@ -39,8 +45,14 @@ namespace conjure::engine {
             /// </summary>
             [[nodiscard]] core::result<void> add_root(
               std::string_view moduleName,
-              std::shared_ptr<core::vfs::file_system> backend
+              std::shared_ptr<core::vfs::file_system> backend,
+              bool linked = false
             );
+
+            /// <summary>
+            /// Metadata policy of the module named by the first segment of a source path.
+            /// </summary>
+            [[nodiscard]] assets::meta_access access_for(std::string_view path) const;
 
             /// <summary>
             /// Removes a binding. NOT_FOUND when unknown.
