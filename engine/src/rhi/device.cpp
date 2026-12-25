@@ -90,9 +90,8 @@ device::~device() {
     }
     // Every NVRHI object the renderer created is referenced by command lists in flight; draining the
     // queue before the wrapper and the API objects go away keeps destruction order-independent. A
-    // device the API removed since the last poll must not be waited on, so this is the polling is_lost(). A wait
-    // that fails is NVRHI catching a loss; garbage collection would then throw from this destructor on Vulkan
-    // (code sweep A5-1), so it is skipped.
+    // device the API removed since the last poll must not be waited on, so this is the polling is_lost().
+    // If NVRHI detects loss during the wait, skip further queue operations (code sweep A5-1).
     if (!is_lost()) {
         if (mImpl->nvrhiDevice->waitForIdle()) {
             mImpl->backend->flush_queues();
@@ -203,9 +202,8 @@ nvrhi::IDevice *device::native_device() const noexcept {
 }
 
 void device::run_garbage_collection() {
-    // NVRHI's Vulkan collection reads each queue's timeline semaphore through vulkan.hpp, which throws
-    // vk::DeviceLostError on a lost device; nothing in the engine catches it (code sweep A5-1). A lost device has
-    // nothing left to collect, so the polling is_lost() is asked first.
+    // Skip the queue reads after a loss. If the device disappears after this poll, the Vulkan queue
+    // reports removal through the same callback and keeps its last confirmed completion.
     if (is_lost()) {
         return;
     }
@@ -223,8 +221,8 @@ void device::wait_idle() {
 }
 
 core::result<void> device::wait_for_submission(u64 submissionId, nvrhi::IEventQuery &query) {
-    // A lost device is never waited on: NVRHI's Vulkan wait would throw. The backend's own wait comes first; only a
-    // backend without one waits through the event query, which returns on a removed device there.
+    // A lost device is never waited on. Vulkan's raw semaphore wait reports a loss during the wait
+    // directly. A backend without its own wait uses the event query.
     if (!is_lost()) {
         switch (mImpl->backend->wait_for_submission(submissionId)) {
             case submission_wait::FINISHED: {

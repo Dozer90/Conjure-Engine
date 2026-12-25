@@ -32,11 +32,13 @@ void message_callback::message(nvrhi::MessageSeverity severity, const char *mess
             return;
         }
         case nvrhi::MessageSeverity::Error: {
-            // NVRHI reports a removed device as this Error, not as Fatal (code sweep A5-2). On Vulkan nothing else
-            // may see the loss before the next semaphore query throws, so the device is unusable from here on.
+            // Collection can report the same loss on several queues. A backend can also mark the device lost
+            // silently before the first report. The log gate is independent of the published device state.
             if (text == NVRHI_DEVICE_REMOVED_MESSAGE) {
                 mark_lost();
-                CONJURE_LOG_ERROR(LOG_RHI, "nvrhi: {} (device lost)", text);
+                if (!mRemovalReported.exchange(true, std::memory_order_relaxed)) {
+                    CONJURE_LOG_ERROR(LOG_RHI, "nvrhi: {} (device lost)", text);
+                }
                 return;
             }
             CONJURE_LOG_ERROR(LOG_RHI, "nvrhi: {}", text);

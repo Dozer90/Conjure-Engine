@@ -323,10 +323,9 @@ fallback (2.2; amended 2026-12-15). A mesh keys the same way in its own field: i
    it records a frame it waits for the frame it submitted four frames earlier. A headless renderer has no swapchain
    to throttle it, and the volatile view constants and the timer ring hold four frames only. A frame skipped at the
    acquire submits nothing, so it neither waits nor takes a slot. The wait goes through
-   `rhi::device::wait_for_submission` (4.1), because NVRHI's own Vulkan event-query wait throws on a lost device:
-   Vulkan waits on the graphics queue's timeline semaphore for the slot's submission, D3D12 and the null device on
-   the event query. A device lost before or during the wait makes `render()` return `DEVICE_LOST` before anything
-   is recorded (6).
+   `rhi::device::wait_for_submission` (4.1). Vulkan waits directly on the graphics queue's timeline semaphore
+   for the slot's submission. D3D12 and the null device wait on the event query. A device lost before or
+   during the wait makes `render()` return `DEVICE_LOST` before anything is recorded (6).
    As built, the timer ring (`timer_ring`) holds `MAX_FRAMES_IN_FLIGHT` frames and `begin_frame` resolves the
    queries of the frame four submitted frames back. It runs only for a frame that is submitted, right after that
    frame's wait, so a frame skipped at the acquire leaves the ring where it was and every command list of the frame
@@ -913,15 +912,15 @@ namespace conjure::rhi {
             /// <summary>Non-owning NVRHI device for in-engine modules. Never exposed to game code.</summary>
             [[nodiscard]] nvrhi::IDevice *native_device() const noexcept;
 
-            void run_garbage_collection();      // does nothing once is_lost() (NVRHI's Vulkan collection throws then)
+            void run_garbage_collection();      // does nothing once is_lost()
             void wait_idle();
 
             /// <summary>
             /// Blocks until the graphics-queue submission 'submissionId' (executeCommandLists' return value; 0 is
             /// none) has finished on the GPU. D3D12 and the null device wait on 'query', an event query set right
-            /// after that submission; Vulkan waits on the queue's timeline semaphore, because NVRHI's Vulkan
-            /// event-query wait throws on a lost device. Fails with error::DEVICE_LOST, and marks the device lost,
-            /// when it is lost before or during the wait. The renderer's frames-in-flight bound (3.1 step 1).
+            /// after that submission. Vulkan waits on the queue's timeline semaphore. A loss before or during
+            /// the wait marks the device lost and returns rhi_error::DEVICE_LOST. This bounds the renderer's
+            /// frames in flight (3.1 step 1).
             /// </summary>
             [[nodiscard]] core::result<void> wait_for_submission(std::uint64_t submissionId, nvrhi::IEventQuery &query);
     };
@@ -996,10 +995,16 @@ namespace conjure::rhi {
 }
 ```
 
-`device::wait_for_submission` is the renderer's frames-in-flight wait (3.1 step 1). `run_garbage_collection` does
-nothing once the device is lost, and a device or Vulkan swapchain whose last `waitForIdle` fails marks the device
-lost and is destroyed without garbage collection: NVRHI's Vulkan collection throws on a lost device, and engine
-code does not catch (amended 2026-12-11, code sweep A5-1, A6-2).
+`device::wait_for_submission` bounds the renderer's frames in flight (3.1 step 1). The Vulkan backend reads
+the raw semaphore wait result so it can report a loss that occurs while waiting. Once the device is lost,
+`run_garbage_collection` does nothing. If the final `waitForIdle` fails, the device or Vulkan swapchain
+marks the device lost and skips collection during teardown (code sweep A5-1, A6-2).
+
+The device can disappear between the initial poll and a queue operation. Conjure builds NVRHI with
+`third_party/src/nvrhi/vulkan_queue.cpp` (#255). On `VK_ERROR_DEVICE_LOST` a timeline read, semaphore wait
+or sparse bind reports removal through the callback. A failed poll or wait returns false. The queue keeps
+its last confirmed completion, so collection cannot retire work on the strength of a failed read. A failed
+poll before a wait ends the operation immediately. A timeout alone leaves the device usable.
 
 `shader_blob { std::span<const std::byte> bytes; shader_stage stage; }` is valid until `reload()`.
 Backend selection: `D3D12` on Windows by default, `VULKAN` elsewhere; the engine falls back to the
@@ -1322,7 +1327,7 @@ conjure::thirdparty::cgltf conjure::thirdparty::stb conjure::thirdparty::jxl con
 | Situation | Behaviour |
 |---|---|
 | Backend not compiled in / API refuses | `device::create` -> `error::UNSUPPORTED` / `error::DEVICE_CREATION_FAILED` with the backend message; engine tries the next backend, then `NULL_DEVICE` in headless mode. On Vulkan the API also refuses when no device offers Vulkan 1.3 with `dynamicRendering` and `synchronization2`, or the driver withholds a recording entry point (R27). |
-| Device removed (`DXGI_ERROR_DEVICE_REMOVED` or `VK_ERROR_DEVICE_LOST` seen by an acquire, present, resize or wait; NVRHI's `Device Removed!` report, which the pinned NVRHI sends at `Error` after a failed queue submit, never at `Fatal`; a `Fatal` message from a later NVRHI; a poll: `GetDeviceRemovedReason` on D3D12, the graphics queue's timeline semaphore on Vulkan) | `device::is_lost()` becomes true; `swapchain::present` / `renderer::render` return `rhi_error::DEVICE_LOST` (`render` also from the frames-in-flight wait, 3.1 step 1); the engine logs, calls `renderer::on_device_lost()` (recording stops, GPU mirrors dropped) and quits with `exit_code::DEVICE_LOST`. `run_garbage_collection` does nothing from then on, and a teardown whose `waitForIdle` fails skips garbage collection (4.1). Device recreation and re-upload is a v2 item (R8, `06_engine_loop.md` 6). (Amended 2026-12-11, code sweep A5-1, A5-2, A6-2.) |
+| Device removed (`DXGI_ERROR_DEVICE_REMOVED` or `VK_ERROR_DEVICE_LOST`) during acquire, present, resize, submission, a queue operation or a wait. The backend can also detect removal by polling `GetDeviceRemovedReason` on D3D12 or the graphics queue's timeline semaphore on Vulkan. | `device::is_lost()` becomes true. `swapchain::present` and `renderer::render` return `rhi_error::DEVICE_LOST`, including a loss during the frames-in-flight wait (3.1 step 1). The engine logs the loss, calls `renderer::on_device_lost()` to stop recording and drop GPU mirrors, and quits with `exit_code::DEVICE_LOST`. Further collection stops, including at teardown after a failed `waitForIdle` (4.1). Device recreation and re-upload are deferred to v2 (R8, `06_engine_loop.md` 6, code sweep A5-1, A5-2, A6-2). |
 | Missing shader / permutation / pipeline creation failure | `renderer::create` fails with `error::SHADER_NOT_FOUND` or `error::PIPELINE_CREATION_FAILED` naming the key. A program is looked up in `shader_asset`'s table and validated whole before one of its shaders is created (R18), so the key named is the first stage of that program the library's index lacks. Nothing is lazily created at frame time. |
 | glTF parse error, missing buffer, bad accessor, non-triangle topology | `gltf_importer::import` -> `error_code::PARSE_FAILURE` / `error_code::NOT_FOUND` / `error_code::UNSUPPORTED`; unknown extensions are `warnings`, never failures, and so is a mesh imported with `generateTangents = false` whose lit material has a normal texture (R20). |
 | Texture decode failure, zero-sized image, > `maxTextureDimension2d` | `texture_asset::load_from_file` -> `error::DECODE_FAILED` / `error::INVALID_ARGUMENT`. |
@@ -1342,7 +1347,7 @@ conjure::thirdparty::cgltf conjure::thirdparty::stb conjure::thirdparty::jxl con
 | Upload budget exceeded in a frame | Remaining uploads wait for the next frame; the asset keeps its fallback until then, except a material, which draws the default material meanwhile (2.2). |
 | Graph validation (read before write, write to an unknown resource, missing depth target for a depth-tested pass) | `CONJURE_ASSERT` in Debug; in Development/Distribution the pass is skipped and `ERROR` logged once. |
 | Readback on the null device | Zero-filled `core::image` of the right size; never an error. |
-| NVRHI validation / runtime messages | `message_callback` routes `Info/Warning/Error` to `CONJURE_LOG_*(RHI, ...)`. An `Error` whose text is exactly NVRHI's `Device Removed!` (`NVRHI_DEVICE_REMOVED_MESSAGE`) also sets `is_lost()`, and so does any `Fatal` message; an `Error` that only quotes the text does not (amended 2026-12-11, code sweep A5-2). |
+| NVRHI validation / runtime messages | `message_callback` routes `Info/Warning/Error` to `CONJURE_LOG_*(RHI, ...)`. Each `Error` matching `Device Removed!` exactly (`NVRHI_DEVICE_REMOVED_MESSAGE`) marks the device lost. Only the first such report per device writes a log line, even if a poll marked it lost earlier. A quoted substring does not count. Any `Fatal` message still marks the device lost and logs its own error (code sweep A5-2, #255). |
 
 No frame-time path returns an error other than `render()` on device loss; everything else is
 clamped and logged, so a bad scene never aborts a frame.
