@@ -173,6 +173,8 @@ namespace conjure::editor::ui {
         const asset_name_fn *assetName = nullptr;
         std::string_view valueScope = {};       // an id scope every row's values take (draw_row): the inspector's
                                                 // entity guid, so an edit stays with the entity it began on
+        std::string_view nameBase = {};         // the start of basePath the names the rows' menus copy leave out;
+                                                // empty: all of basePath ("conjure.scene": "parent.value")
     };
 
     /// <summary>
@@ -199,11 +201,11 @@ namespace conjure::editor::ui {
                 const asset_name_fn *assetName = nullptr;
                 kit::property_section *section = nullptr;
                 std::string_view valueScope = {};
-                usize nameStart = 0;                // the length of the base 'path' starts with
+                usize nameStart = 0;                // the length of the part of 'path' the copied names leave out
 
                 /// <summary>
-                /// The name of the value the walk is at, in its component: the path without its base. Valid until the
-                /// walk moves.
+                /// The name of the value the walk is at, which its row's menu copies: the path from nameStart on, in
+                /// its component when that is the whole base. Valid until the walk moves.
                 /// </summary>
                 [[nodiscard]] std::string_view field_name() const noexcept;
 
@@ -390,7 +392,7 @@ namespace conjure::editor::ui {
             ) const;
             bool draw_leaf(
               core::reflect::field_kind kind,
-              const property_draw_context &context,
+              property_draw_context context,
               core::json::document &value,
               field_walk &walk,
               const core::reflect::field_info *field,

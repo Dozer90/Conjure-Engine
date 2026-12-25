@@ -46,6 +46,7 @@
 #include <array>
 #include <cfloat>
 #include <filesystem>
+#include <format>
 #include <functional>
 #include <span>
 #include <string>
@@ -239,6 +240,20 @@ namespace {
             }
         }
         return false;
+    }
+
+    /// <summary>
+    /// The whole text of the tooltip the last frame showed; "" without one. Of the panel's labels only a tooltip's is a
+    /// caption in the body text's colour.
+    /// </summary>
+    [[nodiscard]] std::string tooltip_text() {
+        for (const kit::record_item &item : record().items()) {
+            if (item.kind == kit::widget_kind::LABEL && item.role == kit::type_role::CAPTION &&
+                item.text == kit::colour_token::BODY_TEXT) {
+                return std::string(record().text_of(item));
+            }
+        }
+        return {};
     }
 
     /// <summary>
@@ -660,9 +675,16 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
             const std::string_view text = help::setting_text(section, key);
             REQUIRE_FALSE(text.empty());
             hover(pointer);
-            CHECK(label_holds(text));
-            CHECK_FALSE(label_holds("project.json"));
+            CHECK(tooltip_text() == text);
         }
+        // A list the panel only shows says where it is changed; a vector of numbers has its fields here.
+        const std::string_view elsewhere = "To change it, close the project and edit the project file.";
+        hover("/assets/always_include");
+        CHECK(tooltip_text() == std::format("{}\n{}", help::setting_text("assets", "always_include"), elsewhere));
+        hover("/physics/gravity");
+        CHECK(tooltip_text() == help::setting_text("physics", "gravity"));
+        hover(project_settings_panel::field_pointer("layers", "#none"));
+        CHECK(tooltip_text() == std::format("This project names no layers.\n{}", elsewhere));
         // In a narrow panel the slot cuts the label: it shows whole in place under the pointer (#399), and the tooltip
         // still holds the help alone.
         frames_at(editor, panel, scope, 300.0f, 2);
@@ -674,8 +696,7 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
         const kit::record_item *revealed = record().find(kit::detail::LABEL_REVEAL_KEY);
         REQUIRE(revealed != nullptr);
         CHECK(record().text_of(*revealed) == "Max fixed steps per frame");
-        CHECK(label_holds(help::setting_text("time", "max_fixed_steps_per_frame")));
-        CHECK_FALSE(label_holds("Max fixed steps per frame: "));
+        CHECK(tooltip_text() == help::setting_text("time", "max_fixed_steps_per_frame"));
     }
 
     TEST_CASE("project_settings_panel - a right click on a row copies the setting's name in project.json") {
@@ -1101,6 +1122,24 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
         REQUIRE_FALSE(description(editor).cooked);
         CHECK(value_text_of("/cooked") == "No");
         CHECK_FALSE(label_holds("false"));
+        // The GPU validation is a choice of three, each by its name.
+        const std::string validation = project_settings_panel::field_pointer("rendering", "gpu_validation");
+        for (const auto &[level, name] : {
+          std::pair<engine::gpu_validation_level, std::string_view>{engine::gpu_validation_level::OFF, "Off"},
+          std::pair<engine::gpu_validation_level, std::string_view>{
+            engine::gpu_validation_level::DEBUG_LAYER, "Debug layer"},
+          std::pair<engine::gpu_validation_level, std::string_view>{
+            engine::gpu_validation_level::GPU_BASED, "GPU based"},
+        }) {
+            CAPTURE(name);
+            const core::json::document chosen = core::json::init_value(engine::to_string(level)).to_document();
+            CHECK(panel.apply_setting(editor.context(), "rendering", "gpu_validation", chosen));
+            frames(editor, panel, scope, 2);
+            const kit::record_item *field = field_in(validation);
+            REQUIRE(field != nullptr);
+            CHECK(field->kind == kit::widget_kind::DROPDOWN);
+            CHECK(record().text_of(*field) == name);
+        }
         // The export mode shows its name; choosing the other writes the file's id.
         const kit::record_item *mode = field_in(project_settings_panel::field_pointer("scripting", "export_mode"));
         REQUIRE(mode != nullptr);
@@ -1313,9 +1352,9 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
         }
         SUBCASE("a choice at once, when another option is picked") {
             const engine::rhi_backend_choice before = description(editor).rendering.backend;
-            const engine::rhi_backend_choice other = before == engine::rhi_backend_choice::NULL_DEVICE
+            const engine::rhi_backend_choice other = before == engine::rhi_backend_choice::VULKAN
               ? engine::rhi_backend_choice::AUTO
-              : engine::rhi_backend_choice::NULL_DEVICE;
+              : engine::rhi_backend_choice::VULKAN;
             const kit::record_item *choice = field_in("/rendering/backend");
             REQUIRE(choice != nullptr);
             CHECK(choice->kind == kit::widget_kind::DROPDOWN);
@@ -1324,7 +1363,7 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
             // Opening the list sends nothing; its rows name the engine's choices (phase 5: by their names, never the
             // file's spellings), and the choice writes the spelling.
             CHECK(panel.edits_sent() == 0);
-            const std::string_view otherName = other == engine::rhi_backend_choice::AUTO ? "Auto" : "Null device";
+            const std::string_view otherName = other == engine::rhi_backend_choice::AUTO ? "Auto" : "Vulkan";
             const kit::record_item *row = nullptr;
             usize rows = 0;
             for (const kit::record_item &item : record().items()) {
@@ -1332,12 +1371,14 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
                     continue;
                 }
                 ++rows;
-                CHECK(record().text_of(item) != engine::to_string(engine::rhi_backend_choice::NULL_DEVICE));
+                CHECK(record().text_of(item) != engine::to_string(other));
+                // The null device draws nothing, and a project with a window would not open with it.
+                CHECK(record().text_of(item) != "Null device");
                 if (record().text_of(item) == otherName) {
                     row = &item;
                 }
             }
-            CHECK(rows == 4);
+            CHECK(rows == 3);
             REQUIRE(row != nullptr);
             ImGui::ActivateItemByID(row->id);
             frames(editor, panel, scope, 2);
@@ -1481,7 +1522,7 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
         // The backend's list open too.
         ImGui::ActivateItemByID(field_id("rendering", "backend"));
         frames(editor, panel, scope, 2);
-        REQUIRE(record().count(kit::widget_kind::LIST_ROW) == 4);
+        REQUIRE(record().count(kit::widget_kind::LIST_ROW) == 3);
         kit_test::kit_probe_scope probe;
         for (const std::string_view name : kit_test::builtin_theme_names()) {
             editor.context().user_settings().activeTheme = std::string(name);
@@ -1636,15 +1677,15 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
         const auto shows = [&](std::string_view group, std::string_view key, const std::string &text) {
             CAPTURE(key);
             hover_row(editor, panel, scope, default_row(group, key));
-            CHECK(label_holds(text));
-            CHECK_FALSE(label_holds("project.json"));
+            CHECK(tooltip_text() == text);
         };
         using post_process = renderer::post_process_settings;
         const std::string line = "\nThis is the engine's default: ";
         shows("post_process", "bloom_intensity", field_help<post_process>("bloomIntensity") + line + "0.04.");
         shows("post_process", "tonemap", field_help<post_process>("tonemap") + line + "ACES fitted.");
-        shows("ssao", "enabled", field_help<renderer::ssao_settings>("enabled") + line);
-        CHECK((label_holds(line + "On.") || label_holds(line + "Off.")));
+        const std::string ssao = renderer::ssao_settings{}.enabled ? "On." : "Off.";
+        shows("ssao", "enabled", field_help<renderer::ssao_settings>("enabled") + line + ssao);
+        shows("shadows", "distance", field_help<renderer::shadow_settings>("distance") + line + "100.");
         // The Defaults group and the four groups inside say what they are for.
         const auto group_shows = [&](std::string_view section, std::string_view key) {
             CAPTURE(key);
@@ -1653,7 +1694,7 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
             const kit::rect bounds = record().items()[group_index(key)].bounds;
             scope.set_mouse(math::vec2(bounds.min.x + 40.0f, bounds.centre().y), false);
             frames(editor, panel, scope, 40);
-            CHECK(label_holds(text));
+            CHECK(tooltip_text() == text);
         };
         group_shows("rendering", project_settings_panel::DEFAULTS_KEY);
         for (const auto &[key, title] : GROUPS) {
@@ -1905,20 +1946,16 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
         frames(editor, panel, scope, 2);
         const std::string radius = default_row("ssao", "radius");
         const std::string help = field_help<renderer::ssao_settings>("radius");
-        // Resting on the value: whether the tooltip says what the setting does, and whether it names the engine's
-        // default. The pointer leaves after.
+        // Resting on the value: the tooltip's whole text. The pointer leaves after.
         const auto hover = [&]() {
             hover_row(editor, panel, scope, radius);
-            const std::pair<bool, bool> seen(
-              label_holds(help),
-              label_holds("This is the engine's default: 1.")
-            );
+            const std::string seen = tooltip_text();
             scope.set_mouse(math::vec2(-1000.0f, -1000.0f), false);
             frames(editor, panel, scope, 2);
             return seen;
         };
         // No key in the file: the tooltip names the engine's default, and the row's menu offers only the name.
-        CHECK(hover() == std::pair<bool, bool>(true, true));
+        CHECK(hover() == help + "\nThis is the engine's default: 1.");
         right_click_value(editor, panel, scope, radius);
         CHECK(record().find(project_settings_panel::ENGINE_DEFAULT_ITEM) == nullptr);
         CHECK(record().find(COPY_SETTING_NAME_ITEM) != nullptr);
@@ -1928,7 +1965,7 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
         REQUIRE(panel.apply_render_default(editor.context(), "ssao", "radius", tuned));
         frames(editor, panel, scope, 2);
         // The key in the file: the help alone, as the value shown is the file's.
-        CHECK(hover() == std::pair<bool, bool>(true, false));
+        CHECK(hover() == help);
         const usize undoBefore = editor.context().undo().size();
         right_click_value(editor, panel, scope, radius);
         const kit::record_item *item = record().find(project_settings_panel::ENGINE_DEFAULT_ITEM);

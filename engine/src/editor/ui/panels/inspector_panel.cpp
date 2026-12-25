@@ -1358,6 +1358,8 @@ namespace conjure::editor::ui {
         const std::string valueScope = guid.to_string();
         property_walk walk = {};
         walk.basePath = typeName;
+        // The section holds several components, so a copied name says which one: "parent.value", as "layer.index".
+        walk.nameBase = typeName.substr(0, typeName.rfind('.'));
         walk.entityName = &entityName;
         walk.valueScope = valueScope;
         core::json::document shown = value.value();

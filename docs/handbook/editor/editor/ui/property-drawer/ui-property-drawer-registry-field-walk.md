@@ -64,7 +64,7 @@ struct CONJURE_API field_walk
 
 <div class="function-declaration" id="function-field-name-1"><pre><code>[[<span class="na">nodiscard</span>]] std::string_view field_name() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The name of the value the walk is at, in its component: the path without its base. Valid until the walk moves.</p>
+<p>The name of the value the walk is at, which its row&#x27;s menu copies: the path from <code>nameStart</code> on, in its component when that is the whole base. Valid until the walk moves.</p>
 
 #### `leave` {#function-leave}
 

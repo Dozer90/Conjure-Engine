@@ -37,8 +37,8 @@ namespace conjure::editor::help {
         {"conjure.scene.tag", "value",
           "A word for what the entity is, such as Enemy. Scripts can find every entity with the same tag."},
         {"conjure.scene.layer", "index",
-          "The group the entity belongs to, which scripts can search by. What a camera draws and what collides have "
-          "layers of their own. The project settings name these layers."},
+          "The number of the entity's group, 0 to 31, which scripts can search by. The Project settings show each "
+          "group's name under Layers. What a camera draws and what collides have layers of their own."},
         {"conjure.scene.guid", "value",
           "The entity's permanent id. It stays the same when the entity is renamed or moved."},
         {"conjure.scene.parent", "value",
@@ -52,7 +52,8 @@ namespace conjure::editor::help {
           "The id of the matching entity in the prefab, used to compare the two."},
         // Audio
         {"conjure.audio.audio_source", "clip",
-          "The sound to play."},
+          "The sound to play. If you change it while the old one plays, the new one is heard the next time the sound "
+          "starts."},
         {"conjure.audio.audio_source", "volume",
           "How loud the sound is, from 0 (silent) to 2 (double). 1 plays it as recorded. A sound that is playing "
           "changes at once."},
@@ -62,12 +63,13 @@ namespace conjure::editor::help {
         {"conjure.audio.audio_source", "loop",
           "Starts the sound again each time it ends."},
         {"conjure.audio.audio_source", "spatial",
-          "On, the sound comes from the entity's position and gets quieter with distance. Off, it sounds the same "
-          "everywhere, as music does."},
+          "On, the sound comes from the entity's position and gets quieter with distance, and a stereo sound plays "
+          "as mono. Off, it sounds the same everywhere, as music does."},
         {"conjure.audio.audio_source", "playOnStart",
           "Starts the sound by itself once the entity is in the running game. Off, a script has to start it."},
         {"conjure.audio.audio_source", "oneShot",
-          "Removes the whole entity when the sound ends, for effects that are heard once."},
+          "Removes the entity and its children when the sound ends or a script stops it, for effects that are heard "
+          "once. With Loop on the sound never ends by itself."},
         {"conjure.audio.audio_source", "group",
           "The mix group the sound plays through, such as Music, whose volume then applies too. Empty, or a name the "
           "project doesn't have, uses the master volume alone."},
@@ -75,28 +77,31 @@ namespace conjure::editor::help {
           "How the sound fades with distance. None never fades, Linear fades evenly, Inverse and Exponential fade "
           "fast near the source and slowly further away. Only for spatial sounds."},
         {"conjure.audio.audio_source", "minDistance",
-          "The sound plays at full volume up to this distance, in metres, and fades beyond it. At least 0.01."},
+          "A spatial sound plays at full volume up to this distance, in metres, and fades beyond it. At least 0.01."},
         {"conjure.audio.audio_source", "maxDistance",
-          "Past this distance, in metres, the sound gets no quieter. With Linear fading and a rolloff of 1 it is "
-          "silent from here on."},
+          "Past this distance, in metres, a spatial sound gets no quieter. With Linear fading and a rolloff of 1 it "
+          "is silent from here on. Keep it above the minimum distance, or the sound never fades."},
         {"conjure.audio.audio_source", "rolloff",
-          "How strongly distance makes the sound quieter, from 0 (not at all) to 10. 1 is the usual."},
+          "How strongly distance makes a spatial sound quieter, from 0 (not at all) to 10. 1 is the usual."},
         {"conjure.audio.audio_listener", "gain",
           "The volume of everything heard here, from 0 (silent) to 2 (double). 1 changes nothing."},
         {"conjure.audio.audio_listener", "active",
-          "The game is heard from this entity's position. With several active listeners only the first is used."},
+          "The game is heard from this entity, facing the way it faces. Only the first active listener is used. With "
+          "none active, sounds are heard from where the last one was, or from the centre of the world."},
         // Physics
         {"conjure.physics.rigid_body", "motionType",
           "Static never moves, Kinematic is moved by scripts and pushes others aside, and Dynamic is moved by "
           "gravity, forces and collisions. The entity needs a collider too."},
         {"conjure.physics.rigid_body", "layer",
-          "The physics layer, 0 to 31, which decides what this collides with. It is separate from the entity's own "
-          "layer."},
+          "The number of the physics layer, which decides what this collides with. A new project has only layer 0, "
+          "and a number without a layer counts as 0. It is separate from the entity's own layer."},
         {"conjure.physics.rigid_body", "flags",
-          "Special behaviour. Continuous collision stops fast bodies from passing through thin walls, and the locks "
-          "keep the body from moving or turning along an axis."},
+          "Continuous collision stops a fast body from passing through thin walls, and the locks stop it moving "
+          "along or turning around an axis. Kinematic moves with transform lets a kinematic body push others when a "
+          "script changes its position. Off, it jumps there."},
         {"conjure.physics.rigid_body", "mass",
-          "The body's weight in kilograms. 0 works it out from the size of its colliders."},
+          "The body's weight in kilograms, 1 by default. 0 works it out from the size of its colliders, 1000 "
+          "kilograms for each cubic metre, as if they were made of water."},
         {"conjure.physics.rigid_body", "linearDamping",
           "How quickly the body slows down by itself, per second. 0 never slows it. The default is 0.05."},
         {"conjure.physics.rigid_body", "angularDamping",
@@ -112,50 +117,55 @@ namespace conjure::editor::help {
         {"conjure.physics.rigid_body", "isSleeping",
           "On while the body rests and costs no time. It wakes when something moves it. The running game fills it in."},
         {"conjure.physics.box_collider", "halfExtents",
-          "Half the size of the box along each axis, in metres: 0.5 makes a side 1 metre long."},
+          "Half the size of the box along each axis, in metres, before the entity's scale: 0.5 makes a side 1 metre "
+          "long, or 2 metres at a scale of 2."},
         {"conjure.physics.box_collider", "offset",
-          "How far the shape's centre lies from the entity's position, in metres."},
+          "How far the shape's centre lies from the entity's position, in metres before the entity's scale."},
         {"conjure.physics.box_collider", "rotation",
           "How the shape is turned compared with the entity, in degrees."},
         {"conjure.physics.box_collider", "isTrigger",
-          "Lets others pass through and only reports that they touched it, for pickups and doors. An entity with "
-          "several colliders lets others through only when all of them have this on."},
+          "Lets others pass through and only tells scripts that they touched it, for pickups and doors. A dynamic "
+          "body with it falls through the floor. An entity with several colliders needs it on in all of them."},
         {"conjure.physics.sphere_collider", "radius",
           "The sphere's radius, in metres. It follows the entity's scale only when that is the same on every axis."},
         {"conjure.physics.sphere_collider", "offset",
-          "How far the shape's centre lies from the entity's position, in metres."},
+          "How far the shape's centre lies from the entity's position, in metres before the entity's scale."},
         {"conjure.physics.sphere_collider", "isTrigger",
-          "Lets others pass through and only reports that they touched it, for pickups and doors. An entity with "
-          "several colliders lets others through only when all of them have this on."},
+          "Lets others pass through and only tells scripts that they touched it, for pickups and doors. A dynamic "
+          "body with it falls through the floor. An entity with several colliders needs it on in all of them."},
         {"conjure.physics.capsule_collider", "radius",
-          "The radius of the capsule and its round ends, in metres."},
+          "The radius of the capsule and its round ends, in metres. It follows the entity's scale only when that is "
+          "the same on every axis."},
         {"conjure.physics.capsule_collider", "halfHeight",
           "Half the length of the straight part between the round ends, in metres. The whole capsule is twice this "
-          "plus twice the radius tall."},
+          "plus twice the radius tall. It follows the entity's scale only when that is the same on every axis."},
         {"conjure.physics.capsule_collider", "offset",
-          "How far the shape's centre lies from the entity's position, in metres."},
+          "How far the shape's centre lies from the entity's position, in metres before the entity's scale."},
         {"conjure.physics.capsule_collider", "rotation",
           "How the shape is turned compared with the entity, in degrees."},
         {"conjure.physics.capsule_collider", "isTrigger",
-          "Lets others pass through and only reports that they touched it, for pickups and doors. An entity with "
-          "several colliders lets others through only when all of them have this on."},
+          "Lets others pass through and only tells scripts that they touched it, for pickups and doors. A dynamic "
+          "body with it falls through the floor. An entity with several colliders needs it on in all of them."},
         {"conjure.physics.convex_collider", "mesh",
-          "The collision mesh to wrap. The shape is its outer hull, so hollows are filled in."},
+          "The collision mesh to wrap, such as an imported OBJ file. The shape is its outer hull, so hollows are "
+          "filled in. Without a mesh this collider does nothing."},
         {"conjure.physics.convex_collider", "offset",
-          "How far the shape's centre lies from the entity's position, in metres."},
+          "How far the shape is moved from the entity's position, in metres before the entity's scale. At 0 it lies "
+          "where the same model would be drawn."},
         {"conjure.physics.convex_collider", "rotation",
           "How the shape is turned compared with the entity, in degrees."},
         {"conjure.physics.convex_collider", "convexRadius",
-          "How far the shape's edges are rounded, in metres. The default is 0.05."},
+          "The most the shape's edges are rounded, in metres. A small shape gets less. The default is 0.05."},
         {"conjure.physics.convex_collider", "isTrigger",
-          "Lets others pass through and only reports that they touched it, for pickups and doors. An entity with "
-          "several colliders lets others through only when all of them have this on."},
+          "Lets others pass through and only tells scripts that they touched it, for pickups and doors. A dynamic "
+          "body with it falls through the floor. An entity with several colliders needs it on in all of them."},
         {"conjure.physics.mesh_collider", "mesh",
-          "The collision mesh to use as the exact shape, for floors and walls. A dynamic body can't use it: take a "
-          "convex collider there."},
+          "The collision mesh to use as the exact shape, such as an imported OBJ file, for floors and walls. A "
+          "dynamic body can't use it: take a convex collider there. Without a mesh this collider does nothing."},
         {"conjure.physics.mesh_collider", "isTrigger",
-          "Lets others pass through and only reports that they touched it, for pickups and doors. An entity with "
-          "several colliders lets others through only when all of them have this on."},
+          "Lets others pass through and only tells scripts when they touch the surface: something fully inside isn't "
+          "noticed, so take another collider for an area. An entity with several colliders needs it on in all of "
+          "them."},
         {"conjure.physics.physics_material", "friction",
           "How much the surface grips: 0 slides like ice, 1 holds well. Two touching surfaces share a value between "
           "theirs."},
@@ -163,10 +173,11 @@ namespace conjure::editor::help {
           "How much the surface bounces: 0 not at all, 1 keeps almost all of the speed. Of two touching surfaces the "
           "bouncier one counts."},
         {"conjure.physics.character_controller", "radius",
-          "Half the character's width, in metres. The entity's scale doesn't change it."},
+          "Half the character's width, in metres. The entity's scale doesn't change it. The character is its own "
+          "collider: a rigid body and colliders on the same entity do nothing."},
         {"conjure.physics.character_controller", "height",
-          "How tall the character is from feet to head, in metres. The entity's position is at the feet, and its "
-          "scale doesn't change the height."},
+          "How tall the character is from feet to head, in metres, and never less than twice its radius. The "
+          "entity's position is at the feet, and its scale doesn't change the height."},
         {"conjure.physics.character_controller", "maxSlopeAngleRadians",
           "The steepest ground the character can walk on, from 0 (flat) to 90 degrees. The default is 45."},
         {"conjure.physics.character_controller", "stepHeight",
@@ -179,17 +190,17 @@ namespace conjure::editor::help {
         {"conjure.physics.character_controller", "padding",
           "A small gap kept around the character, in metres, so it doesn't catch on walls. The default is 0.02."},
         {"conjure.physics.character_controller", "layer",
-          "The physics layer, 0 to 31, which decides what this collides with. It is separate from the entity's own "
-          "layer."},
+          "The number of the physics layer, which decides what this collides with. A new project has only layer 0, "
+          "and a number without a layer counts as 0. It is separate from the entity's own layer."},
         {"conjure.physics.character_controller", "flags",
           "Stick to floor keeps the character on the ground when it walks downhill, Walk stairs lets it climb steps, "
           "and Apply gravity makes it fall."},
         {"conjure.physics.character_controller", "velocity",
-          "How fast the character moves along X, Y and Z, in metres per second. Scripts set it, and afterwards it "
-          "holds the speed the character really reached."},
+          "How fast the character tries to move along X, Y and Z, in metres per second. It keeps this speed until a "
+          "script sets another, and running into a wall doesn't lower the number. Gravity changes Y."},
         {"conjure.physics.character_controller", "ground",
-          "Whether the character stands on the ground, on ground too steep to walk on, or on nothing. The running "
-          "game fills it in."},
+          "Whether the character stands on the ground, on ground too steep to walk on, touches something that "
+          "doesn't hold it up (Not supported), or is in the air. The running game fills it in."},
         {"conjure.physics.character_controller", "groundNormal",
           "The direction the ground under the character faces. The running game fills it in."},
         {"conjure.physics.character_controller", "groundEntity",
@@ -203,9 +214,10 @@ namespace conjure::editor::help {
           "The layers this object is drawn on. Add up their values: 1 for the first layer, 2 for the second, 4 for "
           "the third, and so on. A camera draws the object when the two share a layer."},
         {"conjure.renderer.mesh_renderer", "castsShadows",
-          "The object throws shadows."},
+          "The object throws shadows from lights whose own Casts shadows is on. Its parts with a blended, "
+          "see-through material never do."},
         {"conjure.renderer.mesh_renderer", "receivesShadows",
-          "Shadows of other objects show on this one."},
+          "Shadows show on this object, its own as well as those of other objects."},
         {"conjure.renderer.sprite", "texture",
           "The picture to draw."},
         {"conjure.renderer.sprite", "uvRect",
@@ -216,23 +228,25 @@ namespace conjure::editor::help {
         {"conjure.renderer.sprite", "size",
           "The sprite's width and height, in metres in the world or in pixels on the screen."},
         {"conjure.renderer.sprite", "space",
-          "World puts the sprite in the scene, where objects can hide it. Screen puts it on the screen, measured in "
-          "pixels from the top left corner."},
+          "World puts the sprite in the scene, where objects can hide it. Screen puts its middle at the entity's "
+          "position, counted in pixels from the top left corner of the picture, with Y going down."},
         {"conjure.renderer.sprite", "layer",
-          "Sprites on a higher layer are drawn in front. From -32768 to 32767."},
+          "Sprites on a higher layer are drawn in front, even of sprites nearer to the camera. From -32768 to 32767."},
         {"conjure.renderer.sprite", "order",
-          "Which sprite of the same layer is in front: the higher number. From -32768 to 32767."},
+          "Which sprite of the same layer is in front: the higher number, even if the other sprite is nearer to the "
+          "camera. From -32768 to 32767."},
         {"conjure.renderer.camera", "cameraData",
           "How the camera sees: with or without perspective, how wide, and from how near to how far."},
         {"conjure.renderer.camera", "layerMask",
-          "The layers this camera draws. Add up their values: 1 for the first layer, 2 for the second, 4 for the "
-          "third, and so on. It draws an object when the two share a layer."},
+          "Which models this camera draws, by their layers: add up 1 for the first layer, 2 for the second, 4 for "
+          "the third, and so on. A new camera draws all of them. Sprites always show."},
         {"conjure.renderer.camera", "priority",
-          "With several cameras in the scene, the one with the higher number comes first."},
+          "Decides which camera the game shows when there are several: the one with the highest number."},
         {"conjure.renderer.camera", "isMain",
-          "Marks a main camera. While any camera has this on, the others aren't used."},
+          "While any camera has this on, the cameras without it aren't used. A new camera has it on, and between "
+          "several with it on the priority decides."},
         {"conjure.renderer.camera", "postProcess",
-          "Off, this camera's picture gets no post-processing and no ambient occlusion."},
+          "Off, this camera's picture skips exposure, bloom, tone mapping, FXAA and ambient occlusion."},
         {"conjure.renderer.camera_data", "projection",
           "Perspective makes distant things smaller, as the eye sees them. Orthographic keeps every size the same, "
           "for 2D games and maps."},
@@ -268,7 +282,7 @@ namespace conjure::editor::help {
           "Where a spot light ends, in degrees from its middle, up to 90."},
         {"conjure.renderer.light_data", "sourceRadius",
           "How large the light itself is, in metres, or as an angle in radians for a directional light. Larger gives "
-          "softer shadows. Only for the PCSS shadow filter."},
+          "softer shadows, up to a limit. Only for the PCSS shadow filter."},
         {"conjure.renderer.light_data", "castsShadows",
           "Objects in this light throw shadows. Of several directional lights only the first with this on does."},
         {"conjure.renderer.light_data", "filter",
@@ -288,11 +302,13 @@ namespace conjure::editor::help {
           "With several of these in the scene, the one with the highest number wins, for each group of settings on "
           "its own."},
         {"conjure.renderer.render_settings", "overridePostProcess",
-          "The scene uses all the post-process settings below instead of the project's."},
+          "The scene uses all the post-process settings below instead of the project's. A camera that has its own "
+          "keeps them."},
         {"conjure.renderer.render_settings", "overrideShadows",
           "The scene uses all the shadow settings below instead of the project's."},
         {"conjure.renderer.render_settings", "overrideSsao",
-          "The scene uses all the ambient occlusion settings below instead of the project's."},
+          "The scene uses all the ambient occlusion settings below instead of the project's. A camera that has its "
+          "own keeps them."},
         {"conjure.renderer.render_settings", "overrideAntiAliasing",
           "The scene uses all the anti-aliasing settings below instead of the project's. A script that sets "
           "anti-aliasing still wins."},
@@ -306,9 +322,11 @@ namespace conjure::editor::help {
         {"conjure.renderer.render_settings", "antiAliasing",
           "How the scene's edges are smoothed. Used only while the matching override above is on."},
         {"conjure.renderer.post_process", "overridePostProcess",
-          "This entity's camera uses all the post-process settings below instead of the scene's."},
+          "This entity's camera uses all the post-process settings below instead of the scene's. The camera's own "
+          "Post process has to be on."},
         {"conjure.renderer.post_process", "overrideSsao",
-          "This entity's camera uses all the ambient occlusion settings below instead of the scene's."},
+          "This entity's camera uses all the ambient occlusion settings below instead of the scene's. The camera's "
+          "own Post process has to be on."},
         {"conjure.renderer.post_process", "postProcess",
           "This camera's exposure, bloom and tone mapping. Used only while the matching override above is on."},
         {"conjure.renderer.post_process", "ssao",
@@ -332,21 +350,23 @@ namespace conjure::editor::help {
           "How much automatic exposure may darken a bright scene: a higher number darkens it more. It is the highest "
           "exposure value (EV100) used, from -16 to 24, and not below the lowest."},
         {"conjure.renderer.post_process_settings", "bloomIntensity",
-          "How strong the glow around bright areas is, from 0 to 1."},
+          "How strong the glow around bright areas is, from 0 to 1. The default is 0.04, and small steps already "
+          "show."},
         {"conjure.renderer.post_process_settings", "reinhardWhitePoint",
           "A higher number keeps more detail in very bright areas. It is the brightness that becomes pure white, "
           "from 1 to 100. Only for the Reinhard extended tone mapping."},
         {"conjure.renderer.post_process_settings", "exposure",
-          "Automatic adjusts the brightness to what the camera sees, as the eye does. Manual keeps the brightness "
-          "you set."},
+          "Automatic adjusts the brightness to what the camera sees, as the eye does. With only sprites or sky in "
+          "the picture it keeps a fixed brightness. Manual keeps the brightness you set."},
         {"conjure.renderer.post_process_settings", "tonemap",
           "Changes the contrast and the look of bright areas. Tone mapping fits colours brighter than a screen can "
           "show to what it can."},
         {"conjure.renderer.post_process_settings", "agxLook",
-          "Golden makes the picture warmer, Punchy gives it stronger contrast and colours. Only for the AgX tone "
-          "mapping."},
+          "The colour style of AgX tone mapping: Default is neutral, Golden warm and Punchy strong in colour and "
+          "contrast. The other kinds of tone mapping ignore it."},
         {"conjure.renderer.post_process_settings", "bloomEnabled",
-          "Adds a glow around bright areas."},
+          "Adds a glow around bright areas. It needs a model in the picture or an environment in the scene: sprites "
+          "alone get no glow."},
         {"conjure.renderer.shadow_settings", "distance",
           "How far from the camera the shadows of a directional light reach, in metres, from 1 to 10000. A shorter "
           "distance makes them sharper."},
@@ -354,8 +374,8 @@ namespace conjure::editor::help {
           "Where a directional light's shadows are sharpest: 0 spreads the detail evenly over the distance, 1 puts "
           "most of it near the camera. It places the borders between the cascades."},
         {"conjure.renderer.shadow_settings", "casterPadding",
-          "How far outside the picture objects still throw shadows into it, in metres, from 0 to 1000. Raise it when "
-          "shadows of tall objects go missing."},
+          "How far from what the camera sees, towards a directional light, objects still throw shadows into the "
+          "picture. In metres, from 0 to 1000. Raise it when shadows of tall objects go missing."},
         {"conjure.renderer.shadow_settings", "pcfRadiusTexels",
           "How soft the edges of shadows are, from 0 to 8 pixels of the shadow. Only for the PCF filter, which blurs "
           "every edge the same."},
@@ -367,20 +387,22 @@ namespace conjure::editor::help {
           "of parts, called cascades, the shadow distance is split into, from 1 to 4."},
         {"conjure.renderer.shadow_settings", "defaultFilter",
           "How soft shadow edges are for lights whose own filter is Default. Hard is sharp, PCF evenly soft, PCSS "
-          "softer further from the object."},
+          "softer further from the object. Default here is the same as PCF."},
         {"conjure.renderer.shadow_settings", "enabled",
-          "Draws shadows."},
+          "Lets lights throw shadows. Each light also needs its own Casts shadows on, which is off for a new light."},
         {"conjure.renderer.ssao_settings", "radius",
           "How far the darkening of corners reaches, in metres, from 0.05 to 10."},
         {"conjure.renderer.ssao_settings", "intensity",
           "How dark corners get, from 0 (not at all) to 8. 1 is the usual."},
         {"conjure.renderer.ssao_settings", "thickness",
-          "Lets the darkening reach beyond the radius: 0 not at all, 1 up to twice as far."},
+          "How strongly things near the end of the radius still darken a corner, from 0 (hardly) to 1 (about half). "
+          "A higher number makes corners darker."},
         {"conjure.renderer.ssao_settings", "enabled",
-          "Darkens corners and places where objects meet, which is called ambient occlusion."},
+          "Darkens corners and places where objects meet. It dims only the light from the surroundings, so it hardly "
+          "shows where a light shines directly."},
         {"conjure.renderer.anti_aliasing_settings", "msaaSampleCount",
-          "Smooths the edges of objects. Higher counts look smoother and cost more. A graphics card without the "
-          "chosen count uses the largest it has below it."},
+          "Smooths the edges of objects: 1 is off, and 2, 4 and 8 look smoother and cost more. Any other number, or "
+          "one the graphics card doesn't have, uses the next of these below it."},
         {"conjure.renderer.anti_aliasing_settings", "post",
           "FXAA smooths every edge in the finished picture. It costs little and softens the picture slightly."},
         {"conjure.renderer.anti_aliasing_settings", "fxaaSubpixel",
@@ -405,7 +427,8 @@ namespace conjure::editor::help {
         {"", "cooked_root",
           "The folder with the assets in the form an exported game loads."},
         {"", "startup_scene",
-          "The scene an exported game starts with. The editor opens it too, the next time the project opens."},
+          "The scene an exported game starts with, as a path in the assets folder. The editor opens it too, the next "
+          "time the project opens. A game whose scene can't be found doesn't start."},
         {"", "cooked",
           "Whether this is an exported game, which loads only prepared assets."},
         // modules
@@ -420,11 +443,11 @@ namespace conjure::editor::help {
           "The text in the title bar of the game's window. The editor's window uses it too, the next time the "
           "project opens."},
         {"window", "width",
-          "How wide the game's window is when it opens, in pixels. The editor's window uses it too, the next time "
-          "the project opens."},
+          "How wide the game's window is when it opens, in pixels on a screen at 100 % scale. The editor's window "
+          "uses it too, the next time the project opens."},
         {"window", "height",
-          "How tall the game's window is when it opens, in pixels. The editor's window uses it too, the next time "
-          "the project opens."},
+          "How tall the game's window is when it opens, in pixels on a screen at 100 % scale. The editor's window "
+          "uses it too, the next time the project opens."},
         {"window", "fullscreen",
           "The game fills the whole screen. The editor's window uses it too, the next time the project opens."},
         {"window", "resizable",
@@ -438,11 +461,11 @@ namespace conjure::editor::help {
           "shows it at once."},
         // time
         {"time", "fixed_hz",
-          "How many times a second physics and fixed updates run, 60 by default. More is steadier and costs more. "
-          "Applies when the project opens next."},
+          "How many times a second physics and fixed updates run, 60 by default. More is steadier and costs more; "
+          "below 10, raise Max frame delta seconds first. Applies when the project opens next."},
         {"time", "max_frame_delta_seconds",
-          "The longest time a single frame may count for, so a hitch doesn't make the game jump. At least one fixed "
-          "step; the default is 0.1. Applies when the project opens next."},
+          "The longest time a single frame may count for, 0.1 by default, so a hitch doesn't make the game jump. It "
+          "can't be shorter than one fixed step (1 divided by Fixed Hz). Applies when the project opens next."},
         {"time", "max_fixed_steps_per_frame",
           "How many fixed steps a slow frame may catch up, 8 by default. The time beyond is dropped, so the game "
           "runs slower instead of freezing. Applies when the project opens next."},
@@ -450,8 +473,8 @@ namespace conjure::editor::help {
           "How fast the game runs: 1 is normal, 0.5 half as fast and 0 stands still. Applies when the project opens "
           "next."},
         {"time", "forced_frame_delta_seconds",
-          "Makes every frame count for exactly this long, for recordings and tests. 0 uses the real time. Applies "
-          "when the project opens next."},
+          "Makes every frame count for exactly this long, for recordings and tests. 0 uses the real time, and it "
+          "can't be longer than Max frame delta seconds. Applies when the project opens next."},
         {"time", "interpolate_physics",
           "Smooths the movement of physics bodies between two physics steps. Applies when the project opens next."},
         // physics
@@ -482,8 +505,8 @@ namespace conjure::editor::help {
           "How many pieces of physics work can wait at once, from 64 to 2048. Change it only when a warning in the "
           "Console asks for it. Applies when the project opens next."},
         {"physics", "max_barriers",
-          "How many groups of physics work can be waited for at once, at least 1. Applies when the project opens "
-          "next."},
+          "A limit inside the physics engine: how many groups of its work it can wait for at once, at least 1. The "
+          "default of 8 is enough. Applies when the project opens next."},
         {"physics", "max_contact_events_per_step",
           "The most contact events scripts get from one physics step. With more, some arrive a step later and those "
           "of lasting contacts are left out. Applies when the project opens next."},
@@ -521,13 +544,13 @@ namespace conjure::editor::help {
           "project opens next."},
         // rendering
         {"rendering", "enabled",
-          "Turns drawing on. Off, the game shows no picture. Applies when the project opens next."},
+          "Turns drawing on for an exported game. Off, it shows no picture. Applies to the next export."},
         {"rendering", "backend",
-          "How the game talks to the graphics card: Auto picks what suits the PC, and the null device draws nothing, "
-          "for runs without a window. Applies when the project opens next."},
+          "How the game and the editor talk to the graphics card. Auto picks what suits the PC; D3D12 or Vulkan runs "
+          "only on a PC that has it. Applies when the project opens next."},
         {"rendering", "gpu_validation",
-          "Checks the drawing for mistakes and reports them in the Console, which makes it slower. Exported games "
-          "never do this. Applies when the project opens next."},
+          "Checks the drawing for mistakes and reports them in the Console; exported games never do. Debug layer is "
+          "slower than Off, and GPU based much slower. Applies when the project opens next."},
         {"rendering", "defaults",
           "How every scene looks unless it has settings of its own. Changes show at once."},
         // rendering.defaults
@@ -543,8 +566,8 @@ namespace conjure::editor::help {
         {"audio", "enabled",
           "Turns sound on for the project. Applies when the project opens next."},
         {"audio", "backend",
-          "What plays the sound: Auto uses the PC's sound device, and the null device plays nothing. Applies when "
-          "the project opens next."},
+          "What plays the sound. Auto and miniaudio both use the PC's sound device, and the null device plays "
+          "nothing. Applies when the project opens next."},
         {"audio", "sample_rate",
           "How finely sound is mixed, from 8000 to 192000 times a second. 48000 suits almost every device. Applies "
           "when the project opens next."},
@@ -557,14 +580,15 @@ namespace conjure::editor::help {
           "How much movement changes a sound's pitch, from 0 (not at all) to 10. It has no effect yet, as the engine "
           "doesn't measure how fast sounds move."},
         {"audio", "speed_of_sound",
-          "How fast sound travels, in metres per second, for the Doppler effect alone. It has no effect yet, as the "
-          "engine doesn't measure how fast sounds move."},
+          "How fast sound travels, in metres per second, always above 0. Only the Doppler effect uses it, which has "
+          "no effect yet, as the engine doesn't measure how fast sounds move."},
         {"audio", "groups",
           "The mix groups sounds can play through, each with its volume and the group it belongs to. Applies when "
           "the project opens next."},
         // assets
         {"assets", "hot_reload",
-          "Loads a changed asset again while the project is open. Applies when the project opens next."},
+          "Loads files you change or add in the assets folder while the project is open. Off, the editor notices "
+          "them only when the project is opened again. Applies when the project opens next."},
         {"assets", "always_include",
           "Assets an export always contains, even when no scene uses them, for those only a script loads. Applies to "
           "the next export."},
@@ -575,13 +599,14 @@ namespace conjure::editor::help {
           "An exported game doesn't start when its scripts can't be loaded. Off, it starts without them. Applies to "
           "the next export."},
         {"scripting", "assembly",
-          "The file your scripts are built into, inside the project folder. Applies when the project opens next."},
+          "The built scripts the project loads when it opens, as a path in the project folder. It doesn't change "
+          "where compiling in the editor puts them. Empty, scripts load once you compile them."},
         {"scripting", "hot_reload",
-          "Loads your scripts again when they are built while the editor is open. Applies when the project opens "
-          "next."},
+          "Meant to load your scripts again after a build outside the editor. It has no effect yet; compiling in the "
+          "editor always loads them."},
         {"scripting", "export_mode",
-          "Self-contained puts .NET into the exported game. Framework-dependent makes a smaller game, whose players "
-          "need .NET on their PC. Applies to the next export."},
+          "Framework-dependent makes a smaller game, whose players need .NET on their PC. Self-contained puts .NET "
+          "into the game, but the downloaded editor can't export it. Applies to the next export."},
         {"scripting", "debug_symbols",
           "Adds the files that name the line of a script error to the exported game. Applies to the next export."},
         // ui
@@ -589,15 +614,18 @@ namespace conjure::editor::help {
           "The file that lists the screens of your game's interface. Empty, the game has none. Applies the next time "
           "you press Play."},
         {"ui", "default_font",
-          "The font of text that names none of its own. Applies the next time you press Play."},
+          "The font of interface text that names none of its own. Empty, such text shows as boxes and stops an "
+          "export. Applies the next time you press Play."},
         {"ui", "text",
-          "The memory and the work per frame allowed to fonts that draw their letters while the game runs. Applies "
-          "when the project opens next."},
+          "Two limits for fonts that draw their letters while the game runs: the pages that hold drawn letters, and "
+          "the new letters drawn in one frame. Raise the pages when the Console asks for it. Applies when the "
+          "project opens next."},
         // runtime_components
         {"runtime_components", "",
-          "A part of Conjure this exported game contains, and its file."},
+          "A file this exported game may load, or a part it takes from the player's PC. The export writes this list."},
         // layers
         {"layers", "",
-          "The name of this layer. Entities are put into a layer in the Inspector, and scripts can search by it."},
+          "The name of this layer, whose number is on the left. Entities are put into a layer in the Inspector, and "
+          "scripts find a layer's entities by its number."},
     }};
 }

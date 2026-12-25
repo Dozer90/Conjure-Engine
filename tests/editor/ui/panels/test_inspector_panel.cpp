@@ -2385,6 +2385,35 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         }
     }
 
+    TEST_CASE("inspector_panel - the copied names of the entity's own components in Advanced say which component") {
+        editor_test::headless_editor editor = {};
+        const std::string root = editor.create_entity("Cell");
+        const std::string leaf = editor.create_entity("Leaf", root);
+        (void) editor.ok("prefab.create", core::json::object({{"entity", root}, {"path", "prefabs/cell"}}));
+        select(editor, leaf);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        panel.set_advanced(true);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        capture_clipboard();
+        constexpr std::array<std::pair<std::string_view, std::string_view>, 3> ROWS = {{
+            {"/value", "parent.value"},
+            {"/siblingIndex", "parent.siblingIndex"},
+            {"/assetGuid", "prefab_link.assetGuid"},
+        }};
+        for (const auto &[key, name] : ROWS) {
+            const kit::record_item *row = row_in(ENTITY_SECTION, key);
+            REQUIRE_MESSAGE(row != nullptr, key);
+            gClipboard.clear();
+            right_click(editor, panel, scope, math::vec2(row->bounds.min.x + 40.0f, row->bounds.centre().y));
+            click_menu_item(editor, panel, scope, COPY_FIELD_NAME_ITEM);
+            CHECK(gClipboard == name);
+        }
+    }
+
     TEST_CASE("inspector_panel - a field of a component a game's own module brings shows the tooltip the module gave "
       "it, to an AI tool as well") {
         editor_test::headless_editor editor = {};

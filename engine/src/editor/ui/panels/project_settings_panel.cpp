@@ -61,6 +61,11 @@ namespace conjure::editor::ui {
         constexpr std::string_view EMPTY_TEXT = "None";
         constexpr std::string_view EMPTY_ROW_KEY = "#none";
 
+        // The help of a list the panel only shows, after what it is for, and of an empty Layers section.
+        constexpr std::string_view LIST_EDIT_HINT = "To change it, close the project and edit the project file.";
+        constexpr std::string_view NO_LAYERS_HINT = "This project names no layers.";
+        constexpr std::string_view LAYERS_SECTION = "layers";
+
         // A read-only flag, as the Profiler's read: an editable one is a checkbox.
         constexpr std::string_view YES_TEXT = "Yes";
         constexpr std::string_view NO_TEXT = "No";
@@ -90,14 +95,22 @@ namespace conjure::editor::ui {
         [[nodiscard]] choice_list choices_of(std::string_view section, std::string_view key) noexcept {
             choice_list choices = {};
             if (section == "rendering" && key == "backend") {
+                // Not the null device: nothing with a window starts with it, and a run without one ignores the setting.
                 choices.options = {
                     engine::to_string(engine::rhi_backend_choice::AUTO),
                     engine::to_string(engine::rhi_backend_choice::D3D12),
                     engine::to_string(engine::rhi_backend_choice::VULKAN),
-                    engine::to_string(engine::rhi_backend_choice::NULL_DEVICE),
                 };
-                choices.labels = {"Auto", "D3D12", "Vulkan", "Null device"};
-                choices.count = 4;
+                choices.labels = {"Auto", "D3D12", "Vulkan"};
+                choices.count = 3;
+            } else if (section == "rendering" && key == "gpu_validation") {
+                choices.options = {
+                    engine::to_string(engine::gpu_validation_level::OFF),
+                    engine::to_string(engine::gpu_validation_level::DEBUG_LAYER),
+                    engine::to_string(engine::gpu_validation_level::GPU_BASED),
+                };
+                choices.labels = {"Off", "Debug layer", "GPU based"};
+                choices.count = 3;
             } else if (section == "audio" && key == "backend") {
                 choices.options = {
                     engine::to_string(engine::audio_backend_choice::AUTO),
@@ -200,12 +213,19 @@ namespace conjure::editor::ui {
             return core::json::document::from_value(item).to_string();
         }
 
+        /// <summary>
+        /// 'help', and on a line after it how to change a list the panel only shows.
+        /// </summary>
+        [[nodiscard]] std::string with_edit_hint(std::string_view help) {
+            return help.empty() ? std::string(LIST_EDIT_HINT) : std::format("{}\n{}", help, LIST_EDIT_HINT);
+        }
+
         [[nodiscard]] bool is_read_only_member(std::string_view key) noexcept {
             return std::find(READ_ONLY_MEMBERS.begin(), READ_ONLY_MEMBERS.end(), key) != READ_ONLY_MEMBERS.end();
         }
 
         /// <summary>
-        /// Where a member is in project.json, as its row's tooltip names it: "window.width", or "startup_scene" for a
+        /// Where a member is in project.json, as its row's menu copies it: "window.width", or "startup_scene" for a
         /// top-level member.
         /// </summary>
         [[nodiscard]] std::string file_key(std::string_view section, std::string_view key) {
@@ -430,7 +450,7 @@ namespace conjure::editor::ui {
         /// <summary>
         /// A field's value in project.json form as a row's tooltip shows it, which is as the row's own field does: an
         /// MSAA count by its name ("Off"), an enumerator in sentence words ("ACES fitted"), a flag as On or Off, an f32
-        /// as its shortest text ("0.04"), anything else as core::json writes it ("4").
+        /// as the number field writes it ("0.04", "1"), anything else as core::json writes it ("4").
         /// </summary>
         [[nodiscard]] std::string shown_value_text(
           renderer::render_settings_group group,
@@ -450,7 +470,8 @@ namespace conjure::editor::ui {
                 return item.as_bool() ? "On" : "Off";
             }
             if (field.kind == core::reflect::field_kind::F32 && item.is_number()) {
-                return core::json::init_value(decimal_f64(item.as_f32())).to_document().to_string(false);
+                std::array<char, 32> buffer = {};
+                return std::string(kit::format_number(static_cast<f64>(item.as_f32()), -1, true, buffer));
             }
             return core::json::document::from_value(item).to_string(false);
         }
@@ -733,16 +754,18 @@ namespace conjure::editor::ui {
         if (members.size() == 0) {
             // An empty section, a list or an object alike (no layer named, no module's extension), says so as an empty
             // list member does: None in the values column (the v11 images: a section note beside a row's value).
-            const kit::property_row row(body, field_pointer(section, EMPTY_ROW_KEY), {});
+            const std::string hint = section == LAYERS_SECTION ? with_edit_hint(NO_LAYERS_HINT) : std::string();
+            const kit::property_row row(body, field_pointer(section, EMPTY_ROW_KEY), {.hint = hint});
             draw_read_only(row, EMPTY_TEXT);
             return;
         }
         if (members.is_array()) {
             // A top-level list (the scene's layer names): one read-only row per entry, labelled with its number as the
             // engine numbers them.
+            const std::string_view text = help::setting_text(section, {});
+            const std::string hint = section == LAYERS_SECTION ? with_edit_hint(text) : std::string(text);
             for (usize index = 0; index < members.size(); ++index) {
                 const std::string label = std::to_string(index);
-                const std::string_view hint = help::setting_text(section, {});
                 const kit::property_row row(body, field_pointer(section, label), {.label = label, .hint = hint});
                 draw_read_only(row, display_text(members[index]));
                 const std::string name = std::format("{}[{}]", section, index);
@@ -779,7 +802,10 @@ namespace conjure::editor::ui {
             // The label in sentence words ("Max fixed steps per frame"); the row's tooltip says what the setting does,
             // and its menu copies the member's name in the file ("time.max_fixed_steps_per_frame").
             const std::string label = display::field_title(key);
-            const std::string_view hint = help::setting_text(sectionKey, key);
+            const std::string_view text = help::setting_text(sectionKey, key);
+            // A list or an object of the engine's settings has no field here (a vector of three numbers has).
+            const bool listed = (stored.is_array() || stored.is_object()) && !is_vector3(stored);
+            const std::string hint = editable && listed ? with_edit_hint(text) : std::string(text);
             kit::property_row row(section, pointer, {.label = label, .hint = hint});
             if (editable) {
                 draw_field(context, row, sectionKey, key, label, stored);

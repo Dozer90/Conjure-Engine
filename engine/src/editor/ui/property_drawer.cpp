@@ -1189,7 +1189,7 @@ namespace conjure::editor::ui {
     ) const {
         field_walk state = {};
         state.path = std::string(walk.basePath);
-        state.nameStart = state.path.size();
+        state.nameStart = walk.nameBase.empty() ? state.path.size() : walk.nameBase.size();
         state.pointer = std::string(walk.basePointer);
         state.marks = walk.marks;
         state.entityName = walk.entityName;
@@ -1208,7 +1208,7 @@ namespace conjure::editor::ui {
     ) const {
         field_walk state = {};
         state.path = std::string(walk.basePath);
-        state.nameStart = state.path.size();
+        state.nameStart = walk.nameBase.empty() ? state.path.size() : walk.nameBase.size();
         state.pointer = std::string(walk.basePointer);
         state.marks = walk.marks;
         state.entityName = walk.entityName;
@@ -1263,7 +1263,7 @@ namespace conjure::editor::ui {
                 if (!value.root().is_object()) {
                     value = core::json::document::object();
                 }
-                fieldChanged = draw_leaf(field.kind, context, value, walk, &field, module);
+                fieldChanged = draw_leaf(field.kind, std::move(context), value, walk, &field, module);
             } else if (field.kind == field_kind::STRUCT && field.structType != nullptr) {
                 const property_field_marks marks = walk.marks_of(&field, true);
                 kit::property_group_props props = {};
@@ -1307,7 +1307,7 @@ namespace conjure::editor::ui {
                     fieldChanged = draw_elements(field, context, value, walk);
                 }
             } else {
-                fieldChanged = draw_leaf(field.kind, context, value, walk, &field);
+                fieldChanged = draw_leaf(field.kind, std::move(context), value, walk, &field);
             }
             walk.leave(mark);
             if (fieldChanged) {
@@ -1339,7 +1339,7 @@ namespace conjure::editor::ui {
                 if (!item.root().is_object()) {
                     item = core::json::document::object();
                 }
-                itemChanged = draw_leaf(field.elementKind, element, item, walk, &field, module);
+                itemChanged = draw_leaf(field.elementKind, std::move(element), item, walk, &field, module);
             } else if (structs) {
                 const property_field_marks marks = walk.marks_of(&field, true);
                 kit::property_group_props props = {};
@@ -1361,7 +1361,7 @@ namespace conjure::editor::ui {
                     itemChanged = draw_fields(*field.structType, item, context.readOnly, walk);
                 }
             } else {
-                itemChanged = draw_leaf(field.elementKind, element, item, walk, &field);
+                itemChanged = draw_leaf(field.elementKind, std::move(element), item, walk, &field);
             }
             walk.leave(mark);
             if (itemChanged) {
@@ -1424,7 +1424,7 @@ namespace conjure::editor::ui {
         context.assetName = walk.assetName;
         if (!container) {
             // A null (or anything else without a field) shows its short text, read only.
-            return draw_leaf(leafKind.value_or(field_kind::COUNT), context, value, walk, nullptr);
+            return draw_leaf(leafKind.value_or(field_kind::COUNT), std::move(context), value, walk, nullptr);
         }
         const property_field_marks marks = walk.marks_of(nullptr, true);
         const std::string detail = value.root().is_array() ? items_text(value.root().size()) : std::string();
@@ -1448,7 +1448,7 @@ namespace conjure::editor::ui {
 
     bool property_drawer_registry::draw_leaf(
       field_kind kind,
-      const property_draw_context &context,
+      property_draw_context context,
       core::json::document &value,
       field_walk &walk,
       const core::reflect::field_info *field,
@@ -1457,10 +1457,9 @@ namespace conjure::editor::ui {
         const property_field_marks marks = walk.marks_of(field, false);
         // Keyed by its pointer, unique in the section; the label where the walk starts at the component's root.
         const std::string_view key = walk.pointer.empty() ? std::string_view(context.label) : walk.pointer;
-        property_draw_context named = context;
-        named.name = walk.field_name();
+        context.name = walk.field_name();
         const property_row_reply reply =
-          draw_row_with(*walk.section, key, kind, named, value, marks, walk.valueScope, module);
+          draw_row_with(*walk.section, key, kind, context, value, marks, walk.valueScope, module);
         if (reply.pinPressed) {
             walk.pin_pressed(field, false, reply.pinComponent);
         }

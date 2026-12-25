@@ -168,7 +168,7 @@ class CONJURE_API property_drawer_registry
 
 <div class="function-declaration" id="function-draw-leaf-1"><pre><code><span class="k">bool</span> draw_leaf(
     <a href="../../../../engine/core/reflect/field-info.html#symbol-reflect-field-kind">core::reflect::field_kind</a> kind,
-    <span class="k">const</span> <a href="ui-property-draw-context.html">property_draw_context</a> &amp;context,
+    <a href="ui-property-draw-context.html">property_draw_context</a> context,
     <a href="../../../../engine/core/json/document/json-document.html">core::json::document</a> &amp;value,
     <a href="ui-property-drawer-registry-field-walk.html">field_walk</a> &amp;walk,
     <span class="k">const</span> <a href="../../../../engine/core/reflect/field-info/reflect-field-info.html">core::reflect::field_info</a> *field,
