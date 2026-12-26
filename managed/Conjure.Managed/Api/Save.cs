@@ -1,0 +1,294 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Text.Json;
+using Conjure.Interop;
+using Conjure.Runtime;
+
+namespace Conjure;
+
+/// <summary>
+/// The game's settings and UTF-8 files. Use on the main thread. Play saves under the project, separately
+/// from the player's files. Exported games with the same project name share a folder. A rename starts a new one.
+/// Settings are read once and saved together. If two copies run at once, the last writer wins.
+/// </summary>
+public static class Save
+{
+    private const string Settings = "settings.json";
+    private const string Damaged = "settings.damaged.json";
+    private static readonly Dictionary<string, object> Values = new(StringComparer.Ordinal);
+    private static readonly HashSet<string> Warnings = new(StringComparer.Ordinal);
+    private static bool _loaded;
+    private static bool _dirty;
+    private static bool _damaged;
+    private static double? _lastAttempt;
+
+    internal static void BeginPlay()
+    {
+        Values.Clear();
+        Warnings.Clear();
+        _loaded = false;
+        _dirty = false;
+        _damaged = false;
+        _lastAttempt = null;
+    }
+
+    /// <summary>Whether a setting exists. For example, Save.Has("best").</summary>
+    public static bool Has(string key) => Ready(key) && Values.ContainsKey(key);
+
+    /// <summary>Forget a setting. Deleting an absent setting does nothing.</summary>
+    public static void Delete(string key)
+    {
+        if (Ready(key) && Values.Remove(key))
+        {
+            _dirty = true;
+        }
+    }
+
+    /// <summary>Read a switch, or the fallback if absent or of another type.</summary>
+    public static bool GetBool(string key, bool fallback = false) => Get(key, fallback);
+
+    /// <summary>Read a whole number. For example, Save.GetInt("lives", 3).</summary>
+    public static int GetInt(string key, int fallback = 0) => Get(key, fallback);
+
+    /// <summary>Read a decimal number. For example, Save.GetFloat("volume", 1f).</summary>
+    public static float GetFloat(string key, float fallback = 0f) => Get(key, fallback);
+
+    /// <summary>Read a string, or the fallback if absent or of another type.</summary>
+    public static string GetString(string key, string fallback = "") => Get(key, fallback);
+
+    /// <summary>Set a switch. Reads see the new value immediately. Disk writes are grouped at frame end.</summary>
+    public static void Set(string key, bool value) => Put(key, value);
+
+    /// <summary>Set a whole number. For example, Save.Set("best", score).</summary>
+    public static void Set(string key, int value) => Put(key, value);
+
+    /// <summary>Set a decimal number. NaN and infinity are ignored.</summary>
+    public static void Set(string key, float value)
+    {
+        if (float.IsFinite(value))
+        {
+            Put(key, value);
+        }
+    }
+
+    /// <summary>Set a string. Use Delete to remove a setting.</summary>
+    public static void Set(string key, string value)
+    {
+        if (value != null)
+        {
+            Put(key, value);
+        }
+    }
+
+    /// <summary>Read a UTF-8 file by name. For example, Save.ReadText("map.json", "{}").</summary>
+    public static string ReadText(string name, string fallback = "")
+    {
+        if (!SaveFiles.ValidName(name))
+        {
+            return fallback;
+        }
+        try
+        {
+            byte[]? data = SaveFiles.Read(SaveFiles.Location(name, text: true), SaveFiles.MaxTextBytes);
+            string value = data == null ? fallback : SaveFiles.Utf8.GetString(data);
+            Warnings.Remove("files/" + name);
+            return value;
+        }
+        catch (Exception exception)
+        {
+            Warn("files/" + name, exception.Message);
+            return fallback;
+        }
+    }
+
+    /// <summary>
+    /// Replace one UTF-8 file immediately, returning false on failure. Use a file name without a folder.
+    /// For example, Save.WriteText("map.json", json). Files are limited to 8 MiB.
+    /// </summary>
+    public static bool WriteText(string name, string text)
+    {
+        if (!SaveFiles.ValidName(name) || text == null)
+        {
+            return false;
+        }
+        try
+        {
+            if (SaveFiles.Utf8.GetByteCount(text) > SaveFiles.MaxTextBytes)
+            {
+                return false;
+            }
+            SaveFiles.Write(SaveFiles.Location(name, text: true), SaveFiles.Utf8.GetBytes(text));
+            Warnings.Remove("files/" + name);
+            return true;
+        }
+        catch (Exception exception)
+        {
+            Warn("files/" + name, exception.Message);
+            return false;
+        }
+    }
+
+    private static T Get<T>(string key, T fallback) =>
+        Ready(key) && Values.TryGetValue(key, out object? value) && value is T typed ? typed : fallback;
+
+    private static void Put<T>(string key, T value) where T : notnull
+    {
+        if (!Ready(key) || (Values.TryGetValue(key, out object? previous) && previous is T old &&
+            EqualityComparer<T>.Default.Equals(old, value)))
+        {
+            return;
+        }
+        Values[key] = value;
+        _dirty = true;
+    }
+
+    private static void Warn(string file, string message)
+    {
+        if (Warnings.Add(file))
+        {
+            NativeBridge.Log(LogLevel.Warn, $"Save: {file}: {message}");
+        }
+    }
+
+    private static bool Ready(string key)
+    {
+        if (string.IsNullOrEmpty(key) || Environment.CurrentManagedThreadId != NativeBridge.MainThreadId)
+        {
+            return false;
+        }
+        if (_loaded)
+        {
+            return true;
+        }
+        _loaded = true;
+        try
+        {
+            byte[]? data = SaveFiles.Read(SaveFiles.Location(Settings), SaveFiles.MaxSettingsBytes);
+            if (data != null)
+            {
+                try
+                {
+                    Load(data);
+                }
+                catch (InvalidOperationException exception)
+                {
+                    // System.Text.Json defers decoding string escapes until GetString or Name.
+                    throw new JsonException("invalid setting", exception);
+                }
+            }
+        }
+        catch (Exception exception) when (exception is JsonException or InvalidDataException)
+        {
+            Values.Clear();
+            _damaged = true;
+            _dirty = true;
+            try
+            {
+                MoveDamaged();
+                Warn(Damaged, "Damaged settings moved here. Using defaults.");
+            }
+            catch (Exception failure)
+            {
+                Warn(Settings, "Cannot set aside damaged settings yet. " + failure.Message);
+            }
+        }
+        catch (Exception exception)
+        {
+            Values.Clear();
+            Warn(Settings, exception.Message);
+        }
+        return true;
+    }
+
+    private static void Load(byte[] data)
+    {
+        using JsonDocument file = JsonDocument.Parse(data);
+        if (file.RootElement.ValueKind != JsonValueKind.Object)
+        {
+            throw new JsonException();
+        }
+        foreach (JsonProperty member in file.RootElement.EnumerateObject())
+        {
+            JsonElement value = member.Value;
+            object parsed = value.ValueKind switch
+            {
+                JsonValueKind.True or JsonValueKind.False => value.GetBoolean(),
+                JsonValueKind.String => value.GetString()!,
+                JsonValueKind.Number when value.TryGetInt32(out int integer) => integer,
+                JsonValueKind.Number when value.TryGetSingle(out float number) && float.IsFinite(number) => number,
+                _ => throw new JsonException()
+            };
+            if (member.Name.Length == 0 || !Values.TryAdd(member.Name, parsed))
+            {
+                throw new JsonException();
+            }
+        }
+    }
+
+    private static void MoveDamaged()
+    {
+        File.Move(SaveFiles.Location(Settings), SaveFiles.Location(Damaged), overwrite: true);
+        _damaged = false;
+    }
+
+    internal static void Flush(bool force)
+    {
+        if (!_dirty)
+        {
+            return;
+        }
+        double now = Time.UnscaledSeconds;
+        if (!force && _lastAttempt is double start && now >= start && now - start < 1)
+        {
+            return;
+        }
+        _lastAttempt = now;
+        try
+        {
+            if (_damaged)
+            {
+                MoveDamaged();
+            }
+            using MemoryStream stream = new();
+            using (Utf8JsonWriter writer = new(stream))
+            {
+                writer.WriteStartObject();
+                foreach ((string key, object value) in Values)
+                {
+                    writer.WritePropertyName(key);
+                    switch (value)
+                    {
+                        case bool flag:
+                            writer.WriteBooleanValue(flag);
+                            break;
+                        case int integer:
+                            writer.WriteNumberValue(integer);
+                            break;
+                        case float number:
+                            // Keep 1f distinct from 1 on the next load.
+                            string token = number.ToString("R", CultureInfo.InvariantCulture);
+                            writer.WriteRawValue(token.AsSpan().IndexOfAny('.', 'E', 'e') < 0 ? token + ".0" : token);
+                            break;
+                        case string text:
+                            writer.WriteStringValue(text);
+                            break;
+                    }
+                    if (writer.BytesCommitted + writer.BytesPending >= SaveFiles.MaxSettingsBytes)
+                    {
+                        throw new InvalidDataException("settings exceed 1 MiB");
+                    }
+                }
+                writer.WriteEndObject();
+            }
+            SaveFiles.Write(SaveFiles.Location(Settings), stream.GetBuffer().AsSpan(0, (int)stream.Length));
+            _dirty = false;
+            Warnings.Remove(Settings);
+        }
+        catch (Exception exception)
+        {
+            Warn(Settings, exception.Message);
+        }
+    }
+}

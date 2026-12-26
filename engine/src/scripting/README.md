@@ -241,6 +241,13 @@ at a game time scale of zero. A stopped timer drops its owner and delegate immed
 cancels the owner's calls, and a successful assembly reload cancels every timer with one message.
 Guard uses bit 14 for timer faults without registering a virtual callback.
 
+`Save` reads the settings once per Play. END_FRAME combines writes, at most once per second.
+Scene unload, load, Stop, reload and shutdown force any dirty settings to disk. On failure the
+cache stays dirty for retry. Invalid settings are moved to `settings.damaged.json` before saving
+defaults. Settings are limited to 1 MiB, independent text files to 8 MiB. Text writes are immediate.
+Each write flushes a private sibling before replacement. Resolve links below the game folder
+before opening a file. As for project files, this does not lock out a concurrent external rename.
+
 Every managed call may run script code that calls back in: `OnCreate` may destroy its own entity,
 `OnDestroy` may spawn scripted entities (the store reallocates), either may open a query scope. The
 runtime therefore never holds a `script_set *` or `script_entry *` across a managed call, destroys the

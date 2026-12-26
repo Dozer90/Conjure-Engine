@@ -45,6 +45,7 @@ namespace conjure::engine {
         private:
             engine_services *mServices = nullptr;
             core::event_subscription mUnloadSubscription = {};
+            core::event_subscription mLoadSubscription = {};
             std::vector<scripting::collision_event> mCollisions = {};
             u32 mFrameBlocksWritten = 0;
             bool mInitialised = false;

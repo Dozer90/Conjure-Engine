@@ -1,10 +1,19 @@
 #include "conjure/testing/doctest.h"
 
+#include "conjure/testing/folder_link.h"
+#include "conjure/testing/log_capture.h"
+#include "conjure/testing/temp_directory.h"
 #include "conjure/testing/test_environment.h"
 #include "scripting_test_support.h"
 
 #include "conjure/scripting/script_runtime.h"
 
+#include <cstdint>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <string>
 #include <string_view>
 
 using namespace conjure;
@@ -18,6 +27,39 @@ namespace {
     // The high 24 bits of consecutive PCG32 results with seed 42 and sequence 54.
     constexpr i64 FIRST_PAIR = 0xA15C027B47F4;
     constexpr i64 NEXT_PAIR = 0xBA1D3383D2F2;
+
+    constexpr std::string_view SAVE_PROBE = "Conjure.TestScripts.SaveProbe";
+    thread_local std::u8string sSaveDirectory = {};
+
+    int32_t isolated_directory(char *buffer, int32_t capacity) {
+        const auto count = static_cast<int32_t>(sSaveDirectory.size());
+        if (buffer != nullptr && capacity >= count) {
+            std::memcpy(buffer, sSaveDirectory.data(), sSaveDirectory.size());
+        }
+        return count;
+    }
+
+    struct save_fixture {
+        temp_directory directory = {};
+        dotnet_fixture host = {};
+        std::filesystem::path root = directory.file(".conjure/play-data");
+        std::filesystem::path settings = root / "settings.json";
+
+        save_fixture() {
+            sSaveDirectory = root.generic_u8string();
+            host.runtime.native_api().save_get_directory = &isolated_directory;
+        }
+
+        [[nodiscard]] script_entry_id add() {
+            return host.add_script(host.create_entity(), SAVE_PROBE);
+        }
+    };
+
+    [[nodiscard]] std::string saved_bytes(const std::filesystem::path &file) {
+        std::ifstream stream(file, std::ios::binary);
+        REQUIRE(stream.is_open());
+        return std::string(std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>());
+    }
 }
 
 TEST_SUITE("scripting/script_basics") {
@@ -154,5 +196,97 @@ TEST_SUITE("scripting/script_basics") {
         CHECK(logs.count(core::log_level::FATAL) == 0);
         CHECK(logs.contains(core::log_level::WARN, "Timer disabled after 3"));
         CHECK(callback_bit(script_callback::TIMER) == 0x4000);
+    }
+
+    TEST_CASE("Save - reads immediately and batches settings through Stop [dotnet]" * doctest::timeout(60)) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        save_fixture saves = {};
+        const auto id = saves.add();
+        CHECK(saves.host.field_i64(id, "Before") == -1);
+        CHECK(saves.host.field_i64(id, "Passed") == 1);
+        CHECK(saves.host.field_i64(id, "Text") == 1);
+        CHECK_FALSE(std::filesystem::exists(saves.root / "outside"));
+        CHECK(saved_bytes(saves.root / "files/level.json") == R"(["λ"])");
+        CHECK_FALSE(std::filesystem::exists(saves.settings));
+        saves.host.runtime.frame_block().unscaled_time_seconds = 0.0;
+        saves.host.runtime.flush_saved_data(false);
+        CHECK(saved_bytes(saves.settings).find(R"("score":42)") != std::string::npos);
+        CONJURE_REQUIRE_OK(saves.directory.write_text(".conjure/play-data/settings.json", R"({"score":0})"));
+        saves.host.run_frame(0.01f);
+        saves.host.runtime.frame_block().unscaled_time_seconds = 0.99;
+        saves.host.runtime.flush_saved_data(false);
+        CHECK(saved_bytes(saves.settings) == R"({"score":0})");
+        saves.host.runtime.frame_block().unscaled_time_seconds = 1.0;
+        saves.host.runtime.flush_saved_data(false);
+        CHECK(saved_bytes(saves.settings).find(R"("score":43)") != std::string::npos);
+        saves.host.runtime.set_mode(script_mode::EDIT);
+        CHECK(saved_bytes(saves.settings).find(R"("stopped":true)") != std::string::npos);
+        CHECK(saved_bytes(saves.settings).find(R"("score":43)") != std::string::npos);
+        saves.host.runtime.set_mode(script_mode::PLAY);
+        CHECK(saves.host.field_i64(id, "Before") == 43);
+        CHECK(saves.host.field_string(id, "Stored") == "Río");
+    }
+
+    TEST_CASE("Save - shutdown saves changes from OnDestroy without a frame [dotnet]" * doctest::timeout(60)) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        save_fixture saves = {};
+        (void) saves.add();
+        CHECK_FALSE(std::filesystem::exists(saves.settings));
+        saves.host.runtime.shutdown();
+        const std::string settings = saved_bytes(saves.settings);
+        CHECK(settings.find(R"("score":42)") != std::string::npos);
+        CHECK(settings.find(R"("stopped":true)") != std::string::npos);
+    }
+
+    TEST_CASE("Save - a damaged file is put aside once before a reload [dotnet]" * doctest::timeout(120)) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        save_fixture saves = {};
+        CONJURE_REQUIRE_OK(saves.directory.write_text(".conjure/play-data/settings.json", "{bad"));
+        CONJURE_REQUIRE_OK(saves.directory.write_text(".conjure/play-data/settings.damaged.json", "older"));
+        const log_capture logs = {};
+        const auto id = saves.add();
+        CHECK(saves.host.field_i64(id, "Before") == -1);
+        CHECK(saved_bytes(saves.root / "settings.damaged.json") == "{bad");
+        CHECK(logs.contains(core::log_level::WARN, "settings.damaged.json"));
+        CHECK(logs.count(core::log_level::WARN) == 1);
+        CONJURE_REQUIRE_OK(saves.host.runtime.reload_game_assembly(test_scripts_assembly("v2")));
+        CHECK(saved_bytes(saves.settings).find(R"("score":42)") != std::string::npos);
+    }
+
+    TEST_CASE("Save - failed settings writes warn once and retry on scene change [dotnet]" * doctest::timeout(60)) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        save_fixture saves = {};
+        static_cast<void>(saves.add());
+        REQUIRE(std::filesystem::create_directory(saves.settings));
+        const log_capture logs = {};
+        saves.host.runtime.flush_saved_data(true);
+        saves.host.runtime.flush_saved_data(true);
+        CHECK(logs.count(core::log_level::WARN) == 1);
+        REQUIRE(std::filesystem::remove(saves.settings));
+        saves.host.runtime.flush_saved_data(true);
+        CHECK(saved_bytes(saves.settings).find(R"("score":42)") != std::string::npos);
+    }
+
+    TEST_CASE("Save - a link out of the text directory cannot touch a player file [dotnet]" * doctest::timeout(60)) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        save_fixture saves = {};
+        REQUIRE(std::filesystem::create_directories(saves.root));
+        CONJURE_REQUIRE_OK(saves.directory.write_text("other/level.json", "player"));
+        const auto failure = link_folder(saves.directory.file("other"), saves.root / "files");
+        REQUIRE_MESSAGE(failure.empty(), failure);
+        const auto id = saves.add();
+        CHECK(saves.host.field_i64(id, "Text") == 0);
+        CHECK(saved_bytes(saves.directory.file("other/level.json")) == "player");
+    }
+
+    TEST_CASE("Save - an internal folder link remains usable [dotnet]" * doctest::timeout(60)) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        save_fixture saves = {};
+        REQUIRE(std::filesystem::create_directories(saves.root / "internal"));
+        const auto failure = link_folder(saves.root / "internal", saves.root / "files");
+        REQUIRE_MESSAGE(failure.empty(), failure);
+        const auto id = saves.add();
+        CHECK(saves.host.field_i64(id, "Text") == 1);
+        CHECK(saved_bytes(saves.root / "internal/level.json") == R"(["λ"])");
     }
 }

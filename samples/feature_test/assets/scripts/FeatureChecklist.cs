@@ -41,6 +41,8 @@ public sealed class FeatureChecklist : FeatureScript
                 break;
             case TimeScaleFrame:
                 ReportTimeScale();
+                FeatureCheck.Run("FeatureChecklist.save", () => FeatureCheck.Equal(
+                    "absent text file", Save.ReadText("missing-feature-probe.txt", "fallback"), "fallback"));
                 break;
             case IdleFrame:
                 ReportMustNotRunIdle();

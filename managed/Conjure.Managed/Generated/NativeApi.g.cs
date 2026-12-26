@@ -17,8 +17,8 @@ namespace Conjure.Interop;
 public unsafe struct NativeApi
 {
     public const uint ExpectedVersion = 7;
-    public const ulong ExpectedLayoutHash = 0xC33573FF1BDE2DD3UL;
-    public const int EntryCount = 153;
+    public const ulong ExpectedLayoutHash = 0x75C4619B27718031UL;
+    public const int EntryCount = 154;
     public const int CoreEntryCount = 21;
 
     public uint Size;
@@ -179,6 +179,7 @@ public unsafe struct NativeApi
     public delegate* unmanaged<ulong, ulong, int, uint, uint, ulong*, int> UiSubscribe;
     public delegate* unmanaged<ulong, int> UiUnsubscribe;
     public delegate* unmanaged<ulong, int> UiShowScreen;
+    public delegate* unmanaged<byte*, int, int> SaveGetDirectory;
 
     /// <summary>
     /// The function pointer of entry 'function' as an untyped pointer (null when native left it unfilled).
@@ -816,6 +817,10 @@ public enum NativeFunction
     /// The show screen function of the ui group.
     /// </summary>
     UiShowScreen = 152,
+    /// <summary>
+    /// The get directory function of the save group.
+    /// </summary>
+    SaveGetDirectory = 153,
 }
 
 /// <summary>
@@ -979,6 +984,7 @@ public static class NativeFunctionNames
         "ui_subscribe",
         "ui_unsubscribe",
         "ui_show_screen",
+        "save_get_directory",
     };
 
     public static string Of(NativeFunction function)

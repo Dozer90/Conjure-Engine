@@ -588,6 +588,12 @@ void script_runtime::notify_game_event(script_game_event event) {
     }
 }
 
+void script_runtime::flush_saved_data(bool force) {
+    if (force || mMode == script_mode::PLAY) {
+        notify_game_event(force ? script_game_event::FORCE_SAVE : script_game_event::END_FRAME);
+    }
+}
+
 void script_runtime::set_mode(script_mode mode) {
     if (mode == mMode) {
         return;
@@ -598,6 +604,7 @@ void script_runtime::set_mode(script_mode mode) {
     mActivityChanges.clear();
     if (mode == script_mode::EDIT) {
         destroy_all(true);
+        flush_saved_data(true);
         return;
     }
     notify_game_event(script_game_event::BEGIN_PLAY);

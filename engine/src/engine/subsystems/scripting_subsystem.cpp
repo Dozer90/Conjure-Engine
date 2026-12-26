@@ -170,11 +170,15 @@ core::result<void> scripting_subsystem::startup(engine_context &context) {
           std::vector<ecs::entity> unloading = {};
           if (scenes->unload_leaves_nothing_alive(id, roots, unloading)) {
               runtime->destroy_all(true);
-              return;
+          } else {
+              runtime->destroy_entities(unloading, true);
           }
-          runtime->destroy_entities(unloading, true);
+          runtime->flush_saved_data(true);
       }
     );
+    mLoadSubscription = mServices->scenes->on_loaded().subscribe([runtime](scene::scene_id) {
+        runtime->flush_saved_data(true);
+    });
 
     context.scripting = mServices->scripting.get();
     CONJURE_LOG_INFO(LOG_ENGINE, "scripting: runtime constructed ({} host)", useNullHost ? "null" : ".NET");
@@ -290,6 +294,7 @@ void scripting_subsystem::begin_frame(engine_context &context) {
 void scripting_subsystem::shutdown(engine_context &context) {
     context.scripting = nullptr;
     mUnloadSubscription = {};
+    mLoadSubscription = {};
     mServices->scriptReload.reset();
     if (mServices->scripting != nullptr) {
         mServices->scripting->set_time_scale_source({});
@@ -421,6 +426,7 @@ void scripting_subsystem::convert_contacts(
 void scripting_subsystem::disable(engine_context &context) {
     context.scripting = nullptr;
     mUnloadSubscription = {};
+    mLoadSubscription = {};
     if (mServices->scripting != nullptr) {
         mServices->scripting->shutdown();
     }

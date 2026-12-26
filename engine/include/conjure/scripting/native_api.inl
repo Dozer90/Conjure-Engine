@@ -261,3 +261,6 @@ CONJURE_NATIVE_FN(ui, subscribe, int32_t,
   uint64_t *outSubscription))
 CONJURE_NATIVE_FN(ui,        unsubscribe,          int32_t,   (uint64_t subscription))
 CONJURE_NATIVE_FN(ui,        show_screen,          int32_t,   (uint64_t instance))
+
+// The game-specific data directory, as a needed byte count and a UTF-8 prefix. Does not create it.
+CONJURE_NATIVE_FN(save,      get_directory,        int32_t,   (char *utf8, int32_t capacity))

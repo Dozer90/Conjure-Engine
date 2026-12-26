@@ -16,7 +16,7 @@
 // The bindings-owned entries of the native table (docs/design/15_bindings.md 2.3, 3.1, B2, B3).
 //
 // Filtered X-macro (B2): CONJURE_BINDINGS_FOR_EACH_ENTRY(X) expands X(group, name, ret, (args)) for the
-// entries of the fifteen bindings groups (transform, the hierarchy half of entity, scene, prefab, physics,
+// entries of the bindings groups (transform, the hierarchy half of entity, scene, prefab, physics,
 // audio, input, asset, diagnostics, modules, camera, render, rendering, time, ui; R26/R64) and nothing for the core
 // entries of scripting. It is the generated CONJURE_NATIVE_API_FOR_EACH_BINDINGS_ENTRY of native_api_hash.h, which the
 // generator cuts at the `// --- bindings (R26) ---` marker of native_api.inl, so a line added there without an
@@ -37,7 +37,7 @@
 #define CONJURE_BINDINGS_FOR_EACH_ENTRY(X) CONJURE_NATIVE_API_FOR_EACH_BINDINGS_ENTRY(X)
 
 /// <summary>
-/// 1 for the fifteen bindings groups, 0 for the core groups (the entity group counts as owned: its five core
+/// 1 for the bindings groups, 0 for the core groups (the entity group counts as owned: its five core
 /// entries sit before the marker and are therefore absent from CONJURE_BINDINGS_FOR_EACH_ENTRY).
 /// </summary>
 #define CONJURE_BINDINGS_OWNS_GROUP(group) CONJURE_BINDINGS_OWNS_GROUP_##group
@@ -60,6 +60,7 @@
 #define CONJURE_BINDINGS_OWNS_GROUP_rendering 1
 #define CONJURE_BINDINGS_OWNS_GROUP_time 1
 #define CONJURE_BINDINGS_OWNS_GROUP_ui 1
+#define CONJURE_BINDINGS_OWNS_GROUP_save 1
 
 /// <summary>
 /// 1 when the module behind a group is part of this build; the physics, audio and camera groups follow
@@ -99,6 +100,7 @@
 #define CONJURE_BINDINGS_GROUP_COMPILED_rendering 1
 #define CONJURE_BINDINGS_GROUP_COMPILED_time 1
 #define CONJURE_BINDINGS_GROUP_COMPILED_ui 1
+#define CONJURE_BINDINGS_GROUP_COMPILED_save 1
 
 namespace conjure::core::jobs {
     class job_system;
@@ -152,6 +154,8 @@ namespace conjure::ui {
 namespace conjure::engine {
     class application;
     struct engine_context;
+    struct engine_config;
+    class project;
     struct engine_time;
     class frame_stats;
 
@@ -174,7 +178,7 @@ namespace conjure::bindings {
     /// <summary>
     /// Number of groups the bindings own (R64).
     /// </summary>
-    inline constexpr u32 BINDINGS_GROUP_COUNT = 15;
+    inline constexpr u32 BINDINGS_GROUP_COUNT = 16;
 
     /// <summary>
     /// The real implementations, one per owned entry, with the exact ABI signature of native_api.inl.
@@ -249,6 +253,8 @@ namespace conjure::bindings {
         engine::application *app = nullptr;
         // The game UI runtime the ui_* entries act on (its GAME context); null without one.
         ui::ui_runtime *ui = nullptr;
+        const engine::project *project = nullptr;
+        const engine::engine_config *config = nullptr;
 
         /// <summary>
         /// The view of an engine_context (every pointer copied). debugDraw is the engine's drawer, which

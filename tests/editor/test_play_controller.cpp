@@ -462,6 +462,46 @@ TEST_SUITE("editor/play_controller") {
         CHECK_FALSE(editor.context().scene_dirty());
     }
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    TEST_CASE("Save - Play flushes at frame end and both scene boundaries [dotnet]" * doctest::timeout(120)) {
+        CONJURE_TEST_REQUIRE(testing::precondition::DOTNET_RUNTIME);
+        editor_test::headless_editor editor(editor_test::dotnet_test_scripts_options());
+        (void) editor.create_entity("Extra");
+        (void) editor.ok("scene.save_as", core::json::object({{"path", "scenes/extra"}}));
+        (void) editor.ok("scene.new", core::json::object({{"name", "home"}, {"path", "scenes/home.scene.json"}}));
+        (void) editor.create_entity("Saver");
+        (void) editor.ok("script.attach", core::json::object({
+          {"entity", "Saver"}, {"className", "Conjure.TestScripts.SaveProbe"}
+        }));
+        editor.pump(1);
+        (void) editor.ok("scene.save");
+        (void) editor.ok("scene.open", core::json::object({{"path", "scenes/home.scene.json"}}));
+        scene::scene_manager &manager = editor.context().scene_manager();
+        REQUIRE(manager.loaded_scenes().size() == 1);
+        const scene::scene_id home = manager.loaded_scenes()[0].id;
+        const auto settings = editor.project_directory() / ".conjure/play-data/settings.json";
+        REQUIRE_FALSE(std::filesystem::exists(settings));
+        (void) editor.ok("play.start");
+        editor.pump(1);
+        const std::string first = editor_test::read_text_file(settings);
+        CHECK(first.find(R"("score":)") != std::string::npos);
+        CHECK(first.find("stopped") == std::string::npos);
+
+        // Dirty the settings without another frame end. Loading the second scene must save that change.
+        auto &runtime = CONJURE_REQUIRE_NOT_NULL(editor.context().scripting());
+        runtime.run_phase(scripting::script_phase::UPDATE, 0.01f);
+        CHECK(editor_test::read_text_file(settings) == first);
+        const auto extra = manager.load_file(
+          editor.context().filesystem(), "assets://scenes/extra.scene.json", scene::load_mode::ADDITIVE
+        );
+        CONJURE_REQUIRE_OK(extra);
+        CHECK(editor_test::read_text_file(settings) != first);
+        CONJURE_REQUIRE_OK(manager.unload(home));
+        CHECK(editor_test::read_text_file(settings).find(R"("stopped":true)") != std::string::npos);
+        (void) editor.ok("play.stop");
+    }
+#endif
+
     TEST_CASE("regression - code sweep F043 play.stop puts back the scene records of before play") {
         editor_test::headless_editor editor = {};
         // Two scene files: the one the editor opens (a load record) and another for the play session to load.

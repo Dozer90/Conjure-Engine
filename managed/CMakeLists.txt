@@ -39,6 +39,7 @@ set(CONJURE_MANAGED_SDK_SOURCES
     Conjure.Managed/Runtime/ScriptCatalog.cs
     Conjure.Managed/Runtime/ScriptClassInfo.cs
     Conjure.Managed/Runtime/ScriptRuntime.cs
+    Conjure.Managed/Runtime/SaveFiles.cs
     Conjure.Managed/Runtime/UiDispatcher.cs
     Conjure.Managed/Api/AssetRef.cs
     Conjure.Managed/Api/Attributes.cs
@@ -92,6 +93,7 @@ set(CONJURE_MANAGED_SDK_SOURCES
     Conjure.Managed/Api/Entity.Spawn.cs
     Conjure.Managed/Api/Ray.cs
     Conjure.Managed/Api/Rng.cs
+    Conjure.Managed/Api/Save.cs
     Conjure.Managed/Api/Screen.cs
     Conjure.Managed/Api/RenderSettings.cs
     Conjure.Managed/Api/Rendering.cs
