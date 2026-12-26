@@ -279,8 +279,10 @@ TEST_SUITE("physics/character_controller") {
         CHECK(has_flag(controller.flags, physics::character_flags::APPLY_GRAVITY));
         CHECK(has_flag(controller.flags, physics::character_flags::WALK_STAIRS));
         CHECK(has_flag(controller.flags, physics::character_flags::STICK_TO_FLOOR));
+        CHECK(has_flag(controller.flags, physics::character_flags::WALK_UNDER_OBJECTS));
         CHECK(controller.groundEntity.is_null());
         CHECK(to_underlying(physics::character_flags::APPLY_GRAVITY) == 4);
+        CHECK(to_underlying(physics::character_flags::WALK_UNDER_OBJECTS) == 8);
     }
 
     TEST_CASE("character_controller - the slope limit is reflected as an angle in radians, the capsule has no unit") {
@@ -524,24 +526,22 @@ TEST_SUITE("physics/character_controller") {
         check_on_floor(fixture, load);
     }
 
-    TEST_CASE("regression - #359 a crate balanced on the round head tips off once the character walks") {
+    TEST_CASE("regression - #359 a tall crate tips off the round head once the character walks") {
         for_each_job_mode([](core::jobs::job_system &jobs) {
             physics_fixture fixture(jobs);
-            // The head is round, so the crate stands on one point: friction there moves its bottom, not its centre.
-            head_load load = {};
+            // The crate stands on one point of the round head: friction there moves its bottom, not its centre.
             f32 topSpeed = 4.0f;
             f32 acceleration = 2.0f;
-            SUBCASE("1 m crate with the character created first") {
-                load = rest_on_head(fixture, 0.5f);
-            }
-            SUBCASE("0.4 m crate with the crate created first") {
-                load = rest_on_head(fixture, 0.2f, 1.0f, true);
+            bool crateFirst = false;
+            SUBCASE("a normal walk with the character created first") {}
+            SUBCASE("a normal walk with the crate created first") {
+                crateFirst = true;
             }
             SUBCASE("a very slow walk") {
-                load = rest_on_head(fixture, 0.2f);
                 topSpeed = 0.5f;
                 acceleration = 0.25f;
             }
+            const head_load load = rest_on_head(fixture, 0.5f, 1.0f, crateFirst);
             const f32 start = fixture.position_of(load.character).x;
             f32 expected = 0.0f;
             for (u32 step = 1; step <= 360; ++step) {
@@ -550,9 +550,38 @@ TEST_SUITE("physics/character_controller") {
                 expected += speed * STEP;
                 drive(fixture, load.character, math::vec3(speed, 0.0f, 0.0f), 1);
             }
-            CHECK(std::abs(fixture.position_of(load.character).x - start - expected) <= 0.02f * expected);
+            // A crate that falls in front of it is pushed along, which costs a slow walker a little way.
+            CHECK(fixture.position_of(load.character).x - start > 0.9f * expected);
             check_on_floor(fixture, load);
         });
+    }
+
+    TEST_CASE("regression - #359 friction alone keeps a low crate on the head through a slow walk") {
+        for_each_job_mode([](core::jobs::job_system &jobs) {
+            physics_fixture fixture(jobs);
+            // Its centre lies closer to the contact than the centre of the round head does, so it rocks back.
+            const head_load load = rest_on_head(fixture, 0.2f);
+            REQUIRE(load.half < controller_of(fixture, load.character).radius);
+            for (u32 step = 1; step <= 360; ++step) {
+                const f32 speed = std::min(0.5f, 0.25f * STEP * static_cast<f32>(step));
+                drive(fixture, load.character, math::vec3(speed, 0.0f, 0.0f), 1);
+            }
+            CHECK(still_on_head(fixture, load));
+        });
+    }
+
+    TEST_CASE("regression - #359 a character that may not walk under objects is held by the crate on its head") {
+        core::jobs::job_system jobs = {};
+        physics_fixture fixture(jobs);
+        const head_load load = rest_on_head(fixture, 0.5f);
+        physics::character_controller settings = controller_of(fixture, load.character);
+        settings.flags = physics::character_flags::STICK_TO_FLOOR | physics::character_flags::WALK_STAIRS |
+          physics::character_flags::APPLY_GRAVITY;
+        CONJURE_REQUIRE_OK(fixture.world.set<physics::character_controller>(load.character, settings));
+        const f32 start = fixture.position_of(load.character).x;
+        drive(fixture, load.character, math::vec3(4.0f, 0.0f, 0.0f), 60);
+        CHECK(std::abs(fixture.position_of(load.character).x - start) < 0.1f);
+        CHECK(still_on_head(fixture, load));
     }
 
     TEST_CASE("regression - #359 a crate stays still and awake on a standing character") {

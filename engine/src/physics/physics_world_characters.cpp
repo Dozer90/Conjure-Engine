@@ -311,7 +311,8 @@ void physics_world::state::step_characters(f32 fixedDeltaTime) {
         // An upward move (including a rising lift) must still meet the body overhead. A stair also
         // begins with an upward sweep, which a body touching the head would block at its very start.
         rider_filter riders = {};
-        if (!repositioned && velocity.Dot(up) <= 0.0f) {
+        const bool walksUnder = has_flag(controller->flags, character_flags::WALK_UNDER_OBJECTS);
+        if (walksUnder && !repositioned && velocity.Dot(up) <= 0.0f) {
             riders.remember(row, *physicsSystem);
             if (!riders.empty()) {
                 character.SetListener(&riders);

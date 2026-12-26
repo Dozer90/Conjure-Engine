@@ -57,8 +57,8 @@ public enum GroundState : byte
 
 // Mirrors physics::character_flags.
 /// <summary>
-/// Switches of a character: stick to the floor when stepping down, walk up stairs, and apply gravity while not
-/// on the ground.
+/// Switches of a character: stick to the floor when stepping down, walk up stairs, apply gravity while not on the
+/// ground, and keep walking while an object no heavier than the character lies on its head.
 /// </summary>
 [Flags]
 public enum CharacterFlags : byte
@@ -67,6 +67,7 @@ public enum CharacterFlags : byte
     StickToFloor = 1 << 0,
     WalkStairs = 1 << 1,
     ApplyGravity = 1 << 2,
+    WalkUnderObjects = 1 << 3,
 }
 
 // 52 bytes.
@@ -288,7 +289,8 @@ public struct CharacterControllerData : IComponent
         Mass = 70.0f,
         MaxStrength = 100.0f,
         Padding = 0.02f,
-        Flags = CharacterFlags.StickToFloor | CharacterFlags.WalkStairs | CharacterFlags.ApplyGravity,
+        Flags = CharacterFlags.StickToFloor | CharacterFlags.WalkStairs | CharacterFlags.ApplyGravity
+            | CharacterFlags.WalkUnderObjects,
         Ground = GroundState.InAir,
         GroundNormal = Vector3.UnitY,
     };

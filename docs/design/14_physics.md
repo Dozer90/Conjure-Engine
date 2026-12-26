@@ -221,7 +221,8 @@ enum class character_flags : u8 {
     NONE = 0,
     STICK_TO_FLOOR = 1 << 0,     // ExtendedUpdateSettings::mStickToFloorStepDown
     WALK_STAIRS = 1 << 1,        // ExtendedUpdateSettings::mWalkStairsStepUp = (0, stepHeight, 0)
-    APPLY_GRAVITY = 1 << 2       // integrate settings.gravity into velocity while not ON_GROUND
+    APPLY_GRAVITY = 1 << 2,      // integrate settings.gravity into velocity while not ON_GROUND
+    WALK_UNDER_OBJECTS = 1 << 3  // a dynamic body on its head, no heavier than itself, doesn't hold it in place
 };
 CONJURE_ENUM_FLAGS(character_flags);
 
@@ -235,7 +236,7 @@ struct character_controller {                         // "conjure.physics.charac
     f32 padding = 0.02f;                              // mCharacterPadding
     u8 layer = 0;
     character_flags flags = character_flags::STICK_TO_FLOOR | character_flags::WALK_STAIRS
-      | character_flags::APPLY_GRAVITY;
+      | character_flags::APPLY_GRAVITY | character_flags::WALK_UNDER_OBJECTS;
     math::vec3 velocity = math::vec3(0.0f);           // input: desired velocity for the step; output: achieved velocity;
                                                       // the character's own, without what its ground adds (P20)
     ground_state ground = ground_state::IN_AIR;       // [runtime]
@@ -713,7 +714,8 @@ until the jobs join. For new and continuing contacts that pass the same mass and
 `mRelativeLinearSurfaceVelocity` before applying the event budget. Jolt takes body 2's surface velocity minus
 body 1's, so the character contributes a negative velocity as body 1 and a positive velocity as body 2.
 Friction limits the acceleration of the load. A crate touches the round head at one point, so friction there turns
-it and it tips off once the character walks. The engine adds no speed of its own to hold a load in place.
+it: a tall crate tips off once the character walks. The engine adds no speed of its own to hold a load in place.
+The filter needs `WALK_UNDER_OBJECTS`. Without it a load wedges the character between itself and the floor.
 
 ### 3.6 Contact collection and `physics.contact_events` (FIXED_END, `MAIN_THREAD`)
 

@@ -236,7 +236,7 @@ A `physics_layer_mask` is the 32-bit set queries filter with: `all()`, `none()`,
 
 `character_controller` is a capsule (`radius`, `height` as the total height, feet at the entity origin) with
 `maxSlopeAngleRadians`, `stepHeight`, `mass` (how hard it pushes dynamic bodies), `maxStrength`, `padding`, a
-`layer` and `character_flags` (`STICK_TO_FLOOR`, `WALK_STAIRS`, `APPLY_GRAVITY`, all on by default). You set
+`layer` and `character_flags` (`STICK_TO_FLOOR`, `WALK_STAIRS`, `APPLY_GRAVITY`, `WALK_UNDER_OBJECTS`, all on by default). You set
 `velocity` (or call `physics_world::character_move(entity, velocity)`) before the step; after the pull the
 component reports the achieved `velocity`, the `ground` state (`ON_GROUND`, `ON_STEEP_GROUND`, `NOT_SUPPORTED`,
 `IN_AIR`), `groundNormal` and `groundEntity`. Gravity is integrated while in the air; an upward velocity you set
@@ -286,11 +286,14 @@ A character can walk with a dynamic crate resting on its head if the crate weigh
 The contact must be within the same slope limit as walkable ground. A heavier crate can hold the character
 in place. While carrying a crate, the character cannot climb stairs. A jump still pushes against the crate.
 
-The head is round, so the crate balances on one point. It stays there while the character stands still. Once
-the character walks, friction moves the bottom of the crate but not its centre, and the crate tips off, however
-gentle the start. The crate stays awake while it rests on the character. If you destroy
-the character, switch it off, teleport it, move its transform away, or shorten its capsule, the crate can
-fall and go to sleep on the floor.
+The flag `WALK_UNDER_OBJECTS` allows this. Without it, any crate on its head holds the character in place.
+
+The crate itself is simulated like any other body, and nothing keeps it on the head. The head is round, so the
+crate balances on one point, where friction moves its bottom but not its centre. A tall crate tips off as soon as
+the character walks. A low one can stay on through a slow walk.
+
+The crate stays awake while it rests on the character. If you destroy the character, switch it off, teleport it,
+move its transform away, or shorten its capsule, the crate can fall and go to sleep on the floor.
 
 ## Collision meshes
 

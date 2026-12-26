@@ -29,7 +29,8 @@ enum class character_flags : u8 {
     NONE = 0,
     STICK_TO_FLOOR = 1 << 0,     // ExtendedUpdateSettings::mStickToFloorStepDown = (0, -stepHeight, 0)
     WALK_STAIRS = 1 << 1,        // ExtendedUpdateSettings::mWalkStairsStepUp = (0, stepHeight, 0)
-    APPLY_GRAVITY = 1 << 2       // integrate settings.gravity into velocity while not ON_GROUND
+    APPLY_GRAVITY = 1 << 2,      // integrate settings.gravity into velocity while not ON_GROUND
+    WALK_UNDER_OBJECTS = 1 << 3  // a dynamic body on its head, no heavier than itself, doesn't hold it in place
 };
 ```
 
@@ -71,7 +72,7 @@ CONJURE_REFLECT_ENUM(conjure::physics::ground_state, "conjure.physics.ground_sta
 ### `CONJURE_REFLECT_FLAGS` {#symbol-conjure-reflect-flags}
 
 ```cpp
-CONJURE_REFLECT_FLAGS(conjure::physics::character_flags, "conjure.physics.character_flags", NONE, STICK_TO_FLOOR, WALK_STAIRS, APPLY_GRAVITY)
+CONJURE_REFLECT_FLAGS(conjure::physics::character_flags, "conjure.physics.character_flags", NONE, STICK_TO_FLOOR, WALK_STAIRS, APPLY_GRAVITY, WALK_UNDER_OBJECTS)
 ```
 
 ### `CONJURE_REFLECT_STRUCT` {#symbol-conjure-reflect-struct}

@@ -3123,7 +3123,7 @@
         "]\npublic enum CharacterFlags : byte"
       ],
       "doc": {
-        "summary": "Switches of a character: stick to the floor when stepping down, walk up stairs, and apply gravity while not\non the ground."
+        "summary": "Switches of a character: stick to the floor when stepping down, walk up stairs, apply gravity while not on the\nground, and keep walking while an object no heavier than the character lies on its head."
       },
       "members": [
         {
@@ -3165,6 +3165,16 @@
             "ApplyGravity = 4"
           ],
           "value": "4"
+        },
+        {
+          "id": "F:Conjure.Components.CharacterFlags.WalkUnderObjects",
+          "kind": "enum_member",
+          "name": "WalkUnderObjects",
+          "access": "public",
+          "declaration": [
+            "WalkUnderObjects = 8"
+          ],
+          "value": "8"
         }
       ]
     },

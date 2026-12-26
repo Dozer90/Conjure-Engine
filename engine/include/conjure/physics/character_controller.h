@@ -58,7 +58,8 @@ namespace conjure::physics {
         NONE = 0,
         STICK_TO_FLOOR = 1 << 0,     // ExtendedUpdateSettings::mStickToFloorStepDown = (0, -stepHeight, 0)
         WALK_STAIRS = 1 << 1,        // ExtendedUpdateSettings::mWalkStairsStepUp = (0, stepHeight, 0)
-        APPLY_GRAVITY = 1 << 2       // integrate settings.gravity into velocity while not ON_GROUND
+        APPLY_GRAVITY = 1 << 2,      // integrate settings.gravity into velocity while not ON_GROUND
+        WALK_UNDER_OBJECTS = 1 << 3  // a dynamic body on its head, no heavier than itself, doesn't hold it in place
     };
     CONJURE_ENUM_FLAGS(character_flags);
 
@@ -78,7 +79,7 @@ namespace conjure::physics {
         f32 padding = 0.02f;                              // CharacterVirtualSettings::mCharacterPadding
         u8 layer = 0;
         character_flags flags = character_flags::STICK_TO_FLOOR | character_flags::WALK_STAIRS
-          | character_flags::APPLY_GRAVITY;
+          | character_flags::APPLY_GRAVITY | character_flags::WALK_UNDER_OBJECTS;
         // input: desired velocity; output: achieved velocity. The character's own: without the horizontal
         // velocity of the ground that carries it (see the file comment)
         math::vec3 velocity = math::vec3(0.0f);
@@ -125,7 +126,8 @@ CONJURE_REFLECT_FLAGS(conjure::physics::character_flags, "conjure.physics.charac
     NONE,
     STICK_TO_FLOOR,
     WALK_STAIRS,
-    APPLY_GRAVITY);
+    APPLY_GRAVITY,
+    WALK_UNDER_OBJECTS);
 
 CONJURE_REFLECT_STRUCT(conjure::physics::character_controller, "conjure.physics.character_controller",
     CONJURE_FIELD(radius, .min = 0.0),

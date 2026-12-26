@@ -65,7 +65,7 @@ The engine's components as C# structs with the engine's own layout, so a script 
 | [`AgxLook`](AgxLook.md) | The look of the AgX operator (<code><a href="TonemapOperator.html#member-agx">TonemapOperator.AgX</a></code> only). |
 | [`AttenuationModel`](AttenuationModel.md) | How a spatial sound gets quieter with distance from the listener: not at all (None), or along an inverse, linear or exponential curve. |
 | [`AudioPlaybackRequest`](AudioPlaybackRequest.md) | A playback command a script gives an audio source: Play, Stop, Pause or Resume. |
-| [`CharacterFlags`](CharacterFlags.md) | Switches of a character: stick to the floor when stepping down, walk up stairs, and apply gravity while not on the ground. |
+| [`CharacterFlags`](CharacterFlags.md) | Switches of a character: stick to the floor when stepping down, walk up stairs, apply gravity while not on the ground, and keep walking while an object no heavier than the character lies on its head. |
 | [`ExposureMode`](ExposureMode.md) | Metered (automatic) or fixed (manual) exposure. |
 | [`GroundState`](GroundState.md) | Where a character stands: on walkable ground, on ground too steep to walk, touching something that does not hold it up, or in the air. |
 | [`LightType`](LightType.md) | The kind of a light: Directional (parallel rays from far away, like the sun), Point (every direction from one point) or Spot (a cone from one point). |

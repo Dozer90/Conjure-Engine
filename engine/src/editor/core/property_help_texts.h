@@ -195,7 +195,8 @@ namespace conjure::editor::help {
           "and a number without a layer counts as 0. It is separate from the entity's own layer."},
         {"conjure.physics.character_controller", "flags",
           "Stick to floor keeps the character on the ground when it walks downhill, Walk stairs lets it climb steps, "
-          "and Apply gravity makes it fall."},
+          "and Apply gravity makes it fall. With Walk under objects, an object on its head that weighs no more than "
+          "the character doesn't hold it in place."},
         {"conjure.physics.character_controller", "velocity",
           "How fast the character tries to move along X, Y and Z, in metres per second. It keeps this speed until a "
           "script sets another, and running into a wall doesn't lower the number. Gravity changes Y."},

@@ -12,7 +12,7 @@ kind: csharp-type
 | Namespace | [`Conjure.Components`](index.md) |
 | Assembly | `Conjure.Managed` |
 
-<p>Switches of a character: stick to the floor when stepping down, walk up stairs, and apply gravity while not on the ground.</p>
+<p>Switches of a character: stick to the floor when stepping down, walk up stairs, apply gravity while not on the ground, and keep walking while an object no heavier than the character lies on its head.</p>
 
 ## Syntax
 
@@ -34,5 +34,6 @@ public enum CharacterFlags : byte
 <tr id="member-sticktofloor"><td><code>StickToFloor</code></td><td><code>1</code></td><td></td></tr>
 <tr id="member-walkstairs"><td><code>WalkStairs</code></td><td><code>2</code></td><td></td></tr>
 <tr id="member-applygravity"><td><code>ApplyGravity</code></td><td><code>4</code></td><td></td></tr>
+<tr id="member-walkunderobjects"><td><code>WalkUnderObjects</code></td><td><code>8</code></td><td></td></tr>
 </tbody>
 </table>
