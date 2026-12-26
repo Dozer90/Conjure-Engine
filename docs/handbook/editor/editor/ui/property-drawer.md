@@ -18,6 +18,8 @@ kind: header
 | File | Description |
 |---|---|
 | [`ui::asset_kind`](property-drawer/ui-asset-kind.md) | What kind of asset a guid names, and whether its file is there: its type&#x27;s registered name (&quot;<code>conjure.audio.clip</code>&quot;; &quot;&quot; for a guid the asset database does not know and for a file no importer reads) and the icon of its kind, a file&#x27;s for those. |
+| [`ui::asset_part`](property-drawer/ui-asset-part.md) | An asset inside another one, a mesh of a model: its guid and the name a person knows it by. |
+| [`ui::asset_part_source`](property-drawer/ui-asset-part-source.md) | What a slot needs to take one asset out of another that holds several. The caller owns it for as long as it draws: at most one slot has a list open. |
 | [`ui::json_member_info`](property-drawer/ui-json-member-info.md) | What the caller of <code>draw_json</code> knows about a member that its value&#x27;s shape does not say. |
 | [`ui::property_draw_context`](property-drawer/ui-property-draw-context.md) | What a drawer receives: the field description (attributes drive limits, steps and units), how the row reads, the marks its fields take and where it draws. The texts must outlive the draw. |
 | [`ui::property_drawer_registry::field_walk`](property-drawer/ui-property-drawer-registry-field-walk.md) | Where a path-aware draw is: the path and the pointer of the value being drawn, extended and cut back as the walk goes down and up, and what the caller gave it. |

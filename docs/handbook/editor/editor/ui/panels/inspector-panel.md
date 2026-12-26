@@ -27,6 +27,12 @@ kind: header
 
 ## Forward Declarations
 
+### `ui::asset_part_cache` {#symbol-ui-asset-part-cache}
+
+```cpp
+class asset_part_cache;
+```
+
 ### `ui::clip_kinds` {#symbol-ui-clip-kinds}
 
 ```cpp

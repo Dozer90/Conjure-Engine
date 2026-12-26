@@ -6,6 +6,7 @@
 #include "conjure/core/api.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/json/value.h"
+#include "conjure/core/math.h"
 #include "conjure/core/reflect/field_info.h"
 #include "conjure/core/types.h"
 
@@ -104,6 +105,26 @@ namespace conjure::editor::ui {
     using asset_kind_fn = std::function<asset_kind(std::string_view guid)>;
 
     /// <summary>
+    /// An asset inside another one, a mesh of a model: its guid and the name a person knows it by.
+    /// </summary>
+    struct asset_part {
+        std::string guid = "";
+        std::string name = "";
+    };
+
+    /// <summary>
+    /// What a slot needs to take one asset out of another that holds several. The caller owns it for as long as it
+    /// draws: at most one slot has a list open.
+    /// </summary>
+    struct asset_part_source {
+        // The assets of the type registered as 'type' inside the asset 'holder', in the order to list them; valid until
+        // the next call.
+        std::function<std::span<const asset_part>(std::string_view holder, std::string_view type)> find = {};
+        std::string listed = "";                // the asset whose parts the open list shows
+        math::vec2 at = math::vec2(0.0f);       // where the list opened, in screen pixels
+    };
+
+    /// <summary>
     /// What a drawer receives: the field description (attributes drive limits, steps and units), how the row reads, the
     /// marks its fields take and where it draws. The texts must outlive the draw.
     /// </summary>
@@ -117,6 +138,8 @@ namespace conjure::editor::ui {
         const entity_name_fn *entityName = nullptr;         // names an entity reference; nullptr: shown as its guid
         const asset_name_fn *assetName = nullptr;           // names an asset reference at rest; nullptr: its guid
         const asset_kind_fn *assetKind = nullptr;           // the kind of an asset; nullptr: a slot takes no drop
+        asset_part_source *assetParts = nullptr;            // the meshes of a model dropped on a mesh slot; nullptr:
+                                                            // the slot takes no model
         std::string_view assetType = {};                    // the registered name of the type of asset an asset
                                                             // reference takes; empty: not known, any asset
         std::string listLabel = "";                         // the label of the list this value is an element of
@@ -261,6 +284,7 @@ namespace conjure::editor::ui {
         const entity_name_fn *entityName = nullptr;
         const asset_name_fn *assetName = nullptr;
         const asset_kind_fn *assetKind = nullptr;   // also where assetName is not given: a slot takes a drop by it
+        asset_part_source *assetParts = nullptr;    // property_draw_context::assetParts
         std::string_view valueScope = {};       // an id scope every row's values take (draw_row): the inspector's
                                                 // entity guid, so an edit stays with the entity it began on
         std::string_view nameBase = {};         // the start of basePath the names the rows' menus copy leave out;
@@ -293,6 +317,7 @@ namespace conjure::editor::ui {
                 const entity_name_fn *entityName = nullptr;
                 const asset_name_fn *assetName = nullptr;
                 const asset_kind_fn *assetKind = nullptr;
+                asset_part_source *assetParts = nullptr;
                 kit::property_section *section = nullptr;
                 std::string_view valueScope = {};
                 usize nameStart = 0;                // the length of the part of 'path' the copied names leave out
