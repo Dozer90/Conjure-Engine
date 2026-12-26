@@ -721,6 +721,8 @@ facts through a LOW job. A change of source, path, importer or either hash drops
 retry after one second. The preview uses a separate GPU identity from the Assets thumbnails. The importer
 describes the rows. Help is joined to them in editor core for the panel and `asset.importers`. `asset.info`
 also returns source stamps, last import messages and cooked facts when a worker is available.
+For described settings, `asset.import` accepts an unknown key only to remove it with null when the sidecar
+already contains it. The command checks the sidecar again before merging the patch.
 
 Properties keeps one merge patch and local undo history per source uuid, in first-edit order. The sidecar and
 the importer's defaults form the base. Matching outside changes retire waiting rows. Apply names the file for
