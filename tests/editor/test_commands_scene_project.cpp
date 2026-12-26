@@ -2764,6 +2764,8 @@ TEST_SUITE("editor/commands_scene_project") {
         const auto cursor = history.cursor();
         auto requested = settings.value();
         requested.set("name", "Edited");
+        // Reach every sibling SUBCASE so doctest can schedule it, even when this path has its own checks.
+        bool checkRefusal = true;
         SUBCASE("a different project name keeps the group through undo and redo") {
             (void) editor.ok("project.set_settings", core::json::object({
               {"settings", requested}, {"replace", true}
@@ -2779,13 +2781,16 @@ TEST_SUITE("editor/commands_scene_project") {
             CHECK(editor.context().project()->to_json() == opened);
             (void) editor.ok("history.redo");
             CHECK(editor_test::read_text_file(file) == saved);
-            return;
+            checkRefusal = false;
         }
         SUBCASE("the member is missing") {
             REQUIRE(requested.set_pointer("/audio/groups/0", core::json::object({{"name", "music"}})));
         }
         SUBCASE("the member is changed") {
             REQUIRE(requested.set_pointer("/audio/groups/0/custom", 18));
+        }
+        if (!checkRefusal) {
+            return;
         }
         const auto refused = editor.send("project.set_settings", core::json::object({
           {"settings", requested}, {"replace", true}
