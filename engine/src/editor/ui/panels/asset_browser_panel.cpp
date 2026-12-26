@@ -861,7 +861,11 @@ namespace conjure::editor::ui {
             }
         }
         std::set<std::string, std::less<>> withMissing = {};
+        mLinkedFiles.clear();
         for (const listed_asset &asset : listed) {
+            if (mDiskFolders->is_link(asset.path)) {
+                mLinkedFiles.emplace(asset.path);
+            }
             std::string_view folder = parent_folder(asset.path);
             if (asset.missing) {
                 for (; !folder.empty(); folder = parent_folder(folder)) {
@@ -878,6 +882,9 @@ namespace conjure::editor::ui {
                 }
                 holdsAsset = true;
             }
+        }
+        for (const auto &file : mLinkedFiles) {
+            paths.erase(file);
         }
         while (!mFolder.empty() && (!paths.contains(mFolder) || mDiskFolders->is_link(mFolder))) {
             mFolder = std::string(parent_folder(mFolder));
@@ -925,6 +932,9 @@ namespace conjure::editor::ui {
         }
         usize emptyOnDisk = 0;
         for (const std::string &path : mDiskFolders->folders()) {
+            if (mDiskFolders->is_link(path) && mLinkedFiles.contains(path)) {
+                continue;
+            }
             const auto found = shown.find(path);
             if (found == shown.end()) {
                 return false;
