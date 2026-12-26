@@ -1972,6 +1972,97 @@ TEST_SUITE("assets/asset_database") {
         CHECK(fixture.probe.peak_reads() == 257);
     }
 
+    TEST_CASE("regression - #392 exhausting rollback handles never requires a sidecar write") {
+        using operation = probe_file_system::operation;
+        pipeline_fixture fixture(PROBED_DATABASE);
+        constexpr usize COUNT = 257;
+        const std::string contents(4097, 'x');
+        for (usize index = 0; index < COUNT; ++index) {
+            fixture.write_source(std::format("{}.ta", index), contents);
+        }
+        CONJURE_REQUIRE_OK(fixture.database->scan());
+        std::vector<asset_id> ids = {};
+        for (usize index = 0; index < COUNT; ++index) {
+            ids.push_back(fixture.id_of(std::format("{}.ta", index)));
+        }
+        moving_keeper keeper = {};
+        keeper.leaves = ids.back();
+        const auto before = file_contents(*fixture.fileSystem);
+        const auto revision = fixture.database->revision();
+        fixture.probe.reset_counts();
+        fixture.probe.fail_call(operation::OPEN_READ, "256.ta.tmp-delete-", 1);
+        fixture.probe.fail_call(operation::WRITE_FILE_ATOMIC, "", 1);
+        bool unchanged = false;
+        const auto refused = fixture.database->delete_assets(ids, &keeper, &unchanged);
+        REQUIRE_FALSE(refused.has_value());
+        CHECK(refused.get_error().message().find("open for rollback") != std::string::npos);
+        CHECK(unchanged);
+        CHECK(keeper.returned.size() == COUNT - 1);
+        CHECK(fixture.probe.count(operation::REMOVE, "") == 0);
+        CHECK(fixture.probe.count(operation::WRITE_FILE_ATOMIC, "") == 0);
+        CHECK(fixture.database->revision() == revision);
+        CHECK(fixture.database->record_count() == COUNT);
+        CHECK(file_contents(*fixture.fileSystem) == before);
+    }
+
+    TEST_CASE("asset_database - delete_assets distinguishes an early refusal from a committed deletion") {
+        pipeline_fixture fixture(PROBED_DATABASE);
+        fixture.write_source("prop.ta", "kept");
+        fixture.scan_and_import();
+        const auto prop = fixture.id_of("prop.ta");
+        const auto before = file_contents(*fixture.fileSystem);
+        bool unchanged = false;
+        const std::array repeated = {prop, prop};
+        CHECK_FALSE(fixture.database->delete_assets(repeated, nullptr, &unchanged).has_value());
+        CHECK(unchanged);
+        CHECK(file_contents(*fixture.fileSystem) == before);
+        CONJURE_REQUIRE_OK(fixture.database->delete_assets(std::span(&prop, 1), nullptr, &unchanged));
+        CHECK_FALSE(unchanged);
+        CHECK_FALSE(fixture.database->contains(prop));
+    }
+
+    TEST_CASE("regression - #392 a refused delete reports whether the sidecar came back") {
+        using operation = probe_file_system::operation;
+        pipeline_fixture fixture(PROBED_DATABASE);
+        fixture.write_source("prop.ta", "kept");
+        fixture.scan_and_import();
+        const asset_id prop = fixture.id_of("prop.ta");
+        const auto before = file_contents(*fixture.fileSystem);
+        fixture.probe.reset_counts();
+        // Unlink the sidecar, refuse to remove the source, then fail the first recovery write.
+        fixture.probe.fail_call(operation::REMOVE, "", 2);
+        fixture.probe.fail_call(operation::WRITE_FILE_ATOMIC, "", 1);
+        bool restored = true;
+        SUBCASE("the second write restores the original bytes") {
+            restored = true;
+        }
+        SUBCASE("the disk stays full") {
+            restored = false;
+            fixture.probe.before_call(operation::WRITE_FILE_ATOMIC, 2, [&] {
+                fixture.probe.fail_call(operation::WRITE_FILE_ATOMIC, "", 1);
+            });
+        }
+        SUBCASE("the restored sidecar cannot take its original name") {
+            restored = false;
+            fixture.probe.fail_call(operation::RENAME, "", 4);
+        }
+        bool unchanged = !restored;
+        const auto refused = fixture.database->delete_assets(std::span(&prop, 1), nullptr, &unchanged);
+        REQUIRE_FALSE(refused.has_value());
+        CHECK(unchanged == restored);
+        CHECK(fixture.probe.count(operation::WRITE_FILE_ATOMIC, "") == 2);
+        CHECK(fixture.database->find_by_path("assets://prop.ta") == prop);
+        const auto source = fixture.fileSystem->read_text_file("assets/prop.ta");
+        CONJURE_REQUIRE_OK(source);
+        CHECK(source.value() == "kept");
+        if (restored) {
+            CHECK(file_contents(*fixture.fileSystem) == before);
+        } else {
+            CHECK_FALSE(fixture.fileSystem->exists("assets/prop.ta.meta"));
+            CHECK(refused.get_error().message().find("Cannot restore 'assets/prop.ta.meta'") != std::string::npos);
+        }
+    }
+
     TEST_CASE("asset_database - a deletion that fails after sources were kept gives them back") {
         using operation = probe_file_system::operation;
         pipeline_fixture fixture(PROBED_DATABASE);
@@ -1982,14 +2073,17 @@ TEST_SUITE("assets/asset_database") {
         const auto before = file_contents(*fixture.fileSystem);
         fixture.probe.reset_counts();
         moving_keeper keeper = {};
+        std::vector<asset_id> expected = {};
         SUBCASE("the keeper refuses the second source") {
             keeper.refuses = primaries[1];
+            expected = {primaries[0]};
         }
         SUBCASE("the second .meta cannot be removed") {
             fixture.probe.fail_call(operation::REMOVE, "", 2);
+            expected = {primaries[1], primaries[0]};
         }
         CHECK_FALSE(fixture.database->delete_assets(primaries, &keeper).has_value());
-        CHECK(keeper.returned == std::vector<asset_id>{primaries[0]});
+        CHECK(keeper.returned == expected);
         CHECK(fixture.database->record_count() == 3);
         CHECK(file_contents(*fixture.fileSystem) == before);
     }

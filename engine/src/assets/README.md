@@ -464,8 +464,9 @@ itself fails, the error names the affected file and any saved sibling left for r
 A caller that wants the deleted files back later passes a `deleted_source_keeper`: it gets each staged source in
 place of its removal and moves it away, and moves it back when a later file fails. The editor's undo keeps large files
 that way. After the first 256 selections with a keeper, preflight still checks readability but releases the read
-handle of each further large source. The staged name protects it until the keeper moves it. A source left in place
-must be opened again before removal so it can still be recovered. Large sidecars keep their own handles throughout.
+handle of each further large source. The staged name protects it until the keeper moves it. All moves and remaining
+opens finish before the first removal, so a shortage of handles needs only renames to recover. Large sidecars keep
+their own handles throughout. On refusal, `delete_assets` can report whether every staged file came back.
 `set_aside_name()` gives the same kind of name to a caller that replaces a file and wants the old one back if that fails.
 
 Each staged file keeps its name before the `.tmp-delete-<uuid>` suffix when the name fits. Long

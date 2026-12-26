@@ -397,9 +397,13 @@ namespace {
             CONJURE_TRY(keeper->give_back(file.source, *file.files, file.temporary));
             file.kept = false;
         } else if (file.removed) {
-            std::vector<std::byte> bytes = std::move(file.saved);
+            // Keep buffered bytes in the deletion record through both recovery writes. Read a
+            // large file only while restoring it, so a long rollback needs one large buffer.
+            std::span<const std::byte> bytes = file.saved;
+            std::vector<std::byte> large = {};
             if (file.contents != nullptr) {
-                CONJURE_TRY_ASSIGN(bytes, read_delete_contents(*file.contents));
+                CONJURE_TRY_ASSIGN(large, read_delete_contents(*file.contents));
+                bytes = large;
                 file.contents.reset();   // release disk space before writing
             }
             // The old temporary can still be pending deletion while another reader has it open.
@@ -430,12 +434,14 @@ namespace {
     [[nodiscard]] core::error roll_back_asset_delete(
       std::span<asset_delete_file> staged,
       deleted_source_keeper *keeper,
-      const core::error &failure
+      const core::error &failure,
+      bool &unchanged
     ) {
         std::string message = failure.message();
         for (auto it = staged.rbegin(); it != staged.rend(); ++it) {
             const auto restored = put_back_deleted_file(*it, keeper, message);
             if (!restored.has_value()) {
+                unchanged = false;
                 message += std::format(". Cannot restore '{}': {}", it->path, restored.get_error().message());
                 if (!it->removed && it->files->exists(it->temporary)) {
                     message += std::format(". Saved file at '{}'", it->temporary);
@@ -447,14 +453,23 @@ namespace {
 
     [[nodiscard]] core::result<void> remove_asset_files(
       std::vector<asset_delete_file> pending,
-      deleted_source_keeper *keeper
+      deleted_source_keeper *keeper,
+      bool &unchanged
     ) {
         usize staged = 0;
+        const auto roll_back = [&](const core::error &failure) {
+            // A failed open can leave no handles for recovery. Release every still-named file first.
+            for (auto &file : pending) {
+                if (!file.removed) {
+                    file.contents.reset();
+                }
+            }
+            return roll_back_asset_delete(std::span(pending).first(staged), keeper, failure, unchanged);
+        };
         for (asset_delete_file &file : pending) {
             const auto renamed = file.files->rename(file.path, file.temporary);
             if (!renamed.has_value()) {
-                const auto failure = io_error("stage for deletion", file.path, renamed.get_error());
-                return roll_back_asset_delete(std::span(pending).first(staged), keeper, failure);
+                return roll_back(io_error("stage for deletion", file.path, renamed.get_error()));
             }
             ++staged;
         }
@@ -463,7 +478,7 @@ namespace {
         for (const asset_delete_file &file : pending) {
             const auto now = file.files->stat(file.temporary);
             if (!now.has_value()) {
-                return roll_back_asset_delete(pending, keeper, io_error("check", file.path, now.get_error()));
+                return roll_back(io_error("check", file.path, now.get_error()));
             }
             if (!now.value().isRegular || now.value().size != file.before.size ||
                 now.value().writeTimeNanoseconds != file.before.writeTimeNanoseconds) {
@@ -472,14 +487,14 @@ namespace {
                   "'{}' changed during deletion",
                   file.path
                 );
-                return roll_back_asset_delete(pending, keeper, changed);
+                return roll_back(changed);
             }
         }
         for (asset_delete_file &file : pending) {
             if (keeper != nullptr && !file.source.is_null()) {
                 const auto kept = keeper->keep(file.source, *file.files, file.temporary);
                 if (!kept.has_value()) {
-                    return roll_back_asset_delete(pending, keeper, io_error("keep", file.path, kept.get_error()));
+                    return roll_back(io_error("keep", file.path, kept.get_error()));
                 }
                 if (kept.value()) {
                     file.kept = true;
@@ -492,19 +507,25 @@ namespace {
                 auto opened = file.files->open_read(file.temporary);
                 if (!opened.has_value()) {
                     const auto failure = io_error("open for rollback", file.path, opened.get_error());
-                    return roll_back_asset_delete(pending, keeper, failure);
+                    return roll_back(failure);
                 }
                 if (opened.value()->size() != file.before.size) {
                     const auto failure = core::make_error(
                       assets_error::IO_ERROR, "'{}' changed during deletion", file.path
                     );
-                    return roll_back_asset_delete(pending, keeper, failure);
+                    return roll_back(failure);
                 }
                 file.contents = std::move(opened).value();
             }
+        }
+        // Only now can removals begin. A refused move or open needs renames alone, even for sidecars.
+        for (asset_delete_file &file : pending) {
+            if (file.kept) {
+                continue;
+            }
             const auto removed = file.files->remove(file.temporary);
             if (!removed.has_value()) {
-                return roll_back_asset_delete(pending, keeper, io_error("remove", file.path, removed.get_error()));
+                return roll_back(io_error("remove", file.path, removed.get_error()));
             }
             file.removed = true;
         }
@@ -3521,8 +3542,16 @@ core::result<void> asset_database::delete_asset(const asset_id &id) {
     return delete_assets(std::span<const asset_id>(&id, 1));
 }
 
-core::result<void> asset_database::delete_assets(std::span<const asset_id> ids, deleted_source_keeper *keeper) {
+core::result<void> asset_database::delete_assets(
+  std::span<const asset_id> ids,
+  deleted_source_keeper *keeper,
+  bool *outUnchanged
+) {
     CONJURE_ASSERT(core::jobs::is_main_thread(), "asset_database::delete_assets is main-thread only");
+    bool unchanged = true;
+    if (outUnchanged != nullptr) {
+        *outUnchanged = true;
+    }
     CONJURE_TRY(ensure_open());
     if (ids.empty()) {
         return core::error(core::error_code::INVALID_ARGUMENT, "select at least one asset to delete");
@@ -3558,7 +3587,13 @@ core::result<void> asset_database::delete_assets(std::span<const asset_id> ids, 
           pending
         ));
     }
-    CONJURE_TRY(remove_asset_files(std::move(pending), keeper));
+    const auto removal = remove_asset_files(std::move(pending), keeper, unchanged);
+    if (outUnchanged != nullptr) {
+        *outUnchanged = !removal.has_value() && unchanged;
+    }
+    if (!removal.has_value()) {
+        return removal.get_error();
+    }
 
     std::vector<asset_id> blobs = {};
     {

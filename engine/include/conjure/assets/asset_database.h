@@ -681,11 +681,13 @@ namespace conjure::assets {
             /// Deletes distinct primary assets together. An empty list, a repeated or unknown id, a sub-asset
             /// or a read-only mount fails before any removal. A file failure rolls back the group and reports
             /// any failed recovery. Success rebuilds the indexes once and requests a single snapshot. 'keeper'
-            /// gets each source file in place of its removal (deleted_source_keeper).
+            /// gets each source file in place of its removal (deleted_source_keeper). 'outUnchanged' is true
+            /// only on a refusal before any change or after all staged files were restored.
             /// </summary>
             [[nodiscard]] core::result<void> delete_assets(
               std::span<const asset_id> ids,
-              deleted_source_keeper *keeper = nullptr
+              deleted_source_keeper *keeper = nullptr,
+              bool *outUnchanged = nullptr
             );
 
             /// <summary>

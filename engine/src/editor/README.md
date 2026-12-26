@@ -125,10 +125,11 @@ ui/panels/             one file per panel; toolbar_panel is the fixed strip unde
    history entry and one preflight of all destinations. Its restores run as an atomic batch.
    If its source is gone, `asset.delete` can forget a record and any surviving sidecar. References in
    scenes or prefabs require `force`. A refusal reports the full count with up to 20 sorted paths.
-   Without a script runtime, script fields preserved in the archive still count, except for marked entity links.
-   The current-file shortcut also checks for JSON escapes that can spell a component name.
+   A current file adds script references to its cooked dependencies. Without a script runtime, the editor
+   reads the script fields directly from JSON and skips marked entity links. Escaped component names count too.
    During Play the check includes the scene that Stop will restore. For large selections the database releases
-   preflight handles beyond 256 sources and uses the usual moves to the undo folder.
+   preflight handles beyond 256 sources and finishes the moves and remaining opens before removing any file.
+   An incomplete rollback of a source or sidecar also counts as a change in a batch or history step.
    Undo restores the family and sidecar while leaving its source missing. Redo checks for a returned
    source, sidecar changes and changes of ownership before forgetting it again.
    `asset.delete` dispatches a second command: for the file behind the open scene, and only with
