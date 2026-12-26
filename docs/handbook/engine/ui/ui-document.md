@@ -71,9 +71,10 @@ CONJURE_DECLARE_ASSET_TYPE(conjure::ui::ui_document, "conjure.ui.document")
 <div class="function-declaration" id="function-parse-ui-contract-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../core/result/result.html">core::result</a>&lt;<a href="contract/contract.html">contract</a>&gt; parse_ui_contract(
     std::string_view text,
     std::string_view file,
-    std::vector&lt;<a href="ui-registry/ui-diagnostic.html">ui_diagnostic</a>&gt; &amp;diagnostics);</code></pre></div>
+    std::vector&lt;<a href="ui-registry/ui-diagnostic.html">ui_diagnostic</a>&gt; &amp;diagnostics,
+    <span class="k">const</span> <a href="../assets/asset-importer.html#symbol-asset-path-resolver">assets::asset_path_resolver</a> &amp;resolver = {});</code></pre></div>
 
-<p>Reads only a document&#x27;s contract from its source text, for the C# facade generator. <code>diagnostics</code> is cleared, then gets every problem of the document, each naming <code>file</code>; any problem fails with <code>DOCUMENT_INVALID</code>, one line per problem. Asset paths are not resolved.</p>
+<p>Reads only a document&#x27;s contract from its source text, for the C# facade generator. <code>diagnostics</code> is cleared, then gets every problem of the document, each naming <code>file</code>; any problem fails with <code>DOCUMENT_INVALID</code>, one line per problem. Supplying the project&#x27;s resolver also checks every asset path as at import. Without a resolver a standalone generator can read the contract without access to the project&#x27;s files.</p>
 
 #### `read_text_nodes` {#function-read-text-nodes}
 

@@ -21,6 +21,7 @@ kind: header
 | [`project_module_entry`](project/project-module-entry.md) | A module manifest the <code><a href="project/project.html">project</a></code> refers to: the root <code>module.json</code> (the single game module, required) or one found under <code>modules.search_paths</code>. |
 | [`startup_problem`](project/startup-problem.md) | Why a start with a window would refuse a <code><a href="project/project.html">project</a></code>&#x27;s settings, or run the game without sound. |
 | [`ui_project_settings`](project/ui-project-settings.md) | The &quot;ui&quot; section of <code><a href="project/project.html">project</a>.json</code>: the registry the game&#x27;s UI starts from and the family that text with no font of its own uses. Both paths are asset paths (&quot;assets://ui/project.uiregistry.json&quot;); empty means none. <code>project::parse</code> refuses a path that names no document of its kind (a .<code>uiregistry.json</code> or a .<code>font.json</code> file inside its mount) without looking for the file. |
+| [`ui_text_field`](project/ui-text-field.md) | A numeric member of <code>ui.text</code>. Read the default through member on a default-constructed <code><a href="project/ui-text-settings.html">ui_text_settings</a></code>. |
 | [`ui_text_settings`](project/ui-text-settings.md) | The &quot;<code>ui.text</code>&quot; object of <code><a href="project/project.html">project</a>.json</code>: the text renderer&#x27;s budgets. The defaults are the text module&#x27;s (<code>text::DEFAULT_GLYPH_POOL_PAGES</code>, <code>text::DEFAULT_RASTERISE_PER_FRAME</code>). The engine reads them once, at startup, so a change made while it runs takes effect at its next start. |
 
 ## Classes
@@ -76,6 +77,12 @@ The checks of a start that <code>project::startup_problems()</code> makes, in it
 <div class="function-declaration" id="function-detail-startup-scene-asset-path-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::string startup_scene_asset_path(<span class="k">const</span> std::filesystem::path &amp;scene);</code></pre></div>
 
 <p>The asset path the engine loads a startup scene from: a scheme-qualified path as <code>generic_path_text()</code> spells it, anything else lexically normal and relative to the assets root (&quot;levels/main.scene.json&quot; and &quot;/levels/main.scene.json&quot; both give &quot;assets://levels/main.scene.json&quot;).</p>
+
+#### `ui_text_fields` {#function-ui-text-fields}
+
+<div class="function-declaration" id="function-ui-text-fields-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::span&lt;<span class="k">const</span> <a href="project/ui-text-field.html">ui_text_field</a>&gt; ui_text_fields() <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The fields the <code><a href="project/project.html">project</a></code> loader reads, in file order, with inclusive limits. Valid for the life of the process.</p>
 
 <!-- doc-content:notes:start -->
 

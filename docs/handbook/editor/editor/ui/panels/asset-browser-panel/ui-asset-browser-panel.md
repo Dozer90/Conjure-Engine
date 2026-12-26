@@ -55,6 +55,7 @@ class CONJURE_API asset_browser_panel final : public editor_panel
 <tr><td>public</td><td><code class="signature">DELETE_ITEM</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"delete"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">EMPTY_<wbr>FOLDER_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"empty_folder"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">FILTER_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"filter"</span></code></td><td>The keys of the panel&#x27;s kit widgets (tests and automation find them in the frame record): the filter and import fields (their edits&#x27; ids are <code>kit::field_id</code> of the key), the List and Tiles switch, Import, the table, the tiles, a row&#x27;s context menu (keyed under the row&#x27;s index in the table&#x27;s rows) and a tile&#x27;s, their items, the delete dialog and the empty states.</td></tr>
+<tr><td>public</td><td><code class="signature">FOLDER_<wbr>DIALOG_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"delete_folder"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">FOLDERS_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"tree"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">IMPORT_<wbr>COUNT_<wbr>CAP</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> <a href="../../../../../engine/core/types.html#symbol-usize">usize</a></code></td><td><code class="signature"><span class="mi">10000</span></code></td><td>A drop stops listing past this many files, so a dropped drive root cannot hold the editor up: the question then has no Import and asks for smaller folders.</td></tr>
 <tr><td>public</td><td><code class="signature">IMPORT_<wbr>DIALOG_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"import_many"</span></code></td><td></td></tr>
@@ -91,13 +92,15 @@ class CONJURE_API asset_browser_panel final : public editor_panel
 <tr><td>private</td><td><code class="signature">mImportPath</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Import<wbr>Question<wbr>Requested</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">MISSING_<wbr>DIALOG_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"remove_missing"</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mLinkedFiles</code></td><td><code class="signature">std::<wbr>set&lt;<wbr>std::<wbr>string,<wbr> std::<wbr>less&lt;<wbr>&gt;&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mMenuDrawn</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mMenuRow</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-usize">usize</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
-<tr><td>private</td><td><code class="signature">mMenuUuid</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mMenuTarget</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Open<wbr>Scene<wbr>Request</code></td><td><code class="signature">std::<wbr>optional&lt;<wbr>std::<wbr>string&gt;</code></td><td><code class="signature">std::nullopt</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Pending<wbr>Delete<wbr>Gone</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Pending<wbr>Delete<wbr>Path</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Pending<wbr>Delete<wbr>Uuid</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Pending<wbr>Folder</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../asset-browser-panel.html">folder_<wbr>delete</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Pending<wbr>Missing</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="ui-asset-browser-panel-missing-delete.html">missing_<wbr>delete</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mPendingPlan</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../asset-browser-panel.html">drop_<wbr>plan</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mPictures</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../asset-browser-panel.html">asset_<wbr>pictures</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
@@ -113,6 +116,9 @@ class CONJURE_API asset_browser_panel final : public editor_panel
 <tr><td>private</td><td><code class="signature">m<wbr>Shown<wbr>Folders</code></td><td><code class="signature">std::vector&lt;<a href="../../../../../engine/core/types.html#symbol-usize">usize</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Status<wbr>Titles</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="ui-asset-browser-panel-worded-title.html">worded_<wbr>title</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mTileMenuAt</code></td><td><code class="signature"><a href="../../../../../engine/core/math/glm-types.html#symbol-vec2">math::vec2</a></code></td><td><code class="signature"><a href="../../../../../engine/core/math/glm-types.html#symbol-vec2">math::<wbr>vec2</a>(<span class="mi">0.0</span>f,<wbr> <span class="mi">0.0</span>f)</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mTreeMenuAt</code></td><td><code class="signature"><a href="../../../../../engine/core/math/glm-types.html#symbol-vec2">math::vec2</a></code></td><td><code class="signature"><a href="../../../../../engine/core/math/glm-types.html#symbol-vec2">math::<wbr>vec2</a>(<span class="mi">0.0</span>f,<wbr> <span class="mi">0.0</span>f)</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Tree<wbr>Menu<wbr>Path</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Tree<wbr>Selection</code></td><td><code class="signature">std::<wbr>optional&lt;<wbr>std::<wbr>string&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mTypeTitles</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="ui-asset-browser-panel-worded-title.html">worded_<wbr>title</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mViewWarned</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">NO_<wbr>ASSETS_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"no_assets"</span></code></td><td></td></tr>
@@ -323,22 +329,42 @@ class CONJURE_API asset_browser_panel final : public editor_panel
 
 <p>Builds the rows again when the database (its address, or the engine bound since: <code>scene_generation</code>), its records (<code>asset_database::revision</code>), the registered asset types, the open folder or the filter changed since the last build, and keeps them otherwise. An open folder that is gone gives way to the nearest one above it.</p>
 
+#### `confirm_folder_delete` {#function-confirm-folder-delete}
+
+<div class="function-declaration" id="function-confirm-folder-delete-1"><pre><code><span class="k">void</span> confirm_folder_delete(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
 #### `delete_selected` {#function-delete-selected}
 
 <div class="function-declaration" id="function-delete-selected-1"><pre><code><span class="k">void</span> delete_selected(
     <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
 
-<p>Del: deletes the selected file as its menu&#x27;s Delete does (<code>request_delete</code>). Nothing for a folder, or once the file is no longer listed.</p>
+<p>Del takes the same path as the selected row&#x27;s Delete. Nothing once it is no longer listed.</p>
 
 #### `draw_delete_confirmation` {#function-draw-delete-confirmation}
 
 <div class="function-declaration" id="function-draw-delete-confirmation-1"><pre><code><span class="k">void</span> draw_delete_confirmation(
     <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
 
+#### `draw_folder_delete` {#function-draw-folder-delete}
+
+<div class="function-declaration" id="function-draw-folder-delete-1"><pre><code><span class="k">void</span> draw_folder_delete(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <span class="k">const</span> std::string &amp;path);</code></pre></div>
+
+<p>One folder action for the tree, the table and the tiles. The preview supplies the token and the reason for asking. Only a confirmed permanent deletion may bypass the history budget.</p>
+
+#### `draw_folder_question` {#function-draw-folder-question}
+
+<div class="function-declaration" id="function-draw-folder-question-1"><pre><code><span class="k">void</span> draw_folder_question(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
 #### `draw_folders` {#function-draw-folders}
 
 <div class="function-declaration" id="function-draw-folders-1"><pre><code><span class="k">void</span> draw_folders(
-    <a href="../../../../../engine/core/types.html#symbol-f32">f32</a> width);</code></pre></div>
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <a href="../../../../../engine/core/types.html#symbol-f32">f32</a> width,
+    <span class="k">bool</span> deletePressed);</code></pre></div>
 
 <p>The tree of folders, <code>width</code> wide, and what a click or a key in it asks for.</p>
 
@@ -446,6 +472,12 @@ class CONJURE_API asset_browser_panel final : public editor_panel
     <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
 
 <p>True once for each change of the asset records since then: the disk is read again only for one, not every frame.</p>
+
+#### `request_folder_delete` {#function-request-folder-delete}
+
+<div class="function-declaration" id="function-request-folder-delete-1"><pre><code><span class="k">void</span> request_folder_delete(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <span class="k">const</span> std::string &amp;path);</code></pre></div>
 
 #### `row_to_reveal` {#function-row-to-reveal}
 

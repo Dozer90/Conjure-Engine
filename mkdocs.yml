@@ -311,6 +311,7 @@ nav:
                   - handbook/engine/assets/asset-database.md
                   - "asset_database": handbook/engine/assets/asset-database/asset-database.md
                   - "asset_database::entry": handbook/engine/assets/asset-database/asset-database-entry.md
+                  - "asset_database::folder_records": handbook/engine/assets/asset-database/asset-database-folder-records.md
                   - "asset_database::left_out_file": handbook/engine/assets/asset-database/asset-database-left-out-file.md
                   - "asset_database::sub_asset_claim": handbook/engine/assets/asset-database/asset-database-sub-asset-claim.md
                   - "asset_database::sub_asset_owner": handbook/engine/assets/asset-database/asset-database-sub-asset-owner.md
@@ -1042,6 +1043,7 @@ nav:
                   - "project_module_entry": handbook/engine/engine/project/project-module-entry.md
                   - "startup_problem": handbook/engine/engine/project/startup-problem.md
                   - "ui_project_settings": handbook/engine/engine/project/ui-project-settings.md
+                  - "ui_text_field": handbook/engine/engine/project/ui-text-field.md
                   - "ui_text_settings": handbook/engine/engine/project/ui-text-settings.md
               - "project_scripts.h":
                   - handbook/engine/engine/project-scripts.md

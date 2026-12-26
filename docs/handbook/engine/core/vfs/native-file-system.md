@@ -85,6 +85,12 @@ What <code>remove_native_entry</code> does about a read-only file, and on POSIX 
 
 ### Public
 
+#### `vfs::create_native_directory` {#function-vfs-create-native-directory}
+
+<div class="function-declaration" id="function-vfs-create-native-directory-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../result/result.html">result</a>&lt;<span class="k">void</span>&gt; create_native_directory(<span class="k">const</span> std::filesystem::path &amp;path);</code></pre></div>
+
+<p>Makes the one folder <code>path</code> names, whose parent must exist. <code>ALREADY_EXISTS</code> when anything has the name, so whoever gets success made the folder and may remove it again. The path rules of <code>native_kind_of</code> apply.</p>
+
 #### `vfs::flush_native_file` {#function-vfs-flush-native-file}
 
 <div class="function-declaration" id="function-vfs-flush-native-file-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../result/result.html">result</a>&lt;<span class="k">void</span>&gt; flush_native_file(<span class="k">const</span> std::filesystem::path &amp;path);</code></pre></div>
@@ -144,6 +150,10 @@ What <code>remove_native_entry</code> does about a read-only file, and on POSIX 
 <div class="function-declaration" id="function-vfs-remove-native-entry-below-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../result/result.html">result</a>&lt;<span class="k">void</span>&gt; remove_native_entry_below( <span class="k">const</span> std::filesystem::path &amp;root, <span class="k">const</span> std::filesystem::path &amp;relative, <a href="native-file-system.html#symbol-vfs-native-cleanup">native_cleanup</a> how );</code></pre></div>
 
 <p>Cleans up a kept entry below a trusted root. The name rules of <code>move_native_entry_below</code> apply. Missing entries succeed. Links and junctions are removed as links. POSIX uses open parent directories. Windows rechecks the route before removal but cannot prevent a concurrent swap. Returns the first failure. Earlier removals stand.</p>
+
+<div class="function-declaration" id="function-vfs-remove-native-entry-below-2"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../result/result.html">result</a>&lt;<span class="k">void</span>&gt; remove_native_entry_below( <span class="k">const</span> std::filesystem::path &amp;root, <span class="k">const</span> std::filesystem::path &amp;relative );</code></pre></div>
+
+<p>Removes a relative entry below the trusted folder <code>root</code>, deepest first. The same parent and name rules as <code>move_native_entry_below</code>. Removes links and Windows junctions themselves. A missing entry is success. Stops at the first failure and names the entry. Earlier removals stand. Rechecks parents while walking, without locking them against concurrent replacement during a system call.</p>
 
 #### `vfs::write_native_file_atomic` {#function-vfs-write-native-file-atomic}
 
