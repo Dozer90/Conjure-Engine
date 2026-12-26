@@ -1,20 +1,27 @@
 #include "conjure/testing/doctest.h"
 
+#include "conjure/testing/test_environment.h"
+
 #include "editor_test_support.h"
 
 #include "conjure/core/json/document.h"
 #include "conjure/core/string_utils.h"
+#include "conjure/ecs/world_hash.h"
 #include "conjure/editor/builtin_commands.h"
 #include "conjure/editor/command_registry.h"
 #include "conjure/editor/editor_command.h"
+#include "conjure/editor/editor_context.h"
 #include "conjure/editor/play_controller.h"
 #include "conjure/editor/protocol/access_token.h"
 #include "conjure/editor/protocol/protocol_message.h"
 #include "conjure/editor/protocol/protocol_server.h"
+#include "conjure/editor/undo_stack.h"
 
+#include <array>
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <random>
 #include <set>
 #include <string>
 #include <string_view>
@@ -498,6 +505,71 @@ TEST_SUITE("editor/command_catalogue") {
     TEST_CASE("command_catalogue - every fixture answers as expected and every mutation round trips "
               "through undo and redo - part 4 of 4") {
         run_catalogue_part(3);
+    }
+
+    TEST_CASE("command_catalogue - undo and redo visit every world hash of 50 seeded edits") {
+        constexpr usize STEPS = 50;
+        const u64 seed = testing::environment().seed;
+        CAPTURE(seed);
+        std::mt19937_64 draw(seed);
+        editor_test::headless_editor editor = {};
+        const std::array<std::string, 4> targets = {
+          editor.create_entity("Red"), editor.create_entity("Blue"), editor.create_entity("Green"),
+          editor.create_entity("Gold")
+        };
+        (void) editor.ok("history.clear");
+        const undo_stack &history = editor.context().undo();
+        REQUIRE(history.size() == 0);
+
+        // In-place edits between frames keep entity ids, row order and transform run stamps comparable.
+        // Check the live ECS bytes as well as the editor's hash of the canonical scene.
+        std::array<u64, STEPS + 1> live = {};
+        std::array<u64, STEPS + 1> saved = {};
+        live[0] = ecs::world_hash(editor.context().world());
+        saved[0] = editor.world_hash();
+        for (usize step = 1; step <= STEPS; ++step) {
+            CAPTURE(step);
+            const std::string &target = targets[static_cast<usize>(draw() % targets.size())];
+            // Cover all three edits for every seed, then vary both the edit and the target.
+            const u64 action = step <= 3 ? static_cast<u64>(step - 1) : draw() % 3;
+            CAPTURE(target);
+            CAPTURE(action);
+            // Include the step in each value so a repeat on the same target still changes it.
+            if (action == 0) {
+                (void) editor.ok("entity.rename", core::json::object({
+                  {"entity", target}, {"name", std::format("Edit {}", step)},
+                }));
+            } else {
+                const std::string_view field = action == 1 ? "position" : "scale";
+                (void) editor.ok("entity.set_transform", core::json::object({
+                  {"entity", target}, {field, core::json::array({static_cast<f32>(step + 1), 1.0f, 1.0f})},
+                }));
+            }
+            REQUIRE(history.size() == step);
+            REQUIRE(history.cursor() == step);
+            live[step] = ecs::world_hash(editor.context().world());
+            saved[step] = editor.world_hash();
+            REQUIRE(live[step] != live[step - 1]);
+            REQUIRE(saved[step] != saved[step - 1]);
+        }
+
+        const auto replay = [&](std::string_view command, usize expected) {
+            CAPTURE(command);
+            CAPTURE(expected);
+            const core::json::document result = editor.ok(command);
+            REQUIRE(result.root()["applied"].as_u64() == 1);
+            REQUIRE(history.cursor() == expected);
+            CHECK(ecs::world_hash(editor.context().world()) == live[expected]);
+            CHECK(editor.world_hash() == saved[expected]);
+        };
+        for (usize step = STEPS; step > 0; --step) {
+            replay("history.undo", step - 1);
+        }
+        CHECK_FALSE(history.can_undo());
+        for (usize step = 1; step <= STEPS; ++step) {
+            replay("history.redo", step);
+        }
+        CHECK_FALSE(history.can_redo());
     }
 
     TEST_CASE("regression - F703 command_catalogue an undoable command that changes nothing fails the change check") {
