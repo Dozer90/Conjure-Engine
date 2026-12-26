@@ -725,6 +725,8 @@ describes the rows. Help is joined to them in editor core for the panel and `ass
 also returns source stamps, last import messages and cooked facts when a worker is available.
 For described settings, `asset.import` accepts an unknown key only to remove it with null when the sidecar
 already contains it. The command checks the sidecar again before merging the patch.
+Changing importers already removes obsolete keys when it installs the new defaults. An in-place import
+before the next scan protects an existing sidecar with the same rollback and Undo as a known asset.
 
 Properties keeps one merge patch and local undo history per source uuid, in first-edit order. The sidecar and
 the importer's defaults form the base. Matching outside changes retire waiting rows. Apply names the file for
