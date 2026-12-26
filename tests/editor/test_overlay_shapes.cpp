@@ -942,6 +942,26 @@ TEST_SUITE("editor/overlay_shapes") {
         CHECK(away.lines().empty());
     }
 
+    TEST_CASE("emit_colliders - a tight line budget shows every box before any hinge") {
+        editor_test::headless_editor editor = {};
+        for (const auto *name : {"Box A", "Box B", "Box C"}) {
+            const auto box = editor.create_entity(name);
+            for (const auto *type : {"box_collider", "rigid_body", "joint"}) {
+                (void) editor.ok("component.add", core::json::object({{"entity", box}, {"type", type}}));
+            }
+        }
+        convex_hull_cache hulls = {};
+        for (const usize spare : {0u, 1u}) {
+            recording_sink sink(36 + spare);
+            hulls.begin_frame();
+            const auto walk = emit_colliders(editor.scene(), hulls, sink);
+            CHECK_FALSE(walk.complete);
+            CHECK(walk.shapes == 3);
+            CHECK(sink.count(overlay_mark::COLLIDER) == 36);
+            CHECK(sink.count(overlay_mark::JOINT) == spare);
+        }
+    }
+
     TEST_CASE("emit_colliders - a joint shows its stops or length and a missing partner has a warning") {
         editor_test::headless_editor editor = {};
         const std::string load = editor.create_entity("Load");

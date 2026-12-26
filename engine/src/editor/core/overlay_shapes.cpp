@@ -733,8 +733,7 @@ namespace conjure::editor {
         ids.body = component_of<physics::rigid_body>(world);
         ids.character = component_of<physics::character_controller>(world);
         const auto joint = component_of<physics::joint>(world);
-        const std::array<ecs::component_id, 7> kinds = {
-            joint,
+        const std::array<ecs::component_id, 6> kinds = {
             ids.box,
             ids.sphere,
             ids.capsule,
@@ -743,20 +742,13 @@ namespace conjure::editor {
             ids.character,
         };
         bool waits = false;
-        const bool going = for_each_entity_with(scene, kinds, walk, [&](ecs::entity entity) {
+        const auto collider = [&](ecs::entity entity) {
             if (!scene.is_active(entity)) {
                 return true;
             }
             const std::optional<math::transform> pose = scene.world_transform_of(entity);
             if (!pose.has_value()) {
                 return true;
-            }
-            if (const auto *link = read<physics::joint>(world, entity, joint)) {
-                const auto mark = emit_joint(scene, entity, *link, ids, *pose, simulation, sink);
-                if (mark == shape_drawn::STOPPED) {
-                    return false;
-                }
-                walk.shapes += mark == shape_drawn::DRAWN ? 1 : 0;
             }
             // As physics_world::create_body: a character is its capsule, whatever colliders it has.
             const auto *character = read<physics::character_controller>(world, entity, ids.character);
@@ -776,8 +768,24 @@ namespace conjure::editor {
             }
             walk.shapes += drawn == shape_drawn::DRAWN ? 1 : 0;
             return true;
-        });
-        walk.complete = going && !waits;
+        };
+        const auto connection = [&](ecs::entity entity) {
+            const auto *link = read<physics::joint>(world, entity, joint);
+            if (link == nullptr || !scene.is_active(entity)) {
+                return true;
+            }
+            const auto pose = scene.world_transform_of(entity);
+            if (!pose.has_value()) {
+                return true;
+            }
+            const auto mark = emit_joint(scene, entity, *link, ids, *pose, simulation, sink);
+            walk.shapes += mark == shape_drawn::DRAWN ? 1 : 0;
+            return mark != shape_drawn::STOPPED;
+        };
+        // A joint arc can cost more than two boxes. Give colliders first use of both budgets.
+        const std::array<ecs::component_id, 1> links = {joint};
+        walk.complete = for_each_entity_with(scene, kinds, walk, collider) &&
+          for_each_entity_with(scene, links, walk, connection) && !waits;
 #else
         (void) scene;
         (void) hulls;
