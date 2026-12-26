@@ -526,7 +526,13 @@ namespace conjure::editor::kit {
                                                            // value, MIXED's dash for the value
         bool placeholder = false;               // FIELD: the value is a hint (an enum field's placeholder), in
                                                 // faint, muted on a stepped fill (open, pressed)
+        std::string_view icon = {};             // FIELD: optional leading icon, inside the same hit area
     };
+
+    /// <summary>
+    /// Visible text of a FIELD dropdown, excluding its icon, empty space, and chevron.
+    /// </summary>
+    [[nodiscard]] CONJURE_API rect dropdown_text(const dropdown_props &props, const rect &area);
 
     /// <summary>
     /// The dropdown's size: a BUTTON look's as the button of its label, value and chevron; a FIELD look's

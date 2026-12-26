@@ -75,6 +75,7 @@ namespace conjure::editor::ui {
     class clip_kinds;
 
     class CONJURE_API inspector_panel final : public editor_panel {
+        friend class editor_workspace;
         public:
             /// <summary>
             /// The kit keys of the panel's parts, as the frame record lists them: the grid (its id scope holds every
@@ -163,6 +164,7 @@ namespace conjure::editor::ui {
             std::unique_ptr<clip_kinds> mClipKinds{};           // whether the audio clips in slots are music or sounds
             std::unique_ptr<asset_part_cache> mPartCache{};     // the meshes of the model dragged or listed last
             asset_part_source mPartSource = {};                 // what a mesh slot asks for them, given to every walk
+            object_source mObjects = {};
             core::uuid mApplyEntity = {};
             std::string mApplyProblem = "";
             u64 mApplyRevision = 0;

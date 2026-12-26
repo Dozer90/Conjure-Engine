@@ -1,6 +1,7 @@
 #pragma once
 
 #include "conjure/editor/kit/containers.h"
+#include "conjure/editor/kit/popups.h"
 #include "conjure/editor/kit/widget.h"
 
 #include "conjure/core/api.h"
@@ -16,6 +17,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 // Property drawers (docs/design/04_editor.md 4.2, drawn with the widget kit: 04b_editor_widget_kit.md 3.16.3, 3.16.5):
 // one kit field per reflection field kind. The inspector reads a component as JSON, hands each field's value to the
@@ -81,6 +83,35 @@ namespace conjure::editor::ui {
     using entity_name_fn = std::function<std::optional<std::string>(std::string_view guid)>;
 
     /// <summary>
+    /// One object in the current scene. Script fields store the handle, reflected rows the GUID.
+    /// </summary>
+    struct object_choice {
+        u64 handle = 0;
+        std::string guid = {};
+        std::string name = {};
+        std::string_view icon = {};
+        std::string parent = {};
+    };
+
+    /// <summary>
+    /// The Inspector owns the open list. Resolve the handle again on delivery so reuse of a row or
+    /// an entity index cannot silently retarget a link. A closed field only asks about its own value.
+    /// </summary>
+    struct object_source {
+        std::function<std::optional<object_choice>(u64, std::string_view)> resolve = {};
+        std::function<std::vector<object_choice>()> list = {};
+        std::vector<object_choice> offered = {};
+        std::vector<kit::list_row> rows = {};      // views into offered, stable until the next opening
+        kit::popup_list_search search = {};
+        std::string reveal = {};
+        u32 tree = 0;
+        u64 revision = 0;
+        u64 scene = 0;
+        u64 play = 0;
+        bool edited = false;                  // a discrete link change takes its own Undo step
+    };
+
+    /// <summary>
     /// Names the asset a reference value points at: its file name for a guid the asset database knows, nullopt for one
     /// it does not (the asset slot then shows the guid).
     /// </summary>
@@ -135,7 +166,9 @@ namespace conjure::editor::ui {
         kit::field_mark_flags marks = kit::field_mark_flags::NONE;  // the row's field marks (READ_ONLY, PERSISTED)
         kit::property_row *row = nullptr;                   // the value's row; nullptr: the fields go at the layout
                                                             // position (one under the other for several lines)
-        const entity_name_fn *entityName = nullptr;         // names an entity reference; nullptr: shown as its guid
+        const entity_name_fn *entityName = nullptr;         // name lookup without a scene picker
+        object_source *objects = nullptr;
+        bool missingObject = false;                         // a lost reflected link, exposed as null by component.get
         const asset_name_fn *assetName = nullptr;           // names an asset reference at rest; nullptr: its guid
         const asset_kind_fn *assetKind = nullptr;           // the kind of an asset; nullptr: a slot takes no drop
         asset_part_source *assetParts = nullptr;            // the meshes of a model dropped on a mesh slot; nullptr:
@@ -284,6 +317,8 @@ namespace conjure::editor::ui {
                                                 // "/scripts/0/fields" for a script's fields)
         const property_marks *marks = nullptr;
         const entity_name_fn *entityName = nullptr;
+        object_source *objects = nullptr;
+        std::span<const std::string> missingObjects = {};
         const asset_name_fn *assetName = nullptr;
         const asset_kind_fn *assetKind = nullptr;   // also where assetName is not given: a slot takes a drop by it
         asset_part_source *assetParts = nullptr;    // property_draw_context::assetParts
@@ -317,6 +352,8 @@ namespace conjure::editor::ui {
                 std::string pointer = "";
                 const property_marks *marks = nullptr;
                 const entity_name_fn *entityName = nullptr;
+                object_source *objects = nullptr;
+                std::span<const std::string> missingObjects = {};
                 const asset_name_fn *assetName = nullptr;
                 const asset_kind_fn *assetKind = nullptr;
                 asset_part_source *assetParts = nullptr;
@@ -551,7 +588,8 @@ namespace conjure::editor::ui {
               core::json::document &value,
               bool readOnly,
               field_walk &walk,
-              const std::function<bool()> &body
+              const std::function<bool()> &body,
+              bool appendObjects = false
             ) const;
 
             bool draw_fields(

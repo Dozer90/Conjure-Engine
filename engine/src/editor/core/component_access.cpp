@@ -342,7 +342,8 @@ namespace conjure::editor::access {
     core::result<core::json::document> read_component(
       const scene::scene &scene,
       ecs::entity entity,
-      ecs::component_id id
+      ecs::component_id id,
+      std::vector<std::string> *missing
     ) {
         const ecs::world &world = scene.world();
         if (!world.is_alive(entity)) {
@@ -374,7 +375,7 @@ namespace conjure::editor::access {
         if (!document.root().is_object()) {
             document = core::json::document::object();
         }
-        externalise_entity_refs(document, info.reflection, scene);
+        externalise_entity_refs(document, info.reflection, scene, missing);
         return document;
     }
 
@@ -782,7 +783,12 @@ namespace conjure::editor::access {
         return core::result<void>::success();
     }
 
-    void externalise_entity_refs(core::json::document &document, const type_info *type, const scene::scene &scene) {
+    void externalise_entity_refs(
+      core::json::document &document,
+      const type_info *type,
+      const scene::scene &scene,
+      std::vector<std::string> *missing
+    ) {
         if (type == nullptr) {
             return;
         }
@@ -799,6 +805,9 @@ namespace conjure::editor::access {
             }
             const std::optional<core::uuid> guid =
               !entity.is_null() && scene.contains(entity) ? scene.guid_of(entity) : std::nullopt;
+            if (missing != nullptr && !entity.is_null() && !guid.has_value()) {
+                missing->push_back(pointer);
+            }
             const bool written = guid.has_value() ? document.set_pointer(pointer, guid->to_string())
                                                   : document.set_pointer(pointer, nullptr);
             CONJURE_VERIFY(written, "could not write the entity reference at '{}'", pointer);

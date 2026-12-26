@@ -29,12 +29,14 @@
 #include "conjure/editor/ui/panels/viewport_panel.h"
 #include "conjure/editor/ui/panels/widget_gallery_panel.h"
 
+#include "conjure/core/uuid.h"
 #include "conjure/scene/scene.h"
 
 #include <algorithm>
 #include <format>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -312,12 +314,32 @@ namespace conjure::editor::ui {
         mStatusBar.draw(context);
         // Files dropped on the window go to the Assets panel, which imports them if they were dropped on it.
         const bool dropOffered = offer_drop_if_placed();
+        // Source from the preceding frame, so either panel may draw first on the release frame.
+        auto *inspector = dynamic_cast<inspector_panel *>(find_panel("inspector"));
+        if (inspector != nullptr) {
+            const auto *source = dynamic_cast<hierarchy_panel *>(find_panel("hierarchy"));
+            const bool valid = source != nullptr && source->is_open() && source->mDragMoment == context.moment() &&
+              source->mDragHolder == context.selection().primary();
+            inspector->mObjects.tree = valid ? source->mDragTree : 0;
+            inspector->mObjects.reveal.clear();
+        }
         // By index, never by iterator: a panel may open another one while it draws (open_panel appends).
         for (usize index = 0; index < mInstances.size(); ++index) {
             draw_panel(context, mInstances[index]);
         }
         if (dropOffered && !withdraw_dropped_files()) {
             CONJURE_LOG_INFO(LOG_EDITOR, "{}", DROP_NOT_TAKEN_LINE);
+        }
+        if (inspector != nullptr && !inspector->mObjects.reveal.empty() && context.has_scene()) {
+            const auto &objects = inspector->mObjects;
+            const auto target = core::uuid::parse(objects.reveal);
+            const auto now = context.moment();
+            if (target && now.generation == objects.scene && now.playStateChanges == objects.play &&
+                !context.scene().find_guid(*target).is_null() && show_panel("hierarchy")) {
+                context.selection().set(std::span<const core::uuid>(&*target, 1));
+                context.selection().rebuild(context.scene());
+                reveal_created(context);
+            }
         }
         auto *viewport = dynamic_cast<viewport_panel *>(find_panel("viewport"));
         if (viewport != nullptr && viewport->mRequestReveal && context.moment() == viewport->mMenuMoment) {

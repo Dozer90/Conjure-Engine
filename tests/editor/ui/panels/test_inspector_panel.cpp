@@ -45,6 +45,7 @@
 #include "conjure/engine/engine_context.h"
 #include "conjure/modules/module_manager.h"
 #include "conjure/scene/components.h"
+#include "conjure/scene/prefab.h"
 #include "conjure/scene/scene_manager.h"
 #include "conjure/scripting/native_api.h"
 #include "conjure/scripting/script_class_registry.h"
@@ -3234,7 +3235,7 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         CHECK(own_fields(editor, guid).root()["mode"].as_i64() == -7);
     }
 
-    TEST_CASE("regression - #421 a script's default Entity and a default that is not known take no edit") {
+    TEST_CASE("regression - #421 default Entity takes an object but no number and unknown defaults take no edit") {
         using kind = scripting::script_field_kind;
         editor_test::headless_editor editor = {};
         load_script_classes(editor, {declared_class("Game.Follower", {
@@ -3252,15 +3253,23 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         draw(editor, panel, scope);
         draw(editor, panel, scope);
         CHECK(script_row_names(SCRIPT_SECTION) == std::vector<std::string>{"broken", "speed", "target"});
-        const kit::record_item &target = number_in(SCRIPT_SECTION, "/scripts/0/fields/target", 0);
-        CHECK(target.fill == kit::colour_token::CLEAR);
+        const auto &target = script_control("target", kit::widget_kind::DROPDOWN);
+        CHECK(target.fill == kit::colour_token::SUNKEN);
+        CHECK(text_of(target).find("None") != std::string_view::npos);
         CHECK(number_in(SCRIPT_SECTION, "/scripts/0/fields/speed", 0).fill == kit::colour_token::SUNKEN);
         type_into(editor, panel, scope, target.id, "42");
         CHECK(own_fields(editor, guid).root().size() == 0);
+        kit_test::key(ImGuiKey_Escape, true);
+        draw(editor, panel, scope);
+        kit_test::key(ImGuiKey_Escape, false);
+        draw(editor, panel, scope);
         const kit::record_item *broken = row_in(SCRIPT_SECTION, "/scripts/0/fields/broken");
         REQUIRE(broken != nullptr);
         CHECK(inside(kit::widget_kind::NUMBER_FIELD, broken->bounds) == nullptr);
-        // An Entity the entity holds itself is edited as before.
+        activate(editor, panel, scope, script_control("target", kit::widget_kind::DROPDOWN).id);
+        activate(editor, panel, scope, choice_id("Following"));
+        CHECK(own_fields(editor, guid).root()["target"].as_u64() == editor.scene().find_guid(uuid_of(guid)).to_u64());
+        // An Entity the entity holds itself is also editable.
         (void) editor.ok("component.set", core::json::object({
           {"entity", guid},
           {"path", "script.scripts[0].fields"},
@@ -3268,7 +3277,234 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         }));
         draw(editor, panel, scope);
         draw(editor, panel, scope);
-        CHECK(number_in(SCRIPT_SECTION, "/scripts/0/fields/target", 0).fill == kit::colour_token::SUNKEN);
+        CHECK(script_control("target", kit::widget_kind::DROPDOWN).fill == kit::colour_token::SUNKEN);
+        activate(editor, panel, scope, script_control("target", kit::widget_kind::DROPDOWN).id);
+        activate(editor, panel, scope, choice_id("Following"));
+        const auto &held = script_control("target", kit::widget_kind::DROPDOWN);
+        CHECK(text_of(held).find("Following") != std::string_view::npos);
+    }
+
+    TEST_CASE("inspector_panel - one click opens the object list while finishing a number edit") {
+        using kind = scripting::script_field_kind;
+        editor_test::headless_editor editor = {};
+        load_script_classes(editor, {declared_class("Game.Track", {
+          {"Speed", kind::INT32, "1"}, {"Target", kind::ENTITY, "0"},
+        })});
+        const auto holder = editor.create_entity("Tracker");
+        (void) editor.ok("script.attach", core::json::object({{"entity", holder}, {"className", "Game.Track"}}));
+        select(editor, holder);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        const auto frame = [&] { draw(editor, panel, scope); };
+        frame();
+        frame();
+        ImGui::ActivateItemByID(number_in(SCRIPT_SECTION, "/scripts/0/fields/Speed", 0).id);
+        ImGui::GetCurrentContext()->NavNextActivateFlags = ImGuiActivateFlags_PreferInput;
+        frame();
+        frame();
+        kit_test::type_text("27");
+        frame();
+        const auto &button = script_control("Target", kit::widget_kind::DROPDOWN);
+        const auto point = button.bounds.centre();
+        const u32 id = button.id;
+        const auto before = editor.context().revision();
+        scope.set_mouse(point, false);
+        frame();
+        scope.set_mouse(point, true);
+        frame();
+        frame();
+        REQUIRE(own_fields(editor, holder).root()["Speed"].as_i64() == 27);
+        CHECK(editor.context().revision() != before);
+        CHECK(script_control("Target", kit::widget_kind::DROPDOWN).id == id);
+        scope.set_mouse(point, false);
+        frame();
+        frame();
+        CHECK(choice_id("Tracker") != 0);
+        CHECK(choice_id("None") != 0);
+    }
+
+    TEST_CASE("inspector_panel - duplicate object choices are numbered under their parent and at the root") {
+        using kind = scripting::script_field_kind;
+        editor_test::headless_editor editor = {};
+        load_script_classes(editor, {declared_class("Game.Link", {{"Target", kind::ENTITY, "0"}})});
+        const auto holder = editor.create_entity("Car");
+        (void) editor.create_entity("Wheel", holder);
+        const auto second = editor.create_entity("Wheel", holder);
+        (void) editor.create_entity("Wheel");
+        const auto last = editor.create_entity("Wheel");
+        (void) editor.ok("script.attach", core::json::object({{"entity", holder}, {"className", "Game.Link"}}));
+        select(editor, holder);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        activate(editor, panel, scope, script_control("Target", kit::widget_kind::DROPDOWN).id);
+        std::vector<u32> choices = {};
+        std::vector<std::string> labels = {};
+        for (const auto &item : record().items()) {
+            if (item.kind == kit::widget_kind::LIST_ROW && text_of(item).find("Wheel") != std::string_view::npos) {
+                choices.push_back(item.id);
+                labels.emplace_back(text_of(item));
+            }
+        }
+        REQUIRE(choices.size() == 4);
+        CHECK(labels[0].find("Car (1)") != std::string::npos);
+        CHECK(labels[1].find("Car (2)") != std::string::npos);
+        CHECK(labels[2].find("(1)") != std::string::npos);
+        CHECK(labels[2].find("Car") == std::string::npos);
+        CHECK(labels[3].find("(2)") != std::string::npos);
+        SUBCASE("siblings") {
+            activate(editor, panel, scope, choices[1]);
+            const auto wheel = editor.scene().find_guid(uuid_of(second));
+            CHECK(own_fields(editor, holder).root()["Target"].as_u64() == wheel.to_u64());
+        }
+        SUBCASE("roots") {
+            activate(editor, panel, scope, choices[3]);
+            const auto root = editor.scene().find_guid(uuid_of(last));
+            CHECK(own_fields(editor, holder).root()["Target"].as_u64() == root.to_u64());
+        }
+    }
+
+    TEST_CASE("inspector_panel - a chosen object follows a rename and Undo restores the missing target by identity") {
+        using kind = scripting::script_field_kind;
+        editor_test::headless_editor editor = {};
+        load_script_classes(editor, {declared_class("Game.Link", {{"Target", kind::ENTITY, "0"}})});
+        const auto holder = editor.create_entity("Owner");
+        const auto target = editor.create_entity("Door");
+        (void) editor.ok("script.attach", core::json::object({{"entity", holder}, {"className", "Game.Link"}}));
+        select(editor, holder);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        const auto show = [&]() {
+            draw(editor, panel, scope);
+            draw(editor, panel, scope);
+            return std::string(text_of(script_control("Target", kit::widget_kind::DROPDOWN)));
+        };
+        const auto choose = [&](std::string_view name) {
+            activate(editor, panel, scope, script_control("Target", kit::widget_kind::DROPDOWN).id);
+            activate(editor, panel, scope, choice_id(name));
+        };
+        REQUIRE(show().find("None") != std::string::npos);
+        const usize before = editor.context().undo().size();
+        choose("Door");
+        CHECK(show().find("Door") != std::string::npos);
+        CHECK(editor.context().undo().size() == before + 1);
+        SUBCASE("Copy Value and Paste follow the same typed field rules") {
+            capture_clipboard();
+            constexpr auto ROW = kit::widget_kind::PROPERTY_ROW;
+            constexpr std::string_view TARGET = "/scripts/0/fields/Target";
+            const auto point = label_at(SCRIPT_SECTION, ROW, TARGET);
+            shift_click(editor, panel, scope, point, ImGuiMouseButton_Right);
+            REQUIRE_FALSE(gClipboard.empty());
+            choose("None");
+            shift_click(editor, panel, scope, point, ImGuiMouseButton_Left);
+            CHECK(show().find("Door") != std::string::npos);
+            choose("None");
+            (void) editor.ok("entity.destroy", core::json::object({{"entity", target}}));
+            shift_click(editor, panel, scope, point, ImGuiMouseButton_Left);
+            CHECK(show().find("None") != std::string::npos);
+            CHECK(own_fields(editor, holder).root()["Target"].as_u64(1) == 0);
+        }
+        SUBCASE("without a class the serialized mark still identifies the field") {
+            const auto saved = editor.ok("component.get", core::json::object({{"entity", holder}, {"path", "script"}}));
+            const auto script = core::json::document::from_value(saved.root()["value"]);
+            REQUIRE(script.root()["scripts"][0]["entityFields"][0].as_string() == "Target");
+            load_script_classes(editor, {});
+            (void) editor.ok("component.set", core::json::object({
+              {"entity", holder}, {"path", "script"}, {"value", script},
+            }));
+            CHECK(show().find("Door") != std::string::npos);
+            CHECK(script_control("Target", kit::widget_kind::DROPDOWN).fill == kit::colour_token::CLEAR);
+        }
+        SUBCASE("a scene edit cancels an open list before it can clear the field") {
+            activate(editor, panel, scope, script_control("Target", kit::widget_kind::DROPDOWN).id);
+            const u32 stale = choice_id("None");
+            (void) editor.ok("entity.rename", core::json::object({{"entity", target}, {"name", "Gate"}}));
+            activate(editor, panel, scope, stale);
+            CHECK(show().find("Gate") != std::string::npos);
+            CHECK(editor.context().undo().size() == before + 2);
+        }
+        SUBCASE("rename and clear") {
+            (void) editor.ok("entity.rename", core::json::object({{"entity", target}, {"name", "Gate"}}));
+            CHECK(show().find("Gate") != std::string::npos);
+            choose("None");
+            CHECK(own_fields(editor, holder).root()["Target"].as_u64(1) == 0);
+        }
+        SUBCASE("delete, undo twice, and redo") {
+            (void) editor.ok("entity.destroy", core::json::object({{"entity", target}}));
+            CHECK(show().find("Missing Object") != std::string::npos);
+            (void) editor.ok("history.undo");
+            CHECK(show().find("Door") != std::string::npos);
+            (void) editor.ok("history.undo");
+            CHECK(show().find("None") != std::string::npos);
+            (void) editor.ok("history.redo");
+            const u64 live = editor.scene().find_guid(uuid_of(target)).to_u64();
+            CHECK(own_fields(editor, holder).root()["Target"].as_u64() == live);
+        }
+        SUBCASE("a Play edit ends with Stop") {
+            (void) editor.ok("play.start");
+            editor.pump(1);
+            CHECK(show().find("Door") != std::string::npos);
+            choose("None");
+            CHECK(show().find("None") != std::string::npos);
+            (void) editor.ok("play.stop");
+            CHECK(show().find("Door") != std::string::npos);
+        }
+    }
+
+    TEST_CASE("inspector_panel - choosing a list element by its parent survives a prefab child restore") {
+        using kind = scripting::script_field_kind;
+        editor_test::headless_editor editor = {};
+        const auto type = declared_class("Game.Car", {{"Wheels", kind::LIST, "[0,0]", false, kind::ENTITY}});
+        load_script_classes(editor, {type});
+        const auto car = editor.create_entity("Car");
+        const auto front = editor.create_entity("Front", car);
+        const auto rear = editor.create_entity("Rear", car);
+        (void) editor.create_entity("Wheel", front);
+        const auto wheel = editor.create_entity("Wheel", rear);
+        (void) editor.ok("script.attach", core::json::object({{"entity", car}, {"className", "Game.Car"}}));
+        select(editor, car);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        activate(editor, panel, scope, script_control("Wheels/1", kit::widget_kind::DROPDOWN).id);
+        kit_test::type_text("rear");
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        usize matches = 0;
+        for (const auto &item : record().items()) {
+            if (item.kind == kit::widget_kind::LIST_ROW && text_of(item).find("Wheel") != std::string_view::npos) {
+                ++matches;
+            }
+        }
+        REQUIRE(matches == 1);
+        activate(editor, panel, scope, choice_id("Wheel"));
+        const auto check = [&] {
+            const auto own = own_fields(editor, car);
+            const auto list = own.root()["Wheels"];
+            REQUIRE(list.size() == 2);
+            CHECK(list[0].as_u64(1) == 0);
+            const auto live = editor.scene().find_guid(uuid_of(wheel));
+            REQUIRE_FALSE(live.is_null());
+            CHECK(list[1].as_u64() == live.to_u64());
+        };
+        check();
+        (void) editor.ok("prefab.create", core::json::object({{"entity", car}, {"path", "car"}}));
+        (void) editor.ok("entity.destroy", core::json::object({{"entity", wheel}}));
+        (void) editor.ok("history.undo");
+        check();
+        const auto changes = scene::prefab::diff(editor.scene(), editor.scene().find_guid(uuid_of(car)));
+        CONJURE_REQUIRE_OK(changes);
+        CHECK(changes->entries.empty());
     }
 
     TEST_CASE("regression - #421 an edit of one script leaves what the entity's other script holds") {
@@ -3943,9 +4179,10 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         // The parent link's own rows: its link, an entity reference naming the root.
         const kit::record_item *link = row_in(ENTITY_SECTION, "/value");
         REQUIRE(link != nullptr);
-        const kit::record_item *reference = inside(kit::widget_kind::TEXT_FIELD, link->bounds);
+        const kit::record_item *reference = inside(kit::widget_kind::DROPDOWN, link->bounds);
         REQUIRE(reference != nullptr);
         CHECK(text_of(*reference).find("Cell") != std::string_view::npos);
+        CHECK(reference->fill == kit::colour_token::CLEAR);
         // Off again, through the menu: hidden.
         activate(editor, panel, scope, record().find(inspector_panel::SETTINGS_KEY)->id);
         click_menu_item(editor, panel, scope, inspector_panel::ADVANCED_ITEM);
@@ -5622,6 +5859,34 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
     }
 
 #if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+    TEST_CASE("inspector_panel - a deleted joint partner shows Missing Object until Undo restores the link") {
+        editor_test::headless_editor editor = {};
+        const auto door = editor.create_entity("Door");
+        const auto frame = editor.create_entity("Frame");
+        (void) editor.ok("component.add", core::json::object({
+          {"entity", door}, {"type", "joint"}, {"value", core::json::object({{"other", frame}, {"toWorld", false}})},
+        }));
+        select(editor, door);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        const auto shown = [&]() {
+            draw(editor, panel, scope);
+            draw(editor, panel, scope);
+            const auto *row = row_in("conjure.physics.joint", "/other");
+            REQUIRE(row != nullptr);
+            const auto *field = inside(kit::widget_kind::DROPDOWN, row->bounds);
+            REQUIRE(field != nullptr);
+            return std::string(text_of(*field));
+        };
+        CHECK(shown().find("Frame") != std::string::npos);
+        (void) editor.ok("entity.destroy", core::json::object({{"entity", frame}}));
+        CHECK(shown().find("Missing Object") != std::string::npos);
+        (void) editor.ok("history.undo");
+        CHECK(shown().find("Frame") != std::string::npos);
+    }
+
     TEST_CASE("inspector_panel - To World shows and removes the partner pin") {
         editor_test::headless_editor editor = {};
         const auto door = editor.create_entity("Door");

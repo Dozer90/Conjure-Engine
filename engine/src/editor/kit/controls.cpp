@@ -848,10 +848,15 @@ namespace conjure::editor::kit {
                 paint.ring(bounds, colour_token::PERSIST_SOFT, radius);
             }
             const f32 chevronStart = bounds.max.x - padding - icon;
-            const rect textArea{
+            rect textArea{
               math::vec2(bounds.min.x + padding, bounds.min.y),
               math::vec2(chevronStart - tokens.px(metric::GAP_ROW), bounds.max.y)
             };
+            if (!mixed && !props.icon.empty() && textArea.width() >= icon) {
+                const math::vec2 at(textArea.min.x, centre_in(bounds.min.y, bounds.height(), icon));
+                paint.icon(props.icon, at, icon, text);
+                textArea.min.x = std::min(textArea.max.x, textArea.min.x + icon + tokens.px(metric::GAP_ROW));
+            }
             if (mixed) {
                 // The selection's values differ: the mark stands for the value, which is still recorded.
                 paint_mixed_mark(paint, textArea, disabled ? colour_token::DISABLED_TEXT : hint);
@@ -867,12 +872,24 @@ namespace conjure::editor::kit {
         }
     }
 
+    rect dropdown_text(const dropdown_props &props, const rect &area) {
+        const auto &kit = require_kit();
+        const auto &tokens = kit.tokens();
+        const f32 inset = tokens.px(metric::PAD_FIELD);
+        const f32 space = tokens.px(metric::ICON_TINY) + tokens.px(metric::GAP_ROW);
+        const f32 start = area.min.x + inset + (props.icon.empty() ? 0.0f : space);
+        const f32 width = kit.metrics().measure(type_role::BODY, props.value).x;
+        const f32 end = std::clamp(area.max.x - inset - space, start, start + width);
+        return rect{math::vec2(start, area.min.y), math::vec2(end, area.max.y)};
+    }
+
     math::vec2 measure(const dropdown_props &props, const text_metrics &metrics, const token_set &tokens) {
         if (props.look == dropdown_look::BUTTON) {
             return measure(as_button(props), metrics, tokens);
         }
+        const f32 space = tokens.px(metric::GAP_ROW) + tokens.px(metric::ICON_TINY);
         const f32 width = tokens.px(metric::PAD_FIELD) * 2.0f + metrics.measure(type_role::BODY, props.value).x +
-          tokens.px(metric::GAP_ROW) + tokens.px(metric::ICON_TINY);
+          (props.icon.empty() ? space : 2.0f * space);
         return math::vec2(width, height_of(props.height, tokens));
     }
 

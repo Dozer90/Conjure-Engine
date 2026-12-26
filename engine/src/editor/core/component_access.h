@@ -66,12 +66,14 @@ namespace conjure::editor::access {
     [[nodiscard]] std::vector<ecs::component_id> components_of(const ecs::world &world, ecs::entity entity);
 
     /// <summary>
-    /// The component's JSON in protocol form (entity references as guid strings or null).
+    /// The component's JSON in protocol form (entity references as guid strings or null). The Inspector can
+    /// also collect the pointers that were stale before conversion, to distinguish a lost reference from None.
     /// </summary>
     [[nodiscard]] core::result<core::json::document> read_component(
       const scene::scene &scene,
       ecs::entity entity,
-      ecs::component_id id
+      ecs::component_id id,
+      std::vector<std::string> *missing = nullptr
     );
 
     /// <summary>
@@ -173,7 +175,8 @@ namespace conjure::editor::access {
     void externalise_entity_refs(
       core::json::document &document,
       const core::reflect::type_info *type,
-      const scene::scene &scene
+      const scene::scene &scene,
+      std::vector<std::string> *missing = nullptr
     );
 
     /// <summary>

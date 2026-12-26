@@ -796,7 +796,7 @@ TEST_SUITE("editor/ui/property_drawer") {
         (void) frame_of(frame, body);
         const auto field = [&]() {
             const kit::rect &row = row_of(frame, "/target").bounds;
-            const kit::record_item *found = inside(frame, kit::widget_kind::TEXT_FIELD, row);
+            const kit::record_item *found = inside(frame, kit::widget_kind::DROPDOWN, row);
             REQUIRE(found != nullptr);
             return found;
         };
@@ -805,17 +805,55 @@ TEST_SUITE("editor/ui/property_drawer") {
         target = core::json::document::from_value(core::json::object({{"v", gone}}).root()["v"]);
         (void) frame_of(frame, body);
         CHECK(field()->line == kit::colour_token::ERR);
-        // An empty text clears the reference to null.
+        CHECK(record(frame).text_of(*field()).find("Missing Object") != std::string_view::npos);
+        CHECK(record(frame).text_of(*field()).find(gone) == std::string_view::npos);
+        // Choosing None clears even an unresolved reference.
         ImGui::ActivateItemByID(field()->id);
         (void) frame_of(frame, body);
-        kit_test::key(ImGuiKey_Backspace, true);
         (void) frame_of(frame, body);
-        kit_test::key(ImGuiKey_Backspace, false);
-        kit_test::key(ImGuiKey_Enter, true);
+        const auto rows = items_of(frame, kit::widget_kind::LIST_ROW);
+        REQUIRE(rows.size() == 1);
+        CHECK(record(frame).text_of(*rows[0]).find("None") != std::string_view::npos);
+        ImGui::ActivateItemByID(rows[0]->id);
         (void) frame_of(frame, body);
-        kit_test::key(ImGuiKey_Enter, false);
         (void) frame_of(frame, body);
         CHECK(target.root().is_null());
+        CHECK(record(frame).text_of(*field()).find("None") != std::string_view::npos);
+    }
+
+    TEST_CASE("property_drawer_registry - an open object field reuses the rows built on its first frame") {
+        property_drawer_registry registry = {};
+        kit_test::kit_test_frame frame;
+        object_source source = {};
+        usize builds = 0;
+        source.list = [&]() {
+            ++builds;
+            return std::vector<object_choice>{{.handle = 1, .name = "Door"}};
+        };
+        auto target = core::json::document::parse("0").value();
+        const section_body body = [&](kit::property_section &section) {
+            property_draw_context context = labelled("Target");
+            context.objects = &source;
+            (void) draw_value(registry, section, "/target", core::reflect::field_kind::ENTITY, context, target);
+        };
+        (void) frame_of(frame, body);
+        (void) frame_of(frame, body);
+        REQUIRE(builds == 0);
+        const auto fields = items_of(frame, kit::widget_kind::DROPDOWN);
+        REQUIRE(fields.size() == 1);
+        ImGui::ActivateItemByID(fields.front()->id);
+        (void) frame_of(frame, body);
+        (void) frame_of(frame, body);
+        REQUIRE(source.rows.size() == 2);
+        const auto *rows = source.rows.data();
+        CHECK(rows[1].text == "Door");
+        kit_test::type_text("oo");
+        for (int index = 0; index < 4; ++index) {
+            (void) frame_of(frame, body);
+            CHECK(source.rows.data() == rows);
+            CHECK(items_of(frame, kit::widget_kind::LIST_ROW).size() == 2);
+        }
+        CHECK(builds == 1);
     }
 
     TEST_CASE("regression - code sweep F250 property_drawer_registry shows an infinite or NaN float as inf, -inf or "

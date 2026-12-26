@@ -620,32 +620,139 @@ namespace conjure::editor::ui {
             return true;
         }
 
+        [[nodiscard]] std::optional<object_choice> dropped_object(object_source *source, const kit::rect &area) {
+            if (source == nullptr || !source->resolve || source->tree == 0) {
+                return std::nullopt;
+            }
+            const auto key = kit::drop_tree_row(source->tree, area);
+            return key ? source->resolve(*key, {}) : std::nullopt;
+        }
+
+        /// <summary>
+        /// A scene change, a Play transition, or an edit cancels an open picker. The dropdown itself
+        /// keeps its row id so finishing a text edit on mouse down still delivers the release.
+        /// </summary>
+        struct object_popup_ids {
+            kit::id_scope scene;
+            kit::id_scope play;
+            kit::id_scope revision;
+
+            explicit object_popup_ids(const object_source *source) :
+                scene(source != nullptr ? source->scene : 0),
+                play(source != nullptr ? source->play : 0),
+                revision(source != nullptr ? source->revision : 0) {
+            }
+        };
+
+        void open_object_list(object_source &source) {
+            source.rows.clear();
+            source.offered.clear();
+            if (source.list) {
+                source.offered = source.list();
+            }
+            source.rows.reserve(source.offered.size() + 1);
+            source.rows.push_back({.text = NO_REFERENCE});
+            for (const auto &item : source.offered) {
+                source.rows.push_back({.text = item.name, .detail = item.parent, .icon = item.icon});
+            }
+        }
+
+        [[nodiscard]] bool object_list(
+          object_source *source,
+          const std::optional<kit::rect> &area,
+          bool packed,
+          core::json::document &value
+        ) {
+            const kit::list_row none = {.text = NO_REFERENCE};
+            std::span<const kit::list_row> rows(&none, 1);
+            kit::popup_list_props list = {.anchor = area};
+            if (source != nullptr) {
+                list.search = &source->search;
+                list.keepFirst = true;
+                rows = source->rows;
+            }
+            const auto index = kit::popup_list("objects", rows, list);
+            if (!index) {
+                return false;
+            }
+            if (*index == 0) {
+                value = packed ? scalar(u64{0}) : scalar(nullptr);
+                return true;
+            }
+            if (source == nullptr || !source->resolve || *index > source->offered.size()) {
+                return false;
+            }
+            const auto &chosen = source->offered[*index - 1];
+            const auto current = source->resolve(chosen.handle, chosen.guid);
+            if (!current) {
+                return false;
+            }
+            value = packed ? scalar(current->handle) : scalar(std::string_view(current->guid));
+            return true;
+        }
+
         bool draw_entity(const property_draw_context &context, core::json::document &value) {
-            std::string current = value.root().is_string() ? std::string(value.root().as_string()) : std::string();
-            // The entity's name at rest, its guid while edited; a guid that names nothing is marked invalid.
-            std::optional<std::string> name = std::nullopt;
-            kit::field_mark_flags marks = context.marks | guid_marks(current);
-            if (!current.empty() && context.entityName != nullptr && *context.entityName &&
-                core::uuid::parse(current).has_value()) {
-                name = (*context.entityName)(current);
-                if (!name.has_value()) {
-                    marks |= kit::field_mark_flags::INVALID;
+            object_source *source = context.objects;
+            const bool packed = value.root().is_number();
+            const u64 handle = value.root().as_u64();
+            const auto guid = value.root().as_string();
+            const bool empty = !context.missingObject && (packed ? handle == 0 : guid.empty());
+            std::optional<object_choice> target = {};
+            if (!empty && source != nullptr && source->resolve) {
+                target = source->resolve(handle, guid);
+            } else if (!empty && context.entityName != nullptr && *context.entityName) {
+                if (const auto name = (*context.entityName)(guid)) {
+                    target = object_choice{.name = *name};
                 }
             }
-            kit::reference_field_props props = {};
-            props.display = name.has_value() ? std::string_view(*name) : std::string_view();
-            props.placeholder = NO_REFERENCE;
-            props.role = kit::type_role::MONO;
-            props.marks = marks;
-            if (!kit::reference_field(VALUE_KEY, current, props, line_of(context, 0)).committed) {
+            const auto area = line_of(context, 0);
+            kit::dropdown_props props = {};
+            props.look = kit::dropdown_look::FIELD;
+            props.height = kit::control_height::TINY;
+            props.marks = context.marks;
+            props.placeholder = empty;
+            if (target) {
+                props.value = target->name.empty() ? "Unnamed" : std::string_view(target->name);
+                props.icon = target->icon.empty() ? "component.transform" : target->icon;
+            } else if (empty) {
+                props.value = NO_REFERENCE;
+            } else {
+                props.value = "Missing Object";
+                props.marks |= kit::field_mark_flags::INVALID;
+            }
+
+            {
+                const object_popup_ids ids(source);
+                props.open = kit::is_popup_open("objects");
+            }
+            const bool pressed = kit::dropdown(VALUE_KEY, props, area);
+            if (pressed && target && source != nullptr && area && kit::mouse_released(kit::mouse_button::LEFT)) {
+                const auto mouse = kit::mouse_position();
+                if (mouse && kit::dropdown_text(props, *area).contains(*mouse)) {
+                    source->reveal = target->guid;
+                    return false;
+                }
+            }
+            if (context.readOnly || kit::is_disabled()) {
                 return false;
             }
-            const std::optional<std::string> guid = typed_guid(current);
-            if (!guid.has_value()) {
-                return false;
+            if (pressed || props.open) {
+                const object_popup_ids ids(source);
+                if (pressed) {
+                    if (source != nullptr) {
+                        open_object_list(*source);
+                    }
+                    kit::open_popup("objects");
+                }
+                return object_list(source, area, packed, value);
             }
-            value = guid->empty() ? scalar(nullptr) : scalar(std::string_view(*guid));
-            return true;
+            if (area) {
+                if (const auto dropped = dropped_object(source, *area)) {
+                    value = packed ? scalar(dropped->handle) : scalar(std::string_view(dropped->guid));
+                    return true;
+                }
+            }
+            return false;
         }
 
         bool read_floats(const core::json::value &source, std::span<f32> out) {
@@ -1282,6 +1389,8 @@ namespace conjure::editor::ui {
         pointer(walk.basePointer),
         marks(walk.marks),
         entityName(walk.entityName),
+        objects(walk.objects),
+        missingObjects(walk.missingObjects),
         assetName(walk.assetName),
         assetKind(walk.assetKind),
         assetParts(walk.assetParts),
@@ -1678,7 +1787,8 @@ namespace conjure::editor::ui {
             }
             const bool partner = joint && field.name == "other";
             if (partner && object.root()["other"].is_null()) {
-                context.label = object.root()["toWorld"].as_bool() ? "Other (World)" : "Other (Missing)";
+                context.missingObject = !object.root()["toWorld"].as_bool();
+                context.label = context.missingObject ? "Other (Missing)" : "Other (World)";
             }
             context.help = help::field_text(type, field);
             context.assetType = field.assetType;
@@ -1864,7 +1974,7 @@ namespace conjure::editor::ui {
         props.defaultOpen = true;
         return draw_group(nullptr, props, value, known.readOnly, walk, [&]() {
             return draw_json_members(label, value, known, walk);
-        });
+        }, known.list && known.kind == field_kind::ENTITY);
     }
 
     bool property_drawer_registry::draw_group(
@@ -1873,7 +1983,8 @@ namespace conjure::editor::ui {
       core::json::document &value,
       bool readOnly,
       field_walk &walk,
-      const std::function<bool()> &body
+      const std::function<bool()> &body,
+      bool appendObjects
     ) const {
         const property_field_marks marks = walk.marks_of(field, true);
         props.marks = marks.marks;
@@ -1888,6 +1999,13 @@ namespace conjure::editor::ui {
             walk.pin_pressed(field, true);
         }
         bool changed = group.open() && body();
+        if (appendObjects && !readOnly && value.root().is_array() &&
+            (walk.values == nullptr || !walk.values->disableFields)) {
+            if (const auto added = dropped_object(walk.objects, group.header())) {
+                value.push_back(added->handle);
+                changed = true;
+            }
+        }
         if (answer.value.has_value()) {
             value = std::move(*answer.value);
             changed = true;
@@ -1907,8 +2025,16 @@ namespace conjure::editor::ui {
         // Keyed by its pointer, unique in the section; the label where the walk starts at the component's root.
         const std::string_view key = walk.pointer.empty() ? std::string_view(context.label) : walk.pointer;
         context.name = walk.field_name();
+        if (kind == field_kind::ENTITY) {
+            context.objects = walk.objects;
+            context.missingObject = context.missingObject ||
+              std::ranges::find(walk.missingObjects, walk.pointer) != walk.missingObjects.end();
+        }
         const property_row_reply reply =
           draw_row_with(*walk.section, key, kind, context, value, marks, walk.valueScope, module, &walk);
+        if (reply.changed && kind == field_kind::ENTITY && walk.objects != nullptr) {
+            walk.objects->edited = true;
+        }
         if (reply.pinPressed) {
             walk.pin_pressed(field, false, reply.pinComponent);
         }

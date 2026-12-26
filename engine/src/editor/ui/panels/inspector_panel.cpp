@@ -17,6 +17,7 @@
 #include "conjure/editor/play_controller.h"
 #include "conjure/editor/play_edit_log.h"
 #include "conjure/editor/selection_set.h"
+#include "conjure/editor/ui/panels/hierarchy_panel.h"
 
 #include "conjure/assets/asset_database.h"
 #include "conjure/assets/asset_slot.h"
@@ -51,6 +52,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -288,8 +290,7 @@ namespace conjure::editor::ui {
         /// script holds every field of its class), with it every field of the class, at the class default where the
         /// entry holds none or one that does not fit. A field with [HideInInspector] is never listed; a held one the
         /// class does not have is, and all of them are without a class. The class's fields come in the order of its C#
-        /// code, base classes first (#432), then the others by name. A default that names an entity is read only (an
-        /// entity's number means nothing to a person), and so is a field whose default is not known.
+        /// code, base classes first (#432), then the others by name. Unknown defaults remain read-only.
         /// </summary>
         [[nodiscard]] script_rows script_rows_of(
           const scripting::script_class_info *type,
@@ -326,11 +327,6 @@ namespace conjure::editor::ui {
                     continue;
                 }
                 rows.shown.set(name, scripting::field_numbers(*field, value));
-                const bool list = field->kind == scripting::script_field_kind::LIST;
-                const bool entity = (list ? field->elementKind : field->kind) == scripting::script_field_kind::ENTITY;
-                if (entity && !scripting::is_value_compatible(field->kind, field->elementKind, held)) {
-                    rows.readOnly.push_back(name);
-                }
             }
             return rows;
         }
@@ -381,8 +377,10 @@ namespace conjure::editor::ui {
                 case scripting::script_field_kind::INT32:
                     known.kind = core::reflect::field_kind::I32;
                     break;
-                case scripting::script_field_kind::INT64:
                 case scripting::script_field_kind::ENTITY:
+                    known.kind = core::reflect::field_kind::ENTITY;
+                    break;
+                case scripting::script_field_kind::INT64:
                     known.kind = core::reflect::field_kind::I64;
                     break;
                 case scripting::script_field_kind::ASSET:
@@ -992,6 +990,101 @@ namespace conjure::editor::ui {
         }
 
         /// <summary>
+        /// Both the row at rest and the open list use the Hierarchy's icon precedence.
+        /// </summary>
+        [[nodiscard]] std::optional<object_choice> object_in_scene(
+          const editor_context &context,
+          const hierarchy_panel::icon_components &icons,
+          u64 handle,
+          std::string_view expected
+        ) {
+            const scene::scene &scene = context.scene();
+            ecs::entity target = ecs::entity::from_u64(handle);
+            if (target.is_null()) {
+                const auto guid = core::uuid::parse(expected);
+                if (!guid || guid->is_null()) {
+                    return std::nullopt;
+                }
+                target = scene.find_guid(*guid);
+            }
+            if (!scene.contains(target)) {
+                return std::nullopt;
+            }
+            const auto guid = scene.guid_of(target);
+            if (!guid || (!expected.empty() && core::uuid::parse(expected) != guid)) {
+                return std::nullopt;
+            }
+            hierarchy_row row = {};
+            row.entity = target;
+            if (!scene.tree().children_of(target).empty()) {
+                row.flags |= hierarchy_row_flags::HAS_CHILDREN;
+            }
+            if (scene.world().has_raw(target, scene.ids().prefabInstance)) {
+                row.flags |= hierarchy_row_flags::PREFAB_INSTANCE;
+            }
+            auto icon = hierarchy_panel::type_icon(context, row, icons);
+            const auto name = scene.name_of(target).view();
+            return object_choice{
+              .handle = target.to_u64(),
+              .guid = guid->to_string(),
+              .name = name.empty() ? "Unnamed" : std::string(name),
+              .icon = icon.empty() ? "component.transform" : icon,
+            };
+        }
+
+        /// <summary>
+        /// Unfiltered scene order includes children of closed groups. Build paths only for ambiguous names.
+        /// </summary>
+        [[nodiscard]] std::vector<object_choice> object_list_for(
+          const scene::scene &scene,
+          const object_source &source
+        ) {
+            std::vector<object_choice> options = {};
+            for (const auto &root : scene.roots()) {
+                scene.tree().for_each_in_subtree(root.entity, [&](ecs::entity item) {
+                    if (auto choice = source.resolve(item.to_u64(), {})) {
+                        options.push_back(std::move(*choice));
+                    }
+                });
+            }
+            std::unordered_map<std::string_view, usize> counts = {};
+            for (const auto &option : options) {
+                ++counts[option.name];
+            }
+            struct occurrence {
+                usize count = 0;
+                usize ordinal = 0;
+            };
+            std::unordered_map<std::string_view, std::unordered_map<std::string, occurrence>> namesakes = {};
+            for (auto &option : options) {
+                if (counts[option.name] == 1) {
+                    continue;
+                }
+                auto parent = scene.tree().parent_of(ecs::entity::from_u64(option.handle));
+                while (!parent.is_null()) {
+                    const auto name = scene.name_of(parent).view();
+                    if (!option.parent.empty()) {
+                        option.parent.insert(0, " / ");
+                    }
+                    option.parent.insert(0, name.empty() ? std::string_view("Unnamed") : name);
+                    parent = scene.tree().parent_of(parent);
+                }
+                ++namesakes[option.name][option.parent].count;
+            }
+            // Identical paths (including roots) keep their original order, even when search hides a sibling.
+            for (auto &option : options) {
+                const auto group = namesakes.find(option.name);
+                if (group != namesakes.end()) {
+                    auto &same = group->second[option.parent];
+                    if (same.count > 1) {
+                        option.parent += std::format("{}({})", option.parent.empty() ? "" : " ", ++same.ordinal);
+                    }
+                }
+            }
+            return options;
+        }
+
+        /// <summary>
         /// Names an asset reference by the file name of its asset path ("crate.png" of "textures/crate.png"), from the
         /// asset database; nullopt for a guid it does not know, or without one (editor UX round 2, item 13).
         /// </summary>
@@ -1110,6 +1203,16 @@ namespace conjure::editor::ui {
             show_nothing("The selected entity no longer exists.");
             return;
         }
+        const auto moment = context.moment();
+        mObjects.scene = moment.generation;
+        mObjects.play = moment.playStateChanges;
+        mObjects.revision = context.revision();
+        mObjects.resolve = [&context, icons = hierarchy_panel::icon_components_of(context)](
+          u64 handle, std::string_view expected
+        ) {
+            return object_in_scene(context, icons, handle, expected);
+        };
+        mObjects.list = [&scene, this] { return object_list_for(scene, mObjects); };
         refresh_marker_key(context, primary);
         // Pins exist only while playing or paused (3.13): the section headers show theirs then.
         kit::property_grid grid(
@@ -1132,6 +1235,8 @@ namespace conjure::editor::ui {
             ++mComponentsDrawn;
         }
         draw_add_component(context, grid, primary);
+        mObjects.resolve = {};
+        mObjects.list = {};
         mClipKinds->end(context);
     }
 
@@ -1742,7 +1847,8 @@ namespace conjure::editor::ui {
         if (!group.open()) {
             return;
         }
-        core::result<core::json::document> value = access::read_component(scene, entity, id.value());
+        std::vector<std::string> missingObjects = {};
+        auto value = access::read_component(scene, entity, id.value(), &missingObjects);
         if (!value.has_value()) {
             section.note(support::error_text(value.get_error()), kit::colour_token::ERR);
             return;
@@ -1757,6 +1863,8 @@ namespace conjure::editor::ui {
         // The section holds several components, so a copied name says which one: "parent.value", as "layer.index".
         walk.nameBase = typeName.substr(0, typeName.rfind('.'));
         walk.entityName = &entityName;
+        walk.objects = &mObjects;
+        walk.missingObjects = missingObjects;
         walk.valueScope = valueScope;
         core::json::document shown = value.value();
         const ecs::component_info &info = context.components().info(id.value());
@@ -1870,9 +1978,10 @@ namespace conjure::editor::ui {
         const bool playing = !context.play().is_editing();
         // Only an open section reads its component (a collapsed one is read for its change marker alone).
         const bool predictedOpen = grid.section_open(key, true);
+        std::vector<std::string> missingObjects = {};
         core::result<core::json::document> value = core::json::document::object();
         if (predictedOpen) {
-            value = access::read_component(scene, entity, id.value());
+            value = access::read_component(scene, entity, id.value(), &missingObjects);
         }
         const bool pinnable = playing && pinnable_component(scene, id.value());
         const pin_state entityState = playing ? entity_pin_state(context, guid) : pin_state::OFF;
@@ -1918,7 +2027,7 @@ namespace conjure::editor::ui {
 #endif
         if (!predictedOpen) {
             // Opened by a click on its header in this frame.
-            value = access::read_component(scene, entity, id.value());
+            value = access::read_component(scene, entity, id.value(), &missingObjects);
         }
         if (!value.has_value()) {
             section.note(support::error_text(value.get_error()), kit::colour_token::ERR);
@@ -1969,6 +2078,8 @@ namespace conjure::editor::ui {
         walk.basePath = typeName;
         walk.marks = playing ? &marks : nullptr;
         walk.entityName = &entityName;
+        walk.objects = &mObjects;
+        walk.missingObjects = missingObjects;
         // Editor UX round 2, item 13: asset ids follow the guid, shown in Advanced; outside it an asset's name.
         walk.assetName = mAdvanced ? nullptr : &assetName;
         walk.assetKind = &assetKind;
@@ -2001,6 +2112,7 @@ namespace conjure::editor::ui {
         walk.values = &values;
 
         core::json::document edited = live;
+        mObjects.edited = false;
         bool changed = false;
         // Edits during play are allowed on purpose: the dispatcher executes them against the live scene without
         // recording them (play.stop restores the snapshot) and warns once with UNRECORDED_PLAY_EDIT.
@@ -2016,7 +2128,7 @@ namespace conjure::editor::ui {
               context,
               "component.set",
               core::json::object({{"entity", guid.to_string()}, {"path", std::string(typeName)}, {"value", edited}}),
-              support::coalesce_key(guid.to_string(), typeName)
+              mObjects.edited ? 0 : support::coalesce_key(guid.to_string(), typeName)
             );
         }
     }
@@ -2178,8 +2290,20 @@ namespace conjure::editor::ui {
                 continue;
             }
             core::json::document fields = rows.shown;
-            const json_member_fn member = [&rows, type](std::string_view name) {
-                json_member_info known = script_member_info(type != nullptr ? type->find_field(name) : nullptr);
+            const json_member_fn member = [&rows, type, entry](std::string_view name) {
+                const auto *field = type != nullptr ? type->find_field(name) : nullptr;
+                json_member_info known = script_member_info(field);
+                if (field == nullptr) {
+                    // With a missing class, only explicit link metadata distinguishes a handle from a long.
+                    for (const auto marked : entry["entityFields"]) {
+                        if (marked.as_string() == name) {
+                            known.kind = core::reflect::field_kind::ENTITY;
+                            known.list = rows.shown.root()[name].is_array();
+                            known.readOnly = true;
+                            break;
+                        }
+                    }
+                }
                 known.readOnly = known.readOnly || std::ranges::find(rows.readOnly, name) != rows.readOnly.end();
                 return known;
             };
@@ -2217,6 +2341,7 @@ namespace conjure::editor::ui {
             walk.basePointer = fieldsPointer;
             walk.marks = playing ? &marks : nullptr;
             walk.entityName = &entityName;
+            walk.objects = &mObjects;
             walk.assetName = mAdvanced ? nullptr : &assetName;
             walk.assetKind = &assetKind;
             walk.assetParts = &mPartSource;
@@ -2233,6 +2358,22 @@ namespace conjure::editor::ui {
                 const scripting::script_field_info *declared = type != nullptr ? type->find_field(name) : nullptr;
                 if (declared == nullptr) {
                     return rows.shown.at_pointer(place).type() == pasted.type();
+                }
+                using kind = scripting::script_field_kind;
+                const auto element = declared->kind == kind::LIST ? declared->elementKind : declared->kind;
+                if (element == kind::ENTITY) {
+                    // Check only the pasted part. A sibling may be missing until the user undoes a deletion.
+                    const auto valid = [&scene](const core::json::value &item) {
+                        const u64 packed = item.as_u64(std::numeric_limits<u64>::max());
+                        return item.is_integer() && (packed == 0 || scene.contains(ecs::entity::from_u64(packed)));
+                    };
+                    if (pasted.is_array()) {
+                        if (!std::all_of(pasted.begin(), pasted.end(), valid)) {
+                            return false;
+                        }
+                    } else if (!valid(pasted)) {
+                        return false;
+                    }
                 }
                 core::json::document next = rows.shown;
                 return next.set_pointer(place, pasted) && fits_script_field(*declared, next.root()[name]);
@@ -2258,7 +2399,7 @@ namespace conjure::editor::ui {
                     if (declared != nullptr) {
                         using kind = scripting::script_field_kind;
                         const auto element = declared->kind == kind::LIST ? declared->elementKind : declared->kind;
-                        discrete = discrete || element == kind::ENUM;
+                        discrete = discrete || element == kind::ENUM || element == kind::ENTITY;
                     }
                     if (reset && !playing && same_json_value(field.item, defaults.root()[field.key])) {
                         // Back to the code's value: the entity holds none of its own, so it follows the code again. A

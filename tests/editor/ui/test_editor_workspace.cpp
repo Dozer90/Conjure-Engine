@@ -8603,6 +8603,183 @@ TEST_SUITE("editor/ui/editor_workspace") {
         (void) editor.ok("play.stop");
     }
 
+    void register_route_class(editor_test::headless_editor &editor) {
+        auto &runtime = CONJURE_REQUIRE_NOT_NULL(editor.context().scripting());
+        scripting::script_class_info type = {};
+        type.fullName = "Game.Route";
+        type.hash = scripting::script_name_hash(type.fullName);
+        scripting::script_field_info stops = {};
+        stops.name = "Stops";
+        stops.hash = scripting::script_name_hash(stops.name);
+        stops.kind = scripting::script_field_kind::LIST;
+        stops.elementKind = scripting::script_field_kind::ENTITY;
+        stops.defaultValue = core::json::document::array();
+        type.fields.push_back(std::move(stops));
+        auto &classes = runtime.classes_mutable();
+        classes.begin_staging();
+        CONJURE_REQUIRE_OK(classes.stage_class(type));
+        classes.commit_staging();
+    }
+
+    TEST_CASE("editor_workspace - revealing a self reference scrolls back to the selected object") {
+        editor_test::headless_editor editor = {};
+        register_route_class(editor);
+        for (int index = 0; index < 100; ++index) {
+            (void) editor.create_entity(std::format("Station {}", index));
+        }
+        const auto owner = editor.create_entity("Terminus");
+        const auto guid = core::uuid::parse(owner).value();
+        const u64 self = editor.scene().find_guid(guid).to_u64();
+        (void) editor.ok("script.attach", core::json::object({{"entity", owner}, {"className", "Game.Route"}}));
+        (void) editor.ok("component.set", core::json::object({
+          {"entity", owner}, {"path", "script.scripts[0].fields"},
+          {"value", core::json::object({{"Stops", core::json::array({self})}})},
+        }));
+        select_only(editor, owner);
+        imgui_frame_scope scope(math::vec2(1600.0f, 1200.0f));
+        editor_test::ui_kit uiKit;
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        const auto frame = [&] { draw_frame(editor, workspace, scope); };
+        const auto &record = uiKit.kit().record();
+        const auto tree = [&]() -> ImGuiWindow * {
+            if (const auto *item = record.find(hierarchy_panel::TREE_KEY)) {
+                for (auto *window : ImGui::GetCurrentContext()->Windows) {
+                    if (window->ChildId == item->id && (window->Flags & ImGuiWindowFlags_ChildWindow) != 0) {
+                        return window;
+                    }
+                }
+            }
+            return nullptr;
+        };
+        REQUIRE(editor_test::step_until(frame, [&] { return tree() != nullptr && tree()->Scroll.y > 0.0f; }));
+        for (u32 index = 0; index <= hierarchy_panel::REVEAL_FRAMES; ++index) {
+            frame();
+        }
+        REQUIRE(tree() != nullptr);
+        ImGui::SetScrollY(tree(), 0.0f);
+        frame();
+        frame();
+        REQUIRE(tree() != nullptr);
+        REQUIRE(tree()->Scroll.y == 0.0f);
+        REQUIRE(editor.context().selection().primary() == guid);
+        const auto items = record.items();
+        const auto link = std::ranges::find_if(items, [&](const kit::record_item &item) {
+            return item.kind == kit::widget_kind::DROPDOWN &&
+              record.text_of(item).find("Terminus") != std::string_view::npos;
+        });
+        REQUIRE(link != items.end());
+        const math::vec2 name(link->bounds.min.x + 35.0f, link->bounds.centre().y);
+        scope.set_mouse(name, false);
+        frame();
+        scope.set_mouse(name, true);
+        frame();
+        scope.set_mouse(name, false);
+        frame();
+        REQUIRE(editor_test::step_until(frame, [&] { return tree() != nullptr && tree()->Scroll.y > 0.0f; }));
+        CHECK(editor.context().selection().primary() == guid);
+    }
+
+    TEST_CASE("editor_workspace - Hierarchy drag appends once to an empty script list and its name reveals the row") {
+        editor_test::headless_editor editor = {};
+        register_route_class(editor);
+        const auto owner = editor.create_entity("Bus");
+        const auto stop = editor.create_entity("Station");
+        (void) editor.ok("script.attach", core::json::object({{"entity", owner}, {"className", "Game.Route"}}));
+        select_only(editor, owner);
+        imgui_frame_scope scope(math::vec2(1600.0f, 1200.0f));
+        editor_test::ui_kit uiKit;
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        const auto frame = [&] { draw_frame(editor, workspace, scope); };
+        const auto &record = uiKit.kit().record();
+        const auto control = [&](kit::widget_kind kind, std::string_view text = "Station") -> const kit::record_item * {
+            for (const auto &item : record.items()) {
+                if (item.kind == kind && record.text_of(item).find(text) != std::string_view::npos) {
+                    return &item;
+                }
+            }
+            return nullptr;
+        };
+        constexpr std::string_view LIST = "/scripts/0/fields/Stops";
+        REQUIRE(editor_test::step_until(frame, [&] {
+            return record.find(LIST) != nullptr && control(kit::widget_kind::TREE_ROW) != nullptr;
+        }));
+        frame();
+        const auto source = CONJURE_REQUIRE_NOT_NULL(control(kit::widget_kind::TREE_ROW)).bounds.centre();
+        const auto heading = CONJURE_REQUIRE_NOT_NULL(record.find(LIST)).bounds.centre();
+        const auto move = [&](math::vec2 point, bool down) {
+            scope.set_mouse(point, down);
+            frame();
+        };
+        const auto drag = [&](math::vec2 from, math::vec2 to) {
+            const usize initial = editor.context().undo().size();
+            move(from, false);
+            move(from, true);
+            move(from + math::vec2(12.0f, 0.0f), true);
+            move(to, true);
+            move(to, true);
+            CHECK(editor.context().undo().size() == initial);
+            move(to, false);
+            move(to, false);
+        };
+        const usize before = editor.context().undo().size();
+        bool collapsed = false;
+        SUBCASE("dropping on a collapsed heading still appends") {
+            collapsed = true;
+            ImGui::ActivateItemByID(CONJURE_REQUIRE_NOT_NULL(record.find(LIST)).id);
+            frame();
+            frame();
+        }
+        drag(source, heading);
+        const auto script = editor.ok("component.get", core::json::object({{"entity", owner}, {"path", "script"}}));
+        const auto list = script.root()["value"]["scripts"][0]["fields"]["Stops"];
+        REQUIRE(list.size() == 1);
+        const auto guid = core::uuid::parse(stop).value();
+        CHECK(list[0].as_u64() == editor.scene().find_guid(guid).to_u64());
+        CHECK(editor.context().undo().size() == before + 1);
+        if (collapsed) {
+            CHECK(record.find("/scripts/0/fields/Stops/0") == nullptr);
+            ImGui::ActivateItemByID(CONJURE_REQUIRE_NOT_NULL(record.find(LIST)).id);
+            frame();
+            frame();
+        }
+        SUBCASE("dropping on the field replaces it and keeps the count") {
+            const auto bus = CONJURE_REQUIRE_NOT_NULL(control(kit::widget_kind::TREE_ROW, "Bus")).bounds.centre();
+            const auto field = CONJURE_REQUIRE_NOT_NULL(control(kit::widget_kind::DROPDOWN)).bounds.centre();
+            drag(bus, field);
+            const auto got = editor.ok("component.get", core::json::object({{"entity", owner}, {"path", "script"}}));
+            const auto edited = got.root()["value"]["scripts"][0]["fields"]["Stops"];
+            REQUIRE(edited.size() == 1);
+            CHECK(edited[0].as_u64() == editor.scene().find_guid(core::uuid::parse(owner).value()).to_u64());
+            CHECK(editor.context().undo().size() == before + 2);
+            (void) editor.ok("history.undo");
+            frame();
+            CHECK(control(kit::widget_kind::DROPDOWN) != nullptr);
+        }
+        SUBCASE("the Hierarchy is closed") {
+            REQUIRE(workspace.close_panel("hierarchy"));
+        }
+        SUBCASE("the filter hides the target") {
+            auto *panel = dynamic_cast<hierarchy_panel *>(workspace.find_panel("hierarchy"));
+            CONJURE_REQUIRE_NOT_NULL(panel).cache().set_filter("Bus");
+        }
+        frame();
+        const usize beforeReveal = editor.context().undo().size();
+        const auto slot = CONJURE_REQUIRE_NOT_NULL(control(kit::widget_kind::DROPDOWN)).bounds;
+        const math::vec2 name(slot.min.x + 35.0f, slot.centre().y);
+        move(name, false);
+        move(name, true);
+        move(name, false);
+        frame();
+        CHECK(editor.context().selection().primary() == guid);
+        CHECK(editor.context().selection().contains(editor.scene().find_guid(guid)));
+        auto &shown = CONJURE_REQUIRE_NOT_NULL(dynamic_cast<hierarchy_panel *>(workspace.find_panel("hierarchy")));
+        CHECK(shown.is_open());
+        CHECK(shown.cache().filter().empty());
+        CHECK(editor.context().undo().size() == beforeReveal);
+    }
+
     TEST_CASE("editor_workspace - Attach script lists the runtime's loaded classes with the project's, each once "
       "[scripting]") {
         constexpr const char *ATTACH_DIALOG = "attach_script";

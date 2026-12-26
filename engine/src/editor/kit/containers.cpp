@@ -3217,6 +3217,7 @@ namespace conjure::editor::kit {
         const f32 indent = section.indent();
         rect area = section.take_line(tokens.px(metric::ROW));
         area.min.x = section.mBodyLeft;
+        mHeader = area;
         property_row_slots slots = row_slots(area, tokens, section.mLabelWidth);
         const rect labelColumn = slots.label;
         slots.label.min.x = std::min(slots.label.min.x + indent, slots.label.max.x);

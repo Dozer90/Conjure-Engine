@@ -857,6 +857,12 @@ The shell after editor UX round 2 (2026-12-09):
   ruled grips in their headers, and the Console and AI session columns by the rules between them, all in line2.
   Script enums and their list elements use the class's signed values. Flag checkboxes preserve unnamed bits.
   Each choice gets a separate Undo step. Missing enum metadata leaves the field read-only.
+  Entity rows show the object's icon and name, None, or Missing Object. A click on the name reveals it in the
+  Hierarchy. The chevron opens a searchable scene list. Drop a Hierarchy row on an editable link to replace
+  it or on a script list heading to append. Fixed arrays keep their length. Only the Inspector requests the
+  missing field paths alongside the normal GUID or null representation of reflected components.
+  Each opening builds one snapshot. Duplicate names show their parent paths, with numbers in tree order
+  when those paths also match. An explicit reveal scrolls even when the object is already selected.
 - Console Auto-scroll uses the kit's following list. It keeps the newest row visible as the panel grows or
   returns from a hidden tab. Scrolling up pauses it until the reader returns to the bottom.
 - Shading > Match game exposure is on by default and saved with the user's view preferences.

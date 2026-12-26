@@ -1807,6 +1807,7 @@ namespace conjure::editor::kit {
     class CONJURE_API property_group final {
         private:
             property_section *mSection = nullptr;
+            rect mHeader = {};
             std::optional<math::vec2> mAltPinAt = std::nullopt;
             bool mOpen = false;
             bool mPinPressed = false;
@@ -1831,6 +1832,13 @@ namespace conjure::editor::kit {
             property_group &operator=(property_group &&) = delete;
 
         public:
+            /// <summary>
+            /// The group's heading, including when collapsed, for drops that add an element.
+            /// </summary>
+            [[nodiscard]] const rect &header() const noexcept {
+                return mHeader;
+            }
+
             /// <summary>
             /// True while the group is open: submit its rows then.
             /// </summary>

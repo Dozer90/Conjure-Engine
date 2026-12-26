@@ -171,7 +171,7 @@ namespace conjure::editor::kit {
             {"direction", ENUM, "vertical", SEPARATOR_DIRECTIONS, FIXED, "A 1 x 20 line between controls, or a rule."},
         }};
 
-        constexpr std::array<prop_desc, 8> DROPDOWN_PROPS = {{
+        constexpr std::array<prop_desc, 9> DROPDOWN_PROPS = {{
             {"label", STRING, "", {}, BOUND, "The label (button look)."},
             {"value", STRING, "", {}, BOUND, "The current value: the muted detail, or the field's text."},
             {"look", ENUM, "button", DROPDOWN_LOOKS, FIXED, "A value button, or a field in a property row."},
@@ -180,6 +180,7 @@ namespace conjure::editor::kit {
             {"fill", BOOL, "false", {}, FIXED, "Takes the width left on the line (a field always does)."},
             {"marks", FLAGS, "none", FIELD_MARK_BITS, BOUND, "A field's marks (field look only)."},
             {"placeholder", BOOL, "false", {}, BOUND, "The value is a hint, in faint (field look only)."},
+            {"icon", ICON, "", {}, BOUND, "The value's leading icon (field look only); none when empty."},
         }};
 
         constexpr std::array<prop_desc, 3> PROGRESS_PROPS = {{

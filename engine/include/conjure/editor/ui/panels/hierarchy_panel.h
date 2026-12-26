@@ -100,6 +100,9 @@ namespace conjure::editor::ui {
                                                         // the tree has drawn the row in REVEAL_FRAMES frames
             core::uuid mMenuGuid = {};                  // the entity the context menu acts on
             scene_moment mMenuMoment = {};
+            scene_moment mDragMoment = {};
+            core::uuid mDragHolder = {};
+            u32 mDragTree = 0;
             kit::rect mMenuAnchor = {};                 // where the context menu opens
             u64 mSeenRevision = 0;
             usize mRenameRow = 0;                       // the renamed entity's cache row, as of mRenameRebuild

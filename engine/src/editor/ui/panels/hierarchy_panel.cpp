@@ -285,6 +285,7 @@ namespace conjure::editor::ui {
 
     void hierarchy_panel::reveal_created(editor_context &context) {
         mSelectedHere = false;
+        mLastPrimary = {};  // An explicit reveal also scrolls back to an unchanged selection.
         mAnchor = context.selection().primary();
         reveal_rows(context);
     }
@@ -535,6 +536,14 @@ namespace conjure::editor::ui {
 
         if (revealRow != kit::NO_VIEW_ROW && mRevealFrames == 0) {
             mScrollTarget = {};
+        }
+        // Keep the original scene and inspected object for the entire gesture, including its release.
+        if (!tree.drag_key().has_value()) {
+            mDragTree = 0;
+        } else if (mDragTree == 0) {
+            mDragTree = tree.source_id();
+            mDragHolder = context.selection().primary();
+            mDragMoment = context.moment();
         }
         events = tree.events();
         keys = tree.has_keyboard();
