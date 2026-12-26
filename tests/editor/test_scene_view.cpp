@@ -18,9 +18,11 @@
 #include "conjure/editor/editor_context.h"
 #include "conjure/editor/protocol/protocol_message.h"
 #include "conjure/editor/screenshot_service.h"
+#include "conjure/editor/user_settings.h"
 #include "conjure/engine/application.h"
 #include "conjure/engine/aspect_ratio.h"
 #include "conjure/engine/engine_config.h"
+#include "conjure/engine/engine_context.h"
 #include "conjure/engine/game_screen.h"
 #include "conjure/engine/ui_event_router.h"
 #include "conjure/platform/window.h"
@@ -650,6 +652,95 @@ TEST_SUITE("editor/scene_view") {
         CHECK(on.value().entity == editor.scene().find_guid(core::uuid::parse(off).value()));
         CHECK(on.value().examined == 3);
         (void) side;
+    }
+
+    TEST_CASE("regression - #435 Scene and editor captures follow only the main camera's resolved exposure") {
+        editor_test::headless_editor editor = {};
+        auto &context = editor.context();
+        (void) editor.ok("view.set_mode", core::json::object({{"mode", "3d"}}));
+        auto &defaults = CONJURE_REQUIRE_NOT_NULL(context.engine_context().renderDefaults);
+        auto project = defaults.get();
+        project.postProcess.exposure = renderer::exposure_mode::MANUAL;
+        project.postProcess.manualEv100 = 3.0f;
+        project.postProcess.bloomIntensity = 0.25f;
+        defaults.set(project);
+        screenshot_request request = {};
+        request.camera = "editor";
+        request.debugView = "lit";
+        const auto picture = [&] {
+            const auto view = scene_panel_view(context, {}, context.current_shading_mode());
+            const auto capture = screenshot_view(context, request, {});
+            CONJURE_REQUIRE_OK(capture);
+            check_same_settings(view, capture.value());
+            return view;
+        };
+        constexpr auto INHERIT = renderer::view_settings_override_flags::NONE;
+        CHECK(picture().settingsOverride == INHERIT);
+        const auto side = add_camera(editor, "Side", core::json::object({{"priority", 12}}), math::vec3(1.0f));
+        add_overrides(editor, side);
+        const auto main = add_camera(editor, "Main", core::json::object({{"isMain", true}}), math::vec3(0.0f));
+        editor.pump(2);
+        // The main camera inherits the project, even though the other camera has an override.
+        CHECK(picture().settingsOverride == INHERIT);
+        add_overrides(editor, main);
+        const auto mainEntity = entity_of(editor, main);
+        const auto postId = context.components().find(core::string_id(renderer::POST_PROCESS_COMPONENT_TYPE_NAME));
+        auto &post = CONJURE_REQUIRE_NOT_NULL(
+          static_cast<renderer::post_process_component *>(context.world().get_raw(mainEntity, postId, true))
+        );
+        post.postProcess.exposure = renderer::exposure_mode::MANUAL;
+        post.postProcess.manualEv100 = 8.0f;
+        post.postProcess.exposureCompensation = 1.5f;
+        post.postProcess.minEv100 = -4.0f;
+        post.postProcess.maxEv100 = 12.0f;
+        post.postProcess.adaptationSpeedUp = 6.0f;
+        post.postProcess.adaptationSpeedDown = 4.0f;
+        const auto manual = picture();
+        CHECK(manual.settingsOverride == renderer::view_settings_override_flags::POST_PROCESS);
+        CHECK(manual.postProcess.exposure == renderer::exposure_mode::MANUAL);
+        CHECK(manual.postProcess.manualEv100 == 8.0f);
+        CHECK(manual.postProcess.bloomIntensity == 0.25f);
+        CHECK(manual.postProcess.tonemap == project.postProcess.tonemap);
+        CHECK(manual.ssao == renderer::ssao_settings{});
+        // No pump or camera reselection between these edits.
+        post.postProcess.exposure = renderer::exposure_mode::AUTOMATIC;
+        post.postProcess.manualEv100 = 9.0f;
+        const auto automatic = picture();
+        CHECK(automatic.postProcess.exposure == renderer::exposure_mode::AUTOMATIC);
+        CHECK(automatic.postProcess.manualEv100 == 9.0f);
+        CHECK(automatic.postProcess.exposureCompensation == 1.5f);
+        CHECK(automatic.postProcess.minEv100 == -4.0f);
+        CHECK(automatic.postProcess.maxEv100 == 12.0f);
+        CHECK(automatic.postProcess.adaptationSpeedUp == 6.0f);
+        CHECK(automatic.postProcess.adaptationSpeedDown == 4.0f);
+        context.user_settings().matchGameExposure = false;
+        CHECK(picture().settingsOverride == INHERIT);
+        context.user_settings().matchGameExposure = true;
+        (void) editor.ok("component.set", core::json::object({
+          {"entity", main}, {"path", "camera.postProcess"}, {"value", false},
+        }));
+        CHECK(picture().settingsOverride == INHERIT);
+        (void) editor.ok("history.undo");
+        const auto layer = editor.create_entity("Layer");
+        (void) editor.ok("component.add", core::json::object({
+          {"entity", layer}, {"type", "render_settings"},
+          {"value", core::json::object({
+             {"overridePostProcess", true}, {"postProcess", core::json::object({{"bloomIntensity", 0.75}})},
+           })},
+        }));
+        const auto layered = picture();
+        CHECK(layered.postProcess.exposureCompensation == 1.5f);
+        CHECK(layered.postProcess.bloomIntensity == 0.75f);
+        const auto diagnostic = editor.ok("render.resolved_settings");
+        CHECK(diagnostic.root()["sources"]["postProcess"].as_string() == "scene");
+        CHECK(diagnostic.root()["settings"]["postProcess"]["exposureCompensation"].as_f32() == 0.0f);
+        request.debugView = "ambient_occlusion";
+        (void) editor.ok("view.set_debug_view", core::json::object({{"mode", request.debugView}}));
+        CHECK(picture().settingsOverride == INHERIT);
+        request.debugView = "lit";
+        (void) editor.ok("view.set_debug_view", core::json::object({{"mode", request.debugView}}));
+        (void) editor.ok("view.set_mode", core::json::object({{"mode", "2d"}}));
+        CHECK(picture().settingsOverride == INHERIT);
     }
 
     TEST_CASE("game_camera - resolve_camera's game without an error, nothing allocated with a camera or without one") {

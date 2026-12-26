@@ -21,16 +21,19 @@
 #include "conjure/editor/kit/popups.h"
 #include "conjure/editor/kit/views.h"
 #include "conjure/editor/kit/widget.h"
+#include "conjure/editor/log_category.h"
 #include "conjure/editor/picker.h"
 #include "conjure/editor/play_controller.h"
 #include "conjure/editor/selection_set.h"
 #include "conjure/editor/theme.h"
 #include "conjure/editor/theme_library.h"
 #include "conjure/editor/ui/gizmo_controller.h"
+#include "conjure/editor/user_settings.h"
 
 #include "conjure/core/bit_vector.h"
 #include "conjure/core/image.h"
 #include "conjure/core/json/document.h"
+#include "conjure/core/log.h"
 #include "conjure/core/uuid.h"
 #include "conjure/ecs/world.h"
 #include "conjure/engine/application.h"
@@ -770,14 +773,9 @@ namespace conjure::editor::ui {
             return;
         }
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
-        const bool twoD = context.current_view_mode() == editor_context::view_mode::TWO_D;
-        // The panel paints its themed backdrop and the grid under the picture, so the picture keeps the scene's
-        // coverage as alpha instead of the Scene view's opaque grey, which view.screenshot keeps (04_editor.md 3.15).
-        renderer::render_view view = make_editor_camera_view(context.camera(), {}, !twoD);
+        // The Scene panel keeps coverage for the theme and grid where an editor capture shows opaque grey.
+        auto view = scene_panel_view(context, {}, context.current_shading_mode());
         view.flags |= renderer::view_flags::KEEP_COVERAGE_ALPHA;
-        // In the shading the strip's Shaded menu chose (view.set_debug_view): the ambient-occlusion term alone, for
-        // tuning SSAO, or the lit scene.
-        apply_debug_view(view, context.current_shading_mode());
         // The box preview replaces the selection even on the frame it crosses the drag threshold. Its
         // candidates are gathered when the panel draws, too late to take the silhouettes out of this view.
         bool preview = is_drawing_box();
@@ -1198,6 +1196,26 @@ namespace conjure::editor::ui {
         if (kit::menu_item(AMBIENT_OCCLUSION_ITEM, {.label = AMBIENT_OCCLUSION_ITEM, .checked = occlusion})) {
             const editor_context::shading_mode chosen = editor_context::shading_mode::AMBIENT_OCCLUSION;
             support::fire_command(context, "view.set_debug_view", core::json::object({{"mode", to_string(chosen)}}));
+        }
+        kit::menu_separator();
+        const bool match = context.user_settings().matchGameExposure;
+        if (!kit::menu_item("match_exposure", {.label = "Match game exposure", .checked = match})) {
+            return;
+        }
+        context.user_settings().matchGameExposure = !match;
+        if (!context.keeps_column_widths()) {
+            return;
+        }
+        const auto &folder = context.user_config_directory();
+        const auto written = update_user_settings(folder, [match](editor_user_settings &state) {
+            state.matchGameExposure = !match;
+        });
+        if (!written.has_value() && !folder.empty() && !std::exchange(mExposureSaveWarned, true)) {
+            CONJURE_LOG_WARN(
+              LOG_EDITOR,
+              "Could not save the Scene exposure preference ({}). It lasts this session.",
+              written.get_error().to_string()
+            );
         }
     }
 

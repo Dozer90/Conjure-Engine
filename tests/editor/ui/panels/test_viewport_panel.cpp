@@ -5,6 +5,7 @@
 #include "conjure/testing/assert_capture.h"
 #include "conjure/testing/log_capture.h"
 #include "conjure/testing/soft_raster.h"
+#include "conjure/testing/temp_directory.h"
 
 #include "editor_test_support.h"
 
@@ -46,6 +47,7 @@
 #include "conjure/editor/ui/panels/viewport_panel.h"
 #include "conjure/editor/ui/theme_applier.h"
 #include "conjure/editor/undo_stack.h"
+#include "conjure/editor/user_settings.h"
 #include "conjure/scene/scene.h"
 
 #if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
@@ -80,6 +82,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -1674,6 +1677,61 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         check_on(viewport_panel::TWO_D_KEY, true);
         CHECK(recorded(viewport_panel::ORTHOGRAPHIC_KEY).has(kit::item_state_flags::DISABLED));
         CHECK(recorded(viewport_panel::ORTHOGRAPHIC_KEY).fill != accent.fill);
+    }
+
+    TEST_CASE("regression - #435 Shaded changes only the user's exposure preference") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        auto &context = editor.context();
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        draw_pinned(editor, panel, scope);
+        draw_pinned(editor, panel, scope);
+        const usize entries = context.undo().size();
+        const auto toggle = [&] {
+            click(editor, panel, scope, viewport_panel::SHADED_KEY);
+            CHECK(recorded_text("match_exposure") == "Match game exposure");
+            click(editor, panel, scope, "match_exposure");
+        };
+        REQUIRE(context.user_settings().matchGameExposure);
+        SUBCASE("save on change and preserve another editor's setting") {
+            context.set_keeps_column_widths(true);
+            const auto &folder = context.user_config_directory();
+            CONJURE_REQUIRE_OK(update_user_settings(folder, [](editor_user_settings &settings) {
+                settings.boxSelection = box_selection::ORIGIN;
+            }));
+            toggle();
+            CHECK_FALSE(context.user_settings().matchGameExposure);
+            const auto saved = load_user_settings(folder).settings;
+            CHECK_FALSE(saved.matchGameExposure);
+            CHECK(saved.boxSelection == box_selection::ORIGIN);
+            toggle();
+            CHECK(load_user_settings(folder).settings.matchGameExposure);
+        }
+        SUBCASE("a session without persistence") {
+            toggle();
+            CHECK_FALSE(context.user_settings().matchGameExposure);
+            CHECK(load_user_settings(context.user_config_directory()).settings.matchGameExposure);
+        }
+        SUBCASE("an unreadable settings file leaves a working session switch and one warning") {
+            const testing::temp_directory directory = {};
+            std::error_code error = {};
+            REQUIRE(std::filesystem::create_directories(directory.file(USER_SETTINGS_FILE_NAME), error));
+            context.set_user_config_directory(directory.path());
+            context.set_keeps_column_widths(true);
+            const testing::log_capture logs;
+            toggle();
+            CHECK_FALSE(context.user_settings().matchGameExposure);
+            toggle();
+            CHECK(context.user_settings().matchGameExposure);
+            CHECK(logs.contains(core::log_level::WARN, "exposure"));
+            CHECK(logs.count(core::log_level::WARN) == 1);
+            CHECK(std::filesystem::is_directory(directory.file(USER_SETTINGS_FILE_NAME)));
+        }
+        CHECK(context.current_shading_mode() == editor_context::shading_mode::LIT);
+        CHECK_FALSE(context.scene_dirty());
+        CHECK(context.undo().size() == entries);
     }
 
     TEST_CASE("viewport_panel - the Shaded menu sits after Orthographic, shows the mode and its two entries send "
@@ -4113,6 +4171,61 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         context.selection().clear();
         test.frame();
         CHECK(test.request() == nullptr);
+    }
+
+    TEST_CASE("regression - #435 the submitted Scene view follows an exposure edit on the very next frame") {
+        editor_test::picture_editor fixture = {};
+        fixture.use_window_renderer(true);
+        auto &context = fixture.context();
+        const auto camera = fixture.add_camera("Game", core::json::object({{"isMain", true}}), math::vec3(0.0f));
+        (void) fixture.ok("component.add", core::json::object({
+          {"entity", camera}, {"type", "post_process"},
+          {"value", core::json::object({
+             {"overridePostProcess", true},
+             {"postProcess", core::json::object({{"exposure", "MANUAL"}, {"manualEv100", 8.0}})},
+           })},
+        }));
+        (void) fixture.ok("view.set_mode", core::json::object({{"mode", "3d"}}));
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        viewport_panel panel = {};
+        const auto draw = [&] {
+            panel.update(context);
+            scope.begin_frame();
+            {
+                const editor_test::kit_frame kitFrame(context);
+                ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
+                ImGui::SetNextWindowSize(ImVec2(640.0f, 480.0f), ImGuiCond_Always);
+                panel.draw(context);
+            }
+            scope.end_frame();
+            fixture.end_frame();
+        };
+        const auto submitted = [&] {
+            REQUIRE(fixture.last_window_scene() != nullptr);
+            REQUIRE(fixture.last_window_scene()->views.size() == 1);
+            return fixture.last_window_scene()->views.front();
+        };
+        draw();
+        draw();
+        draw();
+        CHECK(submitted().postProcess.manualEv100 == 8.0f);
+        (void) fixture.ok("component.set", core::json::object({
+          {"entity", camera}, {"path", "post_process.postProcess.manualEv100"}, {"value", 6.5},
+        }));
+        draw();
+        const auto view = submitted();
+        CHECK(view.postProcess.manualEv100 == 6.5f);
+        CHECK(view.settingsOverride == renderer::view_settings_override_flags::POST_PROCESS);
+        CHECK(has_flag(view.flags, renderer::view_flags::KEEP_COVERAGE_ALPHA));
+        screenshot_request request = {};
+        request.camera = "editor";
+        const auto capture = screenshot_view(context, request, {});
+        CONJURE_REQUIRE_OK(capture);
+        CHECK(capture.value().postProcess == view.postProcess);
+        context.user_settings().matchGameExposure = false;
+        draw();
+        CHECK(submitted().settingsOverride == renderer::view_settings_override_flags::NONE);
     }
 
     TEST_CASE("viewport_panel - the Shaded button takes the accent while ambient occlusion is on, and the submitted "

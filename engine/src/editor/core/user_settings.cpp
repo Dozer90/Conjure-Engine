@@ -200,6 +200,7 @@ namespace conjure::editor {
             }
             const std::optional<box_selection> box = parse_box_selection(root["boxSelection"].as_string());
             settings.boxSelection = box.value_or(settings.boxSelection);
+            settings.matchGameExposure = root["matchGameExposure"].as_bool(true);
             if (!root.contains("recentProjects")) {
                 return settings;
             }
@@ -270,6 +271,9 @@ namespace conjure::editor {
             }
             if (settings.boxSelection != box_selection::ENCOMPASS || document.root().contains("boxSelection")) {
                 document.set("boxSelection", to_string(settings.boxSelection));
+            }
+            if (!settings.matchGameExposure || document.root().contains("matchGameExposure")) {
+                document.set("matchGameExposure", settings.matchGameExposure);
             }
         }
 

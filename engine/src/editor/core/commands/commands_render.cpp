@@ -246,6 +246,17 @@ namespace conjure::editor::support {
         }
     }
 
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    renderer::post_process_settings scene_post_process(
+      editor_context &context,
+      const renderer::render_settings &defaults
+    ) {
+        const auto candidates = gather_candidates(context);
+        const auto choice = renderer::choose_scene_settings(candidates);
+        return renderer::resolve_scene_settings(defaults, candidates, choice).settings.postProcess;
+    }
+#endif
+
     std::optional<core::json::document> seed_render_settings_value(
       editor_context &context,
       std::string_view registeredName

@@ -725,6 +725,11 @@ The shell after editor UX round 2 (2026-12-09):
   ruled grips in their headers, and the Console and AI session columns by the rules between them, all in line2.
 - Console Auto-scroll uses the kit's following list. It keeps the newest row visible as the panel grows or
   returns from a hidden tab. Scrolling up pauses it until the reader returns to the bottom.
+- Shading > Match game exposure is on by default and saved with the user's view preferences.
+  The Lit 3D Scene and an editor capture resolve the same camera as Game. When it overrides post-processing
+  they take its exposure mode, manual EV100, compensation, limits and adaptation speeds. Bloom and tonemapping
+  still come from the project's defaults and the winning scene layer. An automatic view meters its own image.
+  The switch does not affect 2D, ambient occlusion, cameras without post-processing or render.resolved_settings.
 - Scene right clicks share the Hierarchy row menu and the left button's pick. Releasing over empty space
   offers Create empty at the asset drop point. Dragging instead keeps orbit or 2D pan, even on returning to
   the press position. Dismissal leaves the selection in place. Rename opens the Hierarchy.
