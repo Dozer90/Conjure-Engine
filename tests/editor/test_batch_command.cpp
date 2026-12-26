@@ -112,6 +112,7 @@ TEST_SUITE("editor/batch_command") {
 
     TEST_CASE("regression - #410 a failed inverse prevents a batch from claiming every change was taken back") {
         editor_test::headless_editor editor = {};
+        editor.log().allow_errors();
         const auto file = editor.project_directory() / "project.json";
         const auto before = editor_test::read_text_file(file);
         std::optional<editor_test::replace_blocker> blocker = std::nullopt;
@@ -134,6 +135,8 @@ TEST_SUITE("editor/batch_command") {
         if (!blocker->active()) {
             return;
         }
+        // The inverse that failed is an error: people have to know that the file still holds the change.
+        CHECK(editor.log().contains(core::log_level::ERR, "editor.batch rollback: 'project.set_settings' failed"));
         REQUIRE_FALSE(response.ok);
         CHECK(response.errorDetails.root()["failedIndex"].as_i64() == 1);
         REQUIRE(response.errorDetails.root()["batchUnchanged"].is_bool());
