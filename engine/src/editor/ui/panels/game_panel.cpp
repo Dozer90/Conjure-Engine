@@ -316,6 +316,8 @@ namespace conjure::editor::ui {
     }
 
     void game_panel::skip_contents(editor_context &context, const kit::panel_shell &shell) {
+        // A hidden tab cannot keep last frame's claim on the workspace's object shortcuts.
+        mKeyboardToGame = false;
         const kit::rect area = picture_area(context, shell.body());
         hand_over_game_picture(context, area, scene_picture::pixels_of(area.max - area.min), false);
     }

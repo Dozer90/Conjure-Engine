@@ -737,7 +737,9 @@ The shell after editor UX round 2 (2026-12-09):
   no live primary. Both Delete actions skip missing members of the selection. The row menu and Ctrl+D
   duplicate topmost selected subtrees in hierarchy order and select the copies. Create > Parent inserts
   at the first such row and centres on the roots. It checks every world matrix for a representable local
-  transform before grouping in one history step. Ctrl+D and F use the workspace's text and dialog guards.
+  transform before grouping in one history step. Ctrl+D and F wait while Game owns the keyboard. Scene F2
+  and Del rename and delete the selection when no handle or box drag is active. All four wait for text
+  entry and dialogs. A Scene menu opened over a handle also returns the keyboard to Scene.
   Play rows show a pin and a changed dot in fixed columns at the right. The dot hides once every change of
   the entity is pinned (`persist_covers`, the per-member places of `play_edit_log`).
 - Persist panel (`persist_panel`): replaces the pill. A pin that adds an entry (`play_controller::pins_added`) brings
