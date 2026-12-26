@@ -172,6 +172,37 @@ TEST_SUITE("editor/batch_command") {
         CHECK(partial.value().root()["first"].as_u64() == 1u);
     }
 
+    TEST_CASE("regression - #410 history.clear counts as a lasting change even without MUTATES") {
+        editor_test::headless_editor editor = {};
+        (void) editor.create_entity("Retained");
+        REQUIRE(editor.context().undo().size() == 1);
+        const auto clear = core::json::object({{"cmd", "history.clear"}});
+        const auto response = editor.send(
+          "editor.batch", core::json::object({{"commands", core::json::array({clear, rename_missing()})}})
+        );
+        REQUIRE_FALSE(response.ok);
+        CHECK(response.errorDetails.root()["failedIndex"].as_i64() == 1);
+        REQUIRE(response.errorDetails.root()["batchUnchanged"].is_bool());
+        CHECK_FALSE(response.errorDetails.root()["batchUnchanged"].as_bool());
+        CHECK(editor.context().undo().size() == 0);
+    }
+
+    TEST_CASE("regression - #410 reads, views and selection do not count as lasting batch changes") {
+        editor_test::headless_editor editor = {};
+        const auto mode = core::json::object({
+          {"cmd", "view.set_mode"}, {"args", core::json::object({{"mode", "2d"}})}
+        });
+        const auto clear = core::json::object({{"cmd", "selection.clear"}});
+        const auto read = core::json::object({{"cmd", "history.list"}});
+        const auto response = editor.send(
+          "editor.batch",
+          core::json::object({{"commands", core::json::array({mode, clear, read, rename_missing()})}})
+        );
+        REQUIRE_FALSE(response.ok);
+        CHECK(response.errorDetails.root()["failedIndex"].as_i64() == 3);
+        CHECK(response.errorDetails.root()["batchUnchanged"].as_bool());
+    }
+
     TEST_CASE("regression - #410 a blocked delete reports its own recovery to an ordinary batch") {
         editor_test::headless_editor editor = {};
         const auto file = editor_test::write_tiny_png(editor.project_directory() / "assets/textures/kept.png");
