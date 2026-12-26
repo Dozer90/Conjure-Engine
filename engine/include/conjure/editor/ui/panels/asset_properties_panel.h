@@ -4,8 +4,11 @@
 
 #include "conjure/assets/asset_types.h"
 #include "conjure/core/api.h"
+#include "conjure/core/json/document.h"
 
 #include <memory>
+#include <string>
+#include <string_view>
 
 namespace conjure::editor::ui {
 
@@ -40,6 +43,51 @@ namespace conjure::editor::ui {
             /// Whether a single click in Assets leaves the shown file alone.
             /// </summary>
             [[nodiscard]] bool locked() const noexcept;
+
+            /// <summary>
+            /// Stage a setting on the displayed file. A null value requests the importer's default.
+            /// Returns false if the setting or its editable source no longer exists.
+            /// </summary>
+            [[nodiscard]] bool stage(
+              editor_context &context,
+              std::string_view key,
+              const core::json::document &value
+            );
+
+            /// <summary>
+            /// The project close question, empty if nothing is waiting after reconciling external edits.
+            /// </summary>
+            [[nodiscard]] std::string close_question(editor_context &context);
+
+            /// <summary>
+            /// Name the sources before Apply in the close dialog can hold the main thread.
+            /// </summary>
+            [[nodiscard]] std::string apply_progress(editor_context &context) const;
+
+            /// <summary>
+            /// Apply each waiting file through asset.import. Stop on the first failure and show that source.
+            /// </summary>
+            [[nodiscard]] bool apply_all(editor_context &context);
+
+            /// <summary>
+            /// Drop every waiting edit after the user confirms Discard and the project can close.
+            /// </summary>
+            void discard_all();
+
+            /// <summary>
+            /// Consume the undo shortcut for the focused file's last waiting edit, if any.
+            /// </summary>
+            [[nodiscard]] bool undo_focused(editor_context &context);
+
+            /// <summary>
+            /// Dispatch a requested import after its progress frame, even if the tab has since been covered.
+            /// </summary>
+            void update(editor_context &context) override;
+
+            /// <summary>
+            /// A covered tab relinquishes the undo shortcut.
+            /// </summary>
+            void skip_contents(editor_context &context, const kit::panel_shell &shell) override;
 
             /// <summary>
             /// Fills the body to the edges with the property grid.

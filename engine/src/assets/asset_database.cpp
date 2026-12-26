@@ -1276,6 +1276,7 @@ core::result<scan_report> asset_database::scan() {
             primary.dependencies = old->dependencies;
             primary.sideFiles = old->sideFiles;
             if (old->record.id == meta->id) {
+                primary.importAttempt = old->importAttempt;
                 primary.lastImport = old->lastImport;
             }
             primary.importerSwitched = old->importerSwitched ||
@@ -2281,6 +2282,7 @@ core::result<void> asset_database::apply_import_results(std::vector<source_job> 
         if (job.failure.has_value() && job.diagnostics.failure.empty()) {
             job.diagnostics.failure = job.failure->message();
         }
+        ++mEntries[job.entryIndex].importAttempt;
         auto &lastImport = mEntries[job.entryIndex].lastImport;
         if (job.failure.has_value() || !job.diagnostics.warnings.empty()) {
             lastImport = std::make_shared<const import_diagnostics>(std::move(job.diagnostics));
@@ -3947,7 +3949,12 @@ import_diagnostics asset_database::last_import(const asset_id &id) const {
     if (found != nullptr && found->record.is_sub_asset()) {
         found = find_entry_locked(found->record.parentId);
     }
-    return found != nullptr && found->lastImport != nullptr ? *found->lastImport : import_diagnostics{};
+    if (found == nullptr) {
+        return {};
+    }
+    import_diagnostics messages = found->lastImport != nullptr ? *found->lastImport : import_diagnostics{};
+    messages.attempt = found->importAttempt;
+    return messages;
 }
 
 bool asset_database::contains(const asset_id &id) const {

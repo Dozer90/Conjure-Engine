@@ -27,6 +27,7 @@ kind: header
 | [`asset_record`](asset-database/asset-record.md) | One asset or sub-asset known to the database. |
 | [`deferred_import_limits`](asset-database/deferred-import-limits.md) | How much one batch of deferred imports takes. A batch is imported side by side and each source is held in memory whole, with what it decodes to, so the bytes keep a batch of large files small. A batch has one source at least, whatever its size. The side files of a source are not counted. |
 | [`deferred_import_progress`](asset-database/deferred-import-progress.md) | How far the deferred imports are: the sources <code>asset_database::defer_stale_imports()</code> listed, and those of them that still wait. |
+| [`import_diagnostics`](asset-database/import-diagnostics.md) | Messages from one source&#x27;s most recent import, without log prefixes. A success has an empty failure. |
 | [`import_failure`](asset-database/import-failure.md) | One source that failed to import. |
 | [`import_report`](asset-database/import-report.md) | What <code>import()</code> did. |
 | [`scan_report`](asset-database/scan-report.md) | What <code>scan()</code> found. |
