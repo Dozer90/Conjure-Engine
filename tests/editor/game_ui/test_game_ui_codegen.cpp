@@ -316,6 +316,15 @@ TEST_SUITE("editor/game_ui/game_ui_codegen") {
         CHECK_FALSE(game_ui::reserved_contract_name_reason("Console").has_value());
     }
 
+    TEST_CASE("game_ui_codegen - joint names are reserved before regenerating the SDK reference") {
+        for (const std::string_view name : {"JointBody", "JointData", "JointDrive", "JointKind"}) {
+            CAPTURE(name);
+            const std::optional<std::string> reason = game_ui::reserved_contract_name_reason(name);
+            REQUIRE(reason.has_value());
+            CHECK(contains(*reason, std::format("Conjure.Components.{}", name)));
+        }
+    }
+
     TEST_CASE("game_ui_codegen - a contract named like a Conjure SDK type or namespace is refused naming it") {
         // A facade named Log in namespace Game would turn every Log.Info of the project's scripts into CS0117.
         for (const std::string_view name : {"Log", "Time", "Color", "UI", "Light", "EntityNotAliveException",

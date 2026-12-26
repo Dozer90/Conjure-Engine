@@ -62,6 +62,8 @@ namespace conjure::editor::game_ui {
             "Conjure.Components.CharacterFlags", "Conjure.Components.ConvexColliderData", "Conjure.Components.Disabled",
             "Conjure.Components.EntityGuid", "Conjure.Components.EntityHandle", "Conjure.Components.ExposureMode",
             "Conjure.Components.GroundState", "Conjure.Components.Inactive", "Conjure.Components.InterpolatedTransform",
+            "Conjure.Components.JointBody", "Conjure.Components.JointData", "Conjure.Components.JointDrive",
+            "Conjure.Components.JointKind",
             "Conjure.Components.Layer", "Conjure.Components.Light", "Conjure.Components.LightData",
             "Conjure.Components.LightType", "Conjure.Components.LocalTransform", "Conjure.Components.MeshColliderData",
             "Conjure.Components.MotionType", "Conjure.Components.Name", "Conjure.Components.NativeBool",

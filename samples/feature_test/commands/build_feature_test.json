@@ -3693,7 +3693,7 @@
     "cmd": "entity.create",
     "args": {
       "name": "Hinge",
-      "guid": "ba68c9d1-0821-4893-b2ce-e8ff395f461d",
+      "guid": "fd0d780f-7a91-572d-8bcd-3beaa2e3bc92",
       "components": {
         "conjure.scene.local_transform": {
           "position": [12.0, 3.0, 5.0]
