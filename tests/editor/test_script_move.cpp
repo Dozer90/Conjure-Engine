@@ -472,6 +472,52 @@ TEST_SUITE("editor/script_move") {
         CHECK(editor.context().undo().size() == 1);
     }
 
+    TEST_CASE("regression - #394 a legacy script move checks the opened assembly before touching any file") {
+        editor_test::headless_editor_options options = {};
+        options.extraProjectJson = R"("scripting": {"assembly": "scripts/bin/Debug/Game.dll"})";
+        editor_test::headless_editor editor(options);
+        const auto root = editor.project_directory();
+        write_old_project(root);
+        const auto path = root / "project.json";
+        const auto opened = editor.context().project()->to_json();
+        auto changed = opened;
+        SUBCASE("an outside assembly") {
+            REQUIRE(changed.set_pointer("/scripting/assembly", "scripts/bin/Debug/Other.dll"));
+            write_file(path, changed.to_string());
+        }
+        SUBCASE("renamed settings") {
+            std::error_code error = {};
+            std::filesystem::rename(path, root / "moved.json", error);
+            REQUIRE_FALSE(error);
+        }
+        SUBCASE("unreadable settings") {
+            write_file(path, "<<<<<<< mine");
+        }
+        SUBCASE("an independent setting survives the move and its undo") {
+            REQUIRE(changed.set_pointer("/scripting/tool", "IDE"));
+            write_file(path, changed.to_string());
+            const auto before = exact_files(root);
+            (void) editor.ok("project.move_scripts");
+            const auto disk = core::json::document::parse_file(path);
+            CONJURE_REQUIRE_OK(disk);
+            CHECK(disk.value().root()["scripting"]["tool"].as_string() == "IDE");
+            (void) editor.ok("history.undo");
+            CHECK(exact_files(root) == before);
+            return;
+        }
+        const auto before = exact_files(root);
+        const auto refused = editor.send("project.move_scripts");
+        REQUIRE_FALSE(refused.ok);
+        CHECK(refused.errorMessage.find("project.json") != std::string::npos);
+        CHECK(refused.errorMessage.find("script assembly") != std::string::npos);
+        CHECK(refused.errorMessage.find('\n') == std::string::npos);
+        CHECK(exact_files(root) == before);
+        CHECK_FALSE(std::filesystem::exists(root / "assets" / "scripts"));
+        CHECK_FALSE(uuid_of(editor, "assets://scripts/Swing.cs").has_value());
+        CHECK(editor.context().project()->to_json() == opened);
+        CHECK(editor.context().undo().size() == 0);
+    }
+
     TEST_CASE("project.move_scripts - a redo that project.json refuses stays in the history") {
         editor_test::headless_editor_options options = {};
         options.extraProjectJson = R"("scripting": {"assembly": "scripts/bin/Debug/Game.dll"})";
