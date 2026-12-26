@@ -63,6 +63,7 @@ endif()
 set(CONJURE_PLATFORM_HAS_GLFW 0)
 if(CONJURE_PLATFORM_GLFW)
     list(APPEND CONJURE_PLATFORM_SOURCES
+        glfw/cursor_mode.h
         glfw/glfw_context.cpp
         glfw/glfw_context.h
         glfw/glfw_native.cpp

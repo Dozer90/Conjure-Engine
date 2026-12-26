@@ -257,8 +257,9 @@ namespace conjure::platform {
             [[nodiscard]] virtual std::span<const video_mode> video_modes(u32 monitorIndex) const noexcept = 0;
 
             /// <summary>
-            /// Changes how the cursor behaves over the window. FEATURE_UNAVAILABLE (state unchanged)
-            /// where the mode is not supported, e.g. CAPTURED on Wayland.
+            /// Changes how the cursor behaves over the window. FEATURE_UNAVAILABLE leaves the mode
+            /// unchanged. Cocoa on macOS does not implement CAPTURED. A Wayland compositor without
+            /// pointer locking cannot apply DISABLED.
             /// </summary>
             [[nodiscard]] virtual core::result<void> set_cursor_mode(cursor_mode mode) = 0;
 

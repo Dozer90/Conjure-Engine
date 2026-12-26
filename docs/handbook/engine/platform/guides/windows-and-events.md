@@ -247,9 +247,11 @@ changes both together, `simulate_monitor_scale()` the monitor's alone.
 | `DISABLED` | hidden and locked; `mouseDelta` keeps accumulating without bounds | first-person camera |
 | `CAPTURED` | visible but confined to the window | strategy games; not every display server supports it |
 
-`set_cursor_mode(mode)` returns `FEATURE_UNAVAILABLE` and leaves the mode unchanged where the display server lacks
-it (`CAPTURED` outside Windows and macOS, `DISABLED` on a Wayland compositor without pointer locking).
-`current_cursor_mode()` reads it back; `to_string(mode)` and `parse_cursor_mode(name)` convert for configuration.
+Cocoa on macOS does not implement `CAPTURED`. On Wayland, `DISABLED` needs a compositor that supports pointer
+locking. If the platform refuses the mode, `set_cursor_mode(mode)` restores the previous mode and returns
+`FEATURE_UNAVAILABLE`. If the restore also fails, you get `BACKEND_FAILURE` with both reasons.
+`current_cursor_mode()` reads back the last successful mode. Use `to_string(mode)` and
+`parse_cursor_mode(name)` to convert it for configuration.
 `set_raw_mouse_motion(true)` asks for unaccelerated motion while `DISABLED` (`FEATURE_UNAVAILABLE` when the system
 has none); `set_cursor_position(logicalPosition)` warps the cursor.
 
