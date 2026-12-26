@@ -201,3 +201,65 @@ public sealed class QuitProbe : ScriptBehaviour
         Log.Warn(_returned ? "QuitProbe destroyed after return" : "QuitProbe destroyed inside callback");
     }
 }
+
+/// <summary>Exercises the value helpers in a game script, including the fixed-step default.</summary>
+public sealed class EaseProbe : ScriptBehaviour
+{
+    public int Curves;
+    public int Moves;
+    public int Rotation;
+    public int Damp;
+    public int Fixed;
+
+    protected override void OnCreate()
+    {
+        if (Ease.In(-1f) == 0 && Ease.Out(2f) == 1 && Ease.In(0.5f) == 0.25f &&
+            Ease.Out(0.5f) == 0.75f && Ease.InOut(0.25f) == 0.125f &&
+            Ease.InOut(0.5f) == 0.5f && Ease.InOut(0.75f) == 0.875f)
+        {
+            Curves = 1;
+        }
+        Vector2 xy = Ease.MoveTowards(Vector2.Zero, new Vector2(3, 4), 2.5f);
+        Vector3 xyz = Ease.MoveTowards(Vector3.Zero, Vector3.UnitZ, 3);
+        Color tint = Ease.MoveTowards(Color.Transparent, Color.Black, 0.25f);
+        if (xy == new Vector2(1.5f, 2) && xyz == Vector3.UnitZ && tint == new Color(0, 0, 0, 0.25f) &&
+            Ease.MoveTowards(2f, -2f, 1f) == 1f && Ease.MoveTowards(2f, 3f, -1f) == 2f &&
+            Ease.MoveTowards(2f, 3f, 4f) == 3f)
+        {
+            Moves = 1;
+        }
+        Quaternion goal = Quaternion.CreateFromAxisAngle(Vector3.UnitY, MathF.PI * 1.5f);
+        Quaternion step = Ease.MoveTowards(Quaternion.Identity, goal, MathF.PI / 4);
+        Quaternion expected = Quaternion.CreateFromAxisAngle(Vector3.UnitY, -MathF.PI / 4);
+        if (MathF.Abs(Quaternion.Dot(step, expected)) > 0.99999f &&
+            MathF.Abs(step.Length() - 1f) < 0.00001f &&
+            Ease.MoveTowards(default(Quaternion), Quaternion.Identity, 0) == Quaternion.Identity)
+        {
+            Rotation = 1;
+        }
+        float speed = 0;
+        float next = Ease.SmoothDamp(0, 1, ref speed, 1, 0.5f);
+        Vector2 v2 = Vector2.Zero;
+        Vector3 v3 = Vector3.Zero;
+        Vector2 a = Ease.SmoothDamp(Vector2.Zero, Vector2.UnitX, ref v2, 1, 0.5f);
+        Vector3 b = Ease.SmoothDamp(Vector3.Zero, -Vector3.UnitZ, ref v3, 1, 0.5f);
+        float fast = 100;
+        if (MathF.Abs(next - 0.2642411f) < 0.00001f && speed > 0 && v2.X == speed && v3.Z == -speed &&
+            a.X == next && a.Y == 0 && b.Z == -next && Ease.SmoothDamp(next, 1, ref speed, 1, 0) == next &&
+            speed == v2.X && Ease.SmoothDamp(0, 1, ref fast, 1, 0.5f) == 1 && fast == 0)
+        {
+            Damp = 1;
+        }
+    }
+
+    protected override void OnFixedUpdate(float fixedDeltaTime)
+    {
+        float first = 0;
+        float other = 0;
+        float value = Ease.SmoothDamp(0, 1, ref first, 1);
+        if (value > 0 && value == Ease.SmoothDamp(0, 1, ref other, 1, fixedDeltaTime))
+        {
+            Fixed = 1;
+        }
+    }
+}
