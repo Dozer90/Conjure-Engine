@@ -1540,6 +1540,7 @@ TEST_SUITE("editor/commands_component") {
             CHECK(editor.context().scene_dirty());      // the file still has the speed
             CHECK(health_of(editor, guid).root()["points"].as_i64() == 50);
             // The step of the field that is gone says so once and is then passed over.
+            editor.log().allow_errors();
             (void) editor.fail("history.undo");
             (void) editor.ok("history.undo");
             CHECK(health_of(editor, guid).root()["points"].as_i64() == 42);

@@ -6616,8 +6616,11 @@ TEST_SUITE("editor/ui/editor_workspace") {
       * doctest::timeout(60)) {
         editor_test::headless_editor_options options = {};
         options.compileScripts = true;
-        options.extraProjectJson = R"("assets_root": "content")";
         options.beforeStart = [](const std::filesystem::path &project) {
+            editor_test::write_file_with_folders(
+              project / "project.json",
+              R"({"schema_version": 1, "name": "editor_test", "assets_root": "content"})"
+            );
             for (const char *name : {"Mover.cs", "Turner.cs"}) {
                 editor_test::write_file_with_folders(project / "content" / "scripts" / name, "// a script\n");
             }
@@ -7161,6 +7164,10 @@ TEST_SUITE("editor/ui/editor_workspace") {
 
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     TEST_CASE("editor_workspace - Locate follows the file picker and repairs the open scene [scripting]") {
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        // bundled_font_folder() starts an editor of its own: it is asked for before this case's.
+        const std::filesystem::path fonts = editor_test::bundled_font_folder();
+#endif
         editor_test::headless_editor_options options = {};
         options.beforeStart = [](const std::filesystem::path &root) {
             editor_test::write_file_with_folders(
@@ -7188,7 +7195,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         const kit::current_kit_scope current(kit);
         kit.set_canary_enabled(true);
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
-        kit_test::show_builtin_theme(editor, kit, "Midnight", 1.0f, editor_test::bundled_font_folder());
+        kit_test::show_builtin_theme(editor, kit, "Midnight", 1.0f, fonts);
         const auto picture = [&kit](ImGuiWindow *window, std::string_view name) {
             REQUIRE(window != nullptr);
             const auto frame = kit_test::capture_frame(kit.tokens().colour(kit::colour_token::PANEL));
@@ -7337,6 +7344,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
     TEST_CASE("editor_workspace - Locate gives way to a compiler error in Midnight [scripting]") {
+        const std::filesystem::path fonts = editor_test::bundled_font_folder();
         editor_test::headless_editor editor = {};
         (void) editor.ok("script.create", core::json::object({{"name", "Swing"}}));
         const std::string guid = editor.create_entity("Pendulum");
@@ -7355,7 +7363,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         imgui_frame_scope scope(math::vec2(1600.0f, 900.0f));
         kit::kit_context kit;
         const kit::current_kit_scope current(kit);
-        kit_test::show_builtin_theme(editor, kit, "Midnight", 1.0f, editor_test::bundled_font_folder());
+        kit_test::show_builtin_theme(editor, kit, "Midnight", 1.0f, fonts);
         for (int frame = 0; frame < 6; ++frame) {
             draw_frame(editor, workspace, scope);
         }

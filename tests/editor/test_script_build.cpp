@@ -30,6 +30,7 @@
     #include "editor/core/script_build.h"
 
     #include <algorithm>
+    #include <array>
     #include <filesystem>
     #include <format>
     #include <fstream>
@@ -176,14 +177,16 @@ namespace {
             editor_test::write_file_with_folders(script_file(project(), name), text);
             editor_test::write_build_list(editor);
             assets::asset_database &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
-            const std::optional<assets::asset_id> known = database.find_by_path(
-              std::format("assets://scripts/{}", name)
-            );
+            const std::string path = std::format("assets://scripts/{}", name);
+            const std::optional<assets::asset_id> known = database.find_by_path(path);
             if (known.has_value()) {
-                CONJURE_REQUIRE_OK(database.refresh_source(*known));
-            } else {
-                CONJURE_REQUIRE_OK(database.scan());
+                CONJURE_REQUIRE_OK(database.mark_source_present(*known));   // where it was deleted before
             }
+            const core::result<assets::asset_id> id =
+              known.has_value() ? core::result<assets::asset_id>(*known) : database.add_file(path);
+            CONJURE_REQUIRE_OK(id);
+            const std::array<assets::asset_id, 1> ids = {id.value()};
+            CONJURE_REQUIRE_OK(database.import(ids, CONJURE_REQUIRE_NOT_NULL(editor.context().engine_context().jobs)));
         }
 
         /// <summary>
@@ -383,8 +386,17 @@ TEST_SUITE("editor/script_build") {
         options.projectFolder = [&project](const testing::temp_directory &) { return project.path(); };
         const u64 swing = scripting::script_name_hash("Game.Swing");
         {
-            const script_editor session(options);
+            script_editor session(options);
             REQUIRE(session.scripts.class_info(swing) != nullptr);
+            for (const std::string_view name : {"Cube", "Ball", "Door", "Cabin"}) {
+                const std::string guid = session.editor.create_entity(std::string(name));
+                for (int entry = 0; entry < 2; ++entry) {
+                    (void) session.editor.ok("script.attach", core::json::object({
+                      {"entity", guid}, {"className", "Game.Swing"},
+                    }));
+                }
+            }
+            (void) session.editor.ok("scene.save_as", core::json::object({{"path", "scenes/lost.scene.json"}}));
         }
         const std::filesystem::path file = script_file(project.path(), "Swing.cs");
         std::filesystem::rename(file, project.path() / "Swing.cs");
@@ -395,14 +407,8 @@ TEST_SUITE("editor/script_build") {
         CHECK(lost.name == "Game.Swing");
         CHECK(lost.lastFile == file);
         CHECK(lost.tooltip == "No script in assets/ declares Game.Swing.");
-        for (const std::string_view name : {"Cube", "Ball", "Door", "Cabin"}) {
-            const std::string guid = session.editor.create_entity(std::string(name));
-            for (int entry = 0; entry < 2; ++entry) {
-                (void) session.editor.ok("script.attach", core::json::object({
-                  {"entity", guid}, {"className", "Game.Swing"},
-                }));
-            }
-        }
+        // The scene opens with the four objects at once, as it does for a person.
+        (void) session.editor.ok("scene.open", core::json::object({{"path", "scenes/lost.scene.json"}}));
         session.editor.pump(3);
         constexpr std::string_view WARNING = "Missing Script: Game.Swing on '";
         CHECK(session.count_lines(core::log_level::WARN, WARNING) == 1);
@@ -1327,6 +1333,7 @@ TEST_SUITE("editor/script_build") {
         command_descriptor failing = {};
         failing.name = "script.compile";
         failing.flags = command_flags::ASYNC;
+        failing.argsSchema = R"({"type":"object","properties":{"configuration":{"type":"string"}}})";
         failing.handler = [](command_invocation &invocation) -> core::result<command_outcome> {
             core::json::document found = core::json::document::array();
             for (int package = 0; package < 4; ++package) {
