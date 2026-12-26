@@ -173,11 +173,11 @@ CONJURE_IMAGE_FORMAT_R16F
 RWTexture2D<float> gAmbientOcclusionOut : register(u0, space0);
 ```
 
-| Image view | Macro | Expected SPIR-V image format |
+| Image view | Macro | Format in the shader attribute |
 | --- | --- | --- |
-| `R16_FLOAT` | `CONJURE_IMAGE_FORMAT_R16F` | `R16f` |
-| `R8_UNORM` | `CONJURE_IMAGE_FORMAT_R8` | `R8` |
-| `RGBA16_FLOAT` | `CONJURE_IMAGE_FORMAT_RGBA16F` | `Rgba16f` |
+| `R16_FLOAT` | `CONJURE_IMAGE_FORMAT_R16F` | `r16f` |
+| `R8_UNORM` | `CONJURE_IMAGE_FORMAT_R8` | `r8` |
+| `RGBA16_FLOAT` | `CONJURE_IMAGE_FORMAT_RGBA16F` | `rgba16f` |
 
 For the first row, glslang gets `[[spv::format_r16f]]` and DXC targeting SPIR-V gets
 `[[vk::image_format("r16f")]]`. The macro expands to nothing for DXIL. When two passes bind
