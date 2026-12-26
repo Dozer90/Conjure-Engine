@@ -1,8 +1,8 @@
 # bindings
 
-The managed-facing surface of the engine includes 133 bindings-owned entries of the native scripting table
+The managed-facing surface of the engine includes 134 bindings-owned entries of the native scripting table
 (transform, entity hierarchy, scene, prefab, physics, audio, input, asset, diagnostics, modules, camera, render,
-rendering, time, ui and save groups of `native_api.inl`), the counting thunks outside Distribution, the
+rendering, time, ui, save and application groups of `native_api.inl`), the counting thunks outside Distribution, the
 marshalling rules between the C ABI records and the engine's types, the status and last-error protocol, and the
 engine subsystem that fills the table before `script_runtime::initialise` runs the handshake. The C# facades and
 the `[NativeComponent]` mirrors in `managed/Conjure.Managed` are the other half of the module. Static library
@@ -201,6 +201,10 @@ editor's Play and Stop can restore it (`application::restore_configured_time_sca
 is refused with `INVALID_ARGUMENT`. An accepted scale is also written at once into the frame block's
 `pending_time_scale` (native API version 6), which `Time.TimeScale` reads, so a script reads its own write in the
 frame that made it.
+
+The application group (`entries_game.cpp`) requests a normal exit. In the editor it sets a request
+on the current script runtime. The Play controller consumes it during tick after callbacks return,
+using Stop with pins. Changing the script mode clears the request.
 
 The save group (`entries_game.cpp`) returns a directory name without touching a file. Play uses only
 `.conjure/play-data` under the open project. Runtime uses the per-user configuration folder, then

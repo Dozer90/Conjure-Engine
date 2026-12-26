@@ -31,6 +31,9 @@
 #include "conjure/ecs/system_phase.h"
 #include "conjure/ecs/world.h"
 #include "conjure/engine/application.h"
+#include "conjure/engine/engine_config.h"
+#include "conjure/engine/engine_context.h"
+#include "conjure/engine/engine_time.h"
 #include "conjure/scene/components.h"
 #include "conjure/scene/prefab.h"
 #include "conjure/scene/scene.h"
@@ -418,6 +421,32 @@ namespace {
 }
 
 TEST_SUITE("bindings/bindings_managed") {
+
+    TEST_CASE("Application.Quit - headless exits before the frame limit after OnDestroy [dotnet]" *
+              doctest::timeout(120)) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        auto config = headless_config();
+        config.maxFrames = 20;
+        config.scripting.useNullHost = false;
+        config.scripting.managedDirectory = managed_directory();
+        config.scripting.gameAssembly = test_scripts_assembly();
+        auto app = make_app(config);
+        CONJURE_REQUIRE_OK(app->initialise());
+        const auto entity = app->context().scenes->active().create_entity(core::string_id("Quitting"));
+        CONJURE_REQUIRE_OK(entity);
+        auto &runtime = CONJURE_REQUIRE_NOT_NULL(app->context().scripting);
+        const auto fields = core::json::object({});
+        const auto id = runtime.add_script(
+          *entity, scripting::script_name_hash("Conjure.TestScripts.QuitProbe"), fields.root()
+        );
+        REQUIRE(id.is_valid());
+        const log_capture logs = {};
+        CHECK(app->run() == 0);
+        CHECK(app->time().frameIndex > 0);
+        CHECK(app->time().frameIndex < config.maxFrames);
+        CHECK(logs.contains(core::log_level::WARN, "QuitProbe destroyed after return"));
+        CHECK_FALSE(logs.contains(core::log_level::WARN, "QuitProbe destroyed inside callback"));
+    }
 
     TEST_CASE("bindings_managed - facade calls increment the counters [dotnet]" * doctest::timeout(120)) {
         CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);

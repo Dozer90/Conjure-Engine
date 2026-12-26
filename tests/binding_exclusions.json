@@ -2,6 +2,10 @@
   "schema": 1,
   "exclusions": [
     {
+      "function": "application_quit",
+      "reason": "would end interactive and soak runs; covered by Application.Quit - headless exits before the frame limit after OnDestroy and Application.Quit - Play stops without closing the editor"
+    },
+    {
       "function": "script_mark_faulted",
       "reason": "only a script that faults three times in a row reaches it, which logs an ERROR per fault; covered by tests/scripting/test_script_exceptions.cpp 'a throwing update is disabled after three faults'"
     },

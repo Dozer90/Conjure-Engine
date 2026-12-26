@@ -2,9 +2,11 @@
 
 #include "conjure/core/hash.h"
 #include "conjure/core/vfs/path_utils.h"
+#include "conjure/engine/application.h"
 #include "conjure/engine/engine_config.h"
 #include "conjure/engine/project.h"
 #include "conjure/platform/user_directories.h"
+#include "conjure/scripting/script_runtime.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -64,4 +66,22 @@ int32_t conjure::bindings::entries::save_get_directory(char *utf8, int32_t capac
     const auto bytes = directory.generic_u8string();
     const std::string_view path(reinterpret_cast<const char *>(bytes.data()), bytes.size());
     return marshal::write_utf8(path, utf8, capacity);
+}
+
+int32_t conjure::bindings::entries::application_quit() {
+    constexpr native_function_id ID = native_function_id::application_quit;
+    CONJURE_BINDINGS_GUARD_STATUS(ID);
+    const auto &context = active_context();
+    if (context.app == nullptr || context.config == nullptr) {
+        return unavailable(ID, "application");
+    }
+    if (context.config->editor) {
+        if (context.scripting == nullptr) {
+            return unavailable(ID, "scripting");
+        }
+        context.scripting->request_play_stop();
+    } else {
+        context.app->request_quit();
+    }
+    return 0;
 }

@@ -379,6 +379,7 @@ core::result<void> script_runtime::initialise(const script_runtime_config &confi
         on_core_entries_filled(mNativeApi);
     }
     mMode = config.initialMode;
+    mStopRequested = false;
     mFrameBlock->in_play_mode = mMode == script_mode::PLAY ? 1 : 0;
 
     const core::result<void> validated = validate_native_api(mNativeApi);
@@ -599,6 +600,7 @@ void script_runtime::set_mode(script_mode mode) {
         return;
     }
     mMode = mode;
+    mStopRequested = false;
     mFrameBlock->in_play_mode = mode == script_mode::PLAY ? 1 : 0;
     // Nothing is recorded in EDIT mode, and PLAY creates every instance from its entity's current tags.
     mActivityChanges.clear();

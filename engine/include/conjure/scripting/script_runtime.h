@@ -270,6 +270,7 @@ namespace conjure::scripting {
             core::memory::frame_allocator mScratch;                           // no default: sized by the constructor
             std::vector<u8> mBlobBuffer = {};
             script_mode mMode = script_mode::EDIT;
+            bool mStopRequested = false;
             script_phase mCurrentPhase = script_phase::COUNT;
             script_host_status mStatus = script_host_status::UNINITIALISED;
             ecs::component_id mScriptComponentId = {};
@@ -484,6 +485,21 @@ namespace conjure::scripting {
             /// writes. A scene transition or end of Play forces a write even within that interval.
             /// </summary>
             void flush_saved_data(bool force);
+
+            /// <summary>
+            /// Ask the editor to leave the current Play after returning from managed code.
+            /// Additional requests in this session coalesce and Stop clears the request.
+            /// </summary>
+            void request_play_stop() noexcept {
+                mStopRequested = mMode == script_mode::PLAY;
+            }
+
+            /// <summary>
+            /// Whether the current Play session requested Stop.
+            /// </summary>
+            [[nodiscard]] bool play_stop_requested() const noexcept {
+                return mStopRequested;
+            }
 
             /// <summary>
             /// The recorded activity changes take effect first (set_activity_tags; their OnDisable and OnEnable run

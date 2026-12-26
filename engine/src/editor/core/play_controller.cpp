@@ -434,6 +434,17 @@ namespace conjure::editor {
     }
 
     void play_controller::tick() {
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+        // Application.Quit may have run inside a callback. Do not tear down its world under it.
+        const auto *runtime = mContext->scripting();
+        if (!is_editing() && runtime != nullptr && runtime->play_stop_requested()) {
+            const auto stopped = stop(play_stop_mode::APPLY_PINS);
+            if (!stopped.has_value()) {
+                CONJURE_LOG_WARN(LOG_EDITOR, "Application.Quit: {}", stopped.get_error().message());
+            }
+            return;
+        }
+#endif
         if (mState == play_state::PLAYING) {
             ++mSimulationFrames;
         }
