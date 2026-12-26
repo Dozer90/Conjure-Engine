@@ -5,6 +5,7 @@
 
 #include "conjure/editor/kit/fields.h"
 #include "conjure/editor/kit/icons.h"
+#include "conjure/editor/kit/input.h"
 #include "conjure/editor/kit/kit_context.h"
 #include "conjure/editor/kit/popups.h"
 
@@ -487,6 +488,26 @@ namespace conjure::editor::kit {
             return std::nullopt;
         }
         return mDragSource;
+    }
+
+    std::optional<u64> drop_tree_row(u32 source, const rect &area) {
+        if (source == 0 || is_disabled()) {
+            return std::nullopt;
+        }
+        const auto payload = payload_of(source);
+        const ImVec2 least(area.min.x, area.min.y);
+        const ImVec2 most(area.max.x, area.max.y);
+        if (!payload || !ImGui::IsMouseHoveringRect(least, most) || !window_takes_drop()) {
+            return std::nullopt;
+        }
+        kit_context &kit = require_kit();
+        const painter paint(*ImGui::GetWindowDrawList(), kit);
+        paint.stroke(area, colour_token::DROP_LINE, kit.tokens().px(metric::RADIUS_FIELD));
+        if (!mouse_released(mouse_button::LEFT)) {
+            return std::nullopt;
+        }
+        focus_window();
+        return payload->key;
     }
 
     std::optional<u64> tree_view::drag_key() const noexcept {

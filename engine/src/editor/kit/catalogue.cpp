@@ -381,12 +381,14 @@ namespace conjure::editor::kit {
             {"list_row", LIST_ROW_PROPS, "One row: an icon, a text and a detail."},
         }};
 
-        constexpr std::array<prop_desc, 6> POPUP_LIST_PROPS = {{
+        constexpr std::array<prop_desc, 8> POPUP_LIST_PROPS = {{
             {"anchor", RECT, "none", {}, FIXED_NULLABLE, "The opener's rectangle; none: the item submitted last."},
             {"empty", STRING, "", {}, BOUND, "The one line shown without rows."},
             {"maxWidth", NUMBER, "480", {}, FIXED, "The widest it grows, at 100 %."},
             {"visibleRows", INTEGER, "12", {}, FIXED, "The rows shown before it scrolls."},
             {"selected", INTEGER, "none", {}, BOUND_NULLABLE, "The current value's row, drawn selected and focused."},
+            {"search", RECORD, "none", {}, FIXED_NULLABLE, "The live search above the rows; none: a list without one."},
+            {"keepFirst", BOOL, "false", {}, FIXED, "The search always shows the first row (a picker's None)."},
             {"rows", LIST, "", {}, GIVEN, "The rows (list_row)."},
         }};
 

@@ -2937,6 +2937,149 @@ TEST_SUITE("editor/kit/popups") {
         frame.kit().set_metrics(nullptr);
     }
 
+    TEST_CASE("popup_list - search keeps None first and returns the original index of a matching parent") {
+        kit_test::kit_test_frame frame;
+        enable_keyboard();
+        list_fixture list;
+        popup_list_search search = {};
+        list.props.search = &search;
+        list.props.keepFirst = true;
+        list.rows = {
+          list_row{.text = "None"},
+          list_row{.text = "Wheel", .detail = "Front"},
+          list_row{.text = "Wheel", .detail = "Rear"},
+        };
+        const std::function<void()> body = [&] { list.draw(); };
+        frames(frame, body, 2);
+        click(frame, list.anchor.centre(), body);
+        frames(frame, body, 2);
+        REQUIRE(list_rows(frame).size() == 3);
+        ImGui::GetIO().AddInputCharactersUTF8("rear");
+        frames(frame, body, 2);
+        REQUIRE(search.text == "rear");
+        const auto rows = list_rows(frame);
+        REQUIRE(rows.size() == 2);
+        CHECK(frame.kit().record().text_of(rows.front()).find("None") != std::string_view::npos);
+        click(frame, rows.back().bounds.centre(), body);
+        CHECK(list.chosen == 2);
+        CHECK(list.choices == 1);
+    }
+
+    TEST_CASE("popup_list - Enter in a search skips None and disabled matches, Down still chooses a row") {
+        kit_test::kit_test_frame frame;
+        enable_keyboard();
+        list_fixture list;
+        popup_list_search search = {};
+        list.props.search = &search;
+        list.props.keepFirst = true;
+        list.rows = {
+          list_row{.text = "None"},
+          list_row{.text = "Door", .enabled = false},
+          list_row{.text = "Door", .detail = "Entry"},
+          list_row{.text = "Door", .detail = "Exit"},
+        };
+        const std::function<void()> body = [&] { list.draw(); };
+        frames(frame, body, 2);
+        click(frame, list.anchor.centre(), body);
+        frames(frame, body, 2);
+        SUBCASE("no match leaves the list open") {
+            ImGui::GetIO().AddInputCharactersUTF8("window");
+            frames(frame, body, 2);
+            press(frame, ImGuiKey_Enter, body);
+            CHECK(list.listOpen);
+            CHECK_FALSE(list.chosen.has_value());
+        }
+        SUBCASE("the first enabled match") {
+            ImGui::GetIO().AddInputCharactersUTF8("door");
+            frames(frame, body, 2);
+            press(frame, ImGuiKey_Enter, body);
+            CHECK(list.chosen == 2);
+            CHECK(list.choices == 1);
+            CHECK_FALSE(list.listOpen);
+        }
+        SUBCASE("explicit navigation can choose None") {
+            press(frame, ImGuiKey_DownArrow, body);
+            frames(frame, body, 2);
+            REQUIRE_FALSE(list_rows(frame).empty());
+            CHECK(ImGui::GetCurrentContext()->NavId == list_rows(frame).front().id);
+            press(frame, ImGuiKey_Enter, body);
+            CHECK(list.chosen == 0);
+            CHECK(list.choices == 1);
+        }
+    }
+
+    TEST_CASE("popup_list - a search measures only on opening and stays above the scrolling rows") {
+        struct list_metrics final : text_metrics {
+            fixed_text_metrics base{};
+            mutable usize tails = 0;
+
+            math::vec2 measure(type_role role, std::string_view text) const override {
+                if (text == "Door at End") {
+                    ++tails;
+                }
+                return base.measure(role, text);
+            }
+        };
+        list_metrics metrics = {};
+        kit_test::kit_test_frame frame;
+        frame.kit().set_metrics(&metrics);
+        enable_keyboard();
+        list_fixture list;
+        popup_list_search search = {};
+        list.props.search = &search;
+        list.props.visibleRows = 5;
+        list.rows.assign(1000, list_row{.text = "Door"});
+        list.rows.back().text = "Door at End";
+        const std::function<void()> body = [&] { list.draw(); };
+        frames(frame, body, 2);
+        click(frame, list.anchor.centre(), body);
+        frames(frame, body, 2);
+        REQUIRE(metrics.tails > 0);
+        metrics.tails = 0;
+        ImGui::GetIO().AddInputCharactersUTF8("door");
+        frames(frame, body, 4);
+        REQUIRE(search.text == "door");
+        CHECK(metrics.tails == 0);
+        CONJURE_CHECK_NO_ALLOCATIONS((void) frame.frame(body));
+        {
+            kit_test::kit_probe_scope probe;
+            frames(frame, body);
+            CHECK(probe.kit_items() > 0);
+            CHECK(probe.stock_items() == 0);
+        }
+        const auto field = [&] {
+            for (const auto &item : frame.kit().record().items()) {
+                if (item.kind == widget_kind::SEARCH_FIELD) {
+                    return item.bounds;
+                }
+            }
+            FAIL("search field not shown");
+            return rect{};
+        };
+        const auto start = field();
+        const auto rows = list_rows(frame);
+        REQUIRE_FALSE(rows.empty());
+        CHECK(rows.size() < 12);
+        const auto *popup = popup_window(kit_id("pins"));
+        REQUIRE(popup != nullptr);
+        REQUIRE(popup->DC.ChildWindows.Size == 1);
+        const auto &child = *popup->DC.ChildWindows[0];
+        wheel_to_end(frame, child, rows.front().bounds.centre(), body);
+        REQUIRE(child.Scroll.y > 0.0f);
+        CHECK(popup->Scroll.y == 0.0f);
+        CHECK(field().min.y == start.min.y);
+        REQUIRE_FALSE(list_rows(frame).empty());
+        CHECK(list_rows(frame).front().id != rows.front().id);
+        ImGui::GetIO().AddInputCharactersUTF8(" at end");
+        frames(frame, body, 3);
+        const auto filtered = list_rows(frame);
+        REQUIRE(filtered.size() == 1);
+        CHECK(child.Scroll.y == 0.0f);
+        click(frame, filtered.front().bounds.centre(), body);
+        CHECK(list.chosen == 999);
+        frame.kit().set_metrics(nullptr);
+    }
+
     TEST_CASE("popup_list - a disabled row dims its detail with its text, one disabled look") {
         kit_test::kit_test_frame frame;
         load_fonts(frame);

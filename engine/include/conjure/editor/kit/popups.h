@@ -10,7 +10,9 @@
 
 #include <optional>
 #include <span>
+#include <string>
 #include <string_view>
+#include <vector>
 
 // The kit's popups (docs/design/04b_editor_widget_kit.md 3.16.5): the main menu bar, menus with hover-open submenus,
 // menu items, separators, context menus, a widget's popup menu, the popup list of rows, modal dialogs and the
@@ -552,6 +554,17 @@ namespace conjure::editor::kit {
     };
 
     /// <summary>
+    /// Keep one per searchable popup. Its rows stay fixed for one opening. The list clears the text on
+    /// opening, measures once, and keeps the original row indices for the life of each query.
+    /// </summary>
+    struct popup_list_search {
+        std::string text = {};
+        std::vector<usize> matches = {};
+        std::optional<usize> firstEnabled = std::nullopt;
+        math::vec2 size = {};
+    };
+
+    /// <summary>
     /// Where a popup list goes, what it shows without rows, and the row of the opener's current value.
     /// </summary>
     struct popup_list_props {
@@ -561,6 +574,8 @@ namespace conjure::editor::kit {
         usize visibleRows = POPUP_LIST_VISIBLE_ROWS;    // rows shown before it scrolls (at least 1)
         std::optional<usize> selected = std::nullopt;  // the current value's row (an enum field's): drawn selected, and
                                                         // the list opens on it; nullopt or past the rows: none
+        popup_list_search *search = nullptr;    // live search of text and detail, cleared and focused on open
+        bool keepFirst = false;                 // search always includes row zero (a picker's None)
     };
 
     /// <summary>
@@ -625,7 +640,8 @@ namespace conjure::editor::kit {
     /// keyboard's row is sure to be in view.
     /// Escape or a click outside closes it without a choice, and the focus goes back to the window that had it, on
     /// the opener. Rows are ghost LIST_ROW items keyed "row" under their index; only the visible ones are submitted
-    /// (ImGui's list clipper). Returns the index of the row chosen this frame.
+    /// (ImGui's list clipper). Search takes initial focus above the scrollable rows. Enter with a query
+    /// chooses the first enabled match after any pinned row. Returns the original, unfiltered index.
     /// </summary>
     [[nodiscard]] CONJURE_API std::optional<usize> popup_list(
       std::string_view key,

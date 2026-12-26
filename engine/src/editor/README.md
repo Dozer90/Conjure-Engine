@@ -632,6 +632,11 @@ event when a window changes monitor). Handbook: `user-interface.md`, "Themes in 
 
 ## The widget kit
 
+An Inspector picker can filter a popup list by name or detail and keep its None row.
+Each opening measures its rows once. Search stays above the scrolling results, filters on a change,
+and takes the first enabled match after None on Enter.
+An external drop target names the source tree and takes only its released row key.
+
 `kit/` is the library every panel and module panel draws with (04b; 04_editor.md D28). It depends on `editor_core` for
 the theme and privately on ImGui, never on `editor_context`, and is whole-archived into `conjure_shared` like every
 engine library. `editor_layer` owns its `kit_context`, attaches it to the theme applier and makes it current while the

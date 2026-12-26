@@ -5281,6 +5281,45 @@ TEST_SUITE("editor/kit/views") {
         frame.kit().set_metrics(nullptr);
     }
 
+    TEST_CASE("tree_view - an external target takes only the named tree's key once on release") {
+        kit_test::kit_test_frame frame;
+        auto rows = mockup_rows();
+        for (usize index = 0; index < rows.size(); ++index) {
+            rows[index].key = 100 + index;
+        }
+        const rect slot = rect::at(math::vec2(330.0f, 100.0f), math::vec2(180.0f, 26.0f));
+        std::vector<u64> received = {};
+        const std::function<void()> body = [&] {
+            u32 source = 0;
+            {
+                tree_view view("tree", {.rows = rows.size(), .size = math::vec2(262.0f, 300.0f), .dragDrop = true,
+                  .keyed = true});
+                source = view.source_id();
+                while (view.step()) {
+                    for (usize index = view.first(); index < view.last(); ++index) {
+                        view.row(index, rows[index]);
+                    }
+                }
+            }
+            CHECK_FALSE(drop_tree_row(source + 1, slot).has_value());
+            if (const auto key = drop_tree_row(source, slot)) {
+                received.push_back(*key);
+            }
+        };
+        frames(frame, body, 2);
+        const auto board = centre_of(frame, widget_kind::TREE_ROW, "Board");
+        frame.set_mouse(board, false);
+        frames(frame, body);
+        frame.set_mouse(board, true);
+        frames(frame, body);
+        frame.set_mouse(slot.centre(), true);
+        frames(frame, body, 2);
+        CHECK(received.empty());
+        frame.set_mouse(slot.centre(), false);
+        frames(frame, body, 2);
+        CHECK(received == std::vector<u64>{103});
+    }
+
     TEST_CASE("regression - phase3b a keyed tree's drag_key is known as the view opens, before any row is drawn") {
         // The caller refuses the drop on the dragged row's descendants as it draws them (tree_row::drops NONE), so it
         // reads drag_key() before the rows: read only at the first step(), it was nullopt there and every descendant

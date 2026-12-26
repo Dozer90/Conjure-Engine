@@ -1,13 +1,16 @@
 #include "conjure/editor/kit/popups.h"
 
 #include "conjure/editor/kit/controls.h"
+#include "conjure/editor/kit/fields.h"
 #include "conjure/editor/kit/kit_context.h"
 #include "conjure/editor/kit/widget.h"
 #include "editor/kit/edit_session.h"
+#include "editor/kit/item_probe.h"
 #include "editor/kit/view_frame.h"
 #include "editor/kit/widget_look.h"
 
 #include "conjure/core/assert.h"
+#include "conjure/core/string_utils.h"
 
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -1533,7 +1536,11 @@ namespace conjure::editor::kit {
         width = std::min(width, popup_px(std::max(0.0f, props.maxWidth), tokens));
         width = std::max(width, std::ceil(std::max(0.0f, anchorWidth)));
         const usize shown = rows.empty() ? 1 : std::min(rows.size(), visibleRows);
-        return math::vec2(width, static_cast<f32>(shown) * rowHeight + padding * 2.0f);
+        const f32 searchHeight = props.search != nullptr ? tokens.px(metric::CONTROL_HEIGHT) : 0.0f;
+        if (props.search != nullptr) {
+            width = std::max(width, popup_px(std::min(props.maxWidth, 220.0f), tokens));
+        }
+        return math::vec2(width, searchHeight + static_cast<f32>(shown) * rowHeight + padding * 2.0f);
     }
 
     namespace {
@@ -1639,6 +1646,13 @@ namespace conjure::editor::kit {
             }
             return chosen;
         }
+
+        void end_search_results() {
+            // EndChild submits the results area itself as an item of the parent popup.
+            detail::enter_kit_submission();
+            ImGui::EndChild();
+            detail::leave_kit_submission();
+        }
     }
 
     std::optional<usize> popup_list(
@@ -1658,7 +1672,20 @@ namespace conjure::editor::kit {
         const text_metrics &metrics = kit.metrics();
         const rect anchor = props.anchor.value_or(last_item_rect());
         const f32 scrollbar = context.Style.ScrollbarSize;
-        const math::vec2 size = popup_list_size(rows, props, anchor.width(), scrollbar, metrics, tokens);
+        const bool appearing = popup_appearing(id);
+        popup_list_search *search = props.search;
+        math::vec2 size = {};
+        if (search == nullptr || appearing) {
+            size = popup_list_size(rows, props, anchor.width(), scrollbar, metrics, tokens);
+            if (search != nullptr) {
+                search->size = size;
+                search->text.clear();
+                search->matches.clear();
+                search->firstEnabled.reset();
+            }
+        } else {
+            size = search->size;
+        }
         ImGui::SetNextWindowSize(ImVec2(size.x, size.y));
         place_below(id, anchor, size);
         // ImGui keeps a window's scroll from one opening to the next: a list that appears starts at its first row, or
@@ -1668,10 +1695,10 @@ namespace conjure::editor::kit {
         // ImGui centres on a window that appears. The keyboard focus the list takes as it opens goes to that row (and
         // Enter chooses it), or to the enabled row nearest it while it is disabled.
         const f32 rowHeight = tokens.px(metric::ROW);
-        const bool appearing = popup_appearing(id);
         const usize selected = props.selected.has_value() && *props.selected < rows.size() ? *props.selected :
           rows.size();
-        const usize focusRow = first_focus_row(rows, selected);
+        const bool focusList = appearing && search == nullptr;
+        const usize focusRow = focusList ? first_focus_row(rows, selected) : rows.size();
         const usize visibleRows = std::max<usize>(props.visibleRows, 1);
         // A disabled current row is scrolled into view beside the keyboard's row only while the two fit in the list
         // together (less than half the visible rows apart). Farther apart it is not, so it never scrolls the keyboard's
@@ -1681,7 +1708,7 @@ namespace conjure::editor::kit {
         const bool currentScrollsIn = focusGap * 2 < visibleRows;
         if (appearing) {
             f32 scroll = 0.0f;
-            if (selected < rows.size()) {
+            if (props.search == nullptr && selected < rows.size()) {
                 const f32 visible = rowHeight * static_cast<f32>(visibleRows);
                 const f32 top = rowHeight * static_cast<f32>(selected);
                 scroll = std::max(0.0f, std::floor(top - (visible - rowHeight) * 0.5f));
@@ -1692,34 +1719,94 @@ namespace conjure::editor::kit {
         layout_host *host = nullptr;
         const math::vec2 inset(padding, padding);
         const math::vec2 packed(0.0f, 0.0f);
-        if (!begin_popup_window(kit, id, LIST_FLAGS, inset, packed, colour_token::POPUP, 0.0f, host)) {
+        const ImGuiWindowFlags flags = search == nullptr ? LIST_FLAGS :
+          LIST_FLAGS | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
+        if (!begin_popup_window(kit, id, flags, inset, packed, colour_token::POPUP, 0.0f, host)) {
             return std::nullopt;
         }
 
+        // Keep each row's original index for both its widget id and its result. A match must never
+        // become a different row just because typing hid its predecessors.
+        std::span<const usize> matches = {};
+        std::optional<usize> chosen = std::nullopt;
+        if (search != nullptr) {
+            const search_field_props field = {.placeholder = "Search", .takeFocus = appearing, .live = true};
+            const edit_result edit = search_field("search", search->text, field);
+            if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+                ImGui::CloseCurrentPopup();
+                end_popup_window(kit, host);
+                return std::nullopt;
+            }
+            if (edit.changed) {
+                search->matches.clear();
+                search->firstEnabled.reset();
+                if (!search->text.empty()) {
+                    for (usize index = 0; index < rows.size(); ++index) {
+                        if (props.keepFirst && index == 0) {
+                            search->matches.push_back(index);
+                            continue;
+                        }
+                        const auto &row = rows[index];
+                        if (core::str::icontains_unicode(row.text, search->text) ||
+                            core::str::icontains_unicode(row.detail, search->text)) {
+                            search->matches.push_back(index);
+                            if (row.enabled && !search->firstEnabled) {
+                                search->firstEnabled = index;
+                            }
+                        }
+                    }
+                }
+            }
+            if (edit.submitted && !search->text.empty()) {
+                chosen = search->firstEnabled;
+            }
+            matches = search->matches;
+            if (appearing || edit.changed) {
+                ImGui::SetNextWindowScroll(ImVec2(0.0f, 0.0f));
+            }
+            // Only the results scroll. Flatten navigation so Down from the search reaches the first row.
+            bool visible = false;
+            {
+                const popup_begin_style style(tokens, packed, 0.0f);
+                visible = ImGui::BeginChild(
+                  "results", ImVec2(0.0f, 0.0f), ImGuiChildFlags_NavFlattened, ImGuiWindowFlags_NoBackground
+                );
+            }
+            if (!visible) {
+                end_search_results();
+                end_popup_window(kit, host);
+                return std::nullopt;
+            }
+            ImGuiWindow &child = *ImGui::GetCurrentWindowRead();
+            child.DrawList->PushClipRect(child.OuterRectClipped.Min, child.OuterRectClipped.Max, false);
+            paint_scrollbars(child);
+            child.DrawList->PopClipRect();
+        }
+        const bool filtering = search != nullptr && !search->text.empty();
+        const usize count = filtering ? matches.size() : rows.size();
         // Enter on the row with the keyboard focus chooses it. ImGui's activation does that while its keyboard cursor
         // shows; an Enter it left unclaimed (the focus set on opening or by the pointer) is the list's.
         const bool enterUnclaimed = enter_pressed() && context.NavActivatePressedId == 0 && ImGui::IsWindowFocused();
-        std::optional<usize> chosen = std::nullopt;
-        if (rows.empty()) {
+        if (count == 0) {
             const rect line = row_rect(0.0f, rowHeight);
             const f32 inner = tokens.px(metric::PAD_CONTROL);
             const label_props empty = {.text = props.empty, .role = type_role::BODY, .colour = colour_token::MUTED};
             label(empty, line.inset(inner, 0.0f));
         } else {
             ImGuiListClipper clipper;
-            clipper.Begin(static_cast<int>(rows.size()), rowHeight);
-            if (appearing && selected < rows.size()) {
+            clipper.Begin(static_cast<int>(count), rowHeight);
+            if (focusList && selected < rows.size()) {
                 clipper.IncludeItemByIndex(static_cast<int>(selected));
             }
-            if (appearing && focusRow < rows.size() && focusRow != selected) {
+            if (focusList && focusRow < rows.size() && focusRow != selected) {
                 clipper.IncludeItemByIndex(static_cast<int>(focusRow));
             }
             while (clipper.Step()) {
                 for (int index = clipper.DisplayStart; index < clipper.DisplayEnd; ++index) {
-                    const usize row = static_cast<usize>(index);
+                    const usize row = filtering ? matches[static_cast<usize>(index)] : static_cast<usize>(index);
                     const bool current = row == selected;
-                    const bool takesFocus = appearing && row == focusRow;
-                    const bool scrollsIn = appearing && current && row != focusRow && currentScrollsIn;
+                    const bool takesFocus = focusList && row == focusRow;
+                    const bool scrollsIn = focusList && current && row != focusRow && currentScrollsIn;
                     if (list_row_item(rows[row], row, enterUnclaimed, current, takesFocus, scrollsIn) &&
                         !chosen.has_value()) {
                         chosen = row;
@@ -1727,6 +1814,9 @@ namespace conjure::editor::kit {
                 }
             }
             clipper.End();
+        }
+        if (search != nullptr) {
+            end_search_results();
         }
         if (chosen.has_value()) {
             ImGui::CloseCurrentPopup();

@@ -474,6 +474,13 @@ namespace conjure::editor::kit {
             [[nodiscard]] std::optional<u64> drag_key() const noexcept;
 
             /// <summary>
+            /// Source for drop_tree_row. Only a keyed tree can send a row to a target outside the tree.
+            /// </summary>
+            [[nodiscard]] u32 source_id() const noexcept {
+                return mProps.keyed ? mId : 0;
+            }
+
+            /// <summary>
             /// The keyboard's row (NO_VIEW_ROW before the view had one).
             /// </summary>
             [[nodiscard]] usize cursor() const noexcept {
@@ -530,6 +537,11 @@ namespace conjure::editor::kit {
     inline constexpr f32 GRID_BAND = 4.0f;
     inline constexpr f32 GRID_ASSET_ICON = 58.0f;
     inline constexpr f32 GRID_MARK = 16.0f;
+
+    /// <summary>
+    /// The row key released over this target from the given tree. Popups and disabled items block delivery.
+    /// </summary>
+    [[nodiscard]] CONJURE_API std::optional<u64> drop_tree_row(u32 source, const rect &area);
 
     /// <summary>
     /// The ImGui payload type a tile dragged from a grid view, or a row dragged from a table view, carries: its payload
