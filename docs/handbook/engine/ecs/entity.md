@@ -28,6 +28,33 @@ kind: header
 |---|---|
 | [`entity_remap`](entity/entity-remap.md) | Maps archive-local references to real entities: entry i of the table is the <code><a href="entity/entity.html">entity</a></code> created for archive entry i. Built once per instantiated copy of an archive and applied to every <code><a href="entity/entity.html">entity</a></code> field of the copy. |
 
+## Enumerations
+
+### `archive_source` {#symbol-archive-source}
+
+```cpp
+enum class archive_source : u8 {
+    SESSION,
+    PERSISTED
+};
+```
+
+A session archive can refer to other live entities. A persisted one can name only its own entries.
+
+### `entity_remap::policy` {#symbol-entity-remap-policy}
+
+```cpp
+enum class policy : u8 {
+    PRESERVE,
+    SAVE_LOCAL,
+    LOAD_LOCAL,
+    COMPARE_LIVE,   // preserve links in a private copy of the session
+    COMPARE_FILE    // resolve local indices in a private copy of a file
+};
+```
+
+Which references a serializer may keep. Independent of <code>remap()</code>, used for custom mappings too.
+
 ## Constants
 
 | Name | Type | Value | Description |

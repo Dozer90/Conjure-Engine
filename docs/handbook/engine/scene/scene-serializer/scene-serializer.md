@@ -123,9 +123,10 @@ class CONJURE_API scene_serializer
 
 <div class="function-declaration" id="function-parse-prefab-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <a href="../../core/result/result.html">core::result</a>&lt;<a href="prefab-document.html">prefab_document</a>&gt; parse_prefab(
     <span class="k">const</span> <a href="../../core/json/value/json-value.html">core::json::value</a> &amp;in,
-    <span class="k">const</span> <a href="../../ecs/component-registry/component-registry.html">ecs::component_registry</a> &amp;registry);</code></pre></div>
+    <span class="k">const</span> <a href="../../ecs/component-registry/component-registry.html">ecs::component_registry</a> &amp;registry,
+    <a href="../../ecs/entity.html#symbol-archive-source">ecs::archive_source</a> source = ecs::archive_source::PERSISTED);</code></pre></div>
 
-<p>Like <code>parse_document</code> for the prefab format; <code>BAD_FORMAT</code> for an empty archive, <code>PREFAB_MULTIPLE_ROOTS</code> unless entry 0 is the only entry without a parent, <code>DUPLICATE_GUID</code> when two entries share a guid.</p>
+<p>Like <code>parse_document</code> for the prefab format; <code>BAD_FORMAT</code> for an empty archive, <code>PREFAB_MULTIPLE_ROOTS</code> unless entry 0 is the only entry without a parent, <code>DUPLICATE_GUID</code> when two entries share a guid. Only an in-session subtree restore uses <code>SESSION</code> to keep outside links.</p>
 
 #### `save_entity` {#function-save-entity}
 
@@ -160,7 +161,7 @@ class CONJURE_API scene_serializer
     <a href="../../ecs/entity/entity.html">ecs::entity</a> root,
     <a href="../../core/json/writer/json-writer.html">core::json::writer</a> &amp;out);</code></pre></div>
 
-<p>Writes a subtree in the prefab format (the root keeps its name).</p>
+<p>Writes a subtree in the prefab format for a same-session restore, keeping outside script links. Use <code>prefab::build_document</code> and <code>write_prefab</code> for a file.</p>
 
 #### `write_document` {#function-write-document}
 
