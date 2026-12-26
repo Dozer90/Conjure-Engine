@@ -607,6 +607,7 @@ void script_runtime::set_mode(script_mode mode) {
     if (mode == script_mode::EDIT) {
         destroy_all(true);
         flush_saved_data(true);
+        notify_game_event(script_game_event::END_PLAY);
         return;
     }
     notify_game_event(script_game_event::BEGIN_PLAY);

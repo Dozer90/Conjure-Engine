@@ -263,3 +263,39 @@ public sealed class EaseProbe : ScriptBehaviour
         }
     }
 }
+
+/// <summary>Windowed size and title, followed by a fullscreen round trip.</summary>
+public sealed class WindowProbe : ScriptBehaviour
+{
+    public string Before = "";
+    public int Passed;
+
+    protected override void OnCreate()
+    {
+        Before = GameWindow.Title;
+        GameWindow.IsFullscreen = false;
+        GameWindow.Size = (812, 477);
+        GameWindow.Title = "Café λ";
+        if (GameWindow.Size != (812, 477) || GameWindow.Title != "Café λ")
+        {
+            return;
+        }
+        GameWindow.IsFullscreen = true;
+        if (!GameWindow.IsFullscreen)
+        {
+            return;
+        }
+        GameWindow.IsFullscreen = false;
+        try
+        {
+            GameWindow.Size = (0, 20);
+        }
+        catch (ArgumentOutOfRangeException)
+        {
+            if (!GameWindow.IsFullscreen && GameWindow.Size == (812, 477))
+            {
+                Passed = 1;
+            }
+        }
+    }
+}

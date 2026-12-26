@@ -122,19 +122,23 @@ def real_table_holds_tag_text_after_marker(generator) -> None:
     entries, core_count = generator.parse_entries(inl_text)
     # Version 2 appended entity_get_tag_text; version 3 appended entity_spawn, the four camera entries,
     # render_resolve_settings and the three rendering entries after it; version 5 appended time_set_scale and
-    # version 6 the eighteen entries of the ui group.
-    tag_text = entries[-29]
+    # version 6 the eighteen entries of the ui group; version 7 appended the save folder, quitting and the window.
+    tag_text = entries[-36]
     assert tag_text.c_name == "entity_get_tag_text", tag_text.c_name
     assert tag_text.index >= core_count, (tag_text.index, core_count)
     assert tag_text.signature == "int32_t (uint64_t entity, char *utf8, int32_t capacity)", tag_text.signature
     parameters = [generator.cs_type(kind) for kind, _ in tag_text.parameters()]
     assert parameters == ["ulong", "byte*", "int"], parameters
-    assert entries[-23].c_name == "render_resolve_settings", entries[-23].c_name
-    assert entries[-20].c_name == "rendering_supported_msaa_sample_counts", entries[-20].c_name
-    assert entries[-19].c_name == "time_set_scale", entries[-19].c_name
-    assert entries[-18].c_name == "ui_is_alive", entries[-18].c_name
-    assert entries[-1].c_name == "ui_show_screen", entries[-1].c_name
-    assert [item.group for item in entries[-18:]] == ["ui"] * 18, [item.group for item in entries[-18:]]
+    assert entries[-30].c_name == "render_resolve_settings", entries[-30].c_name
+    assert entries[-27].c_name == "rendering_supported_msaa_sample_counts", entries[-27].c_name
+    assert entries[-26].c_name == "time_set_scale", entries[-26].c_name
+    assert entries[-25].c_name == "ui_is_alive", entries[-25].c_name
+    assert entries[-8].c_name == "ui_show_screen", entries[-8].c_name
+    assert [item.group for item in entries[-25:-7]] == ["ui"] * 18, [item.group for item in entries[-25:-7]]
+    assert [item.c_name for item in entries[-7:]] == [
+        "save_get_directory", "application_quit", "window_get_state", "window_get_title", "window_set_title",
+        "window_set_size", "window_set_fullscreen"
+    ], [item.c_name for item in entries[-7:]]
 
 
 def ui_mirror_hides_records_conjure_ui_cannot_see(generator) -> None:
@@ -319,14 +323,16 @@ def real_header_records(generator) -> None:
     by_name = {item.name: item for item in records}
     managed = by_name["conjure_managed_api"].members
     assert managed[3] == "int32_t (*load_game_assembly)(const char *utf8Path, int32_t length);", managed
-    assert managed[-4] == "int32_t (*shutdown)(void);", managed
-    assert managed[-3] == "int32_t (*sample_memory)(conjure_managed_memory *out);", managed
-    assert managed[-2] == "int32_t (*set_active)(const int32_t *slots, int32_t count, int32_t active);", managed
+    assert managed[-5] == "int32_t (*shutdown)(void);", managed
+    assert managed[-4] == "int32_t (*sample_memory)(conjure_managed_memory *out);", managed
+    assert managed[-3] == "int32_t (*set_active)(const int32_t *slots, int32_t count, int32_t active);", managed
     # Version 6 appended the UI event delivery; a multi-line declaration is one normalised line.
-    assert managed[-1] == (
+    assert managed[-2] == (
         "int32_t (*dispatch_ui_events)(conjure_ui_event_record *records, int32_t count, const uint8_t *payload, "
         "int32_t payloadSize);"
     ), managed
+    # Version 7 appended what the game tells its scripts, such as that its window closes.
+    assert managed[-1] == "int32_t (*game_event)(uint8_t event);", managed
     assert by_name["conjure_query_flags"].members == [
         "NONE = 0,", "INCLUDE_TRIGGERS = 1 << 0,", "EXCLUDE_STATIC = 1 << 1,"
     ], by_name["conjure_query_flags"].members

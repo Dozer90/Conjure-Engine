@@ -1,9 +1,9 @@
 # bindings
 
-The managed-facing surface of the engine includes 134 bindings-owned entries of the native scripting table
+The managed-facing surface of the engine includes 139 bindings-owned entries of the native scripting table
 (transform, entity hierarchy, scene, prefab, physics, audio, input, asset, diagnostics, modules, camera, render,
-rendering, time, ui, save and application groups of `native_api.inl`), the counting thunks outside Distribution, the
-marshalling rules between the C ABI records and the engine's types, the status and last-error protocol, and the
+rendering, time, ui, save, application and window groups of `native_api.inl`), the counting thunks outside Distribution,
+the marshalling rules between the C ABI records and the engine's types, the status and last-error protocol, and the
 engine subsystem that fills the table before `script_runtime::initialise` runs the handshake. The C# facades and
 the `[NativeComponent]` mirrors in `managed/Conjure.Managed` are the other half of the module. Static library
 `conjure::bindings`, namespace `conjure::bindings`, public dependencies `conjure::core`, `conjure::ecs`,
@@ -201,6 +201,11 @@ editor's Play and Stop can restore it (`application::restore_configured_time_sca
 is refused with `INVALID_ARGUMENT`. An accepted scale is also written at once into the frame block's
 `pending_time_scale` (native API version 6), which `Time.TimeScale` reads, so a script reads its own write in the
 frame that made it.
+
+The window group (`entries_game.cpp`) reads the title, logical size and fullscreen state. Setters
+skip unchanged values and leave the size of a fullscreen window alone. In the editor, reads start
+from the project settings and setters return a positive status. The SDK then keeps the changes
+until Stop and explains this once per Play. The editor window is never changed.
 
 The application group (`entries_game.cpp`) requests a normal exit. In the editor it sets a request
 on the current script runtime. The Play controller consumes it during tick after callbacks return,

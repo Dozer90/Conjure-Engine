@@ -35,7 +35,7 @@
 namespace conjure::testing {
 
     /// <summary>
-    /// A window that forwards to another and records each set_cursor_shape and set_cursor_mode call.
+    /// A forwarding window that records cursor changes and counts title, size and fullscreen writes.
     /// </summary>
     class recording_window final : public platform::window {
         private:
@@ -44,6 +44,9 @@ namespace conjure::testing {
         public:
             std::vector<platform::cursor_shape> mCursorShapes = {};   // every set_cursor_shape argument, in order
             std::vector<platform::cursor_mode> mCursorModes = {};     // every set_cursor_mode argument, in order
+            u32 mTitleWrites = 0;
+            u32 mSizeWrites = 0;
+            u32 mFullscreenWrites = 0;
 
         public:
             explicit recording_window(platform::window &inner);

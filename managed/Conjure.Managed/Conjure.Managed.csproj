@@ -88,6 +88,7 @@
     <Compile Include="Api/Rng.cs" />
     <Compile Include="Api/Application.cs" />
     <Compile Include="Api/Ease.cs" />
+    <Compile Include="Api/GameWindow.cs" />
     <Compile Include="Api/Save.cs" />
     <Compile Include="Runtime/SaveFiles.cs" />
     <Compile Include="Api/Screen.cs" />
