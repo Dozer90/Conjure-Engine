@@ -603,6 +603,74 @@ namespace conjure::editor::support {
             return true;
         }
 
+        // A rod, a spring, and the partner pair can each pass through an invalid intermediate
+        // state. Check each item's representation, then send just the touched members through
+        // the normal joint rules once. Keep the first item's position among the other writes.
+        core::status stage_joints(command_invocation &invocation, std::vector<planned> &plan) {
+            struct staged_joint {
+                usize count = 0;
+                usize index = 0;
+                core::json::document current = {};
+            };
+            std::unordered_map<u64, staged_joint> joints = {};
+            for (const auto &item : plan) {
+                if (item.resolved.typeName == "conjure.physics.joint") {
+                    ++joints[item.entity.to_u64()].count;
+                }
+            }
+            if (joints.empty()) {
+                return core::status::success();
+            }
+
+            const auto &scene = invocation.context.scene();
+            usize count = 0;
+            for (auto &item : plan) {
+                const auto found = joints.find(item.entity.to_u64());
+                if (item.resolved.typeName == "conjure.physics.joint" && found->second.count > 1) {
+                    auto &staged = found->second;
+                    const bool first = !staged.current.root().is_object();
+                    const auto id = item.resolved.component;
+                    if (first) {
+                        CONJURE_TRY_ASSIGN(staged.current, access::read_component(scene, item.entity, id));
+                        staged.index = count;
+                    }
+                    const auto &field = item.resolved.reference;
+                    auto patch = core::json::document::object();
+                    if (field.is_whole_component()) {
+                        patch = std::move(item.value);
+                    } else {
+                        CONJURE_TRY(write_at(staged.current, field, item.value.root()));
+                        // Joint fields have simple names. A coordinate edits its whole vector.
+                        const std::string_view path(field.pointer);
+                        const auto member = path.substr(1, path.find('/', 1) - 1);
+                        patch.set(member, staged.current.root()[member]);
+                    }
+                    if (!invocation.context.dispatcher().replaying()) {
+                        CONJURE_TRY(access::check_component(scene, item.entity, id, patch.root()));
+                    }
+                    if (first) {
+                        CONJURE_TRY_ASSIGN(item.resolved, resolve_path(invocation, item.resolved.typeName));
+                        item.value = core::json::document::object();
+                    }
+                    auto &merged = first ? item.value : plan[staged.index].value;
+                    for (const auto &[key, value] : patch.root().members()) {
+                        const auto next = patched_value(staged.current.root()[key], value);
+                        staged.current.set(key, next);
+                        merged.set(key, next);
+                    }
+                    if (!first) {
+                        continue;
+                    }
+                }
+                if (&item != &plan[count]) {
+                    plan[count] = std::move(item);
+                }
+                ++count;
+            }
+            plan.resize(count);
+            return core::status::success();
+        }
+
         core::result<command_outcome> apply_sets(command_invocation &invocation, const core::json::value &sets) {
             if (!sets.is_array() || sets.size() == 0) {
                 return invalid_args("args.sets: expected a non-empty array of {entity, path, value}");
@@ -637,6 +705,7 @@ namespace conjure::editor::support {
                 CONJURE_TRY(check_batch_enums(invocation.context.scene(), plan));
                 CONJURE_TRY_ASSIGN(staged, stage_poses(invocation, plan));
             }
+            CONJURE_TRY(stage_joints(invocation, plan));
             std::vector<core::json::document> previous = {};
             previous.reserve(plan.size());
             const auto rollback = [&]() {

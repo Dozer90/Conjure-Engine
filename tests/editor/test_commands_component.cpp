@@ -206,6 +206,82 @@ TEST_SUITE("editor/commands_component") {
         refuse("joint.frequency", 0.0, "Frequency");
     }
 
+    TEST_CASE("component.set_many - each joint validates the final combination once") {
+        editor_test::headless_editor editor = {};
+        const auto door = editor.create_entity("Door");
+        const auto frame = editor.create_entity("Frame");
+        (void) editor.ok("component.add", core::json::object({
+          {"entity", door}, {"type", "joint"}, {"value", core::json::object({{"other", frame}})},
+        }));
+        (void) editor.ok("component.add", core::json::object({{"entity", frame}, {"type", "joint"}}));
+        const auto edit = [](std::string_view entity, std::string_view path, const auto &value) {
+            return core::json::object({{"entity", entity}, {"path", path}, {"value", value}});
+        };
+        const auto read = [&](std::string_view entity) {
+            const auto result = editor.ok("component.get", core::json::object({{"entity", entity}, {"path", "joint"}}));
+            return core::json::document::from_value(result.root()["value"]);
+        };
+        const auto minimum = edit(door, "joint.minimumLength", 3.0);
+        const auto maximum = edit(door, "joint.maximumLength", 3.0);
+        const auto world = edit(door, "joint.toWorld", true);
+        const auto clear = edit(door, "joint.other", nullptr);
+        const auto sets = [](const auto &values) {
+            return core::json::object({{"sets", values}});
+        };
+        const auto before = editor.world_hash();
+        const auto depth = editor.context().undo().cursor();
+        SUBCASE("interleaved rods and springs") {
+            const auto result = editor.ok("component.set_many", sets(core::json::array({
+              minimum, edit(frame, "joint.spring", true), maximum, edit(frame, "joint.minimumLength", 1.0),
+            })));
+            CHECK(result.root()["applied"].as_u64() == 4);
+            CHECK(read(door).root()["minimumLength"].as_f32() == 3.0f);
+            CHECK(read(door).root()["maximumLength"].as_f32() == 3.0f);
+            CHECK(read(frame).root()["spring"].as_bool());
+            CHECK(read(frame).root()["minimumLength"].as_f32() == 1.0f);
+        }
+        SUBCASE("world intent before clearing a partner") {
+            (void) editor.ok("component.set_many", sets(core::json::array({world, clear})));
+            CHECK(read(door).root()["toWorld"].as_bool());
+            CHECK(read(door).root()["other"].is_null());
+        }
+        SUBCASE("an explicit Missing beats the default intent of a clear") {
+            (void) editor.ok("component.set_many", sets(core::json::array({
+              edit(door, "joint.toWorld", false), clear,
+            })));
+            CHECK_FALSE(read(door).root()["toWorld"].as_bool());
+            CHECK(read(door).root()["other"].is_null());
+        }
+        SUBCASE("a whole patch and a coordinate keep each other's changes") {
+            (void) editor.ok("component.set_many", sets(core::json::array({
+              edit(door, "joint.anchor.x", 2.0),
+              edit(door, "joint", core::json::object({{"minimumLength", 3.0}})),
+              maximum, edit(door, "joint.anchor.z", 5.0),
+            })));
+            const auto after = read(door);
+            CHECK(after.root()["anchor"][0].as_f32() == 2.0f);
+            CHECK(after.root()["anchor"][2].as_f32() == 5.0f);
+        }
+        SUBCASE("a bad final combination rolls back and a later edit cannot mask a type error") {
+            for (const auto &bad : {
+              core::json::array({edit(frame, "joint.frequency", 4.0), minimum, edit(door, "joint.maximumLength", 2.0)}),
+              core::json::array({edit(door, "joint.minimumLength", "bad"), minimum, maximum}),
+            }) {
+                CHECK(editor.fail("component.set_many", sets(bad)) == protocol_error_code::INVALID_ARGS);
+                CHECK(editor.world_hash() == before);
+                CHECK(editor.context().undo().cursor() == depth);
+            }
+            return;
+        }
+        const auto changed = editor.world_hash();
+        CHECK(changed != before);
+        CHECK(editor.context().undo().cursor() == depth + 1);
+        (void) editor.ok("history.undo");
+        CHECK(editor.world_hash() == before);
+        (void) editor.ok("history.redo");
+        CHECK(editor.world_hash() == changed);
+    }
+
     TEST_CASE("component.set - joints reject bad axes and stops without undoing a good edit") {
         editor_test::headless_editor editor = {};
         const auto door = editor.create_entity("Door");
