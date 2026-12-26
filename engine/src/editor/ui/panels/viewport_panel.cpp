@@ -980,7 +980,8 @@ namespace conjure::editor::ui {
         }
         // Under the gizmo: the game camera's frame and the selection's outlines, a box's while one is drawn.
         const bool dragging = mBox != nullptr || mGizmo.is_dragging();
-        mItems->project(editor_clip_from_world(context.camera(), mRectSize), context.debug_draw().icons);
+        mItems->project(editor_clip_from_world(context.camera(), mRectSize), context.debug_draw().icons,
+          context.current_view_mode() == editor_context::view_mode::TWO_D);
         const std::optional<math::vec2> click = update_box(context, picture);
         draw_scene_marks(context, picture);
         // The picture was queued with the old selection. Pick after its marks, as the other tools do, so

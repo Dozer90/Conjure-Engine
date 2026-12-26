@@ -869,6 +869,7 @@ The shell after editor UX round 2 (2026-12-09):
   The kit provides the Scene light marks (sun, bulb and cone) and the Icons switch as original SVG paths.
   Icons starts on each session. Lights, cameras and audio sources get one 24 px mark per object in
   that order of preference. Handles have first choice, then the nearest mark, then the ordinary picker.
+  Both 3D projections clip marks against the camera planes. Only 2D takes marks by XY alone.
   A Scene box also takes visible icon centres. The protocol's picking and box commands stay geometric.
   Dragging keeps look or 2D pan, even on returning to
   the press position. Dismissal leaves the selection in place. Rename opens the Hierarchy.

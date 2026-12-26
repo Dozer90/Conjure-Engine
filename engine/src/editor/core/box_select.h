@@ -67,7 +67,7 @@ namespace conjure::editor {
         [[nodiscard]] bool operator==(const box_area &) const = default;
     };
 
-    // In an orthographic view marks live on the XY plane of the picture, even at the eye.
+    // An orthographic selection box takes undrawn candidates by XY alone, even at the eye.
     [[nodiscard]] inline bool scene_mark_uses_depth(const math::mat4 &clipFromWorld) noexcept {
         return clipFromWorld[0][3] != 0.0f || clipFromWorld[1][3] != 0.0f || clipFromWorld[2][3] != 0.0f;
     }

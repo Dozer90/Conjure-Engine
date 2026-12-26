@@ -1103,6 +1103,54 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         CHECK(has_recorded("duplicate") == right);
     }
 
+    TEST_CASE("viewport_panel - orthographic 3D clips marks outside the planes before drawing and picking") {
+        editor_test::headless_editor editor = {};
+        const auto front = editor.create_entity("Visible");
+        const auto other = editor.create_entity("Clipped");
+        for (const auto &guid : {front, other}) {
+            (void) editor.ok("component.add", core::json::object({{"entity", guid}, {"type", "camera"}}));
+        }
+        f32 depth = 15.0f;
+        SUBCASE("behind the eye") {}
+        SUBCASE("inside the near plane") {
+            depth = 9.75f;
+        }
+        SUBCASE("past the far plane") {
+            depth = -15.0f;
+        }
+        (void) editor.ok("entity.set_transform", core::json::object({
+          {"entity", other}, {"position", core::json::array({0.0f, 0.0f, depth})},
+        }));
+        (void) editor.ok("entity.set_enabled", core::json::object({{"entity", other}, {"enabled", false}}));
+        place_level_camera(editor);
+        (void) editor.ok("view.set_camera", core::json::object({{"orthographic", true}, {"near", 1}, {"far", 20}}));
+        editor.pump(2);
+        auto &context = editor.context();
+        context.selection().clear();
+        context.debug_draw().grid = false;
+        context.debug_draw().gizmos = false;
+        viewport_panel panel = {};
+        panel.gizmo().set_operation(gizmo_operation::SELECT);
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        const auto draw = [&] { draw_pinned(editor, panel, scope); };
+        draw();
+        const auto centre = picture_of(panel).centre();
+        const auto normal = token(kit::colour_token::BODY_TEXT);
+        auto dim = normal;
+        dim.a = static_cast<u8>(dim.a / 2);
+        const kit::rect area{centre - math::vec2(20.0f), centre + math::vec2(20.0f)};
+        CHECK(vertices_in(panel, normal, area) > 0);
+        CHECK(vertices_in(panel, dim, area) == 0);
+        scope.set_mouse(centre, false);
+        draw();
+        scope.set_mouse(centre, true);
+        draw();
+        scope.set_mouse(centre, false);
+        draw();
+        CHECK(context.selection().primary().to_string() == front);
+    }
+
     TEST_CASE("viewport_panel - the 2D eye still shows and selects a disabled game camera at the same depth") {
         editor_test::headless_editor editor = {};
         add_game_camera(editor);

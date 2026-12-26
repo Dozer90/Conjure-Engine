@@ -58,7 +58,7 @@ namespace conjure::editor {
 
         public:
             void collect(editor_context &context, bool overlays = true);
-            void project(const math::mat4 &clipFromWorld, bool show);
+            void project(const math::mat4 &clipFromWorld, bool show, bool twoD = false);
 
             [[nodiscard]] std::span<const scene_icon> icons() const noexcept {
                 return mIcons;

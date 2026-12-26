@@ -218,12 +218,12 @@ namespace conjure::editor {
         camera.fit_far(depth);
     }
 
-    void scene_view_items::project(const math::mat4 &clipFromWorld, bool show) {
+    void scene_view_items::project(const math::mat4 &clipFromWorld, bool show, bool twoD) {
         mMarks.clear();
         if (!show) {
             return;
         }
-        const bool clipDepth = scene_mark_uses_depth(clipFromWorld);
+        const bool clipDepth = !twoD;
         for (usize index = 0; index < mIcons.size(); ++index) {
             const scene_icon &icon = mIcons[index];
             const math::vec4 clip = clipFromWorld * math::vec4(icon.position, 1.0f);
