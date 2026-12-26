@@ -15,6 +15,7 @@
 #include "conjure/assets/asset_cache.h"
 #include "conjure/assets/asset_database.h"
 #include "conjure/core/hash.h"
+#include "conjure/core/vfs/native_file_system.h"
 #include "conjure/assets/asset_importer.h"
 #include "conjure/assets/asset_manager.h"
 #include "conjure/assets/asset_meta.h"
@@ -3470,6 +3471,49 @@ TEST_SUITE("editor/commands_asset_prefab") {
         ) == protocol_error_code::PATH_NOT_FOUND);
     }
 
+    TEST_CASE("asset.delete_folder - an external assets root never moves a namesake inside the project") {
+        const testing::temp_directory temp("external_assets");
+        const auto project = temp.path() / "project";
+        const auto shared = temp.path() / "shared";
+        write_file(project / "tools/private.txt", "not an asset");
+        write_file(shared / "tools/file.txt", "outside");
+        write_file(
+          project / "project.json",
+          R"({"schema_version":1,"name":"External","assets_root":"../shared"})"
+        );
+        {
+            editor_test::headless_editor editor = {};
+            editor.trust_project(project);
+            const auto where = core::json::object({{"path", project.generic_string()}, {"discard", true}});
+            (void) editor.ok("project.open", where);
+            editor.pump(2);
+            REQUIRE(editor.ok("project.info").root()["name"].as_string() == "External");
+            const auto preview = editor.ok(
+              "asset.delete_folder", core::json::object({{"path", "tools"}, {"dryRun", true}})
+            );
+            REQUIRE(preview.root()["permanent"].as_bool());
+            CHECK(preview.root()["reason"].as_string() ==
+              "The assets folder is outside the project, so Undo can't keep this folder.");
+            const auto args = core::json::object({{"path", "tools"}, {"expected", preview.root()["expected"]}});
+            CHECK(editor.fail("asset.delete_folder", args) == protocol_error_code::UNDO_TOO_LARGE);
+            CHECK(editor_test::read_text_file(shared / "tools/file.txt") == "outside");
+            CHECK(editor_test::read_text_file(project / "tools/private.txt") == "not an asset");
+            protocol_request allowed = {};
+            allowed.id = make_id(1);
+            allowed.command = "asset.delete_folder";
+            allowed.args = args;
+            allowed.clientId = editor.client_id();
+            allowed.allowUnrecorded = true;
+            const auto answer = editor.context().dispatcher().dispatch(allowed);
+            REQUIRE(answer.has_value());
+            REQUIRE(answer->ok);
+            CHECK(answer->result.root()["unrecorded"].as_bool());
+            CHECK_FALSE(std::filesystem::exists(shared / "tools"));
+            CHECK_FALSE(std::filesystem::exists(project / ".conjure/undo"));
+        }
+        CHECK(editor_test::read_text_file(project / "tools/private.txt") == "not an asset");
+    }
+
     TEST_CASE("asset.delete_folder - preview and one history step include loose files, sidecars and empty folders") {
         editor_test::headless_editor editor = {};
         auto &context = editor.context();
@@ -3524,6 +3568,41 @@ TEST_SUITE("editor/commands_asset_prefab") {
         CHECK_FALSE(database.contains(*id));
     }
 
+    TEST_CASE("asset.delete_folder - repeated Undo waits for a free path and can rebuild real parents") {
+        editor_test::headless_editor editor = {};
+        const auto parent = editor.project_directory() / "assets/box";
+        const auto folder = parent / "inner";
+        write_file(folder / "plain", "saved");
+        (void) editor.ok("asset.delete_folder", core::json::object({{"path", "box/inner"}}));
+        const auto &history = editor.context().undo();
+        const auto after = history.cursor();
+        SUBCASE("a new occupant") {
+            write_file(folder, "outside");
+            for (usize attempt = 0; attempt < 3; ++attempt) {
+                CHECK(editor.fail("history.undo") == protocol_error_code::BUSY);
+                CHECK(history.cursor() == after);
+                CHECK(editor_test::read_text_file(folder) == "outside");
+            }
+            REQUIRE(std::filesystem::remove(folder));
+        }
+        SUBCASE("a missing parent") {
+            REQUIRE(std::filesystem::remove(parent));
+        }
+        SUBCASE("a redirected parent") {
+            const testing::temp_directory outside("folder_outside");
+            REQUIRE(std::filesystem::remove(parent));
+            const auto made = testing::link_folder(outside.path(), parent);
+            REQUIRE_MESSAGE(made.empty(), made);
+            CHECK_FALSE(editor.send("history.undo").ok);
+            CHECK_FALSE(std::filesystem::exists(outside.file("inner")));
+            CONJURE_REQUIRE_OK(core::vfs::remove_native_entry(parent));
+        }
+        (void) editor.ok("history.undo");
+        CHECK(editor_test::read_text_file(folder / "plain") == "saved");
+        (void) editor.ok("history.redo");
+        CHECK_FALSE(std::filesystem::exists(folder));
+    }
+
     TEST_CASE("asset.delete_folder - a changed listing cancels confirmation and an occupied undo stays retryable") {
         editor_test::headless_editor editor = {};
         const auto folder = editor.project_directory() / "assets/box";
@@ -3553,7 +3632,73 @@ TEST_SUITE("editor/commands_asset_prefab") {
         CHECK(editor_test::read_text_file(folder / "plain") == "outside edit");
     }
 
-    TEST_CASE("asset.delete_folder - a loose tree uses one step and a changed timestamp blocks redo") {
+    TEST_CASE("asset.delete_folder - confirmation checks each file date but ignores a directory date") {
+        editor_test::headless_editor editor = {};
+        const auto folder = editor.project_directory() / "assets/box";
+        const auto path = folder / "plain";
+        write_file(path, "same size");
+        auto args = core::json::object({{"path", "box"}, {"dryRun", true}});
+        const auto preview = editor.ok("asset.delete_folder", args);
+        args.set("dryRun", false);
+        args.set("expected", preview.root()["expected"]);
+        const auto original = std::filesystem::last_write_time(path);
+        std::filesystem::last_write_time(path, original - std::chrono::seconds(10));
+        CHECK(editor.fail("asset.delete_folder", args) == protocol_error_code::STALE_STATE);
+        REQUIRE(editor_test::read_text_file(path) == "same size");
+        std::filesystem::last_write_time(path, original);
+        std::filesystem::last_write_time(folder, original - std::chrono::seconds(20));
+        (void) editor.ok("asset.delete_folder", args);
+        CHECK_FALSE(std::filesystem::exists(folder));
+    }
+
+    TEST_CASE("asset.delete_folder - two Undos and Redos after an earlier step in the folder") {
+        editor_test::headless_editor editor = {};
+        const auto folder = editor.project_directory() / "assets/box";
+        const auto args = core::json::object({{"path", "box"}});
+        std::filesystem::path original = {};
+        std::string contents = "";
+        std::string changed = "";
+        SUBCASE("file deletion") {
+            original = editor_test::write_tiny_png(folder / "a.png");
+            contents = editor_test::read_text_file(original);
+            (void) editor.ok("asset.import", core::json::object({{"source", "box/a.png"}}));
+            write_file(folder / "other", "kept");
+            (void) editor.ok("asset.delete", core::json::object({{"asset", "box/a.png"}}));
+        }
+        SUBCASE("import settings") {
+            original = import_triangle_with_settings(editor, "box/mesh.gltf");
+            contents = editor_test::read_text_file(original);
+            (void) editor.ok("asset.import", core::json::object({
+              {"source", "box/mesh.gltf"}, {"options", core::json::object({{"weld_distance", 0.02}})}
+            }));
+            changed = editor_test::read_text_file(original);
+            REQUIRE(changed != contents);
+        }
+        SUBCASE("folder creation") {
+            (void) editor.ok("asset.create_folder", args);
+        }
+        (void) editor.ok("asset.delete_folder", args);
+        CHECK_FALSE(std::filesystem::exists(folder));
+        (void) editor.ok("history.undo");
+        REQUIRE(std::filesystem::is_directory(folder));
+        (void) editor.ok("history.undo");
+        if (original.empty()) {
+            CHECK_FALSE(std::filesystem::exists(folder));
+        } else {
+            CHECK(editor_test::read_text_file(original) == contents);
+        }
+        (void) editor.ok("history.redo");
+        REQUIRE(std::filesystem::is_directory(folder));
+        if (!changed.empty()) {
+            CHECK(editor_test::read_text_file(original) == changed);
+        } else if (!original.empty()) {
+            CHECK_FALSE(std::filesystem::exists(original));
+        }
+        (void) editor.ok("history.redo");
+        CHECK_FALSE(std::filesystem::exists(folder));
+    }
+
+    TEST_CASE("asset.delete_folder - a loose tree uses one step and only file list changes block redo") {
         editor_test::headless_editor editor = {};
         const auto folder = editor.project_directory() / "assets/box";
         constexpr usize COUNT = 2000;
@@ -3570,9 +3715,33 @@ TEST_SUITE("editor/commands_asset_prefab") {
         const auto file = folder / "1999";
         REQUIRE(editor_test::read_text_file(file) == "a");
         const auto original = std::filesystem::last_write_time(file);
+        SUBCASE("a changed size") {
+            write_file(file, "longer");
+            CHECK_FALSE(editor.send("history.redo").ok);
+            CHECK(editor_test::read_text_file(file) == "longer");
+            return;
+        }
+        SUBCASE("an added file") {
+            write_file(folder / "extra", "added");
+            CHECK_FALSE(editor.send("history.redo").ok);
+            CHECK(editor_test::read_text_file(folder / "extra") == "added");
+            return;
+        }
+        SUBCASE("a missing file") {
+            REQUIRE(std::filesystem::remove(file));
+            CHECK_FALSE(editor.send("history.redo").ok);
+            CHECK(std::filesystem::exists(folder / "0"));
+            return;
+        }
+        SUBCASE("only the date changed") {}
         std::filesystem::last_write_time(file, original - std::chrono::seconds(10));
-        CHECK_FALSE(editor.send("history.redo").ok);
+        const auto changed = std::filesystem::last_write_time(file);
+        REQUIRE(changed != original);
+        (void) editor.ok("history.redo");
+        CHECK_FALSE(std::filesystem::exists(folder));
+        (void) editor.ok("history.undo");
         CHECK(editor_test::read_text_file(file) == "a");
+        CHECK(std::filesystem::last_write_time(file) == changed);
         std::filesystem::last_write_time(file, original);
         (void) editor.ok("history.redo");
         CHECK_FALSE(std::filesystem::exists(folder));
