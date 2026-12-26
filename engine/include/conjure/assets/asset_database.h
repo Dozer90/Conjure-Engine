@@ -723,7 +723,8 @@ namespace conjure::assets {
             /// <summary>
             /// Checks ownership before calling 'move' once on the main thread. The callback must only
             /// move the tree, leaving it in place on failure. On success detaches the records, or puts
-            /// them back for a restore, without an import. A failed check or move leaves records alone.
+            /// them back for a restore. The move does not import. A watcher may subsequently reimport a model
+            /// whose side files have appeared again. A failed check or move leaves records alone.
             /// </summary>
             [[nodiscard]] core::result<void> move_folder(
               const folder_records &folder,
