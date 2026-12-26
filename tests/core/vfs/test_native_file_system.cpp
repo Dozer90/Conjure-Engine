@@ -10,6 +10,7 @@
 #include "conjure/core/log.h"
 #include "conjure/core/native_path.h"
 #include "conjure/core/platform_detect.h"
+#include "conjure/core/uuid.h"
 #include "conjure/core/vfs/native_file_system.h"
 #include "core/vfs/native_platform.h"
 #include "core/vfs/vfs_internal.h"
@@ -20,6 +21,8 @@
     #include <Windows.h>
 
     #include <AclAPI.h>
+#elif CONJURE_PLATFORM_LINUX
+    #include <sys/stat.h>
 #endif
 
 #include <algorithm>
@@ -1525,7 +1528,14 @@ TEST_SUITE("core/native_file_system") {
         CHECK_FALSE(internal::mount_boundary(unknown, unknown));
     }
 
-    TEST_CASE("remove_native_entry_below - a dead session on another device stops before its payload") {
+    TEST_CASE("mount_boundary - use device numbers only without a pair of mount ids") {
+        const internal::mount_info owner = {.device = 1, .id = 55, .known = true};
+        CHECK_FALSE(internal::mount_boundary({.device = 2, .id = 55, .known = true}, owner));
+        CHECK(internal::mount_boundary({.device = 2}, owner));
+        CHECK(internal::mount_boundary({.device = 1, .id = 56, .known = true}, owner));
+    }
+
+    TEST_CASE("walk_entry_parents - a dead session on another device stops before its payload") {
         using info = internal::mount_info;
         const info parent = {.device = 3};
         const info session = {.device = 4};
@@ -1550,7 +1560,7 @@ TEST_SUITE("core/native_file_system") {
         CHECK(last == root / ".conjure/undo/dead");
     }
 
-    TEST_CASE("move_native_entry_below - a bind mount above the selected folder stops the route there") {
+    TEST_CASE("walk_entry_parents - a bind mount above the selected folder stops the route there") {
         using info = internal::mount_info;
         const info project = {.device = 8, .id = 10, .known = true};
         const info vendor = {.device = 8, .id = 11, .known = true};
@@ -1577,6 +1587,45 @@ TEST_SUITE("core/native_file_system") {
             CHECK(checked.get_error().message() == boundary.generic_string());
         }
     }
+
+#if CONJURE_PLATFORM_LINUX
+    TEST_CASE("move_native_entry_below - a real mount above a payload stops moves and both removal modes") {
+        struct stat parent = {};
+        struct stat child = {};
+        if (::stat("/dev", &parent) != 0 || ::stat("/dev/shm", &child) != 0 || parent.st_dev == child.st_dev) {
+            MESSAGE("/dev/shm is not available as a separate device here");
+            return;
+        }
+        const std::filesystem::path root("/dev");
+        const auto name = "conjure-" + uuid::generate().to_string();
+        const auto folder = std::filesystem::path("shm") / name;
+        REQUIRE(std::filesystem::create_directory(root / folder));
+        const auto source = folder / "payload";
+        const auto target = folder / "other";
+        native_file_system files(root / folder);
+        CONJURE_REQUIRE_OK(files.write_file("payload", to_bytes("preserved")));
+        const auto refused = [&](const result<void> &attempt) {
+            CHECK_FALSE(attempt.has_value());
+            if (!attempt.has_value()) {
+                CHECK(attempt.get_error().message().find("/dev/shm") != std::string_view::npos);
+            }
+            CHECK(read_native(root / source) == "preserved");
+            CHECK_FALSE(std::filesystem::exists(root / target));
+        };
+        refused(move_native_entry_below(root, source, target, native_move::CHECK));
+        refused(move_native_entry_below(root, source, target, native_move::STORE));
+        refused(remove_native_entry_below(root, source, native_cleanup::ENTRY));
+        refused(remove_native_entry_below(root, source, native_cleanup::TREE));
+        // The mount itself can be a trusted root. Only our disposable file is in scope.
+        const auto trusted = root / "shm";
+        CONJURE_CHECK_OK(move_native_entry_below(trusted, source.lexically_relative("shm"),
+          target.lexically_relative("shm"), native_move::STORE));
+        CHECK(read_native(root / target) == "preserved");
+        CONJURE_CHECK_OK(remove_native_entry_below(trusted, target.lexically_relative("shm"), native_cleanup::ENTRY));
+        CHECK_FALSE(std::filesystem::exists(root / target));
+        CHECK(std::filesystem::remove(root / folder));
+    }
+#endif
 
     TEST_CASE("move_native_entry_below - checked store names and real folders allow a plain rename") {
         using policy = internal::move_policy;
