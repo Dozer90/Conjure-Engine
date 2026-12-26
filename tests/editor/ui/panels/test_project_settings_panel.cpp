@@ -410,7 +410,7 @@ namespace {
     /// The key of a rendering Defaults row: "/rendering/defaults/<group>/<key>" (the key as project.json spells it).
     /// </summary>
     [[nodiscard]] std::string default_row(std::string_view group, std::string_view key) {
-        return project_settings_panel::field_pointer("rendering/defaults", std::string(group) + "/" + std::string(key));
+        return project_settings_panel::field_pointer(std::string("rendering/defaults/") + std::string(group), key);
     }
 
     /// <summary>
