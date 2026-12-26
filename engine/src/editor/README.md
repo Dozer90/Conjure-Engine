@@ -294,7 +294,9 @@ from history or the Play snapshot gives it a new ID. Passing a guid to another o
 Clearing a field leaves it empty. While the target is gone, editing another field of the same reflected
 component or running Play and Stop can empty its link for good, including on C# `[EcsComponent]` structs.
 
-Prefab Revert keeps the root guid and each child's guid when its prefab link occurs once on both sides.
+Prefab Revert keeps the root guid and each child's guid when its prefab link occurs once on both sides. As in
+`prefab.diff` and Apply, the object that carries a prefab link counts as that child, also a copy that was added
+after the prefab's own one was deleted: links to it lead to the prefab's child then, and back to the copy after Undo.
 Repeated nested links and a nested member whose link changes after creating the outer prefab stay
 unmatched until #395. Incoming links to them can stay dead until Undo brings those members back.
 

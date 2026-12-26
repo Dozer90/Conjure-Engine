@@ -59,7 +59,9 @@ class CONJURE_API undo_stack
 <tr><td>private</td><td><code class="signature">mEdited</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mEntries</code></td><td><code class="signature">std::deque&lt;<a href="undo-entry.html">undo_entry</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFrozen</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Limit<wbr>Lowered</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mLinks</code></td><td><code class="signature">std::<wbr>shared_<wbr>ptr&lt;<wbr><a href="../undo-stack.html">link_<wbr>history</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Links<wbr>Trimmed</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mMaxDepth</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-usize">usize</a></code></td><td><code class="signature">DEFAULT_<wbr>MAX_<wbr>DEPTH</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Retry<wbr>Revision</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mRetryUndo</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
@@ -245,7 +247,7 @@ class CONJURE_API undo_stack
 <div class="function-declaration" id="function-set-frozen-1"><pre><code><span class="k">void</span> set_frozen(
     <span class="k">bool</span> frozen) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Suspends recording during Play. Only the objects present at snapshot time acquire their restored handles when recording resumes.</p>
+<p>Suspends recording during Play. Only the objects present at snapshot time acquire their restored handles when recording resumes. A size limit lowered in between takes effect then.</p>
 
 #### `set_limits` {#function-set-limits}
 
@@ -342,6 +344,10 @@ class CONJURE_API undo_stack
     <a href="../../../engine/core/types.html#symbol-usize">usize</a> blockedAt,
     <span class="k">bool</span> expires);</code></pre></div>
 
+#### `drop_oldest` {#function-drop-oldest}
+
+<div class="function-declaration" id="function-drop-oldest-1"><pre><code><span class="k">void</span> drop_oldest();</code></pre></div>
+
 #### `evict` {#function-evict}
 
 <div class="function-declaration" id="function-evict-1"><pre><code><span class="k">void</span> evict(
@@ -372,6 +378,10 @@ class CONJURE_API undo_stack
     <a href="../../../engine/core/types.html#symbol-usize">usize</a> first,
     std::span&lt;<span class="k">const</span> <a href="../editor-command/command-inverse.html">command_inverse</a>&gt; inverses,
     std::span&lt;<span class="k">const</span> <a href="../editor-command/command-request.html">command_request</a>&gt; replays) <span class="k">const</span>;</code></pre></div>
+
+#### `steps_over_size` {#function-steps-over-size}
+
+<div class="function-declaration" id="function-steps-over-size-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/types.html#symbol-usize">usize</a> steps_over_size() <span class="k">const</span>;</code></pre></div>
 
 #### `subtract_size` {#function-subtract-size}
 

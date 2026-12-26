@@ -36,6 +36,7 @@
 #include <array>
 #include <cstring>
 #include <filesystem>
+#include <format>
 #include <initializer_list>
 #include <optional>
 #include <span>
@@ -438,37 +439,102 @@ TEST_SUITE("editor/persist_list") {
         CHECK(value_of(editor, holder, "test.follow.target").root().as_string() == target);
     }
 
-    TEST_CASE("regression - #439 a scene change discards former ids before another world can reuse them") {
-        const auto first = []() {
-            editor_test::headless_editor editor = {};
-            const auto guid = editor.create_entity("Old");
-            const auto old = entity_of(editor, guid);
+    TEST_CASE("regression - #439 another scene starts with no former ids") {
+        editor_test::headless_editor editor = {};
+        const auto guid = editor.create_entity("Old");
+        const auto old = entity_of(editor, guid);
+        (void) editor.ok("scene.save", args({{"path", "assets://scenes/old.scene.json"}}));
+        const auto replace = [&]() {
             (void) editor.ok("entity.destroy", args({{"entity", guid}}));
             (void) editor.ok("history.undo");
             REQUIRE(entity_of(editor, guid) != old);
-            (void) editor.ok("scene.new", args({{"name", "Next"}, {"discard", true}}));
-            CHECK(editor.context().undo().byte_size() == 0);
-            return old;
-        }();
+            REQUIRE(editor.context().undo().byte_size() > 0);
+        };
+        replace();
+        (void) editor.ok("scene.open", args({{"path", "assets://scenes/old.scene.json"}, {"discard", true}}));
+        CHECK(editor.context().undo().byte_size() == 0);
+        replace();
+        (void) editor.ok("scene.new", args({{"name", "Next"}, {"discard", true}}));
+        CHECK(editor.context().undo().byte_size() == 0);
+    }
+
+    TEST_CASE("regression - #439 one lower limit drops as few steps as lowering it bit by bit") {
+        // Each step deletes a parent of another size, so its identities weigh differently in the shared table.
+        constexpr u32 STEPS = 9;
+        const auto build = [](editor_test::headless_editor &editor) {
+            std::vector<std::string> parents = {};
+            for (u32 index = 0; index < STEPS; ++index) {
+                parents.push_back(editor.create_entity(std::format("Parent {}", index)));
+                for (u32 child = 0; child < 1 + (index * 7) % 5; ++child) {
+                    (void) editor.create_entity("Part", parents.back());
+                }
+            }
+            editor.context().undo().clear();
+            for (const std::string &parent : parents) {
+                (void) editor.ok("entity.destroy", args({{"entity", parent}}));
+            }
+            REQUIRE(editor.context().undo().size() == STEPS);
+        };
+        std::array<usize, STEPS + 1> bytes = {};       // by the steps left
+        {
+            editor_test::headless_editor editor = {};
+            build(editor);
+            auto &history = editor.context().undo();
+            for (u32 left = STEPS; left > 0; --left) {
+                REQUIRE(history.size() == left);
+                // The first trim drops rows that no step names, which must not count as room.
+                history.set_byte_budget(history.byte_size());
+                bytes[left] = history.byte_size();
+                history.set_byte_budget(bytes[left] - 1);
+            }
+            REQUIRE(history.size() == 0);
+        }
+        for (u32 left = STEPS; left > 0; --left) {
+            CAPTURE(left);
+            editor_test::headless_editor editor = {};
+            build(editor);
+            auto &history = editor.context().undo();
+            history.set_byte_budget(bytes[left]);
+            CHECK(history.size() == left);
+            CHECK(history.byte_size() <= bytes[left]);
+            (void) editor.ok("history.undo");
+            CHECK(editor.scene().world().entity_count() > 0);
+        }
+    }
+
+    TEST_CASE("regression - #439 a limit lowered during Play waits for Stop and keeps what fits") {
         editor_test::headless_editor editor = {};
-        register_follow(editor);
-        const auto reused = editor.create_entity("New");
-        REQUIRE(entity_of(editor, reused) == first);
-        (void) editor.ok("entity.destroy", args({{"entity", reused}}));
-        const auto holder = editor.create_entity("Holder");
-        (void) editor.ok("component.add", args({{"entity", holder}, {"type", "test.follow"}}));
-        const auto id = editor.context().components().find(core::string_id::intern("test.follow"));
-        auto *data = editor.scene().world().get_raw(entity_of(editor, holder), id, true);
-        REQUIRE(data != nullptr);
-        std::memcpy(data, &first, sizeof(first));
-        (void) editor.create_entity("Later");
+        const auto part = editor.create_entity("Part");
+        for (u32 index = 0; index < 40; ++index) {
+            (void) editor.create_entity("Crate");
+        }
+        auto &history = editor.context().undo();
+        history.clear();
+        move(editor, part, 1.0f, 0.0f, 0.0f);
+        (void) editor.ok("play.start");
+        (void) editor.ok("play.stop");
+        (void) editor.ok("entity.rename", args({{"entity", part}, {"name", "Renamed"}}));
+        REQUIRE(history.size() == 2);
+        usize steps = 0;
+        for (const auto *entry : history.entries()) {
+            steps += entry->byteSize;
+        }
+        (void) editor.ok("play.start");
+        // Play remembers every object of the scene, which no step here needs.
+        REQUIRE(history.byte_size() > steps * 2);
+        SUBCASE("memory") {
+            history.set_byte_budget(steps * 2);
+        }
+        SUBCASE("memory and disk") {
+            history.set_size_limit(steps * 2);
+        }
+        CHECK(history.size() == 2);
+        (void) editor.ok("play.stop");
+        CHECK(history.size() == 2);
+        CHECK(history.byte_size() <= steps * 2);
         (void) editor.ok("history.undo");
-        const ecs::world &world = editor.scene().world();
-        const auto *after = world.get_raw(entity_of(editor, holder), id);
-        REQUIRE(after != nullptr);
-        ecs::entity link = {};
-        std::memcpy(&link, after, sizeof(link));
-        CHECK(link == first);
+        (void) editor.ok("history.undo");
+        CHECK(position_of(editor, part).root()[0].as_f32() == doctest::Approx(0.0f));
     }
 
     TEST_CASE("regression - #439 one bulk Undo reconnects surviving and separately restored roots") {
@@ -2862,6 +2928,44 @@ TEST_SUITE("editor/persist_list") {
         (void) editor.ok("history.undo");
         const auto value = value_of(editor, holder, "script");
         CHECK(value.root()["scripts"][0]["fields"]["Links"][0].as_u64() == now.to_u64());
+    }
+
+    TEST_CASE("regression - #439 a failed batch keeps every former id of an object that can still come back") {
+        editor_test::headless_editor editor = {};
+        const auto holder = editor.create_entity("Holder");
+        const auto target = editor.create_entity("Target");
+        const auto other = editor.create_entity("Other");
+        (void) editor.ok("script.attach", args({
+          {"entity", holder}, {"className", "Game.Missing"},
+          {"fields", args({{"Link", 0}, {"Speed", 1}})},
+          {"entityRefs", core::json::array({args({{"pointer", "/Link"}, {"guid", target}})})},
+        }));
+        const auto link = [&]() {
+            return value_of(editor, holder, "script").root()["scripts"][0]["fields"]["Link"].as_u64();
+        };
+        const auto first = entity_of(editor, target);
+        REQUIRE(link() == first.to_u64());
+        (void) editor.ok("entity.destroy", args({{"entity", target}}));
+        auto script = value_of(editor, holder, "script");
+        REQUIRE(script.set_pointer("/scripts/0/fields/Speed", 2));
+        (void) editor.ok("component.set", args({{"entity", holder}, {"path", "script"}, {"value", script}}));
+        for (const std::string_view command : {"history.undo", "history.undo", "history.redo", "history.redo"}) {
+            (void) editor.ok(command);
+        }
+        // The script goes back to the text of its step, which names the first id, while the second one was the last.
+        (void) editor.ok("history.undo");
+        REQUIRE(link() == first.to_u64());
+        // This edit takes that step off the history: now only the live script names the first id.
+        (void) editor.ok("entity.rename", args({{"entity", other}, {"name", "Renamed"}}));
+        const auto remove = args({{"cmd", "entity.destroy"}, {"args", args({{"entity", other}})}});
+        const auto failed = editor.send("editor.batch", args({{"commands", core::json::array({remove, remove})}}));
+        REQUIRE_FALSE(failed.ok);
+        (void) editor.ok("history.undo");
+        (void) editor.ok("history.undo");
+        const auto now = entity_of(editor, target);
+        REQUIRE_FALSE(now.is_null());
+        REQUIRE(now != first);
+        CHECK(link() == now.to_u64());
     }
 #endif
 

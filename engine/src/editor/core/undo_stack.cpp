@@ -72,6 +72,12 @@ namespace conjure::editor {
             return replay.name.size() + approximate_size(replay.args.root());
         }
 
+        [[nodiscard]] bool holds_links(const undo_entry &entry) noexcept {
+            return std::ranges::any_of(entry.undo, [](const command_inverse &inverse) {
+                return inverse.links != nullptr;
+            });
+        }
+
         /// <summary>
         /// The bytes of the files these requests keep on disk, each file once.
         /// </summary>
@@ -463,6 +469,7 @@ namespace conjure::editor {
         if (!frozen) {
             // A failed batch in Play can also recreate entities. Those ids belong only to that session.
             mLinks = std::move(mBeforePlay);
+            mLinksTrimmed = false;
         }
         if (mContext != nullptr) {
             support::freeze_links(*mContext, frozen, mEdited);
@@ -478,6 +485,9 @@ namespace conjure::editor {
                 trim_links();
             }
             release_unused_links();
+        }
+        if (!frozen && std::exchange(mLimitLowered, false)) {
+            evict(false, true);
         }
     }
 
@@ -573,8 +583,9 @@ namespace conjure::editor {
     }
 
     void undo_stack::trim_links() {
-        if (mLinks != nullptr && !mFrozen) {
+        if (mLinks != nullptr && !mFrozen && !mLinksTrimmed) {
             mLinks = retained_links(0, {}, {});
+            mLinksTrimmed = true;
             release_unused_links();
         }
     }
@@ -634,32 +645,76 @@ namespace conjure::editor {
         ++mRevision;
     }
 
-    void undo_stack::evict(bool byDepth, bool bySize) {
-        const auto isOver = [this, byDepth, bySize]() {
-            if (byDepth && mEntries.size() > mMaxDepth) {
-                return true;
+    // The oldest step, or with only redo steps left the last of them: each needs those before it.
+    void undo_stack::drop_oldest() {
+        if (mCursor > 0) {
+            const undo_entry &oldest = mEntries.front();
+            mLinksTrimmed = mLinksTrimmed && !holds_links(oldest);
+            subtract_size(oldest);
+            oldest.expire_files();
+            mEntries.pop_front();
+            --mCursor;
+        } else {
+            drop_last_redo(mCursor, true);
+        }
+        ++mRevision;
+    }
+
+    // How many of the oldest steps have to go so that the rest and the identities it still names fit; those before the
+    // cursor at most. Naming them reads the arguments of every step that stays, so it is not done once for each step
+    // that goes: today's table bounds the number from above, and halving finds the smallest.
+    usize undo_stack::steps_over_size() const {
+        const auto rest = [this](usize first) {
+            undo_size size = {mBytes, mDiskBytes};
+            for (usize index = 0; index < first; ++index) {
+                size.memory -= mEntries[index].byteSize;
+                size.disk -= mEntries[index].diskBytes;
             }
-            if (!bySize || !is_over_size()) {
-                return false;
-            }
-            // Once the steps themselves fit, remove obsolete mappings before sacrificing a
-            // further step. In particular the step just admitted must still be undoable.
-            if (mLinks != nullptr && fits({mBytes, mDiskBytes})) {
-                trim_links();
-            }
-            return is_over_size();
+            return size;
         };
-        while (!mEntries.empty() && isOver()) {
-            if (mCursor > 0) {
-                subtract_size(mEntries.front());
-                mEntries.front().expire_files();
-                mEntries.pop_front();
-                --mCursor;
+        const auto fitsWith = [this](undo_size size, const std::shared_ptr<link_history> &links) {
+            size.memory += support::history_bytes(links);
+            return fits(size);
+        };
+        usize enough = 1;
+        while (enough < mCursor && !fitsWith(rest(enough), mLinks)) {
+            ++enough;
+        }
+        usize few = 0;
+        while (enough - few > 1) {
+            const usize middle = few + (enough - few) / 2;
+            if (fitsWith(rest(middle), retained_links(middle, {}, {}))) {
+                enough = middle;
             } else {
-                // Only redo steps are left. Each needs those before it.
-                drop_last_redo(mCursor, true);
+                few = middle;
             }
-            ++mRevision;
+        }
+        return enough;
+    }
+
+    void undo_stack::evict(bool byDepth, bool bySize) {
+        while (byDepth && mEntries.size() > mMaxDepth) {
+            drop_oldest();
+        }
+        if (bySize && mFrozen) {
+            // The table of identities can't be trimmed before Stop, so steps would go for rows that nobody needs.
+            mLimitLowered = true;
+            bySize = false;
+        }
+        while (bySize && !mEntries.empty() && !fits({mBytes, mDiskBytes})) {
+            drop_oldest();
+        }
+        // The steps themselves fit now. Obsolete rows go before a further step does: the step just admitted must still
+        // be undoable.
+        while (bySize && !mEntries.empty() && is_over_size()) {
+            trim_links();
+            if (is_over_size()) {
+                for (usize left = mCursor > 0 ? steps_over_size() : 1; left > 0; --left) {
+                    drop_oldest();
+                }
+                // The number counted on the rows of the steps that went.
+                mLinksTrimmed = mLinksTrimmed && !is_over_size();
+            }
         }
         release_unused_links();
     }
@@ -676,6 +731,7 @@ namespace conjure::editor {
     // the last to come here.
     void undo_stack::drop_last_redo(usize blockedAt, bool expires) {
         undo_entry entry = std::move(mEntries.back());
+        mLinksTrimmed = mLinksTrimmed && !holds_links(entry);
         subtract_size(entry);
         mEntries.pop_back();
         undo_entry blocked = support::take_blocked_restores(entry);
