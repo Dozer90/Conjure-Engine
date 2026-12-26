@@ -1772,14 +1772,29 @@ namespace conjure::editor::support {
         if (relative.empty() || relative == "." || *relative.begin() == "..") {
             return;
         }
-        auto edited = *project;
-        edited.description().startupScene = relative;
-        const auto written = edited.to_json();
-        const auto saved = write_project_settings(*project, std::move(edited), written);
+        // Goes into project.json as it is on the disk now, like project.set_settings: what was changed there outside
+        // Conjure stays, and a startup scene someone else chose meanwhile is not replaced.
+        const auto patch = core::json::object({{"startup_scene", relative.generic_string()}});
+        const auto save = [&]() -> core::result<void> {
+            CONJURE_TRY_ASSIGN(auto file, read_project_settings(*project, patch.root(), false));
+            auto &next = file.settings;
+            if (!next.merge_patch(patch.root())) {
+                return internal("merging the settings failed");
+            }
+            CONJURE_TRY_ASSIGN(
+              auto edited,
+              engine::project::parse(
+                next.to_string(), project->root_directory(), engine::project_parse_warnings::QUIET
+              )
+            );
+            const auto written = project_settings_for_write(edited, next.root());
+            return write_project_settings(*project, std::move(edited), written);
+        };
+        const auto saved = save();
         if (!saved.has_value()) {
             CONJURE_LOG_WARN(
               LOG_EDITOR,
-              "Scene saved. Could not set startup_scene in project.json: {}. The next save will try again.",
+              "Scene saved. Could not set startup_scene in project.json. {} The next save will try again.",
               saved.get_error().message()
             );
             return;
