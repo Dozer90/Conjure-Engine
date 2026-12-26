@@ -1,6 +1,6 @@
 # bindings
 
-The managed-facing surface of the engine: the 135 bindings-owned entries of the native scripting table
+The managed-facing surface of the engine includes 132 bindings-owned entries of the native scripting table
 (transform, entity hierarchy, scene, prefab, physics, audio, input, asset, diagnostics, modules, camera, render,
 rendering, time and ui groups of `native_api.inl`), the counting thunks that wrap every slot outside Distribution, the
 marshalling rules between the C ABI records and the engine's types, the status and last-error protocol, and the
@@ -173,18 +173,17 @@ duration, radius and box rotation even when there is no drawer. A box shares `sc
 `refuse_rotation` with transform writes and builds its twelve edges in one scratch buffer that keeps its capacity
 between calls.
 
-The read-only asset entries (`asset_ref_get`, `asset_type_of`, `asset_state_of`, the prefab and audio clip
-resolution) never bind: they look the slot up with `asset_manager::find_slot` and ask the sources through
-`asset_manager::type_of`, so a uuid a script merely polls costs no permanent slot (05: slots are never
-freed); an unknown uuid is `NOT_FOUND`, except in `asset_state_of`, which answers `UNLOADED` for a uuid no
-slot exists for; like the others it refuses a null uuid with `INVALID_ARGUMENT`. Only `asset_ref_bind` and
-the loads create slots, and only once every check passed: an `asset_ref_bind` refused with
-`ASSET_TYPE_MISMATCH` and an `asset_load` without a `script_residency` (`NOT_SUPPORTED`) leave no slot behind.
+The read-only asset entries (`asset_ref_get` and prefab and audio clip resolution) use `asset_manager::find_slot`
+and `asset_manager::type_of`. Polling an asset costs no permanent slot. For an id without a slot, `asset_ref_get`
+returns `NOT_FOUND` if the sources have no such id and reports `UNLOADED` if they know it. A null uuid is
+`INVALID_ARGUMENT`. Only `asset_ref_bind` and the loads create slots, and only after every check passes.
+An `asset_ref_bind` refused with `ASSET_TYPE_MISMATCH` and an `asset_load` without a `script_residency`
+(`NOT_SUPPORTED`) leave no slot behind.
 
 A successful `asset_ref_get` fills the record and returns 0, or 1 if a code module change removed values
 from the published payload. `AssetRef<T>.State` and `Version` accept both results. On 1, `IsLoaded` is false
 and single and batch prefab spawns report `ASSET_NOT_LOADED` until another read succeeds. If that read fails,
-`asset_ref_get` and `asset_state_of` report `FAILED` to scripts. The manager keeps the incomplete payload
+`asset_ref_get` reports `FAILED` to scripts. The manager keeps the incomplete payload
 resident for a retry on the next module change. A blocking load that ends with an incomplete payload
 also reports `ASSET_NOT_LOADED` before taking a script hold. An ordinary reload keeps the old version usable.
 
@@ -266,22 +265,15 @@ three component write hooks.
 
 The counters let a test check that the `samples/feature_test` scripts reach every native entry (`15_bindings.md` 10).
 `tests/binding_exclusions.json` (`{"schema": 1, "exclusions": [{"function", "reason"}]}`) lists the entries a clean
-run cannot reach, each with a one-line reason that names the test covering it instead. It holds five:
+run cannot reach, each with a one-line reason that names the test covering it instead.
 
 - `script_mark_faulted`: a script must fault three times in a row, and each fault logs an ERROR, while a clean
   run logs none; covered by `tests/scripting/test_script_exceptions.cpp`.
-- `transform_set_parent` (#236): no managed caller, `Transform.SetParent` calls `transform_set_parent_ex`; covered
-  by `tests/bindings/test_transform_bindings.cpp`.
-- `asset_state_of` (#236): no managed caller, asset state is read through `asset_ref_get`; covered by
-  `tests/bindings/test_asset_bindings.cpp`.
-- `asset_type_of` (#236): no managed caller, asset types are read through `asset_ref_get`; covered by
-  `tests/bindings/test_asset_bindings.cpp`.
 - `query_begin`: no managed caller, `ComponentQuery.Begin` opens every query through `query_begin_access` with
   its write mask (native API version 4); covered by `tests/scripting/test_dod_query.cpp`.
 
-Ticket #236 decides, for each of the three it names, between a managed API with tests and removing the entry with
-its exclusion. The rule that keeps the list honest: an excluded entry that is called is reachable, so its exclusion is
-removed, and the scene gate below fails on it. That is why `asset_path_of` (`FieldZoo` reads `AssetRef<T>.Path`)
+If a run calls an excluded entry the scene gate fails until the exclusion is removed.
+That is why `asset_path_of` (`FieldZoo` reads `AssetRef<T>.Path`)
 and `diagnostics_call_count` (`FeatureChecklist`) are not listed.
 
 - **The rules, in one place.** `conjure/testing/binding_exclusions.h` in `tests/support/engine`

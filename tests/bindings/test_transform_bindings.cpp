@@ -240,7 +240,7 @@ TEST_SUITE("bindings/transform_bindings") {
         const conjure_transform childLocal = at(3.0f, 0.0f, 0.0f);
         REQUIRE(api.transform_set_local(parent.to_u64(), &parentLocal) == 0);
         REQUIRE(api.transform_set_local(child.to_u64(), &childLocal) == 0);
-        CHECK(api.transform_set_parent(child.to_u64(), parent.to_u64()) == 0);
+        CHECK(api.transform_set_parent_ex(child.to_u64(), parent.to_u64(), true, -1) == 0);
         CHECK(fixture.active().tree().parent_of(child) == parent);
         conjure_transform local = {};
         CHECK(api.transform_get_local(child.to_u64(), &local) == 0);
@@ -250,18 +250,28 @@ TEST_SUITE("bindings/transform_bindings") {
         CONJURE_CHECK_APPROX(world.position.x, 3.0f);
         CHECK(api.entity_get_parent(child.to_u64()) == parent.to_u64());
         // Detaching (parent 0) keeps the world pose as well.
-        CHECK(api.transform_set_parent(child.to_u64(), 0) == 0);
+        CHECK(api.transform_set_parent_ex(child.to_u64(), 0, true, -1) == 0);
         CHECK(api.entity_get_parent(child.to_u64()) == 0);
         CHECK(api.transform_get_local(child.to_u64(), &local) == 0);
         CONJURE_CHECK_APPROX(local.position.x, 3.0f);
         // Failure paths: self and a cycle are bad arguments (ArgumentException in C#), a dead parent or a
         // dead child is ENTITY_NOT_ALIVE.
-        CHECK(api.transform_set_parent(child.to_u64(), child.to_u64()) == to_status(bindings_error::INVALID_ARGUMENT));
-        CHECK(api.transform_set_parent(child.to_u64(), parent.to_u64()) == 0);
-        CHECK(api.transform_set_parent(parent.to_u64(), child.to_u64()) == to_status(bindings_error::INVALID_ARGUMENT));
+        CHECK(
+          api.transform_set_parent_ex(child.to_u64(), child.to_u64(), true, -1) ==
+          to_status(bindings_error::INVALID_ARGUMENT)
+        );
+        CHECK(api.transform_set_parent_ex(child.to_u64(), parent.to_u64(), true, -1) == 0);
+        CHECK(
+          api.transform_set_parent_ex(parent.to_u64(), child.to_u64(), true, -1) ==
+          to_status(bindings_error::INVALID_ARGUMENT)
+        );
         CHECK(last_error_code() == bindings_error::INVALID_ARGUMENT);
-        CHECK(api.transform_set_parent(child.to_u64(), 999) == to_status(bindings_error::ENTITY_NOT_ALIVE));
-        CHECK(api.transform_set_parent(999, parent.to_u64()) == to_status(bindings_error::ENTITY_NOT_ALIVE));
+        CHECK(
+          api.transform_set_parent_ex(child.to_u64(), 999, true, -1) == to_status(bindings_error::ENTITY_NOT_ALIVE)
+        );
+        CHECK(
+          api.transform_set_parent_ex(999, parent.to_u64(), true, -1) == to_status(bindings_error::ENTITY_NOT_ALIVE)
+        );
     }
 
     TEST_CASE("transform - set_parent_ex places at an index and may drop the world pose") {

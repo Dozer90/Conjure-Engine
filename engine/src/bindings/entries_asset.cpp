@@ -101,7 +101,7 @@ namespace {
 
     /// <summary>
     /// A failed reload leaves the manager's old payload resident for a retry. If a module change stripped
-    /// that payload, scripts have no complete version to use, so report the failed read in both queries.
+    /// that payload, scripts have no complete version to use, so asset_ref_get reports the failed read.
     /// </summary>
     [[nodiscard]] script_asset_state state_for_scripts(const assets::asset_slot *slot) noexcept {
         if (slot == nullptr) {
@@ -309,41 +309,6 @@ int32_t conjure::bindings::entries::asset_release(const conjure_uuid *id) {
         return unavailable(ID, "script residency");
     }
     return residency->release(marshal::to_uuid(*id)) ? 1 : 0;
-}
-
-int32_t conjure::bindings::entries::asset_state_of(const conjure_uuid *id) {
-    constexpr native_function_id ID = native_function_id::asset_state_of;
-    CONJURE_BINDINGS_GUARD_STATUS(ID);
-    if (id == nullptr) {
-        return fail_entry(ID, bindings_error::INVALID_ARGUMENT, "id");
-    }
-    if (manager() == nullptr) {
-        return unavailable(ID, "assets");
-    }
-    const core::uuid uuid = marshal::to_uuid(*id);
-    if (uuid.is_null()) {
-        return fail_entry(ID, bindings_error::INVALID_ARGUMENT, "null asset uuid");
-    }
-    // An unknown uuid answers UNLOADED, unlike the NOT_FOUND of the sibling entries.
-    return static_cast<int32_t>(state_for_scripts(manager()->find_slot(uuid)).state);
-}
-
-int32_t conjure::bindings::entries::asset_type_of(const conjure_uuid *id, uint64_t *outTypeId) {
-    constexpr native_function_id ID = native_function_id::asset_type_of;
-    CONJURE_BINDINGS_GUARD_STATUS(ID);
-    if (outTypeId == nullptr) {
-        return fail_entry(ID, bindings_error::INVALID_ARGUMENT, "outTypeId");
-    }
-    int32_t status = 0;
-    resolved_slot resolved = {};
-    if (!resolve(ID, id, 0, slot_policy::LOOKUP, resolved, status)) {
-        return status;
-    }
-    if (resolved.type == assets::asset_type_id::INVALID) {
-        return unknown_asset(ID);
-    }
-    *outTypeId = static_cast<uint64_t>(resolved.type);
-    return 0;
 }
 
 uint64_t conjure::bindings::entries::asset_type_id(const char *utf8TypeName, int32_t length) {
