@@ -3447,17 +3447,38 @@ namespace conjure::editor::support {
             return std::string(text.begin(), text.end());
         }
 
-        // Match each name as stored, including on case-insensitive volumes. A short name or different
-        // spelling must never move a tree whose actual records would stay in the database.
+        [[nodiscard]] bool supported_folder_name(const std::filesystem::path &name) {
+            return CONJURE_PLATFORM_WINDOWS == 0 || core::vfs::path_utils::is_portable_name(folder_text(name));
+        }
+
+        // The project chose the spelling of the mount. Below it require exact names even on a
+        // case-insensitive volume, so a short name or alias cannot leave the actual records behind.
         [[nodiscard]] core::result<core::vfs::native_entry> folder_entry(
           const std::filesystem::path &root,
+          const std::filesystem::path &mount,
           const std::filesystem::path &relative
         ) {
             using kind = core::vfs::native_entry_kind;
             core::vfs::native_entry found = {root, kind::DIRECTORY};
+            auto prefix = mount.begin();
             for (const auto &name : relative) {
                 if (found.kind != kind::DIRECTORY || name.empty() || name == "." || name == "..") {
                     return invalid_args(std::format("Cannot traverse '{}'", folder_text(found.path)));
+                }
+                if (!supported_folder_name(name)) {
+                    return invalid_args(std::format("Windows cannot use '{}'. Rename it first.", folder_text(name)));
+                }
+                if (prefix != mount.end()) {
+                    if (name != *prefix) {
+                        return invalid_args("This folder is outside the assets folder");
+                    }
+                    ++prefix;
+                    found.path /= name;
+                    CONJURE_TRY_ASSIGN(const auto type, core::vfs::native_kind_of(found.path));
+                    if (type != kind::DIRECTORY) {
+                        return invalid_args(std::format("Cannot traverse '{}'", folder_text(found.path)));
+                    }
+                    continue;
                 }
                 const auto list = core::vfs::list_native_directory(found.path);
                 if (!list.has_value()) {
@@ -3481,13 +3502,15 @@ namespace conjure::editor::support {
         // is special: its class names, rather than its asset id, are what an object's script saves.
         [[nodiscard]] core::result<folder_listing> list_folder(
           const core::vfs::native_file_system &files,
+          std::string_view mount,
           std::string_view file,
           std::string_view path
         ) {
             using kind = core::vfs::native_entry_kind;
             const auto &root = files.root();
             const std::filesystem::path relative(std::u8string(file.begin(), file.end()));
-            CONJURE_TRY_ASSIGN(const auto first, folder_entry(root, relative));
+            const std::filesystem::path prefix(std::u8string(mount.begin(), mount.end()));
+            CONJURE_TRY_ASSIGN(const auto first, folder_entry(root, prefix, relative));
             folder_listing listing = {};
             std::vector<core::vfs::native_entry> pending = {first};
             while (!pending.empty()) {
@@ -3495,6 +3518,9 @@ namespace conjure::editor::support {
                 pending.pop_back();
                 const auto name = folder_text(entry.path.lexically_relative(first.path));
                 const auto shown = name == "." ? std::string(path) : std::format("{}/{}", path, name);
+                if (!supported_folder_name(entry.path.filename())) {
+                    return invalid_args(std::format("Windows cannot use '{}' here. Rename it first.", shown));
+                }
                 if (entry.kind == kind::LINK) {
                     // Neither stat nor last_write_time is safe here. Both would read the target.
                     ++listing.links;
@@ -3720,11 +3746,18 @@ namespace conjure::editor::support {
             tell_history(invocation, true);
             CONJURE_TRY_ASSIGN(auto *database, require_database(context));
             CONJURE_TRY_ASSIGN(const auto text, require_string(invocation.args, "path"));
+            if (const auto reason = folder_delete_restriction(context, text); !reason.empty()) {
+                return invalid_args(reason);
+            }
             CONJURE_TRY_ASSIGN(const auto path, checked_asset_path(text));
             CONJURE_TRY(require_writable(context, path));
             const auto *files = dynamic_cast<const core::vfs::native_file_system *>(&database->vfs());
+            auto normalised = normalise_asset_path(text);
+            if (normalised.ends_with('/')) {
+                normalised.pop_back();
+            }
             if (files == nullptr || files->is_read_only() || !path.starts_with("assets://") ||
-                path.find('#') != std::string::npos || path != normalise_asset_path(text) ||
+              path.find('#') != std::string::npos || path != normalised ||
                 text != core::str::trim(text) ||
                 text.starts_with('/') || text.starts_with('\\') || text.find('\0') != std::string_view::npos) {
                 return invalid_args("Choose a writable folder below assets:// without redirects or dot segments");
@@ -3785,7 +3818,12 @@ namespace conjure::editor::support {
                 edit.tree->records = std::move(captured).value();
                 tree = edit.tree.get();
             }
-            CONJURE_TRY_ASSIGN(auto listing, list_folder(*files, file, path));
+            const auto mounts = database->mounts();
+            const auto assetsRoot = std::ranges::find(mounts, "assets", &assets::asset_mount::name);
+            if (assetsRoot == mounts.end()) {
+                return invalid_args("The project has no assets folder");
+            }
+            CONJURE_TRY_ASSIGN(auto listing, list_folder(*files, assetsRoot->rootPath, file, path));
             CONJURE_TRY_ASSIGN(const auto uses, uses_of_folder(context, *database, path, listing));
             const auto token = folder_token(path, listing, true);
             const auto expected = string_or(invocation.args, "expected", "");
@@ -3814,8 +3852,12 @@ namespace conjure::editor::support {
                     }
                 }
             }
+            const bool missingInUse = std::ranges::any_of(uses.used, [&](const std::string &name) {
+                return !listing.files.contains(name) && !listing.linkNames.contains(name);
+            });
             outcome.result = core::json::object({
               {"path", path}, {"folder", true}, {"dryRun", dry}, {"expected", token},
+                {"missingInUse", missingInUse},
               {"assets", uses.assets}, {"count", uses.assets.root().size()},
               {"fileCount", listing.files.size() - listing.sidecars}, {"fileCountWithMeta", listing.files.size()},
               {"links", listing.links}, {"bytes", listing.bytes}, {"usedCount", uses.used.size()},
@@ -5078,6 +5120,19 @@ namespace conjure::editor::support {
         };
         expire(outcome.inverse);
         expire(outcome.replay);
+    }
+
+    std::string folder_delete_restriction(editor_context &context, std::string_view path) {
+        if (path.find('#') != std::string_view::npos) {
+            return "A folder with # in its name can't be deleted here. Rename it first.";
+        }
+        if (context.project() != nullptr) {
+            const auto kind = core::vfs::native_kind_of(context.project()->assets_directory());
+            if (kind.has_value() && kind.value() == core::vfs::native_entry_kind::LINK) {
+                return "The assets folder is a link.";
+            }
+        }
+        return {};
     }
 
     bool was_left_alone(const std::shared_ptr<asset_edit> &edit) {
