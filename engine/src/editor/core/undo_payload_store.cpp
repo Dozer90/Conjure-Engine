@@ -159,6 +159,17 @@ namespace conjure::editor {
             return std::move(mapped).value();
         }
 
+        // The project may be opened through a link. Its .conjure must itself be a real
+        // directory, though it can be on another device. Check it again at each use as a root.
+        [[nodiscard]] core::result<std::filesystem::path> state_root(const std::filesystem::path &project) {
+            const auto root = project / STATE_FOLDER;
+            CONJURE_TRY_ASSIGN(const auto kind, core::vfs::native_kind_of(root));
+            if (kind != core::vfs::native_entry_kind::DIRECTORY) {
+                return undo_io_error(std::format("Cannot safely reach '{}'", utf8_of(root)));
+            }
+            return root;
+        }
+
         [[nodiscard]] core::result<void> copy_on_disk(
           const std::filesystem::path &from,
           const std::filesystem::path &to,
@@ -171,9 +182,9 @@ namespace conjure::editor {
                     if (project.empty()) {
                         std::error_code ignored = {};
                         std::filesystem::remove(core::native_path(to), ignored);    // a part of it
-                    } else {
+                    } else if (const auto root = state_root(project); root.has_value()) {
                         static_cast<void>(core::vfs::remove_native_entry_below(
-                          project, to.lexically_relative(project), core::vfs::native_cleanup::ENTRY
+                          *root, to.lexically_relative(*root), core::vfs::native_cleanup::ENTRY
                         ));
                     }
                 }
@@ -208,8 +219,7 @@ namespace conjure::editor {
             return core::vfs::native_kind_of(path).has_value();
         }
 
-        // Only the project itself is trusted. The next start may find a link where this editor made
-        // a real folder. Never open a session, a lock or a moving note through such a link.
+        // Never open a session, a lock or a moving note through a link below the project.
         bool refuse_route(undo_session &session, const std::filesystem::path &path) {
             if (!std::exchange(session.warned, true)) {
                 CONJURE_LOG_WARN(
@@ -245,8 +255,10 @@ namespace conjure::editor {
                     // Let a plain obstruction report the original recovery diagnostic.
                     return path == session.recovered;
                 }
-                // Junctions were links above. A POSIX mount looks like a directory. Check it
-                // against the parent just inspected before opening a lock or reading a note.
+                if (path == session.project / STATE_FOLDER) {
+                    continue;
+                }
+                // Below .conjure a mount is a boundary, including for startup and recovery.
                 const auto checked = core::vfs::move_native_entry_below(
                   path.parent_path(), part, core::uuid::generate().to_string(), core::vfs::native_move::CHECK
                 );
@@ -275,8 +287,9 @@ namespace conjure::editor {
           const std::filesystem::path &path,
           core::vfs::native_cleanup how = core::vfs::native_cleanup::ENTRY
         ) {
-            return core::vfs::remove_native_entry_below(
-              session.project, path.lexically_relative(session.project), how
+            const auto root = state_root(session.project);
+            return root.has_value() && core::vfs::remove_native_entry_below(
+              *root, path.lexically_relative(*root), how
             ).has_value();
         }
 
@@ -285,9 +298,9 @@ namespace conjure::editor {
           const std::filesystem::path &from,
           const std::filesystem::path &to
         ) {
+            CONJURE_TRY_ASSIGN(const auto root, state_root(session.project));
             return core::vfs::move_native_entry_below(
-              session.project, from.lexically_relative(session.project), to.lexically_relative(session.project),
-              core::vfs::native_move::STORE
+              root, from.lexically_relative(root), to.lexically_relative(root), core::vfs::native_move::STORE
             );
         }
 
