@@ -7644,7 +7644,10 @@ read-only rows for the list (`main:engine/src/editor/ui/panels/project_settings_
 Each change is one `project.set_settings` merge patch
 (`main:engine/src/editor/core/commands/commands_project.cpp:341-344`). No control is added. Named use: the owner's
 "Users should be able to set a project-specific setting". In U1 the Assets panel lists the `assets` mount only, and
-the Project settings panel shows the nested `ui.text` object as one read-only row (amended 2026-12-16, D167).
+the Project settings panel originally showed `ui.text` as one read-only row (D167). With #309 the Text group has
+indented number fields for `dynamic_pool_pages` and `rasterise_per_frame`. Their limits, defaults and help come from the
+project loader. Each edit sends only that leaf through `project.set_settings`. Undo restores the previous file bytes
+when the file matched the editor at the time of the edit. The new limits apply when the project next opens.
 
 **Which font text uses.** The family of a node that draws text is resolved in this order, the same in the editor
 and in every run:

@@ -592,6 +592,10 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
         for (const auto [key, item] : file.root().members()) {
             expected += item.is_object() ? item.size() : (item.is_array() ? item.size() : 1);
             sections += item.is_object() || item.is_array() ? 1u : 0u;
+            if (key == "ui") {
+                // The Text header replaces the single object row. Each member has its own field.
+                expected += item["text"].size() - 1;
+            }
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
             // The rendering defaults are no member row: their Defaults group draws a row per reflected field (26
             // with the engine's defaults, the FXAA subpixel hidden while the post filter is none).
@@ -1455,7 +1459,7 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
         CHECK(panel.edits_sent() == 0);
     }
 
-    TEST_CASE("project_settings_panel - the game UI section edits its registry and default font, its text reads only") {
+    TEST_CASE("project_settings_panel - the game UI section edits its registry, default font and text limits") {
         editor_test::headless_editor editor = {};
         project_settings_panel panel = {};
         imgui_frame_scope scope(math::vec2(800.0f, 4000.0f));
@@ -1474,10 +1478,15 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
           field_in(project_settings_panel::field_pointer("ui", "engine_font_fallback"));
         REQUIRE(engineFont != nullptr);
         CHECK(engineFont->kind == kit::widget_kind::CHECKBOX);
-        // The text pool's settings are one row, the nested object read whole, with no field.
-        (void) row_index(project_settings_panel::field_pointer("ui", "text"));
-        CHECK(field_in(project_settings_panel::field_pointer("ui", "text")) == nullptr);
-        CHECK(label_holds("dynamic_pool_pages"));
+        const kit::record_item *group = record().find("/ui/text");
+        REQUIRE(group != nullptr);
+        CHECK(group->kind == kit::widget_kind::PROPERTY_GROUP);
+        for (const std::string_view name : {"dynamic_pool_pages", "rasterise_per_frame"}) {
+            CAPTURE(name);
+            const auto *number = field_in(project_settings_panel::field_pointer("ui/text", name));
+            REQUIRE(number != nullptr);
+            CHECK(number->kind == kit::widget_kind::NUMBER_FIELD);
+        }
         const std::filesystem::path file = editor.project_directory() / "project.json";
         const std::string original = editor_test::read_text_file(file);
         CHECK(panel.apply_setting(
@@ -1501,6 +1510,53 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
         (void) editor.ok("history.undo");
         CHECK(description(editor).ui.registry.empty());
         CHECK(editor_test::read_text_file(file) == original);
+    }
+
+    TEST_CASE("regression - #309 nested text limits use the loader and Undo restores the original bytes") {
+        editor_test::headless_editor editor = {};
+        project_settings_panel panel = {};
+        const auto file = editor.project_directory() / "project.json";
+        const auto original = editor_test::read_text_file(file);
+        const auto before = editor.context().undo().size();
+        const auto edit = [&](std::string_view key, core::json::init_value value) {
+            return panel.apply_setting(editor.context(), "ui/text", key, value.to_document());
+        };
+        CHECK(project_settings_panel::field_pointer("physics/detail", "a/b~c") == "/physics/detail/a~1b~0c");
+        constexpr std::string_view PAGES = "dynamic_pool_pages";
+        constexpr std::string_view RATE = "rasterise_per_frame";
+        CHECK(edit(PAGES, 1));
+        const auto first = editor_test::read_text_file(file);
+        CHECK(description(editor).ui.text.dynamicPoolPages == 1);
+        CHECK(description(editor).ui.text.rasterisePerFrame == 256);
+        CHECK(edit(RATE, 42));
+        CHECK(edit(RATE, 42));
+        CHECK(editor.context().undo().size() == before + 2);
+        CHECK(panel.edits_sent() == 2);
+        const auto second = editor_test::read_text_file(file);
+        const auto reopened = engine::project::load(editor.project_directory());
+        CONJURE_REQUIRE_OK(reopened);
+        CHECK(reopened.value().description().ui.text.dynamicPoolPages == 1);
+        CHECK(reopened.value().description().ui.text.rasterisePerFrame == 42);
+        CHECK_FALSE(edit(PAGES, 0));
+        CHECK_FALSE(edit(PAGES, 16384));
+        CHECK_FALSE(edit(PAGES, 1.5));
+        CHECK(panel.last_error().find("/ui/text/dynamic_pool_pages") != std::string_view::npos);
+        CHECK_FALSE(edit(RATE, 0));
+        CHECK_FALSE(edit(RATE, u64{4294967296}));
+        CHECK(panel.last_error().find("/ui/text/rasterise_per_frame") != std::string_view::npos);
+        CHECK(editor.context().undo().size() == before + 2);
+        CHECK(editor_test::read_text_file(file) == second);
+        (void) editor.ok("history.undo");
+        CHECK(editor_test::read_text_file(file) == first);
+        (void) editor.ok("history.undo");
+        CHECK(editor_test::read_text_file(file) == original);
+        (void) editor.ok("history.redo");
+        (void) editor.ok("history.redo");
+        CHECK(editor_test::read_text_file(file) == second);
+        CHECK(edit(PAGES, 16383));
+        CHECK(edit(RATE, u64{4294967295}));
+        CHECK(description(editor).ui.text.dynamicPoolPages == 16383);
+        CHECK(description(editor).ui.text.rasterisePerFrame == u32{4294967295});
     }
 
     TEST_CASE("project_settings_panel - the sections run across the panel from edge to edge") {
