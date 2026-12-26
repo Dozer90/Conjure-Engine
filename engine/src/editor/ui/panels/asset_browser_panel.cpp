@@ -1,6 +1,7 @@
 #include "conjure/editor/ui/panels/asset_browser_panel.h"
 
 #include "editor/core/commands/command_support.h"
+#include "editor/core/undo_payload_store.h"
 #include "editor/ui/asset_pictures.h"
 #include "editor/ui/clip_kinds.h"
 #include "editor/ui/display_text.h"
@@ -1402,7 +1403,12 @@ namespace conjure::editor::ui {
     }
 
     void asset_browser_panel::request_folder_delete(editor_context &context, const std::string &path) {
-        if (mPendingFolder || !folder_delete_block(context, path).empty()) {
+        if (mPendingFolder) {
+            return;
+        }
+        const auto blocked = folder_delete_block(context, path);
+        if (!blocked.empty()) {
+            CONJURE_LOG_WARN(LOG_EDITOR, "{}", blocked);
             return;
         }
         auto answer = support::run_command(
@@ -1410,6 +1416,15 @@ namespace conjure::editor::ui {
         );
         if (!answer.has_value() || !answer.value().root()["dryRun"].as_bool()) {
             return;
+        }
+        // A dry command must not create anything. Before offering Undo here, check that this
+        // editor can actually create its session in a readable but possibly unwritable folder.
+        if (!answer.value().root()["permanent"].as_bool()) {
+            const auto ready = context.undo_payloads().prepare();
+            if (!ready.has_value()) {
+                answer.value().set("permanent", true);
+                answer.value().set("reason", ready.get_error().message());
+            }
         }
         mPendingFolder = std::make_unique<folder_delete>();
         mPendingFolder->database = context.asset_database();
