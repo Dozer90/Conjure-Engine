@@ -171,9 +171,9 @@ core::result<void> audio_subsystem::register_systems(ecs::scheduler &scheduler, 
                       told->second.source = false;
                   }
               }
-              if (audio::audio_source *source = world.get<audio::audio_source>(target); source != nullptr) {
-                  source->handle = {};
-                  source->isPlaying = false;
+              if (audio::audio_source *switchedOff = world.get<audio::audio_source>(target); switchedOff != nullptr) {
+                  switchedOff->handle = {};
+                  switchedOff->isPlaying = false;
               }
           }
         ));
