@@ -7,6 +7,7 @@
 #include "editor/ui/cooked_files.h"
 #include "editor/ui/display_text.h"
 #include "editor/ui/panels/asset_tile.h"
+#include "editor/ui/panels/import_changes.h"
 #include "editor/ui/ui_common.h"
 #include "editor/ui/ui_forms.h"
 
@@ -25,10 +26,12 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <format>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -115,6 +118,133 @@ namespace conjure::editor::ui {
                 return std::format("{}{}{}", value.as_f64(), unit.empty() ? "" : " ", unit);
             }
             return "—";
+        }
+
+        [[nodiscard]] bool property_enabled(
+          core::json::value condition,
+          core::json::value settings,
+          core::json::value defaults,
+          const property_facts &facts
+        ) {
+            if (!condition.is_object()) {
+                return true;
+            }
+            const auto other = property_value(settings, defaults, condition["key"].as_string());
+            const bool automatic = condition["automatic"].is_valid() && other == condition["automatic"];
+            const auto actual = property_fact(facts, condition["fact"].as_string());
+            if (automatic && actual.empty()) {
+                // No successful import yet. A person must still be able to repair the settings.
+                return true;
+            }
+            for (const auto match : condition["values"]) {
+                if (automatic ? actual == match.as_string() : other == match) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        [[nodiscard]] std::string property_name(editor_context &context, assets::asset_id id) {
+            const auto *database = context.asset_database();
+            const auto file = database != nullptr ? database->find(id) : std::nullopt;
+            if (!file) {
+                return id.to_string();
+            }
+            return file->relativePath.substr(file->relativePath.rfind('/') + 1);
+        }
+
+        [[nodiscard]] bool property_editable(const assets::asset_database &database, const assets::asset_record &file) {
+            return !file.is_sub_asset() && !database.mounts()[file.mountIndex].readOnly &&
+              (file.status == assets::asset_record_status::OK ||
+               file.status == assets::asset_record_status::IMPORT_FAILED);
+        }
+
+        [[nodiscard]] std::optional<core::json::document> property_choice(
+          std::string_view key,
+          core::json::value field,
+          core::json::value current,
+          const property_facts &facts,
+          kit::rect slot
+        ) {
+            const auto choices = field["choices"];
+            usize selected = choices.size();
+            std::vector<std::string> titles = {};
+            titles.reserve(choices.size());
+            for (const auto choice : choices) {
+                const auto value = choice["value"];
+                if (value == current || (value.is_null() && current.is_null())) {
+                    selected = titles.size();
+                }
+                titles.push_back(property_text(field, value, facts));
+            }
+            const std::vector<std::string_view> names(titles.begin(), titles.end());
+            const std::string fallback = property_text(field, current, facts);
+            const kit::enum_field_props props = {.names = names, .placeholder = fallback};
+            if (kit::enum_field(key, selected, props, slot).committed && selected < choices.size()) {
+                return core::json::document::from_value(choices[selected]["value"]);
+            }
+            return std::nullopt;
+        }
+
+        struct property_number {
+            std::string editing = {};
+            core::json::document held = {};
+
+            template<class T>
+            [[nodiscard]] std::optional<core::json::document> draw(
+              std::string_view key,
+              T number,
+              const kit::number_field_props &props,
+              kit::rect slot
+            ) {
+                const auto result = kit::number_field("number", number, props, slot);
+                // The kit also accepts inf and nan. Neither is a JSON number nor a request to use the default.
+                if (!std::isfinite(static_cast<f64>(number))) {
+                    editing.clear();
+                    return std::nullopt;
+                }
+                if (result.committed || result.cancelled) {
+                    editing.clear();
+                    if (result.committed) {
+                        return core::json::init_value(number).to_document();
+                    }
+                } else if (result.started || result.changed) {
+                    editing = key;
+                    held = core::json::init_value(number).to_document();
+                }
+                return std::nullopt;
+            }
+        };
+
+        [[nodiscard]] std::optional<core::json::document> property_control(
+          core::json::value field,
+          core::json::value value,
+          const property_facts &facts,
+          property_number &number,
+          kit::rect slot
+        ) {
+            const std::string key = std::format("{}_value", field["key"].as_string());
+            if (field["choices"].size() != 0) {
+                return property_choice(key, field, value, facts, slot);
+            }
+            const auto kind = field["kind"].as_string();
+            if (kind == "switch") {
+                const kit::checkbox_props props = {.checked = value.as_bool(), .name = field["label"].as_string()};
+                if (kit::checkbox(key, props, slot)) {
+                    return core::json::init_value(!props.checked).to_document();
+                }
+                return std::nullopt;
+            }
+            kit::number_field_props props = {};
+            props.speed = field["step"].as_f64(props.speed);
+            props.minimum = field["min"].as_f64(props.minimum);
+            props.maximum = field["max"].as_f64(props.maximum);
+            props.unit = field["unit"].as_string();
+            const auto current = number.editing == key ? number.held.root() : value;
+            if (kind == "integer") {
+                return number.draw(key, current.as_i64(), props, slot);
+            }
+            return number.draw(key, current.as_f64(), props, slot);
         }
 
         void property_line(
@@ -219,7 +349,7 @@ namespace conjure::editor::ui {
             block.paint().image(texture, area);
         }
 
-        [[nodiscard]] bool property_problem(std::string_view reason, bool retained) {
+        [[nodiscard]] bool property_problem(std::string_view reason, bool retained, bool retry = true) {
             const auto &kit = kit::require_kit();
             const f32 scale = kit.tokens().scale;
             const f32 pad = 10.0f * scale;
@@ -235,7 +365,7 @@ namespace conjure::editor::ui {
                 );
             }
             const f32 line = kit.metrics().measure(kit::type_role::BODY, "Ag").y;
-            const f32 height = 86.0f * scale + static_cast<f32>(lines.size()) * line;
+            const f32 height = (retry ? 86.0f : 54.0f) * scale + static_cast<f32>(lines.size()) * line;
             const auto area = kit::rect::at(kit::layout_cursor(), math::vec2(width, height));
             const math::vec2 origin = area.min + math::vec2(2.0f * pad, pad);
             {
@@ -257,7 +387,7 @@ namespace conjure::editor::ui {
                 y += line;
             }
             const auto button = kit::rect::at({origin.x, y + 6.0f * scale}, {room, 26.0f * scale});
-            return kit::button("reimport", {.label = "Reimport", .fill = true}, button);
+            return retry && kit::button("reimport", {.label = "Reimport", .fill = true}, button);
         }
     }
 
@@ -266,23 +396,110 @@ namespace conjure::editor::ui {
         bool locked = false;
         asset_pictures pictures{true};
         assets::asset_record requested = {};
+        u64 requestedAttempt = 0;
         std::shared_ptr<property_read> read = {};
         std::optional<core::json::document> base = std::nullopt;
         core::json::document defaults = {};
         core::json::document fields = {};
         property_facts facts = {};
         f64 retryAt = 0.0;
+        bool focused = false;
+        import_changes changes = {};
+        property_number number = {};
+
+        struct pending_source {
+            std::string importer = {};
+            std::string failure = {};
+            u64 failedAttempt = 0;
+        };
+
+        std::unordered_map<assets::asset_id, pending_source> sources = {};
+        assets::asset_id queued = {};
+        bool reimport = false;
+        bool announced = false;
+
+        void forget(assets::asset_id source) {
+            changes.revert(source);
+            sources.erase(source);
+            if (source == id) {
+                number.editing.clear();
+            }
+        }
+
+        void reconcile(
+          assets::asset_id source,
+          std::string_view importer,
+          const core::json::document &settings,
+          const core::json::document &fallbacks
+        ) {
+            const auto pending = sources.find(source);
+            if (pending == sources.end() || pending->second.importer != importer) {
+                return;
+            }
+            changes.rebase(source, settings, fallbacks);
+            if (changes.options(source).root().size() == 0) {
+                forget(source);
+            }
+        }
+
+        // Also reconcile files hidden behind other tabs before asking to close or applying. Only a user action
+        // reads their small sidecars here. No per-frame scan of pending files and no cooked data on this thread.
+        void reconcile(editor_context &context, assets::asset_id source) {
+            const auto *database = context.asset_database();
+            if (database == nullptr || !sources.contains(source)) {
+                return;
+            }
+            const auto meta = database->read_meta(source);
+            if (meta.has_value() && meta.value().id == source) {
+                const auto *importer = database->importers().find(meta.value().importerId);
+                if (importer != nullptr) {
+                    reconcile(source, meta.value().importerId, meta.value().settings, importer->default_settings());
+                }
+            }
+        }
+
+        [[nodiscard]] bool apply(editor_context &context, assets::asset_id source) {
+            reconcile(context, source);
+            const auto pending = sources.find(source);
+            if (pending == sources.end()) {
+                return true;
+            }
+            const auto *database = context.asset_database();
+            const auto path = database != nullptr ? database->asset_path_of(source) : std::nullopt;
+            if (!path) {
+                pending->second.failure = "The source file is no longer in the project.";
+                return false;
+            }
+            const auto outcome = support::run_status(context, "asset.import", core::json::object({
+              {"source", *path}, {"expectedUuid", source.to_string()}, {"expectedImporter", pending->second.importer},
+              {"options", changes.options(source)}
+            }));
+            if (!outcome.has_value()) {
+                // Rolling back the sidecar can import the old settings successfully and clear last_import().
+                pending->second.failure = outcome.get_error().message();
+                pending->second.failedAttempt = database->last_import(source).attempt;
+                return false;
+            }
+            forget(source);
+            if (requested.id == source) {
+                requested = {};
+            }
+            return true;
+        }
 
         void refresh(
           editor_context &context,
           const assets::asset_database &database,
-          const assets::asset_record &file
+          const assets::asset_record &file,
+          u64 attempt
         ) {
             const auto *importer = database.importers().find(file.importerId);
-            if (requested.id != id || requested.settingsHash != file.settingsHash ||
+            if (requested.id != id || requestedAttempt != attempt || requested.settingsHash != file.settingsHash ||
               requested.payloadHash != file.payloadHash || requested.importerId != file.importerId ||
               requested.relativePath != file.relativePath || requested.importerVersion != file.importerVersion) {
                 requested = file;
+                requestedAttempt = attempt;
+                number.editing.clear();
                 read.reset();
                 retryAt = 0.0;
                 base.reset();
@@ -300,6 +517,7 @@ namespace conjure::editor::ui {
             if (read && read->ready.load(std::memory_order_acquire)) {
                 if (read->settings) {
                     base = std::move(read->settings);
+                    reconcile(id, file.importerId, *base, defaults);
                 }
                 if (read->facts) {
                     facts = std::move(*read->facts);
@@ -334,7 +552,8 @@ namespace conjure::editor::ui {
                         auto meta = assets::read_asset_meta(files, assets::meta_path_of(path));
                         if (meta.has_value() && meta.value().id == file.id &&
                           meta.value().importerId == file.importerId &&
-                          assets::canonical_settings_hash(meta.value().settings.root()) == file.settingsHash) {
+                          (file.status == assets::asset_record_status::IMPORT_FAILED ||
+                           assets::canonical_settings_hash(meta.value().settings.root()) == file.settingsHash)) {
                             answer->settings = std::move(meta.value().settings);
                         }
                     }
@@ -352,22 +571,123 @@ namespace conjure::editor::ui {
             (void) jobs->schedule(std::move(task), core::jobs::job_priority::LOW);
         }
 
-        void settings(kit::property_grid &grid) const {
+        void queue(bool retry) {
+            queued = id;
+            reimport = retry;
+            announced = false;
+        }
+
+        [[nodiscard]] f32 bar(editor_context &context, kit::rect body) {
+            const usize count = changes.options(id).root().size();
+            if ((count == 0 && queued.is_null()) || body.width() <= 0.0f || body.height() <= 0.0f) {
+                queued = {};
+                return 0.0f;
+            }
+            const kit::layout_guard keepCursor;
+            const auto &tokens = kit::require_kit().tokens();
+            const f32 scale = tokens.scale;
+            const f32 height = std::min(body.height(), 41.0f * scale);
+            const f32 pad = std::min(body.width() * 0.05f, 10.0f * scale);
+            const f32 gap = std::min(body.width() * 0.04f, 6.0f * scale);
+            const f32 room = body.width() - 2.0f * pad;
+            const f32 button = std::min((room - gap) * 0.5f, 64.0f * scale);
+            const f32 top = body.max.y - height;
+            const f32 line = tokens.px(kit::metric::LINE_WIDTH);
+            {
+                const auto rule = kit::rect::at({body.min.x, top}, {body.width(), line});
+                kit::widget_scope block("bar_line", rule, PROPERTY_BLOCK);
+                block.paint().fill(rule, kit::colour_token::LINE);
+            }
+            const auto place = [&](f32 x, f32 width) {
+                const f32 high = std::min(height, 26.0f * scale);
+                return kit::rect::at({x, top + (height - high) * 0.5f}, {width, high});
+            };
+            const f32 right = body.max.x - pad;
+            const f32 left = body.min.x + pad;
+            if (!queued.is_null()) {
+                const auto progress = std::format("Importing {}...", property_name(context, queued));
+                kit::label({progress, kit::type_role::BODY, kit::colour_token::STRONG}, place(left, room));
+                (void) kit::tooltip(progress);
+                announced = true;
+                return height;
+            }
+            const auto text = std::format("{} change{}", count, count == 1 ? "" : "s");
+            const auto space = std::max(0.0f, room - 2.0f * (button + gap));
+            if (space > 0.0f) {
+                kit::label({text, kit::type_role::BODY, kit::colour_token::ACCENT}, place(left, space));
+            }
+            if (kit::button("revert_import", {.label = "Revert"}, place(right - 2.0f * button - gap, button))) {
+                forget(id);
+            }
+            const kit::button_props applyButton = {.label = "Apply", .look = kit::button_look::PRIMARY};
+            if (kit::button("apply_import", applyButton, place(right - button, button))) {
+                queue(false);
+            }
+            return height;
+        }
+
+        void settings(
+          kit::property_grid &grid,
+          editor_context &context,
+          asset_properties_panel &panel,
+          bool editable
+        ) {
             if (fields.root().size() == 0) {
                 return;
             }
+            const kit::id_scope source(id.to_string());
             kit::property_section section(grid, "settings", {.title = "Import settings"});
             if (!section.open()) {
+                number.editing.clear();
                 return;
             }
+            const auto patch = changes.options(id);
+            auto values = base.value_or(core::json::document::object());
+            (void) values.merge_patch(patch);
             for (const auto field : fields.root()) {
                 const auto key = field["key"].as_string();
                 const auto label = field["label"].as_string();
-                const auto hint = field["tooltip"].as_string();
-                const kit::property_row row(section, key, {.label = label, .hint = hint});
-                const auto value = base ? property_value(base->root(), defaults.root(), key) : core::json::value{};
-                const std::string text = base ? property_text(field, value, facts) : "…";
-                kit::label({.text = text}, row.line(0));
+                const auto value = property_value(values.root(), defaults.root(), key);
+                const bool changed = patch.root()[key].is_valid();
+                const auto condition = field["onlyWhile"];
+                const bool enabled = property_enabled(condition, values.root(), defaults.root(), facts);
+                std::string hint(field["tooltip"].as_string());
+                if (!enabled && !condition["text"].as_string().empty()) {
+                    hint += std::format("\n{}", condition["text"].as_string());
+                }
+                if (changed && base) {
+                    const auto original = property_value(base->root(), defaults.root(), key);
+                    hint += std::format("\nWas: {}", property_text(field, original, facts));
+                }
+                // All import row marks come from here. The accent dot denotes an unapplied edit, independent
+                // of whether the displayed value differs from the importer's default.
+                const kit::property_row_props props = {.label = label, .hint = hint, .marks = {}};
+                const kit::disabled_scope disabled(!enabled || !editable);
+                const kit::property_row row(section, key, props);
+                if (!base) {
+                    kit::label({.text = "…"}, row.line(0));
+                    continue;
+                }
+                if (changed) {
+                    kit::dot({.colour = kit::colour_token::ACCENT}, row.slots().status);
+                    (void) kit::tooltip(hint);
+                }
+                if (auto edited = property_control(field, value, facts, number, row.line(0))) {
+                    (void) panel.stage(context, key, *edited);
+                }
+                if (row.menu_requested()) {
+                    kit::open_popup("setting_menu");
+                }
+                const kit::context_menu menu("setting_menu", {.target = kit::context_target::NONE});
+                if (menu.open()) {
+                    if (kit::menu_item("copy", {.label = "Copy setting name"})) {
+                        kit::set_clipboard_text(key);
+                    }
+                    const bool canReset = editable && (base->root().contains(key) || changed);
+                    if (kit::menu_item("default", {.label = "Use default", .enabled = canReset})) {
+                        (void) panel.stage(context, key, core::json::init_value(nullptr).to_document());
+                    }
+                }
             }
         }
     };
@@ -392,23 +712,172 @@ namespace conjure::editor::ui {
         return mState->locked;
     }
 
+    bool asset_properties_panel::stage(
+      editor_context &context,
+      std::string_view key,
+      const core::json::document &value
+    ) {
+        auto &data = *mState;
+        const auto *database = context.asset_database();
+        const auto file = database != nullptr ? database->find(shown()) : std::nullopt;
+        if (!file || !property_editable(*database, *file) || !data.queued.is_null()) {
+            return false;
+        }
+        const auto *importer = database->importers().find(file->importerId);
+        const auto pending = data.sources.find(shown());
+        if (importer == nullptr || (pending != data.sources.end() && pending->second.importer != file->importerId)) {
+            return false;
+        }
+        const auto descriptions = importer->describe_settings();
+        bool known = false;
+        for (const auto field : descriptions.root()) {
+            if (field["key"].as_string() == key) {
+                known = true;
+                break;
+            }
+        }
+        if (!known) {
+            return false;
+        }
+        const auto meta = database->read_meta(shown());
+        if (!meta.has_value() || meta.value().id != shown() || meta.value().importerId != file->importerId) {
+            return false;
+        }
+        const auto defaults = importer->default_settings();
+        if (data.requested.id == shown() && data.requested.importerId == file->importerId) {
+            // The watcher may still be behind this sidecar. An older read cannot rebase the new edit.
+            if (data.read && !data.base) {
+                data.read.reset();
+                data.retryAt = 0.0;
+            }
+            data.base = meta.value().settings;
+        }
+        data.reconcile(shown(), file->importerId, meta.value().settings, defaults);
+        data.changes.edit(shown(), key, value, meta.value().settings, defaults);
+        if (data.changes.options(shown()).root().size() == 0) {
+            data.forget(shown());
+        } else {
+            data.sources[shown()].importer = file->importerId;
+        }
+        return true;
+    }
+
+    std::string asset_properties_panel::close_question(editor_context &context) {
+        for (const auto &id : mState->changes.pending()) {
+            mState->reconcile(context, id);
+        }
+        const auto files = mState->changes.pending();
+        if (files.empty()) {
+            return {};
+        }
+        std::string who = property_name(context, files.front());
+        if (files.size() > 1) {
+            who += std::format(" and {} more file{}", files.size() - 1, files.size() == 2 ? "" : "s");
+        }
+        return std::format("Import settings of {} are not applied", who);
+    }
+
+    std::string asset_properties_panel::apply_progress(editor_context &context) const {
+        std::string names = {};
+        for (const auto &id : mState->changes.pending()) {
+            if (!names.empty()) {
+                names += ", ";
+            }
+            names += property_name(context, id);
+        }
+        return names.empty() ? std::string{} : std::format("Importing {}...", names);
+    }
+
+    bool asset_properties_panel::apply_all(editor_context &context) {
+        mState->queued = {};
+        for (const auto &id : mState->changes.pending()) {
+            if (!mState->apply(context, id)) {
+                show(id, true);
+                return false;
+            }
+        }
+        return true;
+    }
+
+    void asset_properties_panel::discard_all() {
+        mState->changes.clear();
+        mState->sources.clear();
+        mState->queued = {};
+        mState->number.editing.clear();
+    }
+
+    bool asset_properties_panel::undo_focused(editor_context &context) {
+        if (!is_open() || !mState->focused) {
+            return false;
+        }
+        if (!mState->queued.is_null()) {
+            return mState->sources.contains(shown());
+        }
+        mState->reconcile(context, shown());
+        if (!mState->changes.undo(shown())) {
+            return false;
+        }
+        if (mState->changes.options(shown()).root().size() == 0) {
+            mState->forget(shown());
+        }
+        return true;
+    }
+
+    void asset_properties_panel::update(editor_context &context) {
+        auto &data = *mState;
+        if (!is_open() && !data.announced) {
+            data.queued = {};
+            data.focused = false;
+        }
+        if (!data.announced || data.queued.is_null()) {
+            return;
+        }
+        data.announced = false;
+        const auto source = std::exchange(data.queued, assets::asset_id{});
+        if (data.reimport) {
+            const auto result = support::run_status(context, "asset.reimport",
+              core::json::object({{"asset", source.to_string()}}));
+            if (auto pending = data.sources.find(source); result.has_value() && pending != data.sources.end()) {
+                pending->second.failure.clear();
+            }
+        } else if (!data.apply(context, source)) {
+            show(source, true);
+        }
+    }
+
+    void asset_properties_panel::skip_contents(editor_context &, const kit::panel_shell &) {
+        mState->focused = false;
+        mState->number.editing.clear();
+        if (!mState->announced) {
+            mState->queued = {};
+        }
+    }
+
     void asset_properties_panel::decorate(editor_context &, kit::panel_shell &shell) {
         shell.set_flush(true);
     }
 
     void asset_properties_panel::draw_contents(editor_context &context, kit::panel_shell &shell) {
         const kit::stock_canary_scope canary;
-        if (!shell.begin_content()) {
+        state &data = *mState;
+        data.focused = kit::window_focused();
+        const f32 reserve = data.bar(context, shell.body());
+        if (!shell.begin_content(reserve)) {
             return;
         }
         const auto *database = context.asset_database();
         const auto file = database != nullptr ? database->find(shown()) : std::nullopt;
         if (!file) {
+            const auto missing = data.sources.find(shown());
+            if (missing != data.sources.end() && !missing->second.failure.empty()) {
+                (void) property_problem(missing->second.failure, false, false);
+                return;
+            }
             (void) kit::empty_state("choose_file", {.text = "Choose a file in Assets to see its properties"});
             return;
         }
-        state &data = *mState;
-        data.refresh(context, *database, *file);
+        const auto messages = database->last_import(file->id);
+        data.refresh(context, *database, *file, messages.attempt);
         const auto path = database->asset_path_of(file->id).value_or(file->relativePath);
         const auto name = std::string_view(path).substr(path.rfind('/') + 1);
         const auto *type = database->types().find(file->type);
@@ -427,12 +896,21 @@ namespace conjure::editor::ui {
         if (look.icon == TEXTURE_TILE_ICON && file->payloadHash != 0) {
             property_picture(context, data.pictures, *file);
         }
-        const auto messages = database->last_import(file->id);
-        const bool failed = !messages.failure.empty() || file->status == assets::asset_record_status::IMPORT_FAILED;
-        const std::string_view reason = messages.failure.empty() ?
-          "Reimport the file to see why it failed." : std::string_view(messages.failure);
-        if (failed && property_problem(reason, file->payloadHash != 0)) {
-            support::fire_command(context, "asset.reimport", core::json::object({{"asset", file->id.to_string()}}));
+        const auto pending = data.sources.find(file->id);
+        std::string_view reason = messages.failure;
+        if (pending != data.sources.end() && !pending->second.failure.empty()) {
+            if (messages.attempt != pending->second.failedAttempt) {
+                pending->second.failure.clear();
+            } else if (reason.empty()) {
+                reason = pending->second.failure;
+            }
+        }
+        const bool failed = !reason.empty() || file->status == assets::asset_record_status::IMPORT_FAILED;
+        if (reason.empty()) {
+            reason = "Reimport the file to see why it failed.";
+        }
+        if (failed && property_problem(reason, file->payloadHash != 0) && data.queued.is_null()) {
+            data.queue(true);
         }
         if (database->is_import_deferred(file->id)) {
             support::hint_line("Waiting to import");
@@ -443,7 +921,8 @@ namespace conjure::editor::ui {
         kit::property_grid grid("properties", {
           .pinColumn = false, .resizable = true, .persistScope = "asset_properties",
         });
-        data.settings(grid);
+        const bool compatible = pending == data.sources.end() || pending->second.importer == file->importerId;
+        data.settings(grid, context, *this, compatible && property_editable(*database, *file) && data.queued.is_null());
         if (!data.facts.empty() && file->payloadHash != 0) {
             const kit::property_section_props props = {.title = kind, .tag = failed ? "last good import" : ""};
             kit::property_section section(grid, "facts", props);

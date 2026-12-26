@@ -53,6 +53,7 @@ enum class dialog_kind : u8 {
     CREATE_PREFAB,
     UNSAVED_CHANGES,
     STOP_EXPORT,
+    IMPORT_SETTINGS,
     ABOUT,
     UNDO_HISTORY,
     MESSAGE
@@ -60,6 +61,17 @@ enum class dialog_kind : u8 {
 ```
 
 The workspace&#x27;s modal dialogs; one is up at a time (Save scene as has its own).
+
+### `ui::editor_workspace::import_step` {#symbol-ui-editor-workspace-import-step}
+
+```cpp
+enum class import_step : u8 {
+    ASK = 0,
+    SHOW_PROGRESS,  // one frame naming the file before the synchronous import
+    APPLY,
+    DISCARD         // only once the action succeeds, in case the next question is cancelled
+};
+```
 
 ### `ui::editor_workspace::pending_kind` {#symbol-ui-editor-workspace-pending-kind}
 
@@ -73,7 +85,7 @@ enum class pending_kind : u8 {
 };
 ```
 
-What raises the unsaved-changes prompt: an action that replaces the open scene or ends the session, held while the prompt asks, and before that while the question about a running export does (<code>ends_engine</code>). Its question ends with the trigger&#x27;s own phrase (<code>unsaved_prompt_action</code>, the owner&#x27;s ruling of 2026-12-10), whose switch has no default: a trigger added without a phrase does not compile (-Wswitch, an error with warnings as errors).
+What raises the unsaved-changes prompt: an action that replaces the open scene or ends the session, held while the prompt asks, and before that while questions about an export or imports do (<code>ends_engine</code>). Its question ends with the trigger&#x27;s own phrase (<code>unsaved_prompt_action</code>, the owner&#x27;s ruling of 2026-12-10), whose switch has no default: a trigger added without a phrase does not compile (-Wswitch, an error with warnings as errors).
 
 ### `ui::unsaved_choice` {#symbol-ui-unsaved-choice}
 

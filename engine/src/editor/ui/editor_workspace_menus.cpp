@@ -97,9 +97,9 @@ namespace conjure::editor::ui {
 
         // By dialog_kind: NONE, OPEN_PROJECT, NEW_PROJECT, OPEN_SCENE, IMPORT_ASSET, CREATE_FOLDER, CREATE_MATERIAL,
         // IMPORT_MUSIC, IMPORT_SOUND, NEW_SCRIPT, SCRIPT_ERRORS, ATTACH_SCRIPT, WHICH_SCRIPT, COPY_SCRIPT,
-        // CREATE_PREFAB, UNSAVED_CHANGES,
-        // STOP_EXPORT, ABOUT, UNDO_HISTORY, MESSAGE (draw_dialogs asserts the count).
-        constexpr std::array<dialog_text, 20> DIALOGS = {{
+        // CREATE_PREFAB, UNSAVED_CHANGES, STOP_EXPORT, IMPORT_SETTINGS, ABOUT, UNDO_HISTORY, MESSAGE
+        // (draw_dialogs asserts the count).
+        constexpr std::array<dialog_text, 21> DIALOGS = {{
             {},
             {.key = "open_project", .title = "Open project"},
             {.key = "new_project", .title = "New project"},
@@ -117,10 +117,15 @@ namespace conjure::editor::ui {
             {.key = "create_prefab", .title = "Create prefab"},
             {.key = "unsaved_changes", .title = "Unsaved changes"},
             {.key = "stop_export", .title = "Export running"},
+            {.key = "import_settings", .title = "Import settings"},
             {.key = "about", .title = "About Conjure"},
             {.key = "undo_history", .title = "Undo history"},
             {.key = "message", .title = "Conjure"},
         }};
+
+        [[nodiscard]] asset_properties_panel *workspace_properties(editor_workspace &workspace) noexcept {
+            return dynamic_cast<asset_properties_panel *>(workspace.find_panel(asset_properties_panel::REGISTRY_NAME));
+        }
 
         /// <summary>
         /// The fixed-argument menu items: one table so the menus, the shortcuts and menu_requests() cannot disagree.
@@ -709,7 +714,10 @@ namespace conjure::editor::ui {
         }
         const bool isUnsaved = context.has_scene() && context.scene_dirty();
         if (!isUnsaved && context.export_cancel_flag() == nullptr) {
-            return false;
+            auto *properties = workspace_properties(*this);
+            if (properties == nullptr || properties->close_question(context).empty()) {
+                return false;
+            }
         }
         request_quit(context);
         return true;
@@ -808,12 +816,32 @@ namespace conjure::editor::ui {
             open_dialog(context, dialog_kind::STOP_EXPORT);
             return core::result<void>::success();
         }
+        if (ends_engine(action.kind) && action.imports == import_step::ASK) {
+            if (auto *properties = workspace_properties(*this); properties != nullptr) {
+                std::string question = properties->close_question(context);
+                if (!question.empty()) {
+                    mPending = std::move(action);
+                    open_dialog(context, dialog_kind::IMPORT_SETTINGS);
+                    mDialogField = std::move(question);
+                    return core::result<void>::success();
+                }
+            }
+        }
         if (!action.sceneSettled && context.has_scene() && context.scene_dirty()) {
             mPending = std::move(action);
             open_dialog(context, dialog_kind::UNSAVED_CHANGES);
             return core::result<void>::success();
         }
-        return perform(context, action);
+        const auto done = perform(context, action);
+        // The scene question and Save scene as can still be cancelled after Discard. Even project.open can
+        // succeed by raising a trust question, without having queued a switch.
+        if (done.has_value() && action.imports == import_step::DISCARD &&
+            (action.kind == pending_kind::QUIT || !context.trust_prompt().has_value())) {
+            if (auto *properties = workspace_properties(*this); properties != nullptr) {
+                properties->discard_all();
+            }
+        }
+        return done;
     }
 
     bool editor_workspace::ends_engine(pending_kind trigger) noexcept {
@@ -908,8 +936,12 @@ namespace conjure::editor::ui {
             return;
         }
 #endif
-        if (undoPressed && context.undo().can_undo() && !undoFrozen) {
-            fire_menu_item(context, UNDO_ITEM);
+        if (undoPressed) {
+            auto *properties = workspace_properties(*this);
+            const bool local = properties != nullptr && properties->is_open() && properties->undo_focused(context);
+            if (!local && context.undo().can_undo() && !undoFrozen) {
+                fire_menu_item(context, UNDO_ITEM);
+            }
         }
         if (redoPressed && context.undo().can_redo() && !undoFrozen) {
             fire_menu_item(context, REDO_ITEM);
@@ -1377,7 +1409,8 @@ namespace conjure::editor::ui {
         }
         if (!kit::is_popup_open(key)) {
             // Closed by ImGui itself: whatever the prompt held is dropped with it.
-            if (drawn == dialog_kind::UNSAVED_CHANGES || drawn == dialog_kind::STOP_EXPORT) {
+            if (drawn == dialog_kind::UNSAVED_CHANGES || drawn == dialog_kind::STOP_EXPORT ||
+                drawn == dialog_kind::IMPORT_SETTINGS) {
                 mPending.reset();
             }
             mDialog = dialog_kind::NONE;
@@ -1389,6 +1422,48 @@ namespace conjure::editor::ui {
                 mDialog = dialog_kind::NONE;
             }
             mShownDialog = dialog_kind::NONE;
+        }
+    }
+
+    void editor_workspace::draw_import_question(editor_context &context, kit::modal_dialog &dialog) {
+        auto *properties = workspace_properties(*this);
+        if (!mPending.has_value() || properties == nullptr) {
+            mPending.reset();
+            mDialog = dialog_kind::NONE;
+            return;
+        }
+        if (mPending->imports == import_step::ASK) {
+            support::paragraph(mDialogField, kit::type_role::BODY, kit::colour_token::BODY_TEXT);
+            switch (dialog.buttons({.confirm = "Apply", .alternative = "Discard", .cancel = "Cancel"})) {
+                case kit::dialog_choice::CONFIRM:
+                    mPending->imports = import_step::SHOW_PROGRESS;
+                    return;
+                case kit::dialog_choice::ALTERNATIVE:
+                    mPending->imports = import_step::DISCARD;
+                    break;
+                case kit::dialog_choice::CANCEL:
+                    mPending.reset();
+                    mDialog = dialog_kind::NONE;
+                    return;
+                case kit::dialog_choice::NONE:
+                    return;
+            }
+        }
+        if (mPending->imports == import_step::SHOW_PROGRESS) {
+            support::paragraph(properties->apply_progress(context), kit::type_role::BODY, kit::colour_token::BODY_TEXT);
+            mPending->imports = import_step::APPLY;
+            return;
+        }
+        pending_action action = *std::exchange(mPending, std::nullopt);
+        mDialog = dialog_kind::NONE;
+        if (action.imports == import_step::APPLY && !properties->apply_all(context)) {
+            // The changes stay beside the error, even if Properties was hidden when the window was closed.
+            (void) show_panel(asset_properties_panel::REGISTRY_NAME);
+            return;
+        }
+        const auto done = guard_action(context, std::move(action));
+        if (!done.has_value()) {
+            show_message(done.get_error().message());
         }
     }
 
@@ -1644,6 +1719,9 @@ namespace conjure::editor::ui {
                 }
                 break;
             }
+            case dialog_kind::IMPORT_SETTINGS:
+                draw_import_question(context, dialog);
+                break;
             case dialog_kind::ABOUT: {
                 const std::string adapter = support::gpu_adapter_name(context);
                 const u16 port = protocol_port(context);

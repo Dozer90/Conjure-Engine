@@ -132,6 +132,7 @@ if(TARGET conjure::editor_ui)
         ui/test_editor_layer.cpp
         ui/test_editor_panel.cpp
         ui/test_editor_workspace.cpp
+        ui/test_import_guard.cpp
         ui/draw_test_support.cpp
         ui/draw_test_support.h
         ui/font_test_support.cpp
