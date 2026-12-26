@@ -301,9 +301,8 @@ namespace conjure::editor::support {
     [[nodiscard]] core::result<void> require_no_transaction(editor_context &context, std::string_view command);
 
     /// <summary>
-    /// For a command that is about to fail in an undo, a redo or a rollback: tells history whether every file is as it
-    /// was (details.unchanged). Then the step stays for another try, otherwise it is discarded (04_editor.md 3.3).
-    /// Does nothing for a request of a client.
+    /// A failing history step or batch child tells its caller whether all files are back where they
+    /// started (details.unchanged). A standalone client request needs no rollback report.
     /// </summary>
     void tell_history(command_invocation &invocation, bool unchanged);
 
@@ -488,10 +487,10 @@ namespace conjure::editor::support {
     );
 
     /// <summary>
-    /// Returns an ordinary step for other batches, a verified guard for a model child, or no step when
-    /// an earlier deletion has already removed that child and its record.
+    /// Verify the next file of a UI creation or model pair. A previously removed model member may
+    /// have nothing left to undo. Other batches dispatch normally.
     /// </summary>
-    [[nodiscard]] core::result<std::optional<file_history_step>> model_history_member(
+    [[nodiscard]] core::result<std::optional<file_history_step>> batch_history_member(
       editor_context &context,
       file_history_step files,
       usize index

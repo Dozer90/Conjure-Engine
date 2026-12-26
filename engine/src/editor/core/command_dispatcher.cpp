@@ -493,7 +493,7 @@ namespace conjure::editor {
             request.clientId = clientId;
             // A synchronous event from the first child can change the second destination. Repeat
             // the ownership check just before that child, with the batch still able to roll back.
-            const auto member = support::model_history_member(*mContext, files, index);
+            const auto member = support::batch_history_member(*mContext, files, index);
             if (!member.has_value()) {
                 failure = core::error(member.get_error());
                 outDetails.set("failedIndex", index);
