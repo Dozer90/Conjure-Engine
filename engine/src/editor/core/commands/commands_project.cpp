@@ -173,9 +173,12 @@ namespace conjure::editor::support {
                 return invalid_args("args.name: a project needs a name");
             }
             const std::filesystem::path root = std::filesystem::path(std::string(pathText));
-            std::error_code ignored = {};
-            if (std::filesystem::exists(core::native_path(root / "project.json"), ignored)) {
+            const auto projectEntry = core::vfs::native_kind_of(root / "project.json");
+            if (projectEntry.has_value()) {
                 return invalid_args(std::format("'{}' already holds a project.json", root.generic_string()));
+            }
+            if (projectEntry.get_error().generic_code() != core::error_code::NOT_FOUND) {
+                return io_error(std::string(projectEntry.get_error().message()));
             }
             const auto choice = invocation.args["scene"];
             const bool simple = choice.as_string() == "simple";
@@ -204,6 +207,7 @@ namespace conjure::editor::support {
             std::error_code createFailure = {};
             const bool freshFolder =
               std::filesystem::create_directories(core::native_path(folder), createFailure) && !createFailure;
+            std::error_code ignored = {};
             std::filesystem::create_directories(core::native_path(root / "assets" / "scenes"), ignored);
             std::filesystem::create_directories(core::native_path(root / "assets" / "prefabs"), ignored);
             const std::filesystem::path scripts = engine::default_scripts_folder(root / "assets");
