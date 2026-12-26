@@ -1,5 +1,6 @@
 #pragma once
 
+#include "conjure/core/delegate.h"
 #include "conjure/core/hash.h"
 #include "conjure/core/reflect/field_info.h"
 #include "conjure/core/reflect/type_id.h"
@@ -117,6 +118,7 @@ namespace conjure::ecs {
 
         private:
             policy mPolicy = policy::PRESERVE;
+            core::delegate<bool(entity)> mKeepExternal = {};
             std::vector<entity> mTargets = {};
             std::vector<std::pair<u64, u32>> mIndex = {};      // (target.to_u64(), local index), sorted by key
 
@@ -124,10 +126,16 @@ namespace conjure::ecs {
             entity_remap() = default;
 
             /// <summary>
-            /// Takes ownership of a local -> real table.
+            /// Takes ownership of a local -> real table. A comparison can filter real outside
+            /// references in PRESERVE mode. The delegate's target must outlive the table.
             /// </summary>
-            explicit entity_remap(std::vector<entity> targets, policy references = policy::PRESERVE) :
+            explicit entity_remap(
+              std::vector<entity> targets,
+              policy references = policy::PRESERVE,
+              core::delegate<bool(entity)> keepExternal = {}
+            ) :
                 mPolicy(references),
+                mKeepExternal(keepExternal),
                 mTargets(std::move(targets)) {}
 
             ~entity_remap() = default;
@@ -260,6 +268,10 @@ namespace conjure::ecs {
                     return value.is_archive_local() ? target(value.index) : NULL_ENTITY;
                 }
                 const entity mapped = remap(value);
+                if (mPolicy == policy::PRESERVE && mKeepExternal.is_bound() && !value.is_archive_local() &&
+                  !value.is_null() && mapped == value && !mKeepExternal(value)) {
+                    return NULL_ENTITY;
+                }
                 return mPolicy == policy::SAVE_LOCAL && !mapped.is_archive_local() ? NULL_ENTITY : mapped;
             }
 
