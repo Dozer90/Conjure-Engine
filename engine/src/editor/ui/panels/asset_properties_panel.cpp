@@ -152,6 +152,13 @@ namespace conjure::editor::ui {
             return file->relativePath.substr(file->relativePath.rfind('/') + 1);
         }
 
+        // A deleted source retains its pending edits for restoration, but cannot act on them while away.
+        [[nodiscard]] bool property_source_available(editor_context &context, assets::asset_id source) {
+            const auto *database = context.asset_database();
+            const auto status = database != nullptr ? database->status_of(source) : std::nullopt;
+            return status.has_value() && *status != assets::asset_record_status::MISSING_SOURCE;
+        }
+
         [[nodiscard]] bool property_editable(const assets::asset_database &database, const assets::asset_record &file) {
             return !file.is_sub_asset() && !database.mounts()[file.mountIndex].readOnly &&
               (file.status == assets::asset_record_status::OK ||
@@ -448,13 +455,10 @@ namespace conjure::editor::ui {
             }
         }
 
-        // Retain the edits themselves. Undo of a deletion can restore the same source and its waiting settings.
         [[nodiscard]] std::vector<assets::asset_id> pending_files(editor_context &context) const {
-            const auto *database = context.asset_database();
             auto files = changes.pending();
-            std::erase_if(files, [database](const auto &source) {
-                const auto file = database != nullptr ? database->find(source) : std::nullopt;
-                return !file || file->status == assets::asset_record_status::MISSING_SOURCE;
+            std::erase_if(files, [&context](const auto &source) {
+                return !property_source_available(context, source);
             });
             return files;
         }
@@ -627,7 +631,9 @@ namespace conjure::editor::ui {
 
         [[nodiscard]] f32 bar(editor_context &context, kit::rect body) {
             const usize count = changes.options(id).root().size();
-            if ((count == 0 && queued.is_null()) || body.width() <= 0.0f || body.height() <= 0.0f) {
+            const auto source = queued.is_null() ? id : queued;
+            if ((count == 0 && queued.is_null()) || body.width() <= 0.0f || body.height() <= 0.0f ||
+              !property_source_available(context, source)) {
                 queued = {};
                 return 0.0f;
             }
@@ -890,12 +896,12 @@ namespace conjure::editor::ui {
         return is_open() && mState->focused;
     }
 
-    bool asset_properties_panel::can_undo_waiting() const noexcept {
-        return is_open() && mState->sources.contains(shown());
+    bool asset_properties_panel::can_undo_waiting(editor_context &context) const {
+        return is_open() && mState->sources.contains(shown()) && property_source_available(context, shown());
     }
 
     bool asset_properties_panel::undo_focused(editor_context &context, bool hadFocus) {
-        if (!hadFocus || !can_undo_waiting()) {
+        if (!hadFocus || !can_undo_waiting(context)) {
             return false;
         }
         if (!mState->queued.is_null()) {
@@ -923,6 +929,10 @@ namespace conjure::editor::ui {
         }
         data.announced = false;
         const auto source = std::exchange(data.queued, assets::asset_id{});
+        // The source may have disappeared after the progress frame. A return needs a fresh Apply.
+        if (!property_source_available(context, source)) {
+            return;
+        }
         if (data.reimport) {
             const auto result = support::run_status(context, "asset.reimport",
               core::json::object({{"asset", source.to_string()}}));

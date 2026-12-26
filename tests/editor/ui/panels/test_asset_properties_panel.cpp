@@ -398,6 +398,39 @@ TEST_SUITE("editor/ui/panels/asset_properties_panel") {
         CHECK(view.meta() == before);
     }
 
+    TEST_CASE("asset_properties_panel - a vanished source cancels the queued Apply and keeps its edit") {
+        properties_view view = {};
+        const auto id = view.add("brick.png");
+        view.panel.show(id, true);
+        view.change("generateMips", false);
+        view.wait_for("1 change");
+        auto &context = view.editor.context();
+        auto &database = CONJURE_REQUIRE_NOT_NULL(context.asset_database());
+        const auto before = view.meta();
+        view.activate("apply_import");
+        SUBCASE("gone before the progress frame") {}
+        SUBCASE("gone after announcing the import") {
+            view.frame();
+            REQUIRE(view.shows("Importing brick.png..."));
+        }
+        CONJURE_REQUIRE_OK(context.filesystem().remove("assets://brick.png"));
+        CONJURE_REQUIRE_OK(database.mark_source_missing(id));
+        view.editor.clear_events();
+        view.frame();
+        CHECK_FALSE(view.shows("Importing brick.png..."));
+        CHECK_FALSE(view.shows("1 change"));
+        CHECK_FALSE(view.shows("The last import failed"));
+        CHECK_FALSE(view.panel.undo_focused(context, true));
+        (void) editor_test::write_tiny_png(view.editor.project_directory() / "assets/brick.png");
+        CONJURE_REQUIRE_OK(database.mark_source_present(id));
+        view.frame();
+        view.frame();
+        CHECK_FALSE(view.editor.saw_event("asset.imported"));
+        CHECK(view.meta() == before);
+        CHECK(view.shows("1 change"));
+        CHECK(view.panel.close_question(context) == "Import settings of brick.png are not applied");
+    }
+
     TEST_CASE("asset_properties_panel - hiding before the progress frame leaves the change for a fresh Apply") {
         properties_view view = {};
         view.panel.show(view.add("brick.png"), true);

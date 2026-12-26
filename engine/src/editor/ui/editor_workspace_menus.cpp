@@ -1142,7 +1142,7 @@ namespace conjure::editor::ui {
     void editor_workspace::draw_edit_menu(editor_context &context) {
         const bool undoFrozen = context.undo().frozen();
         const auto *properties = workspace_properties(*this);
-        const bool localUndo = mPropertiesFocused && properties != nullptr && properties->can_undo_waiting();
+        const bool localUndo = mPropertiesFocused && properties != nullptr && properties->can_undo_waiting(context);
         const bool canUndo = localUndo || (context.undo().can_undo() && !undoFrozen);
         const bool canRedo = context.undo().can_redo() && !undoFrozen;
         const bool hasScene = context.has_scene();
