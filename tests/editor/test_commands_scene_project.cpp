@@ -1069,8 +1069,8 @@ TEST_SUITE("editor/commands_scene_project") {
         REQUIRE(editor.context().has_scene());
         CHECK(editor.context().scene_path() == "assets://scenes/main.scene.json");
         CHECK(editor.context().undo().size() == 0);
-        CHECK(editor.scene().roots().size() == 3);
-        CHECK(editor.scene().world().entity_count() == 3);
+        CHECK(editor.scene().roots().size() == 4);
+        CHECK(editor.scene().world().entity_count() == 4);
         const auto get = [&](const char *name) {
             return editor.ok("entity.get", core::json::object({{"entity", name}}));
         };
@@ -1091,6 +1091,20 @@ TEST_SUITE("editor/commands_scene_project") {
         REQUIRE(pose.has_value());
         CHECK(pose->position.y > 0.0f);
         CHECK(glm::dot(pose->forward(), glm::normalize(-pose->position)) > 0.9999f);
+        const auto look = camera.root()["components"]["conjure.renderer.post_process"];
+        CHECK(look["overridePostProcess"].as_bool());
+        CHECK(look["postProcess"]["exposureCompensation"].as_f32() == doctest::Approx(1.5f));
+        const auto sun = get("Sun");
+        const auto light = sun.root()["components"]["conjure.renderer.light"]["lightData"];
+        CHECK(light["type"].as_string() == "DIRECTIONAL");
+        CHECK(light["castsShadows"].as_bool());
+        const auto sunGuid = core::uuid::parse(sun.root()["guid"].as_string());
+        REQUIRE(sunGuid.has_value());
+        const auto sunPose = editor.scene().local_transform_of(editor.scene().find_guid(*sunGuid));
+        REQUIRE(sunPose.has_value());
+        const auto shines = sunPose->rotation * math::vec3(0.0f, -1.0f, 0.0f);
+        CHECK(glm::length(shines - math::vec3(-0.587f, -0.691f, 0.421f)) < 0.001f);
+        CHECK(glm::dot(shines, glm::normalize(-sunPose->position)) > 0.9999f);
         const auto output = parent.path() / "game";
         (void) editor.ok("project.export", plain_export_args(output));
         CHECK(exported_pack_holds(output, "engine://shapes/plane.glb#mesh/0"));

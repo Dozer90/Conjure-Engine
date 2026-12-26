@@ -175,7 +175,7 @@ namespace conjure::editor::ui::project_flow {
             if (!reason.empty()) {
                 kit::tooltip(reason);
             }
-            support::hint_line("Ground, daylight, a sky and a camera.");
+            support::hint_line("Ground, a sun, a sky, and a camera.");
         }
         if (kit::toggle("scene_empty", {.label = "Empty", .on = empty, .showLabel = true})) {
             empty = true;

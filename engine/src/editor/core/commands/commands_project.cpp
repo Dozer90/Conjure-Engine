@@ -151,10 +151,35 @@ namespace conjure::editor::support {
                 const auto lighting = core::json::object({{"environment", sky.to_string()}});
                 CONJURE_TRY(access::add_component(scene, environment, envId, lighting.root()));
 
+                CONJURE_TRY_ASSIGN(const auto sun, scene.create_entity(core::string_id("Sun")));
+                CONJURE_TRY_ASSIGN(const auto lightId, access::resolve_component_type(context.components(), "light"));
+                const auto daylight = core::json::object({{"lightData", core::json::object({
+                  {"type", "DIRECTIONAL"},
+                  {"intensity", 3.0f},
+                  {"castsShadows", true},
+                })}});
+                CONJURE_TRY(access::add_component(scene, sun, lightId, daylight.root()));
+                // A light shines down its own Y axis. This turn brings it from behind the scene on the right, and
+                // the entity stands where the light comes from, so its mark isn't inside the ground.
+                math::transform above = {};
+                above.rotation = glm::normalize(math::quat(0.82f, -0.35f, -0.42f, -0.18f));
+                above.position = above.rotation * math::vec3(0.0f, 5.0f, 0.0f);
+                CONJURE_TRY(scene.set_local_transform(sun, above));
+
                 CONJURE_TRY_ASSIGN(const auto camera, scene.create_entity(core::string_id("Camera")));
                 CONJURE_TRY_ASSIGN(const auto cameraId, access::resolve_component_type(context.components(), "camera"));
                 const auto mainCamera = core::json::object({{"isMain", true}});
                 CONJURE_TRY(access::add_component(scene, camera, cameraId, mainCamera.root()));
+                // Automatic exposure alone aims for a picture that looks like dusk.
+                CONJURE_TRY_ASSIGN(
+                  const auto lookId,
+                  access::resolve_component_type(context.components(), "post_process")
+                );
+                const auto brighter = core::json::object({
+                  {"overridePostProcess", true},
+                  {"postProcess", core::json::object({{"exposureCompensation", 1.5f}})},
+                });
+                CONJURE_TRY(access::add_component(scene, camera, lookId, brighter.root()));
                 const auto pose = math::transform::look_at(
                   math::vec3(0.0f, 3.0f, 6.0f), math::vec3(0.0f), math::vec3(0.0f, 1.0f, 0.0f)
                 );
@@ -1807,7 +1832,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "project.create",
-            "Writes a project without opening it. Set scene to simple (ground, sky and camera) or empty to write "
+            "Writes a project without opening it. Set scene to simple (ground, sun, sky, and camera) or empty to write "
             "assets/scenes/main.scene.json as startup. Omit scene for no scene. A project created in a folder "
             "that did not exist is trusted (result.trust); one created in an existing folder, even an empty one, "
             "is not, see project.trust.",

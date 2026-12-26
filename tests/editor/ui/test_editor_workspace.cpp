@@ -3770,12 +3770,12 @@ TEST_SUITE("editor/ui/editor_workspace") {
         draw_frame(editor, workspace, scope);
         click_menu(editor, workspace, scope, "File", "New project...");
         constexpr const char *DIALOG = "new_project";
-        CHECK(find_text(kit::widget_kind::LABEL, "Ground, daylight, a sky and a camera.") != nullptr);
+        CHECK(find_text(kit::widget_kind::LABEL, "Ground, a sun, a sky, and a camera.") != nullptr);
         CHECK(find_text(kit::widget_kind::LABEL, "A scene with no objects.") != nullptr);
         usize roots = 0;
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER && defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
         SUBCASE("default") {
-            roots = 3;
+            roots = 4;
         }
         SUBCASE("empty") {
             click_dialog_item(editor, workspace, scope, dialog_item(DIALOG, "scene_empty"));

@@ -343,12 +343,12 @@ TEST_SUITE("editor/ui/start_screen") {
         start_screen screen = {};
         draw_frame(editor, screen, scope);
         CHECK(recorded("scene_simple").bounds.max.y < recorded("scene_empty").bounds.min.y);
-        CHECK(find_text(kit::widget_kind::LABEL, "Ground, daylight, a sky and a camera.") != nullptr);
+        CHECK(find_text(kit::widget_kind::LABEL, "Ground, a sun, a sky, and a camera.") != nullptr);
         CHECK(find_text(kit::widget_kind::LABEL, "A scene with no objects.") != nullptr);
         usize roots = 0;
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER && defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
         SUBCASE("default") {
-            roots = 3;
+            roots = 4;
         }
         SUBCASE("empty") {
             click(editor, screen, scope, recorded("scene_empty").id);
