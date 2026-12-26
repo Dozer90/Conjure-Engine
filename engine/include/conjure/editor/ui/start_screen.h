@@ -63,6 +63,7 @@ namespace conjure::editor::ui {
             std::string mOpenPath = "";
             std::string mNewName = "";
             std::string mNewFolder = "";
+            bool mEmptyScene = false;
             std::string mOpenProblem = "";
             std::string mNewProblem = "";
             std::string mRecentProblem = "";

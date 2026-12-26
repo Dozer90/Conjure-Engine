@@ -1,5 +1,7 @@
 #include "editor/core/commands/command_support.h"
 #include "editor/core/commands/script_files.h"
+#include "editor/core/commands/starting_objects.h"
+#include "editor/core/component_access.h"
 #include "editor/core/export_note.h"
 #include "editor/core/script_move.h"
 
@@ -10,17 +12,21 @@
 #include "conjure/assets/asset_meta.h"
 #include "conjure/core/clock.h"
 #include "conjure/core/hash.h"
+#include "conjure/core/math/transform.h"
 #include "conjure/core/native_path.h"
+#include "conjure/core/string_id.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/core/vfs/file_system.h"
 #include "conjure/core/vfs/native_file_system.h"
 #include "conjure/core/vfs/path_utils.h"
+#include "conjure/ecs/world.h"
 #include "conjure/engine/engine_config.h"
 #include "conjure/engine/engine_context.h"
 #include "conjure/engine/engine_error.h"
 #include "conjure/engine/export.h"
 #include "conjure/engine/project.h"
 #include "conjure/engine/project_scripts.h"
+#include "conjure/scene/scene.h"
 #include "conjure/scene/scene_serializer.h"
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
@@ -117,6 +123,49 @@ namespace conjure::editor::support {
             });
         }
 
+        constexpr std::string_view MAIN_SCENE = "scenes/main.scene.json";
+
+        core::result<void> write_starting_scene(
+          editor_context &context,
+          core::vfs::file_system &files,
+          bool simple
+        ) {
+            // Build in a separate world. New can be on the start screen or over an unsaved project.
+            ecs::world world(context.components());
+            scene::scene scene(world, nullptr);
+            scene.set_name("Main");
+            if (simple) {
+                CONJURE_TRY_ASSIGN(const auto parts, shape_components(context, "plane"));
+                CONJURE_TRY_ASSIGN(const auto ground, scene.create_entity(core::string_id("Ground")));
+                for (const auto &part : parts.root().members()) {
+                    CONJURE_TRY_ASSIGN(const auto id, access::resolve_component_type(context.components(), part.key));
+                    CONJURE_TRY(access::add_component(scene, ground, id, part.item));
+                }
+
+                CONJURE_TRY_ASSIGN(
+                  const auto sky,
+                  starting_asset(context, "engine://skies/day.hdr", "conjure.renderer.environment")
+                );
+                CONJURE_TRY_ASSIGN(const auto environment, scene.create_entity(core::string_id("Environment")));
+                CONJURE_TRY_ASSIGN(
+                  const auto envId,
+                  access::resolve_component_type(context.components(), "environment")
+                );
+                const auto lighting = core::json::object({{"environment", sky.to_string()}});
+                CONJURE_TRY(access::add_component(scene, environment, envId, lighting.root()));
+
+                CONJURE_TRY_ASSIGN(const auto camera, scene.create_entity(core::string_id("Camera")));
+                CONJURE_TRY_ASSIGN(const auto cameraId, access::resolve_component_type(context.components(), "camera"));
+                const auto mainCamera = core::json::object({{"isMain", true}});
+                CONJURE_TRY(access::add_component(scene, camera, cameraId, mainCamera.root()));
+                const auto pose = math::transform::look_at(
+                  math::vec3(0.0f, 3.0f, 6.0f), math::vec3(0.0f), math::vec3(0.0f, 1.0f, 0.0f)
+                );
+                CONJURE_TRY(scene.set_local_transform(camera, pose));
+            }
+            return scene::scene_serializer::save_scene_file(scene, files, MAIN_SCENE);
+        }
+
         core::result<command_outcome> project_create(command_invocation &invocation) {
             CONJURE_TRY_ASSIGN(const std::string_view pathText, require_string(invocation.args, "path"));
             CONJURE_TRY_ASSIGN(const std::string_view name, require_string(invocation.args, "name"));
@@ -127,6 +176,26 @@ namespace conjure::editor::support {
             std::error_code ignored = {};
             if (std::filesystem::exists(core::native_path(root / "project.json"), ignored)) {
                 return invalid_args(std::format("'{}' already holds a project.json", root.generic_string()));
+            }
+            const auto choice = invocation.args["scene"];
+            const bool simple = choice.as_string() == "simple";
+            const auto assetsRoot = root / "assets";
+            if (choice.is_valid()) {
+                if (!simple && choice.as_string() != "empty") {
+                    return invalid_args("args.scene: expected simple or empty");
+                }
+                if (simple && !NEEDS_SHAPES.empty()) {
+                    return invalid_args(std::format("Simple scene unavailable. {}", NEEDS_SHAPES));
+                }
+                const auto mainFile = assetsRoot / MAIN_SCENE;
+                // A dangling link still owns the name that the atomic scene write would replace.
+                const auto mainEntry = core::vfs::native_kind_of(mainFile);
+                if (mainEntry.has_value()) {
+                    return invalid_args(std::format("'{}' already exists", mainFile.generic_string()));
+                }
+                if (mainEntry.get_error().generic_code() != core::error_code::NOT_FOUND) {
+                    return io_error(std::string(mainEntry.get_error().message()));
+                }
             }
             // Fresh only when this call made the folder, under the account that runs the editor. An empty folder
             // that was already there is not: its owner, or anyone it lets write, can add a module.json later.
@@ -143,17 +212,39 @@ namespace conjure::editor::support {
                 return io_error(std::format("cannot create '{}'", root.generic_string()));
             }
             // Built as a document so any name (quotes, backslashes, control characters) serialises correctly.
-            const core::json::document description = core::json::object({
+            core::json::document description = core::json::object({
               {"schema_version", 1},
               {"name", name},
               {"assets_root", "assets"},
             });
+            if (choice.is_valid()) {
+                description.set("startup_scene", MAIN_SCENE);
+            }
             core::result<engine::project> project = engine::project::parse(description.to_string(), root);
             if (!project.has_value()) {
                 return wrap(project.get_error());
             }
+            if (choice.is_valid()) {
+                core::vfs::native_file_system files(assetsRoot);
+                const auto written = write_starting_scene(invocation.context, files, simple);
+                if (!written.has_value()) {
+                    return io_error(std::format(
+                      "cannot write assets/{}: {}", MAIN_SCENE, written.get_error().message()
+                    ));
+                }
+            }
             const core::result<void> saved = project.value().save();
             if (!saved.has_value()) {
+                if (choice.is_valid()) {
+                    core::vfs::native_file_system files(assetsRoot);
+                    const auto removed = files.remove(MAIN_SCENE);
+                    if (!removed.has_value()) {
+                        return io_error(std::format(
+                          "cannot write project.json: {}. Cannot remove assets/{}: {}",
+                          saved.get_error().message(), MAIN_SCENE, removed.get_error().message()
+                        ));
+                    }
+                }
                 return io_error(std::format("cannot write project.json: {}", saved.get_error().message()));
             }
             // A project the editor wrote into a folder it made holds nothing but what the editor put there, so it
@@ -1580,10 +1671,12 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "project.create",
-            "Creates a project directory with project.json and assets/. A project created in a folder "
+            "Writes a project without opening it. Set scene to simple (ground, sky and camera) or empty to write "
+            "assets/scenes/main.scene.json as startup. Omit scene for no scene. A project created in a folder "
             "that did not exist is trusted (result.trust); one created in an existing folder, even an empty one, "
             "is not, see project.trust.",
-            R"({"type":"object","properties":{"path":{"type":"string"},"name":{"type":"string"}},)"
+            R"({"type":"object","properties":{"path":{"type":"string"},"name":{"type":"string"},)"
+            R"("scene":{"type":"string","enum":["simple","empty"]}},)"
             R"("required":["path","name"]})",
             ANY_OBJECT_SCHEMA.data(),
             command_flags::MUTATES | command_flags::NO_UNDO | command_flags::NOT_IN_BATCH,

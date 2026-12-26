@@ -1,5 +1,6 @@
 #include "conjure/testing/doctest.h"
 
+#include "conjure/testing/folder_link.h"
 #include "conjure/testing/log_capture.h"
 #include "conjure/testing/temp_directory.h"
 #include "conjure/testing/test_assets.h"
@@ -10,8 +11,10 @@
 
 #include "conjure/assets/asset_pack.h"
 #include "conjure/core/dynamic_library.h"
+#include "conjure/core/error.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/log.h"
+#include "conjure/core/platform_detect.h"
 #include "conjure/core/process.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/core/vfs/native_file_system.h"
@@ -31,6 +34,8 @@
     #include "editor/core/scene_view.h"
 
     #include "conjure/core/math.h"
+    #include "conjure/core/math/transform.h"
+    #include "conjure/core/uuid.h"
     #include "conjure/engine/engine_context.h"
     #include "conjure/renderer/render_settings.h"
     #include "conjure/renderer/renderer.h"
@@ -57,6 +62,44 @@ using namespace conjure;
 using namespace conjure::editor;
 
 namespace {
+    void check_occupied_link(
+      editor_test::headless_editor &editor,
+      const core::json::document &args,
+      const std::filesystem::path &entry
+    ) {
+        const auto target = entry.parent_path() / "missing";
+        std::error_code error = {};
+        std::filesystem::create_directories(entry.parent_path(), error);
+        REQUIRE_FALSE(error);
+        std::filesystem::create_symlink(target.filename(), entry, error);
+        const bool junction = CONJURE_PLATFORM_WINDOWS != 0 && error;
+        if (junction) {
+            // A Windows account without file symlink rights can still leave a dangling junction.
+            REQUIRE(std::filesystem::create_directory(target, error));
+            const auto failure = testing::link_folder(target, entry);
+            REQUIRE_MESSAGE(failure.empty(), failure);
+            REQUIRE(std::filesystem::remove(target, error));
+        } else {
+            REQUIRE_FALSE(error);
+        }
+        REQUIRE_FALSE(std::filesystem::exists(entry));
+        const auto refusal = editor.send("project.create", args);
+        CHECK_FALSE(refusal.ok);
+        CHECK(refusal.errorCode == protocol_error_code::INVALID_ARGS);
+        CHECK(refusal.errorMessage.find(entry.filename().generic_string()) != std::string::npos);
+        CHECK_FALSE(std::filesystem::exists(target));
+        const auto kind = core::vfs::native_kind_of(entry);
+        CONJURE_REQUIRE_OK(kind);
+        CHECK(kind.value() == core::vfs::native_entry_kind::LINK);
+        if (junction) {
+            REQUIRE(std::filesystem::create_directory(target, error));
+            CHECK(std::filesystem::equivalent(entry, target, error));
+        } else {
+            CHECK(std::filesystem::read_symlink(entry, error) == target.filename());
+        }
+        CHECK_FALSE(error);
+    }
+
     /// <summary>
     /// project.set_settings arguments that merge 'defaults' into rendering.defaults.
     /// </summary>
@@ -653,6 +696,171 @@ TEST_SUITE("editor/commands_scene_project") {
           "scene.set_settings",
           core::json::object({{"settings", 5}})
         ) == protocol_error_code::INVALID_ARGS);
+    }
+
+    TEST_CASE("project.create - omitted scene stays bare and explicit Empty writes without opening") {
+        testing::temp_directory parent = {};
+        editor_test::headless_editor editor = {};
+        (void) editor.create_entity("Unsaved");
+        const auto steps = editor.context().undo().size();
+        const auto project = parent.path() / "Other";
+        const auto file = project / "assets/scenes/main.scene.json";
+        auto args = core::json::object({{"path", project.generic_string()}, {"name", "Other"}});
+        SUBCASE("omitted") {
+            const auto result = editor.ok("project.create", args);
+            CHECK(result.root()["startupScene"].as_string().empty());
+            CHECK_FALSE(std::filesystem::exists(file));
+        }
+        SUBCASE("empty") {
+            args.set("scene", "empty");
+            const auto result = editor.ok("project.create", args);
+            CHECK(result.root()["startupScene"].as_string() == "scenes/main.scene.json");
+            CHECK(std::filesystem::is_regular_file(file));
+        }
+        CHECK_FALSE(editor.application().has_pending_project_open());
+        CHECK(editor.context().undo().size() == steps);
+        CHECK(editor.context().scene_path() == "assets://scenes/test.scene.json");
+        (void) editor.ok("entity.get", core::json::object({{"entity", "Unsaved"}}));
+        const auto loaded = engine::project::load(project);
+        CONJURE_REQUIRE_OK(loaded);
+        if (args.root().contains("scene")) {
+            CHECK(loaded.value().description().startupScene == "scenes/main.scene.json");
+            (void) editor.ok("project.open", core::json::object({
+              {"path", project.generic_string()}, {"discard", true},
+            }));
+            editor.pump();
+            CHECK(editor.context().scene_path() == "assets://scenes/main.scene.json");
+            CHECK(editor.scene().world().entity_count() == 0);
+        } else {
+            CHECK(loaded.value().description().startupScene.empty());
+        }
+    }
+
+    TEST_CASE("project.create - invalid choice, occupied main scene and failed scene write publish no project") {
+        testing::temp_directory parent = {};
+        editor_test::headless_editor editor = {};
+        const auto project = parent.path() / "Other";
+        const auto file = project / "assets/scenes/main.scene.json";
+        auto args = core::json::object({{"path", project.generic_string()}, {"name", "Other"}, {"scene", "empty"}});
+        SUBCASE("invalid") {
+            args.set("scene", "custom");
+            CHECK(editor.fail("project.create", args) == protocol_error_code::INVALID_ARGS);
+            CHECK_FALSE(std::filesystem::exists(project));
+        }
+        SUBCASE("occupied") {
+            editor_test::write_file_with_folders(file, "mine");
+            const auto refusal = editor.send("project.create", args);
+            CHECK_FALSE(refusal.ok);
+            CHECK(refusal.errorMessage.find("main.scene.json") != std::string::npos);
+            CHECK(editor_test::read_text_file(file) == "mine");
+            CHECK_FALSE(std::filesystem::exists(project / "assets/prefabs"));
+            CHECK_FALSE(std::filesystem::exists(project / "assets/scripts"));
+        }
+        SUBCASE("write failed") {
+            editor_test::write_file_with_folders(file.parent_path(), "a file");
+            const auto refusal = editor.send("project.create", args);
+            CHECK_FALSE(refusal.ok);
+            CHECK(refusal.errorMessage.find("main.scene.json") != std::string::npos);
+            CHECK(editor_test::read_text_file(file.parent_path()) == "a file");
+        }
+        CHECK_FALSE(std::filesystem::exists(project / "project.json"));
+        CHECK_FALSE(editor.application().has_pending_project_open());
+    }
+
+    TEST_CASE("project.create - a dangling main scene link is occupied before either scene is written") {
+        testing::temp_directory parent = {};
+        editor_test::headless_editor editor = {};
+        const auto project = parent.path() / "Other";
+        auto args = core::json::object({{"path", project.generic_string()}, {"name", "Other"}, {"scene", "empty"}});
+        SUBCASE("Empty") {}
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER && defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+        SUBCASE("Simple") {
+            args.set("scene", "simple");
+        }
+#endif
+        check_occupied_link(editor, args, project / "assets/scenes/main.scene.json");
+        CHECK_FALSE(std::filesystem::exists(project / "assets/prefabs"));
+        CHECK_FALSE(std::filesystem::exists(project / "assets/scripts"));
+        CHECK_FALSE(std::filesystem::exists(project / "project.json"));
+        CHECK_FALSE(editor.application().has_pending_project_open());
+    }
+
+    TEST_CASE("project.create - an uninspectable main scene path stops creation before any writes") {
+        testing::temp_directory parent = {};
+        editor_test::headless_editor editor = {};
+        const auto project = parent.path() / "Other";
+        const auto scenes = project / "assets/scenes";
+        std::error_code error = {};
+        REQUIRE(std::filesystem::create_directories(scenes.parent_path(), error));
+        // The link leads back to itself. Inspecting the entry below it fails even with elevated rights.
+        const auto failure = testing::link_folder(scenes, scenes);
+        REQUIRE_MESSAGE(failure.empty(), failure);
+        CONJURE_CHECK_ERROR(core::vfs::native_kind_of(scenes / "main.scene.json"), core::error_code::IO_FAILURE);
+        const auto args = core::json::object({
+          {"path", project.generic_string()}, {"name", "Other"}, {"scene", "empty"},
+        });
+        const auto refusal = editor.send("project.create", args);
+        CHECK_FALSE(refusal.ok);
+        CHECK(refusal.errorCode == protocol_error_code::IO_ERROR);
+        CHECK(refusal.errorMessage.find("main.scene.json") != std::string::npos);
+        CHECK_FALSE(std::filesystem::exists(project / "assets/prefabs"));
+        CHECK_FALSE(std::filesystem::exists(project / "assets/scripts"));
+        CHECK_FALSE(std::filesystem::exists(project / "project.json"));
+    }
+
+    TEST_CASE("project.create - Simple opens on Ground under daylight and cooks only reached starting content") {
+        testing::temp_directory parent = {};
+        editor_test::headless_editor editor = {};
+        const auto path = (parent.path() / "Other").generic_string();
+        const auto args = core::json::object({{"path", path}, {"name", "Other"}, {"scene", "simple"}});
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER && defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+        const auto reply = editor.ok("project.create", args);
+        CHECK(reply.root()["startupScene"].as_string() == "scenes/main.scene.json");
+        CHECK_FALSE(editor.application().has_pending_project_open());
+        (void) editor.ok("project.open", core::json::object({{"path", path}}));
+        editor.pump();
+        REQUIRE(editor.context().has_scene());
+        CHECK(editor.context().scene_path() == "assets://scenes/main.scene.json");
+        CHECK(editor.context().undo().size() == 0);
+        CHECK(editor.scene().roots().size() == 3);
+        CHECK(editor.scene().world().entity_count() == 3);
+        const auto get = [&](const char *name) {
+            return editor.ok("entity.get", core::json::object({{"entity", name}}));
+        };
+        const auto ground = get("Ground");
+        const auto parts = ground.root()["components"];
+        CHECK_FALSE(parts.contains("conjure.physics.rigid_body"));
+        CHECK(parts["conjure.physics.box_collider"]["offset"][1].as_f32() == doctest::Approx(-0.1f));
+        CHECK(parts["conjure.renderer.mesh_renderer"]["mesh"].as_string() == "c305a666-5cc3-5893-8fe5-a9c9331a248e");
+        const auto environment = get("Environment");
+        const auto sky = environment.root()["components"]["conjure.renderer.environment"];
+        CHECK(sky["environment"].as_string() == "0b2304df-d8b4-5612-9ea6-b0cfb4b723a4");
+        CHECK(sky["intensity"].as_f32() == doctest::Approx(1.0f));
+        const auto camera = get("Camera");
+        CHECK(camera.root()["components"]["conjure.renderer.camera"]["isMain"].as_bool());
+        const auto guid = core::uuid::parse(camera.root()["guid"].as_string());
+        REQUIRE(guid.has_value());
+        const auto pose = editor.scene().local_transform_of(editor.scene().find_guid(*guid));
+        REQUIRE(pose.has_value());
+        CHECK(pose->position.y > 0.0f);
+        CHECK(glm::dot(pose->forward(), glm::normalize(-pose->position)) > 0.9999f);
+        const auto output = parent.path() / "game";
+        (void) editor.ok("project.export", plain_export_args(output));
+        CHECK(exported_pack_holds(output, "engine://shapes/plane.glb#mesh/0"));
+        CHECK(exported_pack_holds(output, "engine://shapes/neutral.cmat"));
+        CHECK(exported_pack_holds(output, "engine://skies/day.hdr"));
+        CHECK_FALSE(exported_pack_holds(output, "engine://shapes/cube.glb#mesh/0"));
+        CHECK_FALSE(exported_pack_holds(output, "engine://shapes/cylinder-hull.obj"));
+        (void) editor.ok("entity.create", core::json::object({{"kind", "cylinder"}}));
+        (void) editor.ok("scene.save");
+        const auto changed = parent.path() / "changed";
+        (void) editor.ok("project.export", plain_export_args(changed));
+        CHECK(exported_pack_holds(changed, "engine://shapes/cylinder.glb#mesh/0"));
+        CHECK(exported_pack_holds(changed, "engine://shapes/cylinder-hull.obj"));
+#else
+        CHECK(editor.fail("project.create", args) == protocol_error_code::INVALID_ARGS);
+        CHECK_FALSE(std::filesystem::exists(path));
+#endif
     }
 
     TEST_CASE("project.create / info / set_settings - a project is written and its settings edited with undo") {

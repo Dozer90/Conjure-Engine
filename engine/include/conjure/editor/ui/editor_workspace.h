@@ -186,6 +186,7 @@ namespace conjure::editor::ui {
                                                         // prompt names, which the constructor takes
                 std::string path = "";                  // project folder (UTF-8) or scene path
                 std::string name = "";                  // CREATE_PROJECT: the project's name
+                bool emptyScene = false;                // retained across the unsaved scene and export prompts
                 bool mayStopExport = false;             // the person chose Stop export
                 bool sceneSettled = false;              // the person saved the open scene or chose Discard
             };
@@ -295,6 +296,7 @@ namespace conjure::editor::ui {
             std::string mTrustPromptError = "";         // why the last "Trust and open" recorded no answer
             std::string mDialogField = "";
             std::string mDialogSecondField = "";
+            bool mEmptyScene = false;
             std::string mDialogProblem = "";
             std::string mMessage = "";
             std::string mPanelToShow = "";              // show_panel(): focused when it next draws

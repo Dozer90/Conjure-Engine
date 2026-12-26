@@ -582,6 +582,7 @@ namespace conjure::editor::ui {
             return core::make_error(core::error_code::INVALID_STATE, "Stop playing before you make another project.");
         }
         pending_action action(pending_kind::CREATE_PROJECT);
+        action.emptyScene = mEmptyScene;
         action.path = support::utf8_from_path(resolved.value());
         action.name = std::string(core::str::trim(name));
         return guard_action(context, std::move(action));
@@ -823,7 +824,9 @@ namespace conjure::editor::ui {
             case pending_kind::OPEN_PROJECT:
                 return project_flow::open_project(context, support::path_from_utf8(action.path));
             case pending_kind::CREATE_PROJECT:
-                return project_flow::create_project(context, support::path_from_utf8(action.path), action.name);
+                return project_flow::create_project(
+                  context, support::path_from_utf8(action.path), action.name, action.emptyScene
+                );
             case pending_kind::OPEN_SCENE:
                 return open_scene_once_imported(context, action.path, mSceneToAskAgain);
             case pending_kind::NEW_SCENE:
@@ -1297,6 +1300,7 @@ namespace conjure::editor::ui {
         mDialogProblem.clear();
         mDialogField.clear();
         mDialogSecondField.clear();
+        mEmptyScene = false;
         if (kind == dialog_kind::NEW_SCRIPT) {
             mScriptTemplate = 0;
         }
@@ -1409,6 +1413,7 @@ namespace conjure::editor::ui {
                 const std::string_view hint = "folder to create it in";
                 system_path_field(FOLDER_FIELD, "Folder", mDialogSecondField, hint, kit::path_kind::PICK_FOLDER);
                 support::hint_line("The project gets a folder of its own, named after it, inside that folder.");
+                project_flow::choose_scene(mEmptyScene);
                 support::problem_line(mDialogProblem);
                 const kit::dialog_choice choice = dialog.buttons({.confirm = "Create", .cancel = "Cancel"});
                 if (choice == kit::dialog_choice::CONFIRM) {

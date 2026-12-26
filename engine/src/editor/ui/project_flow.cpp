@@ -1,8 +1,11 @@
 #include "editor/ui/project_flow.h"
 
+#include "editor/core/commands/starting_objects.h"
 #include "editor/ui/ui_common.h"
+#include "editor/ui/ui_forms.h"
 
 #include "conjure/editor/editor_error.h"
+#include "conjure/editor/kit/kit.h"
 #include "conjure/editor/project_trust.h"
 
 #include "conjure/core/error.h"
@@ -160,15 +163,41 @@ namespace conjure::editor::ui::project_flow {
         return opened.get_error();
     }
 
+    void choose_scene(bool &empty) {
+        constexpr auto reason = editor::support::NEEDS_SHAPES;
+        empty = empty || !reason.empty();
+        kit::label({.text = "Starting scene", .role = kit::type_role::BODY, .colour = kit::colour_token::MUTED});
+        {
+            const kit::disabled_scope unavailable(!reason.empty());
+            if (kit::toggle("scene_simple", {.label = "Simple", .on = !empty, .showLabel = true})) {
+                empty = false;
+            }
+            if (!reason.empty()) {
+                kit::tooltip(reason);
+            }
+            support::hint_line("Ground, daylight, a sky and a camera.");
+        }
+        if (kit::toggle("scene_empty", {.label = "Empty", .on = empty, .showLabel = true})) {
+            empty = true;
+        }
+        support::hint_line("A scene with no objects.");
+    }
+
     core::result<void> create_project(
       editor_context &context,
       const std::filesystem::path &folder,
-      std::string_view name
+      std::string_view name,
+      bool empty
     ) {
+        const bool simple = !empty && editor::support::NEEDS_SHAPES.empty();
         const core::result<core::json::document> created = support::run_command(
           context,
           "project.create",
-          core::json::object({{"path", support::utf8_from_path(folder)}, {"name", core::str::trim(name)}})
+          core::json::object({
+            {"path", support::utf8_from_path(folder)},
+            {"name", core::str::trim(name)},
+            {"scene", simple ? "simple" : "empty"},
+          })
         );
         if (!created.has_value()) {
             return created.get_error();
