@@ -263,6 +263,41 @@ TEST_SUITE("physics/moving_platform") {
         }
     }
 
+    TEST_CASE("moving_platform - a launching load adds the lift's rise to its own impulse") {
+        // A resting crate would also rise through ordinary contact resolution. This one separates.
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs);
+        const auto platform = deck(f);
+        const auto load = slippery_box(f, math::vec3(0.0f, 0.5f, 0.0f));
+        CONJURE_REQUIRE_OK(f.world.add<physics::moving_platform>(platform));
+        f.run_steps(60);
+        CONJURE_REQUIRE_OK(f.physics.add_impulse(load, math::vec3(0.0f, 4.0f, 0.0f)));
+        move_deck(f, platform, math::vec3(0.0f, 2.0f, 0.0f));
+        CHECK(std::abs(speed_of(f, load).y - (6.0f - GRAVITY * STEP)) < 0.01f);
+        CHECK(f.position_of(load).y - f.position_of(platform).y > 1.04f);
+    }
+
+    TEST_CASE("moving_platform - attach discovers only enabled platforms in an existing world") {
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs);
+        f.physics.detach();
+        const auto enabled = deck(f, -5.0f);
+        const auto disabled = deck(f, 5.0f);
+        const auto a = slippery_box(f, math::vec3(-5.0f, 0.5f, 0.0f));
+        const auto b = slippery_box(f, math::vec3(5.0f, 0.5f, 0.0f));
+        CONJURE_REQUIRE_OK(f.world.add<physics::moving_platform>(enabled));
+        CONJURE_REQUIRE_OK(f.world.add<physics::moving_platform>(disabled));
+        const auto id = f.registry.id_of<physics::moving_platform>();
+        CONJURE_REQUIRE_OK(f.world.set_component_enabled(disabled, id, false));
+        CONJURE_REQUIRE_OK(f.physics.attach(f.world));
+        f.run_steps(10);
+        const math::vec3 speed(2.0f, 0.0f, 0.0f);
+        CONJURE_REQUIRE_OK(f.physics.set_linear_velocity(disabled, speed));
+        move_deck(f, enabled, speed);
+        CHECK(speed_of(f, a).x == doctest::Approx(2.0f));
+        CHECK(std::abs(speed_of(f, b).x) < 0.001f);
+    }
+
     TEST_CASE("moving_platform - turning changes the tangent even at constant angular speed") {
         core::jobs::job_system jobs = {};
         physics_fixture f(jobs);

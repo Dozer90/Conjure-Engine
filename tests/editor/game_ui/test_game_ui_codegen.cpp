@@ -316,6 +316,15 @@ TEST_SUITE("editor/game_ui/game_ui_codegen") {
         CHECK_FALSE(game_ui::reserved_contract_name_reason("Console").has_value());
     }
 
+    TEST_CASE("game_ui_codegen - a platform component or departure policy cannot name a UI contract") {
+        for (const std::string_view name : {"MovingPlatformData", "PlatformLeave"}) {
+            CAPTURE(name);
+            const auto reason = game_ui::reserved_contract_name_reason(name);
+            REQUIRE(reason.has_value());
+            CHECK(contains(*reason, std::format("Conjure.Components.{}", name)));
+        }
+    }
+
     TEST_CASE("game_ui_codegen - joint names are reserved before regenerating the SDK reference") {
         for (const std::string_view name : {"JointBody", "JointData", "JointDrive", "JointKind"}) {
             CAPTURE(name);
