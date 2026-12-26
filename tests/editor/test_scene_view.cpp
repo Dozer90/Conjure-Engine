@@ -45,6 +45,7 @@
     #include "conjure/renderer/renderer.h"
     #include "conjure/rhi/texture_format.h"
     #include "conjure/scene/components.h"
+    #include "editor/core/scene_view_items.h"
     #include "engine/subsystems/renderer_components.h"
 #endif
 
@@ -172,9 +173,114 @@ namespace {
         CHECK(actual.flags == expected.flags);
         CHECK(actual.debugMode == expected.debugMode);
     }
+
+    [[nodiscard]] ecs::entity scene_view_scaled_tip(editor_test::headless_editor &editor) {
+        auto &scene = editor.scene();
+        const auto root = scene.create_entity(core::string_id("Scale"));
+        CONJURE_REQUIRE_OK(root);
+        const auto child = scene.create_entity(core::string_id("Rotate"), root.value());
+        CONJURE_REQUIRE_OK(child);
+        const auto tip = scene.create_entity(core::string_id("Tip"), child.value());
+        CONJURE_REQUIRE_OK(tip);
+        math::transform scale = {};
+        scale.scale.z = 10.0f;
+        math::transform turn = {};
+        turn.rotation = glm::angleAxis(math::radians(90.0f), math::vec3(0.0f, 1.0f, 0.0f));
+        math::transform offset = {};
+        offset.position = math::vec3(500.0f, 100.0f, 0.0f);
+        CONJURE_REQUIRE_OK(scene.set_local_transform(root.value(), scale));
+        CONJURE_REQUIRE_OK(scene.set_local_transform(child.value(), turn));
+        CONJURE_REQUIRE_OK(scene.set_local_transform(tip.value(), offset));
+        editor.context().camera().set_look_at(math::vec3(0.0f, 0.0f, 10.0f), math::vec3(0.0f));
+        editor.pump(2);
+        return tip.value();
+    }
 }
 
 TEST_SUITE("editor/scene_view") {
+
+    TEST_CASE("scene_view_items - nested scale and rotation fit the rendered tip and its Bounds in one walk") {
+        editor_test::headless_editor editor = {};
+        const auto tip = scene_view_scaled_tip(editor);
+        auto &context = editor.context();
+        auto &world = editor.scene().world();
+        const auto matrix = CONJURE_REQUIRE_NOT_NULL(world.get<const scene::render_world_transform>(tip)).matrix;
+        REQUIRE(matrix[3].z == doctest::Approx(-5000.0f));
+        scene_view_items items = {};
+        items.collect(context);
+        CHECK(context.camera().far_plane() == doctest::Approx(5010.0f * 1.01f));
+
+        const auto guid = editor.scene().guid_of(tip);
+        REQUIRE(guid.has_value());
+        (void) editor.ok("component.add", core::json::object({
+          {"entity", guid->to_string()},
+          {"type", "sprite"},
+          {"value", core::json::object({{"size", core::json::array({40.0f, 4.0f})}})},
+        }));
+        math::vec3 extent(20.0f, 2.0f, 0.001f);
+        SUBCASE("sprite fallback") {
+            CHECK_FALSE(world.has<scene::local_bounds>(tip));
+        }
+        SUBCASE("authored local box") {
+            extent = math::vec3(30.0f, 3.0f, 1.0f);
+            scene::local_bounds bounds = {};
+            bounds.box = math::aabb::from_center_extents(math::vec3(0.0f), extent);
+            CONJURE_REQUIRE_OK(world.add<scene::local_bounds>(tip, bounds));
+        }
+        const auto expected = math::aabb::from_center_extents(math::vec3(0.0f), extent).transformed(matrix);
+        context.debug_draw().bounds = true;
+        items.collect(context);
+        const auto reach = context.camera().far_plane();
+        CHECK(reach == doctest::Approx((10.0f - expected.min.z) * 1.01f));
+        struct bounds_sink final : overlay_line_sink {
+            math::aabb drawn = {};
+
+            bool line(const math::vec3 &from, const math::vec3 &to, overlay_mark) override {
+                drawn.expand(from);
+                drawn.expand(to);
+                return true;
+            }
+
+            bool sees(const math::aabb &) const override {
+                return true;
+            }
+        };
+        bounds_sink sink = {};
+        CHECK(items.draw_bounds(context.selection(), sink).shapes == 1);
+        CONJURE_CHECK_APPROX(sink.drawn.min, expected.min);
+        CONJURE_CHECK_APPROX(sink.drawn.max, expected.max);
+        context.camera().fit_far(0.0);
+        screenshot_request request = {};
+        request.camera = "editor";
+        const auto shot = screenshot_view(context, request, {});
+        CONJURE_REQUIRE_OK(shot);
+        CHECK(shot.value().cameraData.farPlane == reach);
+        CONJURE_REQUIRE_OK(editor.scene().destroy_now(tip));
+        items.collect(context);
+        CHECK(context.camera().far_plane() == 1000.0f);
+    }
+
+    TEST_CASE("screenshot_view - a headless editor camera reaches distant objects without a panel") {
+        editor_test::headless_editor editor = {};
+        const auto guid = editor.create_entity("Far");
+        (void) editor.ok("entity.set_transform", core::json::object({
+          {"entity", guid}, {"position", core::json::array({0, 0, -3100})},
+        }));
+        auto &context = editor.context();
+        context.camera().set_look_at(math::vec3(0.0f, 0.0f, 10.0f), math::vec3(0.0f));
+        screenshot_request request = {};
+        request.camera = "editor";
+        const auto shot = screenshot_view(context, request, {});
+        CONJURE_REQUIRE_OK(shot);
+        CHECK(shot.value().cameraData.farPlane > 3110.0f);
+        const auto editorView = resolve_camera_view(context, "editor", {});
+        CONJURE_REQUIRE_OK(editorView);
+        CHECK(editorView.value().cameraData.farPlane == shot.value().cameraData.farPlane);
+        context.camera().set_planes(0.2f, 500.0f);
+        const auto fixed = screenshot_view(context, request, {});
+        CONJURE_REQUIRE_OK(fixed);
+        CHECK(fixed.value().cameraData.farPlane == 500.0f);
+    }
 
     TEST_CASE("make_editor_camera_view - the view is the editor camera that picking and the gizmos use") {
         editor_camera camera = {};

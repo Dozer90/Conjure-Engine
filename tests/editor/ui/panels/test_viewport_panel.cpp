@@ -51,6 +51,7 @@
 #include "conjure/engine/engine_context.h"
 #include "conjure/platform/null_backend.h"
 #include "conjure/platform/window.h"
+#include "conjure/scene/components.h"
 #include "conjure/scene/scene.h"
 
 #if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
@@ -761,6 +762,54 @@ namespace {
 }
 
 TEST_SUITE("editor/ui/panels/viewport_panel") {
+
+    TEST_CASE("viewport_panel - automatic reach follows parented bounds and contracts after deletion") {
+        editor_test::headless_editor editor = {};
+        auto &scene = editor.scene();
+        const auto root = scene.create_entity(core::string_id("Root"));
+        CONJURE_REQUIRE_OK(root);
+        const auto child = scene.create_entity(core::string_id("Tip"), root.value());
+        CONJURE_REQUIRE_OK(child);
+        math::transform pose = {};
+        pose.position.z = -1800.0f;
+        pose.rotation = glm::angleAxis(math::radians(90.0f), math::vec3(0.0f, 1.0f, 0.0f));
+        CONJURE_REQUIRE_OK(scene.set_local_transform(root.value(), pose));
+        math::transform tip = {};
+        tip.position.x = 500.0f;
+        CONJURE_REQUIRE_OK(scene.set_local_transform(child.value(), tip));
+        scene::local_bounds bounds = {};
+        bounds.box = math::aabb::from_center_extents(math::vec3(0.0f), math::vec3(250.0f, 2.0f, 1.0f));
+        CONJURE_REQUIRE_OK(scene.world().add<scene::local_bounds>(child.value(), bounds));
+        place_level_camera(editor);
+        auto &context = editor.context();
+        viewport_panel panel = {};
+        panel.update(context);
+        CHECK(context.camera().far_plane() > 2560.0f);
+        CHECK(context.camera().far_plane() < 2700.0f);
+        CHECK(editor.ok("view.get_camera").root()["far"].as_f32() == 1000.0f);
+        context.camera().set_orthographic(true);
+        panel.update(context);
+        CHECK(context.camera().far_plane() > 2560.0f);
+        SUBCASE("position with no box") {
+            CONJURE_REQUIRE_OK(scene.destroy_now(child.value()));
+            panel.update(context);
+            CHECK(context.camera().far_plane() > 1810.0f);
+            CHECK(context.camera().far_plane() < 1900.0f);
+            CONJURE_REQUIRE_OK(scene.destroy_now(root.value()));
+            panel.update(context);
+            CHECK(context.camera().far_plane() == 1000.0f);
+        }
+        SUBCASE("the explicit default also turns fitting off") {
+            (void) editor.ok("view.set_camera", core::json::object({{"far", 1000.0f}}));
+            panel.update(context);
+            CHECK(context.camera().far_plane() == 1000.0f);
+        }
+        SUBCASE("2D stays fixed") {
+            (void) editor.ok("view.set_mode", core::json::object({{"mode", "2d"}}));
+            panel.update(context);
+            CHECK(context.camera().far_plane() == 1000.0f);
+        }
+    }
 
     TEST_CASE("viewport_panel - constructs titled Scene with a translate gizmo") {
         viewport_panel panel = {};

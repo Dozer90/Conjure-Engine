@@ -226,7 +226,14 @@ namespace conjure::editor {
         if (std::isfinite(nearPlane) && std::isfinite(farPlane) && nearPlane > 0.0f && farPlane > nearPlane) {
             mNearPlane = nearPlane;
             mFarPlane = farPlane;
+            mExplicitFar = true;
         }
+    }
+
+    void editor_camera::fit_far(f64 depth) noexcept {
+        // Keep a little room beyond an object's back face. The AO pass stores view depth in R16_FLOAT.
+        const f64 reach = std::isfinite(depth) ? std::clamp(depth, 0.0, 65504.0) : 0.0;
+        mFittedFar = static_cast<f32>(std::clamp(reach * 1.01, 1000.0, 65504.0));
     }
 
     math::vec3 editor_camera::forward() const noexcept {
@@ -262,9 +269,9 @@ namespace conjure::editor {
         if (mOrthographic) {
             const f32 halfHeight = mOrthographicHeight * 0.5f;
             const f32 halfWidth = halfHeight * aspect;
-            return glm::orthoRH_ZO(-halfWidth, halfWidth, -halfHeight, halfHeight, mFarPlane, mNearPlane);
+            return glm::orthoRH_ZO(-halfWidth, halfWidth, -halfHeight, halfHeight, far_plane(), mNearPlane);
         }
-        return glm::perspectiveRH_ZO(mVerticalFovRadians, aspect, mFarPlane, mNearPlane);
+        return glm::perspectiveRH_ZO(mVerticalFovRadians, aspect, far_plane(), mNearPlane);
     }
 
     math::ray editor_camera::screen_ray(const math::vec2 &viewportUv, f32 aspectRatio) const noexcept {
@@ -378,6 +385,7 @@ namespace conjure::editor {
         mOrthographicHeight = orthographicHeight;
         mNearPlane = nearPlane;
         mFarPlane = farPlane;
+        mExplicitFar = mExplicitFar || value.contains("far");
         set_look_at(position, target);
         return core::result<void>::success();
     }

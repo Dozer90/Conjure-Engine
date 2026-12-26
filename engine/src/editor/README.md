@@ -735,6 +735,8 @@ The shell after editor UX round 2 (2026-12-09):
   The switch does not affect 2D, ambient occlusion, cameras without post-processing or render.resolved_settings.
 - Scene right clicks share the Hierarchy row menu and the left button's pick. Releasing over empty space
   offers Create empty at the asset drop point. Hold right in 3D to look around and fly with WASD and E/Q.
+  The automatic 3D far plane follows the scene from 1,000 to 65,504 m. An explicit far plane takes priority.
+  A parent-first walk also gathers visible Bounds candidates. Game cameras keep their own planes.
   Shift triples speed. The wheel scales it by 1.2 per notch, with the speed saved on release under
   `.conjure/editor_camera.json`. Alt and left drag orbits. Dragging keeps look or 2D pan, even on returning to
   the press position. Dismissal leaves the selection in place. Rename opens the Hierarchy.

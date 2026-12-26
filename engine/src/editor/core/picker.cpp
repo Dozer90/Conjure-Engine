@@ -1,5 +1,7 @@
 #include "conjure/editor/picker.h"
 
+#include "editor/core/scene_view_items.h"
+
 #include "conjure/core/jobs/job_system.h"
 #include "conjure/core/platform_detect.h"
 #include "conjure/core/string_id.h"
@@ -192,14 +194,15 @@ namespace conjure::editor {
         [[nodiscard]] std::optional<pick_box> box_of(
           const scene::scene &scene,
           const pick_components &ids,
-          ecs::entity entity
+          ecs::entity entity,
+          const math::mat4 *prepared = nullptr
         ) {
             // A disabled entity, or one under a disabled ancestor, is not drawn, so it cannot be clicked either.
-            if (!scene.is_active(entity)) {
+            if (prepared == nullptr && !scene.is_active(entity)) {
                 return std::nullopt;
             }
-            const std::optional<math::transform> worldTransform = scene.world_transform_of(entity);
-            if (!worldTransform.has_value()) {
+            const auto computed = prepared == nullptr ? scene.world_transform_of(entity) : std::nullopt;
+            if (prepared == nullptr && !computed) {
                 return std::nullopt;
             }
             const ecs::world &world = scene.world();
@@ -233,25 +236,36 @@ namespace conjure::editor {
                 }
             }
 #endif
-            const math::vec3 origin = worldTransform->position;
+            const auto origin = prepared != nullptr ? math::vec3((*prepared)[3]) : computed->position;
             if (!local.is_valid()) {
                 return pick_box{.local = fixed_box(origin), .origin = origin, .drawn = renderable};
             }
-            return pick_box{.local = local, .worldFromLocal = worldTransform->to_matrix(), .origin = origin};
+            const auto matrix = prepared != nullptr ? *prepared : computed->to_matrix();
+            return pick_box{.local = local, .worldFromLocal = matrix, .origin = origin};
         }
 
         [[nodiscard]] std::optional<math::aabb> bounds_of(
           const scene::scene &scene,
           const pick_components &ids,
-          ecs::entity entity
+          ecs::entity entity,
+          const math::mat4 *prepared = nullptr
         ) {
-            const std::optional<pick_box> box = box_of(scene, ids, entity);
+            const std::optional<pick_box> box = box_of(scene, ids, entity, prepared);
             if (!box.has_value()) {
                 return std::nullopt;
             }
             const math::aabb bounds = box->local.transformed(box->worldFromLocal);
             return bounds.is_valid() ? bounds : fixed_box(box->origin);
         }
+    }
+
+    std::optional<math::aabb> prepared_bounds(
+      const scene::scene &scene,
+      const pick_components &ids,
+      ecs::entity entity,
+      const math::mat4 &pose
+    ) {
+        return bounds_of(scene, ids, entity, &pose);
     }
 
     std::string_view to_string(pick_mode mode) noexcept {

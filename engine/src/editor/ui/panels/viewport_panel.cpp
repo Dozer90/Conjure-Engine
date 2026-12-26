@@ -3,6 +3,7 @@
 #include "editor/core/box_select.h"
 #include "editor/core/overlay_shapes.h"
 #include "editor/core/scene_view.h"
+#include "editor/core/scene_view_items.h"
 #include "editor/kit/shaded_line.h"
 #include "editor/kit/widget_look.h"
 #include "editor/ui/display_text.h"
@@ -840,6 +841,7 @@ namespace conjure::editor::ui {
     viewport_panel::viewport_panel() :
         editor_panel("Scene"),
         mNavigation(std::make_unique<scene_navigation>()),
+        mItems(std::make_unique<scene_view_items>()),
         mPicture(std::make_unique<scene_picture>("Scene panel")),
         mSelection(std::make_unique<viewport_outlines>()),
         mHulls(std::make_unique<convex_hull_cache>()) {}
@@ -885,6 +887,7 @@ namespace conjure::editor::ui {
         if (!is_open()) {
             return;
         }
+        mItems->collect(context);
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
         // The Scene panel keeps coverage for the theme and grid where an editor capture shows opaque grey.
         auto view = scene_panel_view(context, {}, context.current_shading_mode());
@@ -1446,7 +1449,7 @@ namespace conjure::editor::ui {
         const math::mat4 clipFromWorld = editor_clip_from_world(context.camera(), mRectSize);
         if (flags.bounds) {
             overlay_painter bounds(paint, clipFromWorld, picture);
-            const overlay_walk walk = emit_bounds(context.scene(), context.selection(), bounds);
+            const overlay_walk walk = mItems->draw_bounds(context.selection(), bounds);
             mBoundsDrawn = walk.shapes;
             mBoundsPartial = !walk.complete;
         }

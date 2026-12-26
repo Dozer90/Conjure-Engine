@@ -301,6 +301,22 @@ TEST_SUITE("editor/box_select") {
         CHECK(height == doctest::Approx(0.0f).epsilon(0.001));
     }
 
+    TEST_CASE("selection.box - a headless projection reaches the same distant sprite as a centre pick") {
+        editor_test::headless_editor editor = {};
+        const auto far = add_sprite(editor, "Far", math::vec3(0.0f, 0.0f, -4000.0f), math::vec2(20.0f));
+        (void) editor.ok("view.set_camera", core::json::object({
+          {"position", core::json::array({0, 0, 10})}, {"target", core::json::array({0, 0, 0})},
+        }));
+        editor.pump(2);
+        const auto args = core::json::object({
+          {"from", core::json::array({0.4, 0.4})}, {"to", core::json::array({0.6, 0.6})},
+        });
+        CHECK(picked(editor.ok("selection.box", args)) == sorted({far}));
+        CHECK(editor.ok("view.pick").root()["hit"].as_bool());
+        (void) editor.ok("view.set_camera", core::json::object({{"far", 1500}}));
+        CHECK(picked(editor.ok("selection.box", args)).empty());
+    }
+
     TEST_CASE("selection.box - selects as the user's style says, or by the style given, in 2D and 3D") {
         editor_test::headless_editor editor = {};
         const std::string crate = add_sprite(editor, "Crate", math::vec3(0.0f), math::vec2(1.0f));

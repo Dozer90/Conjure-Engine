@@ -1,5 +1,6 @@
 #include "editor/core/box_select.h"
 #include "editor/core/commands/command_support.h"
+#include "editor/core/scene_view_items.h"
 
 #include "conjure/editor/editor_camera.h"
 #include "conjure/editor/entity_ref.h"
@@ -105,6 +106,7 @@ namespace conjure::editor::support {
             if (view.aspect <= 0.0f) {
                 return invalid_args("args.aspect: expected a positive ratio");
             }
+            fit_editor_view(context);
             view.clipFromWorld = context.camera().projection_matrix(view.aspect) * context.camera().view_matrix();
             const std::vector<box_candidate> candidates = gather_box_candidates(context.scene());
             const std::vector<core::uuid> taken = box_select(candidates, view, area, *style);
