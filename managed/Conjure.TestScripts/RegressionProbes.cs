@@ -48,6 +48,16 @@ public sealed class LootDropper : ScriptBehaviour
 }
 
 /// <summary>
+/// The other part of OrderedChild (InspectorProbe.cs).
+/// </summary>
+public sealed partial class OrderedChild
+{
+    public int Zulu;
+
+    public int Delta;
+}
+
+/// <summary>
 /// Base of ShadowChild with serialised fields the child redeclares under the same names.
 /// </summary>
 public class ShadowBase : ScriptBehaviour

@@ -286,7 +286,8 @@ namespace conjure::editor::ui {
         /// What a script's section lists of 'own', the fields its entry holds: they alone without 'defaults' (a running
         /// script holds every field of its class), with it every field of the class, at the class default where the
         /// entry holds none or one that does not fit. A field with [HideInInspector] is never listed; a held one the
-        /// class does not have is, and all of them are without a class. A default that names an entity is read only (an
+        /// class does not have is, and all of them are without a class. The class's fields come in the order of its C#
+        /// code, base classes first (#432), then the others by name. A default that names an entity is read only (an
         /// entity's number means nothing to a person), and so is a field whose default is not known.
         /// </summary>
         [[nodiscard]] script_rows script_rows_of(
@@ -296,21 +297,20 @@ namespace conjure::editor::ui {
         ) {
             script_rows rows = {};
             std::vector<std::string> names = {};
-            for (const core::json::member held : own.members()) {
-                names.emplace_back(held.key);
-            }
             if (type != nullptr) {
-                for (const scripting::script_field_info &field : type->fields) {
-                    if (field.meta.root()["hidden"].as_bool(false)) {
-                        std::erase(names, field.name);
-                    } else if (defaults) {
-                        names.push_back(field.name);
+                for (const scripting::script_field_info *field : type->fields_in_order()) {
+                    if (!field->meta.root()["hidden"].as_bool(false) && (defaults || own.contains(field->name))) {
+                        names.push_back(field->name);
                     }
                 }
             }
-            std::ranges::sort(names);
-            const auto repeated = std::ranges::unique(names);
-            names.erase(repeated.begin(), repeated.end());
+            const auto declared = static_cast<isize>(names.size());
+            for (const core::json::member held : own.members()) {
+                if (type == nullptr || type->find_field(held.key) == nullptr) {
+                    names.emplace_back(held.key);
+                }
+            }
+            std::sort(names.begin() + declared, names.end());
             for (const std::string &name : names) {
                 const core::json::value held = own[name];
                 const scripting::script_field_info *field = type != nullptr ? type->find_field(name) : nullptr;

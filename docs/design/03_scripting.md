@@ -244,6 +244,7 @@ struct script_field_info {
     script_field_kind element_kind = script_field_kind::INT32;
     core::json::value default_value = {};
     core::json::value meta = {};                 // tooltip, min, max, enumNames, assetType, hidden
+    uint32_t order = 0;                          // its place in the C# code, base classes first (3.7, #432)
 };
 
 struct script_class_info {
@@ -273,7 +274,8 @@ the schema are preserved in `script_entry.fields` (so removed-then-restored fiel
 
 - `InstanceTable`: `ScriptBehaviour?[] _instances` + `int[] _freeList` (LIFO reuse); slot = array index.
 - `ScriptClassInfo` (owned by the game ALC catalog, dropped on unload): `Type`, `ulong Hash`,
-  `Func<ScriptBehaviour> Factory` (compiled `Expression.New`), `FieldAccessor[] Fields` (sorted by hash),
+  `Func<ScriptBehaviour> Factory` (compiled `Expression.New`), `FieldAccessor[] Fields` (sorted by hash) and
+  `DeclaredFields` (the same in the order of the code, 3.7),
   `ushort CallbackMask`, one `PhaseList` per overridden phase callback.
 - `PhaseList`: dense `ScriptBehaviour[]` + `int Count`; each behaviour stores its index per phase in
   `int[3] PhaseIndices` so removal is swap-remove O(1). Classes iterate in full-name order (deterministic).
@@ -530,6 +532,16 @@ else is skipped with an INFO log. `[Range]`, `[Tooltip]`, `[HideInInspector]` an
 `type.GetMethod(name, Instance|NonPublic|Public).DeclaringType != typeof(ScriptBehaviour)`. Each class and
 field is reported to native through `script_register_class` / `script_register_field` into the staging
 registry. The catalog is owned by the ALC and dropped at unload (D9).
+
+As built (2026-12-26, #432): the fields are reported in the order of the C# code, base classes first, and the native
+registry keeps that place (`script_field_info::order`, `script_class_info::fields_in_order`); the Inspector lists a
+script's fields by it, and values the class has no field for after them by name. Blobs, lookups and the managed
+`Fields` stay sorted by hash, and scene files are not touched. The order is that of the `Field` rows of the assembly's
+metadata. ECMA-335 keeps a type's rows together; that the compiler writes them in the order of the declarations is what
+Roslyn does, not a rule of the C# language, but `[StructLayout(LayoutKind.Sequential)]` rests on the same order. For a
+class in several files the language gives no order between the files: each file's fields stay together, the files in the
+order they are given to the compiler. An exported game reads the same assembly and lists no fields, so nothing depends
+on the order there.
 
 ### 3.8 Hot reload (`hot_reload_controller`, main thread, frame boundary)
 

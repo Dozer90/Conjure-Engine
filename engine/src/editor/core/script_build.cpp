@@ -1245,8 +1245,9 @@ namespace conjure::editor {
         core::json::document classes = core::json::document::array();
         for (const scripting::script_class_info &info : mRuntime->classes().classes()) {
             core::json::document fields = core::json::document::array();
-            for (const scripting::script_field_info &field : info.fields) {
-                fields.push_back(field_document(field));
+            // In the order of the C# code: the registry takes a field's place from where it is listed.
+            for (const scripting::script_field_info *field : info.fields_in_order()) {
+                fields.push_back(field_document(*field));
             }
             core::json::document entry = core::json::object({{"name", std::string_view(info.fullName)}});
             if (const auto declared = mDeclarations.find(info.hash); declared != mDeclarations.end()) {

@@ -23,3 +23,26 @@ public sealed class InspectorProbe : ScriptBehaviour
         ++Updates;
     }
 }
+
+/// <summary>
+/// A class in two files whose base is declared after it: the inspector lists a script's fields in the order of the
+/// code, the base's first. No order here is the names'.
+/// </summary>
+public sealed partial class OrderedChild : OrderedBase
+{
+    public int Whisky;
+
+    public float Mike;
+
+    public string Alpha = "";
+}
+
+/// <summary>
+/// The base of OrderedChild.
+/// </summary>
+public class OrderedBase : ScriptBehaviour
+{
+    public int Yankee;
+
+    public int Bravo;
+}

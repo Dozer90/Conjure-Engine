@@ -28,6 +28,8 @@ namespace conjure::scripting {
         core::json::document defaultValue = {};
         // tooltip, min, max, enumNames, enumValues (the int32 per name), enumFlags, assetType (registered name), hidden
         core::json::document meta = {};
+        u32 order = 0;                                                  // its place among the class's fields in the C#
+                                                                        // code, base classes first (fields_in_order)
     };
 
     struct CONJURE_API script_class_info {
@@ -57,6 +59,12 @@ namespace conjure::scripting {
         /// Sorts the fields by hash (what find_field needs).
         /// </summary>
         void sort_fields();
+
+        /// <summary>
+        /// The fields as the C# code has them, a base class's before those of the class itself: the order a person
+        /// reads. Those of a class in several files keep it within each file. The pointers are into 'fields'.
+        /// </summary>
+        [[nodiscard]] std::vector<const script_field_info *> fields_in_order() const;
     };
 
     /// <summary>
@@ -91,13 +99,14 @@ namespace conjure::scripting {
             void begin_staging();
 
             /// <summary>
-            /// Adds a class to the staging half. ALREADY_EXISTS for a hash already staged, INVALID_STATE when
-            /// no staging is open.
+            /// Adds a class to the staging half; the fields it has already are in the order of the C# code.
+            /// ALREADY_EXISTS for a hash already staged, INVALID_STATE when no staging is open.
             /// </summary>
             [[nodiscard]] core::result<void> stage_class(script_class_info info);
 
             /// <summary>
-            /// Adds a field to a staged class. CLASS_NOT_FOUND, ALREADY_EXISTS for a duplicate field hash.
+            /// Adds a field to a staged class, after those it has: fields are staged in the order of the C# code.
+            /// CLASS_NOT_FOUND, ALREADY_EXISTS for a duplicate field hash.
             /// </summary>
             [[nodiscard]] core::result<void> stage_field(u64 classHash, script_field_info field);
 

@@ -226,6 +226,9 @@ script_backend null_script_host::backend() const noexcept {
 // Test controls
 
 void null_script_host::add_fake_class(script_class_info info) {
+    for (usize place = 0; place < info.fields.size(); ++place) {
+        info.fields[place].order = static_cast<u32>(place);
+    }
     info.sort_fields();
     for (script_class_info &existing : mFakeClasses) {
         if (existing.hash == info.hash) {
@@ -405,6 +408,7 @@ core::result<std::vector<script_class_info>> null_script_host::parse_classes_fix
             if (fieldValue["meta"].is_valid()) {
                 field.meta = core::json::document::from_value(fieldValue["meta"]);
             }
+            field.order = static_cast<u32>(info.fields.size());
             info.fields.push_back(std::move(field));
         }
         info.sort_fields();
@@ -740,7 +744,9 @@ void null_script_host::register_classes_with_native(const std::vector<script_cla
         if (mNativeApi->script_register_field == nullptr) {
             continue;
         }
-        for (const script_field_info &field : info.fields) {
+        // As the managed side does: in the order of the C# code.
+        for (const script_field_info *declared : info.fields_in_order()) {
+            const script_field_info &field = *declared;
             const std::string defaultText = json_text(field.defaultValue.root());
             const std::string metaText = json_text(field.meta.root());
             conjure_script_field_desc fieldDesc = {};

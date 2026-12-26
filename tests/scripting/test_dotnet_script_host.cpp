@@ -18,6 +18,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <vector>
 
 using namespace conjure;
 using namespace conjure::scripting;
@@ -282,6 +283,36 @@ TEST_SUITE("scripting/dotnet_script_host") {
         CHECK(fixture.field_i64(id, "ShadowBase.Shared") == 100);
         CHECK(logs.count(core::log_level::ERR) == 0);
         CHECK(logs.count(core::log_level::WARN) == 0);
+    }
+
+    TEST_CASE("dotnet_script_host - #432 a class's fields keep the order of its code, the base's first [dotnet]" *
+      doctest::timeout(60)) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        dotnet_fixture fixture = {};
+        const auto order_of = [&fixture](std::string_view name) {
+            const script_class_info &type = CONJURE_REQUIRE_NOT_NULL(fixture.runtime.classes().find(name));
+            std::vector<std::string> names = {};
+            for (const script_field_info *field : type.fields_in_order()) {
+                names.push_back(field->name);
+            }
+            return names;
+        };
+        const std::vector<std::string> child = order_of("Conjure.TestScripts.OrderedChild");
+        REQUIRE(child.size() == 7);
+        CHECK(child[0] == "Yankee");
+        CHECK(child[1] == "Bravo");
+        // The class is in two files: each file's fields stay together and in its order, whichever file is first.
+        const std::vector<std::string> one = {"Whisky", "Mike", "Alpha"};
+        const std::vector<std::string> other = {"Zulu", "Delta"};
+        const bool oneFirst = child[2] == one.front();
+        std::vector<std::string> expected = {"Yankee", "Bravo"};
+        expected.insert(expected.end(), oneFirst ? one.begin() : other.begin(), oneFirst ? one.end() : other.end());
+        expected.insert(expected.end(), oneFirst ? other.begin() : one.begin(), oneFirst ? other.end() : one.end());
+        CHECK(child == expected);
+        const std::vector<std::string> shadowed = {
+          "ShadowBase._hidden", "ShadowBase.Shared", "BaseView", "_hidden", "Shared", "ChildView",
+        };
+        CHECK(order_of("Conjure.TestScripts.ShadowChild") == shadowed);
     }
 
     TEST_CASE("dotnet_script_host - Conjure.Managed is shared with the game context [dotnet]" * doctest::timeout(60)) {

@@ -42,6 +42,16 @@ void script_class_info::sort_fields() {
     });
 }
 
+std::vector<const script_field_info *> script_class_info::fields_in_order() const {
+    std::vector<const script_field_info *> ordered = {};
+    ordered.reserve(fields.size());
+    for (const script_field_info &field : fields) {
+        ordered.push_back(&field);
+    }
+    std::ranges::stable_sort(ordered, {}, &script_field_info::order);
+    return ordered;
+}
+
 u64 conjure::scripting::script_name_hash(std::string_view fullName) noexcept {
     return core::hash::fnv1a64(fullName);
 }
@@ -77,6 +87,9 @@ core::result<void> script_class_registry::stage_class(script_class_info info) {
     }
     const u32 index = static_cast<u32>(mStaging.classes.size());
     mStaging.indexByHash.emplace(info.hash, index);
+    for (usize place = 0; place < info.fields.size(); ++place) {
+        info.fields[place].order = static_cast<u32>(place);
+    }
     mStaging.classes.push_back(std::move(info));
     return core::result<void>::success();
 }
@@ -102,6 +115,7 @@ core::result<void> script_class_registry::stage_field(u64 classHash, script_fiel
             );
         }
     }
+    field.order = static_cast<u32>(owner.fields.size());
     owner.fields.push_back(std::move(field));
     return core::result<void>::success();
 }
