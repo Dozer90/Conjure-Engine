@@ -988,6 +988,106 @@ namespace {
             {"window.minimise", 18, 8, 18, 0xa0a8421a0b625da5ull},
             {"window.minimise", 24, 8, 18, 0x2cc51d2209ace56dull},
     }};
+
+#if CONJURE_COMPILER_MSVC
+    struct mesh_digest {
+        std::string_view name = {};
+        u32 size = 0;
+        u64 digest = 0;
+    };
+
+    // An outline's joins go through the processor's quick inverse square root, whose last digits differ between
+    // processor makers. MESH_BASELINE was captured on an AMD processor. These rows come out differently on an Intel
+    // one (the same sources and compiler, on a GitHub-hosted machine); every other row is the same on both.
+    constexpr std::array<mesh_digest, 78> INTEL_MESH_DIGESTS = {{
+            {"action.more", 14, 0xb47bbcaaddbb0eb1ull},
+            {"action.more", 24, 0x6389eed7cbc22c86ull},
+            {"action.remove", 14, 0x6442f00421fb2a27ull},
+            {"action.remove", 24, 0xc8afa088743f1101ull},
+            {"check.tick", 14, 0x50ae08bb344457f9ull},
+            {"check.tick", 16, 0x674a96090cbf08e7ull},
+            {"check.tick", 18, 0x9b147db2b4e0ada5ull},
+            {"check.tick", 24, 0xbcb7abaaed88ef16ull},
+            {"component.script", 16, 0x8f94ce06a9eadc9aull},
+            {"component.script", 18, 0x08e859abe832af29ull},
+            {"component.sprite", 16, 0x96312a94a676bf5aull},
+            {"component.sprite", 18, 0x65e9fb2fd3d5c2d8ull},
+            {"component.sprite", 24, 0xe8af95d148d756b6ull},
+            {"entity.camera", 16, 0x42c5645c47c02d8bull},
+            {"entity.camera", 18, 0xf9518708100bb8ddull},
+            {"entity.camera", 24, 0x3a2451e6c537da62ull},
+            {"entity.group", 24, 0x3d0e7468dac7526dull},
+            {"entity.prefab", 18, 0x87a8f4381606a1a6ull},
+            {"entity.scene", 16, 0x60b947ef9f349795ull},
+            {"entity.scene", 24, 0x83b103ac68dc5981ull},
+            {"entity.script", 16, 0x8f94ce06a9eadc9aull},
+            {"entity.script", 18, 0x08e859abe832af29ull},
+            {"history.redo", 14, 0x2ddbbfdd79631053ull},
+            {"history.redo", 18, 0x3f4f84b627c8f986ull},
+            {"history.redo", 24, 0x40e2bcf08d8eeb42ull},
+            {"history.undo", 14, 0x94c8fad0efe69b51ull},
+            {"history.undo", 18, 0x698f64074f83ec04ull},
+            {"history.undo", 24, 0x8588d5a8313e5efdull},
+            {"persist.pin.outline", 14, 0x19d5646001ea4c41ull},
+            {"persist.pin.outline", 16, 0xdb6fd5d688e4edc0ull},
+            {"persist.pin.outline", 18, 0xb069136696c50e60ull},
+            {"persist.pin.outline", 24, 0xfeb901c88974e884ull},
+            {"persist.pin", 14, 0x2b8a35870ed92940ull},
+            {"persist.pin", 16, 0x2e2d1dc3e6d773e5ull},
+            {"persist.pin", 18, 0x3ae03bd5ed926e76ull},
+            {"persist.pin", 24, 0xdc0579d0c62ab8e1ull},
+            {"play.pause", 18, 0x15e4513d774af6fdull},
+            {"play.play", 18, 0xfec41dcb59496326ull},
+            {"play.step", 18, 0x9b22246c6bdbdbf7ull},
+            {"play.stop", 18, 0x95cbdb917b4fbb49ull},
+            {"search", 14, 0xe3fefd2bb0611ffdull},
+            {"search", 16, 0x944ad96de0452fb1ull},
+            {"search", 24, 0x38c1c99346283b99ull},
+            {"snap.magnet", 14, 0xe109bf789994ad9dull},
+            {"snap.magnet", 16, 0x49efa9272fc5944bull},
+            {"snap.magnet", 18, 0xce1c859ebf50aa75ull},
+            {"tab.scene", 14, 0xd6ca61f8cf4a20fdull},
+            {"tab.scene", 16, 0xd39da2c631d42a45ull},
+            {"tab.scene", 18, 0x8dff823e92639859ull},
+            {"tool.move", 18, 0x6c4f3cddc4cdfbe5ull},
+            {"tool.rotate", 14, 0xc965a092af9baad1ull},
+            {"tool.rotate", 18, 0xe0a635a49cc24b3dull},
+            {"tool.rotate", 24, 0x9f96831dcd6407fcull},
+            {"tool.scale", 18, 0x68adcb6b039c21deull},
+            {"tool.select", 16, 0xad52501cb817d900ull},
+            {"tool.select", 18, 0xb72142101a41c9cbull},
+            {"tool.select", 24, 0xc98e22b47804cf70ull},
+            {"view.2d", 14, 0xa0490ea9158ee828ull},
+            {"view.2d", 16, 0xc58493bca4abe240ull},
+            {"view.2d", 18, 0x225840d72d6b9869ull},
+            {"view.bounds", 18, 0xa24642c808a14dadull},
+            {"view.focus", 14, 0x208a5a8dff108f05ull},
+            {"view.focus", 16, 0x757ccf704910d3fdull},
+            {"view.focus", 24, 0x55a3dd89a35ae251ull},
+            {"view.gizmos", 14, 0xd2dd605f71e9c856ull},
+            {"view.gizmos", 16, 0x117c73ba0c1b7689ull},
+            {"view.gizmos", 18, 0x20087dc3f93de6d1ull},
+            {"view.grid", 14, 0xd94f9e951477732dull},
+            {"view.grid", 18, 0x86afe65d8af76dd9ull},
+            {"view.info", 14, 0x2517507dc249e617ull},
+            {"view.info", 18, 0xc723bbb2b3319059ull},
+            {"view.info", 24, 0xfc2d94181e137ccaull},
+            {"view.orthographic", 18, 0x9c1832b848304e5dull},
+            {"view.shading", 14, 0xb74420f840f7d7d6ull},
+            {"view.shading", 16, 0x93d73d5c2878df82ull},
+            {"view.shading", 18, 0xe99cf7e1b9da2cc6ull},
+            {"view.shading", 24, 0x725e31861a55e7fdull},
+            {"window.close", 14, 0x2eda5070daf355e1ull},
+    }};
+
+    // The digest the row's mesh has on an Intel processor.
+    [[nodiscard]] u64 intel_digest(const mesh_baseline &row) {
+        const auto found = std::ranges::find_if(INTEL_MESH_DIGESTS, [&row](const mesh_digest &other) {
+            return other.name == row.name && other.size == row.size;
+        });
+        return found == INTEL_MESH_DIGESTS.end() ? row.digest : found->digest;
+    }
+#endif
 }
 
 TEST_SUITE("editor/kit/icons") {
@@ -2389,7 +2489,10 @@ TEST_SUITE("editor/kit/icons") {
             CHECK(mesh.indices.size() == row.indices);
             // The digest was captured under MSVC; another compiler may round a vertex differently.
 #if CONJURE_COMPILER_MSVC
-            CHECK(digest_of(vertex_keys(mesh.vertices)) == row.digest);
+            const u64 digest = digest_of(vertex_keys(mesh.vertices));
+            const bool known = digest == row.digest || digest == intel_digest(row);
+            CAPTURE(digest);
+            CHECK(known);
 #endif
         }
     }
