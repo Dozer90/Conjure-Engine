@@ -1,10 +1,10 @@
 # golden
 
 The GPU golden-image tests of `docs/design/08_testing.md` 6.2 (the comparison is 3.5): `conjure_golden_tests` renders
-eleven engine scenes, one Dear ImGui frame and one editor screenshot on a software adapter and compares each picture with
-a committed reference image. It also draws two hand-built game UI lists through the renderer's `ui_pass` and compares
-the picture with the one `soft_raster` draws from the same lists in the same case, with no committed reference
-(`docs/design/19_ui_system.md` 13.5). The handbook chapter is `docs/handbook/development/testing-and-benchmarks.md`,
+eleven engine scenes, one Dear ImGui frame, one editor screenshot, and one selected cube with its outline on a software
+adapter and compares each picture with a committed reference image. It also draws two hand-built game UI lists through
+the renderer's `ui_pass` and compares the picture with the one `soft_raster` draws from the same lists in the same case,
+with no committed reference (`docs/design/19_ui_system.md` 13.5). The handbook chapter is `docs/handbook/development/testing-and-benchmarks.md`,
 section "GPU golden images"; the comparison itself is `golden_image` (`tests/support/engine/README.md`).
 
 The executable is built in every test build that has the renderer and `conjure::test_support_engine`, so a change that
@@ -22,9 +22,10 @@ allocations.
 | `golden_test_support.{h,cpp}` | `stage_project`, `committed_metas`, `scene_uuid`, `check_scene`, `scene_expectation`, `require_golden_run`, `golden_backend`, `shader_directory`, `unresolved_assets`, `CONJURE_GOLDEN_BACKEND`, and the executable's `SOFTWARE_GPU_ADAPTER` probe |
 | `test_golden_scenes.cpp` | `golden_project` and the eleven engine scenes |
 | `test_golden_editor.cpp` | `imgui_frame` and `ai_screenshot` |
+| `test_golden_selection.cpp` | `selection outlines`: the outline of selected objects, drawn by the renderer alone from a scene the case builds, with one reference (`selection_single`) |
 | `test_golden_ui.cpp` | `ui_draw_list`: the game UI's `ui_pass` against `soft_raster`, with the test font's SDF page baked in the case |
 | `project/` | the golden project: `project.json` (assets root `assets`, scripting off), the ten scenes in `assets/scenes/` and the committed `.meta` file of every asset; no payload is committed |
-| `reference/<name>/<backend>.jxl` | the references of the 13 image cases that have one (`ui_draw_list` has none): `d3d12.jxl` rendered on WARP and `vulkan.jxl` on Mesa's lavapipe |
+| `reference/<name>/<backend>.jxl` | the references of the 14 pictures that have one (`ui_draw_list` has none): `d3d12.jxl` rendered on WARP and `vulkan.jxl` on Mesa's lavapipe |
 
 ## Backends
 
@@ -132,6 +133,20 @@ them, while frames eight apart would not show it (a half turn swaps the pass's t
   meshes and 1 light with no asset missing, and the image must be 640 x 360.
 
 Both compare with the default limits.
+
+### The Selection Outline
+
+`golden - selection outlines match their <backend> references` (`test_golden_selection.cpp`) draws with a renderer of
+its own, without a project or an editor, in the Midnight theme's backdrop and accent at 100% scale. `selection_single`
+is one tilted cube, selected, at 640 x 384. It is the only picture compared with a reference, with the default limits.
+
+A missing piece of an outline is a handful of pixels, which the limits of a whole picture would let through. So the
+case also measures single edges against the same picture without a selection, on a 1280 x 768 frame of seven selected
+roots: two that touch (a line between them), the children of one selected parent (none between them), one partly
+behind an object that isn't selected (fainter there, and none on the nearer object), a cutout material, and a sprite
+(their shape, not their quad). It measures widths of 2, 2.5, and 4 pixels, checks that an unchanged frame and one
+without a selection draw the same picture again, and draws contact, sprite layers, and a quad's back face in frames of
+their own. No warning or error may be logged.
 
 ### The game UI's draw path
 

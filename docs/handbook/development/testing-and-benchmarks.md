@@ -973,10 +973,10 @@ the renderer.
 
 ## GPU golden images
 
-`tests/golden/` builds `conjure_golden_tests`. It renders eleven engine scenes, one Dear ImGui frame and one editor
-screenshot on a software adapter and compares each picture with a committed reference image. It also draws two
-hand-built game UI draw lists through the renderer and compares that picture with the one `soft_raster` draws from
-the same lists in the same case, so that case has no committed reference.
+`tests/golden/` builds `conjure_golden_tests`. It renders eleven engine scenes, one Dear ImGui frame, one editor
+screenshot, and one selected cube with its outline on a software adapter and compares each picture with a committed
+reference image. It also draws two hand-built game UI draw lists through the renderer and compares that picture with
+the one `soft_raster` draws from the same lists in the same case, so that case has no committed reference.
 
 The executable is built in every test build that has the renderer and the engine support library, so a change that
 breaks it fails the build. `CONJURE_TEST_GOLDEN_IMAGES` (default `OFF`, `cmake/ConjureTesting.cmake`) only decides
@@ -1016,6 +1016,7 @@ the first frame, so a picture never depends on how fast a job worker finishes a 
 | `framed_hud` | the scene of `hdr_bloom_tonemap_aces` in a project whose `window.aspect_ratio` is `"1:1"`, with a HUD of plain shapes: both fill the middle 360 x 360 of the target, black bars beside them |
 | `imgui_frame` | one fixed Dear ImGui window (text, a button, a ticked checkbox, a slider, a progress bar and a plot) drawn by the renderer's `imgui_renderer` into a 640 x 360 sRGB texture; it also checks the draw statistics and that no warning was logged |
 | `ai_screenshot` | an in-process headless editor with `--offscreen` and the engine arguments `--software-adapter --gpu-validation off` opens `pbr_spheres` and answers `view.screenshot` at 640 x 360; it also checks that the editor runs on the software device, not the null fallback, that every asset of the scene reached the GPU before the shot, and the renderer's counts of the frame the shot drew |
+| `selection outlines` | the outline of selected objects, drawn by a renderer the case creates: one selected cube at 640 x 384 against the reference `selection_single`, and single edges measured against the same frame without a selection, because a missing piece of a line is small enough to pass a whole-picture comparison. The measured frame holds touching objects, the children of one parent, an object partly behind another, a cutout material, and a sprite |
 | `ui_draw_list` | two hand-built game UI draw lists drawn by the renderer's `ui_pass` after the blit of one view into a 384 x 224 `RGBA8_UNORM` target: solid and translucent fills, a clipped command beside an unclipped one, a slanted triangle, a 32 x 32 sRGB image drawn 1:1, and SDF text at five scales from a glyph page the case bakes from the hand-built test font's outlines, uploaded and then rewritten in place. There is no stored reference: `soft_raster` draws the same lists over the same background in the case, and the two pictures are compared at the default limits; on each text quad, where the CPU's coverage is 0 or 1, no channel may differ by more than 1 of 255. It also checks that both lists drew with no command refused, that `ui_pass` is the frame's last pass, that the clipped command is cut at its clip while the one after it draws in full, and that no warning was logged |
 
 Before its image comparison, each scene case checks the renderer's counts of the frame that was read back, recorded by
@@ -1026,8 +1027,8 @@ counts, not on its picture.
 
 `tests/golden/test_golden_editor.cpp` holds the two editor cases. `imgui_frame` is compiled only in a build with the
 editor and Dear ImGui, where the renderer compiles `imgui_renderer`; `ai_screenshot` only where the editor core is
-built. In Distribution, or without the editor, the file compiles to nothing. `tests/golden/test_golden_ui.cpp` holds
-`ui_draw_list`, which needs no editor.
+built. In Distribution, or without the editor, the file compiles to nothing. `tests/golden/test_golden_selection.cpp`
+holds the selection outline and `tests/golden/test_golden_ui.cpp` holds `ui_draw_list`. Neither needs the editor.
 
 The comparison uses the `golden_options` defaults: a pixel mismatches when a channel differs by more than 3 of 255,
 up to 0.5 % of the pixels may mismatch, and the mean absolute error may be at most 1.0. The two shadow scenes and
