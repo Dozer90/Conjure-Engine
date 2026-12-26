@@ -2061,6 +2061,8 @@ nav:
               - "property_drawer.h":
                   - handbook/editor/editor/ui/property-drawer.md
                   - "ui::asset_kind": handbook/editor/editor/ui/property-drawer/ui-asset-kind.md
+                  - "ui::asset_part": handbook/editor/editor/ui/property-drawer/ui-asset-part.md
+                  - "ui::asset_part_source": handbook/editor/editor/ui/property-drawer/ui-asset-part-source.md
                   - "ui::json_member_info": handbook/editor/editor/ui/property-drawer/ui-json-member-info.md
                   - "ui::property_draw_context": handbook/editor/editor/ui/property-drawer/ui-property-draw-context.md
                   - "ui::property_drawer_registry": handbook/editor/editor/ui/property-drawer/ui-property-drawer-registry.md

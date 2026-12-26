@@ -27,6 +27,7 @@
 #include <limits>
 #include <numbers>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -209,7 +210,7 @@ namespace {
         return core::json::document::from_value(core::json::object({{"v", value}}).root()["v"]);
     }
 
-    [[nodiscard]] core::json::document text_value(const std::string &value) {
+    [[nodiscard]] core::json::document text_value(std::string_view value) {
         return core::json::document::from_value(core::json::object({{"v", value}}).root()["v"]);
     }
 
@@ -1677,6 +1678,117 @@ TEST_SUITE("editor/ui/property_drawer") {
             CHECK(changes == (tried.refusal.empty() ? 1 : 0));
             CHECK(value.root().as_string() == (tried.refusal.empty() ? tried.dragged : std::string_view()));
         }
+    }
+
+    TEST_CASE("property_drawer_registry - #431 a model dropped on a mesh slot gives its mesh, several open a list at "
+      "the pointer, none is refused") {
+        constexpr std::string_view MODEL = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
+        constexpr std::string_view OLD_MESH = "0f8fad5b-d9cb-469f-a165-70867728950e";
+        const asset_part body = {"16fd2706-8baf-433b-82eb-8c7fada847da", "Body"};
+        const asset_part wheel = {"6fa459ea-ee8a-4ca4-894e-db77e160355e", "Wheel"};
+        const asset_kind_fn kinds = [&](std::string_view reference) {
+            return asset_kind{reference == MODEL ? "conjure.renderer.model" : "conjure.renderer.mesh", "tile.model"};
+        };
+        std::vector<asset_part> meshes = {};
+        asset_part_source source = {};
+        source.find = [&](std::string_view holder, std::string_view type) -> std::span<const asset_part> {
+            CHECK(holder == MODEL);
+            CHECK(type == "conjure.renderer.mesh");
+            return meshes;
+        };
+        property_drawer_registry registry = {};
+        core::json::document value = text_value(OLD_MESH);
+        std::string_view wanted = "conjure.renderer.mesh";
+        bool carrying = false;
+        usize changes = 0;
+        kit_test::kit_test_frame frame;
+        const section_body draws = [&](kit::property_section &section) {
+            if (carrying) {
+                kit_test::carry_tile(MODEL);
+            }
+            property_draw_context context = labelled("Mesh");
+            context.assetKind = &kinds;
+            context.assetParts = &source;
+            context.assetType = wanted;
+            changes += draw_value(registry, section, "/mesh", field_kind::ASSET_REF, context, value) ? 1 : 0;
+        };
+        (void) frame_of(frame, draws);
+        (void) frame_of(frame, draws);
+        const kit::record_item *slot = inside(frame, kit::widget_kind::ASSET_SLOT, row_of(frame, "/mesh").bounds);
+        REQUIRE(slot != nullptr);
+        const math::vec2 at = slot->bounds.centre();
+        const auto drop = [&] {
+            frame.set_mouse(at, true);
+            carrying = true;
+            (void) frame_of(frame, draws);
+            (void) frame_of(frame, draws);
+            const std::string said = std::string(frame.kit().drag_refusal());
+            carrying = false;
+            frame.set_mouse(at, false);
+            (void) frame_of(frame, draws);
+            (void) frame_of(frame, draws);
+            (void) frame_of(frame, draws);
+            return said;
+        };
+        const auto rows = [&] {
+            std::vector<kit::record_item> listed = {};
+            for (const kit::record_item &item : record(frame).items()) {
+                if (item.kind == kit::widget_kind::LIST_ROW) {
+                    listed.push_back(item);
+                }
+            }
+            return listed;
+        };
+        // None: refused with the reason.
+        CHECK(drop() == "No mesh was found in this model");
+        CHECK(changes == 0);
+        CHECK(rows().empty());
+        // One: it is the value, the slot's old one replaced in one edit; dropped again it is no edit.
+        meshes = {body};
+        CHECK(drop().empty());
+        CHECK(changes == 1);
+        CHECK(value.root().as_string() == body.guid);
+        CHECK(rows().empty());
+        (void) drop();
+        CHECK(changes == 1);
+        // Several: a list of their names at the pointer, and nothing changed until one is chosen.
+        meshes = {body, wheel};
+        value = text_value(OLD_MESH);
+        CHECK(drop().empty());
+        REQUIRE(rows().size() == 2);
+        CHECK(record(frame).text_of(rows()[0]) == "Body");
+        CHECK(record(frame).text_of(rows()[1]) == "Wheel");
+        CHECK(std::abs(rows()[0].bounds.min.x - at.x) < 16.0f);
+        CHECK(std::abs(rows()[0].bounds.min.y - at.y) < 16.0f);
+        CHECK(changes == 1);
+        CHECK(value.root().as_string() == OLD_MESH);
+        // Escape leaves the slot as it was.
+        kit_test::key(ImGuiKey_Escape, true);
+        (void) frame_of(frame, draws);
+        kit_test::key(ImGuiKey_Escape, false);
+        (void) frame_of(frame, draws);
+        (void) frame_of(frame, draws);
+        CHECK(rows().empty());
+        CHECK(changes == 1);
+        CHECK(value.root().as_string() == OLD_MESH);
+        // A click on the second is one edit to it.
+        (void) drop();
+        REQUIRE(rows().size() == 2);
+        const math::vec2 second = rows()[1].bounds.centre();
+        frame.set_mouse(second, false);
+        (void) frame_of(frame, draws);
+        frame.set_mouse(second, true);
+        (void) frame_of(frame, draws);
+        frame.set_mouse(second, false);
+        (void) frame_of(frame, draws);
+        (void) frame_of(frame, draws);
+        CHECK(rows().empty());
+        CHECK(changes == 2);
+        CHECK(value.root().as_string() == wheel.guid);
+        // Only a mesh slot takes a model apart.
+        wanted = "conjure.physics.collision_mesh";
+        CHECK(drop() == "Mesh takes a collision mesh");
+        CHECK(changes == 2);
     }
 
     TEST_CASE("property_drawer_registry - a named asset slot reached by Tab starts its edit from the guid on Enter or "

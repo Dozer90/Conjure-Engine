@@ -1274,6 +1274,7 @@ As built (2026-12-09, editor UX round 2, #249), the UI of 3.13 now:
   its guid while it is edited (`kit::asset_slot_props::display`); in Advanced it shows the guid. An asset dragged from
   the Assets panel onto a slot becomes its value, as one `component.set` and one undo step of its own, where the field
   takes its type; another is refused with the reason under the dragged name (amended 2026-12-26, #417; 04b 3.16.12).
+  A model on a mesh slot gives it its mesh, or a list of its meshes at the pointer (#431, there as well).
   A script's `AssetRef` fields and lists of them are such slots too, by the class's metadata.
 - **Hierarchy** (`hierarchy_panel`, `hierarchy_cache`). In play every row keeps two marker columns at its right edge,
   filled or not, so they line up down the tree: the dot at the edge, the pin just left of it, the child count left of
