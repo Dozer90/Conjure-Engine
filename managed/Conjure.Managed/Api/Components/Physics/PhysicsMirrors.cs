@@ -12,9 +12,24 @@ namespace Conjure.Components;
 /// </summary>
 public enum JointKind : byte
 {
+    /// <summary>
+    /// Turns about Axis, like a door or a wheel.
+    /// </summary>
     Hinge,
+
+    /// <summary>
+    /// Moves along Axis without turning, like a drawer or a lift.
+    /// </summary>
     Slider,
+
+    /// <summary>
+    /// Holds the two bodies together as they stood when the joint was made.
+    /// </summary>
     Fixed,
+
+    /// <summary>
+    /// Keeps the two anchors between MinimumLength and MaximumLength: a rope, a rod, or a spring.
+    /// </summary>
     Distance,
 }
 
@@ -23,8 +38,19 @@ public enum JointKind : byte
 /// </summary>
 public enum JointDrive : byte
 {
+    /// <summary>
+    /// Moves freely, within the limits.
+    /// </summary>
     Off,
+
+    /// <summary>
+    /// Pulls back to the starting pose with Frequency and Damping.
+    /// </summary>
     Spring,
+
+    /// <summary>
+    /// Drives at AngularSpeed (Hinge) or Speed (Slider), with at most MaxForce.
+    /// </summary>
     Speed,
 }
 
@@ -33,12 +59,19 @@ public enum JointDrive : byte
 /// </summary>
 public enum JointBody : byte
 {
+    /// <summary>
+    /// The body of the entity that holds the joint.
+    /// </summary>
     Self,
+
+    /// <summary>
+    /// The body of that entity's parent, so one body can have several joints on its children.
+    /// </summary>
     Parent,
 }
 
 /// <summary>
-/// A local joint. Set ToWorld to false when choosing another body.
+/// A joint between two bodies, or between a body and the world. Set ToWorld to false when choosing another body.
 /// A missing partner leaves the joint inactive. Angles use radians, travel uses metres.
 /// Speeds use the same units per second. Zero MaxForce leaves the motor uncapped.
 /// </summary>
@@ -46,32 +79,129 @@ public enum JointBody : byte
 [StructLayout(LayoutKind.Sequential)]
 public struct JointData : IComponent
 {
+    /// <summary>
+    /// The other body. Without one, and with ToWorld set, the joint holds the body to the world.
+    /// </summary>
     public EntityHandle Other;
+
+    /// <summary>
+    /// Which body the joint belongs to: this entity's, or its parent's.
+    /// </summary>
     public JointBody Body;
+
+    /// <summary>
+    /// Holds the body to the world while Other is empty. False with an empty Other leaves the joint inactive.
+    /// </summary>
     public NativeBool ToWorld;
+
+    /// <summary>
+    /// Lets the two bodies touch each other while they are connected.
+    /// </summary>
     public NativeBool CollideConnected;
+
+    /// <summary>
+    /// The motion the joint allows.
+    /// </summary>
     public JointKind Kind;
+
+    /// <summary>
+    /// The pivot, in metres in the entity's own space, before its scale.
+    /// </summary>
     public Vector3 Anchor;
+
+    /// <summary>
+    /// The direction a Hinge turns about or a Slider moves along, in the entity's own space. Not zero.
+    /// </summary>
     public Vector3 Axis;
 
+    /// <summary>
+    /// Stops a Hinge at its two angles, or a Slider at its two travel distances.
+    /// </summary>
     public NativeBool Limits;
+
+    /// <summary>
+    /// What moves a Hinge or a Slider: nothing, a spring, or a set speed.
+    /// </summary>
     public JointDrive Drive;
+
+    /// <summary>
+    /// Lets a Distance joint of one length stretch and compress, with Frequency and Damping.
+    /// </summary>
     public NativeBool Spring;
+
+    /// <summary>
+    /// Unused: keeps the layout equal to the engine's.
+    /// </summary>
     public byte Pad1;
+
+    /// <summary>
+    /// The lower stop of a Hinge, in radians from the starting angle: zero or less.
+    /// </summary>
     public float MinimumAngle;
+
+    /// <summary>
+    /// The upper stop of a Hinge, in radians from the starting angle: zero or more.
+    /// </summary>
     public float MaximumAngle;
+
+    /// <summary>
+    /// The lower stop of a Slider, in metres from the starting point.
+    /// </summary>
     public float MinimumTravel;
+
+    /// <summary>
+    /// The upper stop of a Slider, in metres from the starting point.
+    /// </summary>
     public float MaximumTravel;
+
+    /// <summary>
+    /// The speed of a driven Hinge, in radians per second about Axis. A negative speed turns the other way.
+    /// </summary>
     public float AngularSpeed;
+
+    /// <summary>
+    /// The speed of a driven Slider, in metres per second along Axis. A negative speed moves the other way.
+    /// </summary>
     public float Speed;
+
+    /// <summary>
+    /// How fast a spring swings, in hertz: higher is stiffer.
+    /// </summary>
     public float Frequency;
+
+    /// <summary>
+    /// How soon a spring comes to rest: 1 stops it without a swing, 0 lets it swing on.
+    /// </summary>
     public float Damping;
+
+    /// <summary>
+    /// The most a drive may push: a torque in N m for a Hinge, a force in N for a Slider. Zero means no limit.
+    /// </summary>
     public float MaxForce;
+
+    /// <summary>
+    /// The shortest length of a Distance joint in metres: zero for a rope, MaximumLength for a rod or a spring.
+    /// </summary>
     public float MinimumLength;
+
+    /// <summary>
+    /// The longest length of a Distance joint, in metres. More than zero.
+    /// </summary>
     public float MaximumLength;
+
+    /// <summary>
+    /// The end of a Distance joint on Other, in metres in that entity's own space, before its scale.
+    /// </summary>
     public Vector3 OtherAnchor;
+
+    /// <summary>
+    /// The end of a Distance joint held to the world, in metres from where the pivot started.
+    /// </summary>
     public Vector3 WorldOffset;
 
+    /// <summary>
+    /// The engine's defaults: a free Hinge to the world about the entity's own up.
+    /// </summary>
     public static JointData Default => new()
     {
         ToWorld = true,
@@ -146,6 +276,11 @@ public enum CharacterFlags : byte
     StickToFloor = 1 << 0,
     WalkStairs = 1 << 1,
     ApplyGravity = 1 << 2,
+
+    /// <summary>
+    /// Walks on at its full speed while an object no heavier than the character lies on its head. Without it, the
+    /// object holds the character back as it would any other body.
+    /// </summary>
     WalkUnderObjects = 1 << 3,
 }
 

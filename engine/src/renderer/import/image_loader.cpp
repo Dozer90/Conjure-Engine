@@ -36,7 +36,7 @@ namespace {
 
     [[nodiscard]] core::error image_loader_decode_failure() {
         const char *detail = stbi_failure_reason();
-        const std::string_view reason = detail != nullptr ? std::string_view(detail) : std::string_view("unknown error");
+        const std::string_view reason(detail != nullptr ? detail : "unknown error");
         const std::string_view meaning = reason == "unknown image type" ?
           "This file isn't a picture in a format Conjure can read." :
           "This picture can't be read. The file is damaged or incomplete.";

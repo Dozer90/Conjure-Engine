@@ -208,6 +208,10 @@ nav:
               - "GroundState": api/csharp/Conjure.Components/GroundState.md
               - "Inactive": api/csharp/Conjure.Components/Inactive.md
               - "InterpolatedTransform": api/csharp/Conjure.Components/InterpolatedTransform.md
+              - "JointBody": api/csharp/Conjure.Components/JointBody.md
+              - "JointData": api/csharp/Conjure.Components/JointData.md
+              - "JointDrive": api/csharp/Conjure.Components/JointDrive.md
+              - "JointKind": api/csharp/Conjure.Components/JointKind.md
               - "Layer": api/csharp/Conjure.Components/Layer.md
               - "Light": api/csharp/Conjure.Components/Light.md
               - "LightData": api/csharp/Conjure.Components/LightData.md

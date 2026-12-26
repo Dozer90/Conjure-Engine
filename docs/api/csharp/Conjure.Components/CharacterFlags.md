@@ -34,6 +34,6 @@ public enum CharacterFlags : byte
 <tr id="member-sticktofloor"><td><code>StickToFloor</code></td><td><code>1</code></td><td></td></tr>
 <tr id="member-walkstairs"><td><code>WalkStairs</code></td><td><code>2</code></td><td></td></tr>
 <tr id="member-applygravity"><td><code>ApplyGravity</code></td><td><code>4</code></td><td></td></tr>
-<tr id="member-walkunderobjects"><td><code>WalkUnderObjects</code></td><td><code>8</code></td><td></td></tr>
+<tr id="member-walkunderobjects"><td><code>WalkUnderObjects</code></td><td><code>8</code></td><td><p>Walks on at its full speed while an object no heavier than the character lies on its head. Without it, the object holds the character back as it would any other body.</p></td></tr>
 </tbody>
 </table>

@@ -399,7 +399,8 @@ namespace conjure::editor::ui {
             }
             const kit::layout_guard below;
             const math::vec2 size(std::max(1.0f, width - 2.0f * pad), height);
-            return kit::button(key, {.label = label, .fill = true}, kit::rect::at(area.min + math::vec2(pad, gap), size));
+            const kit::rect place = kit::rect::at(area.min + math::vec2(pad, gap), size);
+            return kit::button(key, {.label = label, .fill = true}, place);
         }
 
         [[nodiscard]] bool property_problem(std::string_view reason, bool retained, bool retry = true) {

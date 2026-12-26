@@ -32,6 +32,7 @@ The engine's components as C# structs with the engine's own layout, so a script 
 | [`EntityHandle`](EntityHandle.md) | An entity reference inside a component struct: the entity's index and generation as two uints, 4-byte aligned. |
 | [`Inactive`](Inactive.md) | A tag on every descendant of a disabled entity. |
 | [`InterpolatedTransform`](InterpolatedTransform.md) | The world poses of the two most recent fixed steps, Previous and Current, on an entity physics moves. |
+| [`JointData`](JointData.md) | A joint between two bodies, or between a body and the world. |
 | [`Layer`](Layer.md) | The entity's layer, 0..31: a grouping index for scripts and the editor. |
 | [`Light`](Light.md) | A light, shining from its entity; its settings are in <code><a href="LightData.html">LightData</a></code>. |
 | [`LightData`](LightData.md) | A light's settings. |
@@ -68,6 +69,9 @@ The engine's components as C# structs with the engine's own layout, so a script 
 | [`CharacterFlags`](CharacterFlags.md) | Switches of a character: stick to the floor when stepping down, walk up stairs, apply gravity while not on the ground, and keep walking while an object no heavier than the character lies on its head. |
 | [`ExposureMode`](ExposureMode.md) | Metered (automatic) or fixed (manual) exposure. |
 | [`GroundState`](GroundState.md) | Where a character stands: on walkable ground, on ground too steep to walk, touching something that does not hold it up, or in the air. |
+| [`JointBody`](JointBody.md) | Which body supplies the pivot and axis of a joint. |
+| [`JointDrive`](JointDrive.md) | A free joint, a spring returning to its starting pose, or a motor driving at a set speed. |
+| [`JointKind`](JointKind.md) | The motion allowed between two bodies. |
 | [`LightType`](LightType.md) | The kind of a light: Directional (parallel rays from far away, like the sun), Point (every direction from one point) or Spot (a cone from one point). |
 | [`MotionType`](MotionType.md) | How a rigid body moves: Static never moves, Kinematic follows its transform or velocity and pushes dynamic bodies aside, Dynamic is simulated (forces, gravity and collisions move it). |
 | [`ProjectionType`](ProjectionType.md) | How a camera projects the scene: Perspective, where things shrink with distance, or Orthographic, where they keep their size. |

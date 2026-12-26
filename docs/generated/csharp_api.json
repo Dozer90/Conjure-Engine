@@ -3201,7 +3201,10 @@
           "declaration": [
             "WalkUnderObjects = 8"
           ],
-          "value": "8"
+          "value": "8",
+          "doc": {
+            "summary": "Walks on at its full speed while an object no heavier than the character lies on its head. Without it, the\nobject holds the character back as it would any other body."
+          }
         }
       ]
     },
@@ -3798,6 +3801,552 @@
             },
             " Current"
           ]
+        }
+      ]
+    },
+    {
+      "id": "T:Conjure.Components.JointBody",
+      "namespace": "Conjure.Components",
+      "name": "JointBody",
+      "kind": "enum",
+      "declaration": [
+        "public enum JointBody : byte"
+      ],
+      "doc": {
+        "summary": "Which body supplies the pivot and axis of a joint."
+      },
+      "members": [
+        {
+          "id": "F:Conjure.Components.JointBody.Self",
+          "kind": "enum_member",
+          "name": "Self",
+          "access": "public",
+          "declaration": [
+            "Self = 0"
+          ],
+          "value": "0",
+          "doc": {
+            "summary": "The body of the entity that holds the joint."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.JointBody.Parent",
+          "kind": "enum_member",
+          "name": "Parent",
+          "access": "public",
+          "declaration": [
+            "Parent = 1"
+          ],
+          "value": "1",
+          "doc": {
+            "summary": "The body of that entity's parent, so one body can have several joints on its children."
+          }
+        }
+      ]
+    },
+    {
+      "id": "T:Conjure.Components.JointData",
+      "namespace": "Conjure.Components",
+      "name": "JointData",
+      "kind": "struct",
+      "declaration": [
+        "public struct JointData : ",
+        {
+          "ref": "T:Conjure.IComponent",
+          "text": "IComponent"
+        }
+      ],
+      "interfaces": [
+        "T:Conjure.IComponent"
+      ],
+      "doc": {
+        "summary": "A joint between two bodies, or between a body and the world. Set ToWorld to false when choosing another body.\nA missing partner leaves the joint inactive. Angles use radians, travel uses metres.\nSpeeds use the same units per second. Zero MaxForce leaves the motor uncapped."
+      },
+      "members": [
+        {
+          "id": "F:Conjure.Components.JointData.Other",
+          "kind": "field",
+          "name": "Other",
+          "access": "public",
+          "declaration": [
+            "public ",
+            {
+              "ref": "T:Conjure.Components.EntityHandle",
+              "text": "EntityHandle"
+            },
+            " Other"
+          ],
+          "doc": {
+            "summary": "The other body. Without one, and with ToWorld set, the joint holds the body to the world."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.JointData.Body",
+          "kind": "field",
+          "name": "Body",
+          "access": "public",
+          "declaration": [
+            "public ",
+            {
+              "ref": "T:Conjure.Components.JointBody",
+              "text": "JointBody"
+            },
+            " Body"
+          ],
+          "doc": {
+            "summary": "Which body the joint belongs to: this entity's, or its parent's."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.JointData.ToWorld",
+          "kind": "field",
+          "name": "ToWorld",
+          "access": "public",
+          "declaration": [
+            "public ",
+            {
+              "ref": "T:Conjure.Components.NativeBool",
+              "text": "NativeBool"
+            },
+            " ToWorld"
+          ],
+          "doc": {
+            "summary": "Holds the body to the world while Other is empty. False with an empty Other leaves the joint inactive."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.JointData.CollideConnected",
+          "kind": "field",
+          "name": "CollideConnected",
+          "access": "public",
+          "declaration": [
+            "public ",
+            {
+              "ref": "T:Conjure.Components.NativeBool",
+              "text": "NativeBool"
+            },
+            " CollideConnected"
+          ],
+          "doc": {
+            "summary": "Lets the two bodies touch each other while they are connected."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.JointData.Kind",
+          "kind": "field",
+          "name": "Kind",
+          "access": "public",
+          "declaration": [
+            "public ",
+            {
+              "ref": "T:Conjure.Components.JointKind",
+              "text": "JointKind"
+            },
+            " Kind"
+          ],
+          "doc": {
+            "summary": "The motion the joint allows."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.JointData.Anchor",
+          "kind": "field",
+          "name": "Anchor",
+          "access": "public",
+          "declaration": [
+            "public ",
+            {
+              "ref": "T:System.Numerics.Vector3",
+              "text": "Vector3"
+            },
+            " Anchor"
+          ],
+          "doc": {
+            "summary": "The pivot, in metres in the entity's own space, before its scale."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.JointData.Axis",
+          "kind": "field",
+          "name": "Axis",
+          "access": "public",
+          "declaration": [
+            "public ",
+            {
+              "ref": "T:System.Numerics.Vector3",
+              "text": "Vector3"
+            },
+            " Axis"
+          ],
+          "doc": {
+            "summary": "The direction a Hinge turns about or a Slider moves along, in the entity's own space. Not zero."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.JointData.Limits",
+          "kind": "field",
+          "name": "Limits",
+          "access": "public",
+          "declaration": [
+            "public ",
+            {
+              "ref": "T:Conjure.Components.NativeBool",
+              "text": "NativeBool"
+            },
+            " Limits"
+          ],
+          "doc": {
+            "summary": "Stops a Hinge at its two angles, or a Slider at its two travel distances."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.JointData.Drive",
+          "kind": "field",
+          "name": "Drive",
+          "access": "public",
+          "declaration": [
+            "public ",
+            {
+              "ref": "T:Conjure.Components.JointDrive",
+              "text": "JointDrive"
+            },
+            " Drive"
+          ],
+          "doc": {
+            "summary": "What moves a Hinge or a Slider: nothing, a spring, or a set speed."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.JointData.Spring",
+          "kind": "field",
+          "name": "Spring",
+          "access": "public",
+          "declaration": [
+            "public ",
+            {
+              "ref": "T:Conjure.Components.NativeBool",
+              "text": "NativeBool"
+            },
+            " Spring"
+          ],
+          "doc": {
+            "summary": "Lets a Distance joint of one length stretch and compress, with Frequency and Damping."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.JointData.Pad1",
+          "kind": "field",
+          "name": "Pad1",
+          "access": "public",
+          "declaration": [
+            "public byte Pad1"
+          ],
+          "doc": {
+            "summary": "Unused: keeps the layout equal to the engine's."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.JointData.MinimumAngle",
+          "kind": "field",
+          "name": "MinimumAngle",
+          "access": "public",
+          "declaration": [
+            "public float MinimumAngle"
+          ],
+          "doc": {
+            "summary": "The lower stop of a Hinge, in radians from the starting angle: zero or less."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.JointData.MaximumAngle",
+          "kind": "field",
+          "name": "MaximumAngle",
+          "access": "public",
+          "declaration": [
+            "public float MaximumAngle"
+          ],
+          "doc": {
+            "summary": "The upper stop of a Hinge, in radians from the starting angle: zero or more."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.JointData.MinimumTravel",
+          "kind": "field",
+          "name": "MinimumTravel",
+          "access": "public",
+          "declaration": [
+            "public float MinimumTravel"
+          ],
+          "doc": {
+            "summary": "The lower stop of a Slider, in metres from the starting point."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.JointData.MaximumTravel",
+          "kind": "field",
+          "name": "MaximumTravel",
+          "access": "public",
+          "declaration": [
+            "public float MaximumTravel"
+          ],
+          "doc": {
+            "summary": "The upper stop of a Slider, in metres from the starting point."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.JointData.AngularSpeed",
+          "kind": "field",
+          "name": "AngularSpeed",
+          "access": "public",
+          "declaration": [
+            "public float AngularSpeed"
+          ],
+          "doc": {
+            "summary": "The speed of a driven Hinge, in radians per second about Axis. A negative speed turns the other way."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.JointData.Speed",
+          "kind": "field",
+          "name": "Speed",
+          "access": "public",
+          "declaration": [
+            "public float Speed"
+          ],
+          "doc": {
+            "summary": "The speed of a driven Slider, in metres per second along Axis. A negative speed moves the other way."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.JointData.Frequency",
+          "kind": "field",
+          "name": "Frequency",
+          "access": "public",
+          "declaration": [
+            "public float Frequency"
+          ],
+          "doc": {
+            "summary": "How fast a spring swings, in hertz: higher is stiffer."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.JointData.Damping",
+          "kind": "field",
+          "name": "Damping",
+          "access": "public",
+          "declaration": [
+            "public float Damping"
+          ],
+          "doc": {
+            "summary": "How soon a spring comes to rest: 1 stops it without a swing, 0 lets it swing on."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.JointData.MaxForce",
+          "kind": "field",
+          "name": "MaxForce",
+          "access": "public",
+          "declaration": [
+            "public float MaxForce"
+          ],
+          "doc": {
+            "summary": "The most a drive may push: a torque in N m for a Hinge, a force in N for a Slider. Zero means no limit."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.JointData.MinimumLength",
+          "kind": "field",
+          "name": "MinimumLength",
+          "access": "public",
+          "declaration": [
+            "public float MinimumLength"
+          ],
+          "doc": {
+            "summary": "The shortest length of a Distance joint in metres: zero for a rope, MaximumLength for a rod or a spring."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.JointData.MaximumLength",
+          "kind": "field",
+          "name": "MaximumLength",
+          "access": "public",
+          "declaration": [
+            "public float MaximumLength"
+          ],
+          "doc": {
+            "summary": "The longest length of a Distance joint, in metres. More than zero."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.JointData.OtherAnchor",
+          "kind": "field",
+          "name": "OtherAnchor",
+          "access": "public",
+          "declaration": [
+            "public ",
+            {
+              "ref": "T:System.Numerics.Vector3",
+              "text": "Vector3"
+            },
+            " OtherAnchor"
+          ],
+          "doc": {
+            "summary": "The end of a Distance joint on Other, in metres in that entity's own space, before its scale."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.JointData.WorldOffset",
+          "kind": "field",
+          "name": "WorldOffset",
+          "access": "public",
+          "declaration": [
+            "public ",
+            {
+              "ref": "T:System.Numerics.Vector3",
+              "text": "Vector3"
+            },
+            " WorldOffset"
+          ],
+          "doc": {
+            "summary": "The end of a Distance joint held to the world, in metres from where the pivot started."
+          }
+        },
+        {
+          "id": "P:Conjure.Components.JointData.Default",
+          "kind": "property",
+          "name": "Default",
+          "access": "public",
+          "static": true,
+          "declaration": [
+            "public static ",
+            {
+              "ref": "T:Conjure.Components.JointData",
+              "text": "JointData"
+            },
+            " Default { get; }"
+          ],
+          "doc": {
+            "summary": "The engine's defaults: a free Hinge to the world about the entity's own up."
+          }
+        }
+      ]
+    },
+    {
+      "id": "T:Conjure.Components.JointDrive",
+      "namespace": "Conjure.Components",
+      "name": "JointDrive",
+      "kind": "enum",
+      "declaration": [
+        "public enum JointDrive : byte"
+      ],
+      "doc": {
+        "summary": "A free joint, a spring returning to its starting pose, or a motor driving at a set speed."
+      },
+      "members": [
+        {
+          "id": "F:Conjure.Components.JointDrive.Off",
+          "kind": "enum_member",
+          "name": "Off",
+          "access": "public",
+          "declaration": [
+            "Off = 0"
+          ],
+          "value": "0",
+          "doc": {
+            "summary": "Moves freely, within the limits."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.JointDrive.Spring",
+          "kind": "enum_member",
+          "name": "Spring",
+          "access": "public",
+          "declaration": [
+            "Spring = 1"
+          ],
+          "value": "1",
+          "doc": {
+            "summary": "Pulls back to the starting pose with Frequency and Damping."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.JointDrive.Speed",
+          "kind": "enum_member",
+          "name": "Speed",
+          "access": "public",
+          "declaration": [
+            "Speed = 2"
+          ],
+          "value": "2",
+          "doc": {
+            "summary": "Drives at AngularSpeed (Hinge) or Speed (Slider), with at most MaxForce."
+          }
+        }
+      ]
+    },
+    {
+      "id": "T:Conjure.Components.JointKind",
+      "namespace": "Conjure.Components",
+      "name": "JointKind",
+      "kind": "enum",
+      "declaration": [
+        "public enum JointKind : byte"
+      ],
+      "doc": {
+        "summary": "The motion allowed between two bodies."
+      },
+      "members": [
+        {
+          "id": "F:Conjure.Components.JointKind.Hinge",
+          "kind": "enum_member",
+          "name": "Hinge",
+          "access": "public",
+          "declaration": [
+            "Hinge = 0"
+          ],
+          "value": "0",
+          "doc": {
+            "summary": "Turns about Axis, like a door or a wheel."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.JointKind.Slider",
+          "kind": "enum_member",
+          "name": "Slider",
+          "access": "public",
+          "declaration": [
+            "Slider = 1"
+          ],
+          "value": "1",
+          "doc": {
+            "summary": "Moves along Axis without turning, like a drawer or a lift."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.JointKind.Fixed",
+          "kind": "enum_member",
+          "name": "Fixed",
+          "access": "public",
+          "declaration": [
+            "Fixed = 2"
+          ],
+          "value": "2",
+          "doc": {
+            "summary": "Holds the two bodies together as they stood when the joint was made."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.JointKind.Distance",
+          "kind": "enum_member",
+          "name": "Distance",
+          "access": "public",
+          "declaration": [
+            "Distance = 3"
+          ],
+          "value": "3",
+          "doc": {
+            "summary": "Keeps the two anchors between MinimumLength and MaximumLength: a rope, a rod, or a spring."
+          }
         }
       ]
     },
