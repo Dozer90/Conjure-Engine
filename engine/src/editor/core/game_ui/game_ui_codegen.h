@@ -1,5 +1,6 @@
 #pragma once
 
+#include "conjure/assets/asset_importer.h"
 #include "conjure/assets/asset_types.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/json/value.h"
@@ -140,11 +141,13 @@ namespace conjure::editor::game_ui {
     /// member of UiInstances (Get, ToString...), UI_ROOT_NAMESPACE_INVALID for a RootNamespace that is not a C#
     /// namespace, the registry's own problems and UI_ASSET_NOT_FOUND for a registration whose document is not in
     /// 'input'. Any problem fails with DOCUMENT_INVALID, one line per problem ("file:line: code at 'pointer':
-    /// message", without ":line" when the line is not known).
+    /// message", without ":line" when the line is not known). Supply the open project's resolver to check
+    /// the assets each document names before generating any files.
     /// </summary>
     [[nodiscard]] core::result<std::vector<generated_file>> generate_game_ui(
       const codegen_input &input,
-      std::vector<ui::ui_diagnostic> &diagnostics
+      std::vector<ui::ui_diagnostic> &diagnostics,
+      const assets::asset_path_resolver &resolver = {}
     );
 
     /// <summary>

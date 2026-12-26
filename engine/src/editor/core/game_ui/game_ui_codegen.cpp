@@ -1,6 +1,7 @@
 #include "editor/core/game_ui/game_ui_codegen.h"
 
 #include "conjure/assets/asset_database.h"
+#include "conjure/assets/asset_importer.h"
 #include "conjure/core/error.h"
 #include "conjure/core/native_path.h"
 #include "conjure/core/types.h"
@@ -771,7 +772,8 @@ namespace conjure::editor::game_ui {
 
     core::result<std::vector<generated_file>> generate_game_ui(
       const codegen_input &input,
-      std::vector<ui::ui_diagnostic> &diagnostics
+      std::vector<ui::ui_diagnostic> &diagnostics,
+      const assets::asset_path_resolver &resolver
     ) {
         diagnostics.clear();
         if (!is_namespace_name(input.rootNamespace)) {
@@ -800,7 +802,7 @@ namespace conjure::editor::game_ui {
         for (const ui_document_source *source : sources) {
             std::vector<ui::ui_diagnostic> documentDiagnostics = {};
             core::result<ui::contract> contract =
-              ui::parse_ui_contract(source->text, source->assetPath, documentDiagnostics);
+              ui::parse_ui_contract(source->text, source->assetPath, documentDiagnostics, resolver);
             if (!contract.has_value()) {
                 if (documentDiagnostics.empty()) {
                     documentDiagnostics.push_back(make_diagnostic(

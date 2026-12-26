@@ -5,6 +5,7 @@
 #include "conjure/editor/log_category.h"
 
 #include "conjure/assets/asset_database.h"
+#include "conjure/assets/asset_importer.h"
 #include "conjure/assets/asset_meta.h"
 #include "conjure/core/hash.h"
 #include "conjure/core/native_path.h"
@@ -89,6 +90,14 @@ namespace conjure::editor::support {
                 );
             }
             return path;
+        }
+
+        // The document reader accepts only mounted paths. These go straight to the same index the importer
+        // queries, including the read-only engine mount, without importing or touching the source or its meta.
+        [[nodiscard]] assets::asset_path_resolver document_resolver(const assets::asset_database &database) {
+            return [&database](std::string_view path) {
+                return database.find_by_path(path);
+            };
         }
 
         [[nodiscard]] core::json::document diagnostics_json(std::span<const ui::ui_diagnostic> diagnostics) {
@@ -883,7 +892,8 @@ namespace conjure::editor::support {
             }
             const std::string edited = document.to_string(true) + "\n";
             std::vector<ui::ui_diagnostic> diagnostics = {};
-            const core::result<ui::contract> contract = ui::parse_ui_contract(edited, path, diagnostics);
+            const core::result<ui::contract> contract =
+              ui::parse_ui_contract(edited, path, diagnostics, document_resolver(*session.database));
             if (!contract.has_value()) {
                 return diagnostics_error(invocation, contract.get_error(), diagnostics);
             }
@@ -1219,7 +1229,7 @@ namespace conjure::editor::support {
                 return diagnostics_error(invocation, input.get_error(), diagnostics);
             }
             const core::result<std::vector<editor::game_ui::generated_file>> files =
-              editor::game_ui::generate_game_ui(input.value(), diagnostics);
+              editor::game_ui::generate_game_ui(input.value(), diagnostics, document_resolver(*project.database));
             if (!files.has_value()) {
                 return diagnostics_error(invocation, files.get_error(), diagnostics);
             }

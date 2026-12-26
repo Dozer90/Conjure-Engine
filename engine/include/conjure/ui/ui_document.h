@@ -4,6 +4,7 @@
 #include "conjure/ui/store.h"
 #include "conjure/ui/ui_registry.h"
 
+#include "conjure/assets/asset_importer.h"
 #include "conjure/assets/asset_types.h"
 #include "conjure/core/api.h"
 #include "conjure/core/result.h"
@@ -140,12 +141,14 @@ namespace conjure::ui {
     /// <summary>
     /// Reads only a document's contract from its source text, for the C# facade generator. 'diagnostics' is cleared,
     /// then gets every problem of the document, each naming 'file'; any problem fails with DOCUMENT_INVALID, one line
-    /// per problem. Asset paths are not resolved.
+    /// per problem. Supplying the project's resolver also checks every asset path as at import. Without
+    /// a resolver a standalone generator can read the contract without access to the project's files.
     /// </summary>
     [[nodiscard]] CONJURE_API core::result<contract> parse_ui_contract(
       std::string_view text,
       std::string_view file,
-      std::vector<ui_diagnostic> &diagnostics
+      std::vector<ui_diagnostic> &diagnostics,
+      const assets::asset_path_resolver &resolver = {}
     );
 
     /// <summary>
