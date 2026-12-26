@@ -44,6 +44,7 @@
 #include "conjure/engine/project.h"
 #include "conjure/platform/input.h"
 #include "conjure/platform/key.h"
+#include "conjure/platform/native_handle.h"
 #include "conjure/platform/window.h"
 #include "conjure/scene/components.h"
 #include "conjure/scene/scene.h"
@@ -84,7 +85,9 @@ namespace conjure::editor::ui {
         bool moved = false;
         bool consumed = false;
         bool captured = false;
+        bool leavingText = false;
         math::vec2 press = math::vec2(0.0f);
+        math::vec2 lockPosition = math::vec2(0.0f);
         scene_moment moment = {};
         std::array<bool, KEYS.size()> blocked = {};
 
@@ -133,6 +136,7 @@ namespace conjure::editor::ui {
             if (engine.window == nullptr || engine.window->current_cursor_mode() != platform::cursor_mode::NORMAL) {
                 return;
             }
+            lockPosition = kit::mouse_position().value_or(press);
             const auto result = engine.window->set_cursor_mode(platform::cursor_mode::DISABLED);
             if (!result.has_value()) {
                 CONJURE_LOG_WARN(LOG_EDITOR, "Cannot lock the Scene pointer: {}", result.get_error().to_string());
@@ -156,7 +160,12 @@ namespace conjure::editor::ui {
                 return;
             }
             if (engine.window->is_focused() && !kit::application_focus_lost()) {
-                engine.window->set_cursor_position(press);
+                // Wayland shows the pointer where the lock began and does not support warping.
+                const bool canWarp = engine.window->native_handle().kind != platform::native_handle_kind::WAYLAND;
+                if (canWarp) {
+                    engine.window->set_cursor_position(press);
+                }
+                kit::restore_pointer(canWarp ? press : lockPosition);
             }
             if (engine.input != nullptr) {
                 engine.input->skip_next_mouse_delta();
@@ -977,6 +986,14 @@ namespace conjure::editor::ui {
           context.current_view_mode() != editor_context::view_mode::TWO_D &&
           has_flag(kit::modifiers_held(), platform::key_modifier_flags::ALT)) {
             mCameraDrag = camera_drag::ORBIT;
+            kit::claim_alt_drag();
+            kit::focus_window();
+        }
+        const bool rightPress = kit::mouse_clicked(kit::mouse_button::RIGHT);
+        if (rightPress && !dragging && mouse && picture.contains(*mouse) && kit::text_input_active() &&
+          kit::window_takes_drop()) {
+            // A text field can still own the active id when the pointer reaches the picture.
+            kit::finish_text_input();
         }
         const bool gizmoUsed = draw_gizmo(context);
         // A camera drag keeps the surface: a handle it passes over cannot take the left button meanwhile.
@@ -984,7 +1001,7 @@ namespace conjure::editor::ui {
         const bool gizmoOwnsCursor = mGizmo.is_over() && !mGizmo.is_dragging() && !mSurfaceActive && !cameraDragging;
         bool hovered = false;
         bool active = false;
-        if (gizmoOwnsCursor) {
+        if (gizmoOwnsCursor && !rightPress) {
             // ImGuizmo uses the left button only: the wheel, F and the camera drags stay the panel's over a handle.
             hovered = kit::window_hovered() && mouse.has_value() && picture.contains(*mouse);
         } else {
@@ -1960,7 +1977,10 @@ namespace conjure::editor::ui {
             }
             return;
         }
-        if (nav.flying && (cancel || !held || !kit::window_focused() || kit::text_input_active())) {
+        // A field drawn before the press can request text input for one more frame.
+        const bool text = kit::text_input_active();
+        nav.leavingText = nav.leavingText && text;
+        if (nav.flying && (cancel || !held || !kit::window_focused() || (text && !nav.leavingText))) {
             if (held || cancel) {
                 mRightPress.reset();
             }
@@ -1980,10 +2000,11 @@ namespace conjure::editor::ui {
                 if (twoD) {
                     mCameraDrag = camera_drag::RIGHT_BUTTON;
                 } else if ((window == nullptr || window->current_cursor_mode() == platform::cursor_mode::NORMAL) &&
-                  (context.play().is_editing() || kit::window_focused()) && !kit::text_input_active()) {
+                  (context.play().is_editing() || kit::window_focused())) {
                     kit::focus_window();
                     mCameraDrag = camera_drag::RIGHT_BUTTON;
                     nav.flying = true;
+                    nav.leavingText = text;
                     nav.moved = false;
                     nav.consumed = false;
                     nav.press = afterMenu ? *mRightPress : kit::mouse_position().value_or(mRectMin);

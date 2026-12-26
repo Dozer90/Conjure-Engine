@@ -350,7 +350,15 @@ namespace conjure::editor::ui {
         if (picture.empty() || !finite(picture.min) || !finite(picture.max)) {
             return std::nullopt;
         }
-        const f32 unitsPerPixel = camera.world_units_per_pixel(picture.height());
+        f32 eyeDistance = glm::length(camera.position() - camera.target());
+        const bool perspectiveGround = !twoD && !camera.is_orthographic();
+        f32 unitsPerPixel = camera.world_units_per_pixel(picture.height());
+        if (perspectiveGround && std::abs(camera.position().y) > eyeDistance) {
+            // Flying moves the target with the eye, even when the ground gets much farther away.
+            eyeDistance = std::abs(camera.position().y);
+            unitsPerPixel = 2.0f * eyeDistance * std::tan(camera.vertical_fov() * 0.5f) /
+              std::max(picture.height(), 1.0f);
+        }
         if (!std::isfinite(unitsPerPixel) || !(unitsPerPixel > 0.0f)) {
             return std::nullopt;
         }
@@ -367,7 +375,6 @@ namespace conjure::editor::ui {
         grid_layout layout = {};
         layout.plane = twoD ? grid_plane::XY : grid_plane::XZ;
         layout.eye = camera.position();
-        f32 eyeDistance = glm::length(camera.position() - camera.target());
         if (!twoD && camera.is_orthographic()) {
             // Its own eye may lie anywhere along its view, and its zoom moves it nowhere: the grid fades from where a
             // perspective eye would show the same height at the target.
@@ -397,6 +404,18 @@ namespace conjure::editor::ui {
             const math::vec2 foot(layout.eye.x, layout.eye.z);
             layout.major.fadeStart = GRID_FADE_START * distance;
             layout.major.fadeEnd = GRID_FADE_END * distance;
+            if (perspectiveGround && height > 0.0f) {
+                // The steepest ray toward the ground is the bottom (or top) centre ray,
+                // unless the view already includes the point directly below (or above) the eye.
+                const f32 toward = layout.eye.y > 0.0f ? -camera.forward().y : camera.forward().y;
+                const f32 half = camera.vertical_fov() * 0.5f;
+                const f32 cosine = std::cos(half);
+                const f32 horizontal = std::sqrt(std::max(0.0f, 1.0f - toward * toward));
+                const f32 steepest = toward >= cosine ? 1.0f : toward * cosine + horizontal * std::sin(half);
+                if (steepest * layout.major.fadeEnd <= height) {
+                    return std::nullopt;
+                }
+            }
             const f32 minorReach = static_cast<f32>(GRID_MINOR_REACH) * step;
             const f32 minorEnd = std::sqrt(minorReach * minorReach + height * height);
             layout.minor.fadeEnd = std::min(layout.major.fadeEnd, minorEnd);

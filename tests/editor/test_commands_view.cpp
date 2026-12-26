@@ -5,6 +5,7 @@
 #include "conjure/testing/log_capture.h"
 
 #include "conjure/core/json/document.h"
+#include "conjure/core/math.h"
 #include "conjure/editor/command_registry.h"
 #include "conjure/editor/editor_camera.h"
 #include "conjure/editor/editor_command.h"
@@ -47,6 +48,57 @@ namespace {
 }
 
 TEST_SUITE("editor/commands_view") {
+
+    TEST_CASE("view.set_camera - a null far returns to fitting and a number fixes the limit") {
+        editor_test::headless_editor editor = {};
+        auto &camera = editor.context().camera();
+        const auto initial = editor.ok("view.get_camera");
+        CHECK(initial.root()["autoFar"].as_bool());
+        CHECK(initial.root()["far"].as_f32() == 1000.0f);
+        (void) editor.ok("view.set_camera", core::json::object({{"far", 25}}));
+        camera.fit_far(5000.0);
+        CHECK(camera.far_plane() == 25.0f);
+        (void) editor.ok("view.set_camera", core::json::object({{"fov", 55}}));
+        const auto fixed = editor.ok("view.get_camera");
+        REQUIRE(fixed.root()["autoFar"].is_bool());
+        CHECK_FALSE(fixed.root()["autoFar"].as_bool());
+        CHECK(fixed.root()["far"].as_f32() == 25.0f);
+        const auto reset = core::json::object({{"far", nullptr}});
+        (void) editor.ok("view.set_camera", reset);
+        camera.fit_far(5000.0);
+        CHECK(camera.far_plane() == doctest::Approx(5050.0f));
+        const auto fitted = editor.ok("view.get_camera");
+        CHECK(fitted.root()["autoFar"].as_bool());
+        CHECK(fitted.root()["far"].as_f32() == 1000.0f);
+        (void) editor.ok("view.set_camera", core::json::object({{"near", 1200}, {"far", 2000}}));
+        CHECK(editor.fail("view.set_camera", reset) == protocol_error_code::INVALID_ARGS);
+        CHECK(camera.far_plane() == 2000.0f);
+        CHECK_FALSE(editor.ok("view.get_camera").root()["autoFar"].as_bool());
+        (void) editor.ok("view.set_camera", core::json::object({{"near", 0.5}, {"far", nullptr}}));
+        CHECK(editor.ok("view.get_camera").root()["autoFar"].as_bool());
+    }
+
+    TEST_CASE("view.set_mode - 2D follows the flown centre at the last authored depth") {
+        editor_test::headless_editor editor = {};
+        auto &camera = editor.context().camera();
+        camera.set_look_at(math::vec3(0.0f, 0.0f, 13.0f), math::vec3(0.0f, 0.0f, 3.0f));
+        SUBCASE("a target set by the client") {
+            (void) editor.ok("view.set_camera", core::json::object({{"target", core::json::array({0, 0, 7})}}));
+        }
+        SUBCASE("a focus") {
+            camera.focus(math::aabb::from_center_extents(math::vec3(0.0f, 0.0f, -2.0f), math::vec3(1.0f)));
+        }
+        const auto depth = camera.target().z;
+        camera.fly({.axes = math::vec3(1.0f), .seconds = 0.1f, .speed = 200.0f});
+        const auto flown = camera.target();
+        REQUIRE(flown.z != depth);
+        (void) editor.ok("view.set_camera", core::json::object({{"orthographic", true}}));
+        (void) editor.ok("view.set_mode", core::json::object({{"mode", "2d"}}));
+        CHECK(camera.target().x == flown.x);
+        CHECK(camera.target().y == flown.y);
+        CHECK(camera.target().z == depth);
+        CHECK(camera.position().z == depth + 10.0f);
+    }
 
     TEST_CASE("view.set_mode - 2d looks down z at the target at 100 %, whatever the zoom before") {
         editor_test::headless_editor editor = {};

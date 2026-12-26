@@ -87,11 +87,13 @@ namespace conjure::editor {
             reset_flight();
             mPosition = position;
             mTarget = position + direction * std::max(glm::length(mTarget - mPosition), 1.0f);
+            mPlaneDepth = mTarget.z;
             return;
         }
         reset_flight();
         mPosition = position;
         mTarget = target;
+        mPlaneDepth = target.z;
         // Keep the up vector from collapsing when looking straight up or down.
         const math::vec3 direction = glm::normalize(offset);
         if (std::abs(glm::dot(direction, math::vec3(0.0f, 1.0f, 0.0f))) > 0.999f) {
@@ -119,6 +121,7 @@ namespace conjure::editor {
         }
         reset_flight();
         mTarget = center;
+        mPlaneDepth = center.z;
         mPosition = position;
     }
 
@@ -152,7 +155,9 @@ namespace conjure::editor {
             return;
         }
         const math::vec3 ahead = forward();
-        const math::vec3 right = math::safe_normalize(glm::cross(ahead, up), math::vec3(1.0f, 0.0f, 0.0f));
+        // A nearly vertical view can have a different up axis. Strafe along the displayed
+        // right, while E and Q continue to climb and descend along world Y.
+        const math::vec3 right = math::vec3(glm::transpose(view_matrix())[0]);
         const math::vec3 travel = right * motion.axes.x + up * motion.axes.y + ahead * motion.axes.z;
         const f32 length = glm::length(travel);
         if (!(length > 0.0f) || !std::isfinite(length)) {
@@ -372,9 +377,12 @@ namespace conjure::editor {
             // Held to the camera's range, as a zoom is: the view is never zoomed in or out without end.
             orthographicHeight = held_height(height.as_f32());
         }
+        const bool automatic = value.contains("far") && value["far"].is_null();
         if (value.contains("near") || value.contains("far")) {
             nearPlane = value.contains("near") ? value["near"].as_f32(mNearPlane) : mNearPlane;
-            farPlane = value.contains("far") ? value["far"].as_f32(mFarPlane) : mFarPlane;
+            if (value.contains("far")) {
+                farPlane = automatic ? 1000.0f : value["far"].as_f32(0.0f);
+            }
             if (!(nearPlane > 0.0f) || !(farPlane > nearPlane)) {
                 return core::make_error(protocol_error_code::INVALID_ARGS, "near/far: 0 < near < far is required");
             }
@@ -385,8 +393,12 @@ namespace conjure::editor {
         mOrthographicHeight = orthographicHeight;
         mNearPlane = nearPlane;
         mFarPlane = farPlane;
-        mExplicitFar = mExplicitFar || value.contains("far");
-        set_look_at(position, target);
+        if (value.contains("far")) {
+            mExplicitFar = !automatic;
+        }
+        if (value.contains("target") || value.contains("position")) {
+            set_look_at(position, target);
+        }
         return core::result<void>::success();
     }
 }

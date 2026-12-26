@@ -3,6 +3,7 @@
 #include "conjure/editor/editor_context.h"
 #include "conjure/editor/selection_set.h"
 
+#include "conjure/ecs/archetype.h"
 #include "conjure/ecs/world.h"
 #include "conjure/scene/components.h"
 #include "conjure/scene/scene.h"
@@ -45,6 +46,29 @@ namespace conjure::editor {
         const math::vec3 eye = camera.position();
         const auto positive = glm::greaterThanEqual(forward, math::vec3(0.0f));
         f64 depth = 0.0;
+        const auto include = [&](ecs::entity entity, const math::mat4 &pose) {
+            const auto box = prepared_bounds(scene, ids, entity, pose);
+            if (fit) {
+                depth = std::max(depth, depth_of(math::vec3(pose[3]), eye, forward));
+                const auto *authored =
+                  static_cast<const scene::local_bounds *>(world.get_raw(entity, scene.ids().localBounds));
+                if (authored != nullptr && authored->box.is_valid()) {
+                    const auto placed = authored->box.transformed(pose);
+                    depth = std::max(depth, depth_of(glm::mix(placed.min, placed.max, positive), eye, forward));
+                } else if (box && box->is_valid()) {
+                    depth = std::max(depth, depth_of(glm::mix(box->min, box->max, positive), eye, forward));
+                }
+            }
+            if (bounds && box && scene.is_active(entity)) {
+                if (mWalk.visited >= MAX_OVERLAY_ENTITIES) {
+                    mWalk.complete = false;
+                } else {
+                    ++mWalk.visited;
+                    mBounds.push_back({*box, scene.guid_of(entity).value_or(core::uuid{})});
+                }
+            }
+        };
+        usize visited = 0;
         std::array<branch, scene::MAX_HIERARCHY_DEPTH> path = {};
         for (const auto &root : scene.roots()) {
             usize level = 0;
@@ -58,28 +82,9 @@ namespace conjure::editor {
                 if (level != 0) {
                     node.pose = path[level - 1].pose * node.pose;
                 }
+                ++visited;
                 if (local != nullptr) {
-                    const auto &pose = node.pose;
-                    const auto box = prepared_bounds(scene, ids, entity, pose);
-                    if (fit) {
-                        depth = std::max(depth, depth_of(math::vec3(pose[3]), eye, forward));
-                        const auto *authored =
-                          static_cast<const scene::local_bounds *>(world.get_raw(entity, scene.ids().localBounds));
-                        if (authored != nullptr && authored->box.is_valid()) {
-                            const auto placed = authored->box.transformed(pose);
-                            depth = std::max(depth, depth_of(glm::mix(placed.min, placed.max, positive), eye, forward));
-                        } else if (box && box->is_valid()) {
-                            depth = std::max(depth, depth_of(glm::mix(box->min, box->max, positive), eye, forward));
-                        }
-                    }
-                    if (bounds && box && scene.is_active(entity)) {
-                        if (mWalk.visited >= MAX_OVERLAY_ENTITIES) {
-                            mWalk.complete = false;
-                        } else {
-                            ++mWalk.visited;
-                            mBounds.push_back({*box, scene.guid_of(entity).value_or(core::uuid{})});
-                        }
-                    }
+                    include(entity, node.pose);
                 }
                 node.remaining = scene.tree().children_of(entity);
                 if (!node.remaining.empty() && level + 1 < path.size()) {
@@ -95,6 +100,30 @@ namespace conjure::editor {
                 auto &siblings = path[level - 1].remaining;
                 entity = siblings.front();
                 siblings = siblings.subspan(1);
+            }
+        }
+        // A bulk spawn need not join the hierarchy. Only look for loose drawables when
+        // the root walk left entities out, and never count a parentless root twice.
+        if (visited < world.entity_count()) {
+            for (const auto *group : world.archetypes()) {
+                if (group == nullptr || !group->has(scene.ids().localTransform) || group->has(scene.ids().parent)) {
+                    continue;
+                }
+                const bool mesh = ids.mesh.is_valid() && group->has(ids.mesh);
+                const bool sprite = ids.sprite.is_valid() && group->has(ids.sprite);
+                if (!mesh && !sprite) {
+                    continue;
+                }
+                for (u32 chunk = 0; chunk < group->chunk_count(); ++chunk) {
+                    for (const auto entity : group->chunk_entities(chunk)) {
+                        if (!scene.root_owner(entity)) {
+                            const auto *local = static_cast<const scene::local_transform *>(
+                              world.get_raw(entity, scene.ids().localTransform)
+                            );
+                            include(entity, local->to_transform().to_matrix());
+                        }
+                    }
+                }
             }
         }
         camera.fit_far(depth);

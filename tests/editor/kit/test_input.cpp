@@ -47,6 +47,17 @@ TEST_SUITE("editor/kit/input") {
         CHECK(to_string(static_cast<mouse_button>(7)).empty());
     }
 
+    TEST_CASE("capture_input - a held drag keeps both wheel axes out of window scrolling") {
+        kit_test::kit_test_frame frame;
+        (void) frame.frame([] { capture_input(); });
+        ImGui::GetIO().AddMouseWheelEvent(1.0f, -2.0f);
+        (void) frame.frame([] {
+            CHECK(ImGui::GetKeyOwner(ImGuiKey_MouseWheelX) != ImGuiKeyOwner_NoOwner);
+            CHECK(ImGui::GetKeyOwner(ImGuiKey_MouseWheelY) != ImGuiKeyOwner_NoOwner);
+            CHECK(mouse_wheel() == -2.0f);
+        });
+    }
+
     TEST_CASE("frame_is_open - only between NewFrame and Render with a built atlas, never without a context") {
         {
             ImGuiContext *previous = ImGui::GetCurrentContext();

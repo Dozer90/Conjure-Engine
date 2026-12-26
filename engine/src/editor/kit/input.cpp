@@ -144,6 +144,29 @@ namespace conjure::editor::kit {
         if (ImGui::GetCurrentContext() != nullptr) {
             ImGui::SetNextFrameWantCaptureMouse(true);
             ImGui::SetNextFrameWantCaptureKeyboard(true);
+            // Window scrolling checks the owner at the next NewFrame, before the panels draw.
+            const ImGuiID owner = ImHashStr("##scene_navigation");
+            ImGui::SetKeyOwner(ImGuiKey_MouseWheelX, owner);
+            ImGui::SetKeyOwner(ImGuiKey_MouseWheelY, owner);
+        }
+    }
+
+    void finish_text_input() {
+        auto *context = ImGui::GetCurrentContext();
+        if (context != nullptr && context->ActiveId != 0 && context->ActiveId == context->InputTextState.ID) {
+            ImGui::ClearActiveID();
+        }
+    }
+
+    void claim_alt_drag() {
+        if (auto *context = ImGui::GetCurrentContext()) {
+            context->NavWindowingToggleLayer = false;
+        }
+    }
+
+    void restore_pointer(math::vec2 position) {
+        if (ImGui::GetCurrentContext() != nullptr) {
+            ImGui::GetIO().AddMousePosEvent(position.x, position.y);
         }
     }
 

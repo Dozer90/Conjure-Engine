@@ -79,6 +79,7 @@ namespace conjure::editor::support {
         core::result<command_outcome> view_get_camera(command_invocation &invocation) {
             command_outcome outcome = {};
             outcome.result = invocation.context.camera().to_json();
+            outcome.result.set("autoFar", invocation.context.camera().automatic_far());
             outcome.result.set(
               "mode",
               invocation.context.current_view_mode() == editor_context::view_mode::TWO_D ? "2d" : "3d"
@@ -230,7 +231,7 @@ namespace conjure::editor::support {
                 context.set_view_mode(editor_context::view_mode::TWO_D);
                 context.camera().set_orthographic(true);
                 context.camera().set_orthographic_height(editor_camera::DEFAULT_ORTHOGRAPHIC_HEIGHT);
-                const math::vec3 target = context.camera().target();
+                const math::vec3 target = context.camera().target_2d();
                 context.camera().set_look_at(math::vec3(target.x, target.y, target.z + 10.0f), target);
             } else {
                 return invalid_args("args.mode: expected \"3d\" or \"2d\"");
@@ -299,15 +300,17 @@ namespace conjure::editor::support {
 
     void register_view_commands(command_registry &registry) {
         const std::string entityRef = std::string(ENTITY_REF_SCHEMA);
-        // The camera's members (view.set_camera's arguments and result); view.get_camera adds the view's mode and zoom.
+        // Only the input accepts null. Replies always carry a numeric far plane.
         const std::string cameraProperties =
           R"("position":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3},)"
           R"("target":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3},"fov":{"type":"number"},)"
-          R"("orthographic":{"type":"boolean"},"orthographicHeight":{"type":"number"},"near":{"type":"number"},)"
-          R"("far":{"type":"number"})";
-        const std::string cameraSchema = R"({"type":"object","properties":{)" + cameraProperties + "}}";
-        const std::string getCameraSchema = R"({"type":"object","properties":{)" + cameraProperties +
-          R"(,"mode":{"type":"string"},"zoom":{"type":["number","null"]}}})";
+          R"("orthographic":{"type":"boolean"},"orthographicHeight":{"type":"number"},"near":{"type":"number"},)";
+        const std::string cameraStart = R"({"type":"object","properties":{)" + cameraProperties;
+        const std::string cameraArgs = cameraStart + R"("far":{"type":["number","null"]}}})";
+        const std::string cameraReply = cameraStart + R"("far":{"type":"number"})";
+        const std::string cameraSchema = cameraReply + "}}";
+        const std::string getCameraSchema = cameraReply +
+          R"(,"autoFar":{"type":"boolean"},"mode":{"type":"string"},"zoom":{"type":["number","null"]}}})";
         const std::string debugViewSchema =
           R"({"type":"object","properties":{"mode":{"type":"string","enum":["lit","ambient_occlusion"]}}})";
         const std::string modeSchema =
@@ -342,8 +345,8 @@ namespace conjure::editor::support {
           make_command(
             "view.set_camera",
             "Moves the editor camera: position, target, vertical fov (degrees, 0 < fov < 180), orthographic mode and "
-            "planes.",
-            cameraSchema,
+            "planes. A number for far fixes the limit. Send null to fit the scene again.",
+            cameraArgs,
             cameraSchema,
             command_flags::NONE,
             &view_set_camera
@@ -354,7 +357,8 @@ namespace conjure::editor::support {
           make_command(
             "view.get_camera",
             "The editor camera (fov in degrees), the view's mode, and in 2d its zoom in percent (100 at the "
-            "orthographic height view.set_mode 2d sets; null in 3d).",
+            "orthographic height view.set_mode 2d sets; null in 3d). When autoFar is true, far is the default "
+            "limit. Sending that number fixes it. Restore automatic fitting with far set to null.",
             std::string(EMPTY_SCHEMA),
             getCameraSchema,
             command_flags::READ_ONLY,
