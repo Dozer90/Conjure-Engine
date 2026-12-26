@@ -372,6 +372,10 @@ core::result<audio_clip> conjure::audio::load_clip_blob(std::span<const byte> bl
               probed.format.channels
             );
         }
+        // Older streamed clips recorded the WAV's declaration even when the file had been cut short.
+        if (probed.encoding == clip_encoding::WAV && probed.frameCount < header.frameCount) {
+            clip.info.frameCount = probed.frameCount;
+        }
         clip.encoded = std::make_shared<const std::vector<byte>>(payload.begin(), payload.end());
         return clip;
     }

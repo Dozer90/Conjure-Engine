@@ -4,6 +4,7 @@
 #include "conjure/testing/log_capture.h"
 #include "conjure/testing/memory_guard.h"
 #include "conjure/testing/spin.h"
+#include "conjure/testing/test_assets.h"
 
 #include "audio_test_support.h"
 #include "wav_builder.h"
@@ -19,12 +20,14 @@
 #include "conjure/core/jobs/job_system.h"
 #include "conjure/core/jobs/main_thread.h"
 #include "conjure/core/math.h"
+#include "conjure/core/vfs/native_file_system.h"
 
 #include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <format>
 #include <functional>
 #include <limits>
 #include <memory>
@@ -266,10 +269,9 @@ namespace {
     constexpr usize WAV_HEADER_BYTES = 44;
 
     /// <summary>
-    /// A STREAMED mono float WAV whose header declares 1 s but whose bytes stop after 0.25 s: it
-    /// opens and plays, but dr_wav refuses a seek past the data that exists.
+    /// A cut WAV with the original length an older cook stored in its streamed header.
     /// </summary>
-    audio_clip truncated_streamed_clip() {
+    audio_clip old_streamed_wav() {
         testing::wav_spec spec = {};
         spec.frameCount = 48000;
         std::vector<byte> bytes = testing::build_wav(spec);
@@ -282,6 +284,43 @@ namespace {
         clip.info.format.sampleRate = 48000;
         clip.encoded = std::make_shared<const std::vector<byte>>(std::move(bytes));
         return clip;
+    }
+
+    struct cut_mp3 {
+        audio_clip clip = {};
+        u64 playableFrames = 0;
+        std::string seekFailure = {};
+        std::string resumeWarning = {};
+    };
+
+    /// <summary>
+    /// The Info tag still names the full tone, so a seek to its last frame reaches the decoder and fails.
+    /// The first decode job reads the entire cut into the ring. Measure where it stops independently.
+    /// </summary>
+    cut_mp3 truncated_streamed_clip() {
+        core::vfs::native_file_system files(testing::repo_asset("audio"), true);
+        auto file = files.read_file("tone.mp3");
+        CONJURE_REQUIRE_OK(file);
+        auto &bytes = file.value();
+        bytes.resize(bytes.size() / 2);
+        const auto info = probe(bytes);
+        CONJURE_REQUIRE_OK(info);
+        const auto pcm = decode_to_pcm(bytes, {});
+        CONJURE_REQUIRE_OK(pcm);
+        const u64 playableFrames = pcm.value().frame_count();
+        REQUIRE(playableFrames > 2 * testing::FRAME_FRAMES);
+        REQUIRE(playableFrames < STREAM_RING_FRAMES);
+        REQUIRE(info.value().frameCount > playableFrames + 1);
+        REQUIRE(info.value().duration_seconds() < 0.9);
+
+        // The engine clamps a seek beyond the clip to the last frame its header promises.
+        const std::string failure = std::format("seek to frame {} failed", info.value().frameCount - 1);
+        return {
+          .clip = {.info = info.value(), .encoded = std::make_shared<const std::vector<byte>>(std::move(bytes))},
+          .playableFrames = playableFrames,
+          .seekFailure = failure,
+          .resumeWarning = std::format("{}; continuing from frame {}", failure, playableFrames),
+        };
     }
 
     /// <summary>
@@ -2877,24 +2916,36 @@ TEST_SUITE("audio/audio_engine") {
         CHECK(engine.voice(paused.value())->state == voice_state::PAUSED);
     }
 
+    TEST_CASE("audio_engine - #220 a streamed voice reports the playable frames even with an old clip length") {
+        audio_engine engine(testing::null_settings());
+        const auto voice = engine.play(old_streamed_wav(), retained(true));
+        CONJURE_REQUIRE_OK(voice);
+        testing::step_frames(engine, 20);
+        const auto info = engine.voice(voice.value());
+        REQUIRE(info.has_value());
+        CHECK(info->clipFrames == 12000);
+        CHECK(info->cursorFrames == 20 * testing::FRAME_FRAMES - 12000);
+        CHECK(engine.stats().loops == 1);
+    }
+
     TEST_CASE("regression - code sweep F325 a failed streamed seek reports the frame audio resumes from") {
         testing::log_capture logs = {};
         audio_engine engine(testing::null_settings());
-        const audio_clip clip = truncated_streamed_clip();
-        REQUIRE(clip.is_valid());
-        const core::result<voice_id> voice = engine.play(clip, retained());
+        const auto cut = truncated_streamed_clip();
+        REQUIRE(cut.clip.is_valid());
+        const core::result<voice_id> voice = engine.play(cut.clip, retained());
         CONJURE_REQUIRE_OK(voice);
         testing::step_frames(engine, 2);
         CHECK(engine.voice(voice.value())->cursorFrames == 2 * testing::FRAME_FRAMES);
 
-        // 0.9 s lies past the bytes that exist; the decoder already read all 12000 frames there are.
+        // The decoder has already read every frame the cut contains.
         engine.seek(voice.value(), 0.9);
         testing::step_frames(engine, 3);
-        CHECK(logs.contains(core::log_level::WARN, "seek to frame 43200 failed; continuing from frame 12000"));
+        CHECK(logs.contains(core::log_level::WARN, cut.resumeWarning));
         const std::optional<voice_info> info = engine.voice(voice.value());
         REQUIRE(info.has_value());
         CHECK(info->state == voice_state::FINISHED);
-        CHECK(info->cursorFrames == 12000);
+        CHECK(info->cursorFrames == cut.playableFrames);
     }
 
     TEST_CASE("regression - code sweep F325 a second streamed seek during the first refill lands at its target") {
@@ -3031,7 +3082,8 @@ TEST_SUITE("audio/audio_engine") {
             audio_settings settings = testing::null_settings();
             settings.jobs = &jobs;
             audio_engine engine(settings);
-            const core::result<voice_id> voice = engine.play(truncated_streamed_clip(), retained());
+            const auto cut = truncated_streamed_clip();
+            const core::result<voice_id> voice = engine.play(cut.clip, retained());
             CONJURE_REQUIRE_OK(voice);
             const u32 primingFrames = step_until_primed(engine, jobs, voice.value(), 2000);
             CAPTURE(primingFrames);
@@ -3042,13 +3094,13 @@ TEST_SUITE("audio/audio_engine") {
             engine.seek(voice.value(), 0.9);
             testing::step_frames(engine, 3);   // the mixer paused the voice and the ring was reset
             CHECK(jobs.stats().queuedNow == 1);
-            CHECK_FALSE(logs.contains(core::log_level::WARN, "seek to frame 43200 failed"));
+            CHECK_FALSE(logs.contains(core::log_level::WARN, cut.seekFailure));
 
             // Nor may this thread pick the seek up while it waits for another job of the frame.
             const core::jobs::job_handle stage = jobs.schedule([]() {});
             jobs.wait(stage);
             CHECK(jobs.stats().queuedNow == 1);
-            CHECK_FALSE(logs.contains(core::log_level::WARN, "seek to frame 43200 failed"));
+            CHECK_FALSE(logs.contains(core::log_level::WARN, cut.seekFailure));
 
             worker.release();
             u32 frames = 0;
@@ -3058,9 +3110,9 @@ TEST_SUITE("audio/audio_engine") {
                 ++frames;
             }
             CHECK(frames < 2000);
-            CHECK(logs.contains(core::log_level::WARN, "seek to frame 43200 failed; continuing from frame 12000"));
+            CHECK(logs.contains(core::log_level::WARN, cut.resumeWarning));
             CHECK(engine.voice(voice.value())->state == voice_state::FINISHED);
-            CHECK(engine.voice(voice.value())->cursorFrames == 12000);
+            CHECK(engine.voice(voice.value())->cursorFrames == cut.playableFrames);
         }
         jobs.stop();
     }
@@ -3078,7 +3130,7 @@ TEST_SUITE("audio/audio_engine") {
             held_worker worker(jobs);
             play_params params = retained();
             params.startSeconds = 0.9;   // past the bytes the clip has: the seek fails, and warns
-            const core::result<voice_id> voice = engine.play(truncated_streamed_clip(), params);
+            const core::result<voice_id> voice = engine.play(truncated_streamed_clip().clip, params);
             CONJURE_REQUIRE_OK(voice);
             testing::step_frames(engine, 2);
             CHECK(jobs.stats().queuedNow == 1);

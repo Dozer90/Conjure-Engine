@@ -196,12 +196,17 @@ files that include `miniaudio.h`), one `.cpp` per public header.
   knownFrameCount)` skips that count when the caller already knows the length. Project files are
   untrusted input: a WAV header that declares more frames than the file can hold (half a byte per
   sample at worst) fails with `DECODE_FAILED`, and `decode_to_pcm` caps its reserve by the file
-  size instead of trusting the declared length.
+  size instead of trusting the declared length. A cut WAV reports the whole frames it can play.
+  The engine uses that count for duration, looping and the usual limits on seeks and start
+  offsets. A direct `streaming_decoder::seek` beyond the cut fails without moving the decoder.
+  If no complete frame remains, a positive declaration stays in the metadata so an older
+  streamed clip still loads. A zero count would invalidate its header.
 - **Clip asset.** `cook_clip` produces the 32-byte `CJAC` header plus f32 samples (PCM) or the
   original file (STREAMED; `auto` switches above `streamThresholdSeconds`). `load_clip_blob` validates
   every header field against the payload (the PCM frame count by division, so a forged count cannot
   wrap into a huge allocation) and opens streamed bytes to check their format against the header
-  (with the header's frame count, so a Vorbis stream is not counted). `audio_clip_importer` and
+  (with the header's frame count, so a Vorbis stream is not counted). It corrects an older
+  streamed WAV's overstated length in memory. `audio_clip_importer` and
   `audio_clip_loader` are thin adapters; the importer warns when `forceMono`, `sampleRate` or
   `normalize` is set on a clip it cooks as STREAMED. The setting `kind` (`music` or `sound`) is there only where a
   person chose one; the editor shows a clip without it as music when it is streamed (`read_clip_blob_header` over the
@@ -225,11 +230,7 @@ decode jobs before closing the decoders.
 
 ## Open items (design deviations tracked explicitly)
 
-1. **`tests/.downloaded/audio/tone.{ogg,mp3,flac}`** must be listed in `tools/test_assets.json`;
-   the `[downloaded]` decoder case fails when the downloaded set is present but a tone file is
-   missing, so the Vorbis path cannot go untested silently. Until CC0 clips are listed the case
-   skips (`precondition::DOWNLOADED_ASSETS`).
-2. **Hidden fields and JSON.** `audio_source::playbackRequest`, `isPlaying` and `handle` are
+1. **Hidden fields and JSON.** `audio_source::playbackRequest`, `isPlaying` and `handle` are
    `CONJURE_FIELD_HIDDEN` (inspector) but `core::reflect` serialises every described field, so they
    appear in the reflection JSON; the design's "never serialised" holds at the ECS level, where the
    engine registers `handle` as `TRANSIENT` and resets the three on load (12_audio.md 2.6, 8).
@@ -257,9 +258,9 @@ stand-in. These cases allow underruns. The virtual device cases check timing and
 hot path through `audio/mixer.h`), `test_device_watch.cpp` (the rule for a device that went silent), `test_source_listener.cpp` (the engine driven the way
 `engine.audio_sync` will) and `test_miniaudio_backend.cpp` (`[audio_device]`, skips without a device
 through `precondition::AUDIO_DEVICE`; its waits are bounded spins on conditions the device publishes). Clip data is generated
-in-test by `wav_builder.h` (16-bit and float WAV, sine / square / ramp); `.ogg` / `.mp3` / `.flac`
-decode runs behind `precondition::DOWNLOADED_ASSETS` and expects
-`tests/.downloaded/audio/tone.{ogg,mp3,flac}`. Everything runs on the null backend, whose
+in-test by `wav_builder.h` (16-bit and float WAV, sine / square / ramp). The compressed tones
+live in `tests/assets/audio/`. The three F324 and F325 cases for refused seeks cut `tone.mp3`
+in half so its Info tag still promises frames the decoder cannot reach. The null backend's
 `simulate_device_loss()` / `simulate_device_return()` / `simulate_failed_device_move()` / `fail_next_starts()` hooks cover device-loss
 recovery and the null fallback. The `regression - audio review N ...` cases pin the bugs the module review found
 (recovery stall, stream slot leak, forged WAV length, STOP on a paused voice, stereo `set_spatial`,

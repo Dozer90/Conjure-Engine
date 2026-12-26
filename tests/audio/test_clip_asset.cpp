@@ -216,6 +216,91 @@ TEST_SUITE("audio/clip_asset") {
         CHECK(std::memcmp(blob.value().data() + sizeof(clip_blob_header), wav.data(), wav.size()) == 0);
     }
 
+    TEST_CASE("cook_clip - #220 a cut WAV uses its playable length for storage, header and loaded clip") {
+        std::vector<byte> wav = tone_wav(0.5, 2);
+        const std::vector<byte> prefix = tone_wav(0.125, 2);
+        wav.resize(prefix.size() + 7);   // one byte short of another stereo float frame
+        clip_import_settings settings = {};
+        settings.streamThresholdSeconds = 0.25;
+        const auto automatic = cook_clip(wav, settings);
+        const auto intact = cook_clip(prefix, settings);
+        CONJURE_REQUIRE_OK(automatic);
+        CONJURE_REQUIRE_OK(intact);
+        CHECK(automatic.value() == intact.value());
+        const auto pcm = read_clip_blob_header(automatic.value());
+        CONJURE_REQUIRE_OK(pcm);
+        CHECK(pcm.value().storage == static_cast<u8>(clip_storage::PCM));
+        CHECK(pcm.value().frameCount == 6000);
+
+        settings.storage = clip_storage_setting::STREAMED;
+        const auto streamed = cook_clip(wav, settings);
+        CONJURE_REQUIRE_OK(streamed);
+        const auto header = read_clip_blob_header(streamed.value());
+        CONJURE_REQUIRE_OK(header);
+        CHECK(header.value().storage == static_cast<u8>(clip_storage::STREAMED));
+        CHECK(header.value().frameCount == 6000);
+        REQUIRE(header.value().dataBytes == wav.size());
+        CHECK(std::memcmp(streamed.value().data() + sizeof(clip_blob_header), wav.data(), wav.size()) == 0);
+        const auto loaded = load_clip_blob(streamed.value());
+        CONJURE_REQUIRE_OK(loaded);
+        CHECK(loaded.value().info.frameCount == 6000);
+        CHECK(loaded.value().duration_seconds() == doctest::Approx(0.125));
+
+        // A clip cooked before the fix can still carry the WAV's original claim.
+        auto previous = streamed.value();
+        clip_blob_header oldHeader = header.value();
+        oldHeader.frameCount = 24000;
+        std::memcpy(previous.data(), &oldHeader, sizeof(oldHeader));
+        const auto cached = load_clip_blob(previous);
+        CONJURE_REQUIRE_OK(cached);
+        CHECK(cached.value().info.frameCount == 6000);
+    }
+
+    TEST_CASE("cook_clip - #220 a streamed WAV cut before its first frame keeps its loadable header") {
+        testing::wav_spec spec = {};
+        spec.format = testing::wav_sample_format::PCM16;
+        spec.frameCount = 16;
+        auto wav = testing::build_wav(spec);
+        wav.resize(44 + 1);
+        clip_import_settings settings = {};
+        settings.storage = clip_storage_setting::STREAMED;
+        const auto blob = cook_clip(wav, settings);
+        CONJURE_REQUIRE_OK(blob);
+        const auto clip = load_clip_blob(blob.value());
+        CONJURE_REQUIRE_OK(clip);
+        CHECK(clip.value().is_valid());
+        CHECK(clip.value().info.frameCount == spec.frameCount);
+        streaming_decoder decoder = {};
+        CONJURE_REQUIRE_OK(decoder.open(wav, spec.frameCount));
+        CONJURE_CHECK_ERROR(decoder.seek(1), audio_error::DECODE_FAILED);
+        std::array<f32, 1> sample = {};
+        CHECK(decoder.read(sample) == 0);
+    }
+
+    TEST_CASE("cook_clip - #220 an intact float WAV keeps every header and payload byte in both storage modes") {
+        const std::array<f32, 6> samples = {0.125f, -0.25f, 0.5f, 0.0f, -0.75f, 0.25f};
+        const auto wav = testing::build_wav_from_samples(samples, 44100, 2, testing::wav_sample_format::FLOAT32);
+        for (const bool streamed : {false, true}) {
+            CAPTURE(streamed);
+            clip_import_settings settings = {};
+            settings.storage = streamed ? clip_storage_setting::STREAMED : clip_storage_setting::PCM;
+            const auto cooked = cook_clip(wav, settings);
+            CONJURE_REQUIRE_OK(cooked);
+            const auto payload = streamed ? std::span<const byte>(wav) : std::as_bytes(std::span(samples));
+            const clip_blob_header expected = {
+              .storage = static_cast<u8>(streamed ? clip_storage::STREAMED : clip_storage::PCM),
+              .channels = 2,
+              .encoding = static_cast<u8>(clip_encoding::WAV),
+              .sampleRate = 44100,
+              .frameCount = 3,
+              .dataBytes = payload.size(),
+            };
+            REQUIRE(cooked.value().size() == sizeof(expected) + payload.size());
+            CHECK(std::memcmp(cooked.value().data(), &expected, sizeof(expected)) == 0);
+            CHECK(std::memcmp(cooked.value().data() + sizeof(expected), payload.data(), payload.size()) == 0);
+        }
+    }
+
     TEST_CASE("cook_clip - auto storage switches to streamed above the threshold") {
         clip_import_settings settings = {};
         settings.streamThresholdSeconds = 0.3;
