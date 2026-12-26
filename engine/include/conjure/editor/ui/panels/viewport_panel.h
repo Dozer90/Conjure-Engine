@@ -40,7 +40,7 @@
 // which says 2D or 3D, the view it is in: the 2D and Orthographic toggles (view.set_mode; the 3D camera's projection,
 // view.set_camera), Shaded (an icon button with a dropdown arrow, whose menu chooses the Scene view's shading mode, Lit
 // or Ambient occlusion, through view.set_debug_view; its accessible name and tooltip name the mode, and the picture is
-// drawn in it, apply_debug_view), the Grid, Bounds, Physics, Gizmos and Info toggles of the editor context's flags
+// drawn in it, apply_debug_view), and the Grid, Bounds, Physics, Icons, Gizmos and Info toggles
 // (view.debug_draw), and the Focus icon button (view.focus, F). Grid, Bounds and Physics are the editor's own overlays
 // (04b 3.16.12, code sweep F519), painted with the kit into this panel alone and never into the renderer's debug draw,
 // so the Game view, no screenshot (the editor camera's included) and no exported game show them: Grid draws the theme's
@@ -96,6 +96,7 @@ namespace conjure::editor::ui {
             static constexpr std::string_view GRID_KEY = "grid";
             static constexpr std::string_view BOUNDS_KEY = "bounds";
             static constexpr std::string_view PHYSICS_KEY = "physics";
+            static constexpr std::string_view ICONS_KEY = "icons";
             static constexpr std::string_view GIZMOS_KEY = "gizmos";
             static constexpr std::string_view INFO_KEY = "info";
             static constexpr std::string_view FOCUS_KEY = "focus";

@@ -20,6 +20,7 @@
 
 #include "editor/core/overlay_shapes.h"
 #include "editor/core/scene_view.h"
+#include "editor/core/scene_view_items.h"
 #include "editor/ui/display_text.h"
 #include "editor/ui/scene_overlays.h"
 
@@ -72,6 +73,7 @@
     #include "conjure/renderer/renderer.h"
     #include "conjure/renderer/sprite_batch.h"
     #include "conjure/rhi/device.h"
+    #include "engine/subsystems/renderer_components.h"
 #endif
 
 #include <imgui.h>
@@ -962,6 +964,294 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
             check_scene_drop(editor, panel, scope, prefab, point, camera.position() + toOrbitPlane);
         }
     }
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("viewport_panel - each light kind has one tinted mark even with camera and sprite components") {
+        editor_test::headless_editor editor = {};
+        const auto guid = add_centred_sprite(editor);
+        (void) editor.ok("component.add", core::json::object({{"entity", guid}, {"type", "camera"}}));
+        (void) editor.ok("component.add", core::json::object({{"entity", guid}, {"type", "light"}}));
+        place_level_camera(editor);
+        auto &context = editor.context();
+        context.debug_draw().grid = false;
+        context.debug_draw().gizmos = false;
+        context.selection().clear();
+        const auto entity = editor.scene().find_guid(guids_of(guid).front());
+        auto &light = CONJURE_REQUIRE_NOT_NULL(context.world().get<renderer::light_component>(entity));
+        light.lightData.colour = math::vec3(1.0f, 0.0f, 0.0f);
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        const auto draw = [&] { draw_pinned(editor, panel, scope); };
+        scene_view_items items = {};
+        for (const auto type : {renderer::light_type::DIRECTIONAL, renderer::light_type::POINT,
+          renderer::light_type::SPOT}) {
+            light.lightData.type = type;
+            const auto name = type == renderer::light_type::DIRECTIONAL ? "entity.light.directional" :
+              type == renderer::light_type::POINT ? "entity.light.point" : "entity.light.spot";
+            items.collect(context);
+            REQUIRE(items.icons().size() == 1);
+            CHECK(items.icons().front().name == name);
+            draw();
+            const auto centre = picture_of(panel).centre();
+            const kit::rect area{centre - math::vec2(20.0f), centre + math::vec2(20.0f)};
+            CHECK(vertices_in(panel, theme_colour{255, 0, 0, 255}, area) > 0);
+        }
+        context.selection().set(guids_of(guid));
+        draw();
+        const auto centre = picture_of(panel).centre();
+        const kit::rect area{centre - math::vec2(20.0f), centre + math::vec2(20.0f)};
+        CHECK(vertices_in(panel, theme_colour{255, 0, 0, 255}, area) == 0);
+        CHECK(vertices_in(panel, token(kit::colour_token::ACCENT), area) > 0);
+    }
+
+    TEST_CASE("viewport_panel - a camera mark keeps its screen size, dims with a parent and clips behind the eye") {
+        editor_test::headless_editor editor = {};
+        const auto parent = editor.create_entity("Stand");
+        const auto guid = editor.create_entity("Camera");
+        (void) editor.ok("component.add", core::json::object({{"entity", guid}, {"type", "camera"}}));
+        (void) editor.ok("entity.set_parent", core::json::object({{"entity", guid}, {"parent", parent}}));
+        place_level_camera(editor);
+        auto &context = editor.context();
+        context.debug_draw().grid = false;
+        context.debug_draw().gizmos = false;
+        context.selection().clear();
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        const auto draw = [&] { draw_pinned(editor, panel, scope); };
+        for (const auto scale : {1.0f, 1.5f}) {
+            uiKit.kit().apply_theme(context.themes().active(), scale);
+            for (const f32 distance : {10.0f, 500.0f}) {
+                context.camera().set_look_at(math::vec3(0.0f, 0.0f, distance), math::vec3(0.0f));
+                draw();
+                const auto centre = picture_of(panel).centre();
+                const kit::rect area{centre - math::vec2(25.0f), centre + math::vec2(25.0f)};
+                const auto drawn = bounds_in(panel, token(kit::colour_token::BODY_TEXT), area);
+                CHECK(drawn.width() > 17.0f * scale);
+                CHECK(drawn.width() < 25.0f * scale);
+            }
+        }
+        (void) editor.ok("entity.set_enabled", core::json::object({{"entity", parent}, {"enabled", false}}));
+        draw();
+        const auto centre = picture_of(panel).centre();
+        const kit::rect area{centre - math::vec2(25.0f), centre + math::vec2(25.0f)};
+        theme_colour dim = token(kit::colour_token::BODY_TEXT);
+        dim.a = static_cast<u8>(dim.a / 2);
+        CHECK(vertices_in(panel, dim, area) > 0);
+        context.camera().set_look_at(math::vec3(0.0f, 0.0f, -5.0f), math::vec3(0.0f, 0.0f, -10.0f));
+        draw();
+        CHECK(vertices_in(panel, dim, area) == 0);
+    }
+
+    TEST_CASE("viewport_panel - the nearest visible mark wins over the picture for selection and context") {
+        editor_test::headless_editor editor = {};
+        const auto back = add_centred_sprite(editor);
+        const auto lamp = editor.create_entity("Light");
+        const auto other = editor.create_entity("Camera");
+        (void) editor.ok("component.add", core::json::object({{"entity", lamp}, {"type", "light"}}));
+        (void) editor.ok("component.add", core::json::object({{"entity", other}, {"type", "camera"}}));
+        const auto move = [&](const std::string &guid, f32 z) {
+            (void) editor.ok("entity.set_transform", core::json::object({
+              {"entity", guid}, {"position", core::json::array({0.0f, 0.0f, z})},
+            }));
+        };
+        move(lamp, -50.0f);
+        move(other, -100.0f);
+        place_level_camera(editor);
+        editor.pump(2);
+        editor.context().selection().clear();
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        const auto draw = [&] { draw_pinned(editor, panel, scope); };
+        draw();
+        const math::vec2 point = picture_of(panel).centre() + math::vec2(8.0f, 0.0f);
+        scope.set_mouse(point, false);
+        draw();
+        auto expected = lamp;
+        bool right = false;
+        SUBCASE("left") {}
+        SUBCASE("right") {
+            right = true;
+        }
+        SUBCASE("same depth uses the smaller guid") {
+            move(other, -50.0f);
+            expected = std::min(lamp, other);
+        }
+        SUBCASE("off returns to geometry") {
+            editor.context().debug_draw().icons = false;
+            expected = back;
+        }
+        SUBCASE("a handle gets first refusal") {
+            editor.context().selection().set(guids_of(back));
+            editor.context().selection().rebuild(editor.scene());
+            start_gizmo_drag(editor, panel, scope);
+            CHECK(panel.pick_count() == 0);
+            scope.set_mouse(point, false);
+            draw();
+            return;
+        }
+        const auto button = right ? ImGuiMouseButton_Right : ImGuiMouseButton_Left;
+        ImGui::GetIO().AddMouseButtonEvent(button, true);
+        draw();
+        ImGui::GetIO().AddMouseButtonEvent(button, false);
+        draw();
+        draw();
+        CHECK(editor.context().selection().primary().to_string() == expected);
+        CHECK(panel.pick_count() == 1);
+        CHECK(has_recorded("duplicate") == right);
+    }
+
+    TEST_CASE("viewport_panel - the 2D eye still shows and selects a disabled game camera at the same depth") {
+        editor_test::headless_editor editor = {};
+        add_game_camera(editor);
+        REQUIRE(editor.scene().roots().size() == 1);
+        const auto guid = editor.scene().guid_of(editor.scene().roots().front().entity);
+        REQUIRE(guid.has_value());
+        (void) editor.ok("entity.set_enabled", core::json::object({{"entity", guid->to_string()}, {"enabled", false}}));
+        place_level_camera(editor);
+        (void) editor.ok("view.set_mode", core::json::object({{"mode", "2d"}}));
+        auto &context = editor.context();
+        REQUIRE(context.camera().position().z == 10.0f);
+        context.selection().clear();
+        context.debug_draw().grid = false;
+        context.debug_draw().gizmos = false;
+        viewport_panel panel = {};
+        panel.gizmo().set_operation(gizmo_operation::SELECT);
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        const auto draw = [&] { draw_pinned(editor, panel, scope); };
+        draw();
+        const auto centre = picture_of(panel).centre();
+        auto dim = token(kit::colour_token::BODY_TEXT);
+        dim.a = static_cast<u8>(dim.a / 2);
+        const kit::rect area{centre - math::vec2(20.0f), centre + math::vec2(20.0f)};
+        CHECK(vertices_in(panel, dim, area) > 0);
+
+        SUBCASE("click") {
+            scope.set_mouse(centre, false);
+            draw();
+            scope.set_mouse(centre, true);
+            draw();
+            scope.set_mouse(centre, false);
+            draw();
+            CHECK(panel.pick_count() == 1);
+        }
+        SUBCASE("context") {
+            scope.set_mouse(centre, false);
+            draw();
+            ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, true);
+            draw();
+            ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, false);
+            draw();
+            draw();
+            CHECK(has_recorded("duplicate"));
+        }
+        SUBCASE("box") {
+            scope.set_mouse(centre - math::vec2(6.0f), false);
+            draw();
+            scope.set_mouse(centre - math::vec2(6.0f), true);
+            draw();
+            scope.set_mouse(centre + math::vec2(6.0f), true);
+            draw();
+            REQUIRE(panel.is_drawing_box());
+            scope.set_mouse(centre + math::vec2(6.0f), false);
+            draw();
+            CHECK(panel.pick_count() == 0);
+        }
+        CHECK(context.selection().primary() == *guid);
+    }
+
+    TEST_CASE("viewport_panel - a mark beats the sprite fifteen pixels away at 150 percent only") {
+        editor_test::headless_editor editor = {};
+        const auto back = add_centred_sprite(editor);
+        const auto camera = editor.create_entity("Camera");
+        (void) editor.ok("component.add", core::json::object({{"entity", camera}, {"type", "camera"}}));
+        (void) editor.ok("entity.set_transform", core::json::object({
+          {"entity", camera}, {"position", core::json::array({0.0f, 0.0f, -50.0f})},
+        }));
+        place_level_camera(editor);
+        auto &context = editor.context();
+        context.debug_draw().gizmos = false;
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        const auto draw = [&] { draw_pinned(editor, panel, scope); };
+        for (const f32 scale : {1.0f, 1.5f}) {
+            context.selection().clear();
+            uiKit.kit().apply_theme(context.themes().active(), scale);
+            draw();
+            const auto click = picture_of(panel).centre() + math::vec2(15.0f, 0.0f);
+            scope.set_mouse(click, false);
+            draw();
+            scope.set_mouse(click, true);
+            draw();
+            scope.set_mouse(click, false);
+            draw();
+            CHECK(context.selection().primary().to_string() == (scale == 1.0f ? back : camera));
+        }
+    }
+
+    TEST_CASE("viewport_panel - an icon centre adds a disabled camera to a tiny 2D box and its preview") {
+        editor_test::headless_editor editor = {};
+        const auto guid = editor.create_entity("Camera");
+        (void) editor.ok("component.add", core::json::object({{"entity", guid}, {"type", "camera"}}));
+        (void) editor.ok("entity.set_enabled", core::json::object({{"entity", guid}, {"enabled", false}}));
+        (void) editor.ok("view.set_mode", core::json::object({{"mode", "2d"}}));
+        auto &context = editor.context();
+        context.selection().clear();
+        context.debug_draw().gizmos = false;
+        viewport_panel panel = {};
+        panel.gizmo().set_operation(gizmo_operation::SELECT);
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        const auto draw = [&] { draw_pinned(editor, panel, scope); };
+        draw();
+        const auto centre = picture_of(panel).centre();
+        scope.set_mouse(centre - math::vec2(5.0f), false);
+        draw();
+        scope.set_mouse(centre - math::vec2(5.0f), true);
+        draw();
+        scope.set_mouse(centre + math::vec2(5.0f), true);
+        draw();
+        REQUIRE(panel.is_drawing_box());
+        CHECK(context.selection().empty());
+        auto ink = token(kit::colour_token::ACCENT);
+        ink.a = static_cast<u8>(ink.a / 2);
+        const kit::rect area{centre - math::vec2(20.0f), centre + math::vec2(20.0f)};
+        CHECK(vertices_in(panel, ink, area) > 0);
+        scope.set_mouse(centre + math::vec2(5.0f), false);
+        draw();
+        CHECK(context.selection().primary().to_string() == guid);
+    }
+#endif
+
+#if defined(CONJURE_WITH_AUDIO) && CONJURE_WITH_AUDIO
+    TEST_CASE("viewport_panel - a sound source has a selectable mark without renderable geometry") {
+        editor_test::headless_editor editor = {};
+        const auto guid = editor.create_entity("Speaker");
+        (void) editor.ok("component.add", core::json::object({
+          {"entity", guid}, {"type", "conjure.audio.audio_source"},
+        }));
+        place_level_camera(editor);
+        editor.context().selection().clear();
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        draw_pinned(editor, panel, scope);
+        const auto centre = picture_of(panel).centre();
+        scope.set_mouse(centre, false);
+        draw_pinned(editor, panel, scope);
+        const kit::rect area{centre - math::vec2(20.0f), centre + math::vec2(20.0f)};
+        CHECK(vertices_in(panel, token(kit::colour_token::BODY_TEXT), area) > 0);
+        scope.set_mouse(centre, true);
+        draw_pinned(editor, panel, scope);
+        CHECK(editor.context().selection().primary().to_string() == guid);
+        scope.set_mouse(centre, false);
+        draw_pinned(editor, panel, scope);
+    }
+#endif
 
     TEST_CASE("viewport_panel - asset placement reaches the ground through a light's pick box") {
         editor_test::headless_editor editor = {};
@@ -2504,8 +2794,8 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         CHECK(editor.context().viewport_aspect() != doctest::Approx(editor_context::DEFAULT_VIEWPORT_ASPECT));
     }
 
-    TEST_CASE("viewport_panel - the options strip: 2D, Orthographic, Shaded, spacer, Grid, Bounds, Physics, Gizmos, "
-      "Info, Focus") {
+    TEST_CASE("viewport_panel - the options strip: 2D, Orthographic, Shaded, spacer, Grid, Bounds, Physics, Icons, "
+      "Gizmos, Info, Focus") {
         editor_test::headless_editor editor = {};
         viewport_panel panel = {};
         imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
@@ -2514,13 +2804,14 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         draw_pinned(editor, panel, scope);
         const kit::rect strip = recorded(viewport_panel::STRIP_KEY).bounds;
         // editor UX round 2, items 7 and 8: Info joins the flags, between Gizmos and the separator before Focus.
-        const std::array<std::string_view, 9> order = {
+        const std::array<std::string_view, 10> order = {
             viewport_panel::TWO_D_KEY,
             viewport_panel::ORTHOGRAPHIC_KEY,
             viewport_panel::SHADED_KEY,
             viewport_panel::GRID_KEY,
             viewport_panel::BOUNDS_KEY,
             viewport_panel::PHYSICS_KEY,
+            viewport_panel::ICONS_KEY,
             viewport_panel::GIZMOS_KEY,
             viewport_panel::INFO_KEY,
             viewport_panel::FOCUS_KEY,
@@ -2557,6 +2848,7 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         CHECK(recorded_text(viewport_panel::GRID_KEY) == "Grid");
         CHECK(recorded_text(viewport_panel::BOUNDS_KEY) == "Bounds");
         CHECK(recorded_text(viewport_panel::PHYSICS_KEY) == "Physics");
+        CHECK(recorded_text(viewport_panel::ICONS_KEY) == "Icons");
         CHECK(recorded_text(viewport_panel::GIZMOS_KEY) == "Gizmos");
         CHECK(recorded_text(viewport_panel::INFO_KEY) == "Info");
         CHECK(recorded_text(viewport_panel::FOCUS_KEY) == "Focus (F)");
@@ -2586,12 +2878,13 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
             std::string_view icon;
             std::string_view tooltip;
         };
-        const std::array<strip_control, 8> controls = {{
+        const std::array<strip_control, 9> controls = {{
             {viewport_panel::ORTHOGRAPHIC_KEY, "view.orthographic", "Orthographic"},
             {viewport_panel::SHADED_KEY, "view.shading", "Shading: Lit"},
             {viewport_panel::GRID_KEY, "view.grid", "Grid"},
             {viewport_panel::BOUNDS_KEY, "view.bounds", "Bounds"},
             {viewport_panel::PHYSICS_KEY, "view.physics", "Physics"},
+            {viewport_panel::ICONS_KEY, "view.icons", "Icons"},
             {viewport_panel::GIZMOS_KEY, "view.gizmos", "Gizmos"},
             {viewport_panel::INFO_KEY, "view.info", "Info"},
             {viewport_panel::FOCUS_KEY, "view.focus", "Focus (F)"},
@@ -2683,12 +2976,13 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
             CHECK(item.fill == (on ? accent.fill : kit::colour_token::CLEAR));
             CHECK(item.text == (on ? accent.text : kit::colour_token::BODY_TEXT));
         };
-        // The defaults: Grid and Gizmos on, Bounds, Physics and Info off; 3D, perspective.
+        // The defaults: Grid, Icons and Gizmos on, Bounds, Physics and Info off; 3D, perspective.
         check_on(viewport_panel::TWO_D_KEY, false);
         check_on(viewport_panel::ORTHOGRAPHIC_KEY, false);
         check_on(viewport_panel::GRID_KEY, true);
         check_on(viewport_panel::BOUNDS_KEY, false);
         check_on(viewport_panel::PHYSICS_KEY, false);
+        check_on(viewport_panel::ICONS_KEY, true);
         check_on(viewport_panel::GIZMOS_KEY, true);
         check_on(viewport_panel::INFO_KEY, false);
         // Every flag turned over (as view.debug_draw sets them): the toggles follow.
@@ -2696,12 +2990,14 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         flags.grid = false;
         flags.bounds = true;
         flags.physics = true;
+        flags.icons = false;
         flags.gizmos = false;
         flags.info = true;
         draw_pinned(editor, panel, scope);
         check_on(viewport_panel::GRID_KEY, false);
         check_on(viewport_panel::BOUNDS_KEY, true);
         check_on(viewport_panel::PHYSICS_KEY, true);
+        check_on(viewport_panel::ICONS_KEY, false);
         check_on(viewport_panel::GIZMOS_KEY, false);
         check_on(viewport_panel::INFO_KEY, true);
         // 2D on: 2D lit; Orthographic on and disabled (always on in 2D), so no accent while disabled.
@@ -2879,10 +3175,11 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         // The debug-draw flags flip one by one, as view.debug_draw reports them.
         const editor_context::debug_draw_flags before = editor.context().debug_draw();
         // editor UX round 2, item 8: Info flips its flag as the others do.
-        const std::array<std::string_view, 5> flagKeys = {
+        const std::array<std::string_view, 6> flagKeys = {
             viewport_panel::GRID_KEY,
             viewport_panel::BOUNDS_KEY,
             viewport_panel::PHYSICS_KEY,
+            viewport_panel::ICONS_KEY,
             viewport_panel::GIZMOS_KEY,
             viewport_panel::INFO_KEY,
         };
@@ -2893,6 +3190,7 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         CHECK(editor.context().debug_draw().grid != before.grid);
         CHECK(editor.context().debug_draw().bounds != before.bounds);
         CHECK(editor.context().debug_draw().physics != before.physics);
+        CHECK(editor.context().debug_draw().icons != before.icons);
         CHECK(editor.context().debug_draw().gizmos != before.gizmos);
         CHECK(editor.context().debug_draw().info != before.info);
         // editor UX round 2, item 7: each toggle shows its flag: Gizmos clear once off, as Grid is, Bounds lit.

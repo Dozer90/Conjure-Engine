@@ -16,6 +16,7 @@
 #include "conjure/editor/editor_camera.h"
 #include "conjure/editor/kit/containers.h"
 #include "conjure/editor/kit/controls.h"
+#include "conjure/editor/kit/icons.h"
 #include "conjure/editor/kit/input.h"
 #include "conjure/editor/kit/kit_context.h"
 #include "conjure/editor/kit/paint.h"
@@ -181,6 +182,7 @@ namespace conjure::editor::ui {
         box_area area = {};
         u64 sceneGeneration = 0;
         bool drawn = false;
+        bool icons = false;
         std::vector<box_candidate> candidates = {};
         // What they were gathered at: the editor's revision, and play_controller's state changes and simulation frame.
         std::array<u64, 3> gatheredAt = {};
@@ -192,6 +194,7 @@ namespace conjure::editor::ui {
         std::vector<core::uuid> before = {};        // the selection there is
         core::uuid active = {};                     // and its active entity
         std::vector<core::uuid> selection = {};
+        std::vector<core::uuid> sortedPreview = {};
 
         [[nodiscard]] bool past_threshold(
           const math::vec2 &mouse,
@@ -977,6 +980,7 @@ namespace conjure::editor::ui {
         }
         // Under the gizmo: the game camera's frame and the selection's outlines, a box's while one is drawn.
         const bool dragging = mBox != nullptr || mGizmo.is_dragging();
+        mItems->project(editor_clip_from_world(context.camera(), mRectSize), context.debug_draw().icons);
         const std::optional<math::vec2> click = update_box(context, picture);
         draw_scene_marks(context, picture);
         // The picture was queued with the old selection. Pick after its marks, as the other tools do, so
@@ -1129,18 +1133,22 @@ namespace conjure::editor::ui {
         const box_mode mode = held_box_mode();
         const box_selection style = context.user_settings().boxSelection;
         const selection_set &selection = context.selection();
-        if (!gathers && view == mBox->view && mBox->area == mBox->found && mode == mBox->mode && style == mBox->style &&
+        if (!gathers && mBox->icons == context.debug_draw().icons && view == mBox->view &&
+            mBox->area == mBox->found && mode == mBox->mode && style == mBox->style &&
             selection.primary() == mBox->active && std::ranges::equal(selection.guids(), mBox->before)) {
             return std::nullopt;
         }
         mBox->view = view;
+        mBox->icons = context.debug_draw().icons;
         mBox->found = mBox->area;
         mBox->mode = mode;
         mBox->style = style;
         mBox->before.assign(selection.guids().begin(), selection.guids().end());
         mBox->active = selection.primary();
-        const std::vector<core::uuid> taken = box_select(mBox->candidates, view, mBox->area, style);
+        const auto taken = box_select(mBox->candidates, view, mBox->area, style, mItems->marks());
         mBox->selection = selection_after_box(selection, taken, mode);
+        mBox->sortedPreview = mBox->selection;
+        std::sort(mBox->sortedPreview.begin(), mBox->sortedPreview.end());
         return std::nullopt;
     }
 
@@ -1155,7 +1163,7 @@ namespace conjure::editor::ui {
         const std::vector<box_candidate> candidates = gather_box_candidates(context.scene());
         ++mBoxGathers;
         const std::vector<core::uuid> taken =
-          box_select(candidates, view, box->area, context.user_settings().boxSelection);
+          box_select(candidates, view, box->area, context.user_settings().boxSelection, mItems->marks());
         context.selection().set(selection_after_box(context.selection(), taken, mode));
         context.selection().rebuild(context.scene());
     }
@@ -1197,8 +1205,38 @@ namespace conjure::editor::ui {
         return mGizmo.draw(context, mRectMin, mRectSize, mCameraDrag != camera_drag::NONE);
     }
 
+    namespace {
+        constexpr f32 SCENE_ICON_SIZE = 24.0f;
+
+        [[nodiscard]] u8 light_channel(f32 value) {
+            const f32 linear = std::isfinite(value) ? std::clamp(value, 0.0f, 1.0f) : 0.0f;
+            const f32 encoded = linear <= 0.0031308f ? linear * 12.92f :
+              1.055f * std::pow(linear, 1.0f / 2.4f) - 0.055f;
+            return static_cast<u8>(std::round(encoded * 255.0f));
+        }
+
+        [[nodiscard]] theme_colour icon_ink(const scene_icon &icon, bool selected, const kit::token_set &tokens) {
+            theme_colour ink = tokens.colour(selected ? kit::colour_token::ACCENT : kit::colour_token::BODY_TEXT);
+            if (!selected && icon.tint) {
+                ink.r = light_channel(icon.tint->x);
+                ink.g = light_channel(icon.tint->y);
+                ink.b = light_channel(icon.tint->z);
+            }
+            if (!icon.active) {
+                ink.a = static_cast<u8>(ink.a / 2);
+            }
+            return ink;
+        }
+    }
+
     std::optional<core::uuid> viewport_panel::pick_target(editor_context &context, const math::vec2 &uv) {
         ++mPicks;
+        if (context.debug_draw().icons && kit::current() != nullptr) {
+            const auto hit = mItems->hit(uv, mRectSize, SCENE_ICON_SIZE * kit::require_kit().tokens().scale);
+            if (hit && !context.scene().find_guid(*hit).is_null()) {
+                return hit;
+            }
+        }
         core::json::document args = core::json::object({{"x", uv.x}, {"y", uv.y}});
         args.set("aspect", mRectSize.x / std::max(mRectSize.y, 1.0f));
         const auto result = support::run_command(context, "view.pick", std::move(args));
@@ -1297,6 +1335,9 @@ namespace conjure::editor::ui {
         }
         if (strip_toggle(PHYSICS_KEY, "view.physics", "Physics", flags.physics)) {
             flags.physics = !flags.physics;
+        }
+        if (strip_toggle(ICONS_KEY, "view.icons", "Icons", flags.icons)) {
+            flags.icons = !flags.icons;
         }
         if (strip_toggle(GIZMOS_KEY, "view.gizmos", "Gizmos", flags.gizmos)) {
             flags.gizmos = !flags.gizmos;
@@ -1418,6 +1459,18 @@ namespace conjure::editor::ui {
         const f32 border = context.play().is_editing() ? 0.0f : paint.tokens().px(kit::metric::OVERLINE);
         const kit::clip_scope clip(paint, picture.inset(border));
         draw_editor_overlays(context, picture);
+        const f32 diameter = SCENE_ICON_SIZE * paint.tokens().scale;
+        for (const auto &mark : mItems->marks()) {
+            const scene_icon &icon = mItems->icons()[mark.index];
+            const bool selected = is_drawing_box() ?
+              std::binary_search(mBox->sortedPreview.begin(), mBox->sortedPreview.end(), icon.guid) :
+              context.selection().contains(icon.guid);
+            const math::vec2 corner = picture.min + mark.uv * mRectSize - math::vec2(diameter * 0.5f);
+            (void) kit::require_kit().icons().draw(
+              *paint.draw_list(), icon.name, corner, diameter, icon_ink(icon, selected, paint.tokens()),
+              paint.tokens(), kit::icon_tint::CALLER
+            );
+        }
         if (context.debug_draw().gizmos) {
             draw_camera_frame(context, picture);
         }

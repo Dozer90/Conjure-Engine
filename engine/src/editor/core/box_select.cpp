@@ -58,8 +58,7 @@ namespace conjure::editor {
         /// which is an orthographic one.
         /// </summary>
         [[nodiscard]] bool box_minds_depth(const box_candidate &candidate, const math::mat4 &clipFromWorld) noexcept {
-            const bool flat = clipFromWorld[0][3] == 0.0f && clipFromWorld[1][3] == 0.0f && clipFromWorld[2][3] == 0.0f;
-            return candidate.drawn || !flat;
+            return candidate.drawn || scene_mark_uses_depth(clipFromWorld);
         }
 
         /// <summary>
@@ -276,7 +275,8 @@ namespace conjure::editor {
       std::span<const box_candidate> candidates,
       const box_view &view,
       const box_area &area,
-      box_selection style
+      box_selection style,
+      std::span<const scene_mark> marks
     ) {
         std::vector<core::uuid> taken = {};
         usize nearest = 0;
@@ -296,6 +296,26 @@ namespace conjure::editor {
                 }
             }
             taken.push_back(candidate.guid);
+        }
+        if (!marks.empty()) {
+            // At most one mark per object. Keep the geometry's stable order and primary rule.
+            auto geometry = taken;
+            std::sort(geometry.begin(), geometry.end());
+            const auto low = glm::min(area.from, area.to);
+            const auto high = glm::max(area.from, area.to);
+            for (const auto &mark : marks) {
+                if (mark.uv.x < low.x || mark.uv.y < low.y || mark.uv.x > high.x || mark.uv.y > high.y ||
+                  std::binary_search(geometry.begin(), geometry.end(), mark.guid)) {
+                    continue;
+                }
+                const math::vec2 away = (mark.uv - area.from) * math::vec2(view.aspect, 1.0f);
+                const f32 distance = glm::dot(away, away);
+                if (distance < nearestDistance) {
+                    nearestDistance = distance;
+                    nearest = taken.size();
+                }
+                taken.push_back(mark.guid);
+            }
         }
         if (!taken.empty()) {
             const auto active = taken.begin() + static_cast<std::ptrdiff_t>(nearest);

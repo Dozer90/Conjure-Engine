@@ -67,6 +67,19 @@ namespace conjure::editor {
         [[nodiscard]] bool operator==(const box_area &) const = default;
     };
 
+    // In an orthographic view marks live on the XY plane of the picture, even at the eye.
+    [[nodiscard]] inline bool scene_mark_uses_depth(const math::mat4 &clipFromWorld) noexcept {
+        return clipFromWorld[0][3] != 0.0f || clipFromWorld[1][3] != 0.0f || clipFromWorld[2][3] != 0.0f;
+    }
+
+    // Projected Scene icon, by reverse depth and index into the current drawing data.
+    struct scene_mark {
+        core::uuid guid = {};
+        math::vec2 uv = math::vec2(0.0f);
+        f32 depth = 0.0f;
+        usize index = 0;
+    };
+
     /// <summary>
     /// Whether the box takes the entity. INTERSECT: it meets an edge of the bounds, as seen, or holds them; bounds that
     /// fill the whole box do not count, so a background is not taken with everything drawn over it. ORIGIN: the origin
@@ -87,7 +100,8 @@ namespace conjure::editor {
       std::span<const box_candidate> candidates,
       const box_view &view,
       const box_area &area,
-      box_selection style
+      box_selection style,
+      std::span<const scene_mark> marks = {}
     );
 
     /// <summary>

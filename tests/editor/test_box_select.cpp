@@ -206,6 +206,24 @@ TEST_SUITE("editor/box_select") {
         }
     }
 
+    TEST_CASE("box_select - visible centres join the geometry once before Shift or Ctrl") {
+        const std::array shapes = {candidate(1, math::vec3(0.0f), math::vec3(0.1f))};
+        const core::uuid geometry = shapes.front().guid;
+        const core::uuid extra(2, 2);
+        const std::array marks = {
+          scene_mark{.guid = geometry, .uv = math::vec2(0.5f)},
+          scene_mark{.guid = extra, .uv = math::vec2(0.4f)},
+          scene_mark{.guid = core::uuid(3, 3), .uv = math::vec2(0.7f)},
+        };
+        const box_area area{math::vec2(0.4f), math::vec2(0.6f)};
+        const auto taken = box_select(shapes, flat_view(), area, box_selection::ENCOMPASS, marks);
+        CHECK(taken == std::vector{geometry, extra});
+        selection_set selection = {};
+        selection.set(std::array{geometry});
+        CHECK(selection_after_box(selection, taken, box_mode::TOGGLE) == std::vector{extra});
+        CHECK(selection_after_box(selection, taken, box_mode::ADD) == std::vector{extra, geometry});
+    }
+
     TEST_CASE("box_select - the one nearest to where the box began comes last") {
         const box_view view = flat_view();
         const math::vec3 small(0.2f);

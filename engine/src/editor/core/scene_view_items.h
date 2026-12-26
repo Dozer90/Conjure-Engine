@@ -1,5 +1,6 @@
 #pragma once
 
+#include "editor/core/box_select.h"
 #include "editor/core/overlay_shapes.h"
 
 #include "conjure/editor/picker.h"
@@ -9,6 +10,8 @@
 #include "conjure/ecs/component.h"
 
 #include <optional>
+#include <span>
+#include <string_view>
 #include <vector>
 
 namespace conjure::editor {
@@ -32,6 +35,14 @@ namespace conjure::editor {
       const math::mat4 &pose
     );
 
+    struct scene_icon {
+        core::uuid guid = {};
+        math::vec3 position = math::vec3(0.0f);
+        std::string_view name = {};
+        std::optional<math::vec3> tint = {};
+        bool active = true;
+    };
+
     // Scene-only scratch. Collect once before rendering and reuse for the picture's overlays.
     class scene_view_items {
         private:
@@ -42,9 +53,24 @@ namespace conjure::editor {
 
             std::vector<bound> mBounds = {};
             overlay_walk mWalk = {};
+            std::vector<scene_icon> mIcons = {};
+            std::vector<scene_mark> mMarks = {};
 
         public:
             void collect(editor_context &context, bool overlays = true);
+            void project(const math::mat4 &clipFromWorld, bool show);
+
+            [[nodiscard]] std::span<const scene_icon> icons() const noexcept {
+                return mIcons;
+            }
+
+            [[nodiscard]] std::span<const scene_mark> marks() const noexcept {
+                return mMarks;
+            }
+
+            [[nodiscard]] std::optional<core::uuid> hit(
+              const math::vec2 &uv, const math::vec2 &size, f32 diameter
+            ) const;
             [[nodiscard]] overlay_walk draw_bounds(const selection_set &selection, overlay_line_sink &sink) const;
     };
 

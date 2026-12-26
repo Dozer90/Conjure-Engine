@@ -3,10 +3,16 @@
 #include "conjure/editor/editor_context.h"
 #include "conjure/editor/selection_set.h"
 
+#include "conjure/core/string_id.h"
 #include "conjure/ecs/archetype.h"
+#include "conjure/ecs/component_registry.h"
 #include "conjure/ecs/world.h"
 #include "conjure/scene/components.h"
 #include "conjure/scene/scene.h"
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    #include "conjure/renderer/components.h"
+#endif
 
 #include <algorithm>
 #include <array>
@@ -34,15 +40,60 @@ namespace conjure::editor {
               glm::abs(math::vec3(pose[2])) * half.z;
             return math::vec3(pose * math::vec4(box.center(), 1.0f)) + reach * toward;
         }
+
+        [[nodiscard]] scene_icon icon_of(
+          const ecs::world &world,
+          ecs::entity entity,
+          const ecs::component_mask &mask,
+          const pick_components &ids,
+          ecs::component_id sound
+        ) {
+            scene_icon icon = {};
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+            if (ids.light.is_valid() && mask.test(ids.light)) {
+                const auto *lamp = static_cast<const renderer::light_component *>(world.get_raw(entity, ids.light));
+                if (lamp != nullptr) {
+                    switch (lamp->lightData.type) {
+                        case renderer::light_type::DIRECTIONAL:
+                            icon.name = "entity.light.directional";
+                            break;
+                        case renderer::light_type::POINT:
+                            icon.name = "entity.light.point";
+                            break;
+                        case renderer::light_type::SPOT:
+                            icon.name = "entity.light.spot";
+                            break;
+                    }
+                    icon.tint = lamp->lightData.colour;
+                    return icon;
+                }
+            }
+            if (ids.camera.is_valid() && mask.test(ids.camera)) {
+                icon.name = "entity.camera";
+                return icon;
+            }
+#else
+            (void) world;
+            (void) entity;
+            (void) ids;
+#endif
+            if (sound.is_valid() && mask.test(sound)) {
+                icon.name = "tile.sound";
+            }
+            return icon;
+        }
     }
 
     void scene_view_items::collect(editor_context &context, bool overlays) {
         mBounds.clear();
+        mIcons.clear();
+        mMarks.clear();
         mWalk = {};
         auto &camera = context.camera();
         const bool fit = context.current_view_mode() != editor_context::view_mode::TWO_D;
         const bool bounds = overlays && context.debug_draw().bounds;
-        if (!context.has_scene() || (!fit && !bounds)) {
+        const bool icons = overlays && context.debug_draw().icons;
+        if (!context.has_scene() || (!fit && !bounds && !icons)) {
             camera.fit_far(0.0);
             return;
         }
@@ -50,6 +101,8 @@ namespace conjure::editor {
         const auto &scene = context.scene();
         const auto &world = scene.world();
         const pick_components ids = overlay_pick_components(scene);
+        constexpr core::string_id SOUND("conjure.audio.audio_source");
+        const auto sound = icons ? world.registry().find(SOUND) : ecs::component_id{};
         const math::vec3 forward = camera.forward();
         const math::vec3 eye = camera.position();
         const math::vec3 toward =
@@ -104,7 +157,22 @@ namespace conjure::editor {
                 }
                 ++visited;
                 if (local != nullptr) {
-                    include(entity, mask, node.pose);
+                    const auto &pose = node.pose;
+                    if (icons) {
+                        auto icon = icon_of(world, entity, mask, ids, sound);
+                        if (!icon.name.empty()) {
+                            const auto guid = scene.guid_of(entity);
+                            if (guid) {
+                                icon.guid = *guid;
+                                icon.position = math::vec3(pose[3]);
+                                icon.active = scene.is_active(entity);
+                                mIcons.push_back(icon);
+                            }
+                        }
+                    }
+                    if (fit || bounds) {
+                        include(entity, mask, pose);
+                    }
                 }
                 node.remaining = mask.test(scene.ids().children) ? scene.tree().children_of(entity) :
                                                                    std::span<const ecs::entity>{};
@@ -125,7 +193,7 @@ namespace conjure::editor {
         }
         // A bulk spawn need not join the hierarchy. Only look for loose drawables when
         // the root walk left entities out, and never count a parentless root twice.
-        if (visited < world.entity_count()) {
+        if ((fit || bounds) && visited < world.entity_count()) {
             for (const auto *group : world.archetypes()) {
                 if (group == nullptr || !group->has(scene.ids().localTransform) || group->has(scene.ids().parent)) {
                     continue;
@@ -148,6 +216,44 @@ namespace conjure::editor {
             }
         }
         camera.fit_far(depth);
+    }
+
+    void scene_view_items::project(const math::mat4 &clipFromWorld, bool show) {
+        mMarks.clear();
+        if (!show) {
+            return;
+        }
+        const bool clipDepth = scene_mark_uses_depth(clipFromWorld);
+        for (usize index = 0; index < mIcons.size(); ++index) {
+            const scene_icon &icon = mIcons[index];
+            const math::vec4 clip = clipFromWorld * math::vec4(icon.position, 1.0f);
+            if (!(clip.w > 1.0e-6f && std::isfinite(clip.w) &&
+              std::abs(clip.x) <= clip.w && std::abs(clip.y) <= clip.w)) {
+                continue;
+            }
+            const f32 depth = clip.z / clip.w;
+            if (!std::isfinite(depth) || (clipDepth && (clip.z < 0.0f || clip.z > clip.w))) {
+                continue;
+            }
+            const math::vec2 uv = math::vec2(clip.x, -clip.y) * (0.5f / clip.w) + math::vec2(0.5f);
+            mMarks.push_back({icon.guid, uv, depth, index});
+        }
+        // Paint back to front in reverse Z. The hit test reads the same order backwards.
+        std::sort(mMarks.begin(), mMarks.end(), [](const scene_mark &a, const scene_mark &b) {
+            return a.depth == b.depth ? a.guid > b.guid : a.depth < b.depth;
+        });
+    }
+
+    std::optional<core::uuid> scene_view_items::hit(
+      const math::vec2 &uv, const math::vec2 &size, f32 diameter
+    ) const {
+        for (auto it = mMarks.rbegin(); it != mMarks.rend(); ++it) {
+            const auto offset = glm::abs((uv - it->uv) * size);
+            if (std::max(offset.x, offset.y) <= diameter * 0.5f) {
+                return it->guid;
+            }
+        }
+        return std::nullopt;
     }
 
     overlay_walk scene_view_items::draw_bounds(const selection_set &selection, overlay_line_sink &sink) const {

@@ -859,14 +859,18 @@ The shell after editor UX round 2 (2026-12-09):
   The switch does not affect 2D, ambient occlusion, cameras without post-processing or render.resolved_settings.
 - Scene right clicks share the Hierarchy row menu and the left button's pick. Releasing over empty space
   offers Create empty at the asset drop point. Hold right in 3D to look around and fly with WASD and E/Q.
+  Shift triples speed. The wheel scales it by 1.2 per notch, with the speed saved on release under
+  `.conjure/editor_camera.json`. Hold Alt and drag with the left button to orbit.
   The automatic 3D far plane follows the scene from 1,000 to 65,504 m. An explicit far plane takes priority.
   `view.get_camera` reports `autoFar`. Sending a numeric far fixes it, and null restores fitting.
   A parent-first walk also gathers visible Bounds candidates. Loose sprites and meshes contribute
   their local poses even outside the hierarchy. Game cameras keep their own planes. Flying leaves
   the editing depth for 2D unchanged. The perspective grid scales with height as well as range.
   The kit provides the Scene light marks (sun, bulb and cone) and the Icons switch as original SVG paths.
-  Shift triples speed. The wheel scales it by 1.2 per notch, with the speed saved on release under
-  `.conjure/editor_camera.json`. Alt and left drag orbits. Dragging keeps look or 2D pan, even on returning to
+  Icons starts on each session. Lights, cameras and audio sources get one 24 px mark per object in
+  that order of preference. Handles have first choice, then the nearest mark, then the ordinary picker.
+  A Scene box also takes visible icon centres. The protocol's picking and box commands stay geometric.
+  Dragging keeps look or 2D pan, even on returning to
   the press position. Dismissal leaves the selection in place. Rename opens the Hierarchy.
 - Hierarchy Add selects the child it creates under the live primary selection, or a new root if there is
   no live primary. Both Delete actions skip missing members of the selection. The row menu and Ctrl+D

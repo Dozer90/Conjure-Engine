@@ -263,6 +263,7 @@ namespace conjure::editor::support {
         core::json::document debug_json(const editor_context::debug_draw_flags &flags) {
             return core::json::object({
               {"physics", flags.physics},
+              {"icons", flags.icons},
               {"bounds", flags.bounds},
               {"grid", flags.grid},
               {"gizmos", flags.gizmos},
@@ -279,6 +280,9 @@ namespace conjure::editor::support {
             const core::json::value &args = invocation.args;
             if (args.contains("physics")) {
                 flags.physics = bool_or(args, "physics", flags.physics);
+            }
+            if (args.contains("icons")) {
+                flags.icons = bool_or(args, "icons", flags.icons);
             }
             if (args.contains("bounds")) {
                 flags.bounds = bool_or(args, "bounds", flags.bounds);
@@ -454,12 +458,15 @@ namespace conjure::editor::support {
             "view.debug_draw",
             "Toggles the Scene view's own overlays, drawn in the Scene panel alone, never in the Game view, a game "
             "or any screenshot (the editor camera's included): the collision shapes (physics), each entity's bounds, "
-            "the grid, the gizmos (the transform gizmo and the game camera's frame; the selection outline stays) "
-            "and the info readouts (the stats card and the cursor chip). Grid and gizmos start on, the rest off; "
+            "the grid, icons for lights, cameras and sound sources, the gizmos (the transform gizmo and the game "
+            "camera's frame; the selection outline stays) and the info readouts (the stats card and the cursor chip). "
+            "Grid, icons and gizmos start on, the rest off; "
             "only the flags given change. NOT_AVAILABLE headless without --offscreen.",
             R"({"type":"object","properties":{"physics":{"type":"boolean"},"bounds":{"type":"boolean"},)"
+            R"("icons":{"type":"boolean"},)"
             R"("grid":{"type":"boolean"},"gizmos":{"type":"boolean"},"info":{"type":"boolean"}}})",
             R"({"type":"object","properties":{"physics":{"type":"boolean"},"bounds":{"type":"boolean"},)"
+            R"("icons":{"type":"boolean"},)"
             R"("grid":{"type":"boolean"},"gizmos":{"type":"boolean"},"info":{"type":"boolean"}}})",
             command_flags::NONE,
             &view_debug_draw

@@ -196,7 +196,7 @@ TEST_SUITE("editor/commands_view") {
         application.shutdown();
     }
 
-    TEST_CASE("view.debug_draw - grid, bounds, physics and info each set alone, the reply holding the five flags") {
+    TEST_CASE("view.debug_draw - grid, bounds, physics, icons and info each set alone, the reply holding six flags") {
         testing::log_capture log = {};
         engine::application_desc desc = {};
         desc.config = engine::engine_config::headless_defaults();
@@ -210,8 +210,10 @@ TEST_SUITE("editor/commands_view") {
         };
         editor_context::debug_draw_flags &flags = context.debug_draw();
         // editor UX round 2, item 8: info is one of the flags, set alone as the others are.
-        const std::array<flag_case, 4> cases = {{
+        CHECK(flags.icons);
+        const std::array<flag_case, 5> cases = {{
             {"physics", &flags.physics},
+            {"icons", &flags.icons},
             {"bounds", &flags.bounds},
             {"grid", &flags.grid},
             {"info", &flags.info},
@@ -225,7 +227,7 @@ TEST_SUITE("editor/commands_view") {
             CHECK(reply.ok);
             CHECK(*entry.flag == wanted);
             CHECK(reply.result.root()[entry.name].as_bool() == wanted);
-            // The others are as they were, and the reply carries all five.
+            // The others are as they were, and the reply carries all six.
             for (const flag_case &other : cases) {
                 if (other.flag != entry.flag) {
                     CHECK(reply.result.root()[other.name].as_bool() == *other.flag);
@@ -293,6 +295,13 @@ TEST_SUITE("editor/commands_view") {
         CHECK(editor.fail("view.debug_draw", core::json::object({{"info", true}})) ==
           protocol_error_code::NOT_AVAILABLE);
         CHECK_FALSE(editor.context().debug_draw().info);
+    }
+
+    TEST_CASE("view.debug_draw - a headless session without a viewport cannot change Icons") {
+        editor_test::headless_editor editor = {};
+        CHECK(editor.fail("view.debug_draw", core::json::object({{"icons", false}})) ==
+          protocol_error_code::NOT_AVAILABLE);
+        CHECK(editor.context().debug_draw().icons);
     }
 
     TEST_CASE("view.debug_draw - without a viewport the gizmos flag is NOT_AVAILABLE too") {

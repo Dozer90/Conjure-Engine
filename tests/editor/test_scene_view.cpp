@@ -291,6 +291,35 @@ TEST_SUITE("editor/scene_view") {
         CHECK(context.camera().far_plane() == 1000.0f);
     }
 
+    TEST_CASE("scene_view_items - a nested mark projects and picks at its rendered origin") {
+        editor_test::headless_editor editor = {};
+        const auto tip = scene_view_scaled_tip(editor);
+        auto &context = editor.context();
+        const auto guid = editor.scene().guid_of(tip);
+        REQUIRE(guid.has_value());
+        (void) editor.ok("component.add", core::json::object({{"entity", guid->to_string()}, {"type", "light"}}));
+        editor.pump(2);
+        const auto &world = editor.scene().world();
+        const auto matrix = CONJURE_REQUIRE_NOT_NULL(world.get<scene::render_world_transform>(tip)).matrix;
+        scene_view_items items = {};
+        items.collect(context);
+        REQUIRE(items.icons().size() == 1);
+        CONJURE_CHECK_APPROX(items.icons().front().position, math::vec3(matrix[3]));
+        const auto clipFromWorld = context.camera().projection_matrix(1.0f) * context.camera().view_matrix();
+        items.project(clipFromWorld, true);
+        REQUIRE(items.marks().size() == 1);
+        const auto clip = clipFromWorld * matrix[3];
+        const math::vec2 uv(0.5f + 0.5f * clip.x / clip.w, 0.5f - 0.5f * clip.y / clip.w);
+        CONJURE_CHECK_APPROX(items.marks().front().uv, uv);
+        CHECK(items.hit(uv, math::vec2(800.0f), 24.0f) == guid);
+        context.camera().set_planes(0.1f, 4000.0f);
+        items.project(context.camera().projection_matrix(1.0f) * context.camera().view_matrix(), true);
+        CHECK(items.marks().empty());
+        context.camera().set_planes(5100.0f, 6000.0f);
+        items.project(context.camera().projection_matrix(1.0f) * context.camera().view_matrix(), true);
+        CHECK(items.marks().empty());
+    }
+
     TEST_CASE("screenshot_view - a headless editor camera reaches distant objects without a panel") {
         editor_test::headless_editor editor = {};
         const auto guid = editor.create_entity("Far");
