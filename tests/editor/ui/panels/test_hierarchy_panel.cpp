@@ -2211,28 +2211,29 @@ TEST_SUITE("editor/ui/panels/hierarchy_panel") {
             const auto pose = editor.scene().local_transform_of(children.front());
             REQUIRE(pose.has_value());
             CHECK(pose->position == math::vec3(0.0f));
-            return;
         }
-        right_click(editor, panel, scope, row_point(sceneName));
-        f32 height = 0.0f;
-        SUBCASE("sprite") {
-            choose(editor, panel, scope, "Sprite");
-            height = 0.5f;
+        SUBCASE("scene row") {
+            right_click(editor, panel, scope, row_point(sceneName));
+            f32 height = 0.0f;
+            SUBCASE("sprite") {
+                choose(editor, panel, scope, "Sprite");
+                height = 0.5f;
+            }
+            SUBCASE("point light") {
+                choose(editor, panel, scope, "Light");
+                choose(editor, panel, scope, "Point");
+                height = 2.0f;
+            }
+            SUBCASE("spot light") {
+                choose(editor, panel, scope, "Light");
+                choose(editor, panel, scope, "Spot");
+                height = 2.0f;
+            }
+            REQUIRE(editor.scene().roots().size() == 2);
+            const auto pose = editor.scene().local_transform_of(editor.scene().roots().back().entity);
+            REQUIRE(pose.has_value());
+            CHECK(pose->position == math::vec3(0.0f, height, 0.0f));
         }
-        SUBCASE("point light") {
-            choose(editor, panel, scope, "Light");
-            choose(editor, panel, scope, "Point");
-            height = 2.0f;
-        }
-        SUBCASE("spot light") {
-            choose(editor, panel, scope, "Light");
-            choose(editor, panel, scope, "Spot");
-            height = 2.0f;
-        }
-        REQUIRE(editor.scene().roots().size() == 2);
-        const auto pose = editor.scene().local_transform_of(editor.scene().roots().back().entity);
-        REQUIRE(pose.has_value());
-        CHECK(pose->position == math::vec3(0.0f, height, 0.0f));
     }
 
     TEST_CASE("hierarchy_panel - Create on a row parents a kind and the scene row makes a root") {
