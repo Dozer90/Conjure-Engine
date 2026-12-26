@@ -107,10 +107,21 @@ namespace conjure::editor::ui {
             return guid.has_value() ? guid->to_string() : std::string("");
         }
 
-        void hierarchy_panel_destroy_selection(editor_context &context) {
+        void hierarchy_panel_destroy_selection(editor_context &context, core::uuid menuTarget = {}) {
+            // Keep the menu's fallback for an empty selection. If a game removed the entire selection, never
+            // redirect the delete to a different entity. One dead guid would also reject a whole mixed selection.
+            selection_set &selection = context.selection();
+            const bool useMenuTarget = selection.empty() && !menuTarget.is_null();
+            selection.rebuild(context.scene());
+            if (selection.empty() && !useMenuTarget) {
+                return;
+            }
             core::json::document guids = core::json::document::array();
-            for (const core::uuid &guid : context.selection().guids()) {
+            for (const core::uuid &guid : selection.guids()) {
                 guids.push_back(guid.to_string());
+            }
+            if (useMenuTarget) {
+                guids.push_back(menuTarget.to_string());
             }
             support::fire_command(context, "entity.destroy_many", core::json::object({{"entities", guids}}));
         }
@@ -199,12 +210,7 @@ namespace conjure::editor::ui {
             // entity under the primary selection, or at the root. Disabled while there is no scene to add to.
             const kit::disabled_scope noScene(!context.has_scene());
             if (shell.header_action(ADD_KEY, "action.add", "Add an entity") && context.has_scene()) {
-                core::json::document args = core::json::object({{"name", "Entity"}});
-                const core::uuid primary = context.selection().primary();
-                if (!primary.is_null()) {
-                    args.set("parent", primary.to_string());
-                }
-                support::fire_command(context, "entity.create", std::move(args));
+                add_entity(context);
             }
         }
         if (!context.has_scene()) {
@@ -290,6 +296,29 @@ namespace conjure::editor::ui {
     /*===========================================================================*/
     /*===========================================================================*/
     // Drawing
+
+    void hierarchy_panel::add_entity(editor_context &context) {
+        // A script can destroy the primary without changing the editor selection. Rebuilding first would promote
+        // some other selected entity to parent. Only the original primary can be the parent.
+        scene::scene &scene = context.scene();
+        const core::uuid primary = context.selection().primary();
+        const ecs::entity parent = scene.find_guid(primary);
+        const bool hasParent = !parent.is_null() && scene.contains(parent);
+        core::json::document args = core::json::object({{"name", "Entity"}});
+        if (hasParent) {
+            args.set("parent", primary.to_string());
+        }
+        const auto created = support::run_command(context, "entity.create", std::move(args));
+        if (hasParent || !created.has_value()) {
+            return;
+        }
+        const auto guid = core::uuid::parse(created.value().root()["guid"].as_string());
+        if (guid.has_value()) {
+            select_row(context, scene.find_guid(*guid), false);
+            // The new root can be below the visible rows. Reveal it as for a selection made outside the tree.
+            mSelectedHere = false;
+        }
+    }
 
     void hierarchy_panel::draw_filter() {
         // The field shows the cache's filter, whoever set it (Clear filter, an agent through the cache), and copies
@@ -532,7 +561,7 @@ namespace conjure::editor::ui {
             return;
         }
         const ecs::entity entity = scene.find_guid(mMenuGuid);
-        if (entity.is_null()) {
+        if (entity.is_null() || !scene.contains(entity)) {
             // Its entity went while the menu was up (an agent's edit): the menu goes with it.
             kit::close_current_popup();
             return;
@@ -568,14 +597,7 @@ namespace conjure::editor::ui {
         }
         kit::menu_separator();
         if (kit::menu_item(DELETE_ITEM, {.label = "Delete", .shortcut = "Del"})) {
-            core::json::document guids = core::json::document::array();
-            for (const core::uuid &selected : context.selection().guids()) {
-                guids.push_back(selected.to_string());
-            }
-            if (guids.root().size() == 0) {
-                guids.push_back(guid);
-            }
-            support::fire_command(context, "entity.destroy_many", core::json::object({{"entities", guids}}));
+            hierarchy_panel_destroy_selection(context, mMenuGuid);
         }
     }
 
@@ -711,8 +733,8 @@ namespace conjure::editor::ui {
                 return;
             }
             mMenuGuid = *guid;
-            // The menu acts on the selection (Delete): the row it opened on joins it when it was not in it.
-            if (!context.selection().contains(entity)) {
+            // The selection's row bits use entity indices. A new object can reuse a selected object's index.
+            if (!context.selection().contains(*guid)) {
                 select_row(context, entity, false);
             }
         }

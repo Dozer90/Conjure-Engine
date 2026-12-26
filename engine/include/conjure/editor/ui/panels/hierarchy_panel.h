@@ -18,7 +18,7 @@
 #include <string_view>
 
 // The scene tree (docs/design/04_editor.md D11, docs/design/04b_editor_widget_kit.md 3.16.3), drawn with the widget kit
-// alone: the header's Add action (an entity under the primary selection, or a root; disabled without a scene), a
+// alone: the header's Add action (a child of the live primary or a new selected root, disabled without a scene), a
 // filter field in a band of its own as the mockup draws it (28 px tall, 8 below the header and 6 above the tree, no
 // rule under it), a keyed kit::tree_view of hierarchy_cache's rows under the scene's own heading row, and a footer
 // counting the scene's entities and the selection.
@@ -179,6 +179,7 @@ namespace conjure::editor::ui {
             }
 
         private:
+            void add_entity(editor_context &context);
             void draw_filter();
             void draw_tree(editor_context &context);
             void draw_rows(editor_context &context, kit::tree_view_events &events, bool &keys);

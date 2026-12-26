@@ -439,6 +439,128 @@ TEST_SUITE("editor/ui/panels/hierarchy_panel") {
         CHECK(editor.scene().roots().size() == roots + 1);
     }
 
+    TEST_CASE("regression - #282 Hierarchy Add selects a new root when the parent disappears during Play") {
+        editor_test::headless_editor editor = {};
+        const std::string other = editor.create_entity("Other");
+        const std::string parent = editor.create_entity("Parent");
+        select(editor, parent);
+        (void) editor.ok("play.start");
+        hierarchy_panel panel = {};
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        selection_set &selection = editor.context().selection();
+        SUBCASE("the game destroys the primary outside the editor's commands") {
+            CONJURE_REQUIRE_OK(editor.scene().destroy_now(entity_of(editor, parent)));
+            REQUIRE(selection.primary().to_string() == parent);
+        }
+        SUBCASE("a surviving selection must not silently become the parent") {
+            (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({other, parent})}}));
+            CONJURE_REQUIRE_OK(editor.scene().destroy_now(entity_of(editor, parent)));
+            REQUIRE(selection.primary().to_string() == parent);
+            REQUIRE(selection.size() == 2);
+        }
+        SUBCASE("an editor delete has already cleared the selection") {
+            (void) editor.ok("entity.destroy", core::json::object({{"entity", parent}}));
+            REQUIRE(selection.empty());
+        }
+        SUBCASE("a live primary still gets a child") {
+            choose(editor, panel, scope, hierarchy_panel::ADD_KEY);
+            CHECK(editor.scene().tree().children_of(entity_of(editor, parent)).size() == 1);
+            CHECK(editor.scene().roots().size() == 2);
+            (void) editor.ok("play.stop");
+            CHECK(editor.scene().tree().children_of(entity_of(editor, parent)).empty());
+            return;
+        }
+        const testing::log_capture logs;
+        choose(editor, panel, scope, hierarchy_panel::ADD_KEY);
+        CHECK_FALSE(logs.contains(core::log_level::WARN, "ui: entity.create failed"));
+        REQUIRE(editor.scene().roots().size() == 2);
+        REQUIRE(selection.size() == 1);
+        const core::uuid added = selection.primary();
+        const ecs::entity root = editor.scene().find_guid(added);
+        REQUIRE_FALSE(root.is_null());
+        CHECK(editor.scene().name_of(root).view() == "Entity");
+        CHECK(editor.scene().tree().parent_of(root).is_null());
+        CHECK(selection.contains(root));
+        const auto row = panel.cache().find_row(root);
+        REQUIRE(row.has_value());
+        CHECK(has_flag(panel.cache().rows()[*row].flags, hierarchy_row_flags::SELECTED));
+        (void) editor.ok("play.stop");
+        CHECK(editor.scene().find_guid(added).is_null());
+        CHECK_FALSE(entity_of(editor, parent).is_null());
+        CHECK(selection.primary().to_string() == parent);
+    }
+
+    TEST_CASE("regression - #282 Hierarchy Delete targets only live members of the selection") {
+        editor_test::headless_editor editor = {};
+        const std::string live = editor.create_entity("Live");
+        const std::string gone = editor.create_entity("Gone");
+        const std::string other = editor.create_entity("Other");
+        (void) editor.ok("play.start");
+        hierarchy_panel panel = {};
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        click(editor, panel, scope, row_point("Live"));
+        (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({live, gone})}}));
+        const ecs::entity old = entity_of(editor, gone);
+        const testing::log_capture logs;
+        SUBCASE("the tree has the keyboard") {
+            CONJURE_REQUIRE_OK(editor.scene().destroy_now(old));
+            press(editor, panel, scope, ImGuiKey_Delete);
+        }
+        SUBCASE("the game destroys another selected object while the menu is open") {
+            right_click(editor, panel, scope, row_point("Live"));
+            REQUIRE(editor.context().selection().size() == 2);
+            CONJURE_REQUIRE_OK(editor.scene().destroy_now(old));
+            choose(editor, panel, scope, "delete");
+        }
+        SUBCASE("the menu keeps its row as the fallback for an explicitly cleared selection") {
+            right_click(editor, panel, scope, row_point("Live"));
+            (void) editor.ok("selection.clear");
+            choose(editor, panel, scope, "delete");
+            CHECK_FALSE(entity_of(editor, gone).is_null());
+        }
+        SUBCASE("a missing selection must not redirect Delete to another row") {
+            right_click(editor, panel, scope, row_point("Live"));
+            select(editor, gone);
+            CONJURE_REQUIRE_OK(editor.scene().destroy_now(old));
+            choose(editor, panel, scope, "delete");
+            CHECK_FALSE(logs.contains(core::log_level::WARN, "ui: entity.destroy_many failed"));
+            CHECK_FALSE(entity_of(editor, live).is_null());
+            CHECK(editor.context().selection().empty());
+            return;
+        }
+        SUBCASE("a stale primary alone gives neither Rename nor Delete a target") {
+            select(editor, gone);
+            CONJURE_REQUIRE_OK(editor.scene().destroy_now(old));
+            press(editor, panel, scope, ImGuiKey_F2);
+            CHECK_FALSE(panel.is_renaming());
+            press(editor, panel, scope, ImGuiKey_Delete);
+            CHECK_FALSE(logs.contains(core::log_level::WARN, "ui: entity.destroy_many failed"));
+            CHECK_FALSE(entity_of(editor, live).is_null());
+            CHECK(editor.context().selection().empty());
+            return;
+        }
+        SUBCASE("right clicking a new object in a reused slot selects that object alone") {
+            CONJURE_REQUIRE_OK(editor.scene().destroy_now(old));
+            const std::string fresh = editor.create_entity("Fresh");
+            REQUIRE(entity_of(editor, fresh).index == old.index);
+            frames(editor, panel, scope, 2);
+            right_click(editor, panel, scope, row_point("Fresh"));
+            REQUIRE(editor.context().selection().primary().to_string() == fresh);
+            choose(editor, panel, scope, "delete");
+            CHECK(entity_of(editor, fresh).is_null());
+            CHECK_FALSE(entity_of(editor, live).is_null());
+            return;
+        }
+        CHECK_FALSE(logs.contains(core::log_level::WARN, "ui: entity.destroy_many failed"));
+        CHECK(entity_of(editor, live).is_null());
+        CHECK_FALSE(entity_of(editor, other).is_null());
+        CHECK(editor.context().selection().empty());
+    }
+
     TEST_CASE("hierarchy_panel - without a scene its add action is disabled and adds nothing") {
         editor_test::headless_editor_options options = {};
         options.withScene = false;
