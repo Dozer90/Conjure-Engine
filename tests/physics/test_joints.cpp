@@ -216,6 +216,91 @@ TEST_SUITE("physics/joints") {
         CHECK(f.position_of(load).y < -0.001f);
     }
 
+    TEST_CASE("joint - a speed motor wakes a resting wheel and turns about its local axis in radians per second") {
+        for_each_job_mode([](core::jobs::job_system &jobs) {
+            physics_fixture f(jobs);
+            const auto wheel = f.spawn_box(math::vec3(0.0f));
+            CONJURE_REQUIRE_NOT_NULL(f.world.get<physics::rigid_body>(wheel)).flags |=
+              physics::rigid_body_flags::START_ASLEEP;
+            physics::joint hub = {};
+            hub.drive = physics::joint_drive::SPEED;
+            hub.axis = math::vec3(2.0f, 0.0f, 0.0f);
+            hub.angularSpeed = 6.0f;
+            CONJURE_REQUIRE_OK(f.world.add<physics::joint>(wheel, hub));
+            f.run_steps(10);
+            CHECK_FALSE(f.physics.is_sleeping(wheel));
+            const auto spin = [&]() {
+                return CONJURE_REQUIRE_NOT_NULL(f.world.get<const physics::rigid_body>(wheel)).angularVelocity.x;
+            };
+            CHECK(std::abs(spin() - 6.0f) < 0.05f);
+            hub.angularSpeed = -3.0f;
+            hub.maxForce = 0.01f;
+            CONJURE_REQUIRE_OK(f.world.set<physics::joint>(wheel, hub));
+            f.run_steps(12);
+            CHECK(spin() > 5.0f);
+            hub.maxForce = 0.0f;
+            CONJURE_REQUIRE_OK(f.world.set<physics::joint>(wheel, hub));
+            f.run_steps(12);
+            CHECK(std::abs(spin() + 3.0f) < 0.05f);
+        });
+    }
+
+    TEST_CASE("joint - a slider lifts fifty kilograms between stops and reverses without rebasing") {
+        for_each_job_mode([](core::jobs::job_system &jobs) {
+            physics_fixture f(jobs);
+            const auto lift = f.spawn_box(math::vec3(0.0f));
+            CONJURE_REQUIRE_NOT_NULL(f.world.get<physics::rigid_body>(lift)).mass = 50.0f;
+            physics::joint rail = {};
+            rail.kind = physics::joint_kind::SLIDER;
+            rail.drive = physics::joint_drive::SPEED;
+            rail.speed = 1.0f;
+            rail.limits = true;
+            rail.maximumTravel = 2.0f;
+            CHECK(rail.maxForce == 0.0f);
+            CHECK(rail.minimumTravel == 0.0f);
+            CONJURE_REQUIRE_OK(f.world.add<physics::joint>(lift, rail));
+            CONJURE_REQUIRE_OK(f.physics.add_impulse(lift, math::vec3(40.0f, 0.0f, 5.0f)));
+            f.run_steps(60);
+            CHECK(glm::length(f.position_of(lift) - math::vec3(0.0f, 1.0f, 0.0f)) < 0.05f);
+            f.run_steps(100);
+            CHECK(std::abs(f.position_of(lift).y - 2.0f) < 0.05f);
+            rail.speed = -1.0f;
+            CONJURE_REQUIRE_OK(f.world.set<physics::joint>(lift, rail));
+            f.run_steps(45);
+            CHECK(std::abs(f.position_of(lift).y - 1.25f) < 0.06f);
+            rail.speed = 1.0f;
+            rail.maxForce = 100.0f;
+            CONJURE_REQUIRE_OK(f.world.set<physics::joint>(lift, rail));
+            f.run_steps(60);
+            CHECK(std::abs(f.position_of(lift).y) < 0.05f);
+        });
+    }
+
+    TEST_CASE("joint - a drawer spring returns to its initial position and unsafe rail settings are invalid") {
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs);
+        const auto drawer = f.spawn_box(math::vec3(0.0f));
+        physics::joint rail = {};
+        rail.kind = physics::joint_kind::SLIDER;
+        rail.axis = math::vec3(1.0f, 0.0f, 0.0f);
+        rail.drive = physics::joint_drive::SPRING;
+        CONJURE_REQUIRE_OK(f.world.add<physics::joint>(drawer, rail));
+        CONJURE_REQUIRE_OK(f.physics.add_impulse(drawer, math::vec3(5.0f, 0.0f, 0.0f)));
+        f.run_steps(6);
+        CHECK(f.position_of(drawer).x > 0.05f);
+        f.run_steps(90);
+        CHECK(glm::length(f.position_of(drawer)) < 0.01f);
+        rail.minimumTravel = 0.5f;
+        CHECK_FALSE(rail.valid());
+        rail.minimumTravel = -1.0f;
+        rail.maximumTravel = -0.5f;
+        CHECK_FALSE(rail.valid());
+        rail.maximumTravel = 0.5f;
+        CHECK(rail.valid());
+        rail.speed = 1.0e30f;
+        CHECK_FALSE(rail.valid());
+    }
+
     TEST_CASE("joint - world hinge holds its scaled pivot and releases on switch off") {
         for_each_job_mode([](core::jobs::job_system &jobs) {
             physics_fixture f(jobs);

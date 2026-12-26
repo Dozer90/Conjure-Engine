@@ -2172,6 +2172,34 @@ TEST_SUITE("editor/ui/property_drawer") {
         CHECK(object.root()["verticalFovRadians"].as_f64() == doctest::Approx(0.01));
     }
 
+    TEST_CASE("property_drawer_registry - speed and travel rows use only the selected joint kind") {
+        core::reflect::type_info type = {};
+        type.name = "conjure.physics.joint";
+        type.fields = {
+            angle_field("angularSpeed", field_kind::F32, field_unit::RADIANS),
+            float_field("speed", field_kind::F32),
+            float_field("maximumTravel", field_kind::F32),
+        };
+        auto data = core::json::object({
+          {"kind", "HINGE"}, {"drive", "SPEED"}, {"limits", true},
+          {"speed", 3.0}, {"angularSpeed", 1.0}, {"maximumTravel", 7.0},
+        });
+        property_drawer_registry registry = {};
+        kit_test::kit_test_frame frame;
+        const section_body draw = [&](kit::property_section &section) {
+            CHECK_FALSE(registry.draw_object(type, data, false, section));
+        };
+        (void) frame_of(frame, draw);
+        CHECK(number_texts(frame).size() == 1);
+        data.set("kind", "SLIDER");
+        (void) frame_of(frame, draw);
+        CHECK(number_texts(frame).size() == 2);
+        data.set("drive", "OFF");
+        data.set("limits", false);
+        (void) frame_of(frame, draw);
+        CHECK(number_texts(frame).empty());
+    }
+
     TEST_CASE("property_drawer_registry - joint rows follow the drive and limits without editing hidden values") {
         core::reflect::type_info type = {};
         type.name = "conjure.physics.joint";

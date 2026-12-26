@@ -13,6 +13,7 @@
 #include <Jolt/Physics/Body/BodyInterface.h>
 #include <Jolt/Physics/Collision/Shape/ScaledShape.h>
 #include <Jolt/Physics/Constraints/HingeConstraint.h>
+#include <Jolt/Physics/Constraints/SliderConstraint.h>
 
 #include <algorithm>
 #include <cmath>
@@ -55,6 +56,7 @@ namespace {
         motor.mSpringSettings.mDamping = value.damping;
         if (value.maxForce > 0.0f) {
             motor.SetTorqueLimit(value.maxForce);
+            motor.SetForceLimit(value.maxForce);
         }
     }
 
@@ -106,6 +108,35 @@ namespace {
         if (link.authored.drive == joint_drive::SPRING) {
             result->SetTargetAngle(0.0f);
             result->SetMotorState(JPH::EMotorState::Position);
+        } else if (link.authored.drive == joint_drive::SPEED) {
+            result->SetTargetAngularVelocity(link.authored.angularSpeed);
+            result->SetMotorState(JPH::EMotorState::Velocity);
+        }
+        return result;
+    }
+
+    [[nodiscard]] JPH::TwoBodyConstraint *make_slider(joint_record &link, JPH::Body &a, JPH::Body &b) {
+        const auto frame = frame_of(link, a, b);
+        JPH::SliderConstraintSettings rail = {};
+        rail.mSpace = JPH::EConstraintSpace::LocalToBodyCOM;
+        rail.mPoint1 = joint_point(b, joint_scale(b) * link.pivot);
+        rail.mSliderAxis1 = jolt::to_jolt(link.axis);
+        rail.mNormalAxis1 = jolt::to_jolt(link.normal);
+        rail.mPoint2 = joint_point(a, frame.pivot);
+        rail.mSliderAxis2 = jolt::to_jolt(frame.axis);
+        rail.mNormalAxis2 = jolt::to_jolt(frame.normal);
+        if (link.authored.limits) {
+            rail.mLimitsMin = link.authored.minimumTravel;
+            rail.mLimitsMax = link.authored.maximumTravel;
+        }
+        tune_drive(rail.mMotorSettings, link.authored);
+        auto *result = static_cast<JPH::SliderConstraint *>(rail.Create(b, a));
+        if (link.authored.drive == joint_drive::SPRING) {
+            result->SetTargetPosition(0.0f);
+            result->SetMotorState(JPH::EMotorState::Position);
+        } else if (link.authored.drive == joint_drive::SPEED) {
+            result->SetTargetVelocity(link.authored.speed);
+            result->SetMotorState(JPH::EMotorState::Velocity);
         }
         return result;
     }
@@ -148,7 +179,10 @@ bool joint::valid() const noexcept {
       minimumAngle >= -3.14159265f && minimumAngle <= 0.0f && maximumAngle >= 0.0f &&
       maximumAngle <= 3.14159265f && minimumAngle < maximumAngle &&
       frequency >= 0.01f && frequency <= 1000.0f && damping >= 0.0f && damping <= 100.0f &&
-      maxForce >= 0.0f && maxForce <= 1.0e10f && drive <= joint_drive::SPRING;
+      minimumTravel >= -1.0e5f && minimumTravel <= 0.0f && maximumTravel >= 0.0f &&
+      maximumTravel <= 1.0e5f && minimumTravel < maximumTravel &&
+      std::abs(speed) <= 1.0e4f && std::abs(angularSpeed) <= 1.0e4f &&
+      maxForce >= 0.0f && maxForce <= 1.0e10f && drive <= joint_drive::SPEED && kind <= joint_kind::SLIDER;
 }
 
 void physics_world::state::track_joint(ecs::entity holder) {
@@ -257,7 +291,7 @@ void physics_world::state::push_joints() {
         if (first != link.first || old != *value) {
             disconnect_joint(link, true);
             if (first != link.first || old.other != value->other || old.toWorld != value->toWorld ||
-              old.anchor != value->anchor || old.axis != value->axis) {
+              old.kind != value->kind || old.anchor != value->anchor || old.axis != value->axis) {
                 link.framed = false;
             }
             link.first = first;
@@ -276,8 +310,18 @@ void physics_world::state::push_joints() {
                 connections->exclude(physicsSystem->GetBodyInterface(), *a, *b, true);
             }
         }
-        link.constraint = make_hinge(link, *a, *b);
+        const bool slider = value->kind == joint_kind::SLIDER;
+        link.constraint = slider ? make_slider(link, *a, *b) : make_hinge(link, *a, *b);
         physicsSystem->AddConstraint(link.constraint.GetPtr());
+        // A newly powered joint starts even if both bodies were asleep. Do this once,
+        // so a motor stalled at a stop can still settle.
+        if (value->drive == joint_drive::SPEED && (slider ? value->speed : value->angularSpeed) != 0.0f) {
+            for (auto *body : {a, b}) {
+                if (body->IsDynamic()) {
+                    wake_body(body->GetID());
+                }
+            }
+        }
     }
 }
 }

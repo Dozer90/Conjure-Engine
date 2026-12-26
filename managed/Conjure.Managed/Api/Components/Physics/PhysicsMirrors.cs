@@ -8,12 +8,22 @@ namespace Conjure.Components;
 // only make the managed layout agree with the C++ one and take no part in the layout hash (R61).
 
 /// <summary>
-/// A free hinge or a spring returning it to its starting angle.
+/// The motion allowed between two bodies.
+/// </summary>
+public enum JointKind : byte
+{
+    Hinge,
+    Slider,
+}
+
+/// <summary>
+/// A free joint, a spring returning to its starting pose, or a motor driving at a set speed.
 /// </summary>
 public enum JointDrive : byte
 {
     Off,
     Spring,
+    Speed,
 }
 
 /// <summary>
@@ -26,8 +36,9 @@ public enum JointBody : byte
 }
 
 /// <summary>
-/// A local hinge. Set ToWorld to false when choosing another body.
-/// A missing partner leaves the hinge inactive.
+/// A local joint. Set ToWorld to false when choosing another body.
+/// A missing partner leaves the joint inactive. Angles use radians, travel uses metres.
+/// Speeds use the same units per second. Zero MaxForce leaves the motor uncapped.
 /// </summary>
 [NativeComponent("conjure.physics.joint")]
 [StructLayout(LayoutKind.Sequential)]
@@ -37,7 +48,7 @@ public struct JointData : IComponent
     public JointBody Body;
     public NativeBool ToWorld;
     public NativeBool CollideConnected;
-    public byte Pad2;
+    public JointKind Kind;
     public Vector3 Anchor;
     public Vector3 Axis;
 
@@ -47,6 +58,10 @@ public struct JointData : IComponent
     public byte Pad1;
     public float MinimumAngle;
     public float MaximumAngle;
+    public float MinimumTravel;
+    public float MaximumTravel;
+    public float AngularSpeed;
+    public float Speed;
     public float Frequency;
     public float Damping;
     public float MaxForce;
@@ -57,6 +72,7 @@ public struct JointData : IComponent
         Axis = Vector3.UnitY,
         MinimumAngle = -1.57079633f,
         MaximumAngle = 1.57079633f,
+        MaximumTravel = 1.0f,
         Frequency = 2.0f,
         Damping = 0.8f,
     };

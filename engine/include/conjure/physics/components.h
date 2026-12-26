@@ -75,11 +75,20 @@ namespace conjure::physics {
     };
 
     /// <summary>
-    /// How the joint moves around its axis.
+    /// The freedom left between the connected bodies.
+    /// </summary>
+    enum class joint_kind : u8 {
+        HINGE,
+        SLIDER
+    };
+
+    /// <summary>
+    /// How the joint moves around or along its axis.
     /// </summary>
     enum class joint_drive : u8 {
         OFF,
-        SPRING
+        SPRING,
+        SPEED
     };
 
     /// <summary>
@@ -99,6 +108,7 @@ namespace conjure::physics {
         joint_body body = joint_body::SELF;
         bool toWorld = true;
         bool collideConnected = false;
+        joint_kind kind = joint_kind::HINGE;
         math::vec3 anchor = math::vec3(0.0f);
         math::vec3 axis = math::vec3(0.0f, 1.0f, 0.0f);
 
@@ -106,6 +116,10 @@ namespace conjure::physics {
         joint_drive drive = joint_drive::OFF;
         f32 minimumAngle = -1.57079633f;
         f32 maximumAngle = 1.57079633f;
+        f32 minimumTravel = 0.0f;
+        f32 maximumTravel = 1.0f;
+        f32 angularSpeed = 0.0f;
+        f32 speed = 0.0f;
         f32 frequency = 2.0f;
         f32 damping = 0.8f;
         f32 maxForce = 0.0f;
@@ -316,20 +330,27 @@ CONJURE_COMPONENT(conjure::physics::convex_collider, "conjure.physics.convex_col
 CONJURE_COMPONENT(conjure::physics::mesh_collider, "conjure.physics.mesh_collider");
 CONJURE_COMPONENT(conjure::physics::physics_material, "conjure.physics.physics_material");
 
-CONJURE_REFLECT_ENUM(conjure::physics::joint_drive, "conjure.physics.joint_drive", OFF, SPRING);
+CONJURE_REFLECT_ENUM(conjure::physics::joint_kind, "conjure.physics.joint_kind", HINGE, SLIDER);
+CONJURE_REFLECT_ENUM(conjure::physics::joint_drive, "conjure.physics.joint_drive", OFF, SPRING, SPEED);
 CONJURE_REFLECT_ENUM(conjure::physics::joint_body, "conjure.physics.joint_body", SELF, PARENT);
 CONJURE_REFLECT_STRUCT(conjure::physics::joint, "conjure.physics.joint",
     CONJURE_FIELD(other, .tooltip = "Paste a partner's guid, or clear to attach to the world."),
     CONJURE_FIELD(body, .tooltip = "Use Parent to put a second joint on the body's child."),
     CONJURE_FIELD(toWorld, .tooltip = "The partner is missing. Turn this on to attach to the world."),
     CONJURE_FIELD(collideConnected, .tooltip = "Allow these two bodies to touch while connected."),
+    CONJURE_FIELD(kind, .tooltip = "Turn around a pivot or slide along a rail."),
     CONJURE_FIELD(anchor, .tooltip = "Pivot in local metres, before scaling."),
-    CONJURE_FIELD(axis, .tooltip = "Direction of the hinge in local space. Use a nonzero vector."),
-    CONJURE_FIELD(limits, .tooltip = "Stop at the minimum and maximum angles."),
-    CONJURE_FIELD(drive, .tooltip = "Spring returns the joint to its starting pose."),
+    CONJURE_FIELD(axis, .tooltip = "Direction of the hinge or rail in local space. Use a nonzero vector."),
+    CONJURE_FIELD(limits, .tooltip = "Stop at the two angles or travel distances."),
+    CONJURE_FIELD(drive, .tooltip = "Turn or slide at a given speed, or spring back to the starting pose."),
     CONJURE_FIELD(minimumAngle, .min = -3.14159265, .max = 0.0, .unit = conjure::core::reflect::field_unit::RADIANS),
     CONJURE_FIELD(maximumAngle, .min = 0.0, .max = 3.14159265, .unit = conjure::core::reflect::field_unit::RADIANS),
+    CONJURE_FIELD(minimumTravel, .max = 0.0, .tooltip = "Lower stop in metres from the starting point."),
+    CONJURE_FIELD(maximumTravel, .min = 0.0, .tooltip = "Upper stop in metres from the starting point."),
+    CONJURE_FIELD(angularSpeed, .tooltip = "Degrees per second about the axis. Negative reverses direction.",
+      .unit = conjure::core::reflect::field_unit::RADIANS),
+    CONJURE_FIELD(speed, .tooltip = "Metres per second along the axis. Negative reverses direction."),
     CONJURE_FIELD(frequency, .min = 0.01, .max = 1000.0, .tooltip = "Spring frequency in hertz."),
     CONJURE_FIELD(damping, .min = 0.0, .max = 100.0, .tooltip = "Damping ratio. One is critically damped."),
-    CONJURE_FIELD(maxForce, .min = 0.0, .tooltip = "Drive torque in N m. Zero means no limit."));
+    CONJURE_FIELD(maxForce, .min = 0.0, .tooltip = "Hinge torque in N m or slider force in N. Zero means no limit."));
 CONJURE_COMPONENT(conjure::physics::joint, "conjure.physics.joint");

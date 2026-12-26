@@ -1613,8 +1613,15 @@ namespace conjure::editor::ui {
                 return value["other"].is_null() && !value["toWorld"].as_bool();
             }
             const auto drive = value["drive"].as_string("OFF");
+            const bool slider = value["kind"].as_string("HINGE") == "SLIDER";
             if (name == "minimumAngle" || name == "maximumAngle") {
-                return value["limits"].as_bool();
+                return !slider && value["limits"].as_bool();
+            }
+            if (name == "minimumTravel" || name == "maximumTravel") {
+                return slider && value["limits"].as_bool();
+            }
+            if (name == "speed" || name == "angularSpeed") {
+                return drive == "SPEED" && (slider == (name == "speed"));
             }
             if (name == "frequency" || name == "damping") {
                 return drive == "SPRING";
