@@ -495,17 +495,6 @@ namespace {
         return paths;
     }
 
-#if CONJURE_ENGINE_TEST_HAS_DOTNET
-    // The limits of the [dotnet][slow] cases. The export gives up on a dotnet command after
-    // DOTNET_COMMAND_SECONDS and the case on a git command or the path check after TOOL_SECONDS, so one SUBCASE
-    // (two dotnet commands, at most four git commands and the check) ends within DOTNET_SUBCASE_SECONDS. A case
-    // carries that times its number of SUBCASEs as its doctest timeout, and tests/engine/CMakeLists.txt gives the
-    // CTest entries of the largest case a minute more, so a slow export fails naming the command that hung
-    // instead of being killed by CTest without a word.
-    constexpr f64 DOTNET_COMMAND_SECONDS = 360.0;
-    constexpr f64 TOOL_SECONDS = 60.0;
-    constexpr f64 DOTNET_SUBCASE_SECONDS = 2.0 * DOTNET_COMMAND_SECONDS + 5.0 * TOOL_SECONDS;
-
     /// <summary>
     /// Writes 'text' to 'path', creating its folders; temp_directory::write_text takes a narrow name, which cannot
     /// spell a non-ASCII folder on Windows. The calls go through extended_length_path() (#281): the case's temp
@@ -522,6 +511,17 @@ namespace {
         stream.close();
         REQUIRE_MESSAGE(static_cast<bool>(stream), "writing " << utf8(path));
     }
+
+#if CONJURE_ENGINE_TEST_HAS_DOTNET
+    // The limits of the [dotnet][slow] cases. The export gives up on a dotnet command after
+    // DOTNET_COMMAND_SECONDS and the case on a git command or the path check after TOOL_SECONDS, so one SUBCASE
+    // (two dotnet commands, at most four git commands and the check) ends within DOTNET_SUBCASE_SECONDS. A case
+    // carries that times its number of SUBCASEs as its doctest timeout, and tests/engine/CMakeLists.txt gives the
+    // CTest entries of the largest case a minute more, so a slow export fails naming the command that hung
+    // instead of being killed by CTest without a word.
+    constexpr f64 DOTNET_COMMAND_SECONDS = 360.0;
+    constexpr f64 TOOL_SECONDS = 60.0;
+    constexpr f64 DOTNET_SUBCASE_SECONDS = 2.0 * DOTNET_COMMAND_SECONDS + 5.0 * TOOL_SECONDS;
 
     /// <summary>
     /// Copies a file or a folder (with everything in it) of the source tree to 'destination', which may lie past
