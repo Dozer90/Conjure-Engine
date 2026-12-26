@@ -132,6 +132,9 @@ so its output can still hold the closing binary's values when it lands.
 Sub-assets read their primary's messages. A scan keeps them with the source uuid, even when a file moves.
 The next import of that source replaces them, including clearing them on a clean import. They live only in
 memory and stay out of `db.bin`. The import report and log retain their path and error prefixes.
+For importers that describe settings, the database checks the keys in each sidecar against that description
+once it resolves the importer. It names unknown keys in warnings and passes the settings on unchanged.
+Importers without descriptions keep accepting their own keys without this check.
 
 Cache validity is content based: `sourceHash` (source bytes plus side files, sorted by path),
 `settingsHash` (canonical JSON), importer version, type version and blob format version are all
