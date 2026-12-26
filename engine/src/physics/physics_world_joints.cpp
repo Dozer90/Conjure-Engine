@@ -571,6 +571,9 @@ void physics_world::state::push_joints() {
         if (link.constraint != nullptr) {
             if (tuned) {
                 tune();
+                // An unlimited motor held at a stop builds up an impulse against it with every step. Started from
+                // that one, the solver would hold the body there for as long again after the drive turns round.
+                link.constraint->ResetWarmStart();
             }
             // Slow motors can move less than the sleep threshold for the entire sleep window.
             if (tuned || driving(link)) {

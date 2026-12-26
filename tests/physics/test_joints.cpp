@@ -613,6 +613,29 @@ TEST_SUITE("physics/joints") {
         });
     }
 
+    TEST_CASE("joint - a driven door that waited at its stop turns back at once") {
+        for_each_job_mode([](core::jobs::job_system &jobs) {
+            physics_fixture f(jobs);
+            const auto door = f.spawn_box(math::vec3(0.0f));
+            physics::joint hinge = {};
+            hinge.anchor.x = -0.5f;
+            hinge.limits = true;
+            hinge.minimumAngle = 0.0f;
+            hinge.maximumAngle = 0.6f;
+            hinge.drive = physics::joint_drive::SPEED;
+            hinge.angularSpeed = 1.0f;
+            CONJURE_REQUIRE_OK(f.world.add<physics::joint>(door, hinge));
+            f.run_steps(60);
+            const f32 open = f.position_of(door).z;
+            REQUIRE(open < -0.25f);
+            hinge.angularSpeed = -1.0f;
+            CONJURE_REQUIRE_OK(f.world.set<physics::joint>(door, hinge));
+            f.run_steps(6);
+            // A tenth of a radian back on an arm of half a metre.
+            CHECK(f.position_of(door).z > open + 0.03f);
+        });
+    }
+
     TEST_CASE("joint - a drawer spring returns to its initial position and unsafe rail settings are invalid") {
         core::jobs::job_system jobs = {};
         physics_fixture f(jobs);
