@@ -98,6 +98,65 @@ namespace {
 }
 
 TEST_SUITE("editor/ui/import_guard") {
+    TEST_CASE("editor_workspace - commands leaving the project name waiting files and require explicit discard") {
+        import_guard_view view = {};
+        auto &panel = view.stage();
+        auto &context = view.editor.context();
+        (void) editor_test::write_tiny_png(view.editor.project_directory() / "assets/slate.png");
+        (void) view.editor.ok("asset.import", core::json::object({{"source", "slate.png"}}));
+        const auto &database = CONJURE_REQUIRE_NOT_NULL(context.asset_database());
+        const auto slate = database.find_by_path("assets://slate.png");
+        REQUIRE(slate.has_value());
+        panel.show(*slate, true);
+        REQUIRE(panel.stage(context, "filter", core::json::init_value("point").to_document()));
+        panel.set_open(false);
+        const auto refused = [&](std::string_view command, const core::json::document &args) {
+            const auto reply = view.editor.send(command, args);
+            CHECK_FALSE(reply.ok);
+            CHECK(reply.errorCode == protocol_error_code::INVALID_ARGS);
+            CHECK(reply.errorMessage.find("brick.png") != std::string::npos);
+            CHECK(reply.errorMessage.find("slate.png") != std::string::npos);
+            CHECK(reply.errorMessage.find("discard") != std::string::npos);
+            CHECK_FALSE(view.editor.application().has_pending_project_open());
+            CHECK_FALSE(view.editor.application().is_quit_requested());
+            CHECK_FALSE(panel.close_question(context).empty());
+        };
+        SUBCASE("saveChanges only covers the scene") {
+            refused("editor.quit", core::json::document::object());
+            (void) view.editor.create_entity("Unsaved");
+            refused("editor.quit", core::json::object({{"saveChanges", true}}));
+            CHECK(context.scene_dirty());
+            (void) view.editor.ok("editor.quit", core::json::object({{"discard", true}}));
+            CHECK(view.editor.application().is_quit_requested());
+        }
+        SUBCASE("trusted project switch") {
+            const auto other = view.editor.project_directory() / "other";
+            editor_test::write_project(other, "Other");
+            view.editor.trust_project(other);
+            auto args = core::json::object({{"path", other.generic_string()}});
+            refused("project.open", args);
+            args.set("discard", true);
+            (void) view.editor.ok("project.open", args);
+            CHECK(view.editor.application().has_pending_project_open());
+        }
+        SUBCASE("a scene command stays in this project") {
+            (void) view.editor.ok("scene.new", core::json::object({{"name", "fresh"}}));
+            CHECK_FALSE(panel.close_question(context).empty());
+        }
+        SUBCASE("matching outside settings no longer block a command") {
+            const auto brickOptions = core::json::object({{"generateMips", false}});
+            const auto slateOptions = core::json::object({{"filter", "point"}});
+            (void) view.editor.ok("asset.import", core::json::object({
+              {"source", "brick.png"}, {"options", brickOptions}
+            }));
+            (void) view.editor.ok("asset.import", core::json::object({
+              {"source", "slate.png"}, {"options", slateOptions}
+            }));
+            (void) view.editor.ok("editor.quit");
+            CHECK(view.editor.application().is_quit_requested());
+        }
+    }
+
     TEST_CASE("editor_workspace - a deleted file stops asking on close until Undo restores it") {
         import_guard_view view = {};
         auto &panel = view.stage();

@@ -223,6 +223,11 @@ namespace conjure::editor {
             using response_sink = std::function<void(const protocol_response &response)>;
 
             /// <summary>
+            /// The workspace's list of source files whose import settings would be lost on project departure.
+            /// </summary>
+            using pending_import_query = std::function<std::string(editor_context &)>;
+
+            /// <summary>
             /// The viewport projection mode view.set_mode switches.
             /// </summary>
             enum class view_mode : u8 {
@@ -289,6 +294,7 @@ namespace conjure::editor {
             project_trust *mTrust = nullptr;
             script_build *mScripts = nullptr;
             editor_ui_host *mUiHost = nullptr;                      // the attached UI layer's, cleared by rebind()
+            std::weak_ptr<pending_import_query> mPendingImportQuery = {};
             std::optional<engine::project> mProject = std::nullopt;
             core::json::document mOpenedRenderDefaults = {};        // see opened_render_defaults()
             std::optional<std::filesystem::path> mTrustPrompt = std::nullopt;   // the project the window asks about
@@ -586,6 +592,21 @@ namespace conjure::editor {
             /// </summary>
             void set_ui_host(editor_ui_host *host) noexcept {
                 mUiHost = host;
+            }
+
+            /// <summary>
+            /// Register the workspace's query until that workspace goes away or the engine rebinds.
+            /// </summary>
+            void set_pending_import_query(const std::shared_ptr<pending_import_query> &query) noexcept {
+                mPendingImportQuery = query;
+            }
+
+            /// <summary>
+            /// Files with unapplied import settings, empty without a workspace. May reconcile outside edits.
+            /// </summary>
+            [[nodiscard]] std::string pending_import_files() {
+                const auto query = mPendingImportQuery.lock();
+                return query && *query ? (*query)(*this) : std::string{};
             }
 
             /*---------------------------------------------------------------*/

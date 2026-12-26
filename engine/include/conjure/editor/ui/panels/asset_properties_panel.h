@@ -60,6 +60,11 @@ namespace conjure::editor::ui {
             [[nodiscard]] std::string close_question(editor_context &context);
 
             /// <summary>
+            /// All live paths to name when a command would abandon edits, after reconciling outside changes.
+            /// </summary>
+            [[nodiscard]] std::string waiting_files(editor_context &context);
+
+            /// <summary>
             /// Name the sources before Apply in the close dialog can hold the main thread.
             /// </summary>
             [[nodiscard]] std::string apply_progress(editor_context &context) const;
@@ -78,6 +83,21 @@ namespace conjure::editor::ui {
             /// Consume the undo shortcut for the focused file's last waiting edit, if any.
             /// </summary>
             [[nodiscard]] bool undo_focused(editor_context &context);
+
+            /// <summary>
+            /// Whether Properties had keyboard focus on its last draw.
+            /// </summary>
+            [[nodiscard]] bool focused() const noexcept;
+
+            /// <summary>
+            /// Whether the displayed file has a local edit for Undo while this panel is open.
+            /// </summary>
+            [[nodiscard]] bool can_undo_waiting() const noexcept;
+
+            /// <summary>
+            /// Apply the same local Undo after a menu has temporarily taken keyboard focus.
+            /// </summary>
+            [[nodiscard]] bool undo_focused(editor_context &context, bool hadFocus);
 
             /// <summary>
             /// Dispatch a requested import after its progress frame, even if the tab has since been covered.
