@@ -64,8 +64,7 @@ namespace {
     }
 
     /// <summary>
-    /// Rewrites the archive-local entity references of an instance component through the remap table
-    /// so they compare against the asset's indices; the image is a deep copy.
+    /// Rewrites references in a deep copy so both sides can be compared in the asset's index space.
     /// </summary>
     [[nodiscard]] detail::component_image remapped_image(
       const ecs::component_info &info,
@@ -341,6 +340,7 @@ core::result<prefab_diff> diff(const scene &source, ecs::entity root) {
     const ecs::component_registry &registry = world.registry();
     const std::span<const ecs::archive_entry> instanceEntries = instanceArchive.entries();
     const std::span<const ecs::archive_entry> assetEntries = assetArchive.entries();
+    ecs::entity_remap assetRemap({}, ecs::entity_remap::policy::LOAD_LOCAL);
     prefab_diff result = {};
     for (u32 entry = 0; entry < instanceCount; ++entry) {
         if (matched[entry] == detail::NO_ENTRY) {
@@ -385,7 +385,22 @@ core::result<prefab_diff> diff(const scene &source, ecs::entity root) {
             }
             const detail::component_image image = remapped_image(info, mine->bytes, remap);
             const std::optional<std::string> myText = component_text(info, image.data());
-            const std::optional<std::string> theirText = component_text(info, theirs->bytes.data());
+            std::optional<std::string> theirText = {};
+            if (assetArchive.source() == ecs::archive_source::PERSISTED && info.reflection == nullptr &&
+                info.serializer.remapEntities != nullptr) {
+                // Placement clears stale script ids in a copy. Do the same for comparison, keeping each valid
+                // local index. Build the table once, and only if a serializer needs it.
+                if (assetRemap.size() == 0) {
+                    assetRemap.resize(assetArchive.entity_count());
+                    for (u32 index = 0; index < assetRemap.size(); ++index) {
+                        assetRemap.set(index, ecs::entity::archive_local(index));
+                    }
+                }
+                const detail::component_image saved = remapped_image(info, theirs->bytes, assetRemap);
+                theirText = component_text(info, saved.data());
+            } else {
+                theirText = component_text(info, theirs->bytes.data());
+            }
             if (!myText.has_value() || !theirText.has_value() || *myText != *theirText) {
                 changed.push_back(info.name);
             }

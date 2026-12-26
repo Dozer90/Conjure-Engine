@@ -5,7 +5,6 @@
 #include "scene/scene_json.h"
 
 #include "conjure/scene/log_category.h"
-#include "conjure/scene/prefab.h"
 
 #include "conjure/core/containers/flat_hash_map.h"
 #include "conjure/core/json/document.h"
@@ -194,10 +193,11 @@ core::result<void> scene_serializer::save_scene_file(
 }
 
 core::result<void> scene_serializer::save_subtree(const scene &source, ecs::entity root, core::json::writer &out) {
-    CONJURE_TRY_ASSIGN(
-      const prefab_document document,
-      prefab::build_document(source, root, source.name_of(root).view())
-    );
+    CONJURE_TRY_ASSIGN(ecs::entity_archive archive, capture_subtree(source, root, {.keepSerializerReferences = true}));
+    CONJURE_TRY(detail::check_prefab_roots(archive, source.ids(), "the subtree of entity {}", root));
+    prefab_document document = {};
+    document.name = std::string(source.name_of(root).view());
+    document.archive = std::make_shared<const ecs::entity_archive>(std::move(archive));
     return write_prefab(document, out);
 }
 
@@ -252,7 +252,11 @@ core::result<scene_document> scene_serializer::parse_document(
     const std::optional<core::json::document> migrated = detail::migrate_renamed_fields(archive);
     CONJURE_TRY_ASSIGN(
       ecs::entity_archive parsed,
-      ecs::read_archive_json(migrated.has_value() ? migrated->root() : archive, registry)
+      ecs::read_archive_json(
+        migrated.has_value() ? migrated->root() : archive,
+        registry,
+        ecs::archive_source::PERSISTED
+      )
     );
     repair_rotations(parsed, scene_component_ids::resolve(registry), "scene", document.name);
     const u32 unknown = detail::count_unresolved(parsed);
@@ -265,7 +269,8 @@ core::result<scene_document> scene_serializer::parse_document(
 
 core::result<prefab_document> scene_serializer::parse_prefab(
   const core::json::value &in,
-  const ecs::component_registry &registry
+  const ecs::component_registry &registry,
+  ecs::archive_source source
 ) {
     CONJURE_TRY_ASSIGN(const detail::file_header header, detail::read_header(in, PREFAB_FORMAT_NAME));
     prefab_document document = {};
@@ -279,7 +284,7 @@ core::result<prefab_document> scene_serializer::parse_prefab(
     const std::optional<core::json::document> migrated = detail::migrate_renamed_fields(archive);
     CONJURE_TRY_ASSIGN(
       ecs::entity_archive parsed,
-      ecs::read_archive_json(migrated.has_value() ? migrated->root() : archive, registry)
+      ecs::read_archive_json(migrated.has_value() ? migrated->root() : archive, registry, source)
     );
     const scene_component_ids ids = scene_component_ids::resolve(registry);
     CONJURE_TRY(detail::check_prefab_roots(parsed, ids, "prefab '{}'", document.name));
@@ -390,7 +395,10 @@ core::result<ecs::entity> scene_serializer::instantiate_subtree(
   bool keepGuids,
   u32 index
 ) {
-    CONJURE_TRY_ASSIGN(const prefab_document document, parse_prefab(in, target.world().registry()));
+    CONJURE_TRY_ASSIGN(
+      const prefab_document document,
+      parse_prefab(in, target.world().registry(), ecs::archive_source::SESSION)
+    );
     instantiate_options options = {};
     options.parent = parent;
     options.index = index;
@@ -422,7 +430,7 @@ core::result<ecs::entity_archive> scene_serializer::capture_entity(const scene &
     if (!source.contains(entity)) {
         return core::make_error(scene_error::INVALID_ENTITY, "capture_entity: entity {} is not alive", entity);
     }
-    return capture_rooted(source, std::span<const ecs::entity>(&entity, 1), ecs::archive_options{});
+    return capture_rooted(source, std::span<const ecs::entity>(&entity, 1), {.keepSerializerReferences = true});
 }
 
 void scene_serializer::bind_asset_refs(
