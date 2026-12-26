@@ -14,6 +14,7 @@
 #include "conjure/editor/kit/kit.h"
 #include "conjure/editor/log_category.h"
 #include "conjure/editor/play_controller.h"
+#include "conjure/editor/protocol/protocol_message.h"
 #include "conjure/editor/user_settings.h"
 
 #include "conjure/assets/asset_database.h"
@@ -21,8 +22,11 @@
 #include "conjure/assets/asset_type_registry.h"
 #include "conjure/core/clock.h"
 #include "conjure/core/hash.h"
+#include "conjure/core/json/document.h"
+#include "conjure/core/json/value.h"
 #include "conjure/core/log.h"
 #include "conjure/core/string_utils.h"
+#include "conjure/core/vfs/file_system.h"
 #include "conjure/engine/project.h"
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
@@ -32,6 +36,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <filesystem>
 #include <format>
 #include <map>
 #include <memory>
@@ -49,6 +54,7 @@ namespace conjure::editor::ui {
     namespace {
         constexpr std::string_view STRIP_KEY = "tools";
         constexpr std::string_view SPLIT_KEY = "folders";
+        constexpr std::string_view TREE_MENU_KEY = "folder_menu";
         constexpr std::string_view ASSET_PATH_SCHEME = "assets://";
         constexpr std::string_view FOLDER_ICON = "asset.folder";
         constexpr std::string_view EMPTY_FOLDER_ICON = "asset.folder.empty";
@@ -181,6 +187,41 @@ namespace conjure::editor::ui {
             return slash == std::string_view::npos ? std::string_view() : path.substr(0, slash);
         }
 
+        [[nodiscard]] std::string folder_delete_block(editor_context &context, const std::string &path) {
+            if (path == ASSET_PATH_SCHEME) {
+                return "The project needs its assets folder.";
+            }
+            const auto *database = context.asset_database();
+            if (!path.starts_with(ASSET_PATH_SCHEME) || database == nullptr || context.project() == nullptr) {
+                return "Only a folder in the project's assets can be deleted.";
+            }
+            if (context.has_scene() && context.scene_path().starts_with(path + "/")) {
+                return std::format("Close '{}' before deleting this folder.", context.scene_path());
+            }
+            const auto relative = std::string_view(path).substr(ASSET_PATH_SCHEME.size());
+            for (const auto &mount : database->mounts()) {
+                if (mount.name == "assets" && mount.fileSystem == &database->vfs() && !database->vfs().is_read_only() &&
+                    mount.access_for(relative) == assets::meta_access::WRITABLE) {
+                    return {};
+                }
+            }
+            return "This folder is read-only.";
+        }
+
+        void folder_names(std::string_view heading, core::json::value paths) {
+            if (paths.size() == 0) {
+                return;
+            }
+            kit::label({.text = heading});
+            const usize named = std::min(paths.size(), MISSING_USERS_SHOWN);
+            for (usize index = 0; index < named; ++index) {
+                kit::label({.text = paths[index].as_string(), .role = kit::type_role::MONO});
+            }
+            if (paths.size() > named) {
+                support::hint_line(std::format("and {} more", paths.size() - named));
+            }
+        }
+
         /// <summary>
         /// The order of folders in the tree: each right before what lies in it, so '/' comes before every other
         /// character ("ui/icons" before "ui-old").
@@ -221,6 +262,13 @@ namespace conjure::editor::ui {
             return key;
         }
     }
+
+    struct asset_browser_panel::folder_delete {
+        core::json::document preview = {};
+        const assets::asset_database *database = nullptr;
+        std::filesystem::path assets = {};
+        bool requested = true;
+    };
 
     asset_browser_panel::asset_browser_panel() :
         editor_panel("Assets"),
@@ -484,6 +532,8 @@ namespace conjure::editor::ui {
             // import a drop.
             cancel_pending_delete();
             cancel_missing_delete();
+            mPendingFolder.reset();
+            mTreeSelection.reset();
             cancel_pending_import();
             cancel_import();
             mDropOffer.clear();
@@ -509,12 +559,14 @@ namespace conjure::editor::ui {
         }
         draw_strip(context);
         // Claimed every frame, as a route is honoured from the frame after it is claimed, and acted on while the list
-        // or the tiles have the keyboard.
-        const bool deletePressed = kit::shortcut(platform::key::DEL);
+        // or the tiles or the folder tree have the keyboard.
+        const bool deletePressed = kit::shortcut(platform::key::DEL) && !kit::text_input_active() &&
+          !kit::any_popup_open() && !kit::mouse_dragging(kit::mouse_button::LEFT);
         // The Delete item runs inside a row's context menu, Import inside the question: their dialogs open here, at the
         // panel's own level, on the next draw.
         draw_delete_confirmation(context);
         draw_missing_question(context);
+        draw_folder_question(context);
         draw_import_question(context);
         draw_import_progress();
         if (mDiskFolders->update(context) && !shows_disk_folders()) {
@@ -532,7 +584,7 @@ namespace conjure::editor::ui {
         kit::split_view split(SPLIT_KEY, {.persistScope = "split:assets"});
         // In a panel too narrow for both, the list alone: a tree 0 wide would take the whole width (tree_view_props).
         if (split.first_width() >= 1.0f) {
-            draw_folders(split.first_width());
+            draw_folders(context, split.first_width(), deletePressed);
         }
         split.second();
         if (mRows.empty() && mFilter.empty()) {
@@ -649,6 +701,9 @@ namespace conjure::editor::ui {
             }
         }
         mRowsBuilt = true;
+        if (mBuiltDatabase != &database) {
+            mTreeSelection.reset();
+        }
         mBuiltDatabase = &database;
         mBuiltRevision = revision;
         mBuiltTypes = types;
@@ -706,7 +761,7 @@ namespace conjure::editor::ui {
                 asset_row &row = next_row();
                 row.path = std::format("{}{}", ASSET_PATH_SCHEME, folder.path);
                 row.name = folder.name;
-                row.type = "Folder";
+                row.type = folder.link ? "Link" : "Folder";
                 row.status.clear();
                 row.uuid.clear();
                 row.key = core::hash::fnv1a64(row.path);
@@ -824,8 +879,12 @@ namespace conjure::editor::ui {
                 holdsAsset = true;
             }
         }
-        while (!mFolder.empty() && !paths.contains(mFolder)) {
+        while (!mFolder.empty() && (!paths.contains(mFolder) || mDiskFolders->is_link(mFolder))) {
             mFolder = std::string(parent_folder(mFolder));
+            mTreeSelection.reset();
+        }
+        if (mTreeSelection && !paths.contains(*mTreeSelection)) {
+            mTreeSelection.reset();
         }
         mFolders.clear();
         const bool allMissing = std::all_of(listed.begin(), listed.end(), [](const listed_asset &asset) {
@@ -847,6 +906,7 @@ namespace conjure::editor::ui {
               .depth = static_cast<u16>(mFolders[parent].depth + 1),
               .empty = !holdsAsset,
               .holdsMissing = withMissing.contains(path),
+                .link = mDiskFolders->is_link(path),
             });
         }
     }
@@ -856,6 +916,9 @@ namespace conjure::editor::ui {
         std::map<std::string_view, bool> shown = {};
         usize emptyShown = 0;
         for (usize index = 1; index < mFolders.size(); ++index) {
+            if (mFolders[index].link != mDiskFolders->is_link(mFolders[index].path)) {
+                return false;
+            }
             const bool empty = mFolders[index].empty && !mFolders[index].holdsMissing;
             shown.emplace(mFolders[index].path, empty);
             emptyShown += empty ? 1u : 0u;
@@ -872,6 +935,10 @@ namespace conjure::editor::ui {
     }
 
     void asset_browser_panel::open_folder(std::string folder, bool reveal) {
+        mTreeSelection.reset();
+        if (mDiskFolders->is_link(folder)) {
+            return;
+        }
         mFolder = std::move(folder);
         mFolderOpened = true;
         if (!reveal) {
@@ -884,7 +951,7 @@ namespace conjure::editor::ui {
         mRevealFolder = true;
     }
 
-    void asset_browser_panel::draw_folders(f32 width) {
+    void asset_browser_panel::draw_folders(editor_context &context, f32 width, bool deletePressed) {
         // The rows that show: a folder whose folders are closed hides everything below it.
         mShownFolders.clear();
         mFolderRows.assign(mFolders.size(), kit::NO_VIEW_ROW);
@@ -906,6 +973,7 @@ namespace conjure::editor::ui {
             mShownFolders.push_back(index);
         }
         kit::tree_view_events events = {};
+        bool keys = false;
         {
             const kit::tree_view_props props = {
               .rows = mShownFolders.size(),
@@ -928,18 +996,23 @@ namespace conjure::editor::ui {
                       .depth = folder.depth,
                       .hasChildren = folder.hasChildren,
                       .expanded = folder.hasChildren && mExpanded.contains(folder.path),
-                      .selected = shown == openRow,
+                      .selected = mTreeSelection ? folder.path == *mTreeSelection : shown == openRow,
                     });
                 }
             }
             events = tree.events();
+            keys = tree.has_keyboard();
         }
         const auto path_of = [this](usize row) -> const std::string & {
             return mFolders[mShownFolders[row]].path;
         };
-        if (events.select.has_value() && events.select->row < mShownFolders.size()) {
-            // The list shows it from the next draw. A click below the rows opens nothing.
-            open_folder(path_of(events.select->row), false);
+        if (events.select.has_value()) {
+            mTreeSelection.reset();
+            if (events.select->row < mShownFolders.size()) {
+                const auto &path = path_of(events.select->row);
+                open_folder(path, false);
+                mTreeSelection = path;
+            }
         }
         std::optional<kit::tree_toggle> toggle = events.toggle;
         if (!toggle.has_value() && events.activate.has_value() && *events.activate < mShownFolders.size()) {
@@ -957,6 +1030,26 @@ namespace conjure::editor::ui {
                     open_folder(path, false);
                 }
             }
+        }
+        if (events.context && *events.context < mShownFolders.size()) {
+            mTreeMenuPath = path_of(*events.context);
+            mTreeMenuAt = events.contextAt;
+            kit::open_popup(TREE_MENU_KEY);
+        }
+        const auto visible = [this](const std::string &path) {
+            return std::any_of(mShownFolders.begin(), mShownFolders.end(), [&](usize index) {
+                return mFolders[index].path == path;
+            });
+        };
+        const kit::popup_menu menu(TREE_MENU_KEY, {.anchor = kit::rect{mTreeMenuAt, mTreeMenuAt}});
+        if (menu.open()) {
+            if (!visible(mTreeMenuPath)) {
+                kit::close_current_popup();
+                return;
+            }
+            draw_folder_delete(context, std::string(ASSET_PATH_SCHEME) + mTreeMenuPath);
+        } else if (keys && deletePressed && mTreeSelection && visible(*mTreeSelection)) {
+            request_folder_delete(context, std::string(ASSET_PATH_SCHEME) + *mTreeSelection);
         }
     }
 
@@ -994,7 +1087,12 @@ namespace conjure::editor::ui {
         const auto row = std::find_if(mRows.begin(), mRows.end(), [this](const asset_row &entry) {
             return is_selected(entry);
         });
-        if (row != mRows.end() && !row->folder) {
+        if (row == mRows.end()) {
+            return;
+        }
+        if (row->folder) {
+            request_folder_delete(context, row->path);
+        } else {
             request_delete(context, row->uuid, row->path);
         }
     }
@@ -1033,9 +1131,7 @@ namespace conjure::editor::ui {
                 }
                 // The row is the item submitted last for each of these (a popup's or tooltip's window gives the item
                 // back as it ends).
-                if (!entry.folder) {
-                    draw_row_menu(context, entry, index);
-                }
+                draw_row_menu(context, entry, index);
                 (void) kit::tooltip(entry.hint);
                 if (row.pressed() || row.reached()) {
                     select(&entry);
@@ -1056,7 +1152,7 @@ namespace conjure::editor::ui {
         }
         mClipKinds->end(context);
         if (!mMenuDrawn) {
-            mMenuUuid.clear();
+            mMenuTarget.clear();
         }
         const bool keys = table.has_keyboard();
         if (opened.has_value()) {
@@ -1122,14 +1218,12 @@ namespace conjure::editor::ui {
             select(row < mRows.size() ? &mRows[row] : nullptr);
         }
         if (events.context.has_value() && *events.context < mRows.size()) {
-            // The menu acts on its tile, which it selects. A folder has none, as in the list.
+            // The menu acts on its tile, which it selects.
             const asset_row &entry = mRows[*events.context];
             select(&entry);
-            if (!entry.folder) {
-                mMenuUuid = entry.uuid;
-                mTileMenuAt = events.contextAt;
-                kit::open_popup(TILE_MENU_KEY);
-            }
+            mMenuTarget = entry.folder ? entry.path : entry.uuid;
+            mTileMenuAt = events.contextAt;
+            kit::open_popup(TILE_MENU_KEY);
         }
         draw_tile_menu(context);
         if (events.activate.has_value()) {
@@ -1144,7 +1238,7 @@ namespace conjure::editor::ui {
             return;
         }
         const auto row = std::find_if(mRows.begin(), mRows.end(), [this](const asset_row &entry) {
-            return !entry.folder && entry.uuid == mMenuUuid;
+            return (entry.folder ? entry.path : entry.uuid) == mMenuTarget;
         });
         if (row == mRows.end()) {
             kit::close_current_popup();
@@ -1203,11 +1297,12 @@ namespace conjure::editor::ui {
         }
         // The popup belongs to the asset, and stays where it opened. Rows that come or go above it (a folder made
         // meanwhile) put another asset beside it: the menu closes, rather than look like that one's.
-        if (mMenuUuid == row.uuid && mMenuRow != index) {
+        const auto &target = row.folder ? row.path : row.uuid;
+        if (mMenuTarget == target && mMenuRow != index) {
             kit::close_current_popup();
             return;
         }
-        mMenuUuid = row.uuid;
+        mMenuTarget = target;
         mMenuRow = index;
         mMenuDrawn = true;
         // The menu acts on its row, which it selects.
@@ -1221,6 +1316,10 @@ namespace conjure::editor::ui {
     }
 
     void asset_browser_panel::draw_menu_items(editor_context &context, const asset_row &row) {
+        if (row.folder) {
+            draw_folder_delete(context, row.path);
+            return;
+        }
         if (kit::menu_item(PROPERTIES_ITEM, {.label = "Properties"})) {
             mPropertiesRequest = properties_request{row.uuid, true};
         }
@@ -1277,6 +1376,125 @@ namespace conjure::editor::ui {
         kit::menu_separator();
         if (kit::menu_item(DELETE_ITEM, {.label = "Delete", .shortcut = "Del", .emphasis = kit::tone::ERR})) {
             request_delete(context, row.uuid, row.path);
+        }
+    }
+
+    void asset_browser_panel::draw_folder_delete(editor_context &context, const std::string &path) {
+        const auto reason = folder_delete_block(context, path);
+        if (kit::menu_item(DELETE_ITEM, {
+              .label = "Delete", .shortcut = "Del", .emphasis = kit::tone::ERR, .enabled = reason.empty()
+            })) {
+            request_folder_delete(context, path);
+        }
+        if (!reason.empty()) {
+            (void) kit::tooltip(reason);
+        }
+    }
+
+    void asset_browser_panel::request_folder_delete(editor_context &context, const std::string &path) {
+        if (mPendingFolder || !folder_delete_block(context, path).empty()) {
+            return;
+        }
+        auto answer = support::run_command(
+          context, "asset.delete_folder", core::json::object({{"path", path}, {"dryRun", true}})
+        );
+        if (!answer.has_value() || !answer.value().root()["dryRun"].as_bool()) {
+            return;
+        }
+        mPendingFolder = std::make_unique<folder_delete>();
+        mPendingFolder->database = context.asset_database();
+        mPendingFolder->assets = context.project()->assets_directory();
+        mPendingFolder->preview = std::move(answer.value());
+        const auto preview = mPendingFolder->preview.root();
+        if (preview["fileCountWithMeta"].as_u64() == 0 && preview["links"].as_u64() == 0 &&
+            preview["usedCount"].as_u64() == 0 && !preview["permanent"].as_bool()) {
+            confirm_folder_delete(context);
+        }
+    }
+
+    void asset_browser_panel::confirm_folder_delete(editor_context &context) {
+        const auto question = std::move(mPendingFolder);
+        const auto preview = question->preview.root();
+        const std::string path(preview["path"].as_string());
+        protocol_request request = {};
+        request.command = "asset.delete_folder";
+        request.args = core::json::object({
+            {"path", path}, {"expected", preview["expected"]}, {"force", preview["usedCount"].as_u64() != 0}
+        });
+        request.allowUnrecorded = preview["permanent"].as_bool();
+        const auto result = support::run_request(context, request);
+        if (!result.has_value() || !result.value().root()["folder"].as_bool()) {
+            return;
+        }
+        const auto relative = path.substr(ASSET_PATH_SCHEME.size());
+        mDiskFolders->removed(relative, context.asset_folder_revision());
+        mRowsBuilt = false;
+        mTreeSelection.reset();
+        if (mSelectedPath == path || mSelectedPath.starts_with(path + "/")) {
+            select(nullptr);
+        }
+        if (mFolder == relative || mFolder.starts_with(relative + "/")) {
+            open_folder(std::string(parent_folder(relative)), true);
+        }
+    }
+
+    void asset_browser_panel::draw_folder_question(editor_context &context) {
+        if (mPendingFolder && std::exchange(mPendingFolder->requested, false)) {
+            kit::open_popup(FOLDER_DIALOG_KEY);
+        }
+        kit::modal_dialog dialog(FOLDER_DIALOG_KEY, {.title = "Delete folder"});
+        if (!dialog.open()) {
+            if (mPendingFolder && !kit::is_popup_open(FOLDER_DIALOG_KEY)) {
+                mPendingFolder.reset();
+            }
+            return;
+        }
+        if (!mPendingFolder || context.asset_database() != mPendingFolder->database || context.project() == nullptr ||
+            context.project()->assets_directory() != mPendingFolder->assets) {
+            mPendingFolder.reset();
+            dialog.close();
+            return;
+        }
+        const auto preview = mPendingFolder->preview.root();
+        const auto path = preview["path"].as_string();
+        kit::label({.text = path, .role = kit::type_role::MONO});
+        const auto count = preview["fileCount"].as_u64();
+        const auto used = preview["usedCount"].as_u64();
+        kit::label({.text = std::format("{} {}, {} in use", count, count == 1 ? "file" : "files", used)});
+        if (preview["fileCountWithMeta"].as_u64() != count) {
+            support::hint_line("The .meta files go with the folder.");
+        }
+        if (preview["links"].as_u64() != 0) {
+            support::hint_line(mDiskFolders->is_link(path.substr(ASSET_PATH_SCHEME.size())) ?
+              "Only the link is removed. Its target stays." : "Links go with the folder. Their targets stay.");
+        }
+        if (used != 0) {
+            folder_names("Files in use", preview["used"]);
+            folder_names("Used by", preview["references"]);
+        }
+        if (preview["startupScene"].as_bool()) {
+            support::problem_line("The project will lose its startup scene.");
+        }
+        if (preview["missingScripts"].size() != 0) {
+            support::problem_line("Objects using these scripts will show Missing Script.");
+            folder_names("Scripts", preview["missingScripts"]);
+        }
+        const bool permanent = preview["permanent"].as_bool();
+        if (permanent) {
+            support::problem_line(preview["reason"].as_string());
+            support::problem_line("This cannot be undone. Undo history will be cleared.");
+        } else {
+            support::hint_line("One Undo restores the whole folder.");
+        }
+        const auto choice = dialog.buttons({
+            .confirm = permanent ? "Delete permanently" : "Delete", .cancel = "Cancel", .destructive = true
+        });
+        if (choice == kit::dialog_choice::CONFIRM) {
+            confirm_folder_delete(context);
+            dialog.close();
+        } else if (choice == kit::dialog_choice::CANCEL) {
+            mPendingFolder.reset();
+            dialog.close();
         }
     }
 

@@ -3580,6 +3580,11 @@ namespace conjure::editor::support {
             if (context.has_scene() && inside(context.scene_path())) {
                 return invalid_args(std::format("Close '{}' before deleting its folder", context.scene_path()));
             }
+            // Properties lists full asset paths separated by ", ". A file name itself may contain a comma.
+            const auto pending = context.pending_import_files();
+            if (pending.starts_with(prefix) || pending.find(", " + prefix) != std::string::npos) {
+                return invalid_args(std::format("Apply or revert the changes in Properties first: {}", pending));
+            }
             for (const auto &record : records) {
                 if (database.mounts()[record.mountIndex].name != "assets") {
                     continue;
@@ -5391,7 +5396,8 @@ namespace conjure::editor::support {
             "Links move without their targets. dryRun lists assets, counts with and without .meta, uses, "
             "Missing Scripts, bytes and whether removal would be permanent. Send expected from that preview "
             "to refuse a changed listing or uses. Used files require force. Permanent deletion also requires "
-            "allowUnrecorded. Close the open scene first if it is inside. Cannot run in a batch.",
+            "allowUnrecorded. Close the open scene and apply or revert changes in Properties for files inside "
+            "the folder first. Cannot run in a batch.",
             R"({"type":"object","properties":{"path":{"type":"string"},"force":{"type":"boolean"},)"
             R"("dryRun":{"type":"boolean"},"expected":{"type":"string"}},"required":["path"]})",
             ANY_OBJECT_SCHEMA.data(),
