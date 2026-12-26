@@ -1,0 +1,9 @@
+{
+  "request": {
+    "cmd": "asset.importers",
+    "args": {}
+  },
+  "expect": {
+    "ok": true
+  }
+}

@@ -22,6 +22,46 @@ namespace conjure::editor::help {
         std::string_view text = {};
     };
 
+    // Import settings and cooked facts, by the id the importer writes to the sidecar.
+    inline constexpr std::array<help_entry, 10> IMPORT_SETTING_TEXTS = {{
+        {"conjure.audio.clip", "kind",
+          "Whether Assets lists it as music or as a sound. It changes nothing about how it plays.\n"
+          "Automatic: a streamed file is music, any other a sound."},
+        {"conjure.audio.clip", "storage",
+          "In memory: decoded once when it loads. Starts at once, best for short sounds, takes the most memory.\n"
+          "Streamed: decoded while it plays. Best for music.\n"
+          "Automatic: streamed when it is longer than Stream over."},
+        {"conjure.audio.clip", "streamThresholdSeconds",
+          "With Storage on Automatic, a file longer than this is streamed."},
+        {"conjure.audio.clip", "forceMono",
+          "Mixes all channels into one. Use it for sounds that play from a place in the scene."},
+        {"conjure.audio.clip", "sampleRate", "A lower rate takes less memory and loses high tones."},
+        {"conjure.audio.clip", "normalize", "Makes the file as loud as it can be without distortion."},
+        {"conjure.renderer.texture", "colourSpace",
+          "sRGB for pictures you see, such as colour and glow.\n"
+          "Linear for data, such as normal, roughness and metal maps: they look wrong as sRGB."},
+        {"conjure.renderer.texture", "filter",
+          "Linear smooths the texture when it is enlarged. Point keeps hard pixels, for pixel art."},
+        {"conjure.renderer.texture", "wrap",
+          "What is drawn past the edge: the texture again, its last pixels, or the texture mirrored."},
+        {"conjure.renderer.texture", "generateMips",
+          "Smaller copies for when it is far away. Without them it shimmers. Takes a third more memory."},
+    }};
+
+    inline constexpr std::string_view STREAMED_HELP =
+      "Does nothing for a streamed file. Set Storage to In memory to use it.";
+    inline constexpr std::array<help_entry, 4> IMPORT_DISABLED_TEXTS = {{
+        {"conjure.audio.clip", "streamThresholdSeconds", "Only used while Storage is Automatic."},
+        {"conjure.audio.clip", "forceMono", STREAMED_HELP},
+        {"conjure.audio.clip", "sampleRate", STREAMED_HELP},
+        {"conjure.audio.clip", "normalize", STREAMED_HELP},
+    }};
+
+    inline constexpr std::array<help_entry, 2> IMPORT_FACT_TEXTS = {{
+        {"conjure.audio.clip", "memory", "What it takes while it is loaded"},
+        {"conjure.renderer.texture", "memory", "What it takes on the graphics card"},
+    }};
+
     // Component fields and the fields of the structs inside them, by registered type name.
     inline constexpr std::array<help_entry, 148> FIELD_TEXTS = {{
         // Scene

@@ -1,0 +1,217 @@
+#include "conjure/testing/doctest.h"
+
+#include "editor_test_support.h"
+
+#include "editor/core/import_facts.h"
+#include "editor/core/import_help.h"
+#include "editor/core/property_help_texts.h"
+
+#include "conjure/assets/asset_database.h"
+#include "conjure/assets/asset_importer.h"
+#include "conjure/core/error.h"
+#include "conjure/core/jobs/job_system.h"
+#include "conjure/core/json/document.h"
+#include "conjure/core/json/value.h"
+#include "conjure/core/uuid.h"
+#include "conjure/core/vfs/file_system.h"
+#include "conjure/core/vfs/memory_file_system.h"
+#include "conjure/editor/editor_context.h"
+#include "conjure/editor/editor_error.h"
+#include "conjure/engine/engine_context.h"
+
+#include <atomic>
+#include <semaphore>
+#include <set>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+using namespace conjure;
+using namespace conjure::editor;
+
+namespace {
+    [[nodiscard]] core::json::value named_row(
+      const core::json::value &rows,
+      std::string_view member,
+      std::string_view name
+    ) {
+        for (const auto row : rows) {
+            if (row[member].as_string() == name) {
+                return row;
+            }
+        }
+        return {};
+    }
+}
+
+TEST_SUITE("editor/commands_asset_properties") {
+
+    TEST_CASE("read_import_facts - a main-thread call stops before opening the missing file") {
+        core::vfs::memory_file_system files = {};
+        const assets::asset_cache cache(files, "cache", "platform");
+        const assets::cooked_fact_reader reader = [](core::vfs::file &, u64, u64) {
+            return std::vector<assets::import_fact>{};
+        };
+        // open_read on this cache would give NOT_FOUND.
+        const auto id = core::uuid::generate();
+        CONJURE_CHECK_ERROR(read_import_facts(cache, reader, id, 1), core::error_code::INVALID_STATE);
+    }
+
+    TEST_CASE("asset.importers - every described key has editor help and every help text has a setting") {
+        editor_test::headless_editor editor = {};
+        const auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        const auto catalogue = editor.ok("asset.importers");
+        const auto list = catalogue.root()["importers"];
+        CHECK(list.is_array());
+        CHECK(catalogue.root()["count"].as_u64() == database.importers().importers().size());
+        CHECK(list.size() == database.importers().importers().size());
+        std::set<std::pair<std::string_view, std::string_view>> described = {};
+        for (const auto *entry : database.importers().importers()) {
+            const auto &importer = CONJURE_REQUIRE_NOT_NULL(entry);
+            const auto id = importer.id();
+            CAPTURE(id);
+            const auto row = named_row(list, "id", id);
+            CHECK(row["version"].as_u64() == importer.version());
+            REQUIRE(row["extensions"].size() == importer.extensions().size());
+            usize index = 0;
+            for (const auto extension : importer.extensions()) {
+                CHECK(row["extensions"][index].as_string() == extension);
+                ++index;
+            }
+            const auto defaults = importer.default_settings();
+            CHECK(row["defaults"] == defaults.root());
+            const auto fields = importer.describe_settings();
+            CHECK(row["settings"].is_array());
+            CHECK(row["settings"].size() == fields.root().size());
+            if (fields.root().size() == 0) {
+                continue;
+            }
+            for (const auto member : defaults.root().members()) {
+                CHECK(named_row(row["settings"], "key", member.key).is_valid());
+            }
+            for (const auto setting : row["settings"]) {
+                const auto key = setting["key"].as_string();
+                CAPTURE(key);
+                CHECK(described.emplace(id, key).second);
+                const bool optional = id == "conjure.audio.clip" && key == "kind";
+                CHECK((optional || defaults.root().contains(key)));
+                const auto original = named_row(fields.root(), "key", key);
+                CHECK_FALSE(setting["label"].as_string().empty());
+                CHECK_FALSE(setting["tooltip"].as_string().empty());
+                CHECK(setting["tooltip"].as_string() == import_setting_help(id, key));
+                CHECK_FALSE(original.contains("tooltip"));
+                for (const auto name : {"label", "kind", "min", "max", "unit", "step", "choices"}) {
+                    CHECK(setting[name] == original[name]);
+                }
+                if (original.contains("onlyWhile")) {
+                    CHECK_FALSE(original["onlyWhile"].contains("text"));
+                    CHECK_FALSE(setting["onlyWhile"]["text"].as_string().empty());
+                    CHECK(setting["onlyWhile"]["values"] == original["onlyWhile"]["values"]);
+                    CHECK(setting["onlyWhile"]["key"] == original["onlyWhile"]["key"]);
+                }
+            }
+        }
+        for (const auto &text : help::IMPORT_SETTING_TEXTS) {
+            CAPTURE(text.owner);
+            CAPTURE(text.key);
+#if !defined(CONJURE_WITH_AUDIO) || !CONJURE_WITH_AUDIO
+            if (text.owner == "conjure.audio.clip") {
+                continue;
+            }
+#endif
+#if !defined(CONJURE_WITH_RENDERER) || !CONJURE_WITH_RENDERER
+            if (text.owner == "conjure.renderer.texture") {
+                continue;
+            }
+#endif
+            CHECK(described.erase({text.owner, text.key}) == 1);
+        }
+        CHECK(described.empty());
+    }
+
+#if defined(CONJURE_WITH_AUDIO) && CONJURE_WITH_AUDIO
+    TEST_CASE("asset.info - warnings belong to the last import of the sound") {
+        editor_test::headless_editor editor(editor_test::one_worker_options());
+        (void) editor_test::write_silent_wav(editor.project_directory() / "assets/tone.wav", 0.1);
+        const auto options = core::json::object({{"storage", "streamed"}, {"forceMono", true}});
+        (void) editor.ok("asset.import", core::json::object({{"source", "tone.wav"}, {"options", options}}));
+        const auto asset = core::json::object({{"asset", "tone.wav"}});
+        const auto info = editor.ok("asset.info", asset);
+        CHECK(info.root()["warnings"][0].as_string().find("forceMono") != std::string_view::npos);
+        CHECK(named_row(info.root()["facts"], "key", "storage")["text"].as_string() == "streamed");
+        const auto reset = core::json::object({{"forceMono", nullptr}});
+        (void) editor.ok("asset.import", core::json::object({{"source", "tone.wav"}, {"options", reset}}));
+        CHECK(editor.ok("asset.info", asset).root()["warnings"].size() == 0);
+    }
+#endif
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("asset.info - source stamps, worker facts and the last failure follow the file") {
+        editor_test::headless_editor editor(editor_test::one_worker_options());
+        const auto file = editor_test::write_tiny_png(editor.project_directory() / "assets/brick.png");
+        const auto asset = core::json::object({{"asset", "brick.png"}});
+        (void) editor.ok("asset.import", core::json::object({{"source", "brick.png"}}));
+        const auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        const auto id = database.find_by_path("assets://brick.png");
+        REQUIRE(id.has_value());
+        const auto record = database.find(*id);
+        REQUIRE(record.has_value());
+        const auto info = editor.ok("asset.info", asset);
+        CHECK(info.root()["sourceSize"].as_u64() == editor_test::tiny_png_bytes().size());
+        CHECK(info.root()["sourceWriteTime"].is_integer());
+        CHECK(info.root()["sourceWriteTime"].as_i64() == record->sourceWriteTime);
+        CHECK(info.root()["warnings"].is_array());
+        CHECK(info.root()["lastFailure"].is_string());
+        CHECK(info.root()["lastFailure"].as_string().empty());
+        const auto facts = info.root()["facts"];
+        CHECK(named_row(facts, "key", "dimensions")["text"].as_string() == "2 x 2");
+        CHECK(named_row(facts, "key", "memory")["tooltip"].as_string() == "What it takes on the graphics card");
+
+        const auto &cache = CONJURE_REQUIRE_NOT_NULL(database.cache());
+        const auto reader = database.importers().fact_reader(record->importerId);
+        CONJURE_CHECK_ERROR(
+          read_import_facts(cache, reader, *id, record->payloadHash),
+          core::error_code::INVALID_STATE
+        );
+
+        editor.log().allow_errors();
+        CONJURE_REQUIRE_OK(editor.context().filesystem().write_text_file("assets://brick.png", "not a picture"));
+        CHECK(editor.fail("asset.reimport", asset) == protocol_error_code::INVALID_ARGS);
+        const auto failed = editor.ok("asset.info", asset);
+        CHECK_FALSE(failed.root()["lastFailure"].as_string().empty());
+        CHECK(failed.root()["lastFailure"].as_string() == database.last_import(*id).failure);
+        CHECK(failed.root()["facts"] == facts);
+        (void) editor_test::write_tiny_png(file);
+        (void) editor.ok("asset.reimport", asset);
+        CHECK(editor.ok("asset.info", asset).root()["lastFailure"].as_string().empty());
+    }
+
+    TEST_CASE("asset.info - a busy worker cannot hold the record or make the main thread open the blob") {
+        editor_test::headless_editor editor(editor_test::one_worker_options());
+        (void) editor_test::write_tiny_png(editor.project_directory() / "assets/brick.png");
+        (void) editor.ok("asset.import", core::json::object({{"source", "brick.png"}}));
+        auto &jobs = CONJURE_REQUIRE_NOT_NULL(editor.context().engine_context().jobs);
+        REQUIRE(jobs.worker_count() == 1);
+        std::binary_semaphore entered(0);
+        std::binary_semaphore release(0);
+        const auto held = jobs.schedule([&] {
+            entered.release();
+            release.acquire();
+        });
+        entered.acquire();
+        std::atomic<bool> ran = false;
+        const auto unrelated = jobs.schedule([&] { ran.store(true); });
+        const auto reply = editor.send("asset.info", core::json::object({{"asset", "brick.png"}}));
+        const bool helped = ran.load();
+        release.release();
+        jobs.wait(held);
+        jobs.wait(unrelated);
+        CHECK_FALSE(helped);
+        CHECK(reply.ok);
+        CHECK(reply.result.root()["uuid"].is_string());
+        CHECK(reply.result.root()["facts"].is_array());
+        CHECK(reply.result.root()["facts"].size() == 0);
+    }
+#endif
+}
