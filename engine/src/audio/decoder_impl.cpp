@@ -60,8 +60,7 @@ namespace {
     };
 
     /// <summary>
-    /// A probed stream: its info, and the frames its bytes really hold when that is fewer than
-    /// info.frameCount (a truncated WAV); empty otherwise.
+    /// A truncated WAV also needs a seek limit, even when its bytes hold no complete frame.
     /// </summary>
     struct probed_stream {
         clip_info info = {};
@@ -301,12 +300,15 @@ namespace {
                 );
             }
 
-            // A declaration the bytes could hold is the clip's length, as the asset recorded it; what
-            // exists is decoded, and a seek past it is refused (code sweep F325). ADPCM keeps
-            // miniaudio's count, whose block arithmetic the upper bound above does not reproduce.
+            // Keep dr_wav's count of whole frames. Only an uncompressed declaration gives an exact
+            // count to compare against it when detecting a cut for seek() (F325).
             if (declaration.has_value() && !is_adpcm(declaration.value()) && declared > length) {
                 probed.heldFrames = length;
-                length = declared;
+                if (length == 0) {
+                    // A zero count would invalidate a previously loadable streamed clip. Keep the
+                    // declaration in its metadata while refusing seeks beyond frame zero.
+                    length = declared;
+                }
             }
         } else if (encoding == clip_encoding::MP3) {
             // The dr_mp3 of miniaudio 0.11.26 (unlike 0.11.22's, which counted the frames) takes the length
@@ -544,7 +546,7 @@ core::result<pcm_buffer> conjure::audio::decode_to_pcm(std::span<const byte> enc
 
 struct streaming_decoder::state {
     ma_decoder decoder = {};
-    std::optional<u64> heldFrames = {};   // set when the bytes hold fewer frames than info().frameCount
+    std::optional<u64> heldFrames = {};   // last seekable position for a truncated WAV
     bool stranded = false;                // a failed seek left the stream where no position is known
 };
 
