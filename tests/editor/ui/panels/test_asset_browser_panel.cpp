@@ -3919,8 +3919,10 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
             FAIL("not listed: " << name);
             return math::vec2(0.0f, 0.0f);
         };
-        REQUIRE(editor_test::step_until([&] { both(1); }, [&] { return lists_disk_folders(editor); }));
+        // A new window draws nothing in its first frame, and a panel without a tree has no folder to wait for.
         both(2);
+        REQUIRE(editor_test::step_until([&] { both(1); }, [&] { return lists_disk_folders(editor); }));
+        both(1);
         const math::vec2 kept = centre_of(kit::widget_kind::TREE_ROW, "Kept");
         scope.set_mouse(kept, false);
         both(1);
