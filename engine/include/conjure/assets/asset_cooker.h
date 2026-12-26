@@ -47,7 +47,7 @@ namespace conjure::assets {
         std::vector<asset_id> alwaysInclude = {};
         cook_extend_roots extendRoots = {};    // empty: the closure of the roots is the cook
 
-        // Asset path prefixes ("modules://alpha/"). Every record under one is a root, as an engine:// record is, except
+        // Asset path prefixes ("modules://alpha/"). Every record under one is a root, except
         // that a NO_IMPORTER or MISSING_SOURCE one is left out with a warning unless something names or needs it, and
         // so is a file without a .meta that no importer claims by its name (a readme in a folder that takes none). A
         // record of a COOK_WHEN_REFERENCED type that nothing reaches is left out with a warning too.
@@ -58,7 +58,8 @@ namespace conjure::assets {
         // depends on is cooked all the same.
         std::vector<std::string> skipPrefixes = {};
 
-        // Every record instead of the closure of the roots, except NO_IMPORTER and MISSING_SOURCE records, which
+        // Both modes omit engine://shapes/ and engine://skies/ unless named, under rootPrefixes or reached.
+        // includeAll takes every other record instead of the closure, except NO_IMPORTER and MISSING_SOURCE, which
         // are skipped with a warning; they still fail the cook when roots or alwaysInclude name them or a member
         // depends on them. Records of a COOK_WHEN_REFERENCED type are not roots here either, unless named. The files of
         // an importer that is never_packed() (scripts) are left out here and under rootPrefixes without a word,
@@ -119,7 +120,8 @@ namespace conjure::assets {
 
         public:
             /// <summary>
-            /// Scans, computes the closure (roots + alwaysInclude + every engine:// asset and every one
+            /// Scans, computes the closure (roots + alwaysInclude + engine assets outside the starting
+            /// library of shapes and skies, plus every record
             /// under rootPrefixes, or all records but those under skipPrefixes and the unnamed
             /// NO_IMPORTER and MISSING_SOURCE ones, which become report
             /// warnings unless a member depends on them; in both, a record of a COOK_WHEN_REFERENCED

@@ -1,0 +1,11 @@
+{
+    "baseColourFactor": [
+        0.6,
+        0.6,
+        0.6,
+        1
+    ],
+    "metallicFactor": 0,
+    "name": "Neutral",
+    "roughnessFactor": 0.8
+}

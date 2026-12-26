@@ -336,6 +336,78 @@ TEST_SUITE("assets/asset_cooker") {
         CHECK(reader.name_of(*reader.find(builtin)) == "engine://builtin.ta");
     }
 
+    TEST_CASE("asset_cooker - starting content adds no bytes to an empty game, even with includeAll") {
+        pipeline_fixture pipeline = {};
+        asset_cooker cooker(*pipeline.database, pipeline.cache(), *pipeline.fileSystem, pipeline.jobs);
+        cook_settings settings = {};
+        settings.outputDirectory = "before";
+        SUBCASE("the ordinary closure") {}
+        SUBCASE("everything in the project") {
+            settings.includeAll = true;
+        }
+        const auto before = cooker.cook(settings);
+        CONJURE_REQUIRE_OK(before);
+        REQUIRE(before->assetCount == 0);
+        auto &files = *pipeline.fileSystem;
+        CONJURE_REQUIRE_OK(files.write_file("engine/shapes/cube.ta", bytes_of("cube")));
+        CONJURE_REQUIRE_OK(files.write_file("engine/skies/day.ta", bytes_of("day")));
+        settings.outputDirectory = "after";
+        const auto after = cooker.cook(settings);
+        CONJURE_REQUIRE_OK(after);
+        REQUIRE(pipeline.database->find_by_path("engine://shapes/cube.ta").has_value());
+        REQUIRE(pipeline.database->find_by_path("engine://skies/day.ta").has_value());
+        CHECK(after->assetCount == 0);
+        CHECK(after->packBytes == before->packBytes);
+        const auto original = files.read_file("before/content.cpak");
+        const auto packed = files.read_file("after/content.cpak");
+        CONJURE_REQUIRE_OK(original);
+        CONJURE_REQUIRE_OK(packed);
+        CHECK(original.value() == packed.value());
+    }
+
+    TEST_CASE("asset_cooker - a dependency or an explicit request reaches the engine shape library") {
+        referenced_fixture fixture = {};
+        const auto cube = fixture.write_engine("shapes/cube.ta", "mesh");
+        const auto sky = fixture.write_engine("skies/day.ta", "sky");
+        const auto unused = fixture.write_engine("shapes/plane.ta", "unused");
+        const auto nearby = fixture.write_engine("shapes-old/other.ta", "builtin");
+        fixture.pipeline.write_source("shapes/game.ta", "dep-path engine://shapes/cube.ta\nobject");
+        fixture.scan();
+        const auto game = fixture.pipeline.id_of("shapes/game.ta");
+        auto settings = fixture.settings_for({game});
+        SUBCASE("explicit root") {
+            settings.roots.push_back(fixture.id_at(sky));
+        }
+        SUBCASE("prefix") {
+            settings.rootPrefixes = {"engine://skies/"};
+        }
+        SUBCASE("always include") {
+            settings.includeAll = true;
+            settings.roots.clear();
+            settings.alwaysInclude = {fixture.id_at(sky)};
+        }
+        CONJURE_REQUIRE_OK(fixture.cooker.cook(settings));
+        auto reader = fixture.open_pack();
+        CHECK(reader.find(game) != nullptr);
+        CHECK(reader.find(fixture.id_at(nearby)) != nullptr);
+        CHECK(reader.find(fixture.id_at(cube)) != nullptr);
+        CHECK(reader.find(fixture.id_at(sky)) != nullptr);
+        CHECK(reader.find(fixture.id_at(unused)) == nullptr);
+    }
+
+    TEST_CASE("asset_cooker - an unreadable engine shape fails only when needed") {
+        referenced_fixture fixture = {};
+        conjure::testing::log_capture logs = {};
+        logs.allow_errors();
+        const auto broken = fixture.write_engine("shapes/broken.xyz", "no importer");
+        fixture.scan();
+        CONJURE_REQUIRE_OK(fixture.cooker.cook(fixture.settings_for({fixture.leaf})));
+        auto settings = fixture.settings_for({fixture.id_at(broken)});
+        settings.outputDirectory = "needed";
+        CONJURE_CHECK_ERROR(fixture.cooker.cook(settings), assets_error::IMPORT_FAILED);
+        CHECK_FALSE(fixture.pipeline.fileSystem->exists("needed/content.cpak"));
+    }
+
     TEST_CASE("asset_cooker - EXCLUDE_FROM_PACK types are left out") {
         pipeline_fixture pipeline(0, asset_type_flags::EXCLUDE_FROM_PACK);
         asset_cooker cooker(*pipeline.database, pipeline.cache(), *pipeline.fileSystem, pipeline.jobs);

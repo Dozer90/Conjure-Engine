@@ -6,9 +6,12 @@
 #include "conjure/testing/temp_directory.h"
 #include "engine_test_support.h"
 
+#include "conjure/assets/asset_cooker.h"
 #include "conjure/assets/asset_database.h"
+#include "conjure/assets/asset_importer.h"
 #include "conjure/assets/asset_manager.h"
 #include "conjure/assets/asset_meta.h"
+#include "conjure/assets/asset_pack.h"
 #include "conjure/assets/asset_types.h"
 #include "conjure/assets/binary_asset.h"
 #include "conjure/core/event_bus.h"
@@ -20,6 +23,7 @@
 #include "conjure/core/string_id.h"
 #include "conjure/core/types.h"
 #include "conjure/core/vfs/file_system.h"
+#include "conjure/core/vfs/memory_file_system.h"
 #include "conjure/core/vfs/native_file_system.h"
 #include "conjure/ecs/world.h"
 #include "conjure/engine/application.h"
@@ -57,6 +61,7 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <span>
@@ -731,14 +736,84 @@ TEST_SUITE("engine/application_headless") {
         CHECK(engineRecords(scratchDatabase) == 0);
         scratch.shutdown();
 
-        // A project: the read-only engine mount and its six records.
+        // A project sees the six font files and each installed shape, mesh part, material and sky.
         temp_directory directory("engine_project_engine_content");
         application app(project_desc(engine_test::write_project(directory.path(), "engine_content"), 0));
         CONJURE_REQUIRE_OK(app.initialise());
         const assets::asset_database &database = CONJURE_REQUIRE_NOT_NULL(app.context().assetDatabase);
         CHECK(hasEngineMount(database));
         CHECK(database.find_by_path(INTER_DOCUMENT).has_value());
-        CHECK(engineRecords(database) == 6);
+        std::vector<std::string> expected = {
+          "fonts/inter/inter.font.json", "fonts/inter/LICENSE.txt", "fonts/inter/Inter-Regular.ttf",
+          "fonts/inter/Inter-Bold.ttf", "fonts/inter/Inter-Italic.ttf", "fonts/inter/Inter-BoldItalic.ttf",
+          "shapes/neutral.cmat", "skies/day.hdr",
+        };
+        for (const char *kind : {"cube", "sphere", "plane", "cylinder", "capsule"}) {
+            expected.push_back(std::format("shapes/{}.glb", kind));
+            expected.push_back(std::format("shapes/{}.glb#mesh/0", kind));
+        }
+#if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+        expected.push_back("shapes/cylinder-hull.obj");
+#endif
+        CHECK(engineRecords(database) == std::ssize(expected));
+        for (const auto &file : expected) {
+            CAPTURE(file);
+            CHECK(database.find_by_path("engine://" + file).has_value());
+        }
+        app.shutdown();
+    }
+
+    TEST_CASE("application_headless - a full read-only engine scan adds no bytes to an empty pack") {
+        temp_directory directory("engine_content_scan");
+        application app(project_desc(engine_test::write_project(directory.path(), "inventory"), 0));
+        CONJURE_REQUIRE_OK(app.initialise());
+        auto &database = CONJURE_REQUIRE_NOT_NULL(app.context().assetDatabase);
+        const auto mounts = database.mounts();
+        const auto engineMount = std::ranges::find(mounts, "engine", &assets::asset_mount::name);
+        REQUIRE(engineMount != mounts.end());
+        REQUIRE(engineMount->readOnly);
+        for (const assets::asset_record &record : database.records()) {
+            CAPTURE(record.relativePath);
+            REQUIRE(record.status == assets::asset_record_status::OK);
+            if (!record.is_sub_asset() && mounts[record.mountIndex].name == "engine") {
+                const auto *importer = database.importers().find(record.importerId);
+                REQUIRE(importer != nullptr);
+                const auto meta = assets::read_asset_meta(
+                  *engineMount->fileSystem,
+                  assets::meta_path_of(record.relativePath)
+                );
+                CONJURE_REQUIRE_OK(meta);
+                CHECK(meta->id == record.id);
+                CHECK(meta->importerVersion == importer->version());
+                CHECK(meta->importerId == importer->id());
+            }
+        }
+        const auto rescanned = database.scan();
+        CONJURE_REQUIRE_OK(rescanned);
+        CHECK(rescanned->stale.empty());
+        CHECK(rescanned->metasCreated == 0);
+        CHECK(rescanned->missingImporters == 0);
+        CHECK(rescanned->invalidMetas == 0);
+
+        // Compare the real mounted content to a genuinely empty pack from the same writer.
+        core::vfs::memory_file_system files = {};
+        assets::asset_cooker cooker(database, *database.cache(), files, *app.context().jobs);
+        assets::cook_settings settings = {};
+        settings.outputDirectory = "empty";
+        SUBCASE("ordinary") {}
+        SUBCASE("include all") {
+            settings.includeAll = true;
+        }
+        const auto cooked = cooker.cook(settings);
+        CONJURE_REQUIRE_OK(cooked);
+        CHECK(cooked->assetCount == 0);
+        assets::pack_writer empty = {};
+        CONJURE_REQUIRE_OK(empty.write(files, "baseline.cpak"));
+        const auto baseline = files.read_file("baseline.cpak");
+        const auto actual = files.read_file("empty/content.cpak");
+        CONJURE_REQUIRE_OK(baseline);
+        CONJURE_REQUIRE_OK(actual);
+        CHECK(actual.value() == baseline.value());
         app.shutdown();
     }
 

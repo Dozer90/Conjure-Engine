@@ -715,6 +715,13 @@ file(GLOB_RECURSE engineContentTracked LIST_DIRECTORIES false CONFIGURE_DEPENDS 
 list(SORT engineContentTracked)
 foreach(relativePath IN LISTS engineContentTracked)
     cmake_path(GET relativePath FILENAME fileName)
+    # A stripped build has no importer for the corresponding game content.
+    if(NOT CONJURE_WITH_RENDERER AND relativePath MATCHES "^(shapes|skies)/")
+        continue()
+    endif()
+    if(NOT CONJURE_WITH_PHYSICS AND relativePath MATCHES "^shapes/cylinder-hull[.]obj([.]meta)?$")
+        continue()
+    endif()
     if(NOT fileName STREQUAL "README.md")
         list(APPEND engineContentFiles "${engineContentRoot}/${relativePath}|${relativePath}")
     endif()
