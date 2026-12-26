@@ -346,6 +346,13 @@ TEST_SUITE("renderer/texture_asset") {
           texture_asset::decode(truncated, texture_colour_space::SRGB),
           renderer_error::DECODE_FAILED
         );
+        // The Properties panel shows these texts as they are.
+        const auto unknown = texture_asset::decode(bytes_of("this is not an image"), texture_colour_space::SRGB);
+        REQUIRE_FALSE(unknown.has_value());
+        CHECK(unknown.get_error().message().find("isn't a picture in a format Conjure can read.") != std::string::npos);
+        const auto damaged = texture_asset::decode(truncated, texture_colour_space::SRGB);
+        REQUIRE_FALSE(damaged.has_value());
+        CHECK(damaged.get_error().message().find("The file is damaged or incomplete.") != std::string::npos);
     }
 
     TEST_CASE("texture_asset - load_from_file reads a file and reports a missing one as NOT_FOUND") {

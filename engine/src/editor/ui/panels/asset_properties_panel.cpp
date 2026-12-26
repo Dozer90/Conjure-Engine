@@ -386,6 +386,22 @@ namespace conjure::editor::ui {
             }
         }
 
+        // A button across the panel, with the margin the notices around it have.
+        [[nodiscard]] bool property_button(std::string_view key, std::string_view label) {
+            const auto &tokens = kit::require_kit().tokens();
+            const f32 pad = tokens.px(kit::metric::PAD_CONTROL);
+            const f32 gap = 4.0f * tokens.scale;
+            const f32 height = 26.0f * tokens.scale;
+            const f32 width = std::max(1.0f, kit::available_width());
+            const auto area = kit::rect::at(kit::layout_cursor(), math::vec2(width, height + 2.0f * gap));
+            {
+                kit::widget_scope block("button_row", area, PROPERTY_BLOCK);
+            }
+            const kit::layout_guard below;
+            const math::vec2 size(std::max(1.0f, width - 2.0f * pad), height);
+            return kit::button(key, {.label = label, .fill = true}, kit::rect::at(area.min + math::vec2(pad, gap), size));
+        }
+
         [[nodiscard]] bool property_problem(std::string_view reason, bool retained, bool retry = true) {
             const auto &kit = kit::require_kit();
             const f32 scale = kit.tokens().scale;
@@ -1074,7 +1090,7 @@ namespace conjure::editor::ui {
             if (!data.shownPart.is_null() && data.shownPart == shown() && database &&
               database->find(data.listedModel)) {
                 property_notice("The model no longer has that material.", kit::colour_token::WARNING);
-                if (kit::button("back_to_model", {.label = "Back to Model", .fill = true})) {
+                if (property_button("back_to_model", "Back to Model")) {
                     show(data.listedModel, true);
                 }
                 return;
@@ -1137,7 +1153,7 @@ namespace conjure::editor::ui {
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
         if (part) {
             const kit::id_scope source(file->id.to_string());
-            if (kit::button("back_to_model", {.label = "Back to Model", .fill = true})) {
+            if (property_button("back_to_model", "Back to Model")) {
                 show(file->parentId, true);
                 return;
             }
@@ -1147,7 +1163,7 @@ namespace conjure::editor::ui {
             const bool local = !mount.readOnly && mount.fileSystem == &database->vfs();
             const kit::disabled_scope disabled(!local || failed || !data.queued.is_null() ||
               database->is_import_deferred(file->parentId) || !data.paint.can_copy(*file));
-            if (kit::button("copy_material", {.label = "Make a Copy to Change", .fill = true})) {
+            if (property_button("copy_material", "Make a Copy to Change")) {
                 data.copied = data.paint.copy(context);
                 if (!data.copied.is_null()) {
                     show(data.copied, true);

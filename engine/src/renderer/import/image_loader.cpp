@@ -35,12 +35,12 @@ namespace {
     };
 
     [[nodiscard]] core::error image_loader_decode_failure() {
-        const char *reason = stbi_failure_reason();
-        return core::make_error(
-          renderer_error::DECODE_FAILED,
-          "stb_image: {}",
-          reason != nullptr ? std::string_view(reason) : std::string_view("unknown error")
-        );
+        const char *detail = stbi_failure_reason();
+        const std::string_view reason = detail != nullptr ? std::string_view(detail) : std::string_view("unknown error");
+        const std::string_view meaning = reason == "unknown image type" ?
+          "This file isn't a picture in a format Conjure can read." :
+          "This picture can't be read. The file is damaged or incomplete.";
+        return core::make_error(renderer_error::DECODE_FAILED, "{} (stb_image: {})", meaning, reason);
     }
 
     [[nodiscard]] bool too_large(std::span<const std::byte> encoded) noexcept {

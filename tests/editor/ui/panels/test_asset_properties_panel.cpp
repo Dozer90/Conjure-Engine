@@ -504,6 +504,15 @@ TEST_SUITE("editor/ui/panels/asset_properties_panel") {
         view.wait_for("Metal");
         CHECK(view.panel.shown() == *part);
         CHECK(view.shows("Make a Copy to Change"));
+        for (const std::string_view key : {"back_to_model", "copy_material"}) {
+            CAPTURE(key);
+            const auto &record = view.uiKit.kit().record();
+            const auto head = CONJURE_REQUIRE_NOT_NULL(record.find("asset_head")).bounds;
+            const auto button = CONJURE_REQUIRE_NOT_NULL(record.find(key)).bounds;
+            const f32 pad = kit::require_kit().tokens().px(kit::metric::PAD_CONTROL);
+            CHECK(button.min.x == doctest::Approx(head.min.x + pad));
+            CHECK(button.max.x == doctest::Approx(head.max.x - pad));
+        }
         SUBCASE("a stale click cannot copy the old part after re-export") {
             view.editor.log().allow_errors();
             auto edited = core::json::document::parse(original);
