@@ -1700,11 +1700,15 @@ namespace conjure::editor::ui {
             mRightPress.reset();
             return std::nullopt;
         }
-        // A non-modal popup can block the surface for the press frame. Remember the point, but
-        // require the picture to take the pointer after dismissal before picking or looking around.
-        const bool behindPopup = kit::any_popup_open() && (!mMenuOpen || context.moment() == mMenuMoment) &&
-          kit::rect::at(mRectMin, mRectSize).contains(*mouse);
-        if (kit::mouse_clicked(RIGHT) && (mCameraDrag == camera_drag::RIGHT_BUTTON || behindPopup)) {
+        // A menu blocks normal hover until dismissal. Check the uncovered window now, since the
+        // pointer might already have left the picture by the first frame of a drag.
+        if (kit::mouse_clicked(RIGHT)) {
+            const bool behindPopup = kit::any_popup_open() && (!mMenuOpen || context.moment() == mMenuMoment) &&
+              kit::rect::at(mRectMin, mRectSize).contains(*mouse) && kit::window_hovered_for_context_press();
+            if (mCameraDrag != camera_drag::RIGHT_BUTTON && !behindPopup) {
+                mRightPress.reset();
+                return std::nullopt;
+            }
             mRightPress = mouse;
             mMenuMoment = context.moment();
         } else if (kit::any_popup_open()) {
@@ -1799,13 +1803,15 @@ namespace conjure::editor::ui {
         if (mCameraDrag == camera_drag::MIDDLE_BUTTON && !kit::mouse_down(kit::mouse_button::MIDDLE)) {
             mCameraDrag = camera_drag::NONE;
         }
-        if (mCameraDrag == camera_drag::NONE && hovered) {
+        if (mCameraDrag == camera_drag::NONE) {
+            // Wait for actual motion after dismissal so a cancellation can still discard a pending click.
             const bool afterMenu = mRightPress.has_value() && context.moment() == mMenuMoment &&
-              kit::mouse_down(kit::mouse_button::RIGHT) && !kit::any_popup_open() &&
+              kit::mouse_dragging(kit::mouse_button::RIGHT) && !kit::any_popup_open() &&
               !kit::application_focus_lost() && !kit::key_pressed(platform::key::ESCAPE) && mBox == nullptr;
-            if (kit::mouse_clicked(kit::mouse_button::RIGHT) || afterMenu) {
+            const bool rightPress = hovered && kit::mouse_clicked(kit::mouse_button::RIGHT) && !kit::any_popup_open();
+            if (rightPress || afterMenu) {
                 mCameraDrag = camera_drag::RIGHT_BUTTON;
-            } else if (kit::mouse_clicked(kit::mouse_button::MIDDLE)) {
+            } else if (hovered && kit::mouse_clicked(kit::mouse_button::MIDDLE)) {
                 mCameraDrag = camera_drag::MIDDLE_BUTTON;
             }
         }
