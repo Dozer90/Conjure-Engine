@@ -237,10 +237,8 @@ namespace conjure::core::vfs::internal {
     };
 
     [[nodiscard]] constexpr bool mount_boundary(mount_info entry, mount_info parent) noexcept {
-        if (entry.device != parent.device) {
-            return true;
-        }
-        return entry.root || (entry.known && parent.known && entry.id != parent.id);
+        const bool different = entry.known && parent.known ? entry.id != parent.id : entry.device != parent.device;
+        return entry.root || different;
     }
 
     [[nodiscard]] constexpr bool may_rename_after_check(move_policy policy, bool directory) noexcept {

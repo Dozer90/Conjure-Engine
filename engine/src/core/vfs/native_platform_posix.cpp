@@ -44,7 +44,7 @@ namespace {
         dev_t device = 0;
     };
 
-    // Always use the device from stat, including for intermediate folders on kernels without statx.
+    // Use a pair of mount ids when available. Device numbers alone can distinguish subvolumes of a single mount.
     result<void> check_mount(mount_site source, mount_site target, std::string_view display) {
         internal::mount_info entry = {.device = static_cast<u64>(source.device)};
         internal::mount_info owner = {.device = static_cast<u64>(target.device)};
