@@ -120,6 +120,7 @@ namespace conjure::editor {
         std::vector<asset_edit> together = {};
         bool removal = false;
         bool missing = false;
+        bool restoreProject = true;    // a script deletion that left Game.csproj alone also leaves it alone on undo
         bool recordOnly = false;        // a missing asset whose path another one has: no file belongs to the step
         bool kept = false;
     };
@@ -4445,9 +4446,11 @@ namespace conjure::editor::support {
       const std::filesystem::path &file,
       std::string_view written,
       std::optional<std::string_view> previous,
-      bool removal
+      bool removal,
+      bool restoreProject
     ) {
         auto &edit = append_file(inverse);
+        edit.restoreProject = restoreProject;
         edit.native = file;
         edit.path = file.generic_string();
         std::error_code error = {};
@@ -4460,6 +4463,10 @@ namespace conjure::editor::support {
         if (previous.has_value()) {
             edit.previous = stamp(std::as_bytes(std::span(*previous)));
         }
+    }
+
+    bool restores_script_project(file_history_step files) {
+        return files.edit == nullptr || files.edit->restoreProject;
     }
 
     bool lacks_redo_files(const undo_entry &entry) {
@@ -4630,7 +4637,8 @@ namespace conjure::editor::support {
           const std::shared_ptr<asset_edit> &edit,
           bool undo,
           protocol_request &request,
-          std::span<const command_inverse> independent
+          std::span<const command_inverse> independent,
+          const core::json::value &opposite
         ) {
             if (!edit) {
                 return true;
@@ -4666,6 +4674,19 @@ namespace conjure::editor::support {
             }
             file_check check = {};
             CONJURE_TRY_ASSIGN(const bool matches, matches_edit(context, *edit, undo, check));
+            if (!matches && request.command == "project.set_settings" && opposite["settings"].is_object()) {
+                // Only a different edit of this same regular file can be combined with ours.
+                std::error_code error = {};
+                const auto path = core::canonical_path(edit->native, error);
+                if (!error && path == edit->resolved && context.project() != nullptr &&
+                    context.project()->file_path() == edit->native) {
+                    CONJURE_TRY_ASSIGN(
+                      const bool ready, prepare_project_settings(*context.project(), opposite, request.args)
+                    );
+                    edit->kept = !ready;
+                    return ready;
+                }
+            }
             const bool gone = check.gone;
             const bool holdsFile = undo && holds_undo_file(context, request.args.root());
             bool isFree = false;
@@ -4769,10 +4790,11 @@ namespace conjure::editor::support {
       const std::shared_ptr<asset_edit> &edit,
       bool undo,
       protocol_request &request,
-      std::span<const command_inverse> independent
+      std::span<const command_inverse> independent,
+      const core::json::value &opposite
     ) {
         outsideSettings = false;
-        auto checked = prepare_history_request(*this, context, edit, undo, request, independent);
+        auto checked = prepare_history_request(*this, context, edit, undo, request, independent, opposite);
         if (checked.has_value() || !applied || !edit || !independent.empty()) {
             return checked;
         }

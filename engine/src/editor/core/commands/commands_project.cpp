@@ -424,6 +424,7 @@ namespace conjure::editor::support {
 
         core::result<command_outcome> project_save(command_invocation &invocation) {
             engine::project *project = invocation.context.project();
+            CONJURE_TRY(read_project_settings(*project, {}, true));
             const core::result<void> saved = project->save();
             if (!saved.has_value()) {
                 return io_error(std::format("cannot write project.json: {}", saved.get_error().message()));
@@ -753,14 +754,19 @@ namespace conjure::editor::support {
                 return invalid_args("args.settings: expected an object of project.json members");
             }
             const bool replace = bool_or(invocation.args, "replace", false);
-            // The exact text to write, sent by the undo of a change (project_settings_inverse_args): it must say what
+            // The exact text to write, sent by the undo of a change: it must say what
             // the settings say, which a replace alone gives in full.
             const core::json::value textArg = invocation.args["text"];
             if (!textArg.is_null() && (!textArg.is_string() || !replace)) {
                 return invalid_args("args.text: expected a string, sent with replace true");
             }
-            core::json::document inverseArgs = project_settings_inverse_args(*project);
-            core::json::document next = replace ? core::json::document::from_value(settings) : project->to_json();
+            auto checked = read_project_settings(*project, settings, replace, invocation.takingBack);
+            if (!checked.has_value()) {
+                tell_history(invocation, true);
+                return checked.get_error();
+            }
+            auto file = std::move(checked).value();
+            auto next = replace ? core::json::document::from_value(settings) : std::move(file.settings);
             if (!replace && !next.merge_patch(settings)) {
                 return internal("merging the settings failed");
             }
@@ -829,7 +835,11 @@ namespace conjure::editor::support {
             const auto saved = write_project_settings(*project, std::move(parsed).value(), textArg);
             if (!saved.has_value()) {
                 tell_history(invocation, true);
-                return io_error(std::format("cannot write project.json: {}", saved.get_error().message()));
+                return io_error(std::format(
+                  "Cannot write project.json. '{}' was not saved. {}",
+                  replace ? "Project settings" : project_setting_label(settings),
+                  saved.get_error().message()
+                ));
             }
             warn_about_unknown_startup_scene(context, previousStartupScene);
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
@@ -841,7 +851,16 @@ namespace conjure::editor::support {
             command_outcome outcome = {};
             outcome.label = "Project settings";
             outcome.result = describe_project(*project);
-            outcome.inverse = command_inverse{"project.set_settings", std::move(inverseArgs)};
+            outcome.inverse = command_inverse{"project.set_settings", std::move(file.inverse)};
+            // Both directions need the actual endpoints. A patch alone cannot say which keys changed or
+            // distinguish them from another program's edit after a previous undo.
+            const auto written = project->to_json();
+            const auto text = textArg.is_string() ? std::string(textArg.as_string()) : written.to_string(true);
+            guard_native_file(*outcome.inverse, project->file_path(), text, file.text);
+            outcome.replay = command_request{
+              "project.set_settings", textArg.is_string() ? core::json::document::from_value(invocation.args) :
+                core::json::object({{"settings", written}, {"replace", true}})
+            };
             return outcome;
         }
 

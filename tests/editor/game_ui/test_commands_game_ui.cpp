@@ -749,6 +749,60 @@ TEST_SUITE("editor/game_ui/commands") {
         CHECK(editor.context().project()->description().ui.registry.empty());
     }
 
+    TEST_CASE("regression - #394 ui.generate keeps an outside Game.csproj edit on undo and redo") {
+        editor_test::headless_editor editor = {};
+        const auto root = editor.project_directory();
+        const auto project = root / "Game.csproj";
+        const auto facade = root / "assets" / std::filesystem::path(game_ui::GENERATED_UI_FOLDER) / "Hud.g.cs";
+        write_file(project, GAME_PROJECT);
+        (void) editor.ok("ui.create", core::json::object({{"path", "ui/hud"}, {"kind", "SCREEN"}}));
+        (void) editor.ok("ui.generate");
+        bool undo = true;
+        SUBCASE("before undo") {}
+        SUBCASE("before redo") {
+            (void) editor.ok("history.undo");
+            undo = false;
+        }
+        const std::string outside = editor_test::read_text_file(project) + "<!-- PackageReference -->\n";
+        write_file(project, outside);
+        const testing::log_capture logs = {};
+        (void) editor.ok(undo ? "history.undo" : "history.redo");
+        (void) editor.ok(undo ? "history.redo" : "history.undo");
+        CHECK(editor_test::read_text_file(project) == outside);
+        CHECK(std::filesystem::exists(facade) == undo);
+        CHECK(logs.contains(core::log_level::WARN, "Game.csproj"));
+        CHECK(logs.count(core::log_level::WARN) == 1);
+    }
+
+    TEST_CASE("regression - #394 creating the first UI keeps unrelated project edits and refuses a registry conflict") {
+        editor_test::headless_editor editor = {};
+        const auto root = editor.project_directory();
+        const auto project = root / "project.json";
+        auto disk = editor.context().project()->to_json();
+        disk.set("name", "Outside");
+        const auto args = core::json::object({{"path", "ui/score"}, {"kind", "SCREEN"}});
+        SUBCASE("an outside name") {
+            write_file(project, disk.to_string());
+            (void) editor.ok("ui.create", args);
+            CHECK(editor.context().project()->description().name == "Outside");
+            (void) editor.ok("history.undo");
+            CHECK(editor_test::read_text_file(project) == disk.to_string());
+            (void) editor.ok("history.redo");
+            CHECK(editor.context().project()->description().name == "Outside");
+        }
+        SUBCASE("an outside registry") {
+            REQUIRE(disk.set_pointer("/ui/registry", "assets://ui/other.uiregistry.json"));
+            write_file(project, disk.to_string());
+            const auto refused = editor.send("ui.create", args);
+            CHECK_FALSE(refused.ok);
+            CHECK(contains(refused.errorMessage, "project.json"));
+            CHECK(contains(refused.errorMessage, "registry"));
+            CHECK(editor_test::read_text_file(project) == disk.to_string());
+            CHECK_FALSE(std::filesystem::exists(root / "assets/ui/score.ui.json"));
+            CHECK_FALSE(std::filesystem::exists(root / "assets/ui/project.uiregistry.json"));
+        }
+    }
+
     TEST_CASE("ui.generate - one generation is one undo entry that restores the folder and Game.csproj") {
         editor_test::headless_editor_options options = {};
         options.withScene = false;
