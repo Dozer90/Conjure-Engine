@@ -94,6 +94,19 @@ namespace conjure::editor::ui {
             {.header = "Status", .track = {kit::slot_kind::FIXED, 110.0f}, .resizable = true},
         }};
 
+        // The cooked type may still belong to a previous importer.
+        [[nodiscard]] bool is_script_asset(const assets::asset_record &record) noexcept {
+            return look_of_asset(record.importerId).icon == SCRIPT_TILE_ICON;
+        }
+
+        void open_asset_script(editor_context &context, std::string_view path, bool showInFolder) {
+            support::fire_command(
+              context,
+              "script.open",
+              core::json::object({{"path", path}, {"showInFolder", showInFolder}})
+            );
+        }
+
         /// <summary>
         /// Places the prefab in the open scene, once the files it uses are imported when the start put that off. Not
         /// in another one that a client opened meanwhile, nor in a game that it started.
@@ -352,7 +365,17 @@ namespace conjure::editor::ui {
             instantiate_prefab(context, uuid);
             return true;
         }
-        return false;
+        const assets::asset_database *database = context.asset_database();
+        const auto id = core::uuid::parse(uuid);
+        if (database == nullptr || !id.has_value()) {
+            return false;
+        }
+        const auto record = database->find(*id);
+        if (!record.has_value() || !is_script_asset(*record)) {
+            return false;
+        }
+        open_asset_script(context, path, false);
+        return true;
     }
 
     std::optional<std::string> asset_browser_panel::take_open_scene_request() noexcept {
@@ -642,7 +665,7 @@ namespace conjure::editor::ui {
             const bool missing = record.status == assets::asset_record_status::MISSING_SOURCE;
             // The scripts of the game are the files that are there, and no reference names one by its record: a script
             // renamed outside the editor has its new row alone.
-            if (missing && look_of_asset(record.importerId).icon == SCRIPT_TILE_ICON) {
+            if (missing && is_script_asset(record)) {
                 continue;
             }
             if (!missing) {
@@ -682,6 +705,7 @@ namespace conjure::editor::ui {
                 row.hint = row.path;
                 row.folder = true;
                 row.model = false;
+                row.script = false;
                 row.tileIcon = folder.empty ? EMPTY_FOLDER_TILE_ICON : FOLDER_TILE_ICON;
                 row.tileBand = kit::colour_token::CLEAR;
                 row.picture = {};
@@ -712,6 +736,7 @@ namespace conjure::editor::ui {
             row.path = std::format("{}{}", ASSET_PATH_SCHEME, path);
             row.name.assign(name);
             row.folder = false;
+            row.script = is_script_asset(record);
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
             row.model = record.importerId == renderer::GLTF_IMPORTER_ID;
 #endif
@@ -1185,6 +1210,15 @@ namespace conjure::editor::ui {
     }
 
     void asset_browser_panel::draw_menu_items(editor_context &context, const asset_row &row) {
+        if (row.script) {
+            if (kit::menu_item(OPEN_SCRIPT_ITEM, {.label = "Open script"})) {
+                open_asset_script(context, row.path, false);
+            }
+            if (kit::menu_item(SHOW_IN_FOLDER_ITEM, {.label = "Show in folder"})) {
+                open_asset_script(context, row.path, true);
+            }
+            kit::menu_separator();
+        }
         if (kit::menu_item(REIMPORT_ITEM, {.label = "Reimport"})) {
             support::fire_command(context, "asset.reimport", core::json::object({{"asset", row.uuid}}));
         }

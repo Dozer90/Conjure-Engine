@@ -870,7 +870,7 @@ TEST_SUITE("editor/commands_script") {
         const protocol_response twice = editor.send("script.open", core::json::object({{"class", "Game.Swing"}}));
         CHECK(twice.errorCode == protocol_error_code::INVALID_ARGS);
         CHECK(twice.errorMessage == "Game.Swing is declared in 2 files: assets://scripts/Swing - Copy.cs "
-          "and assets://scripts/Swing.cs.");
+          "and assets://scripts/Swing.cs. Open one from the Assets panel.");
         CHECK(opened == 0);
     }
 

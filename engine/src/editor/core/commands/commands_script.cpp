@@ -510,7 +510,12 @@ namespace conjure::editor::support {
                 const std::string_view separator = index == 0 ? "" : (last ? " and " : ", ");
                 names += std::format("{}{}", separator, scripts[found[index]].assetPath);
             }
-            return invalid_args(std::format("{} is declared in {} files: {}.", className, found.size(), names));
+            return invalid_args(std::format(
+              "{} is declared in {} files: {}. Open one from the Assets panel.",
+              className,
+              found.size(),
+              names
+            ));
         }
 
         core::result<command_outcome> script_open(command_invocation &invocation) {

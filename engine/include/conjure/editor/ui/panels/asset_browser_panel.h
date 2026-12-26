@@ -23,8 +23,8 @@
 // its primary assets, as a list (kit::table_view: Name in the code font, Type, Status; Type and Status resizable by
 // the grips before them (their leading edges; Name takes what they leave), a double click on one giving it its width
 // back) or as tiles (kit::grid_view), a divider between the two that drags (kit::split_view), under a tool strip with
-// the filter, List and Tiles, the file to import and Import; all through asset.* and prefab.instantiate, and scenes
-// opened through the workspace (scene.open behind its unsaved-changes question).
+// the filter, List and Tiles, the file to import and Import; all through asset.*, prefab.instantiate and script.open,
+// with scenes opened through the workspace (scene.open behind its unsaved-changes question).
 //
 // - List and Tiles switch the view; the choice is kept per user (editor_user_settings::assetsView). A tile shows its
 //   file type by a filled icon and a colour band (asset_tile.h) and its name without the ending that says the type,
@@ -55,7 +55,8 @@
 // - The pointer resting on a row shows its whole path and, for an asset, its uuid. A double click on a row, or Enter on
 //   the row the keyboard is on (kit::table_row::activated), opens its asset: a scene is asked of the workspace
 //   (take_open_scene_request), which opens it as File > Open scene does, asking first while the open scene has unsaved
-//   changes; a prefab is instantiated into the open scene (prefab.instantiate); other assets have no opening.
+//   changes; a prefab is instantiated into the open scene (prefab.instantiate); a script opens by path (script.open).
+//   A script's menu begins with Open script and Show in folder, then a separator before the usual items.
 // - A row's context menu (the right button released over it, which also selects it), in sentence case: Reimport, Change
 //   to music or Change to sound (an audio clip, the kind it is not; one undo step), Open scene (a scene, as a double
 //   click opens it), Instantiate (a prefab; disabled without an open scene), Copy UUID, then Delete. It closes when
@@ -121,6 +122,8 @@ namespace conjure::editor::ui {
             static constexpr std::string_view TILES_KEY = "asset_tiles";
             static constexpr std::string_view MENU_KEY = "asset_menu";
             static constexpr std::string_view TILE_MENU_KEY = "tile_menu";
+            static constexpr std::string_view OPEN_SCRIPT_ITEM = "open_script";
+            static constexpr std::string_view SHOW_IN_FOLDER_ITEM = "show_in_folder";
             static constexpr std::string_view REIMPORT_ITEM = "reimport";
             static constexpr std::string_view CLIP_KIND_ITEM = "clip_kind";
             static constexpr std::string_view OPEN_SCENE_ITEM = "open_scene";
@@ -186,6 +189,7 @@ namespace conjure::editor::ui {
                 assets::asset_id clip = {};             // the audio clip it is, whose kind the tile shows; null: none
                 u64 settingsHash = 0;                   // of its import settings, where a chosen kind is
                 bool model = false;                     // an imported glTF, not another use of the extension
+                bool script = false;                    // by importer, even before the first successful import
                 bool folder = false;
                 bool empty = false;                     // a folder with no asset in it or below it
                 bool problem = false;                   // its status is one to act on (a missing source)
@@ -362,8 +366,8 @@ namespace conjure::editor::ui {
             /// <summary>
             /// Opens an asset as a double click on its row does: a scene (".scene.json") becomes the request the
             /// workspace takes (take_open_scene_request), a prefab (".prefab.json") is instantiated into the open scene
-            /// through prefab.instantiate; nothing for another asset, or for a prefab without an open scene. Returns
-            /// whether the asset was asked to open.
+            /// through prefab.instantiate, and a script opens by path through script.open. Returns whether the asset
+            /// was asked to open, false for another asset or a prefab without an open scene.
             /// </summary>
             bool open_asset(editor_context &context, std::string_view path, std::string_view uuid);
 

@@ -365,13 +365,12 @@ namespace {
         frames(scope, panel, editor, 30);
     }
 
-    void double_click(
+    void double_click_at(
       editor_test::headless_editor &editor,
       asset_browser_panel &panel,
       imgui_frame_scope &scope,
-      usize row
+      const math::vec2 &point
     ) {
-        const math::vec2 point = row_point(row);
         scope.set_mouse(point, false);
         draw_frame(scope, panel, editor);
         for (int clickIndex = 0; clickIndex < 2; ++clickIndex) {
@@ -381,6 +380,15 @@ namespace {
             draw_frame(scope, panel, editor);
         }
         frames(scope, panel, editor, 30);
+    }
+
+    void double_click(
+      editor_test::headless_editor &editor,
+      asset_browser_panel &panel,
+      imgui_frame_scope &scope,
+      usize row
+    ) {
+        double_click_at(editor, panel, scope, row_point(row));
     }
 
     /// <summary>
@@ -2154,6 +2162,124 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         const core::json::document info = editor.ok("asset.info", core::json::object({{"asset", "scripts/Mover.cs"}}));
         CHECK(info.root()["status"].as_string() == "OK");
         CHECK(info.root()["type"].as_string() == "conjure.scripting.script_source");
+    }
+
+    TEST_CASE("asset_browser_panel - #422 a script opens by double click, Enter and its menu in List and Tiles") {
+        editor_test::headless_editor editor = {};
+        constexpr std::string_view SCRIPT = "assets://enemies/Slime.cs";
+        (void) editor.ok("script.write", editor_test::script_write_args(SCRIPT, "class Slime {}"));
+        // Resolving a caption or a class instead of the selected asset path would open the wrong file or neither.
+        (void) editor.ok("script.write", editor_test::script_write_args("Slime.cs", "class Slime {}"));
+        const std::filesystem::path expected = editor.project_directory() / "assets" / "enemies" / "Slime.cs";
+        std::vector<bool> shown = {};
+        editor.context().set_file_opener([&](const std::filesystem::path &file, bool showInFolder) {
+            CHECK(std::filesystem::equivalent(file, expected));
+            shown.push_back(showInFolder);
+            return core::result<void>::success();
+        });
+        bool search = false;
+        SUBCASE("row in the open folder") {}
+        SUBCASE("tile in the open folder") {
+            editor.context().user_settings().assetsView = assets_view::TILES;
+        }
+        SUBCASE("row found by search") {
+            search = true;
+        }
+        SUBCASE("tile found by search") {
+            editor.context().user_settings().assetsView = assets_view::TILES;
+            search = true;
+        }
+        const usize steps = editor.context().undo().size();
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        frames(scope, panel, editor, 2);
+        if (search) {
+            type_filter(editor, panel, scope, "slime");
+        } else {
+            open_folder(editor, panel, scope, "enemies");
+        }
+        math::vec2 point = {};
+        if (editor.context().user_settings().assetsView == assets_view::TILES) {
+            const auto tile = tile_of(search ? "Slime enemies" : "Slime");
+            REQUIRE(tile.has_value());
+            point = tile->centre();
+        } else {
+            const auto row = listed_row(search ? "enemies/Slime.cs" : "Slime.cs");
+            REQUIRE(row.has_value());
+            point = row_point(*row);
+        }
+        click_at(editor, panel, scope, point);
+        CHECK(panel.selected_path() == SCRIPT);
+        CHECK(shown.empty());
+        double_click_at(editor, panel, scope, point);
+        CHECK(shown == std::vector<bool>{false});
+        ImGui::GetIO().AddKeyEvent(ImGuiKey_Enter, true);
+        draw_frame(scope, panel, editor);
+        ImGui::GetIO().AddKeyEvent(ImGuiKey_Enter, false);
+        frames(scope, panel, editor, 2);
+        CHECK(shown == std::vector<bool>{false, false});
+
+        for (const std::string_view key : {"open_script", "show_in_folder"}) {
+            right_click_at(editor, panel, scope, point);
+            CHECK(menu_labels() == std::vector<std::string>{
+              "Open script", "Show in folder", "Reimport", "Copy UUID", "Delete Del",
+            });
+            const auto items = items_of(kit::widget_kind::MENU_ITEM);
+            REQUIRE(items.size() == 5);
+            const auto separators = items_of(kit::widget_kind::SEPARATOR);
+            CHECK(std::any_of(separators.begin(), separators.end(), [&](const kit::record_item &item) {
+                return item.bounds.centre().y > items[1].bounds.max.y &&
+                  item.bounds.centre().y < items[2].bounds.min.y;
+            }));
+            ImGui::ActivateItemByID(CONJURE_REQUIRE_NOT_NULL(record().find(key)).id);
+            frames(scope, panel, editor, 2);
+        }
+        CHECK(shown == std::vector<bool>{false, false, false, true});
+        CHECK(panel.selected_path() == SCRIPT);
+        CHECK_FALSE(panel.take_open_scene_request().has_value());
+        CHECK(editor.context().undo().size() == steps);
+    }
+
+    TEST_CASE("asset_browser_panel - #422 a script refusal reaches the Console once, scenes and prefabs still open") {
+        editor_test::headless_editor editor = {};
+        make_prefab(editor);
+        (void) editor.ok("script.create", core::json::object({{"name", "Mover"}}));
+        usize attempts = 0;
+        editor.context().set_file_opener([&attempts](const std::filesystem::path &, bool) -> core::result<void> {
+            ++attempts;
+            return core::make_error(core::error_code::IO_FAILURE, "The system refused.");
+        });
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        frames(scope, panel, editor, 2);
+        const testing::log_capture logs;
+        const usize steps = editor.context().undo().size();
+        double_click(editor, panel, scope, row_of(editor, panel, scope, "scripts/Mover.cs"));
+        CHECK(attempts == 1);
+        CHECK(logs.contains(core::log_level::WARN, "ui: script.open failed: The system refused."));
+        CHECK(logs.count(core::log_level::WARN) == 1);
+        CHECK_FALSE(panel.take_open_scene_request().has_value());
+        CHECK(editor.context().undo().size() == steps);
+
+        double_click(editor, panel, scope, row_of(editor, panel, scope, TEST_SCENE));
+        CHECK(panel.take_open_scene_request() == std::optional<std::string>(std::string(TEST_SCENE)));
+        double_click(editor, panel, scope, row_of(editor, panel, scope, "prefabs/cell.prefab.json"));
+        CHECK(editor.context().undo().size() == steps + 1);
+        CHECK(attempts == 1);
+
+        // A changed importer takes effect before a new cook replaces the old type. The .cs ending stays.
+        auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        const auto id = database.find_by_path("assets://scripts/Mover.cs");
+        REQUIRE(id.has_value());
+        CONJURE_REQUIRE_OK(database.set_importer(*id, conjure::ui::UI_DOCUMENT_IMPORTER_ID));
+        frames(scope, panel, editor, 2);
+        const usize row = row_of(editor, panel, scope, "scripts/Mover.cs");
+        double_click(editor, panel, scope, row);
+        right_click(editor, panel, scope, row);
+        CHECK(menu_labels() == std::vector<std::string>{"Reimport", "Copy UUID", "Delete Del"});
+        CHECK(attempts == 1);
     }
 
     TEST_CASE("asset_browser_panel - Undo of New script leaves neither a tile nor an asset, and Redo returns the one") {
