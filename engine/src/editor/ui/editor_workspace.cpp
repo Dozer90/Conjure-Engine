@@ -458,16 +458,6 @@ namespace conjure::editor::ui {
     /*===========================================================================*/
     // Private methods
 
-    void editor_workspace::draw_panel(editor_context &context, panel_instance &entry) {
-        // The window show_panel() asked for takes the focus as it begins, which selects its tab in its node; a hidden
-        // panel begins no window, so the request waits for one that does.
-        if (!mPanelToShow.empty() && entry.name == mPanelToShow && entry.panel->is_open()) {
-            focus_next_window();
-            mPanelToShow.clear();
-        }
-        entry.panel->draw(context);
-    }
-
     void editor_workspace::paint_dock_chrome() {
         // Every panel's chrome, closed ones too: the chrome paints those begun this frame, a panel the tab's context
         // menu closed after its window began among them (its tab leaves the bar once this frame is painted,
