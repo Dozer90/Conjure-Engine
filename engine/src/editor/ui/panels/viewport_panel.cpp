@@ -100,23 +100,19 @@ namespace conjure::editor::ui {
             assets::asset_id mLastMesh = {};
             bool mLastMeshFound = false;
             std::shared_ptr<const renderer::selection_outline> mRequest = {};
-            core::rgba8 mColour = {};
             f32 mWidth = 0.0f;
 
         public:
             void set_style(const kit::token_set &tokens) noexcept {
-                // update() runs before the kit becomes current. Keep the last draw's style with the rectangle
-                // it measured, including the conversion from the kit's logical units to the picture's pixels.
-                const theme_colour &tone = tokens.colour(kit::colour_token::SELECTION_OUTLINE);
-                mColour = {tone.r, tone.g, tone.b, tone.a};
+                // Keep the pixel scale of the rectangle the last draw measured for this picture.
                 mWidth = 2.0f * tokens.scale * kit::framebuffer_scale().x;
             }
 
             void prepare(editor_context &context, renderer::render_view &view, bool preview) {
                 mMarked.clear();
                 renderer::renderer *instance = context.renderer();
-                if (preview || mWidth == 0.0f || mColour.a == 0 || context.selection().empty() ||
-                    !context.has_scene() || instance == nullptr || instance->imgui() == nullptr) {
+                if (preview || mWidth == 0.0f || context.selection().empty() || !context.has_scene() ||
+                    instance == nullptr || instance->imgui() == nullptr) {
                     mRequest.reset();
                     return;
                 }
@@ -157,18 +153,25 @@ namespace conjure::editor::ui {
                 if (!std::ranges::is_sorted(mMembers, {}, &renderer::outline_member::entityId)) {
                     std::ranges::sort(mMembers, {}, &renderer::outline_member::entityId);
                 }
+                // The kit applies the shown theme, including a live preview, after update(). Use the same
+                // accent it will give the boxes on this frame, even on the first picture after a switch.
+                const theme_colour &tone = support::theme_roles(context).accent;
+                const core::rgba8 colour{tone.r, tone.g, tone.b, 255};
+                // The members trigger a pipeline retry. Even if it succeeds, the boxes have already been
+                // drawn by then. Leave the stroke off until the next picture can omit the boxes.
+                const bool retry = instance->selection_unavailable();
+                const f32 width = retry ? 0.0f : mWidth;
+                if (retry) {
+                    mMarked.clear();
+                }
                 // Reuse an unchanged request without ever editing a view the renderer may still hold.
-                if (mRequest == nullptr || mRequest->width != mWidth || mRequest->colour != mColour ||
+                if (mRequest == nullptr || mRequest->width != width || mRequest->colour != colour ||
                     mRequest->members != mMembers) {
                     mRequest = std::make_shared<const renderer::selection_outline>(
-                      renderer::selection_outline{.members = mMembers, .colour = mColour, .width = mWidth}
+                      renderer::selection_outline{.members = mMembers, .colour = colour, .width = width}
                     );
                 }
                 view.outline = mRequest;
-                if (instance->selection_unavailable()) {
-                    // Keep the boxes after a refusal. The request lets the renderer retry on this picture.
-                    mMarked.clear();
-                }
             }
 
             [[nodiscard]] bool marked(ecs::entity entity) const noexcept {

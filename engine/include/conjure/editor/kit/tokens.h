@@ -108,7 +108,6 @@ namespace conjure::editor::kit {
         AXIS_WIDGET_TEXT,
         ONLINE,
         CLEAR,                  // fully transparent
-        SELECTION_OUTLINE,      // the Scene view's selected silhouettes
         COUNT
     };
 

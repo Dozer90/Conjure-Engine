@@ -42,10 +42,11 @@ using namespace conjure::testing;
 
 namespace {
 
-    // Midnight's viewport backdrop and the two choices for its selection outline at 100% scale.
+    // Midnight's viewport backdrop and accent at 100% scale.
     constexpr core::rgba8 SELECTION_BACKDROP = {0x26, 0x29, 0x2f, 0xff};
-    constexpr core::rgba8 SELECTION_ORANGE = {0xff, 0xb3, 0x47, 0xff};
-    constexpr core::rgba8 SELECTION_WHITE = {0xff, 0xff, 0xff, 0xff};
+    constexpr core::rgba8 SELECTION_ACCENT = {0x4c, 0x8d, 0xff, 0xff};
+    // Unsaved coverage measurements need a full red channel against the blue and teal geometry.
+    constexpr core::rgba8 EDGE_PROBE = {0xff, 0, 0, 0xff};
     constexpr math::uvec2 SELECTION_SINGLE_SIZE = math::uvec2(640, 384);
     constexpr math::uvec2 SELECTION_GROUP_SIZE = math::uvec2(1280, 768);
 
@@ -104,7 +105,7 @@ namespace {
     }
 
     // A missing line between two objects can fit entirely inside the whole-picture error budget.
-    // Measure the added red (both candidates have red 255) on each side of a known boundary.
+    // Measure the probe's added red on each side of a known boundary.
     void check_selection_edges(const core::image &plain, const core::image &selected) {
         REQUIRE(plain.width() == SELECTION_GROUP_SIZE.x);
         REQUIRE(plain.height() == SELECTION_GROUP_SIZE.y);
@@ -147,8 +148,41 @@ namespace {
         CHECK(gain(1056 + 128, 576) == 0);   // No outline along the sprite quad.
     }
 
+    // A missing accent edge could still gain red when the probe draws it. Compare Midnight directly
+    // with the unselected picture along each of the same short runs, including both kinds of seam.
+    void check_accent_edges(const core::image &plain, const core::image &accent) {
+        REQUIRE(accent.width() == plain.width());
+        REQUIRE(accent.height() == plain.height());
+        const auto changed = [&](u32 x, u32 y, bool vertical = false) {
+            for (u32 step = 0; step <= 10; ++step) {
+                const u32 column = vertical ? x : x - 5 + step;
+                const u32 row = vertical ? y - 5 + step : y;
+                if (accent.pixel(column, row) != plain.pixel(column, row)) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        CHECK(changed(1056, 80, true));
+        CHECK(changed(1056, 304, true));
+        CHECK(changed(704, 80, true));
+        CHECK(changed(576, 144, true));
+        CHECK(changed(640, 192));          // Two touching roots.
+        CHECK_FALSE(changed(224, 576));    // One selected parent.
+        CHECK(changed(96, 576));
+        CHECK(changed(960, 128));
+        CHECK(changed(960, 192));          // Behind the bar.
+        CHECK_FALSE(changed(904, 192));
+        CHECK(changed(640 + 48, 576));
+        CHECK(changed(640 + 96, 576));
+        CHECK_FALSE(changed(640 + 112, 576));
+        CHECK(changed(1056 + 48, 576));
+        CHECK(changed(1056 + 112, 576));
+        CHECK_FALSE(changed(1056 + 128, 576));
+    }
+
     // The probes use the same target as selection_single but no saved pictures. Black unlit geometry
-    // over black makes the red channel a measure of the white outline alone, even across an occluder.
+    // over black makes the red channel a measure of the outline alone, even across an occluder.
     [[nodiscard]] renderer::render_scene selection_probe_scene(renderer::render_target_id target) {
         renderer::render_scene scene = {};
         scene.shadows.enabled = false;
@@ -156,7 +190,7 @@ namespace {
         renderer::render_view &view = scene.views.emplace_back();
         view.target = target;
         view.flags = renderer::view_flags::NO_POST_PROCESS | renderer::view_flags::SKIP_SHADOWS;
-        renderer::selection_outline selection = {.members = {{1, 1}}, .colour = SELECTION_WHITE};
+        renderer::selection_outline selection = {.members = {{1, 1}}, .colour = EDGE_PROBE};
         view.outline = std::make_shared<const renderer::selection_outline>(std::move(selection));
         return scene;
     }
@@ -278,7 +312,7 @@ namespace {
         covered.layer = 1;
         covered.size = math::vec2(1.7f, 1.4f);
         covered.colour = math::vec4(0.0f, 0.0f, 1.0f, 1.0f);
-        renderer::selection_outline both = {.members = {{1, 1}, {2, 2}}, .colour = SELECTION_WHITE};
+        renderer::selection_outline both = {.members = {{1, 1}, {2, 2}}, .colour = EDGE_PROBE};
         view.outline = std::make_shared<const renderer::selection_outline>(std::move(both));
         for (const f32 z : {0.0f, 0.125f}) {
             CAPTURE(z);
@@ -411,7 +445,7 @@ TEST_SUITE("golden/selection") {
         ++scene.frameIndex;
         CONJURE_REQUIRE_OK(instance.render(scene));   // Flush the uploads.
         const core::image plain = selection_frame(instance, scene);
-        renderer::selection_outline selection = {.members = {{1, 1}}, .colour = SELECTION_ORANGE, .width = 2.0f};
+        renderer::selection_outline selection = {.members = {{1, 1}}, .colour = SELECTION_ACCENT, .width = 2.0f};
         view.outline = std::make_shared<const renderer::selection_outline>(selection);
         const core::image single = selection_frame(instance, scene);
         REQUIRE(plain.width() == single.width());
@@ -423,7 +457,7 @@ TEST_SUITE("golden/selection") {
         u32 outerPixels = 0;
         for (u32 y = 0; y < single.height(); ++y) {
             for (u32 x = 0; x < single.width(); ++x) {
-                if (plain.pixel(x, y).a == 0 && single.pixel(x, y).a > 64 && single.pixel(x, y).r > 128) {
+                if (plain.pixel(x, y).a == 0 && single.pixel(x, y).a > 64 && single.pixel(x, y).b > 128) {
                     ++outerPixels;
                 }
             }
@@ -465,13 +499,16 @@ TEST_SUITE("golden/selection") {
         const core::image withoutSelection = selection_frame(instance, scene);
         selection.members = {{1, 1}, {2, 2}, {3, 3}, {4, 4}, {6, 5}, {7, 5}, {8, 6}, {9, 7}};
         view.outline = std::make_shared<const renderer::selection_outline>(selection);
-        const core::image orange = selection_frame(instance, scene);
-        check_selection_edges(withoutSelection, orange);
-        selection.colour = SELECTION_WHITE;
+        const core::image group = selection_frame(instance, scene);
+        CHECK(group != withoutSelection);
+        selection.colour = EDGE_PROBE;
         view.outline = std::make_shared<const renderer::selection_outline>(selection);
-        const core::image white = selection_frame(instance, scene);
-        check_selection_edges(withoutSelection, white);
-        CHECK(orange != white);
+        const core::image probe = selection_frame(instance, scene);
+        check_selection_edges(withoutSelection, probe);
+        check_accent_edges(withoutSelection, group);
+        // Changing just the tint from Midnight to the probe must reveal the same boundaries.
+        check_selection_edges(group, probe);
+        CHECK(group != probe);
         // Two pixels span the seam at x=640. At 125% the next pixel on each side is partly covered,
         // at 200% it is fully covered. Rounding the width to a whole pixel loses the middle result.
         selection.width = 2.5f;
@@ -480,7 +517,7 @@ TEST_SUITE("golden/selection") {
         selection.width = 4.0f;
         view.outline = std::make_shared<const renderer::selection_outline>(selection);
         const core::image doubled = selection_frame(instance, scene);
-        CHECK(white.pixel(638, 192).r < fractional.pixel(638, 192).r);
+        CHECK(probe.pixel(638, 192).r < fractional.pixel(638, 192).r);
         CHECK(fractional.pixel(638, 192).r < doubled.pixel(638, 192).r);
         view.outline.reset();
         const core::image cleared = selection_frame(instance, scene);
@@ -493,7 +530,5 @@ TEST_SUITE("golden/selection") {
         CHECK(logs.count(core::log_level::ERR) == 0);
 
         check_selection_reference("selection_single", single);
-        check_selection_reference("selection_orange", orange);
-        check_selection_reference("selection_white", white);
     }
 }

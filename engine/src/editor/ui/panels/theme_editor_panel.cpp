@@ -72,9 +72,9 @@ namespace conjure::editor::ui {
         constexpr std::array<std::string_view, 3> DENSITIES = {"Compact", "Comfortable", "Spacious"};
 
         // The roles no readability rule reads (3.15, rule ALPHA): only these may be translucent.
-        constexpr std::array<std::string_view, 15> TRANSLUCENT_ROLES = {
+        constexpr std::array<std::string_view, 14> TRANSLUCENT_ROLES = {
             "tabbar", "menu", "line", "line2", "control", "controlLine", "persistSoft", "prefab", "prefabLine",
-            "script", "warning", "error", "overlay", "frame", "selectionOutline",
+            "script", "warning", "error", "overlay", "frame",
         };
 
         constexpr std::string_view RELOAD_FONTS_HINT =

@@ -11,7 +11,7 @@
     "persist": "#0cdfed", "persistSoft": "#00383b",
     "prefab": "#7cc4ff", "prefabSoft": "#000000", "prefabLine": "#7cc4ff",
     "script": "#ffb3ff", "warning": "#ffb347", "error": "#ff6b6b",
-    "overlay": "#000000e6", "statusDim": "#ffffff", "frame": "#ffffff", "selectionOutline": "#ffb347"
+    "overlay": "#000000e6", "statusDim": "#ffffff", "frame": "#ffffff"
   },
   "chrome": {
     "title": "#000000",

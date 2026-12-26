@@ -667,9 +667,10 @@ the request when it is unchanged. Consecutive meshes sharing an asset need one l
 selected entity without drawable geometry in its subtree retains its box or icon. A sprite whose alpha
 rounds to zero contributes no silhouette. A click takes effect after the marks of the queued picture
 have been drawn. Dragging a selection box uses the existing preview through the release frame.
-The silhouette uses the previous draw's editor and framebuffer scales and the theme's `selectionOutline`
-colour, derived from `warning` if omitted. Its alpha is editable. Zero leaves the boxes in place, as does a
-refused outline pipeline while the renderer retries.
+The silhouette and the selection box both use the theme's opaque accent. A selected sprite beside a
+selected light gets a silhouette with a dark outer edge, while the light gets a box. The silhouette uses
+the previous draw's editor and framebuffer scales. If the outline pipeline fails, the panel draws boxes
+while the renderer retries.
 
 `ui/scene_picture` is what the Scene and Game panels share: a `scene_view` sized to the panel in
 framebuffer pixels every frame, including during a splitter drag. The renderer queues the view with

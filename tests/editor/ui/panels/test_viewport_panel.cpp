@@ -40,6 +40,7 @@
 #include "conjure/editor/selection_set.h"
 #include "conjure/editor/theme.h"
 #include "conjure/editor/theme_library.h"
+#include "conjure/editor/ui/editor_layer.h"
 #include "conjure/editor/ui/imgui_frame_scope.h"
 #include "conjure/editor/ui/panels/game_panel.h"
 #include "conjure/editor/ui/panels/viewport_panel.h"
@@ -62,6 +63,7 @@
     #include "conjure/renderer/render_scene.h"
     #include "conjure/renderer/render_target.h"
     #include "conjure/renderer/renderer.h"
+    #include "conjure/renderer/sprite_batch.h"
     #include "conjure/rhi/device.h"
 #endif
 
@@ -716,7 +718,7 @@ namespace {
             return entity;
         }
 
-        void frame() {
+        void draw() {
             editor_context &context = editor.context();
             // The application begins ImGui's frame before updating the panels. The Select tool already has
             // this frame's pointer when the Scene panel queues the view.
@@ -733,6 +735,10 @@ namespace {
                 game.draw(context);
             }
             scope.end_frame();
+        }
+
+        void frame() {
+            draw();
             editor.end_frame();
         }
 
@@ -3496,8 +3502,8 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         CHECK(std::max(rig, separate) == 2);
         CHECK(test.panel.outline_count() == 1);      // only the lamp has no drawn children
         CHECK(outline->width == doctest::Approx(2.0f));
-        const theme_colour &tone = token(kit::colour_token::SELECTION_OUTLINE);
-        const core::rgba8 expected{tone.r, tone.g, tone.b, tone.a};
+        const theme_colour &tone = token(kit::colour_token::ACCENT);
+        const core::rgba8 expected{tone.r, tone.g, tone.b, 255};
         CHECK(outline->colour == expected);
 
         // Rendering from the very same camera as the Scene panel, the game camera, or an entity by guid
@@ -3618,28 +3624,88 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         CHECK(test.panel.outline_count() == 0);
     }
 
-    TEST_CASE("viewport_panel - a transparent outline keeps the box until the theme gives it alpha again") {
+    TEST_CASE("viewport_panel - a selected sprite has only a silhouette and a light only a box in the same accent") {
         selection_pictures test = {};
         const std::string sprite = test.add("Decal", "sprite");
+        const std::string lamp = test.add("Lamp", "light");
+        (void) test.editor.ok("entity.set_transform", core::json::object({
+          {"entity", sprite},
+          {"position", core::json::array({-2.0f, 0.0f, 0.0f})},
+        }));
         editor_context &context = test.editor.context();
         context.selection().set(guids_of(sprite));
         test.frame();
         REQUIRE(test.request() != nullptr);
-        theme custom = context.themes().active();
-        custom.colours.selectionOutline.a = 0;
-        test.uiKit.kit().apply_theme(custom);
-        test.frame();   // draw records the new style for the next picture
+        CHECK(test.panel.outline_count() == 0);
+
+        context.user_settings().activeTheme = "Autumn";
+        context.sync_themes();
+        REQUIRE(context.themes().active().name == "Autumn");
+        test.frame();
+        test.frame();
+        const theme_colour &accent = context.themes().active().colours.accent;
+        const core::rgba8 expected{accent.r, accent.g, accent.b, 255};
+        const auto recoloured = test.request();
+        REQUIRE(recoloured != nullptr);
+        CHECK(recoloured->colour == expected);
+        CHECK(test.panel.outline_count() == 0);
+
+        (void) test.editor.ok("selection.set", core::json::object({
+          {"entities", core::json::array({sprite, lamp})},
+        }));
+        const auto checkMixed = [&](theme_colour shown) {
+            const auto outline = test.request();
+            REQUIRE(outline != nullptr);
+            REQUIRE(outline->members.size() == 1);
+            CHECK(outline->members.front().entityId == test.entity_of(sprite).index);
+            const core::rgba8 opaque{shown.r, shown.g, shown.b, 255};
+            CHECK(outline->colour == opaque);
+
+            // Locate the one box at the lamp's pick bounds, away from the sprite.
+            CHECK(test.panel.outline_count() == 1);
+            const auto bounds = pick_bounds(context.scene(), test.entity_of(lamp));
+            REQUIRE(bounds.has_value());
+            const kit::rect picture = picture_of(test.panel);
+            const editor_camera &camera = context.camera();
+            const math::mat4 clip = camera.projection_matrix(picture.width() / picture.height()) * camera.view_matrix();
+            const auto covered = screen_bounds(*bounds, clip, picture);
+            REQUIRE(covered.has_value());
+            const kit::rect box = outline_around(*covered, kit::current()->tokens()).area;
+            CHECK(kit_test::near(bounds_in(test.panel, shown, box.inset(-6.0f)), box, 1.0f));
+        };
+        test.frame();
+        checkMixed(accent);
+
+        // Both marks must change on the first picture, even with an unchanged selection.
+        const theme autumn = context.themes().active();
+        context.user_settings().activeTheme = "Midnight";
+        context.sync_themes();
+        REQUIRE(context.themes().active().name == "Midnight");
+        test.frame();
+        checkMixed(context.themes().active().colours.accent);
+        CHECK(recoloured->colour == expected);
+
+        // Register only the preview host. The fixture's kit_frame applies its shown theme.
+        editor_layer layer(context);
+        layer.themes().set_preview(autumn);
+        context.set_ui_host(&layer);
+        test.frame();
+        REQUIRE(context.themes().active().name == "Midnight");
+        checkMixed(autumn.colours.accent);
+        layer.themes().clear_preview();
+        test.frame();
+        context.set_ui_host(nullptr);
+        checkMixed(context.themes().active().colours.accent);
+
+        context.user_settings().activeTheme = "Autumn";
+        context.sync_themes();
+        REQUIRE(context.themes().active().name == "Autumn");
+        test.frame();
+        checkMixed(autumn.colours.accent);
+        context.selection().set(guids_of(lamp));
         test.frame();
         CHECK(test.request() == nullptr);
         CHECK(test.panel.outline_count() == 1);
-        custom.colours.selectionOutline.a = 128;
-        test.uiKit.kit().apply_theme(custom);
-        test.frame();
-        test.frame();
-        const auto outline = test.request();
-        REQUIRE(outline != nullptr);
-        CHECK(outline->colour.a == 128);
-        CHECK(test.panel.outline_count() == 0);
     }
 
     TEST_CASE("viewport_panel - a sprite whose packed alpha is zero keeps its pick box") {
@@ -3685,6 +3751,54 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         CHECK(test.panel.outline_count() == 0);
         CHECK(logs.count(core::log_level::ERR) == 1);
         CHECK(logs.count(core::log_level::FATAL) == 0);
+    }
+
+    TEST_CASE("viewport_panel - the first successful selection retry draws only the box until the next picture") {
+        selection_pictures test = {};
+        const std::string sprite = test.add("Decal", "sprite");
+        const ecs::entity entity = test.entity_of(sprite);
+        test.editor.context().selection().set(guids_of(sprite));
+        renderer::renderer &instance = test.editor.window_renderer();
+        test.editor.log().allow_errors();
+        instance.desc().device->inject_null_fault(rhi::null_fault::GRAPHICS_PIPELINE);
+        test.frame();
+        REQUIRE(instance.selection_unavailable());
+        const auto refused = test.request();
+        REQUIRE(refused != nullptr);
+        REQUIRE(refused->width == doctest::Approx(2.0f));
+
+        // The fixture normally submits just the views. Supply the matching sprite so that a missing
+        // selection pass proves something, then render the panel's actual request on the null device.
+        const auto drawSprite = [&]() {
+            test.draw();
+            renderer::render_scene &scene = instance.begin_extract();
+            renderer::sprite &item = scene.sprites.emplace_back();
+            item.entityId = entity.index;
+            item.entityGeneration = entity.generation;
+            instance.end_extract();
+            CONJURE_REQUIRE_OK(instance.render_frame());
+            REQUIRE(scene.views.size() == 2);
+            REQUIRE(scene.views.front().outline != nullptr);
+            return scene.views.front().outline;
+        };
+        const auto retry = drawSprite();
+        CHECK_FALSE(instance.selection_unavailable());
+        CHECK(retry->members == refused->members);
+        CHECK(retry->width == 0.0f);
+        CHECK(refused->width == doctest::Approx(2.0f));
+        CHECK(test.panel.outline_count() == 1);
+        CHECK(instance.stats().count("selection_mask") == 0);
+        CHECK(instance.stats().count("selection_edge") == 0);
+
+        const auto restored = drawSprite();
+        CHECK(restored->width == doctest::Approx(2.0f));
+        CHECK(retry->width == 0.0f);
+        CHECK(test.panel.outline_count() == 0);
+        CHECK(instance.stats().count("selection_mask") == 1);
+        CHECK(instance.stats().count("selection_edge") == 1);
+        const auto steady = drawSprite();
+        CHECK(steady == restored);
+        CHECK(test.editor.log().count(core::log_level::ERR) == 1);
     }
 
     TEST_CASE("viewport_panel - consecutive meshes share only their own mirror for the current picture") {

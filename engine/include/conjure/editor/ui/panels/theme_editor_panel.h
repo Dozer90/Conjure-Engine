@@ -309,8 +309,8 @@ namespace conjure::editor::ui {
 
             /// <summary>
             /// True when a colour role may be translucent (no readability rule reads it): tabbar, menu, line, line2,
-            /// control, controlLine, persistSoft, prefab, prefabLine, script, warning, error, overlay, frame and
-            /// selectionOutline. The colour pickers of the other roles have no alpha.
+            /// control, controlLine, persistSoft, prefab, prefabLine, script, warning, error, overlay and frame. The
+            /// colour pickers of the other roles have no alpha.
             /// </summary>
             [[nodiscard]] static bool role_may_be_translucent(std::string_view role) noexcept;
 

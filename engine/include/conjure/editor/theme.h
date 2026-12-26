@@ -37,7 +37,7 @@
 // the status fill as an object with its text, and a built-in file, which lists every member, must too. Every
 // member except "name" may be left out: it takes the value of the base theme ("dark" is Midnight; the name of a
 // built-in theme names that theme), except the optional colour roles of the widget kit (prefabSoft, prefabLine,
-// overlay, statusDim, frame, selectionOutline). For older files, derive_theme_roles supplies these from the theme's
+// overlay, statusDim, frame). For older files, derive_theme_roles supplies these from the theme's
 // own colours and serialise_theme writes the derived values. Members this version does not know are refused, so a
 // misspelt role is reported instead of silently falling back.
 
@@ -165,7 +165,6 @@ namespace conjure::editor {
         theme_colour overlay = {};          // viewport chips and the view-axes disc, may be translucent (optional)
         theme_colour statusDim = {};        // secondary status-bar text (optional)
         theme_colour frame = {};            // the camera frame in the Scene view (optional)
-        theme_colour selectionOutline = {}; // selected silhouettes in the Scene view (optional)
 
         [[nodiscard]] bool operator==(const theme_colours &) const = default;
     };
@@ -341,9 +340,9 @@ namespace conjure::editor {
     // The optional roles (04b 3.16.2)
 
     /// <summary>
-    /// The optional roles follow the theme's palette when a file leaves them out. prefabSoft is panel mixed this
-    /// far towards prefab, prefabLine further, overlay is sunken at this opacity and statusDim the status text
-    /// mixed this far towards the mean of the status fill's colours. frame is muted and selectionOutline is warning.
+    /// How the five optional roles are derived when a theme file leaves them out, fitted to the mockup's palettes:
+    /// prefabSoft is panel mixed this far towards prefab, prefabLine further, overlay is sunken at this opacity and
+    /// statusDim the status text mixed this far towards the mean of the status fill's colours. frame is muted.
     /// </summary>
     inline constexpr f32 PREFAB_SOFT_MIX = 0.10f;
     inline constexpr f32 PREFAB_LINE_MIX = 0.30f;
@@ -359,7 +358,6 @@ namespace conjure::editor {
         theme_colour overlay = {};
         theme_colour statusDim = {};
         theme_colour frame = {};
-        theme_colour selectionOutline = {};
 
         [[nodiscard]] bool operator==(const theme_derived_roles &) const = default;
     };
@@ -465,9 +463,9 @@ namespace conjure::editor {
     /// opaque; text, strong and muted reach MIN_TEXT_CONTRAST on panel, head and sunken, faint MIN_FAINT_CONTRAST;
     /// accentText on accentSoft, playText on playSoft, strong on prefabSoft and the status text on every colour of the
     /// status fill reach MIN_TEXT_CONTRAST, statusDim MIN_FAINT_CONTRAST on every colour of the status fill (overlay,
-    /// prefabLine, frame and selectionOutline have no rule and may be translucent). Accent, play and persist differ
-    /// pairwise by at least MIN_STATE_COLOUR_DIFFERENCE in CIEDE2000 and MIN_STATE_LIGHTNESS_DIFFERENCE in L*, so
-    /// meaning never rests on hue alone. Contrast is the WCAG 2 ratio of relative luminances. CIELAB uses D65 white.
+    /// prefabLine and frame have no rule and may be translucent); accent, play and persist differ pairwise by at least
+    /// MIN_STATE_COLOUR_DIFFERENCE in CIEDE2000 and MIN_STATE_LIGHTNESS_DIFFERENCE in L*, so meaning never rests
+    /// on hue alone. Contrast is the WCAG 2 ratio of relative luminances; CIELAB uses the D65 white.
     /// </summary>
     [[nodiscard]] CONJURE_API std::vector<theme_problem> validate_theme(const theme &value);
 
