@@ -99,6 +99,48 @@ namespace conjure::editor::ui {
             return ImHashStr(label.c_str());
         }
 
+        void dock_new_panel(editor_workspace &workspace, std::string_view panel) {
+            // A saved floating placement counts too. Only a panel unknown to this layout needs a first home.
+            // The common path is every open panel in every frame. Hash its ### suffix without allocating.
+            const ImGuiID id = ImHashStr(panel.data(), panel.size(), ImHashStr("###"));
+            if (ImGui::FindWindowByID(id) != nullptr || ImGui::FindWindowSettingsByID(id) != nullptr) {
+                return;
+            }
+            const std::array<std::span<const char *const>, 5> regions = {
+                CENTRE_PANELS, LEFT_PANELS, RIGHT_PANELS, BOTTOM_LEFT_PANELS, BOTTOM_RIGHT_PANELS,
+            };
+            for (const auto region : regions) {
+                if (std::ranges::find(region, panel) == region.end()) {
+                    continue;
+                }
+                // The region's leading tab is the default neighbour. A closed tab can still name a column
+                // from the ini. Keep that column ahead of other tabs moved out of it.
+                ImGuiID target = 0;
+                for (const char *name : region) {
+                    const ImGuiID other = panel_window_id(name);
+                    const ImGuiWindow *window = ImGui::FindWindowByID(other);
+                    const ImGuiWindowSettings *saved = ImGui::FindWindowSettingsByID(other);
+                    const ImGuiID dock = window != nullptr ? window->DockId : saved != nullptr ? saved->DockId : 0;
+                    ImGuiDockNode *node = dock != 0 ? ImGui::DockBuilderGetNode(dock) : nullptr;
+                    if (node == nullptr || !node->IsLeafNode()) {
+                        continue;
+                    }
+                    const editor_panel *neighbour = workspace.find_panel(name);
+                    if (neighbour != nullptr && neighbour->is_open() && target == 0) {
+                        target = dock;
+                        break;
+                    }
+                    if (target == 0 && !ImGui::DockNodeGetRootNode(node)->IsFloatingNode()) {
+                        target = dock;
+                    }
+                }
+                if (target != 0) {
+                    ImGui::SetNextWindowDockID(target);
+                }
+                break;
+            }
+        }
+
         /// <summary>
         /// Docks the named panels into a node in this tab order and makes the first one the node's visible tab.
         /// </summary>
@@ -517,6 +559,19 @@ namespace conjure::editor::ui {
         for (panel_instance &entry : mInstances) {
             entry.lastOpen = entry.panel->is_open();
         }
+    }
+
+    void editor_workspace::draw_panel(editor_context &context, panel_instance &entry) {
+        if (entry.panel->is_open() && !mDefaultLayoutPending) {
+            dock_new_panel(*this, entry.name);
+        }
+        // The window show_panel() asked for takes the focus as it begins, which selects its tab in its node; a hidden
+        // panel begins no window, so the request waits for one that does.
+        if (!mPanelToShow.empty() && entry.name == mPanelToShow && entry.panel->is_open()) {
+            focus_next_window();
+            mPanelToShow.clear();
+        }
+        entry.panel->draw(context);
     }
 
     void editor_workspace::submit_dockspace() const {

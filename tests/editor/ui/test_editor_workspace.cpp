@@ -1891,6 +1891,58 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK(std::filesystem::is_regular_file(layout_path(editor)));
     }
 
+    TEST_CASE("editor_workspace - an old layout docks a new panel beside its neighbour or in its closed column") {
+        editor_test::headless_editor editor = {};
+        bool closed = false;
+        SUBCASE("open neighbour moved to another column") {}
+        SUBCASE("closed neighbour in the right column") {
+            closed = true;
+        }
+        ImGuiID expected = 0;
+        {
+            imgui_frame_scope scope{};
+            editor_test::ui_kit uiKit;
+            editor_workspace workspace = {};
+            set_up(editor, workspace);
+            draw_frame(editor, workspace, scope);
+            draw_frame(editor, workspace, scope);
+            const ImGuiWindow &target = CONJURE_REQUIRE_NOT_NULL(panel_window(closed ? "inspector" : "hierarchy"));
+            expected = CONJURE_REQUIRE_NOT_NULL(target.DockNode).ID;
+            if (closed) {
+                workspace.find_panel("inspector")->set_open(false);
+            } else {
+                ImGui::DockBuilderDockWindow("###inspector", expected);
+            }
+            draw_frame(editor, workspace, scope);
+            draw_frame(editor, workspace, scope);
+            CONJURE_REQUIRE_OK(workspace.save_layout(editor.context()));
+        }
+        // Stand in for an editor before Project settings existed. Keep the rest of the real ini.
+        std::string layout = editor_test::read_text_file(layout_path(editor));
+        const usize name = layout.find("###project_settings]");
+        REQUIRE(name != std::string::npos);
+        const usize start = layout.rfind("[Window]", name);
+        const usize end = layout.find("\n\n", name);
+        REQUIRE(start != std::string::npos);
+        REQUIRE(end != std::string::npos);
+        layout.erase(start, end + 2 - start);
+        const usize state = layout.find("project_settings=1");
+        REQUIRE(state != std::string::npos);
+        layout.erase(state, std::string_view("project_settings=1\n").size());
+        write_layout_file(editor, layout);
+
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        draw_frame(editor, workspace, scope);
+        draw_frame(editor, workspace, scope);
+        CHECK(workspace.default_layouts_built() == 0);
+        const ImGuiWindow &opened = CONJURE_REQUIRE_NOT_NULL(panel_window("project_settings"));
+        CHECK(CONJURE_REQUIRE_NOT_NULL(opened.DockNode).ID == expected);
+        CHECK(CONJURE_REQUIRE_NOT_NULL(workspace.find_panel("inspector")).is_open() == !closed);
+    }
+
     TEST_CASE("editor_workspace - the default layout scales its sizes with the kit's scale") {
         editor_test::headless_editor editor = {};
         editor_workspace workspace = {};
