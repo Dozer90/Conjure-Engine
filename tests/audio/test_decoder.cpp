@@ -414,7 +414,7 @@ TEST_SUITE("audio/decoder") {
         padded.at(41) = byte{0};
         const core::result<clip_info> info = probe(padded);
         CONJURE_REQUIRE_OK(info);
-        CHECK(info.value().frameCount == 75);
+        CHECK(info.value().frameCount == 16);
         const core::result<pcm_buffer> decoded = decode_to_pcm(padded, decode_options{});
         CONJURE_REQUIRE_OK(decoded);
         CHECK(decoded.value().frame_count() == 16);
@@ -430,7 +430,7 @@ TEST_SUITE("audio/decoder") {
 
         streaming_decoder decoder = {};
         CONJURE_REQUIRE_OK(decoder.open(truncated));
-        CHECK(decoder.info().frameCount == 1000);
+        CHECK(decoder.info().frameCount == 250);
         CONJURE_REQUIRE_OK(decoder.seek(200));
         CHECK(decoder.position() == 200);
         CONJURE_REQUIRE_OK(decoder.seek(250));   // the end of what exists is still a position
@@ -447,6 +447,45 @@ TEST_SUITE("audio/decoder") {
         CONJURE_REQUIRE_OK(decoder.seek(0));
         CHECK(decoder.read(chunk) == 64);
         CHECK(decoder.position() == 64);
+    }
+
+    TEST_CASE("regression - #220 a WAV cut between stereo frames reports only complete frames") {
+        testing::wav_spec spec = {};
+        spec.channels = 2;
+        spec.frameCount = 32;
+        for (const auto format : {testing::wav_sample_format::PCM16, testing::wav_sample_format::FLOAT32}) {
+            spec.format = format;
+            const std::vector<byte> whole = testing::build_wav(spec);
+            const auto reference = decode_to_pcm(whole, {});
+            CONJURE_REQUIRE_OK(reference);
+            const usize frameBytes = format == testing::wav_sample_format::PCM16 ? 4u : 8u;
+            for (usize tail = 0; tail < frameBytes; ++tail) {
+                CAPTURE(frameBytes);
+                CAPTURE(tail);
+                constexpr usize HELD = 11;
+                const auto cut = std::span<const byte>(whole).first(44 + HELD * frameBytes + tail);
+                const auto info = probe(cut);
+                CONJURE_REQUIRE_OK(info);
+                CHECK(info.value().frameCount == HELD);
+                const auto decoded = decode_to_pcm(cut, {});
+                CONJURE_REQUIRE_OK(decoded);
+                REQUIRE(decoded.value().frame_count() == HELD);
+                const auto expected = reference.value().samples().first(HELD * spec.channels);
+                CHECK(std::ranges::equal(decoded.value().samples(), expected));
+
+                streaming_decoder decoder = {};
+                CONJURE_REQUIRE_OK(decoder.open(cut, spec.frameCount));
+                CHECK(decoder.info() == info.value());
+                CONJURE_REQUIRE_OK(decoder.seek(3));
+                CONJURE_CHECK_ERROR(decoder.seek(HELD + 1), audio_error::DECODE_FAILED);
+                CHECK(decoder.position() == 3);
+                std::array<f32, HELD * 2> samples = {};
+                REQUIRE(decoder.read(samples) == HELD - 3);
+                CHECK(std::ranges::equal(std::span(samples).first((HELD - 3) * 2), expected.subspan(6)));
+                CHECK(decoder.position() == HELD);
+                CHECK(decoder.read(samples) == 0);
+            }
+        }
     }
 
     TEST_CASE("regression - code sweep F325 a failed seek in a truncated MP3 resumes from the frame it reports") {
