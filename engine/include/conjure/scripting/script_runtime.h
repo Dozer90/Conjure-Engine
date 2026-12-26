@@ -34,6 +34,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <unordered_map>
 #include <vector>
 
@@ -247,9 +248,24 @@ namespace conjure::scripting {
                 [[nodiscard]] auto operator<=>(const query_cache_key &) const = default;
             };
 
+            // Only edges wait for a fixed step. Levels, axes, movement, and scroll stay on the frame clock.
+            struct CONJURE_API fixed_input_edges {
+                static constexpr usize KEY_WORDS = std::extent_v<decltype(conjure_input_block::keys_pressed)>;
+                static constexpr usize PADS = std::extent_v<decltype(conjure_input_block::gamepads)>;
+                std::array<u64, KEY_WORDS> keysPressed = {};
+                std::array<u64, KEY_WORDS> keysReleased = {};
+                u32 mousePressed = 0;
+                u32 mouseReleased = 0;
+                std::array<u32, PADS> padPressed = {};
+                std::array<u32, PADS> padReleased = {};
+
+                void swap_with(conjure_input_block &input) noexcept;
+            };
+
             std::unique_ptr<script_host> mHost = nullptr;
             conjure_native_api mNativeApi = {};
             std::unique_ptr<conjure_frame_block> mFrameBlock = nullptr;     // heap-allocated: 64-byte aligned (D4)
+            fixed_input_edges mFixedInput = {};
             script_class_registry mClasses = {};
             script_store mStore = {};
             std::vector<pending_create> mPendingCreates = {};
@@ -499,6 +515,20 @@ namespace conjure::scripting {
             /// </summary>
             [[nodiscard]] bool play_stop_requested() const noexcept {
                 return mStopRequested;
+            }
+
+            /// <summary>
+            /// Add this frame's routed button transitions to the next fixed script phase, once per frame
+            /// after the input block is written. A press and release can both arrive before that step.
+            /// </summary>
+            void collect_fixed_input() noexcept;
+
+            /// <summary>
+            /// Drop waiting transitions when simulation stops or the window loses focus. The frame snapshot
+            /// stays available to Update.
+            /// </summary>
+            void clear_fixed_input() noexcept {
+                mFixedInput = {};
             }
 
             /// <summary>

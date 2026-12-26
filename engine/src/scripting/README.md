@@ -152,6 +152,11 @@ reload run read it as written last), so an `OnCreate` that a Play in the same fr
 restored. The engine subsystem writes the other fields in
 `scripting_subsystem::begin_frame`; `script_runtime` zero-initialises the block and sets the pending scale to 1.
 
+For `OnFixedUpdate`, the runtime accumulates pressed and released bits for keys, mouse buttons, and gamepads
+until the first fixed script phase. It swaps only those bits into the frame block for one managed dispatch,
+then restores them for frame callbacks. All scripts see the same transitions. A tap between steps reports
+both edges with the current down bit clear. The pending masks take 168 bytes per runtime and add no ABI slots.
+
 ## UI events
 
 The game UI's events reach C# in one managed call per frame: `scripting.ui_dispatch`, the seventh exclusive

@@ -53,6 +53,7 @@ namespace conjure::engine {
             u32 mConsecutiveRenderFailures = 0;
             u32 mResizeFailures = 0;
             bool mHasPreviousFrame = false;
+            bool mLostFocusThisFrame = false;
             std::optional<math::vec2> mPointer = std::nullopt;     // the last pointer position the window reported
 
         public:

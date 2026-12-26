@@ -4,6 +4,30 @@ using Conjure;
 
 namespace Conjure.TestScripts;
 
+/// <summary>Records a tap as press (1), release (2), and the current down level (4) for each device.</summary>
+public sealed class FixedInputProbe : ScriptBehaviour
+{
+    public string Steps = "";
+    public string Frames = "";
+
+    private static int State(bool pressed, bool released, bool down) =>
+        (pressed ? 1 : 0) | (released ? 2 : 0) | (down ? 4 : 0);
+
+    private static string Sample()
+    {
+        int key = State(Input.IsKeyPressed(Key.Space), Input.IsKeyReleased(Key.Space), Input.IsKeyDown(Key.Space));
+        int mouse = State(Input.IsMouseButtonPressed(MouseButton.Right), Input.IsMouseButtonReleased(MouseButton.Right),
+            Input.IsMouseButtonDown(MouseButton.Right));
+        int pad = State(Input.IsGamepadButtonPressed(3, GamepadButton.Y),
+            Input.IsGamepadButtonReleased(3, GamepadButton.Y), Input.IsGamepadButtonDown(3, GamepadButton.Y));
+        return $"{key}{mouse}{pad} ";
+    }
+
+    protected override void OnFixedUpdate(float fixedDeltaTime) => Steps += Sample();
+
+    protected override void OnUpdate(float deltaTime) => Frames += Sample();
+}
+
 /// <summary>Checks public game-wide random calls from the same script assembly as a game.</summary>
 public sealed class RngProbe : ScriptBehaviour
 {
