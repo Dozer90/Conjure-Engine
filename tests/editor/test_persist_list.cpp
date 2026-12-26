@@ -1604,6 +1604,22 @@ TEST_SUITE("editor/persist_list") {
     }
 
 #if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+    TEST_CASE("persist_list - either partner path removes the shared joint pin") {
+        editor_test::headless_editor editor = {};
+        const auto door = editor.create_entity("Door");
+        (void) editor.ok("component.add", args({{"entity", door}, {"type", "joint"}}));
+        (void) editor.ok("play.start");
+        for (const auto *path : {"joint.toWorld", "joint.other"}) {
+            (void) pin(editor, args({{"entity", door}, {"path", "joint.toWorld"}}));
+            (void) pin(editor, args({{"entity", door}, {"path", "joint.other"}}));
+            CHECK(editor.ok("play.persisted").root()["entries"].size() == 1);
+            CHECK(editor.ok("play.unpersist", args({{"entity", door}, {"path", path}})).root()["removed"]
+              .as_u64() == 1);
+            CHECK(editor.ok("play.persisted").root()["entries"].size() == 0);
+        }
+        (void) editor.ok("play.stop");
+    }
+
     TEST_CASE("persist_list - a joint field keeps the partner and world intent together without other tuning") {
         editor_test::headless_editor editor = {};
         const auto door = editor.create_entity("Door");

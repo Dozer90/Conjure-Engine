@@ -620,6 +620,7 @@ namespace conjure::editor::ui {
             if (componentState == pin_state::PINNED || componentState == pin_state::COVERED) {
                 return pin_state::COVERED;
             }
+            pointer = access::pin_pointer(component, pointer);
             pin_state state = pin_state::OFF;
             for (const persist_entry &entry : context.play().persisted().entries()) {
                 if (entry.entity != guid || entry.scope != persist_scope::FIELD || entry.component != component) {

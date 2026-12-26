@@ -1876,10 +1876,10 @@ namespace conjure::editor {
             if (target.component == scene.ids().localTransform && entry.pointer.starts_with("/rotation/")) {
                 entry.path = entry.component + ".rotation";
                 entry.pointer = "/rotation";
-            } else if (entry.component == "conjure.physics.joint" && entry.pointer == "/toWorld") {
+            } else if (const auto key = access::pin_pointer(entry.component, entry.pointer); key != entry.pointer) {
                 // Both pins must check availability of the same referenced entity at Stop.
                 entry.path = entry.component + ".other";
-                entry.pointer = "/other";
+                entry.pointer = key;
             }
         }
         CONJURE_TRY_ASSIGN(entry.entity, entity_ref::guid_of(scene, request.entity));
@@ -1944,7 +1944,8 @@ namespace conjure::editor {
                     return false;
                 }
                 return target.scope == persist_scope::ENTITY ||
-                  (entry.component == target.componentName && entry.pointer == target.pointer);
+                  (entry.component == target.componentName &&
+                    entry.pointer == access::pin_pointer(target.componentName, target.pointer));
             });
         }
         if (removed > 0) {

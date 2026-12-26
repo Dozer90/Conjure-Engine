@@ -5547,6 +5547,37 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         (void) editor.ok("play.stop");
     }
 
+#if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+    TEST_CASE("inspector_panel - To World shows and removes the partner pin") {
+        editor_test::headless_editor editor = {};
+        const auto door = editor.create_entity("Door");
+        (void) editor.ok("component.add", core::json::object({
+          {"entity", door}, {"type", "joint"}, {"value", core::json::object({{"toWorld", false}})},
+        }));
+        select(editor, door);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        (void) editor.ok("play.start");
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        constexpr std::string_view JOINT = "conjure.physics.joint";
+        alt_click_row(editor, panel, scope, JOINT, "/toWorld");
+        REQUIRE(pins(editor).size() == 1);
+        CHECK(pins(editor)[0].pointer == "/other");
+        draw(editor, panel, scope);
+        for (const auto *pointer : {"/other", "/toWorld"}) {
+            const auto *mark = record().find_id(row_pin(JOINT, pointer));
+            REQUIRE(mark != nullptr);
+            CHECK(text_of(*mark).starts_with("Pinned"));
+        }
+        alt_click_row(editor, panel, scope, JOINT, "/toWorld");
+        CHECK(pins(editor).empty());
+        (void) editor.ok("play.stop");
+    }
+#endif
+
     TEST_CASE("inspector_panel - Alt+click pins a whole property and again unpins it, starting no edit and no undo "
       "entry of its own, pinned again Stop keeps it as one undo entry, and play.persisted lists it") {
         // editor UX round 2, item 14d.

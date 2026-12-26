@@ -24,6 +24,13 @@
 
 namespace conjure::editor::access {
 
+    // Missing and World both show an empty partner. These rows share a single pin.
+    [[nodiscard]] constexpr std::string_view pin_pointer(
+      std::string_view component, std::string_view pointer
+    ) noexcept {
+        return component == "conjure.physics.joint" && pointer == "/toWorld" ? "/other" : pointer;
+    }
+
     /// <summary>
     /// The registered component id for a protocol type name: the exact registered name, one of the aliases
     /// ("transform", "name", "script", "sprite_renderer", "camera", ...) or the unique registered name ending
