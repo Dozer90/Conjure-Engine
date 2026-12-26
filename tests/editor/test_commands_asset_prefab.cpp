@@ -3550,7 +3550,7 @@ TEST_SUITE("editor/commands_asset_prefab") {
                 check_refusal(editor.send(command, core::json::object({{key, "copy.png"}})));
                 auto settings = core::json::object({{key, "copy.png"}, {"importer", "conjure.renderer.texture"}});
                 if (!reimport) {
-                    settings.set("options", core::json::object({{"mips", false}}));
+                    settings.set("options", core::json::object({{"generateMips", false}}));
                 }
                 check_refusal(editor.send(command, std::move(settings)));
                 if (!reimport) {
