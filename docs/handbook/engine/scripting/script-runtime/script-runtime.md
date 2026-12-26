@@ -848,7 +848,8 @@ class CONJURE_API script_runtime
 #### `warn_missing_class_once` {#function-warn-missing-class-once}
 
 <div class="function-declaration" id="function-warn-missing-class-once-1"><pre><code><span class="k">void</span> warn_missing_class_once(
-    <span class="k">const</span> <a href="../script-component/script-entry.html">script_entry</a> &amp;entryValue);</code></pre></div>
+    <span class="k">const</span> <a href="../script-component/script-entry.html">script_entry</a> &amp;entryValue,
+    <a href="../../ecs/entity/entity.html">ecs::entity</a> owner);</code></pre></div>
 
 #### `write_set_entries_json` {#function-write-set-entries-json}
 
