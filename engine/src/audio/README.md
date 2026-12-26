@@ -211,7 +211,9 @@ files that include `miniaudio.h`), one `.cpp` per public header.
   `normalize` is set on a clip it cooks as STREAMED. The setting `kind` (`music` or `sound`) is there only where a
   person chose one; the editor shows a clip without it as music when it is streamed (`read_clip_blob_header` over the
   cooked file) and as a sound otherwise. Playback never reads it. The loader needs no engine (A6, R43) and its
-  fallback is the 0.1 s silent clip.
+  fallback is the 0.1 s silent clip. Properties reads the same header for length, channels, sample rate,
+  format, payload size and the storage chosen by Automatic. The importer describes the PCM-only settings
+  and their dependence on storage, so switching storage can update the editor before the next import.
 
 ## Threading model
 

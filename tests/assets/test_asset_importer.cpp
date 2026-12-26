@@ -189,6 +189,38 @@ TEST_SUITE("assets/asset_importer") {
         CHECK(custom.default_settings().root()["upper"].is_bool());
     }
 
+    TEST_CASE("asset_importer - undescribed importers offer no settings or facts") {
+        const failing_importer plain = {};
+        CHECK(plain.describe_settings().to_string() == "[]");
+        const auto rows = plain.describe_cooked(nullptr, 0, 0);
+        CONJURE_REQUIRE_OK(rows);
+        CHECK(rows.value().empty());
+    }
+
+    TEST_CASE("importer_registry - queued fact readers expire on removal and on shutdown") {
+        core::vfs::memory_file_system files = {};
+        CONJURE_REQUIRE_OK(files.write_file("payload", bytes_of("a")));
+        auto opened = files.open_read("payload");
+        CONJURE_REQUIRE_OK(opened);
+        core::vfs::file &file = CONJURE_REQUIRE_NOT_NULL(opened.value().get());
+        cooked_fact_reader afterShutdown = {};
+        {
+            importer_registry registry = {};
+            CHECK_FALSE(static_cast<bool>(registry.fact_reader("missing")));
+            CONJURE_REQUIRE_OK(registry.register_importer(std::make_unique<test_importer>()));
+            const cooked_fact_reader removed = registry.fact_reader("conjure.test.text");
+            REQUIRE(static_cast<bool>(removed));
+            CONJURE_REQUIRE_OK(removed(file, 0, 1));
+            CONJURE_REQUIRE_OK(registry.unregister_importer("conjure.test.text"));
+            CONJURE_REQUIRE_OK(registry.register_importer(std::make_unique<test_importer>()));
+            CONJURE_CHECK_ERROR(removed(file, 0, 1), core::error_code::NOT_FOUND);
+            afterShutdown = registry.fact_reader("conjure.test.text");
+            REQUIRE(static_cast<bool>(afterShutdown));
+            CONJURE_REQUIRE_OK(afterShutdown(file, 0, 1));
+        }
+        CONJURE_CHECK_ERROR(afterShutdown(file, 0, 1), core::error_code::NOT_FOUND);
+    }
+
     TEST_CASE("sub_asset_table - existing ids are kept, new ones allocated once and sorted on output") {
         const asset_id known = test_id(1);
         sub_asset_table table(std::vector<sub_asset_entry>{sub_asset_entry{"mesh/Body", known}});
