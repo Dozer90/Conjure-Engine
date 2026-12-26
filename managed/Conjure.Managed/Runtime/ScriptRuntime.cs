@@ -475,6 +475,7 @@ public static unsafe class ScriptRuntime
         UiDispatcher.DropAll();
         Timer.Clear(reload: false);
         Save.Flush(force: true);
+        Save.EndPlay();
         _instances.Clear();
         _pendingStart.Clear();
         ReservedWrites.Reset();

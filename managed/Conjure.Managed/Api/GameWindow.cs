@@ -11,6 +11,7 @@ public static unsafe class GameWindow
 {
     private static string? _title;
     private static (int Width, int Height)? _size;
+    private static (int Width, int Height)? _pendingSize;
     private static bool? _fullscreen;
     private static bool _explained;
 
@@ -18,6 +19,7 @@ public static unsafe class GameWindow
     {
         _title = null;
         _size = null;
+        _pendingSize = null;
         _fullscreen = null;
         _explained = false;
     }
@@ -50,7 +52,10 @@ public static unsafe class GameWindow
         return (width, height, full != 0);
     }
 
-    /// <summary>Switch borderless fullscreen on or off. For example, GameWindow.IsFullscreen = true.</summary>
+    /// <summary>
+    /// Switch borderless fullscreen on or off. The monitor under the window centre is used when available.
+    /// For example, GameWindow.IsFullscreen = true.
+    /// </summary>
     public static bool IsFullscreen
     {
         get
@@ -66,12 +71,19 @@ public static unsafe class GameWindow
             {
                 _fullscreen = value;
             }
+            if (!value && _pendingSize is { } pending)
+            {
+                Size = pending;
+                _pendingSize = null;
+            }
         }
     }
 
     /// <summary>
     /// Width and height in logical window units. For example, GameWindow.Size = (1280, 720).
-    /// Use positive dimensions. A fullscreen window keeps covering its monitor until you leave fullscreen.
+    /// Use positive dimensions. While fullscreen, the last different size you assign takes effect when you
+    /// leave fullscreen. Assigning the current size does nothing. While minimised, reads return the last
+    /// windowed size.
     /// </summary>
     public static (int Width, int Height) Size
     {
@@ -93,7 +105,23 @@ public static unsafe class GameWindow
             {
                 throw new ArgumentOutOfRangeException(nameof(value), "Window dimensions must be positive.");
             }
-            if (InPlay(api->WindowSetSize(value.Width, value.Height), NativeFunction.WindowSetSize))
+            var state = State();
+            bool fullscreen = _fullscreen ?? state.Fullscreen;
+            bool unchanged = value == (_size ?? (state.Width, state.Height));
+            // The native entry also checks for a no-op, including while fullscreen. Keep the same call
+            // path for the game's window and Play so invalid or unavailable writes still report errors.
+            int result = api->WindowSetSize(value.Width, value.Height);
+            if (unchanged)
+            {
+                NativeCheck.ThrowIfFailed(result, NativeFunction.WindowSetSize);
+                return;
+            }
+            bool play = InPlay(result, NativeFunction.WindowSetSize);
+            if (fullscreen)
+            {
+                _pendingSize = value;
+            }
+            else if (play)
             {
                 _size = value;
             }

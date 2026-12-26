@@ -249,10 +249,12 @@ Guard uses bit 14 for timer faults without registering a virtual callback.
 `Ease` is managed value math. MoveTowards takes a distance per call (radians for rotations).
 SmoothDamp takes a persistent velocity and defaults to the current step's Time.DeltaTime.
 
-`Save` reads the settings once per Play. END_FRAME combines writes, at most once per second.
-Scene unload, load, Stop, reload and shutdown force any dirty settings to disk. On failure the
-cache stays dirty for retry. Invalid settings are moved to `settings.damaged.json` before saving
-defaults. Settings are limited to 1 MiB, independent text files to 8 MiB. Text writes are immediate.
+`Save` reads settings once per Play, retrying an I/O failure three times. A failed read alone leaves
+the file in place. The first write moves it to `settings.damaged.json`. Invalid JSON moves there at
+once. END_FRAME combines writes, at most once per second. Scene unload, load, Stop, reload, and
+shutdown force dirty settings to disk. Failed writes stay dirty until retry or the end of Play.
+The final flush always releases the cache. Worker calls are ignored with one warning per Play.
+Settings are limited to 1 MiB, independent text files to 8 MiB. Text writes are immediate.
 Each write flushes a private sibling before replacement. Resolve links below the game folder
 before opening a file. As for project files, this does not lock out a concurrent external rename.
 

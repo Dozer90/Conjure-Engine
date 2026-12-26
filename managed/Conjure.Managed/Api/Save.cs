@@ -3,14 +3,16 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Text.Json;
+using System.Threading;
 using Conjure.Interop;
 using Conjure.Runtime;
 
 namespace Conjure;
 
 /// <summary>
-/// The game's settings and UTF-8 files. Use on the main thread. Play saves under the project, separately
-/// from the player's files. Exported games with the same project name share a folder. A rename starts a new one.
+/// The game's settings and UTF-8 files. Calls from other threads return defaults or do nothing, with
+/// one warning per Play. Play saves under the project, separately from the player's files.
+/// Exported games with the same project name share a folder. A rename starts a new one.
 /// Settings are read once and saved together. If two copies run at once, the last writer wins.
 /// </summary>
 public static class Save
@@ -23,8 +25,15 @@ public static class Save
     private static bool _dirty;
     private static bool _damaged;
     private static double? _lastAttempt;
+    private static int _threadWarning;
 
     internal static void BeginPlay()
+    {
+        EndPlay();
+        Interlocked.Exchange(ref _threadWarning, 0);
+    }
+
+    internal static void EndPlay()
     {
         Values.Clear();
         Warnings.Clear();
@@ -49,11 +58,43 @@ public static class Save
     /// <summary>Read a switch, or the fallback if absent or of another type.</summary>
     public static bool GetBool(string key, bool fallback = false) => Get(key, fallback);
 
-    /// <summary>Read a whole number. For example, Save.GetInt("lives", 3).</summary>
-    public static int GetInt(string key, int fallback = 0) => Get(key, fallback);
+    /// <summary>
+    /// Read an integer or a whole float in the int range. Missing keys, fractions, values outside that
+    /// range, and other types return the fallback. For example, Save.GetInt("lives", 3).
+    /// </summary>
+    public static int GetInt(string key, int fallback = 0)
+    {
+        if (!Ready(key) || !Values.TryGetValue(key, out object? value))
+        {
+            return fallback;
+        }
+        // int.MaxValue rounds up to 2^31 as a float. Compare in double before the conversion.
+        return value switch
+        {
+            int integer => integer,
+            float number when number >= int.MinValue && (double)number <= int.MaxValue &&
+                MathF.Truncate(number) == number => (int)number,
+            _ => fallback
+        };
+    }
 
-    /// <summary>Read a decimal number. For example, Save.GetFloat("volume", 1f).</summary>
-    public static float GetFloat(string key, float fallback = 0f) => Get(key, fallback);
+    /// <summary>
+    /// Read a float or an integer converted to float. Large integers can round. Missing keys and
+    /// other types return the fallback. For example, Save.GetFloat("volume", 1f).
+    /// </summary>
+    public static float GetFloat(string key, float fallback = 0f)
+    {
+        if (!Ready(key) || !Values.TryGetValue(key, out object? value))
+        {
+            return fallback;
+        }
+        return value switch
+        {
+            float number => number,
+            int integer => integer,
+            _ => fallback
+        };
+    }
 
     /// <summary>Read a string, or the fallback if absent or of another type.</summary>
     public static string GetString(string key, string fallback = "") => Get(key, fallback);
@@ -67,7 +108,7 @@ public static class Save
     /// <summary>Set a decimal number. NaN and infinity are ignored.</summary>
     public static void Set(string key, float value)
     {
-        if (float.IsFinite(value))
+        if (OnMainThread() && float.IsFinite(value))
         {
             Put(key, value);
         }
@@ -76,7 +117,7 @@ public static class Save
     /// <summary>Set a string. Use Delete to remove a setting.</summary>
     public static void Set(string key, string value)
     {
-        if (value != null)
+        if (OnMainThread() && value != null)
         {
             Put(key, value);
         }
@@ -85,7 +126,7 @@ public static class Save
     /// <summary>Read a UTF-8 file by name. For example, Save.ReadText("map.json", "{}").</summary>
     public static string ReadText(string name, string fallback = "")
     {
-        if (!SaveFiles.ValidName(name))
+        if (!OnMainThread() || !SaveFiles.ValidName(name))
         {
             return fallback;
         }
@@ -109,7 +150,7 @@ public static class Save
     /// </summary>
     public static bool WriteText(string name, string text)
     {
-        if (!SaveFiles.ValidName(name) || text == null)
+        if (!OnMainThread() || !SaveFiles.ValidName(name) || text == null)
         {
             return false;
         }
@@ -152,9 +193,39 @@ public static class Save
         }
     }
 
+    private static bool OnMainThread()
+    {
+        if (Environment.CurrentManagedThreadId == NativeBridge.MainThreadId)
+        {
+            return true;
+        }
+        if (Interlocked.Exchange(ref _threadWarning, 1) == 0)
+        {
+            NativeBridge.Log(LogLevel.Warn, "Save calls from outside the main thread are ignored.");
+        }
+        return false;
+    }
+
+    private static byte[]? ReadSettings()
+    {
+        // A short file lock at launch should not cost the player their settings.
+        const int retries = 3;
+        for (int attempt = 0; ; ++attempt)
+        {
+            try
+            {
+                return SaveFiles.Read(SaveFiles.Location(Settings), SaveFiles.MaxSettingsBytes);
+            }
+            catch (IOException) when (attempt < retries)
+            {
+                Thread.Sleep(3);
+            }
+        }
+    }
+
     private static bool Ready(string key)
     {
-        if (string.IsNullOrEmpty(key) || Environment.CurrentManagedThreadId != NativeBridge.MainThreadId)
+        if (!OnMainThread() || string.IsNullOrEmpty(key))
         {
             return false;
         }
@@ -165,7 +236,7 @@ public static class Save
         _loaded = true;
         try
         {
-            byte[]? data = SaveFiles.Read(SaveFiles.Location(Settings), SaveFiles.MaxSettingsBytes);
+            byte[]? data = ReadSettings();
             if (data != null)
             {
                 try
@@ -179,7 +250,7 @@ public static class Save
                 }
             }
         }
-        catch (Exception exception) when (exception is JsonException or InvalidDataException)
+        catch (JsonException)
         {
             Values.Clear();
             _damaged = true;
@@ -197,7 +268,9 @@ public static class Save
         catch (Exception exception)
         {
             Values.Clear();
-            Warn(Settings, exception.Message);
+            // The file may be intact. Leave it alone until a real change needs saving.
+            _damaged = true;
+            Warn(Settings, "Could not read settings. Using defaults. " + exception.Message);
         }
         return true;
     }
@@ -227,9 +300,30 @@ public static class Save
         }
     }
 
+    private static bool Missing(string path)
+    {
+        try
+        {
+            _ = File.GetAttributes(path);
+            return false;
+        }
+        catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return true;
+        }
+    }
+
     private static void MoveDamaged()
     {
-        File.Move(SaveFiles.Location(Settings), SaveFiles.Location(Damaged), overwrite: true);
+        string source = SaveFiles.Location(Settings);
+        try
+        {
+            File.Move(source, SaveFiles.Location(Damaged), overwrite: true);
+        }
+        catch (IOException) when (Missing(source))
+        {
+            // Already moved outside the game. A missing destination alone must never authorize replacement.
+        }
         _damaged = false;
     }
 

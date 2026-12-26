@@ -1,5 +1,7 @@
 using System;
+using System.IO;
 using System.Numerics;
+using System.Threading.Tasks;
 using Conjure;
 
 namespace Conjure.TestScripts;
@@ -31,6 +33,7 @@ public sealed class FixedInputProbe : ScriptBehaviour
 /// <summary>Checks public game-wide random calls from the same script assembly as a game.</summary>
 public sealed class RngProbe : ScriptBehaviour
 {
+    public int RangeBounds;
     public long Before;
     public long First;
     public long Reloaded;
@@ -81,6 +84,18 @@ public sealed class RngProbe : ScriptBehaviour
     protected override void OnReload()
     {
         Reloaded = Pair();
+    }
+
+    protected override void OnStart()
+    {
+        if (Rng.Range(3.5f, 3.5f) == 3.5f &&
+            ProbeSupport.Catch(() => Rng.Range(2f, 1f)) == "ArgumentOutOfRangeException" &&
+            ProbeSupport.Catch(() => Rng.Range(1f, float.PositiveInfinity)) == "ArgumentOutOfRangeException" &&
+            ProbeSupport.Catch(() => Rng.Range(float.NegativeInfinity, 1f)) == "ArgumentOutOfRangeException" &&
+            ProbeSupport.Catch(() => Rng.Range(3, 2)) == "ArgumentOutOfRangeException")
+        {
+            RangeBounds = 1;
+        }
     }
 }
 
@@ -229,6 +244,7 @@ public sealed class QuitProbe : ScriptBehaviour
 /// <summary>Exercises the value helpers in a game script, including the fixed-step default.</summary>
 public sealed class EaseProbe : ScriptBehaviour
 {
+    public int Arrived;
     public int Curves;
     public int Moves;
     public int Rotation;
@@ -255,6 +271,12 @@ public sealed class EaseProbe : ScriptBehaviour
         Quaternion goal = Quaternion.CreateFromAxisAngle(Vector3.UnitY, MathF.PI * 1.5f);
         Quaternion step = Ease.MoveTowards(Quaternion.Identity, goal, MathF.PI / 4);
         Quaternion expected = Quaternion.CreateFromAxisAngle(Vector3.UnitY, -MathF.PI / 4);
+        Quaternion arrived = Ease.MoveTowards(step, goal, MathF.PI);
+        if (arrived == goal && Ease.MoveTowards(arrived, goal, 0.1f) == goal &&
+            Ease.MoveTowards(Quaternion.Identity, new Quaternion(0, 0, 0, -2), 0.1f) == -Quaternion.Identity)
+        {
+            Arrived = 1;
+        }
         if (MathF.Abs(Quaternion.Dot(step, expected)) > 0.99999f &&
             MathF.Abs(step.Length() - 1f) < 0.00001f &&
             Ease.MoveTowards(default(Quaternion), Quaternion.Identity, 0) == Quaternion.Identity)
@@ -321,5 +343,90 @@ public sealed class WindowProbe : ScriptBehaviour
                 Passed = 1;
             }
         }
+    }
+}
+
+/// <summary>Read before Set, optionally keeping the file locked throughout the first read.</summary>
+public sealed class FirstReadProbe : ScriptBehaviour
+{
+    public string FileName = "";
+    public int Before;
+
+    protected override void OnCreate()
+    {
+        using FileStream? held = FileName.Length == 0 ? null :
+            File.Open(FileName, FileMode.Open, FileAccess.Read, FileShare.None);
+        Before = Save.GetInt("original", -1);
+    }
+
+    protected override void OnUpdate(float deltaTime) => Save.Set("new", 7);
+}
+
+/// <summary>Check both numeric conversions, including the upper limit that rounds past int.MaxValue.</summary>
+public sealed class NumericSaveProbe : ScriptBehaviour
+{
+    public int Passed;
+
+    protected override void OnCreate()
+    {
+        Save.Set("whole", 7f);
+        Save.Set("int", 13);
+        Save.Set("minimum", -2147483648f);
+        Save.Set("maximum", 2147483520f);
+        Save.Set("tooBig", 2147483648f);
+        Save.Set("tooSmall", MathF.BitDecrement(-2147483648f));
+        Save.Set("fraction", 3.25f);
+        Save.Set("string", "2");
+        if (Save.GetFloat("int") == 13f && Save.GetInt("whole") == 7 &&
+            Save.GetInt("minimum") == int.MinValue && Save.GetInt("maximum") == 2147483520 &&
+            Save.GetInt("tooBig", 1) == 1 && Save.GetInt("tooSmall", 2) == 2 && Save.GetInt("fraction", 3) == 3 &&
+            Save.GetFloat("string", 4f) == 4f && Save.GetInt("string", 5) == 5 &&
+            Save.GetInt("storedFloat") == -8 && Save.GetFloat("storedInt") == 42f)
+        {
+            Passed = 1;
+        }
+    }
+}
+
+/// <summary>All Save calls on a worker must leave settings and text alone.</summary>
+public sealed class WorkerSaveProbe : ScriptBehaviour
+{
+    public int Passed;
+
+    protected override void OnCreate()
+    {
+        Save.Set("keep", 21);
+        bool safe = Task.Run(() =>
+        {
+            bool refused = !Save.WriteText("worker.txt", "bad") && Save.ReadText("worker.txt", "absent") == "absent";
+            Save.Set("extra", true);
+            Save.Delete("keep");
+            return refused && !Save.Has("keep") && Save.GetInt("keep", 9) == 9;
+        }).GetAwaiter().GetResult();
+        Passed = safe && Save.GetInt("keep") == 21 && !Save.Has("extra") ? 1 : 0;
+    }
+}
+
+/// <summary>The last requested size waits until the game leaves fullscreen.</summary>
+public sealed class FullscreenSizeProbe : ScriptBehaviour
+{
+    public int Passed;
+
+    protected override void OnCreate()
+    {
+        GameWindow.IsFullscreen = false;
+        GameWindow.Size = (799, 513);
+        GameWindow.IsFullscreen = true;
+        var full = GameWindow.Size;
+        GameWindow.Size = (530, 414);
+        GameWindow.Size = (730, 469);
+        GameWindow.Size = full;
+        bool waited = GameWindow.IsFullscreen && GameWindow.Size == full;
+        GameWindow.IsFullscreen = false;
+        bool restored = GameWindow.Size == (730, 469);
+        GameWindow.Size = (800, 500);
+        GameWindow.IsFullscreen = true;
+        GameWindow.IsFullscreen = false;
+        Passed = waited && restored && GameWindow.Size == (800, 500) ? 1 : 0;
     }
 }

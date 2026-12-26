@@ -68,8 +68,9 @@ test harness - consumes three types: `window`, `event` and `input_state`.
   returns `core::error_code::BACKEND_FAILURE`. On Wayland, where clients have no window position and cannot warp the
   cursor, the backend never asks GLFW: `set_position` returns `FEATURE_UNAVAILABLE`, `position()` returns the
   stored (never set) position and `set_cursor_position` warns once and does nothing, so no ERROR line is logged
-  per call. The windowed size restored when leaving fullscreen is the last size the OS *confirmed* through the
-  window size callback, not the last one requested (the OS may clamp); the position restored is the last windowed
+  per call. `windowed_size()` keeps the last nonzero logical size through minimisation. The windowed
+  size restored when leaving fullscreen is the last size the OS *confirmed* through the
+  window size callback. The OS may have clamped the requested size. The position restored is the last windowed
   one, and a window created fullscreen without `window_desc::position` is centred on its monitor's work area (the
   monitor origin it reported while fullscreen would put the title bar off screen). Windowed fullscreen only (P12).
   A gamepad that found all four slots taken gets the first slot that frees: after a pump has delivered the slot's

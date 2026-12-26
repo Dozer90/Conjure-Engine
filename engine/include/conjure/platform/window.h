@@ -162,6 +162,12 @@ namespace conjure::platform {
             [[nodiscard]] virtual math::uvec2 window_size() const noexcept = 0;
 
             /// <summary>
+            /// Last nonzero logical size in windowed mode, or the initial restore size if created fullscreen.
+            /// This remains available when a minimised window reports a size of zero.
+            /// </summary>
+            [[nodiscard]] virtual math::uvec2 windowed_size() const noexcept = 0;
+
+            /// <summary>
             /// framebuffer_size() / window_size() per axis: 1 on Windows and X11, where the framebuffer is as
             /// large as the window, and, with window_flags::SCALE_FRAMEBUFFER (part of DEFAULT), the backing
             /// scale on a macOS Retina display or a scaled Wayland output; 1 there too without that flag. While

@@ -301,6 +301,9 @@ core::result<void> glfw_window::initialise(const window_desc &desc) {
     }
     if (!mFullscreen) {
         mWindowedSize = window_size();
+        if (mWindowedSize.x == 0 || mWindowedSize.y == 0) {
+            mWindowedSize = math::uvec2(desc.width, desc.height);
+        }
     }
     if (startBorderless) {
         enter_fullscreen(monitor, mode);
@@ -460,6 +463,11 @@ math::uvec2 glfw_window::window_size() const noexcept {
     int height = 0;
     glfwGetWindowSize(mWindow, &width, &height);
     return math::uvec2(clamp_dimension(width), clamp_dimension(height));
+}
+
+math::uvec2 glfw_window::windowed_size() const noexcept {
+    assert_main_thread("windowed_size");
+    return mWindowedSize;
 }
 
 math::vec2 glfw_window::content_scale() const noexcept {

@@ -6,9 +6,12 @@
 
 #include "conjure/bindings/bindings_error.h"
 #include "conjure/bindings/native_api_entries.h"
+#include "conjure/core/math.h"
 #include "conjure/engine/application.h"
 #include "conjure/engine/engine_config.h"
 #include "conjure/engine/engine_context.h"
+#include "conjure/platform/monitor.h"
+#include "conjure/platform/null_backend.h"
 #include "conjure/platform/window.h"
 
 #include <cstdint>
@@ -63,6 +66,61 @@ TEST_SUITE("bindings/window_bindings") {
         fixture.fill();
     }
 
+    TEST_CASE("GameWindow - fullscreen follows the centre and defaults to monitor zero") {
+        engine::engine_config config = headless_config();
+        bare_fixture fixture = {};
+        recording_window window(*fixture.window);
+        fixture.context.window = &window;
+        fixture.context.config = &config;
+        fixture.fill();
+        window.mMonitors.resize(2);
+        for (auto &monitor : window.mMonitors) {
+            monitor.currentMode.width = 1000;
+            monitor.currentMode.height = 800;
+        }
+        window.mMonitors[0].position = math::ivec2(0, 0);
+        window.mMonitors[1].position = math::ivec2(1000, 0);
+        window.mMonitors[1].isPrimary = true;
+        window.set_size(math::uvec2(800, 600));
+        CONJURE_REQUIRE_OK(window.set_position(math::ivec2(700, 50)));
+        REQUIRE(fixture.api().window_set_fullscreen(1) == 0);
+        CHECK(window.mFullscreenMonitor == 1);
+        REQUIRE(fixture.api().window_set_fullscreen(0) == 0);
+        CONJURE_REQUIRE_OK(window.set_position(math::ivec2(-900, 50)));
+        REQUIRE(fixture.api().window_set_fullscreen(1) == 0);
+        CHECK(window.mFullscreenMonitor == 0);
+        fixture.context.window = fixture.window.get();
+        fixture.fill();
+    }
+
+    TEST_CASE("GameWindow - a minimised window reads the last confirmed windowed size") {
+        engine::engine_config config = headless_config();
+        bare_fixture fixture = {};
+        recording_window window(*fixture.window);
+        fixture.context.window = &window;
+        fixture.context.config = &config;
+        fixture.fill();
+        auto &backend = CONJURE_REQUIRE_NOT_NULL(fixture.window->as_null());
+        backend.simulate_resize(748, 521);
+        SUBCASE("zero dimensions can arrive before minimisation") {
+            backend.simulate_resize(0, 0);
+        }
+        SUBCASE("the monitor size does not replace the windowed size") {
+            REQUIRE(fixture.api().window_set_fullscreen(1) == 0);
+        }
+        backend.simulate_minimise(true);
+        int32_t width = 0;
+        int32_t height = 0;
+        int32_t full = 0;
+        REQUIRE(fixture.api().window_get_state(&width, &height, &full) == 0);
+        CHECK(width == 748);
+        CHECK(height == 521);
+        CHECK(fixture.api().window_set_size(width, height) == 0);
+        CHECK(window.mSizeWrites == 0);
+        fixture.context.window = fixture.window.get();
+        fixture.fill();
+    }
+
     TEST_CASE("GameWindow - bad arguments and missing windows change nothing") {
         engine::engine_config config = headless_config();
         bare_fixture fixture = {};
@@ -84,6 +142,15 @@ TEST_SUITE("bindings/window_bindings") {
         fixture.context.window = nullptr;
         fixture.fill();
         CHECK(api.window_set_fullscreen(1) == to_status(bindings_error::NOT_SUPPORTED));
+    }
+
+    TEST_CASE("GameWindow - a size set in fullscreen waits for windowed mode [dotnet]" * doctest::timeout(120)) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        managed_app fixture = {};
+        const auto id = fixture.attach(fixture.create("Window"), "Conjure.TestScripts.FullscreenSizeProbe");
+        CHECK(fixture.field_i64(id, "Passed") == 1);
+        const auto &window = CONJURE_REQUIRE_NOT_NULL(fixture.app().context().window);
+        CHECK(window.window_size() == math::uvec2(800, 500));
     }
 
     TEST_CASE("GameWindow - the managed properties reach the null window [dotnet]" * doctest::timeout(120)) {

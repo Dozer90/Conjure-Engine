@@ -9,6 +9,7 @@
 #include "conjure/core/types.h"
 
 #include <cmath>
+#include <optional>
 #include <span>
 
 // The game's output surface (docs/design/06_engine_loop.md D4): the picture the player sees, in pixels, where its
@@ -93,30 +94,41 @@ namespace conjure::engine {
     };
 
     /// <summary>
-    /// The UI scale (contentScale.y) of the first monitor whose bounds contain 'point': the rectangle from
-    /// monitor_info::position spanning currentMode's width and height, in the virtual desktop coordinates that
-    /// window::position() uses (screen coordinates: pixels, points on macOS). The bounds are used, not the work
-    /// area, because a point over a task bar still belongs to its monitor. A monitor whose current mode is 0 x 0
-    /// contains nothing. When no monitor contains the point, the primary monitor's scale
-    /// (the first monitor's when none is marked primary); 1 when there are no monitors or the scale found is not
-    /// a positive finite number.
+    /// Index of the first monitor containing the centre of a window in virtual desktop coordinates.
+    /// Omit the size to look up a single point. The whole current mode counts, including the task bar.
+    /// Returns no index for a point outside every monitor.
     /// </summary>
-    [[nodiscard]] inline f32 monitor_ui_scale(
+    [[nodiscard]] inline std::optional<u32> monitor_at(
       std::span<const platform::monitor_info> monitors,
-      math::ivec2 point
+      math::ivec2 position,
+      math::uvec2 size = math::uvec2(0)
     ) noexcept {
-        const platform::monitor_info *chosen = nullptr;
-        for (const platform::monitor_info &monitor : monitors) {
+        const i64 x = static_cast<i64>(position.x) + static_cast<i64>(size.x / 2u);
+        const i64 y = static_cast<i64>(position.y) + static_cast<i64>(size.y / 2u);
+        for (usize i = 0; i < monitors.size(); ++i) {
+            const platform::monitor_info &monitor = monitors[i];
             const i64 left = static_cast<i64>(monitor.position.x);
             const i64 top = static_cast<i64>(monitor.position.y);
             const i64 right = left + static_cast<i64>(monitor.currentMode.width);
             const i64 bottom = top + static_cast<i64>(monitor.currentMode.height);
-            const bool inside = point.x >= left && point.x < right && point.y >= top && point.y < bottom;
-            if (inside) {
-                chosen = &monitor;
-                break;
+            if (x >= left && x < right && y >= top && y < bottom) {
+                return static_cast<u32>(i);
             }
         }
+        return std::nullopt;
+    }
+
+    /// <summary>
+    /// UI scale at a point or window centre. Outside the desktop use the primary monitor, or the first
+    /// when none is marked primary. Missing, nonpositive, and non-finite scales give 1.
+    /// </summary>
+    [[nodiscard]] inline f32 monitor_ui_scale(
+      std::span<const platform::monitor_info> monitors,
+      math::ivec2 point,
+      math::uvec2 size = math::uvec2(0)
+    ) noexcept {
+        const auto index = monitor_at(monitors, point, size);
+        const platform::monitor_info *chosen = index.has_value() ? &monitors[*index] : nullptr;
         if (chosen == nullptr) {
             for (const platform::monitor_info &monitor : monitors) {
                 if (monitor.isPrimary) {
@@ -157,9 +169,7 @@ namespace conjure::engine {
         screen.pixels = screen.minimised ? math::uvec2(0) : window->framebuffer_size();
         screen.contentScale = window->content_scale();
 
-        const math::uvec2 logicalSize = window->window_size();
-        const math::ivec2 centre = window->position() + math::ivec2(logicalSize / 2u);
-        screen.uiScale = monitor_ui_scale(window->monitors(), centre);
+        screen.uiScale = monitor_ui_scale(window->monitors(), window->position(), window->window_size());
         return screen;
     }
 
