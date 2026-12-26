@@ -290,6 +290,11 @@ namespace conjure::editor::support {
     [[nodiscard]] core::result<void> require_clean_or_discard(const command_invocation &invocation);
 
     /// <summary>
+    /// Only project.open and editor.quit abandon a project's waiting import settings.
+    /// </summary>
+    [[nodiscard]] core::result<void> require_applied_imports_or_discard(const command_invocation &invocation);
+
+    /// <summary>
     /// Refuses 'command', INVALID_REQUEST, while any client's transaction is open, the sender's own included. Its end
     /// pushes one entry at the cursor of the history the command would move or clear (04_editor.md D4).
     /// </summary>

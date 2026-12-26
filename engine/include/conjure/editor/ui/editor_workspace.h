@@ -55,7 +55,7 @@
 // editor.layout.reset rebuild that default.
 //
 // The global shortcuts (Ctrl+Z, Ctrl+Y, Ctrl+S, Ctrl+D, F, F5, Shift+F5) wait while any modal dialog is up.
-// Duplicate and Focus also wait during text input. Ctrl+Z in Properties undoes the displayed file's waiting
+// Duplicate and Focus also wait during text input. Ctrl+Z and Edit > Undo in Properties take the displayed file's waiting
 // edits first. What stops a running project.export (opening or creating a project, Quit, closing the window) asks
 // about that first: "An export is running. Stop it?", then about unapplied import settings. Those actions, opening
 // a scene and New scene ask about unsaved scene changes before going on
@@ -256,6 +256,8 @@ namespace conjure::editor::ui {
             panel_registry mPanels = {};
             property_drawer_registry mDrawers = {};
             std::vector<panel_instance> mInstances = {};
+            std::shared_ptr<editor_context::pending_import_query> mPendingImportQuery = {};
+            bool mPropertiesFocused = false;         // remembered while a menu popup has the keyboard
             kit::dock_chrome mDockChrome = {};                  // the dock chrome's hooks on the context drawn in
             std::vector<const kit::panel_chrome *> mDrawnChromes = {};  // this frame's panels, for the chrome's paint
             // By registry name: what the layout file says, and the last state of a module panel whose module left.
@@ -643,6 +645,12 @@ namespace conjure::editor::ui {
             void take_asset_scene_request(editor_context &context);
 
             /// <summary>
+            /// Follows the Assets selection or opens the requested file after shortcuts have acted on the
+            /// file displayed in Properties this frame.
+            /// </summary>
+            void take_asset_properties_request();
+
+            /// <summary>
             /// Offers the paths to the Assets panel (asset_browser_panel::offer_drop): draw() offers the files dropped
             /// since the last draw before the panels draw (once the pointer's position is known or the wait is over),
             /// then withdraws them (withdraw_dropped_files). False when there is no Assets panel to offer them to.
@@ -839,6 +847,7 @@ namespace conjure::editor::ui {
             void draw_save_as_modal(editor_context &context);
             void draw_menu_bar(editor_context &context);
             void draw_file_menu(editor_context &context);
+            void undo_from_workspace(editor_context &context);
             void draw_edit_menu(editor_context &context);
             void draw_assets_menu(editor_context &context);
             void draw_entity_menu(editor_context &context);

@@ -303,6 +303,7 @@ namespace conjure::editor::support {
             // the window asks it before the unsaved-changes prompt.
             const project_trust *trust = context.trust();
             if (trust == nullptr || trust->is_trusted(root)) {
+                CONJURE_TRY(require_applied_imports_or_discard(invocation));
                 CONJURE_TRY(require_clean_or_discard(invocation));
             }
             const core::result<void> requested = context.host()->request_open_project(root);
@@ -1746,8 +1747,8 @@ namespace conjure::editor::support {
             "project.open",
             "Opens a project: the engine restarts over it at the next frame boundary. Opening runs the project's "
             "scripts and native modules, so a project nobody answered for on this machine is refused with "
-            "PROJECT_NOT_TRUSTED (details {path, state, prompt}); send project.trust first. A scene with unsaved "
-            "changes is refused unless discard is true, which drops them.",
+            "PROJECT_NOT_TRUSTED (details {path, state, prompt}); send project.trust first. Unsaved scene changes "
+            "or unapplied import settings in Properties require discard: true, which drops them.",
             R"({"type":"object","properties":{"path":{"type":"string"},"discard":{"type":"boolean"}},)"
             R"("required":["path"]})",
             ANY_OBJECT_SCHEMA.data(),

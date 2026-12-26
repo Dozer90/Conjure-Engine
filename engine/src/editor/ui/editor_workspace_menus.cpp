@@ -22,10 +22,12 @@
 #include "conjure/editor/undo_stack.h"
 #include "conjure/editor/user_settings.h"
 
+#include "conjure/assets/asset_database.h"
 #include "conjure/core/assert.h"
 #include "conjure/core/error.h"
 #include "conjure/core/platform_detect.h"
 #include "conjure/core/string_utils.h"
+#include "conjure/core/uuid.h"
 #include "conjure/engine/engine_version.h"
 #include "conjure/engine/project.h"
 #include "conjure/scene/scene.h"
@@ -613,15 +615,6 @@ namespace conjure::editor::ui {
         if (assets == nullptr) {
             return;
         }
-        if (const auto request = assets->take_properties_request(); request.has_value()) {
-            constexpr std::string_view NAME = asset_properties_panel::REGISTRY_NAME;
-            const auto id = core::uuid::parse(request->uuid);
-            if (id && (!request->open || bring_forward(NAME))) {
-                if (auto *panel = dynamic_cast<asset_properties_panel *>(find_panel(NAME)); panel != nullptr) {
-                    panel->show(*id, request->open);
-                }
-            }
-        }
         const std::optional<std::string> scene = assets->take_open_scene_request();
         if (!scene.has_value()) {
             return;
@@ -629,6 +622,24 @@ namespace conjure::editor::ui {
         const core::result<void> opened = request_open_scene(context, *scene);
         if (!opened.has_value()) {
             show_message(opened.get_error().message());
+        }
+    }
+
+    void editor_workspace::take_asset_properties_request() {
+        auto *assets = dynamic_cast<asset_browser_panel *>(find_panel(asset_browser_panel::REGISTRY_NAME));
+        if (assets == nullptr) {
+            return;
+        }
+        const auto request = assets->take_properties_request();
+        if (!request.has_value()) {
+            return;
+        }
+        const auto id = core::uuid::parse(request->uuid);
+        if (!id || (request->open && !bring_forward(asset_properties_panel::REGISTRY_NAME))) {
+            return;
+        }
+        if (auto *panel = workspace_properties(*this); panel != nullptr) {
+            panel->show(*id, request->open);
         }
     }
 
@@ -937,11 +948,7 @@ namespace conjure::editor::ui {
         }
 #endif
         if (undoPressed) {
-            auto *properties = workspace_properties(*this);
-            const bool local = properties != nullptr && properties->is_open() && properties->undo_focused(context);
-            if (!local && context.undo().can_undo() && !undoFrozen) {
-                fire_menu_item(context, UNDO_ITEM);
-            }
+            undo_from_workspace(context);
         }
         if (redoPressed && context.undo().can_redo() && !undoFrozen) {
             fire_menu_item(context, REDO_ITEM);
@@ -1036,6 +1043,11 @@ namespace conjure::editor::ui {
     // Menu bar
 
     void editor_workspace::draw_menu_bar(editor_context &context) {
+        // Read the last panel draw before an opening menu can take its focus. Keep it through the popup.
+        if (!kit::any_popup_open()) {
+            const auto *properties = workspace_properties(*this);
+            mPropertiesFocused = properties != nullptr && properties->focused();
+        }
         // A stock ImGui widget in the bar or its menus would show the canary (3.16.7): they are drawn with the kit
         // alone. The title area of 3.15 is the menu bar: the kit paints its title chrome under the menus.
         const kit::stock_canary_scope canary;
@@ -1117,9 +1129,21 @@ namespace conjure::editor::ui {
         }
     }
 
+    void editor_workspace::undo_from_workspace(editor_context &context) {
+        auto *properties = workspace_properties(*this);
+        if (properties != nullptr && properties->undo_focused(context, mPropertiesFocused)) {
+            return;
+        }
+        if (context.undo().can_undo() && !context.undo().frozen()) {
+            fire_menu_item(context, UNDO_ITEM);
+        }
+    }
+
     void editor_workspace::draw_edit_menu(editor_context &context) {
         const bool undoFrozen = context.undo().frozen();
-        const bool canUndo = context.undo().can_undo() && !undoFrozen;
+        const auto *properties = workspace_properties(*this);
+        const bool localUndo = mPropertiesFocused && properties != nullptr && properties->can_undo_waiting();
+        const bool canUndo = localUndo || (context.undo().can_undo() && !undoFrozen);
         const bool canRedo = context.undo().can_redo() && !undoFrozen;
         const bool hasScene = context.has_scene();
         const bool canDelete = hasScene && !context.selection().empty();
@@ -1131,7 +1155,7 @@ namespace conjure::editor::ui {
             return;
         }
         if (item("Undo", "Ctrl+Z", canUndo)) {
-            fire_menu_item(context, UNDO_ITEM);
+            undo_from_workspace(context);
         }
         if (item("Redo", "Ctrl+Y", canRedo)) {
             fire_menu_item(context, REDO_ITEM);
@@ -1305,7 +1329,18 @@ namespace conjure::editor::ui {
                 continue;
             }
             if (!open) {
-                (void) open_panel(descriptor.name);
+                if (open_panel(descriptor.name) && descriptor.name == asset_properties_panel::REGISTRY_NAME) {
+                    const auto *browser = dynamic_cast<const asset_browser_panel *>(
+                      find_panel(asset_browser_panel::REGISTRY_NAME)
+                    );
+                    const auto *database = context.asset_database();
+                    auto *properties = workspace_properties(*this);
+                    if (browser != nullptr && database != nullptr && properties != nullptr) {
+                        if (const auto id = database->find_by_path(browser->selected_path())) {
+                            properties->show(*id, false);
+                        }
+                    }
+                }
             } else {
                 // Hidden once the panels drew this frame (hide_requested_panels): the menu runs before them.
                 mPanelsToHide.push_back(descriptor.name);
