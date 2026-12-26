@@ -1910,7 +1910,11 @@ TEST_SUITE("engine/audio_subsystem") {
         CONJURE_REQUIRE_OK(player);
         const ecs::entity ears = fixture.add_listener("ears", 0.5f);
         CONJURE_REQUIRE_OK(active.set_parent(ears, player.value()));
+        // The first listener in the order of the archetypes hears: the ears reach theirs in this frame, and the tag
+        // gives the spare one an archetype after it.
+        CONJURE_REQUIRE_OK(fixture.app.step_frame());
         const ecs::entity spare = fixture.add_listener("spare", 0.25f);
+        CONJURE_REQUIRE_OK(active.set_tag(spare, core::string_id("fallback")));
         CONJURE_UNUSED(fixture.add_source("music", [](audio::audio_source &source) {
             source.loop = true;
         }));

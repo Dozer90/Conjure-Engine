@@ -2251,28 +2251,30 @@ TEST_SUITE("engine/renderer_subsystem") {
             registry.id_of<renderer::post_process_component>(),
             registry.id_of<scene::local_bounds>()
         };
+        // In one buffer, as a scene that loads them: added first and switched off afterwards, each would leave the
+        // archetype of its components that are on behind, empty, and a view does match those.
+        ecs::command_buffer commands(world);
+        const auto add_switched_off = [&](ecs::entity entity, ecs::component_id id) {
+            commands.add_raw(entity, id);
+            if (registry.info(id).is_switchable()) {
+                commands.set_component_enabled(entity, id, false);
+            }
+        };
+        const ecs::component_id camera = registry.id_of<renderer::camera_component>();
+        const ecs::component_id light = registry.id_of<renderer::light_component>();
         for (u32 mix = 0; mix < MIXES * 2; ++mix) {
             CAPTURE(mix);
             const core::result<ecs::entity> entity = world.create_entity();
             CONJURE_REQUIRE_OK(entity);
-            CONJURE_REQUIRE_OK(world.add<scene::render_world_transform>(entity.value()));
+            commands.add<scene::render_world_transform>(entity.value());
             for (usize extra = 0; extra < extras.size(); ++extra) {
-                if (((mix >> extra) & 1u) == 0) {
-                    continue;
-                }
-                CONJURE_REQUIRE_OK(world.add_raw(entity.value(), extras[extra]));
-                if (registry.info(extras[extra]).is_switchable()) {
-                    CONJURE_REQUIRE_OK(world.set_component_enabled(entity.value(), extras[extra], false));
+                if (((mix >> extra) & 1u) != 0) {
+                    add_switched_off(entity.value(), extras[extra]);
                 }
             }
-            if (mix < MIXES) {
-                CONJURE_REQUIRE_OK(world.add<renderer::camera_component>(entity.value()));
-                enable_component<renderer::camera_component>(world, entity.value(), false);
-            } else {
-                CONJURE_REQUIRE_OK(world.add<renderer::light_component>(entity.value()));
-                enable_component<renderer::light_component>(world, entity.value(), false);
-            }
+            add_switched_off(entity.value(), mix < MIXES ? camera : light);
         }
+        REQUIRE(world.flush(commands).skipped == 0);
         CONJURE_REQUIRE_OK(app.step_frame());
 
         render_extract_runner extraction(app.context(), *subsystem);

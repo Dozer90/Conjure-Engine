@@ -539,40 +539,53 @@ TEST_SUITE("physics/resting_bodies") {
     }
 
     TEST_CASE("regression - #361 a burst of over a thousand support losses allocates nothing in the step") {
-        core::jobs::job_system jobs = {};
+        // Jolt rebuilds its own search tree when that many bodies move on, with a few heap blocks. The same
+        // crates beside the ones that shoot away, not on them, say how many: the lost supports add none.
         constexpr u32 COUNT = 1056;
-        physics::physics_settings settings = test_settings();
-        settings.maxQueuedCommands = COUNT;
-        physics_fixture fixture(jobs, settings);
-        const ecs::entity plate = fixture.spawn_box(
-          math::vec3(0.0f, -0.5f, 0.0f),
-          physics::motion_type::KINEMATIC,
-          math::vec3(60.0f, 0.5f, 60.0f)
-        );
-        CONJURE_REQUIRE_NOT_NULL(fixture.world.get<physics::rigid_body>(plate)).flags = physics::rigid_body_flags::NONE;
-        crate_stack bottoms = {};
-        crate_stack loads = {};
-        for (u32 index = 0; index < COUNT; ++index) {
-            const f32 x = 3.0f * static_cast<f32>(index % 32) - 46.5f;
-            const f32 z = 3.0f * static_cast<f32>(index / 32) - 48.0f;
-            const math::vec3 extents(0.125f);
-            bottoms.push_back(fixture.spawn_box(math::vec3(x, 0.125f, z), physics::motion_type::DYNAMIC, extents));
-            loads.push_back(fixture.spawn_box(math::vec3(x, 0.375f, z), physics::motion_type::DYNAMIC, extents));
-        }
-        fixture.run_steps(60);
-        REQUIRE(fixture.physics.active_body_count() == 2 * COUNT + 1);
-        for (const ecs::entity base : bottoms) {
-            CONJURE_REQUIRE_OK(fixture.physics.set_linear_velocity(base, math::vec3(30.0f, 0.0f, 0.0f)));
-        }
-        fixture.run_step();
-        fixture.physics.push_transforms(STEP);
-        CONJURE_CHECK_NO_ALLOCATIONS(fixture.physics.step(STEP));
-        fixture.physics.pull_transforms();
-        fixture.physics.collect_contact_events();
-        // Read before the departing supports can travel three metres into the next column.
-        for (const ecs::entity load : loads) {
-            REQUIRE_FALSE(fixture.physics.is_sleeping(load));
-        }
+        const auto allocations_of_the_step = [](bool stacked) {
+            core::jobs::job_system jobs = {};
+            physics::physics_settings settings = test_settings();
+            settings.maxQueuedCommands = COUNT;
+            physics_fixture fixture(jobs, settings);
+            const ecs::entity plate = fixture.spawn_box(
+              math::vec3(0.0f, -0.5f, 0.0f),
+              physics::motion_type::KINEMATIC,
+              math::vec3(60.0f, 0.5f, 60.0f)
+            );
+            physics::rigid_body &body = CONJURE_REQUIRE_NOT_NULL(fixture.world.get<physics::rigid_body>(plate));
+            body.flags = physics::rigid_body_flags::NONE;
+            crate_stack bottoms = {};
+            crate_stack loads = {};
+            for (u32 index = 0; index < COUNT; ++index) {
+                const f32 x = 3.0f * static_cast<f32>(index % 32) - 46.5f;
+                const f32 z = 3.0f * static_cast<f32>(index / 32) - 48.0f;
+                const math::vec3 extents(0.125f);
+                const math::vec3 place = stacked ? math::vec3(x, 0.375f, z) : math::vec3(x, 0.125f, z + 1.5f);
+                bottoms.push_back(fixture.spawn_box(math::vec3(x, 0.125f, z), physics::motion_type::DYNAMIC, extents));
+                loads.push_back(fixture.spawn_box(place, physics::motion_type::DYNAMIC, extents));
+            }
+            fixture.run_steps(60);
+            REQUIRE(fixture.physics.active_body_count() == 2 * COUNT + 1);
+            for (const ecs::entity base : bottoms) {
+                CONJURE_REQUIRE_OK(fixture.physics.set_linear_velocity(base, math::vec3(30.0f, 0.0f, 0.0f)));
+            }
+            fixture.run_step();
+            fixture.physics.push_transforms(STEP);
+            const testing::allocation_scope scope = {};
+            fixture.physics.step(STEP);
+            const u64 allocations = scope.allocation_count();
+            fixture.physics.pull_transforms();
+            fixture.physics.collect_contact_events();
+            // Read before the departing supports can travel three metres into the next column.
+            if (stacked) {
+                for (const ecs::entity load : loads) {
+                    REQUIRE_FALSE(fixture.physics.is_sleeping(load));
+                }
+            }
+            return allocations;
+        };
+        const u64 ofJolt = allocations_of_the_step(false);
+        CHECK(allocations_of_the_step(true) == ofJolt);
     }
 
     TEST_CASE("physics_world - two collision steps keep the same support speed cutoff") {
