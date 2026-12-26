@@ -544,7 +544,7 @@ struct asset_database::source_job {
     core::flat_hash_map<std::string, std::string> takenSubAssets = {};   // sub path -> who has its meta's uuid
     std::vector<produced> outputs = {};
     std::vector<std::string> sideFiles = {};
-    std::vector<std::string> warnings = {};
+    import_diagnostics diagnostics = {};
     std::optional<core::error> failure = std::nullopt;
     std::optional<core::vfs::file_stat> sourceStat = std::nullopt;   // the file before its bytes were read
     u64 sourceHash = 0;                // 0 until the importer has finished
@@ -1255,6 +1255,9 @@ core::result<scan_report> asset_database::scan() {
             primary.record.sourceHash = old->record.sourceHash;
             primary.dependencies = old->dependencies;
             primary.sideFiles = old->sideFiles;
+            if (old->record.id == meta->id) {
+                primary.lastImport = old->lastImport;
+            }
             primary.importerSwitched = old->importerSwitched ||
               (primaryImported && old->record.importerId != primary.record.importerId);
             primary.lostSubAsset = old->lostSubAsset;
@@ -1755,9 +1758,10 @@ core::result<import_report> asset_database::run_import(
           resolver
         );
         core::result<import_output> output = job.importer->import(context);
-        job.warnings.assign(context.warnings().begin(), context.warnings().end());
+        job.diagnostics.warnings.assign(context.warnings().begin(), context.warnings().end());
         job.sideFiles.assign(context.side_files().begin(), context.side_files().end());
         if (!output.has_value()) {
+            job.diagnostics.failure = output.get_error().message();
             job.failure = core::make_error(
               assets_error::IMPORT_FAILED,
               std::format("importer '{}' failed: {}", job.importer->id(), output.get_error().to_string())
@@ -2239,8 +2243,19 @@ core::result<void> asset_database::apply_import_results(std::vector<source_job> 
             ++report.sourcesSkipped;
             continue;
         }
-        for (std::string &warning : job.warnings) {
+        for (const std::string &warning : job.diagnostics.warnings) {
             report.warnings.push_back(std::format("{}: {}", job.assetPath, warning));
+        }
+        // Keep the importer's own words for Properties. A failure outside the importer, e.g. a full cache
+        // disk, has only the job's message. Clean imports need no allocation and clear any previous problem.
+        if (job.failure.has_value() && job.diagnostics.failure.empty()) {
+            job.diagnostics.failure = job.failure->message();
+        }
+        auto &lastImport = mEntries[job.entryIndex].lastImport;
+        if (job.failure.has_value() || !job.diagnostics.warnings.empty()) {
+            lastImport = std::make_shared<const import_diagnostics>(std::move(job.diagnostics));
+        } else {
+            lastImport.reset();
         }
 
         // mChildren was built before this merge; the entries appended below are new sub-assets
@@ -3894,6 +3909,15 @@ std::optional<asset_record> asset_database::find(const asset_id &id) const {
         return std::nullopt;
     }
     return found->record;
+}
+
+import_diagnostics asset_database::last_import(const asset_id &id) const {
+    const std::shared_lock lock(mMutex);
+    const entry *found = find_entry_locked(id);
+    if (found != nullptr && found->record.is_sub_asset()) {
+        found = find_entry_locked(found->record.parentId);
+    }
+    return found != nullptr && found->lastImport != nullptr ? *found->lastImport : import_diagnostics{};
 }
 
 bool asset_database::contains(const asset_id &id) const {

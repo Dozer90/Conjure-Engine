@@ -143,6 +143,14 @@ namespace conjure::assets {
     };
 
     /// <summary>
+    /// Messages from one source's most recent import, without log prefixes. A success has an empty failure.
+    /// </summary>
+    struct import_diagnostics {
+        std::string failure = {};
+        std::vector<std::string> warnings = {};
+    };
+
+    /// <summary>
     /// What import() did.
     /// </summary>
     struct import_report {
@@ -229,6 +237,7 @@ namespace conjure::assets {
                 asset_record record = {};
                 std::vector<asset_id> dependencies = {};   // sorted, unique
                 std::vector<std::string> sideFiles = {};   // asset paths, primaries only
+                std::shared_ptr<const import_diagnostics> lastImport = {};   // shared with a scan's copy, never saved
                 bool importerSwitched = false;             // meta names another importer; stale until imported
                 bool lostSubAsset = false;                 // a scan or a move found it owed an import; stale until then
                 bool stale = false;                        // the source needs an import; primaries only
@@ -756,6 +765,12 @@ namespace conjure::assets {
                 return mRevision.load(std::memory_order_acquire);
             }
             [[nodiscard]] std::optional<asset_record> find(const asset_id &id) const;
+
+            /// <summary>
+            /// A copy of the last import messages for this source or a sub-asset's source. Empty for an unknown
+            /// asset or until the first import in this database session. A scan preserves them by source uuid.
+            /// </summary>
+            [[nodiscard]] import_diagnostics last_import(const asset_id &id) const;
 
             /// <summary>
             /// Allocation-free lookups for the load path (cache_asset_source asks on every job):
