@@ -1417,6 +1417,10 @@ namespace conjure::editor::kit {
     }
 
     bool panel_shell::begin_content() {
+        return begin_content(0.0f);
+    }
+
+    bool panel_shell::begin_content(f32 bottomReserve) {
         CONJURE_ASSERT(mBegun && mVisible, "begin_content runs in a visible panel_shell");
         CONJURE_ASSERT(!mContentOpen, "a panel_shell opens its content once");
         if (!mBegun || !mVisible || mContentOpen) {
@@ -1426,13 +1430,21 @@ namespace conjure::editor::kit {
         if (const kit_context *kit = current(); kit != nullptr && (mFooter || mChrome->mFooterShown)) {
             footer = kit->tokens().px(metric::FOOTER) + kit->tokens().px(metric::LINE_WIDTH);
         }
+        f32 height = -footer;
+        if (std::isfinite(bottomReserve) && bottomReserve > 0.0f) {
+            // A negative child size keeps at least four pixels, which would overlap a bar in a short panel.
+            height = std::floor(ImGui::GetContentRegionAvail().y - footer - bottomReserve);
+            if (height < 1.0f) {
+                return false;
+            }
+        }
         mContentOpen = true;
         // A flush body keeps the panel's width while it scrolls: its scrollbar is the kit's, over its right edge
         // (ImGui reserves no gutter for a scrollbar it does not draw, and the wheel scrolls the child still).
         const ImGuiWindowFlags flags = mFlush ? ImGuiWindowFlags_NoScrollbar : ImGuiWindowFlags_None;
         const bool visible = ImGui::BeginChild(
           CONTENT_CHILD,
-          ImVec2(0.0f, -footer),
+          ImVec2(0.0f, height),
           ImGuiChildFlags_NavFlattened,
           flags
         );

@@ -994,6 +994,75 @@ TEST_SUITE("editor/kit/containers") {
         CHECK(chrome.frame() == static_cast<u64>(ImGui::GetFrameCount()) - 1);
     }
 
+    TEST_CASE("panel_shell - pinned actions keep their place below scrolling content and the optional footer") {
+        kit_test::kit_test_frame frame{};
+        const fixed_text_metrics metrics{};
+        frame.kit().set_metrics(&metrics);
+        panel_chrome chrome("Properties", "properties");
+        bool footer = false;
+        f32 scroll = 0.0f;
+        SUBCASE("actions alone") {}
+        SUBCASE("actions below the footer") {
+            footer = true;
+        }
+        const auto draw = [&](f32 reserve) {
+            (void) frame.frame([&] {
+                ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                ImGui::SetNextWindowSize(ImVec2(340.0f, 300.0f), ImGuiCond_Always);
+                panel_shell shell(chrome);
+                shell.set_flush(true);
+                REQUIRE(shell.begin());
+                const rect body = shell.body();
+                if (reserve > 0.0f) {
+                    const layout_guard layout;
+                    const rect bar{math::vec2(body.min.x, body.max.y - reserve), body.max};
+                    (void) button("apply", {.label = "Apply"}, bar);
+                }
+                if (footer) {
+                    shell.footer("One change");
+                }
+                REQUIRE(shell.begin_content(reserve));
+                const ImGuiWindow &child = CONJURE_REQUIRE_NOT_NULL(ImGui::GetCurrentWindowRead());
+                scroll = child.ScrollMax.y;
+                const token_set &tokens = frame.kit().tokens();
+                const f32 extra = footer ? tokens.px(metric::FOOTER) + tokens.px(metric::LINE_WIDTH) : 0.0f;
+                CHECK(child.Pos.y == doctest::Approx(body.min.y));
+                CHECK(child.Pos.y + child.Size.y == doctest::Approx(body.max.y - reserve - extra));
+                for (int row = 0; row < 60; ++row) {
+                    label({.text = "Texture"});
+                }
+            });
+        };
+        draw(0.0f);
+        draw(41.0f);
+        draw(41.0f);
+        const ImGuiWindow &window = CONJURE_REQUIRE_NOT_NULL(ImGui::FindWindowByName("###properties"));
+        CHECK(scroll > 0.0f);
+        CHECK(window.ScrollMax.y == doctest::Approx(0.0f));
+        const rect actions = recorded(frame, "apply").bounds;
+        CHECK(actions.max.y == doctest::Approx(window.ContentRegionRect.Max.y));
+        if (footer) {
+            CHECK(recorded(frame, "panel_footer").bounds.max.y == doctest::Approx(actions.min.y));
+        }
+        draw(0.0f);
+        CHECK(frame.kit().record().find("apply") == nullptr);
+        frame.kit().set_metrics(nullptr);
+    }
+
+    TEST_CASE("panel_shell - a bar filling the body leaves no child over its actions") {
+        kit_test::kit_test_frame frame{};
+        panel_chrome chrome("Properties", "properties");
+        (void) frame.frame([&] {
+            ImGui::SetNextWindowSize(ImVec2(340.0f, 100.0f), ImGuiCond_Always);
+            panel_shell shell(chrome);
+            shell.set_flush(true);
+            REQUIRE(shell.begin());
+            const ImGuiWindow *parent = ImGui::GetCurrentWindowRead();
+            CHECK_FALSE(shell.begin_content(shell.body().height()));
+            CHECK(ImGui::GetCurrentWindowRead() == parent);
+        });
+    }
+
     TEST_CASE("panel_shell - the content scrolls in a child above the footer, which shows its texts in CAPTION faint") {
         kit_test::kit_test_frame frame{};
         const fixed_text_metrics metrics{};

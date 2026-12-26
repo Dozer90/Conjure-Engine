@@ -868,6 +868,14 @@ namespace conjure::editor::kit {
             [[nodiscard]] bool begin_content();
 
             /// <summary>
+            /// As begin_content(), keeping 'bottomReserve' screen pixels free at the bottom of body() for pinned
+            /// actions. Draw them there first inside a layout_guard, then open the content after the guard ends.
+            /// A footer goes above the actions. A non-positive or non-finite reserve keeps no space. Returns false
+            /// when the actions leave no room for the scrolling child.
+            /// </summary>
+            [[nodiscard]] bool begin_content(f32 bottomReserve);
+
+            /// <summary>
             /// The panel's footer (3.16.3): 24 px with a 1 px line2 line above, padding 0 10, 'start' at the left and
             /// 'end' at the right in CAPTION faint, ellipsised. Drawn when the shell ends, under the content child
             /// (begin_content), so call it before begin_content() in the frame it first appears; the texts are copied.
