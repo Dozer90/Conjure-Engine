@@ -4,6 +4,8 @@
 #include "conjure/core/math.h"
 #include "conjure/core/uuid.h"
 
+#include <optional>
+
 namespace conjure::editor {
     class editor_context;
 }
@@ -22,5 +24,15 @@ namespace conjure::editor::ui::entity_menu {
         bool created = false;
     };
 
-    [[nodiscard]] menu_result draw(editor_context &context, core::uuid target);
+    // With a Scene view hit the new kind is a root standing there. Else it starts at its parent's origin.
+    [[nodiscard]] bool draw_kinds(
+      editor_context &context,
+      core::uuid parent = {},
+      std::optional<math::vec3> surface = std::nullopt
+    );
+    [[nodiscard]] menu_result draw(
+      editor_context &context,
+      core::uuid target,
+      std::optional<math::vec3> surface = std::nullopt
+    );
 }

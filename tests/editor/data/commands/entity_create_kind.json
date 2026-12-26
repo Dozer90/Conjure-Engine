@@ -1,0 +1,21 @@
+{
+  "request": {
+    "cmd": "entity.create",
+    "args": {
+      "kind": "camera",
+      "position": [0, 3, 6]
+    }
+  },
+  "expectWithoutRenderer": {
+    "ok": false,
+    "error": {
+      "code": "INVALID_ARGS"
+    }
+  },
+  "expect": {
+    "ok": true,
+    "result": {
+      "name": "Camera"
+    }
+  }
+}

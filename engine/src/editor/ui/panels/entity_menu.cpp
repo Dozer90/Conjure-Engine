@@ -1,6 +1,7 @@
 #include "editor/ui/panels/entity_menu.h"
 
 #include "editor/core/commands/command_support.h"
+#include "editor/core/commands/starting_objects.h"
 #include "editor/ui/ui_common.h"
 
 #include "conjure/editor/command_dispatcher.h"
@@ -304,16 +305,57 @@ namespace conjure::editor::ui::entity_menu {
         }
     }
 
+    namespace {
+        bool create_and_select(editor_context &context, core::json::document args) {
+            const auto made = support::run_command(context, "entity.create", std::move(args));
+            if (made.has_value()) {
+                const auto guid = core::uuid::parse(made.value().root()["guid"].as_string());
+                if (guid.has_value()) {
+                    select_created(context, std::array{*guid});
+                    return true;
+                }
+            }
+            return false;
+        }
+    }
+
     bool create(editor_context &context, core::uuid parent, math::vec3 position) {
-        const auto made = support::run_command(context, "entity.create", create_args(parent, position));
-        if (made.has_value()) {
-            const auto guid = core::uuid::parse(made.value().root()["guid"].as_string());
-            if (guid.has_value()) {
-                select_created(context, std::array{*guid});
-                return true;
+        return create_and_select(context, create_args(parent, position));
+    }
+
+    bool draw_kinds(editor_context &context, core::uuid parent, std::optional<math::vec3> surface) {
+        bool created = false;
+        const auto drawItem = [&](const editor::support::starting_object &object) {
+            if (kit::menu_item(object.name, {.label = object.name, .enabled = object.unavailable.empty()})) {
+                auto args = core::json::object({{"kind", object.kind}});
+                if (surface.has_value()) {
+                    const auto point = *surface + math::vec3(0.0f, object.lift, 0.0f);
+                    args.set("position", editor::support::vec3_json(point));
+                } else if (!parent.is_null()) {
+                    args.set("parent", parent.to_string());
+                }
+                created = create_and_select(context, std::move(args));
+            }
+            if (!object.unavailable.empty()) {
+                kit::tooltip(object.unavailable);
+            }
+        };
+        for (const auto group : {"Shape", "Light"}) {
+            const kit::menu menu(group, {.label = group});
+            if (menu.open()) {
+                for (const auto &object : editor::support::STARTING_OBJECTS) {
+                    if (object.group == group) {
+                        drawItem(object);
+                    }
+                }
             }
         }
-        return false;
+        for (const auto &object : editor::support::STARTING_OBJECTS) {
+            if (object.group.empty()) {
+                drawItem(object);
+            }
+        }
+        return created;
     }
 
     bool select_copy(editor_context &context, const core::json::document &answer) {
@@ -387,7 +429,7 @@ namespace conjure::editor::ui::entity_menu {
         support::fire_command(context, "entity.destroy_many", core::json::object({{"entities", guids}}));
     }
 
-    menu_result draw(editor_context &context, core::uuid target) {
+    menu_result draw(editor_context &context, core::uuid target, std::optional<math::vec3> surface) {
         const auto &scene = context.scene();
         const ecs::entity entity = scene.find_guid(target);
         if (entity.is_null() || !scene.contains(entity)) {
@@ -404,6 +446,9 @@ namespace conjure::editor::ui::entity_menu {
                 }
                 if (kit::menu_item("create_child", {.label = "Child"})) {
                     result.created = create(context, target);
+                }
+                if (draw_kinds(context, target, surface)) {
+                    result.created = true;
                 }
             }
         }

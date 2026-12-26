@@ -1,4 +1,5 @@
 #include "editor/core/commands/command_support.h"
+#include "editor/core/commands/starting_objects.h"
 #include "editor/core/component_access.h"
 
 #include "conjure/editor/entity_ref.h"
@@ -241,18 +242,26 @@ namespace conjure::editor::support {
         core::result<command_outcome> entity_create(command_invocation &invocation) {
             editor_context &context = invocation.context;
             scene::scene &scene = context.scene();
-            const std::string_view name = string_or(invocation.args, "name", "Entity");
+            core::json::document expanded = {};
+            auto args = invocation.args;
+            if (args.contains("kind")) {
+                CONJURE_TRY_ASSIGN(expanded, expand_kind(context, args));
+                args = expanded.root();
+            } else if (args.contains("position")) {
+                return invalid_args("args.position requires a kind");
+            }
+            const std::string_view name = string_or(args, "name", "Entity");
             CONJURE_TRY(check_entity_name(name, "args.name"));
-            CONJURE_TRY_ASSIGN(const ecs::entity parent, optional_parent(invocation, invocation.args["parent"]));
+            CONJURE_TRY_ASSIGN(const ecs::entity parent, optional_parent(invocation, args["parent"]));
             CONJURE_TRY_ASSIGN(
               const std::optional<core::uuid> wantedGuid,
-              optional_guid(invocation.args["guid"], "guid")
+              optional_guid(args["guid"], "guid")
             );
-            CONJURE_TRY_ASSIGN(const u32 index, u32_or(invocation.args, "index", scene::APPEND_CHILD));
+            CONJURE_TRY_ASSIGN(const u32 index, u32_or(args, "index", scene::APPEND_CHILD));
             if (wantedGuid.has_value() && !scene.find_guid(*wantedGuid).is_null()) {
                 return invalid_args(std::format("args.guid: {} is already in use", wantedGuid->to_string()));
             }
-            CONJURE_TRY(check_initial_values(invocation, invocation.args["components"]));
+            CONJURE_TRY(check_initial_values(invocation, args["components"]));
             const core::result<ecs::entity> created = scene.create_entity(core::string_id(name), parent, index);
             if (!created.has_value()) {
                 return wrap(created.get_error());
@@ -268,7 +277,7 @@ namespace conjure::editor::support {
             seed_memo memo = make_seed_memo(context);
             std::optional<core::json::document> seededComponents = std::nullopt;
             const core::result<void> applied =
-              apply_components(invocation, entity, invocation.args["components"], memo, seededComponents);
+              apply_components(invocation, entity, args["components"], memo, seededComponents);
             if (!applied.has_value()) {
                 (void) scene.destroy_now(entity);
                 return core::error(applied.get_error());
@@ -281,13 +290,13 @@ namespace conjure::editor::support {
             outcome.inverse = command_inverse{"entity.destroy", core::json::object({{"entity", guid}})};
             command_request replay = {};
             replay.name = "entity.create";
-            replay.args = invocation.args.is_valid() ? core::json::document::from_value(
-              invocation.args
+            replay.args = args.is_valid() ? core::json::document::from_value(
+              args
             ) : core::json::document::object();
             replay.args.set("guid", guid);
             // The redo applies the values given, never a new seed.
             if (seededComponents.has_value()) {
-                replay.args.set("components", with_seeds(invocation.args["components"], *seededComponents));
+                replay.args.set("components", with_seeds(args["components"], *seededComponents));
             }
             outcome.replay = std::move(replay);
             return outcome;
@@ -961,11 +970,15 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "entity.create",
-            "Creates an entity (with name, transform and guid) and the given components. A render_settings or "
+            "Creates an entity. Use kind for a ready-made object at an optional local position, or supply "
+            "components. A new camera is main if no active main camera exists. A render_settings or "
             "post_process component given without a value (null or not an object) is seeded as component.add seeds "
             "it, from the settings in effect when it is added; redo puts back the value it was given.",
             std::format(
               R"({{"type":"object","properties":{{"name":{{"type":"string"}},"parent":{},"guid":{{"type":"string"}},)"
+              R"("kind":{{"type":"string","enum":["cube","sphere","plane","cylinder","capsule","directional",)"
+              R"("point","spot","camera","sprite","sound"]}},)"
+              R"("position":{{"type":"array","items":{{"type":"number"}},"minItems":3,"maxItems":3}},)"
               R"("index":{{"type":"integer","minimum":0}},"components":{{"type":"object",)"
               R"("additionalProperties":true}}}}}})",
               parentRef

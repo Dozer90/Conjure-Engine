@@ -31,6 +31,9 @@ core/commands/         one file per command group (session, editor, theme, histo
                        entity, component, asset, prefab, script, play, input, view, physics, selection,
                        reflection, modules, profiler) plus command_support.{h,cpp}
 core/game_ui/          game_ui_codegen (private): the C# facades of the project's UI documents (below)
+core/commands/starting_objects  entity.create expands a kind once, including the active main camera decision.
+                       Entity, Hierarchy and Scene share this list. Scene captures the snapped release position
+                       and lifts solids and sprites half a metre so their lowest point meets the surface.
 core/component_access  component JSON in protocol form (entity refs as guid strings, aliases, suffix lookup); refuses
                        raw changes the scene would not see (parent, children, prefab marker writes, removing the
                        guid) and routes guid, name, layer and disabled through the scene (code sweep F087).
