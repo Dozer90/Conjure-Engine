@@ -54,7 +54,6 @@ CONJURE_NATIVE_FN(query,     end,                  void,      (uint32_t scopeId)
 CONJURE_NATIVE_FN(transform, get_local,            int32_t,   (uint64_t entity, conjure_transform *out))
 CONJURE_NATIVE_FN(transform, set_local,            int32_t,   (uint64_t entity, const conjure_transform *value))
 CONJURE_NATIVE_FN(transform, get_world_matrix,     int32_t,   (uint64_t entity, conjure_mat4 *out))
-CONJURE_NATIVE_FN(transform, set_parent,           int32_t,   (uint64_t entity, uint64_t parent))
 CONJURE_NATIVE_FN(transform, get_world,            int32_t,   (uint64_t entity, conjure_transform *out))
 CONJURE_NATIVE_FN(transform, set_world,            int32_t,   (uint64_t entity, const conjure_transform *value))
 CONJURE_NATIVE_FN(transform, set_parent_ex,        int32_t,
@@ -170,8 +169,6 @@ CONJURE_NATIVE_FN(asset, load, int32_t,
   (const conjure_uuid *id, uint64_t typeId, uint8_t priority))
 CONJURE_NATIVE_FN(asset,     load_blocking,        int32_t,   (const conjure_uuid *id, uint64_t typeId))
 CONJURE_NATIVE_FN(asset,     release,              int32_t,   (const conjure_uuid *id))
-CONJURE_NATIVE_FN(asset,     state_of,             int32_t,   (const conjure_uuid *id))
-CONJURE_NATIVE_FN(asset,     type_of,              int32_t,   (const conjure_uuid *id, uint64_t *outTypeId))
 CONJURE_NATIVE_FN(asset,     type_id,              uint64_t,  (const char *utf8TypeName, int32_t length))
 // diagnostics_*
 CONJURE_NATIVE_FN(diagnostics, check,              int32_t,

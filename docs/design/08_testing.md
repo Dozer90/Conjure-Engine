@@ -1158,13 +1158,11 @@ exact; component names follow areas A/B/E/G.
 
 Binding call counters: the `bindings` module keeps a `uint32_t` per function id, incremented in the
 native thunk when `!CONJURE_DISTRIBUTION`; `bindings::call_counters()` returns the span.
-`tests/binding_exclusions.json` (authored, not downloaded; schema in `15_bindings.md` 10, R62) lists the five native
-entries a clean run of the sample does not reach, each with a one-line reason that names the test covering it:
-`script_mark_faulted`, reached only by a script that faults three times in a row, which logs an ERROR per fault
-(`tests/scripting/test_script_exceptions.cpp`); `transform_set_parent`, `asset_state_of` and `asset_type_of`,
-which no managed API calls (`Transform.SetParent` uses `transform_set_parent_ex`, and managed asset state and type
-are read through `asset_ref_get`; ticket #236), covered in `tests/bindings/`; and `query_begin`, which no managed API
-calls since native API version 4 (`ComponentQuery.Begin` opens every query through `query_begin_access` with its
+`tests/binding_exclusions.json` (schema in `15_bindings.md` 10, R62) lists the two native entries a clean
+run of the sample does not reach. Each reason names the test covering that entry. Only a script that faults
+three times in a row reaches `script_mark_faulted`, logging an ERROR per fault
+(`tests/scripting/test_script_exceptions.cpp`). No managed API calls `query_begin` since native API version 4
+(`ComponentQuery.Begin` opens every query through `query_begin_access` with its
 write mask), covered through the native table by `tests/scripting/test_dod_query.cpp`'s "query_begin passes the
 exclusion list through the native table" (amended 2026-12-11, code sweep F610). The file's rules (schema 1, every
 name a native entry, none twice, and a reason that is neither empty nor more than one line) live in one place,

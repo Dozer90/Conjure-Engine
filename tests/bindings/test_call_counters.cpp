@@ -73,7 +73,7 @@ TEST_SUITE("bindings/call_counters") {
         CHECK(static_cast<u32>(native_function_id::ui_is_alive) == NATIVE_FUNCTION_COUNT - 18);
         CHECK(static_cast<u32>(native_function_id::ui_show_screen) == NATIVE_FUNCTION_COUNT - 1);
         CHECK(native_entry_descriptors().size() == NATIVE_FUNCTION_COUNT);
-        CHECK(BINDINGS_ENTRY_COUNT == 135);
+        CHECK(BINDINGS_ENTRY_COUNT == 132);
     }
 
     TEST_CASE("call_counters - descriptor order is the .inl order and matches scripting's table") {

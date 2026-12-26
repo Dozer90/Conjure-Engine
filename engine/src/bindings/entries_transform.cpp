@@ -208,12 +208,6 @@ int32_t conjure::bindings::entries::transform_get_world_matrix(uint64_t entity, 
     return 0;
 }
 
-int32_t conjure::bindings::entries::transform_set_parent(uint64_t entity, uint64_t parent) {
-    constexpr native_function_id ID = native_function_id::transform_set_parent;
-    CONJURE_BINDINGS_GUARD_STATUS(ID);
-    return reparent(ID, entity, parent, true, -1);
-}
-
 int32_t conjure::bindings::entries::transform_get_world(uint64_t entity, conjure_transform *out) {
     constexpr native_function_id ID = native_function_id::transform_get_world;
     CONJURE_BINDINGS_GUARD_STATUS(ID);
