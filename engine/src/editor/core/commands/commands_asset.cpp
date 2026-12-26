@@ -3504,9 +3504,14 @@ namespace conjure::editor::support {
                 }
                 const auto native = core::native_path(entry.path);
                 std::error_code error = {};
-                const auto written = std::filesystem::last_write_time(native, error);
-                if (error) {
-                    return io_error(std::format("Cannot inspect '{}': {}", shown, core::system_error_message(error)));
+                if (entry.kind != kind::DIRECTORY) {
+                    const auto written = std::filesystem::last_write_time(native, error);
+                    if (error) {
+                        return io_error(std::format(
+                          "Cannot inspect '{}': {}", shown, core::system_error_message(error)
+                        ));
+                    }
+                    listing.facts.push_back(std::format("time {} {}", written.time_since_epoch().count(), name));
                 }
                 u64 size = 0;
                 if (entry.kind == kind::DIRECTORY) {
@@ -3544,9 +3549,7 @@ namespace conjure::editor::support {
                         }
                     }
                 }
-                listing.facts.push_back(std::format(
-                  "{} {} {} {}", static_cast<u32>(entry.kind), size, written.time_since_epoch().count(), name
-                ));
+                listing.facts.push_back(std::format("{} {} {}", static_cast<u32>(entry.kind), size, name));
             }
             return listing;
         }
@@ -3696,9 +3699,15 @@ namespace conjure::editor::support {
             return uses;
         }
 
-        [[nodiscard]] std::string folder_token(const std::string &path, const folder_listing &listing) {
+        [[nodiscard]] std::string folder_token(
+          const std::string &path, const folder_listing &listing, bool confirmation
+        ) {
             u64 value = core::hash::fnv1a64(path);
             for (const auto &fact : listing.facts) {
+                // Earlier history steps can rewrite a sidecar. Keep the independent check of who uses it.
+                if (!confirmation && fact.starts_with("time ")) {
+                    continue;
+                }
                 value = core::hash::fnv1a64(std::string_view("\0", 1), value);
                 value = core::hash::fnv1a64(fact, value);
             }
@@ -3734,12 +3743,25 @@ namespace conjure::editor::support {
             if (invocation.takingBack && (previous == nullptr || history->path != path || !previous->slot)) {
                 return invalid_args("The original folder is not available in Undo");
             }
+            std::error_code rootError = {};
+            const bool projectRoot = context.project() != nullptr && std::filesystem::equivalent(
+              core::native_path(files->root()), core::native_path(context.project()->root_directory()), rootError
+            );
+            if (rootError || context.project() == nullptr || (previous != nullptr && !projectRoot)) {
+                return io_error("Cannot verify the assets folder for Undo");
+            }
             if (previous != nullptr && invocation.files.undo) {
                 // Nothing at the old name may be replaced, even an empty directory or a dangling link.
                 const auto restored = database->move_folder(previous->records, true, [&]() {
                     return store.move_folder(*previous->slot, file, previous->bytes, true);
                 });
                 if (!restored.has_value()) {
+                    if (restored.get_error().generic_code() == core::error_code::ALREADY_EXISTS) {
+                        return core::make_error(
+                          protocol_error_code::BUSY,
+                          std::format("Free the path '{}' before restoring the folder", path)
+                        );
+                    }
                     return io_error(std::format("Cannot restore '{}': {}", path, restored.get_error().message()));
                 }
                 context.note_asset_folders_changed();
@@ -3765,9 +3787,9 @@ namespace conjure::editor::support {
             }
             CONJURE_TRY_ASSIGN(auto listing, list_folder(*files, file, path));
             CONJURE_TRY_ASSIGN(const auto uses, uses_of_folder(context, *database, path, listing));
-            const auto token = folder_token(path, listing);
+            const auto token = folder_token(path, listing, true);
             const auto expected = string_or(invocation.args, "expected", "");
-            if ((previous != nullptr && previous->expected != token) ||
+            if ((previous != nullptr && previous->expected != folder_token(path, listing, false)) ||
                 (invocation.args.contains("expected") && expected != token)) {
                 return core::make_error(
                   protocol_error_code::STALE_STATE, std::format("'{}' or its uses changed. Check it again.", path)
@@ -3777,15 +3799,19 @@ namespace conjure::editor::support {
             std::string reason = "";
             if (previous == nullptr) {
                 auto &saved = *outcome.inverse->fileEdit->tree;
-                saved.expected = token;
+                saved.expected = folder_token(path, listing, false);
                 saved.bytes = listing.bytes;
                 auto size = undo_stack::size_of(outcome.label, *outcome.replay, *outcome.inverse);
                 size.disk = saved.bytes;
-                const auto checked = store.check_folder(file);
-                if (!checked.has_value()) {
-                    reason = checked.get_error().message();
-                } else if (!context.undo().fits(size)) {
-                    reason = "This folder exceeds the Undo size limit.";
+                if (!projectRoot) {
+                    reason = "The assets folder is outside the project, so Undo can't keep this folder.";
+                } else {
+                    const auto checked = store.check_folder(file);
+                    if (!checked.has_value()) {
+                        reason = checked.get_error().message();
+                    } else if (!context.undo().fits(size)) {
+                        reason = "This folder exceeds the Undo size limit.";
+                    }
                 }
             }
             outcome.result = core::json::object({
