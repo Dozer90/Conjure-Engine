@@ -35,7 +35,7 @@
         },
         {
             "name": "asset.create_material",
-            "summary": "Writes a .cmat material with the given factors and texture references and imports it.",
+            "summary": "Writes and imports a .cmat from factors and textures, or copies a model material beside its source.",
             "flags": [
                 "mutates",
                 "requires_project",
@@ -47,6 +47,29 @@
                 "properties": {
                     "path": {
                         "type": "string"
+                    },
+                    "copyFrom": {
+                        "type": "object",
+                        "properties": {
+                            "uuid": {
+                                "type": "string"
+                            },
+                            "parent": {
+                                "type": "string"
+                            },
+                            "model": {
+                                "type": "string"
+                            },
+                            "payload": {
+                                "type": "string"
+                            }
+                        },
+                        "required": [
+                            "uuid",
+                            "parent",
+                            "model",
+                            "payload"
+                        ]
                     },
                     "baseColor": {
                         "type": "array",
@@ -426,7 +449,7 @@
         },
         {
             "name": "asset.set",
-            "summary": "Sets a member of a JSON asset (.cmat, .scene.json, .prefab.json) by property path, written as component paths are (\"textures.albedo\", \"baseColourFactor[1]\"), and reimports it; a value the import refuses leaves the file as it was. Any asset whose source file is not JSON is refused.",
+            "summary": "Sets a member of a JSON asset (.cmat, .scene.json, .prefab.json) by property path, written as component paths are (\"textures.albedo\", \"baseColourFactor[1]\"), and reimports it; a value the import refuses leaves the file as it was. With materialEdit, name a material by UUID and supply its asset path and the source and sidecar stamps (byte count, colon, 16 lowercase hex digits of FNV-1a 64). Only the specified material value changes. A missing member is inserted and returns null as previous.",
             "flags": [
                 "mutates",
                 "requires_project",
@@ -442,7 +465,26 @@
                     "path": {
                         "type": "string"
                     },
-                    "value": {}
+                    "value": {},
+                    "materialEdit": {
+                        "type": "object",
+                        "properties": {
+                            "path": {
+                                "type": "string"
+                            },
+                            "source": {
+                                "type": "string"
+                            },
+                            "sidecar": {
+                                "type": "string"
+                            }
+                        },
+                        "required": [
+                            "path",
+                            "source",
+                            "sidecar"
+                        ]
+                    }
                 },
                 "required": [
                     "asset",
@@ -5756,5 +5798,5 @@
         "UNDO_TOO_LARGE",
         "INTERNAL"
     ],
-    "schemaHash": "8a1dc4d0a6c30d64"
+    "schemaHash": "11689590fd6ddf0f"
 }

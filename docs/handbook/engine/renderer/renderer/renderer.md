@@ -185,6 +185,14 @@ class CONJURE_API renderer
 
 <p>Uploads queued but not yet flushed by a <code><a href="#function-render-1">render</a>()</code>.</p>
 
+#### `preview_material` {#function-preview-material}
+
+<div class="function-declaration" id="function-preview-material-1"><pre><code><span class="k">void</span> preview_material(
+    <span class="k">const</span> <a href="../../assets/asset-types.html#symbol-asset-id">assets::asset_id</a> &amp;id,
+    <span class="k">const</span> <a href="../material-asset/material-desc.html">material_desc</a> &amp;values);</code></pre></div>
+
+<p>Preview one material&#x27;s numbers and colours in every view. The next render uses the latest sample, keeping texture bindings and draw state. A <code>null</code> asset restores the latest uploaded values.</p>
+
 #### `read_back` {#function-read-back}
 
 <div class="function-declaration" id="function-read-back-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<a href="../../core/image/image.html">core::image</a>&gt; read_back(

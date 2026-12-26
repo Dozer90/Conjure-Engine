@@ -13,7 +13,7 @@ map's values `parent.<key>.child`; Required is relative to the parent. A note le
 about each element or value; `Notes:` before a table or list is about the arguments or the result as a whole.
 
 - protocolVersion: `1`
-- schemaHash: `8a1dc4d0a6c30d64`
+- schemaHash: `11689590fd6ddf0f`
 - commands: 135
 
 ## `asset.create_folder`
@@ -37,13 +37,18 @@ Result:
 
 Flags: `mutates`, `requires_project`, `on_disk`
 
-Writes a .cmat material with the given factors and texture references and imports it.
+Writes and imports a .cmat from factors and textures, or copies a model material beside its source.
 
 Arguments:
 
 | Argument | Type | Required | Notes |
 |---|---|---|---|
 | `path` | `string` | yes | |
+| `copyFrom` | `object` | no | |
+| `copyFrom.uuid` | `string` | yes | |
+| `copyFrom.parent` | `string` | yes | |
+| `copyFrom.model` | `string` | yes | |
+| `copyFrom.payload` | `string` | yes | |
 | `baseColor` | `array<number>` | no | 3 to 4 items |
 | `metallic` | `number` | no | minimum 0; maximum 1 |
 | `roughness` | `number` | no | minimum 0; maximum 1 |
@@ -271,7 +276,9 @@ Flags: `mutates`, `requires_project`, `on_disk`
 
 Sets a member of a JSON asset (.cmat, .scene.json, .prefab.json) by property path, written as component paths are
 ("textures.albedo", "baseColourFactor[1]"), and reimports it; a value the import refuses leaves the file as it was.
-Any asset whose source file is not JSON is refused.
+With materialEdit, name a material by UUID and supply its asset path and the source and sidecar stamps (byte count,
+colon, 16 lowercase hex digits of FNV-1a 64). Only the specified material value changes. A missing member is
+inserted and returns null as previous.
 
 Arguments:
 
@@ -280,6 +287,10 @@ Arguments:
 | `asset` | `string` | yes | |
 | `path` | `string` | yes | |
 | `value` | `any` | yes | |
+| `materialEdit` | `object` | no | |
+| `materialEdit.path` | `string` | yes | |
+| `materialEdit.source` | `string` | yes | |
+| `materialEdit.sidecar` | `string` | yes | |
 
 Result:
 
