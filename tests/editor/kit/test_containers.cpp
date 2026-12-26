@@ -5487,6 +5487,42 @@ TEST_SUITE("editor/kit/containers") {
         frame.kit().set_metrics(nullptr);
     }
 
+    TEST_CASE("property_row, property_group - #430 the label of a value that is not the default takes the text colour, "
+      "a pinned one keeps persist, a disabled one stays disabled") {
+        kit_test::kit_test_frame frame(math::vec2(INSPECTOR, 400.0f));
+        const fixed_text_metrics metrics;
+        frame.kit().set_metrics(&metrics);
+        row_marks marks = {};
+        bool disabled = false;
+        const std::function<void()> body = [&] {
+            property_grid grid("inspector");
+            property_section section(grid, "mover", {.title = "Mover"});
+            const disabled_scope off(disabled);
+            {
+                const property_row row(section, "speed", {.label = "Speed", .marks = marks});
+            }
+            const property_group group(section, "/material", {.label = "Material", .marks = marks});
+        };
+        const auto inks = [&](colour_token expected) {
+            (void) frame.frame(body);
+            (void) frame.frame(body);
+            CHECK(recorded(frame, "speed").text == expected);
+            CHECK(recorded(frame, "/material").text == expected);
+        };
+        inks(colour_token::MUTED);
+        marks.differs = true;
+        inks(colour_token::BODY_TEXT);
+        marks.changedByPlay = true;
+        inks(colour_token::BODY_TEXT);
+        marks.pinnable = true;
+        marks.pin = pin_state::PINNED;
+        inks(colour_token::PERSIST);
+        marks = {.differs = true};
+        disabled = true;
+        inks(colour_token::DISABLED_TEXT);
+        frame.kit().set_metrics(nullptr);
+    }
+
     TEST_CASE("property_row - the status pin is pressable and reports pin_pressed, a covered one is passive") {
         kit_test::kit_test_frame frame(math::vec2(INSPECTOR, 400.0f));
         const fixed_text_metrics metrics;

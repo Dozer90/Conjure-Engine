@@ -1603,6 +1603,7 @@ namespace conjure::editor::ui {
         props.label = LAYER_LABEL;
         props.hint = own_field_help(context.components(), scene.ids().layer, "index");
         props.changeLabel = CHANGED_TEXT;
+        props.marks.differs = current != 0;
         pin_state state = pin_state::OFF;
         std::string_view pinItem = {};
         if (playing && live != nullptr) {
@@ -1645,7 +1646,7 @@ namespace conjure::editor::ui {
             .name = "layer.index",
             .marks = menuMarks,
             .value = held.root()["index"],
-            .resets = current != 0,
+            .resets = props.marks.differs,
             .fits = fits,
         };
         const field_menu_reply reply = draw_field_menu(clicks_of(row), menu);

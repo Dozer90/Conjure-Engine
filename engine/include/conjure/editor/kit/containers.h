@@ -1078,6 +1078,7 @@ namespace conjure::editor::kit {
         bool persisted = false;
         bool pinnable = false;
         pin_state pin = pin_state::OFF;
+        bool differs = false;                   // the value is not its default: the label takes the text colour
 
         [[nodiscard]] bool operator==(const row_marks &) const = default;
     };

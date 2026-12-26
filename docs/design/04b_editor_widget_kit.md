@@ -2830,6 +2830,12 @@ half of their space, and `hint` is the tooltip of both.
   - rows of a menu and ghost buttons in the tone stay clear at rest, as every row and ghost does, and so does a framed
     button in the warning tone, which the editor has none of.
 
+- **A changed value's label lights up (2026-12-26, #430).** "the property label lights up white when the value changes
+  from default". A row's label is `muted` while its value is the default and takes `text` when "Reset to default" would
+  change it; a group's, when anything inside it would change. One rule for a component's fields, a script's and the
+  Layer. A pinned label keeps `persist`, and a read-only row, one without a known default and the rows of Project
+  settings stay `muted`. It is a mark of the row (`row_marks::differs`), so any property grid can use it.
+
 - **A row resets, copies and pastes its value (2026-12-26, #430).** "keyboard/mouse shortcut: hold shift + left click:
   paste; hold shift + right click: copy". In the Inspector, on a row and on a group as a whole:
   - "Reset to default" writes what a new component starts with. A script's field drops the value the object holds, so
