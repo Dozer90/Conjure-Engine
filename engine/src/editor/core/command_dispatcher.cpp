@@ -1242,6 +1242,11 @@ namespace conjure::editor {
         if (!outcome.result.root().is_object()) {
             outcome.result = core::json::document::object();
         }
+        // A preview is checked like the eventual deletion, but has no revision or history effect.
+        if (request.command == "asset.delete_folder" && outcome.result.root()["dryRun"].as_bool()) {
+            outcome.result.set("revision", mContext->revision());
+            return make_ok_response(request.id.root(), std::move(outcome.result));
+        }
         // An undoable scene edit can explicitly report no change (script.relink with identical names). Keep
         // both the saved mark and the revision. A file operation without a record can still change the database.
         if (outcome.skipRecording && !outcome.inverse.has_value() && !outcome.unrecorded &&

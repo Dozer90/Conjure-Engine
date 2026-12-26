@@ -123,6 +123,13 @@ ui/panels/             one file per panel; toolbar_panel is the fixed strip unde
    values. The Inspector may send them back unchanged with another edit, and undo can restore them.
    An `assets` array selects distinct primary assets for one database removal. The group shares one
    history entry and one preflight of all destinations. Its restores run as an atomic batch.
+   `asset.delete_folder` moves an entire project asset folder to one F756 slot. Preview counts ordinary
+   files separately from sidecars and names the files in use, including scripts. Confirmation and Redo
+   compare the sorted entry metadata and uses. Links move without their targets. The open scene blocks
+   removal. Undo needs a free name and restores the records without scanning or importing. When Undo
+   cannot keep the folder, permanent deletion needs explicit consent. It first stages the entire tree
+   beside its old name. A partial cleanup names the remaining folder for removal at the next start.
+
    If its source is gone, `asset.delete` can forget a record and any surviving sidecar. References in
    scenes or prefabs require `force`. A refusal reports the full count with up to 20 sorted paths.
    A current file adds script references to its cooked dependencies. Without a script runtime, the editor

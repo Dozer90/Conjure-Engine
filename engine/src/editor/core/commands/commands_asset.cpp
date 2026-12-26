@@ -8,6 +8,7 @@
 #include "editor/core/commands/asset_undo_files.h"
 #include "editor/core/import_facts.h"
 #include "editor/core/import_help.h"
+#include "editor/core/script_source.h"
 
 #include "conjure/assets/asset_database.h"
 #include "conjure/assets/asset_importer.h"
@@ -102,6 +103,13 @@ namespace conjure::editor {
         [[nodiscard]] bool operator==(const import_stamp &) const = default;
     };
 
+    struct kept_folder {
+        assets::asset_database::folder_records records = {};
+        std::shared_ptr<undo_payload> slot = {};
+        std::string expected = "";
+        u64 bytes = 0;
+    };
+
     struct asset_edit {
         assets::asset_id id = {};
         std::string path = "";
@@ -115,6 +123,7 @@ namespace conjure::editor {
         std::unique_ptr<support::prefab_history> prefab = {};
         std::string command = "";
         bool folder = false;
+        std::unique_ptr<kept_folder> tree = {};
         bool sourceOnly = false;
         bool generated = false;
         bool settingsOnly = false;
@@ -2439,11 +2448,15 @@ namespace conjure::editor::support {
         void collect_script_set_assets(
           const scripting::script_component &component,
           const scripting::script_runtime &runtime,
-          std::unordered_set<assets::asset_id> &ids
+          std::unordered_set<assets::asset_id> &ids,
+          std::unordered_set<u64> *classes = nullptr
         ) {
             const auto *set = runtime.store().find(component.setHandle);
             if (set != nullptr) {
                 for (const scripting::script_entry &entry : set->entries) {
+                    if (classes != nullptr) {
+                        classes->insert(entry.classHash);
+                    }
                     collect_script_asset_ids(entry, runtime.classes(), ids);
                 }
             }
@@ -2700,9 +2713,14 @@ namespace conjure::editor::support {
         /// </summary>
         void collect_saved_script_assets(
           const core::json::value &component,
-          std::unordered_set<assets::asset_id> &ids
+          std::unordered_set<assets::asset_id> &ids,
+          std::unordered_set<u64> *classes
         ) {
             for (const auto script : component["scripts"]) {
+                if (classes != nullptr) {
+                    const auto name = script["class"].as_string();
+                    classes->insert(script["hash"].as_u64(core::hash::fnv1a64(name)));
+                }
                 const auto names = script["entityFields"];
                 for (const auto field : script["fields"].members()) {
                     const bool entity = std::any_of(names.begin(), names.end(), [&](const auto name) {
@@ -2717,7 +2735,8 @@ namespace conjure::editor::support {
 
         void collect_unresolved_script_assets(
           const ecs::unresolved_components &unknown,
-          std::unordered_set<assets::asset_id> &ids
+          std::unordered_set<assets::asset_id> &ids,
+          std::unordered_set<u64> *classes
         ) {
             for (const auto &entry : unknown.entries) {
                 if (entry.name != SAVED_SCRIPT_COMPONENT) {
@@ -2725,7 +2744,7 @@ namespace conjure::editor::support {
                 }
                 const auto parsed = core::json::document::parse(entry.json);
                 if (parsed.has_value()) {
-                    collect_saved_script_assets(parsed.value().root(), ids);
+                    collect_saved_script_assets(parsed.value().root(), ids, classes);
                 }
             }
         }
@@ -2736,7 +2755,8 @@ namespace conjure::editor::support {
         /// </summary>
         [[nodiscard]] std::unordered_set<assets::asset_id> document_asset_ids(
           [[maybe_unused]] editor_context &context,
-          const ecs::entity_archive &archive
+          const ecs::entity_archive &archive,
+          std::unordered_set<u64> *classes = nullptr
         ) {
             std::unordered_set<assets::asset_id> ids = {};
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
@@ -2749,7 +2769,7 @@ namespace conjure::editor::support {
                         const auto *unknown = reinterpret_cast<const ecs::unresolved_components *>(
                           component.bytes.data()
                         );
-                        collect_unresolved_script_assets(*unknown, ids);
+                        collect_unresolved_script_assets(*unknown, ids, classes);
                         continue;
                     }
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
@@ -2757,7 +2777,7 @@ namespace conjure::editor::support {
                       component.bytes.size() == sizeof(scripting::script_component)) {
                         scripting::script_component scripts = {};
                         std::memcpy(&scripts, component.bytes.data(), sizeof(scripts));
-                        collect_script_set_assets(scripts, *runtime, ids);
+                        collect_script_set_assets(scripts, *runtime, ids, classes);
                         continue;
                     }
 #endif
@@ -2786,7 +2806,8 @@ namespace conjure::editor::support {
           editor_context &context,
           const assets::asset_database &database,
           const assets::asset_record &record,
-          std::unordered_set<assets::asset_id> &ids
+          std::unordered_set<assets::asset_id> &ids,
+          std::unordered_set<u64> *classes = nullptr
         ) {
             const auto file = database.file_path_of(record.id);
             if (!file.has_value()) {
@@ -2824,7 +2845,7 @@ namespace conjure::editor::support {
                     // The archive preserves every occurrence of an unresolved component.
                     for (const auto component : entity["components"].members()) {
                         if (component.key == SAVED_SCRIPT_COMPONENT) {
-                            collect_saved_script_assets(component.item, ids);
+                            collect_saved_script_assets(component.item, ids, classes);
                         }
                     }
                 }
@@ -2845,7 +2866,7 @@ namespace conjure::editor::support {
             if (archive == nullptr) {
                 return false;
             }
-            ids = document_asset_ids(context, *archive);
+            ids = document_asset_ids(context, *archive, classes);
             return !current;
         }
 
@@ -3407,6 +3428,420 @@ namespace conjure::editor::support {
                 outcome.replay = std::move(replay);
             } else {
                 mark_unrecorded(invocation, outcome);
+            }
+            return outcome;
+        }
+
+        struct folder_listing {
+            std::vector<std::string> facts = {};
+            std::unordered_set<std::string> files = {};
+            std::unordered_map<u64, std::vector<std::string>> classes = {};
+            u64 bytes = 0;
+            usize sidecars = 0;
+            usize links = 0;
+        };
+
+        [[nodiscard]] std::string folder_text(const std::filesystem::path &path) {
+            const auto text = path.generic_u8string();
+            return std::string(text.begin(), text.end());
+        }
+
+        // Match each name as stored, including on case-insensitive volumes. A short name or different
+        // spelling must never move a tree whose actual records would stay in the database.
+        [[nodiscard]] core::result<core::vfs::native_entry> folder_entry(
+          const std::filesystem::path &root,
+          const std::filesystem::path &relative
+        ) {
+            using kind = core::vfs::native_entry_kind;
+            core::vfs::native_entry found = {root, kind::DIRECTORY};
+            for (const auto &name : relative) {
+                if (found.kind != kind::DIRECTORY || name.empty() || name == "." || name == "..") {
+                    return invalid_args(std::format("Cannot traverse '{}'", folder_text(found.path)));
+                }
+                const auto list = core::vfs::list_native_directory(found.path);
+                if (!list.has_value()) {
+                    return io_error(list.get_error().message());
+                }
+                const auto entry = std::ranges::find_if(list.value(), [&](const auto &candidate) {
+                    return candidate.path.filename() == name;
+                });
+                if (entry == list.value().end()) {
+                    return invalid_args(std::format("Cannot find the folder '{}'", folder_text(relative)));
+                }
+                found = *entry;
+            }
+            if (found.kind != kind::DIRECTORY && found.kind != kind::LINK) {
+                return invalid_args(std::format("'{}' is not a folder", folder_text(relative)));
+            }
+            return found;
+        }
+
+        // The question needs names, sizes and dates, never the contents of imported files. A C# file
+        // is special: its class names, rather than its asset id, are what an object's script saves.
+        [[nodiscard]] core::result<folder_listing> list_folder(
+          const core::vfs::native_file_system &files,
+          std::string_view file,
+          std::string_view path
+        ) {
+            using kind = core::vfs::native_entry_kind;
+            const auto &root = files.root();
+            const std::filesystem::path relative(std::u8string(file.begin(), file.end()));
+            CONJURE_TRY_ASSIGN(const auto first, folder_entry(root, relative));
+            folder_listing listing = {};
+            std::vector<core::vfs::native_entry> pending = {first};
+            while (!pending.empty()) {
+                const auto entry = std::move(pending.back());
+                pending.pop_back();
+                const auto name = folder_text(entry.path.lexically_relative(first.path));
+                const auto shown = name == "." ? std::string(path) : std::format("{}/{}", path, name);
+                if (entry.kind == kind::LINK) {
+                    // Neither stat nor last_write_time is safe here. Both would read the target.
+                    ++listing.links;
+                    listing.facts.push_back(std::format("link {}", name));
+                    continue;
+                }
+                const auto native = core::native_path(entry.path);
+                std::error_code error = {};
+                const auto written = std::filesystem::last_write_time(native, error);
+                if (error) {
+                    return io_error(std::format("Cannot inspect '{}': {}", shown, core::system_error_message(error)));
+                }
+                u64 size = 0;
+                if (entry.kind == kind::DIRECTORY) {
+                    // Check every directory before descent so a nested mount cannot enter an undo payload.
+                    const auto from = entry.path.lexically_relative(root);
+                    const auto beside = from.parent_path() / core::uuid::generate().to_string();
+                    const auto check = core::vfs::move_native_entry_below(
+                      root, from, beside, core::vfs::native_move::CHECK
+                    );
+                    if (!check.has_value()) {
+                        return io_error(check.get_error().message());
+                    }
+                    CONJURE_TRY_ASSIGN(auto children, core::vfs::list_native_directory(entry.path));
+                    for (auto &child : children) {
+                        pending.push_back(std::move(child));
+                    }
+                } else {
+                    listing.files.insert(shown);
+                    if (core::str::iends_with(name, ".meta")) {
+                        ++listing.sidecars;
+                    }
+                    if (entry.kind == kind::REGULAR_FILE) {
+                        size = std::filesystem::file_size(native, error);
+                        if (error || size > std::numeric_limits<u64>::max() - listing.bytes) {
+                            return io_error(std::format("Cannot measure '{}'", shown));
+                        }
+                        listing.bytes += size;
+                        if (core::str::iends_with(name, ".cs")) {
+                            CONJURE_TRY_ASSIGN(const auto text, read_source_file(entry.path));
+                            for (const auto &type : csharp::read_source(text).classes) {
+                                if (!type.isFileLocal) {
+                                    listing.classes[core::hash::fnv1a64(type.fullName)].push_back(shown);
+                                }
+                            }
+                        }
+                    }
+                }
+                listing.facts.push_back(std::format(
+                  "{} {} {} {}", static_cast<u32>(entry.kind), size, written.time_since_epoch().count(), name
+                ));
+            }
+            return listing;
+        }
+
+        struct folder_uses {
+            std::vector<std::string> used = {};
+            std::vector<std::string> references = {};
+            std::vector<std::string> scripts = {};
+            std::vector<assets::asset_id> removed = {};
+            core::json::document assets = core::json::document::array();
+            std::string startup = "";
+        };
+
+        // One pass over registered documents per question, independent of how many files the folder
+        // contains. A reference to a part uses the source, and references within the tree go with it.
+        [[nodiscard]] core::result<folder_uses> uses_of_folder(
+          editor_context &context,
+          const assets::asset_database &database,
+          const std::string &path,
+          folder_listing &listing
+        ) {
+            folder_uses uses = {};
+            const auto records = database.records();
+            const auto prefix = path + "/";
+            const auto inside = [&](const std::string &name) { return name == path || name.starts_with(prefix); };
+            const auto startup = startup_scene_asset_path(context);
+            const auto note = [&](const std::string &name, const std::string &user) {
+                uses.used.push_back(name);
+                uses.references.push_back(user);
+                listing.facts.push_back(std::format("use {} {}{}", name.size(), name, user));
+            };
+            std::unordered_map<assets::asset_id, std::string> sources = {};
+            if (context.has_scene() && inside(context.scene_path())) {
+                return invalid_args(std::format("Close '{}' before deleting its folder", context.scene_path()));
+            }
+            for (const auto &record : records) {
+                if (database.mounts()[record.mountIndex].name != "assets") {
+                    continue;
+                }
+                const auto source = assets::make_asset_path("assets", record.relativePath);
+                if (!inside(source)) {
+                    continue;
+                }
+                uses.removed.push_back(record.id);
+                if (listing.files.contains(source)) {
+                    sources.emplace(record.id, source);
+                }
+                if (record.is_sub_asset()) {
+                    continue;
+                }
+                const bool sceneFile = record.importerId == scene::SCENE_IMPORTER_ID && listing.files.contains(source);
+                if (sceneFile && context.is_open_scene(record.id)) {
+                    return invalid_args(std::format("Close '{}' before deleting its folder", source));
+                }
+                const bool starts = startup == source || (sceneFile && context.names_asset(startup, record.id));
+                if (starts) {
+                    uses.startup = source;
+                }
+                uses.assets.push_back(core::json::object({
+                  {"uuid", record.id.to_string()}, {"path", source}, {"closedScene", false}, {"startupScene", starts}
+                }));
+            }
+            if (listing.files.contains(startup)) {
+                uses.startup = startup;
+            }
+            if (listing.files.contains(uses.startup)) {
+                note(uses.startup, "project.json");
+            }
+            for (const auto &file : listing.files) {
+                for (const auto &owner : database.owners_of_side_file(file)) {
+                    const auto name = database.asset_path_of(owner);
+                    if (name.has_value() && !inside(*name)) {
+                        note(file, *name);
+                    }
+                }
+            }
+            const auto collect = [&](
+              const std::string &user,
+              const std::unordered_set<assets::asset_id> &ids,
+              const std::unordered_set<u64> &classes
+            ) {
+                for (const auto &id : ids) {
+                    const auto found = sources.find(id);
+                    if (found != sources.end()) {
+                        note(found->second, user);
+                    }
+                }
+                for (const auto hash : classes) {
+                    const auto found = listing.classes.find(hash);
+                    if (found != listing.classes.end()) {
+                        for (const auto &script : found->second) {
+                            uses.scripts.push_back(script);
+                            note(script, user);
+                        }
+                    }
+                }
+            };
+            if (!sources.empty() || !listing.classes.empty()) {
+                for (const auto &record : records) {
+                    const auto name = database.asset_path_of(record.id);
+                    if (!name.has_value() || inside(*name)) {
+                        continue;
+                    }
+                    std::unordered_set<assets::asset_id> ids = {};
+                    std::unordered_set<u64> classes = {};
+                    const bool changed = is_reference_document(record) &&
+                      collect_file_references(context, database, record, ids, &classes);
+                    if (!changed && !sources.empty()) {
+                        const auto cooked = database.dependencies_of(record.id);
+                        ids.insert(cooked.begin(), cooked.end());
+                    }
+                    collect(*name, ids, classes);
+                }
+                if (context.has_scene() && (context.scene_dirty() || !context.play().is_editing())) {
+                    std::optional<scene::scene_snapshot> saved = {};
+                    const auto *edited = context.play().snapshot();
+                    if (edited == nullptr) {
+                        CONJURE_TRY_ASSIGN(auto snapshot, scene::capture(context.scene()));
+                        saved.emplace(std::move(snapshot));
+                        edited = &*saved;
+                    }
+                    std::unordered_set<u64> classes = {};
+                    const auto ids = document_asset_ids(context, edited->archive, &classes);
+                    const auto user = context.scene_path().empty() ?
+                      std::string(context.scene().name()) : context.scene_path();
+                    collect(user, ids, classes);
+                }
+            }
+            const auto distinct = [](std::vector<std::string> &names) {
+                std::sort(names.begin(), names.end());
+                names.erase(std::unique(names.begin(), names.end()), names.end());
+            };
+            distinct(uses.used);
+            distinct(uses.references);
+            distinct(uses.scripts);
+            distinct(listing.facts);
+            return uses;
+        }
+
+        [[nodiscard]] std::string folder_token(const std::string &path, const folder_listing &listing) {
+            u64 value = core::hash::fnv1a64(path);
+            for (const auto &fact : listing.facts) {
+                value = core::hash::fnv1a64(std::string_view("\0", 1), value);
+                value = core::hash::fnv1a64(fact, value);
+            }
+            return std::format("{:016x}", value);
+        }
+
+        [[nodiscard]] core::result<command_outcome> asset_delete_folder(command_invocation &invocation) {
+            auto &context = invocation.context;
+            // Every refusal precedes the single rename. A failure to purge after that is a warning.
+            tell_history(invocation, true);
+            CONJURE_TRY_ASSIGN(auto *database, require_database(context));
+            CONJURE_TRY_ASSIGN(const auto text, require_string(invocation.args, "path"));
+            CONJURE_TRY_ASSIGN(const auto path, checked_asset_path(text));
+            CONJURE_TRY(require_writable(context, path));
+            const auto *files = dynamic_cast<const core::vfs::native_file_system *>(&database->vfs());
+            if (files == nullptr || files->is_read_only() || !path.starts_with("assets://") ||
+                path.find('#') != std::string::npos || path != normalise_asset_path(text) ||
+                text != core::str::trim(text) ||
+                text.starts_with('/') || text.starts_with('\\') || text.find('\0') != std::string_view::npos) {
+                return invalid_args("Choose a writable folder below assets:// without redirects or dot segments");
+            }
+            if (context.imports().running() || database->has_open_batch() ||
+                database->deferred_imports().remaining != 0) {
+                return core::make_error(protocol_error_code::BUSY, "Wait for asset imports to finish");
+            }
+            CONJURE_TRY_ASSIGN(const auto file, file_path_for(*database, path));
+            auto &store = context.undo_payloads();
+            command_outcome outcome = {};
+            outcome.label = std::format("Delete folder '{}'", path);
+            outcome.skipRecording = invocation.takingBack;
+            const auto *history = invocation.files.edit;
+            const auto *previous = history == nullptr ? nullptr : history->tree.get();
+            if (invocation.takingBack && (previous == nullptr || history->path != path || !previous->slot)) {
+                return invalid_args("The original folder is not available in Undo");
+            }
+            if (previous != nullptr && invocation.files.undo) {
+                // Nothing at the old name may be replaced, even an empty directory or a dangling link.
+                const auto restored = database->move_folder(previous->records, true, [&]() {
+                    return store.move_folder(*previous->slot, file, previous->bytes, true);
+                });
+                if (!restored.has_value()) {
+                    return io_error(std::format("Cannot restore '{}': {}", path, restored.get_error().message()));
+                }
+                context.note_asset_folders_changed();
+                outcome.result = core::json::object({{"path", path}, {"folder", true}});
+                return outcome;
+            }
+
+            const bool dry = bool_or(invocation.args, "dryRun", false);
+            const auto args = core::json::object({{"path", path}});
+            const kept_folder *tree = previous;
+            if (tree == nullptr) {
+                outcome.inverse = command_inverse{"asset.delete_folder", args};
+                outcome.replay = command_request{"asset.delete_folder", args};
+                auto &edit = append_file(*outcome.inverse);
+                edit.path = path;
+                edit.tree = std::make_unique<kept_folder>();
+                auto captured = database->capture_folder(path);
+                if (!captured.has_value()) {
+                    return invalid_args(captured.get_error().message());
+                }
+                edit.tree->records = std::move(captured).value();
+                tree = edit.tree.get();
+            }
+            CONJURE_TRY_ASSIGN(auto listing, list_folder(*files, file, path));
+            CONJURE_TRY_ASSIGN(const auto uses, uses_of_folder(context, *database, path, listing));
+            const auto token = folder_token(path, listing);
+            const auto expected = string_or(invocation.args, "expected", "");
+            if ((previous != nullptr && previous->expected != token) ||
+                (invocation.args.contains("expected") && expected != token)) {
+                return core::make_error(
+                  protocol_error_code::STALE_STATE, std::format("'{}' or its uses changed. Check it again.", path)
+                );
+            }
+
+            std::string reason = "";
+            if (previous == nullptr) {
+                auto &saved = *outcome.inverse->fileEdit->tree;
+                saved.expected = token;
+                saved.bytes = listing.bytes;
+                auto size = undo_stack::size_of(outcome.label, *outcome.replay, *outcome.inverse);
+                size.disk = saved.bytes;
+                const auto checked = store.check_folder(file);
+                if (!checked.has_value()) {
+                    reason = checked.get_error().message();
+                } else if (!context.undo().fits(size)) {
+                    reason = "This folder exceeds the Undo size limit.";
+                }
+            }
+            outcome.result = core::json::object({
+              {"path", path}, {"folder", true}, {"dryRun", dry}, {"expected", token},
+              {"assets", uses.assets}, {"count", uses.assets.root().size()},
+              {"fileCount", listing.files.size() - listing.sidecars}, {"fileCountWithMeta", listing.files.size()},
+              {"links", listing.links}, {"bytes", listing.bytes}, {"usedCount", uses.used.size()},
+              {"used", string_array(uses.used)}, {"references", string_array(uses.references)},
+              {"missingScripts", string_array(uses.scripts)}, {"startupScene", !uses.startup.empty()},
+              {"permanent", !reason.empty()}, {"reason", reason}
+            });
+            if (dry) {
+                outcome.inverse.reset();
+                outcome.replay.reset();
+                outcome.skipRecording = true;
+                return outcome;
+            }
+            if (previous == nullptr && !uses.used.empty() && !bool_or(invocation.args, "force", false)) {
+                invocation.errorDetails = outcome.result;
+                return invalid_args(std::format("Files in '{}' are in use. Check the references before force.", path));
+            }
+            if (previous == nullptr && reason.empty()) {
+                const auto ready = store.prepare();
+                if (!ready.has_value()) {
+                    reason = ready.get_error().message();
+                    outcome.result.set("permanent", true);
+                    outcome.result.set("reason", reason);
+                } else {
+                    auto &saved = *outcome.inverse->fileEdit->tree;
+                    saved.slot = store.reserve(undo_payload_use::UNDO, path);
+                    outcome.inverse->payloads.push_back(saved.slot);
+                }
+            }
+            if (!reason.empty()) {
+                if (!invocation.allowUnrecorded) {
+                    invocation.errorDetails = outcome.result;
+                    return core::make_error(
+                      protocol_error_code::UNDO_TOO_LARGE,
+                      std::format("Deleting '{}' would be permanent. {} Confirm with allowUnrecorded.", path, reason)
+                    );
+                }
+                const auto discarded = database->discard_folder(tree->records);
+                if (!discarded.has_value()) {
+                    return io_error(discarded.get_error().message());
+                }
+                if (!discarded.value().empty()) {
+                    outcome.result.set("warning", discarded.value());
+                    CONJURE_LOG_WARN(LOG_EDITOR, "{}", discarded.value());
+                }
+                invocation.unrecordedReason = reason;
+                mark_unrecorded(invocation, outcome);
+            } else {
+                const auto moved = database->move_folder(tree->records, false, [&]() {
+                    return store.move_folder(*tree->slot, file, tree->bytes, false);
+                });
+                if (!moved.has_value()) {
+                    return io_error(std::format("Cannot delete '{}': {}", path, moved.get_error().message()));
+                }
+            }
+            if (context.assets() != nullptr) {
+                for (const auto &id : uses.removed) {
+                    context.assets_of_scene().give_up(id);
+                    context.assets()->cancel_load(id);
+                }
+            }
+            context.note_asset_folders_changed();
+            if (!uses.startup.empty()) {
+                warn_deleted_startup(context, uses.startup);
             }
             return outcome;
         }
@@ -4571,6 +5006,14 @@ namespace conjure::editor::support {
         }
     }
 
+    usize folder_memory(const std::shared_ptr<asset_edit> &edit) noexcept {
+        if (!edit || !edit->tree) {
+            return 0;
+        }
+        return sizeof(asset_edit) + edit->path.size() + sizeof(kept_folder) + edit->tree->expected.size() +
+          edit->tree->records.memory();
+    }
+
     bool lacks_redo_files(const undo_entry &entry) {
         return std::ranges::any_of(entry.redo, [](const command_request &replay) {
             const auto isEmpty = [](const std::shared_ptr<undo_payload> &payload) {
@@ -4742,7 +5185,7 @@ namespace conjure::editor::support {
           std::span<const command_inverse> independent,
           const core::json::value &opposite
         ) {
-            if (!edit) {
+            if (!edit || edit->tree) {
                 return true;
             }
             if (edit->kept || (!undo && edit->blockedRestore)) {
@@ -4940,6 +5383,23 @@ namespace conjure::editor::support {
     }
 
     void register_asset_commands(command_registry &registry) {
+        add_command(
+          registry,
+          make_command(
+            "asset.delete_folder",
+            "Move one folder below assets:// into Undo, including loose files, sidecars and empty folders. "
+            "Links move without their targets. dryRun lists assets, counts with and without .meta, uses, "
+            "Missing Scripts, bytes and whether removal would be permanent. Send expected from that preview "
+            "to refuse a changed listing or uses. Used files require force. Permanent deletion also requires "
+            "allowUnrecorded. Close the open scene first if it is inside. Cannot run in a batch.",
+            R"({"type":"object","properties":{"path":{"type":"string"},"force":{"type":"boolean"},)"
+            R"("dryRun":{"type":"boolean"},"expected":{"type":"string"}},"required":["path"]})",
+            ANY_OBJECT_SCHEMA.data(),
+            command_flags::MUTATES | command_flags::REQUIRES_PROJECT | command_flags::ON_DISK |
+              command_flags::DELETES | command_flags::NOT_IN_BATCH,
+            &asset_delete_folder
+          )
+        );
         add_command(
           registry,
           make_command(
