@@ -1746,6 +1746,105 @@ namespace conjure::editor::support {
             return failure;
         }
 
+        [[nodiscard]] bool accepts_import_value(const core::json::value &field, const core::json::value &value) {
+            if (value.is_null()) {
+                return true;    // JSON Merge Patch removes a member, so the importer's default takes over.
+            }
+            const auto kind = field["kind"].as_string();
+            if (kind == "switch") {
+                return value.is_bool();
+            }
+            for (const auto choice : field["choices"]) {
+                const auto preset = choice["value"];
+                // A number may have a special preset outside its range (sample rate 0 means "As in the file").
+                if (value == preset ||
+                  (value.is_number() && preset.is_number() && value.as_f64() == preset.as_f64())) {
+                    return true;
+                }
+            }
+            if ((kind != "integer" && kind != "number") || !value.is_number()) {
+                return false;
+            }
+            const f64 number = value.as_f64();
+            if (!std::isfinite(number) || (kind == "integer" && std::trunc(number) != number)) {
+                return false;
+            }
+            return (!field["min"].is_number() || number >= field["min"].as_f64()) &&
+              (!field["max"].is_number() || number <= field["max"].as_f64());
+        }
+
+        /// <summary>
+        /// Only the supplied patch is checked. A sidecar may carry keys written by another version of an importer.
+        /// An importer that supplies no description still checks its own settings as before.
+        /// </summary>
+        [[nodiscard]] core::result<void> check_import_options(
+          const assets::asset_importer *importer,
+          const core::json::value &options
+        ) {
+            if (importer == nullptr || options.size() == 0) {
+                return core::status::success();
+            }
+            const auto fields = importer->describe_settings();
+            if (fields.root().size() == 0) {
+                return core::status::success();
+            }
+            for (const auto [key, value] : options.members()) {
+                const auto field = std::find_if(fields.root().begin(), fields.root().end(), [key](const auto &item) {
+                    return item["key"].as_string() == key;
+                });
+                if (field == fields.root().end()) {
+                    return invalid_args(std::format("args.options.{}: unknown setting for '{}'", key, importer->id()));
+                }
+                if (!accepts_import_value(*field, value)) {
+                    return invalid_args(std::format(
+                      "args.options.{}: invalid value for '{}' (see asset.importers for choices and limits)",
+                      key,
+                      importer->id()
+                    ));
+                }
+            }
+            return core::status::success();
+        }
+
+        /// <summary>
+        /// Check before copying, registering a new file or switching importers. The .meta on disk can be newer
+        /// than the record. Properties binds its pending edits to a uuid and importer, never to the path alone.
+        /// </summary>
+        [[nodiscard]] core::result<void> check_import_target(
+          assets::asset_database &database,
+          std::string_view path,
+          const core::json::value &args
+        ) {
+            const auto options = args["options"];
+            const bool guarded = args.contains("expectedUuid") || args.contains("expectedImporter");
+            if (!guarded && options.size() == 0) {
+                return core::status::success();
+            }
+            CONJURE_TRY_ASSIGN(const auto filePath, file_path_for(database, path));
+            const auto meta = assets::read_asset_meta(database.vfs(), assets::meta_path_of(filePath));
+            const auto &registry = database.importers();
+            if (guarded) {
+                const auto id = database.find_by_path(path);
+                if (!id.has_value() || !meta.has_value() || meta.value().id != *id ||
+                  (args.contains("expectedUuid") && core::uuid::parse(args["expectedUuid"].as_string()) != id)) {
+                    return invalid_args(std::format("args.expectedUuid: '{}' no longer names this asset", path));
+                }
+                if (args.contains("expectedImporter") &&
+                  args["expectedImporter"].as_string() != meta.value().importerId) {
+                    return invalid_args(std::format("args.expectedImporter: the importer of '{}' changed", path));
+                }
+                if (args.contains("expectedImporter") && registry.find(meta.value().importerId) == nullptr) {
+                    return invalid_args(std::format("the importer of '{}' is no longer registered", path));
+                }
+            }
+            const auto *importer = meta.has_value() ? registry.find(meta.value().importerId) :
+              registry.find_for_path(path);
+            if (args.contains("importer")) {
+                importer = registry.find(args["importer"].as_string());
+            }
+            return check_import_options(importer, options);
+        }
+
         /// <summary>
         /// Both import commands choose the importer before cooking. Only asset.import accepts new settings.
         /// </summary>
@@ -1762,6 +1861,8 @@ namespace conjure::editor::support {
                 if (!meta.has_value()) {
                     return wrap(meta.get_error());
                 }
+                // An external program can change the sidecar during a copy. Check again against what we merge.
+                CONJURE_TRY(check_import_options(database.importers().find(meta.value().importerId), options));
                 if (!meta.value().settings.merge_patch(options)) {
                     return internal("could not merge the asset import options");
                 }
@@ -2066,8 +2167,14 @@ namespace conjure::editor::support {
             }
             file_stamp copied = {};
             const bool copiedIn = assetPath.empty();
+            const bool guarded =
+              invocation.args.contains("expectedUuid") || invocation.args.contains("expectedImporter");
+            if (guarded && copiedIn) {
+                return path_not_found(std::format("no source file at '{}'", sourceText));
+            }
             if (!copiedIn) {
                 CONJURE_TRY(prepare_asset_write(context, assetPath));
+                CONJURE_TRY(check_import_target(*database, assetPath, invocation.args));
             }
             source_backup backup = {};
             assets::asset_record record = {};
@@ -2088,6 +2195,7 @@ namespace conjure::editor::support {
                     ));
                 }
                 CONJURE_TRY(prepare_asset_write(context, assetPath));
+                CONJURE_TRY(check_import_target(*database, assetPath, invocation.args));
                 CONJURE_TRY_ASSIGN(record, copy_in_and_import(
                   invocation, *database, source, assetPath, backup, copied
                 ));
@@ -2129,7 +2237,7 @@ namespace conjure::editor::support {
             const core::json::value options = invocation.args["options"];
             if (!copiedIn && options.size() > 0) {
                 const std::string_view kind = options["kind"].as_string();
-                const bool kindAlone = options.size() == 1 && (kind == "music" || kind == "sound");
+                const bool kindAlone = !guarded && options.size() == 1 && (kind == "music" || kind == "sound");
                 const std::string_view name = core::vfs::path_utils::filename(assetPath);
                 outcome.label = kindAlone ? std::format("Change '{}' to {}", name, kind) :
                   std::format("Change import settings of '{}'", name);
@@ -4610,7 +4718,9 @@ namespace conjure::editor::support {
           make_command(
             "asset.import",
             "Imports a source file (copied under assets:// when outside) and cooks it; options merge into the .meta "
-            "settings. source is an asset path or a file on disk; a relative one that is no asset is looked up "
+            "settings. For described settings, unknown keys and invalid values are refused by name. A null value "
+            "removes the key. expectedUuid and expectedImporter guard an in-place edit against a changed target. "
+            "source is an asset path or a file on disk; a relative one that is no asset is looked up "
             "under the project root. A file that comes back for an asset whose source is missing is that asset again, "
             "with its uuid. importer names the importer to use instead of the one chosen by extension "
             "(a .glb as \"conjure.physics.collision_mesh_importer\"); switching resets the settings to that "
@@ -4628,6 +4738,7 @@ namespace conjure::editor::support {
             "Importing in place can renew an unchanged generated sibling. A skipped prefab leaves the model imported.",
             R"({"type":"object","properties":{"source":{"type":"string"},"destination":{"type":"string"},)"
             R"("importer":{"type":"string"},"overwrite":{"type":"boolean"},"keepUnclaimed":{"type":"boolean"},)"
+            R"("expectedUuid":{"type":"string"},"expectedImporter":{"type":"string"},)"
             R"("options":{"type":"object","additionalProperties":true}},"required":["source"]})",
             ANY_OBJECT_SCHEMA.data(),
             command_flags::MUTATES | command_flags::REQUIRES_PROJECT | command_flags::ON_DISK,
