@@ -3435,6 +3435,7 @@ namespace conjure::editor::support {
         struct folder_listing {
             std::vector<std::string> facts = {};
             std::unordered_set<std::string> files = {};
+            std::unordered_set<std::string> linkNames = {};
             std::unordered_map<u64, std::vector<std::string>> classes = {};
             u64 bytes = 0;
             usize sidecars = 0;
@@ -3497,6 +3498,7 @@ namespace conjure::editor::support {
                 if (entry.kind == kind::LINK) {
                     // Neither stat nor last_write_time is safe here. Both would read the target.
                     ++listing.links;
+                    listing.linkNames.insert(shown);
                     listing.facts.push_back(std::format("link {}", name));
                     continue;
                 }
@@ -3593,10 +3595,13 @@ namespace conjure::editor::support {
                 if (!inside(source)) {
                     continue;
                 }
-                uses.removed.push_back(record.id);
-                if (listing.files.contains(source)) {
-                    sources.emplace(record.id, source);
+                if (source == path && listing.linkNames.contains(path)) {
+                    return invalid_args(std::format("'{}' is a registered file. Use asset.delete instead.", path));
                 }
+                // Detaching the records also forgets missing sources and every part. A link has
+                // a name and users even though none of its target's bytes go with the folder.
+                uses.removed.push_back(record.id);
+                sources.emplace(record.id, source);
                 if (record.is_sub_asset()) {
                     continue;
                 }
@@ -3612,20 +3617,22 @@ namespace conjure::editor::support {
                   {"uuid", record.id.to_string()}, {"path", source}, {"closedScene", false}, {"startupScene", starts}
                 }));
             }
-            if (listing.files.contains(startup)) {
+            if (listing.files.contains(startup) || listing.linkNames.contains(startup)) {
                 uses.startup = startup;
             }
-            if (listing.files.contains(uses.startup)) {
+            if (!uses.startup.empty()) {
                 note(uses.startup, "project.json");
             }
-            for (const auto &file : listing.files) {
+            const auto collectOwners = [&](const std::string &file) {
                 for (const auto &owner : database.owners_of_side_file(file)) {
                     const auto name = database.asset_path_of(owner);
                     if (name.has_value() && !inside(*name)) {
                         note(file, *name);
                     }
                 }
-            }
+            };
+            std::ranges::for_each(listing.files, collectOwners);
+            std::ranges::for_each(listing.linkNames, collectOwners);
             const auto collect = [&](
               const std::string &user,
               const std::unordered_set<assets::asset_id> &ids,
