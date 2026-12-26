@@ -6,6 +6,7 @@
 
 #include "conjure/assets/asset_types.h"
 #include "conjure/core/assert.h"
+#include "conjure/core/delegate.h"
 #include "conjure/core/json/writer.h"
 #include "conjure/core/log.h"
 #include "conjure/ecs/command_buffer.h"
@@ -303,7 +304,11 @@ core::result<prefab_diff> diff(const scene &source, ecs::entity root) {
         return failure;
     }
     const ecs::entity_archive &assetArchive = *asset->archive;
-    CONJURE_TRY_ASSIGN(const ecs::entity_archive instanceArchive, scene_serializer::capture_subtree(source, root));
+    // A live scene link is an override even though Apply cannot put it in the prefab file.
+    CONJURE_TRY_ASSIGN(
+      const ecs::entity_archive instanceArchive,
+      scene_serializer::capture_subtree(source, root, {.keepSerializerReferences = true})
+    );
     std::vector<ecs::entity> instanceEntities = {};
     source.tree().collect_subtree(root, instanceEntities);
 
@@ -319,7 +324,11 @@ core::result<prefab_diff> diff(const scene &source, ecs::entity root) {
     std::vector<u32> matched(instanceCount, detail::NO_ENTRY);
     std::vector<core::uuid> linkGuids(instanceCount);
     std::vector<bool> assetSeen(assetArchive.entity_count(), false);
-    ecs::entity_remap remap = {};
+    ecs::entity_remap remap(
+      {},
+      ecs::entity_remap::policy::PRESERVE,
+      core::delegate<bool(ecs::entity)>::bind<&ecs::world::is_alive>(&world)
+    );
     remap.resize(instanceCount);
     for (u32 entry = 0; entry < instanceCount; ++entry) {
         const std::optional<prefab_link> link =

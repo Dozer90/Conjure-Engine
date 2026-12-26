@@ -102,6 +102,17 @@ TEST_SUITE("ecs/entity") {
         CHECK(entity_remap().remap(entity{5, 5}) == entity{5, 5});
     }
 
+    TEST_CASE("entity_remap - a serializer can keep only live external targets while comparing an instance") {
+        const entity outside{3, 7};
+        const auto alive = core::delegate<bool(entity)>::bind([outside](entity value) { return value == outside; });
+        const entity_remap map({entity::archive_local(2)}, entity_remap::policy::PRESERVE, alive);
+        CHECK(map.remap_reference(entity::archive_local(0)) == entity::archive_local(2));
+        CHECK(map.remap_reference(outside) == outside);
+        CHECK(map.remap_reference(entity{3, 6}) == NULL_ENTITY);
+        CHECK(map.remap(entity{3, 6}) == entity{3, 6});
+        CHECK(map.remap_reference(NULL_ENTITY) == NULL_ENTITY);
+    }
+
     TEST_CASE("entity_remap - indexed remap matches the linear lookup") {
         // index_targets() replaces the linear scan of remap() by a binary search; every answer must stay
         // the same, a duplicate target included (its first local index wins, as in the scan).

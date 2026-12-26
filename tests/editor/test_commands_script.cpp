@@ -2155,6 +2155,64 @@ TEST_SUITE("editor/commands_script") {
         }
     }
 
+    TEST_CASE("regression - #429 a live outside script link alone enables Revert but never enters the prefab") {
+        editor_test::headless_editor editor = {};
+        const auto entity_of = [&editor](const std::string &guid) {
+            return editor.scene().find_guid(core::uuid::parse(guid).value());
+        };
+        const std::string outside = editor.create_entity("Outside");
+        const std::string holder = editor.create_entity("Holder");
+        const u64 target = entity_of(outside).to_u64();
+        set_known_script_classes(editor, {follower_class()});
+        auto &runtime = CONJURE_REQUIRE_NOT_NULL(editor.context().scripting());
+        const auto empty = core::json::object({{"Target", 0}, {"Others", core::json::array({0})}});
+        REQUIRE(runtime.add_script(entity_of(holder), "Game.Follower", empty.root()).is_valid());
+        const auto created = editor.ok("prefab.create", core::json::object({{"entity", holder}, {"path", "link"}}));
+        const auto placed = editor.ok("prefab.instantiate", core::json::object({
+          {"prefab", created.root()["uuid"].as_string()}
+        }));
+        const std::string copy(placed.root()["guids"][0].as_string());
+        const ecs::entity root = entity_of(copy);
+        auto scripts = runtime.serialize_entity_scripts(root);
+        CONJURE_REQUIRE_OK(scripts);
+        SUBCASE("scalar") {
+            REQUIRE(scripts->set_pointer("/scripts/0/fields/Target", target));
+        }
+        SUBCASE("list") {
+            REQUIRE(scripts->set_pointer("/scripts/0/fields/Others/0", target));
+        }
+        CONJURE_REQUIRE_OK(runtime.deserialize_entity_scripts(root, scripts->root()));
+        const auto changes = scene::prefab::diff(editor.scene(), root);
+        CONJURE_REQUIRE_OK(changes);
+        REQUIRE(changes->entries.size() == 1);
+        const auto &entry = changes->entries.front();
+        CHECK(entry.kind == scene::entity_diff_kind::MODIFIED);
+        REQUIRE(entry.components.size() == 1);
+        CHECK(entry.components.front() == core::string_id(scripting::SCRIPT_COMPONENT_NAME));
+        const auto applied = scene::prefab::apply(editor.scene(), root);
+        CONJURE_REQUIRE_OK(applied);
+        core::json::writer out = {};
+        CONJURE_REQUIRE_OK(scene::scene_serializer::write_prefab(applied.value(), out));
+        const std::string text = out.finish();
+        CHECK(text.find(R"("Target":0)") != std::string::npos);
+        CHECK(text.find(R"("Others":[0])") != std::string::npos);
+        const auto live = runtime.serialize_entity_scripts(root);
+        CONJURE_REQUIRE_OK(live);
+        CHECK(live->root()["scripts"][0]["fields"] == scripts->root()["scripts"][0]["fields"]);
+        const auto reverted = editor.ok("prefab.revert", core::json::object({{"entity", copy}}));
+        CHECK(reverted.root()["overrides"].as_i64(-1) == 1);
+        const auto cleared = runtime.serialize_entity_scripts(entity_of(copy));
+        CONJURE_REQUIRE_OK(cleared);
+        CHECK(cleared->root()["scripts"][0]["fields"] == empty.root());
+
+        CONJURE_REQUIRE_OK(runtime.deserialize_entity_scripts(entity_of(copy), scripts->root()));
+        (void) editor.ok("entity.destroy", core::json::object({{"entity", outside}}));
+        (void) editor.create_entity("Replacement");
+        const auto dead = scene::prefab::diff(editor.scene(), entity_of(copy));
+        CONJURE_REQUIRE_OK(dead);
+        CHECK(dead->empty());
+    }
+
     TEST_CASE("regression - #429 a legacy prefab script is clean on placement and after Revert") {
         editor_test::headless_editor editor = {};
         const auto entity_of = [&editor](const std::string &guid) {
