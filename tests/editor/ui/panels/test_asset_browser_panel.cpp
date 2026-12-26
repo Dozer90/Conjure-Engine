@@ -3542,8 +3542,59 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         frames(scope, panel, editor, 3);
         CHECK(logs.count(core::log_level::WARN) == 1);
         CHECK(logs.contains(core::log_level::WARN, TEST_SCENE));
+        CHECK(logs.contains(core::log_level::WARN, "Open another scene before deleting this folder."));
         CHECK(record().find("confirm") == nullptr);
         CHECK(std::filesystem::is_regular_file(test_scene_file(editor)));
+    }
+
+    TEST_CASE("asset_browser_panel - unsupported folder names and linked roots give the client and Del one reason") {
+        const testing::temp_directory scratch("blocked_folder");
+        editor_test::headless_editor editor = {};
+        const auto project = scratch.path() / "project";
+        std::string name = "C#";
+        std::string reason = "A folder with # in its name can't be deleted here. Rename it first.";
+        auto source = editor.project_directory() / "assets";
+        SUBCASE("hash") {
+            REQUIRE(write_bytes(source / name / "private", {}));
+        }
+        SUBCASE("the assets root is a link") {
+            name = "tools";
+            reason = "The assets folder is a link.";
+            source = scratch.path() / "shared";
+            REQUIRE(write_bytes(source / name / "private", {}));
+            editor_test::write_project(project, "Linked");
+            REQUIRE(std::filesystem::remove(project / "assets"));
+            const auto made = testing::link_folder(source, project / "assets");
+            REQUIRE_MESSAGE(made.empty(), made);
+            editor.trust_project(project);
+            const auto where = core::json::object({{"path", project.generic_string()}, {"discard", true}});
+            (void) editor.ok("project.open", where);
+            editor.pump(2);
+            REQUIRE(editor.ok("project.info").root()["name"].as_string() == "Linked");
+        }
+        const auto answer = editor.send("asset.delete_folder", core::json::object({{"path", name}, {"dryRun", true}}));
+        REQUIRE_FALSE(answer.ok);
+        CHECK(answer.errorMessage.find(reason) != std::string::npos);
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+        editor_test::ui_kit uiKit;
+        frames(scope, panel, editor, 3);
+        const auto row = listed_row(name);
+        REQUIRE(row.has_value());
+        click(editor, panel, scope, *row);
+        const testing::log_capture logs = {};
+        ImGui::GetIO().AddKeyEvent(ImGuiKey_Delete, true);
+        draw_frame(scope, panel, editor);
+        ImGui::GetIO().AddKeyEvent(ImGuiKey_Delete, false);
+        frames(scope, panel, editor, 3);
+        CHECK(logs.contains(core::log_level::WARN, reason));
+        CHECK(record().find("confirm") == nullptr);
+        right_click(editor, panel, scope, *row);
+        const auto *item = record().find(asset_browser_panel::DELETE_ITEM);
+        REQUIRE(item != nullptr);
+        CHECK(has_flag(item->state, kit::item_state_flags::DISABLED));
+        CHECK(std::filesystem::is_regular_file(source / name / "private"));
     }
 
     TEST_CASE("asset_browser_panel - the root and the folder of the open scene disable Delete") {
@@ -3597,6 +3648,7 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         click_asset_menu(editor, panel, scope, *row, asset_browser_panel::DELETE_ITEM);
         frames(scope, panel, editor, 3);
         CHECK(label_holds("0 files, 1 in use"));
+        CHECK(label_holds("Some files in use are already missing."));
         CHECK(label_holds("assets://box/lost.png"));
         CHECK(label_holds(TEST_SCENE));
         CHECK(std::filesystem::is_directory(box));
