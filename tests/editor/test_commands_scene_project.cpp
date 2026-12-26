@@ -803,6 +803,70 @@ TEST_SUITE("editor/commands_scene_project") {
         ) == protocol_error_code::INVALID_ARGS);
     }
 
+    TEST_CASE("project.create - a project.json file or dangling link is occupied with or without a scene") {
+        testing::temp_directory parent = {};
+        editor_test::headless_editor editor = {};
+        bool link = false;
+        SUBCASE("file") {}
+        SUBCASE("link") {
+            link = true;
+        }
+        for (const std::string_view choice : {"", "empty", "simple"}) {
+            CAPTURE(choice);
+            const auto project = parent.path() / (choice.empty() ? "bare" : std::string(choice));
+            const auto file = project / "project.json";
+            auto args = core::json::object({{"path", project.generic_string()}, {"name", "Other"}});
+            if (!choice.empty()) {
+                args.set("scene", choice);
+            }
+            if (link) {
+                check_occupied_link(editor, args, file);
+            } else {
+                editor_test::write_file_with_folders(file, "mine");
+                const auto refusal = editor.send("project.create", args);
+                CHECK_FALSE(refusal.ok);
+                CHECK(refusal.errorCode == protocol_error_code::INVALID_ARGS);
+                CHECK(refusal.errorMessage.find("already holds a project.json") != std::string::npos);
+                CHECK(editor_test::read_text_file(file) == "mine");
+            }
+            CHECK_FALSE(std::filesystem::exists(project / "assets"));
+            CHECK_FALSE(editor.application().has_pending_project_open());
+        }
+    }
+
+    TEST_CASE("project.create - a bare project can still use a folder with an unrelated main scene") {
+        testing::temp_directory parent = {};
+        editor_test::headless_editor editor = {};
+        const auto project = parent.path() / "Other";
+        const auto sceneFile = project / "assets/scenes/main.scene.json";
+        editor_test::write_file_with_folders(sceneFile, "unrelated");
+        const auto args = core::json::object({{"path", project.generic_string()}, {"name", "Other"}});
+        const auto reply = editor.ok("project.create", args);
+        CHECK(reply.root()["startupScene"].as_string().empty());
+        CHECK(std::filesystem::is_regular_file(project / "project.json"));
+        CHECK(editor_test::read_text_file(sceneFile) == "unrelated");
+        CHECK_FALSE(editor.application().has_pending_project_open());
+    }
+
+    TEST_CASE("project.create - an inspection error on project.json refuses even a bare request") {
+        testing::temp_directory parent = {};
+        editor_test::headless_editor editor = {};
+        const auto project = parent.path() / "Other";
+        const auto failure = testing::link_folder(project, project);
+        REQUIRE_MESSAGE(failure.empty(), failure);
+        CONJURE_CHECK_ERROR(core::vfs::native_kind_of(project / "project.json"), core::error_code::IO_FAILURE);
+        auto args = core::json::object({{"path", project.generic_string()}, {"name", "Other"}});
+        SUBCASE("omitted") {}
+        SUBCASE("with a scene") {
+            args.set("scene", "empty");
+        }
+        const auto refusal = editor.send("project.create", args);
+        CHECK_FALSE(refusal.ok);
+        CHECK(refusal.errorCode == protocol_error_code::IO_ERROR);
+        CHECK(refusal.errorMessage.find("project.json") != std::string::npos);
+        CHECK_FALSE(editor.application().has_pending_project_open());
+    }
+
     TEST_CASE("project.create - omitted scene stays bare and explicit Empty writes without opening") {
         testing::temp_directory parent = {};
         editor_test::headless_editor editor = {};
