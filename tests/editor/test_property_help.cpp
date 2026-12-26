@@ -243,6 +243,28 @@ namespace {
 
 TEST_SUITE("editor/property_help") {
 
+#if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+    TEST_CASE("property_help - joint fields explain both angle stops in Inspector units") {
+        editor_test::headless_editor editor = {};
+        const std::vector<named_text> texts = component_texts(editor);
+        usize count = 0;
+        usize stops = 0;
+        for (const auto &[name, text] : texts) {
+            if (name.starts_with("conjure.physics.joint.")) {
+                CAPTURE(name);
+                ++count;
+                CHECK_FALSE(text.empty());
+                if (name.ends_with("minimumAngle") || name.ends_with("maximumAngle")) {
+                    ++stops;
+                    CHECK(text.find("degrees") != std::string::npos);
+                }
+            }
+        }
+        CHECK(count == 23);
+        CHECK(stops == 2);
+    }
+#endif
+
     TEST_CASE("property_help - every built-in component field the Inspector shows has a text") {
         editor_test::headless_editor editor = {};
         const std::vector<named_text> texts = component_texts(editor);
