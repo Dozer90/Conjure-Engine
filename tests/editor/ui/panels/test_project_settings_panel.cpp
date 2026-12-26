@@ -1658,6 +1658,31 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
             type_into(editor, panel, scope, blank, d.c_str());
             CHECK(description(editor).alwaysInclude == std::vector<std::string>{a, b, c, d});
         }
+        SUBCASE("Enter on the submitted Add asset slot starts the next edit from keyboard focus") {
+            io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+            ImGuiContext &context = *ImGui::GetCurrentContext();
+            // Start as if the keyboard reached the slot. After this first edit only keys and text follow.
+            context.NavCursorVisible = true;
+            begin(blank);
+            submit();
+            REQUIRE(description(editor).alwaysInclude == std::vector<std::string>{a, b, c});
+            REQUIRE(editor.context().undo().size() == before + 1);
+            REQUIRE(field_id("assets", "always_include") == blank);
+            REQUIRE(context.NavId == blank);
+            REQUIRE(ImGui::GetActiveID() == 0);
+
+            // The next Enter acts on whichever item retained focus after the list grew.
+            io.AddKeyEvent(ImGuiKey_Enter, true);
+            draw_pinned(editor, panel, scope);
+            io.AddKeyEvent(ImGuiKey_Enter, false);
+            frames(editor, panel, scope, 2);
+            REQUIRE(ImGui::GetActiveID() == blank);
+            io.AddInputCharactersUTF8(d.c_str());
+            draw_pinned(editor, panel, scope);
+            submit();
+            CHECK(description(editor).alwaysInclude == std::vector<std::string>{a, b, c, d});
+            CHECK(context.NavId == blank);
+        }
         SUBCASE("a client changes the list while Add asset holds uncommitted text") {
             begin(blank);
             client();
