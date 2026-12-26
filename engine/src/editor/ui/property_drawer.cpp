@@ -1044,6 +1044,14 @@ namespace conjure::editor::ui {
             return changed;
         }
 
+        [[nodiscard]] u32 enum_lines(const core::reflect::enum_info *info) noexcept {
+            if (info == nullptr || !info->isFlags) {
+                return 1;
+            }
+            const auto flags = std::ranges::count_if(info->values, [](const auto &item) { return item.second != 0; });
+            return std::max(1u, static_cast<u32>(flags));
+        }
+
         /// <summary>
         /// The flags of a flags enumeration: a checkbox per non-zero enumerator, labelled with its name in sentence
         /// words, one a value line, keyed by the enumerator's name.
@@ -1054,7 +1062,7 @@ namespace conjure::editor::ui {
           std::string_view current,
           core::json::document &value
         ) {
-            const i64 bits = info.parse_value(current).value_or(0);
+            const i64 bits = context.choices != nullptr ? value.root().as_i64() : info.parse_value(current).value_or(0);
             i64 updated = bits;
             bool changed = false;
             u32 line = 0;
@@ -1062,7 +1070,7 @@ namespace conjure::editor::ui {
                 if (bit == 0) {
                     continue;
                 }
-                const std::string shown = display::sentence_words(name);
+                const std::string shown = context.choices != nullptr ? name : display::sentence_words(name);
                 kit::checkbox_props props = {};
                 props.label = shown;
                 props.checked = (bits & bit) == bit;
@@ -1076,17 +1084,21 @@ namespace conjure::editor::ui {
             if (!changed) {
                 return false;
             }
-            value = scalar(std::string_view(info.format_value(updated).value_or(std::to_string(updated))));
+            value = context.choices != nullptr ? scalar(updated) :
+              scalar(std::string_view(info.format_value(updated).value_or(std::to_string(updated))));
             return true;
         }
 
         bool draw_enum(const property_draw_context &context, core::json::document &value) {
-            const core::reflect::enum_info *info = context.field != nullptr ? context.field->enumType : nullptr;
+            const auto *info = context.field != nullptr ? context.field->enumType : context.choices;
             if (info == nullptr || info->values.empty()) {
                 return draw_string(context, value);
             }
             std::string current = std::string(value.root().as_string(""));
-            if (value.root().is_integer()) {
+            if (context.choices != nullptr) {
+                const auto *name = info->find_name(value.root().as_i64());
+                current = name != nullptr ? *name : "";
+            } else if (value.root().is_integer()) {
                 current = info->format_value(value.root().as_i64()).value_or(std::to_string(value.root().as_i64()));
             }
             if (info->isFlags) {
@@ -1099,7 +1111,8 @@ namespace conjure::editor::ui {
             names.reserve(info->values.size());
             usize selected = info->values.size();
             for (usize index = 0; index < info->values.size(); ++index) {
-                shown.push_back(display::sentence_words(info->values[index].first));
+                const auto &name = info->values[index].first;
+                shown.push_back(context.choices != nullptr ? name : display::sentence_words(name));
                 if (info->values[index].first == current) {
                     selected = index;
                 }
@@ -1109,14 +1122,15 @@ namespace conjure::editor::ui {
             }
             kit::enum_field_props props = {};
             props.names = names;
-            props.placeholder = current;
+            props.placeholder = current.empty() && context.choices != nullptr ? "Unknown" : std::string_view(current);
             props.marks = context.marks;
             // A choice commits (a mixed field's commits its row again too); Escape or a click outside commits nothing.
             const kit::edit_result result = kit::enum_field(VALUE_KEY, selected, props, line_of(context, 0));
             if (!result.committed || selected >= info->values.size()) {
                 return false;
             }
-            value = scalar(std::string_view(info->values[selected].first));
+            value = context.choices != nullptr ? scalar(info->values[selected].second) :
+              scalar(std::string_view(info->values[selected].first));
             return true;
         }
 
@@ -1252,17 +1266,8 @@ namespace conjure::editor::ui {
                 return 4;
             case field_kind::TRANSFORM:
                 return 3;
-            case field_kind::ENUM: {
-                if (field == nullptr || field->enumType == nullptr || !field->enumType->isFlags) {
-                    return 1;
-                }
-                const auto flags = std::count_if(
-                  field->enumType->values.begin(),
-                  field->enumType->values.end(),
-                  [](const std::pair<std::string, i64> &value) { return value.second != 0; }
-                );
-                return std::max(1u, static_cast<u32>(flags));
-            }
+            case field_kind::ENUM:
+                return enum_lines(field != nullptr ? field->enumType : nullptr);
             default:
                 return 1;
         }
@@ -1512,7 +1517,7 @@ namespace conjure::editor::ui {
         props.marks.differs = marks.marks.differs || (walk != nullptr && walk->resets(value.root(), context.readOnly));
         props.pinLabel = marks.pinLabel;
         props.changeLabel = marks.changeLabel;
-        props.lines = value_lines(kind, context.field);
+        props.lines = context.choices != nullptr ? enum_lines(context.choices) : value_lines(kind, context.field);
         props.readOnly = context.readOnly;
         props.valueClicks = hasMenu;
         kit::property_row row(section, key, props);
@@ -1842,6 +1847,7 @@ namespace conjure::editor::ui {
         context.label = std::string(label);
         context.listLabel = std::string(listLabel);
         context.readOnly = known.readOnly;
+        context.choices = known.choices.has_value() ? &*known.choices : nullptr;
         context.entityName = walk.entityName;
         context.assetName = walk.assetName;
         context.assetKind = walk.assetKind;

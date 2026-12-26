@@ -850,6 +850,8 @@ The shell after editor UX round 2 (2026-12-09):
   type (a script's by its class) for the session whichever entity is selected; double-click puts it back on the
   default. Project settings, Themes and Profiler resize per section the same way, the Assets and Persist tables by the
   ruled grips in their headers, and the Console and AI session columns by the rules between them, all in line2.
+  Script enums and their list elements use the class's signed values. Flag checkboxes preserve unnamed bits.
+  Each choice gets a separate Undo step. Missing enum metadata leaves the field read-only.
 - Console Auto-scroll uses the kit's following list. It keeps the newest row visible as the panel grows or
   returns from a hidden tab. Scrolling up pauses it until the reader returns to the bottom.
 - Shading > Match game exposure is on by default and saved with the user's view preferences.

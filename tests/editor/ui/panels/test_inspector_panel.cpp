@@ -3109,7 +3109,7 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         editor_test::ui_kit uiKit;
         draw(editor, panel, scope);
         draw(editor, panel, scope);
-        for (const std::string_view name : {"big", "count", "counts/1", "mode"}) {
+        for (const std::string_view name : {"big", "count", "counts/1"}) {
             const std::string row = std::format("/scripts/0/fields/{}", name);
             type_into(editor, panel, scope, number_in(SCRIPT_SECTION, row, 0).id, "5000000000");
         }
@@ -3118,7 +3118,11 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         CHECK(own.root()["count"].as_i64() == 2147483647);
         CHECK(own.root()["counts"][0].as_i64() == 1);
         CHECK(own.root()["counts"][1].as_i64() == 2147483647);
-        CHECK(own.root()["mode"].as_i64() == 2147483647);
+        const auto *mode = row_in(SCRIPT_SECTION, "/scripts/0/fields/mode");
+        REQUIRE(mode != nullptr);
+        CHECK(inside(kit::widget_kind::NUMBER_FIELD, mode->bounds) == nullptr);
+        CHECK(inside(kit::widget_kind::DROPDOWN, mode->bounds) == nullptr);
+        CHECK_FALSE(own.root().contains("mode"));
     }
 
     TEST_CASE("regression - #421 an unset list of a script shows no change dot in play until an element changes") {
@@ -3158,6 +3162,76 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         CHECK_FALSE(dot(kit::widget_kind::PROPERTY_ROW, "/scripts/0/fields/names/0"));
         CHECK(dot(kit::widget_kind::PROPERTY_ROW, "/scripts/0/fields/names/1"));
         (void) editor.ok("play.stop");
+    }
+
+    [[nodiscard]] const kit::record_item &script_control(
+      std::string_view field,
+      kit::widget_kind kind,
+      usize index = 0
+    ) {
+        const auto *row = row_in(SCRIPT_SECTION, std::format("/scripts/0/fields/{}", field));
+        REQUIRE(row != nullptr);
+        const auto *item = inside(kind, row->bounds, index);
+        REQUIRE(item != nullptr);
+        return *item;
+    }
+
+    [[nodiscard]] u32 choice_id(std::string_view text) {
+        for (const auto &item : record().items()) {
+            if (item.kind == kit::widget_kind::LIST_ROW && text_of(item).find(text) != std::string_view::npos) {
+                return item.id;
+            }
+        }
+        FAIL("missing choice ", text);
+        return 0;
+    }
+
+    TEST_CASE("inspector_panel - script choices use signed values and toggling a mask preserves unnamed bits") {
+        using kind = scripting::script_field_kind;
+        using widget = kit::widget_kind;
+        editor_test::headless_editor editor = {};
+        auto type = declared_class("Game.Mode", {
+          {"mode", kind::ENUM, "12"},
+          {"checks", kind::LIST, "[33]", false, kind::ENUM},
+          {"broken", kind::ENUM, "42"},
+        });
+        type.fields[0].meta = core::json::object({
+          {"enumNames", core::json::array({"Run", "Walk"})}, {"enumValues", core::json::array({12, -7})},
+        });
+        type.fields[1].meta = core::json::object({
+          {"enumNames", core::json::array({"None", "Left", "Right"})},
+          {"enumValues", core::json::array({0, 1, 8})}, {"enumFlags", true},
+        });
+        type.fields[2].meta = core::json::object({{"enumNames", core::json::array({"Bad"})}});
+        load_script_classes(editor, {type});
+        const std::string guid = editor.create_entity("Walker");
+        (void) editor.ok("script.attach", core::json::object({{"entity", guid}, {"className", "Game.Mode"}}));
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        CHECK(text_of(script_control("mode", widget::DROPDOWN)).find("Run") != std::string_view::npos);
+        const auto *broken = row_in(SCRIPT_SECTION, "/scripts/0/fields/broken");
+        REQUIRE(broken != nullptr);
+        CHECK(inside(widget::DROPDOWN, broken->bounds) == nullptr);
+        CHECK(inside(widget::NUMBER_FIELD, broken->bounds) == nullptr);
+        const usize before = editor.context().undo().size();
+        activate(editor, panel, scope, script_control("mode", widget::DROPDOWN).id);
+        activate(editor, panel, scope, choice_id("Walk"));
+        CHECK(own_fields(editor, guid).root()["mode"].as_i64() == -7);
+        activate(editor, panel, scope, script_control("checks/0", widget::CHECKBOX, 1).id);
+        CHECK(own_fields(editor, guid).root()["checks"][0].as_i64() == 41);
+        activate(editor, panel, scope, script_control("checks/0", widget::CHECKBOX).id);
+        CHECK(own_fields(editor, guid).root()["checks"][0].as_i64() == 40);
+        CHECK(editor.context().undo().size() == before + 3);
+        (void) editor.ok("history.undo");
+        CHECK(own_fields(editor, guid).root()["checks"][0].as_i64() == 41);
+        (void) editor.ok("history.undo");
+        CHECK_FALSE(own_fields(editor, guid).root().contains("checks"));
+        CHECK(own_fields(editor, guid).root()["mode"].as_i64() == -7);
     }
 
     TEST_CASE("regression - #421 a script's default Entity and a default that is not known take no edit") {

@@ -51,6 +51,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -335,18 +336,49 @@ namespace conjure::editor::ui {
         }
 
         /// <summary>
+        /// Script metadata pairs each name with a signed payload. Incomplete metadata is not an ordinal list.
+        /// </summary>
+        [[nodiscard]] std::optional<core::reflect::enum_info> script_choices(const core::json::value &meta) {
+            const auto names = meta["enumNames"];
+            const auto values = meta["enumValues"];
+            const auto flags = meta["enumFlags"];
+            if (!names.is_array() || !values.is_array() || names.size() == 0 || names.size() != values.size() ||
+                (flags.is_valid() && !flags.is_bool())) {
+                return std::nullopt;
+            }
+            core::reflect::enum_info choices = {};
+            std::unordered_set<std::string_view> seen = {};
+            choices.isSigned = true;
+            choices.isFlags = flags.as_bool();
+            for (usize index = 0; index < names.size(); ++index) {
+                const std::string_view name = names[index].as_string();
+                const i64 number = values[index].as_i64(std::numeric_limits<i64>::max());
+                if (name.empty() || !values[index].is_integer() || number < std::numeric_limits<i32>::min() ||
+                    number > std::numeric_limits<i32>::max() || !seen.insert(name).second) {
+                    return std::nullopt;
+                }
+                choices.values.emplace_back(name, number);
+            }
+            return choices;
+        }
+
+        /// <summary>
         /// What a script's class says of a field that the field's JSON does not: that it is a list, the kind of integer
         /// it holds, and the type of asset. Nothing for a field the class does not have (nullptr).
         /// </summary>
-        [[nodiscard]] json_member_info script_member_info(const scripting::script_field_info *field) noexcept {
+        [[nodiscard]] json_member_info script_member_info(const scripting::script_field_info *field) {
             json_member_info known = {};
             if (field == nullptr) {
                 return known;
             }
             known.list = field->kind == scripting::script_field_kind::LIST;
             switch (known.list ? field->elementKind : field->kind) {
-                case scripting::script_field_kind::INT32:
                 case scripting::script_field_kind::ENUM:
+                    known.choices = script_choices(field->meta.root());
+                    known.readOnly = !known.choices.has_value();
+                    known.kind = known.readOnly ? core::reflect::field_kind::COUNT : core::reflect::field_kind::ENUM;
+                    break;
+                case scripting::script_field_kind::INT32:
                     known.kind = core::reflect::field_kind::I32;
                     break;
                 case scripting::script_field_kind::INT64:
@@ -2044,6 +2076,7 @@ namespace conjure::editor::ui {
           std::as_const(scene.world()).get<scripting::script_component>(entity) : nullptr;
 
         bool changed = false;
+        bool discrete = false;
         const usize count = live.root()["scripts"].size();
         for (usize index = 0; index < count; ++index) {
             const core::json::value entry = live.root()["scripts"][index];
@@ -2147,7 +2180,7 @@ namespace conjure::editor::ui {
             core::json::document fields = rows.shown;
             const json_member_fn member = [&rows, type](std::string_view name) {
                 json_member_info known = script_member_info(type != nullptr ? type->find_field(name) : nullptr);
-                known.readOnly = std::ranges::find(rows.readOnly, name) != rows.readOnly.end();
+                known.readOnly = known.readOnly || std::ranges::find(rows.readOnly, name) != rows.readOnly.end();
                 return known;
             };
             property_marks marks = {};
@@ -2222,6 +2255,11 @@ namespace conjure::editor::ui {
                     edited = true;
                     const scripting::script_field_info *declared =
                       type != nullptr ? type->find_field(field.key) : nullptr;
+                    if (declared != nullptr) {
+                        using kind = scripting::script_field_kind;
+                        const auto element = declared->kind == kind::LIST ? declared->elementKind : declared->kind;
+                        discrete = discrete || element == kind::ENUM;
+                    }
                     if (reset && !playing && same_json_value(field.item, defaults.root()[field.key])) {
                         // Back to the code's value: the entity holds none of its own, so it follows the code again. A
                         // running script holds every field, so there the value is written.
@@ -2243,7 +2281,7 @@ namespace conjure::editor::ui {
               context,
               "component.set",
               core::json::object({{"entity", guid.to_string()}, {"path", std::string(typeName)}, {"value", value}}),
-              support::coalesce_key(guid.to_string(), typeName)
+              discrete ? 0 : support::coalesce_key(guid.to_string(), typeName)
             );
         }
 #else

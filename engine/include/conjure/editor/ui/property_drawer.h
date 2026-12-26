@@ -151,6 +151,7 @@ namespace conjure::editor::ui {
                                                             // row's context menu copies; empty: no menu
         std::string_view form = {};                         // the form a person chose for the value (VALUE_FORM_*);
                                                             // empty: its type's first one
+        const core::reflect::enum_info *choices = nullptr;  // script enums store a signed number, including flags
     };
 
     /// <summary>
@@ -265,6 +266,7 @@ namespace conjure::editor::ui {
         std::optional<core::reflect::field_kind> kind = std::nullopt;
         std::string_view assetType = {};        // ASSET_REF: the registered name of the type of asset it takes; empty:
                                                 // not known
+        std::optional<core::reflect::enum_info> choices = std::nullopt;
     };
 
     /// <summary>
