@@ -137,6 +137,124 @@ TEST_SUITE("physics/joints") {
         CHECK(f.physics.is_sleeping(b) == (link.anchor.x != 0.0f));
     }
 
+    TEST_CASE("joint - a half-open door keeps its original stops and closing pose across switches") {
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs);
+        const auto frame = f.spawn_box(math::vec3(2.0f, 0.0f, 0.0f), physics::motion_type::STATIC);
+        const auto door = f.spawn_box(math::vec3(0.0f));
+        physics::joint hinge = {};
+        hinge.toWorld = false;
+        hinge.other = frame;
+        hinge.limits = true;
+        hinge.minimumAngle = 0.0f;
+        hinge.maximumAngle = 1.0f;
+        CONJURE_REQUIRE_OK(f.world.add<physics::joint>(door, hinge));
+        f.run_step();
+        math::transform opened = {};
+        opened.rotation = glm::angleAxis(0.5f, hinge.axis);
+        CONJURE_REQUIRE_OK(f.physics.teleport(door, opened));
+        f.run_step();
+        const auto angle = [&]() {
+            const auto pose = f.physics.body_pose(door);
+            REQUIRE(pose.has_value());
+            return 2.0f * std::asin(pose->rotation.y);
+        };
+        REQUIRE(std::abs(angle() - 0.5f) < 0.01f);
+        SUBCASE("door") {
+            CONJURE_REQUIRE_OK(f.world.add<scene::disabled>(door));
+            f.run_step();
+            CONJURE_REQUIRE_OK(f.world.remove<scene::disabled>(door));
+        }
+        SUBCASE("door and frame") {
+            CONJURE_REQUIRE_OK(f.world.add<scene::inactive>(frame));
+            CONJURE_REQUIRE_OK(f.world.add<scene::inactive>(door));
+            f.run_step();
+            CONJURE_REQUIRE_OK(f.world.remove<scene::inactive>(door));
+            CONJURE_REQUIRE_OK(f.world.remove<scene::inactive>(frame));
+        }
+        SUBCASE("joint or rigid body") {
+            ecs::component_id id = {};
+            SUBCASE("joint") {
+                id = f.registry.id_of<physics::joint>();
+            }
+            SUBCASE("rigid body") {
+                id = f.registry.id_of<physics::rigid_body>();
+            }
+            CONJURE_REQUIRE_OK(f.world.set_component_enabled(door, id, false));
+            f.run_step();
+            CONJURE_REQUIRE_OK(f.world.set_component_enabled(door, id, true));
+        }
+        hinge.drive = physics::joint_drive::SPEED;
+        hinge.angularSpeed = 1.0f;
+        CONJURE_REQUIRE_OK(f.world.set<physics::joint>(door, hinge));
+        f.run_steps(80);
+        CHECK(std::abs(angle() - 1.0f) < 0.025f);
+        hinge.drive = physics::joint_drive::SPRING;
+        CONJURE_REQUIRE_OK(f.world.set<physics::joint>(door, hinge));
+        f.run_steps(120);
+        CHECK(std::abs(angle()) < 0.02f);
+    }
+
+    TEST_CASE("joint - a switched slider keeps axial travel but rebases a sideways displacement or twist") {
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs);
+        const auto drawer = f.spawn_box(math::vec3(0.0f));
+        physics::joint rail = {};
+        rail.kind = physics::joint_kind::SLIDER;
+        rail.limits = true;
+        CONJURE_REQUIRE_OK(f.world.add<physics::joint>(drawer, rail));
+        f.run_step();
+        CONJURE_REQUIRE_OK(f.world.add<scene::disabled>(drawer));
+        f.run_step();
+        auto pose = at(math::vec3(0.0f, 0.5f, 0.0f));
+        bool rebase = false;
+        SUBCASE("axial") {
+            pose.position.x = 0.005f;
+        }
+        SUBCASE("sideways") {
+            pose.position.x = 0.02f;
+            rebase = true;
+        }
+        SUBCASE("twist") {
+            pose.rotation = glm::angleAxis(math::radians(2.0f), rail.axis);
+            rebase = true;
+        }
+        CONJURE_REQUIRE_OK(f.world.set<scene::local_transform>(drawer, pose));
+        CONJURE_REQUIRE_OK(f.world.remove<scene::disabled>(drawer));
+        f.physics.push_transforms(STEP);
+        const auto shown = f.physics.joint_pose(drawer);
+        REQUIRE(shown.has_value());
+        CHECK(std::abs(shown->origin.y - (rebase ? 0.5f : 0.0f)) < 0.001f);
+    }
+
+    TEST_CASE("joint - hinge ignores twist while a weld needs the full frame to fit") {
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs);
+        const auto load = f.spawn_box(math::vec3(0.0f));
+        physics::joint link = {};
+        auto axis = link.axis;
+        SUBCASE("hinge twist") {
+            link.limits = true;
+        }
+        SUBCASE("hinge tilt") {
+            axis = math::vec3(1.0f, 0.0f, 0.0f);
+        }
+        SUBCASE("weld twist") {
+            link.kind = physics::joint_kind::FIXED;
+        }
+        CONJURE_REQUIRE_OK(f.world.add<physics::joint>(load, link));
+        f.run_step();
+        CONJURE_REQUIRE_OK(f.world.add<scene::disabled>(load));
+        auto pose = at(math::vec3(0.005f, 0.0f, 0.0f));
+        pose.rotation = glm::angleAxis(math::radians(2.0f), axis);
+        CONJURE_REQUIRE_OK(f.world.set<scene::local_transform>(load, pose));
+        CONJURE_REQUIRE_OK(f.world.remove<scene::disabled>(load));
+        f.physics.push_transforms(STEP);
+        const auto shown = f.physics.joint_pose(load);
+        REQUIRE(shown.has_value());
+        CHECK(std::abs(shown->origin.x - (link.limits ? 0.0f : 0.005f)) < 0.001f);
+    }
+
     TEST_CASE("joint - a switchable reflected hinge round trips without solver state") {
         static_assert(std::is_trivially_copyable_v<physics::joint>);
         core::jobs::job_system jobs = {};

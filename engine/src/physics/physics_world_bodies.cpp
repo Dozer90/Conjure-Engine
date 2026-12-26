@@ -188,6 +188,12 @@ void physics_world::state::install_observers() {
         observers.push_back(world->observe(id, ecs::component_event::ADDED, added));
         observers.push_back(world->observe(id, ecs::component_event::REMOVED, removed));
     }
+    // A disabled component reports removal first, then the addition of its off tag.
+    const auto jointOff = world->registry().info(ids.jointId).offTag;
+    observers.push_back(world->observe(jointOff, ecs::component_event::ADDED,
+      [this](ecs::world &, ecs::entity target, ecs::component_id, ecs::command_buffer &) {
+          track_joint(target, true);
+      }));
     const auto switchedOff = [this](
       ecs::world &,
       ecs::entity target,

@@ -70,6 +70,39 @@ namespace {
         math::vec3 normal = {};
     };
 
+    // A hinge is free to twist about its axis. A rail is free to travel along it.
+    [[nodiscard]] bool frame_fits(
+      const joint_record &link, const joint_frame &frame, const JPH::Body &a, const JPH::Body &b
+    ) {
+        const auto kind = link.authored.kind;
+        if (kind == joint_kind::DISTANCE) {
+            return false; // Recreate the authored offset for a world rope.
+        }
+        const auto rotation = jolt::from_jolt(a.GetRotation());
+        const auto undo = glm::conjugate(jolt::from_jolt(b.GetRotation()));
+        const auto separation = jolt::from_jolt(a.GetPosition() - b.GetPosition());
+        auto error = undo * (separation + rotation * frame.pivot) - joint_scale(b) * link.pivot;
+        if (kind == joint_kind::SLIDER) {
+            error -= glm::dot(error, link.axis) * link.axis;
+        }
+        constexpr f32 METRES = 0.01f;
+        if (glm::dot(error, error) > METRES * METRES) {
+            return false;
+        }
+        const auto axis = undo * (rotation * frame.axis);
+        const f32 alignment = glm::dot(axis, link.axis);
+        constexpr f32 COS_ONE_DEGREE = 0.9998477f;
+        if (kind == joint_kind::HINGE) {
+            return alignment >= COS_ONE_DEGREE;
+        }
+        // The trace of the relative rotation is 1 + 2 cos(angle).
+        const auto normal = undo * (rotation * frame.normal);
+        const auto side = glm::cross(axis, normal);
+        const f32 trace = alignment + glm::dot(normal, link.normal) +
+          glm::dot(side, glm::cross(link.axis, link.normal));
+        return trace >= 1.0f + 2.0f * COS_ONE_DEGREE;
+    }
+
     // Keep B's original local frame across a rebuild. Recompute the two scaled points
     // relative to the replacement centres of mass, without resetting angular zero.
     [[nodiscard]] joint_frame frame_of(joint_record &link, const JPH::Body &a, const JPH::Body &b) {
@@ -77,6 +110,10 @@ namespace {
         frame.pivot = joint_scale(a) * link.authored.anchor;
         frame.axis = glm::normalize(link.authored.axis);
         frame.normal = link.authored.local_normal();
+        if (link.checkFrame && link.framed) {
+            link.framed = frame_fits(link, frame, a, b);
+        }
+        link.checkFrame = false;
         if (!link.framed) {
             const auto rotation = jolt::from_jolt(a.GetRotation());
             const auto undo = glm::conjugate(jolt::from_jolt(b.GetRotation()));
@@ -280,10 +317,17 @@ bool joint::valid() const noexcept {
       glm::length(otherAnchor) <= 1.0e5f && glm::length(worldOffset) <= 1.0e5f;
 }
 
-void physics_world::state::track_joint(ecs::entity holder) {
+void physics_world::state::track_joint(ecs::entity holder, bool switchedOff) {
     const auto it = std::lower_bound(joints.begin(), joints.end(), holder, joint_precedes);
     if (it == joints.end() || it->holder != holder) {
-        joints.insert(it, joint_record{.holder = holder});
+        if (!switchedOff) {
+            joints.insert(it, joint_record{.holder = holder});
+        }
+    } else if (it->removed) {
+        // Actual replacement starts afresh, even if no push saw the component absent.
+        it->removed = false;
+        it->framed = switchedOff && it->framed;
+        it->checkFrame = switchedOff;
     }
 }
 
@@ -317,17 +361,17 @@ void physics_world::state::suspend_joints(ecs::entity target) {
     const auto it = std::lower_bound(joints.begin(), joints.end(), target, joint_precedes);
     if (it != joints.end() && it->holder == target) {
         disconnect_joint(*it, true, target);
-        it->framed = false;
+        it->checkFrame = true;
     }
     release_joints(target, false, true);
 }
 
-void physics_world::state::release_joints(ecs::entity target, bool remove, bool resetFrame) {
+void physics_world::state::release_joints(ecs::entity target, bool remove, bool checkFrame) {
     if (remove) {
         const auto it = std::lower_bound(joints.begin(), joints.end(), target, joint_precedes);
         if (it != joints.end() && it->holder == target) {
             disconnect_joint(*it, true);
-            joints.erase(it);
+            it->removed = true;
         }
         return;
     }
@@ -345,9 +389,7 @@ void physics_world::state::release_joints(ecs::entity target, bool remove, bool 
         const auto holder = ecs::entity::from_u64(it->second);
         const auto link = std::lower_bound(joints.begin(), joints.end(), holder, joint_precedes);
         disconnect_joint(*link, true, target);
-        if (resetFrame) {
-            link->framed = false;
-        }
+        link->checkFrame |= checkFrame;
     }
 }
 
@@ -377,11 +419,14 @@ void physics_world::state::push_joints() {
         }
         return physicsSystem->GetBodyLockInterfaceNoLock().TryGetBody(row->bodyId);
     };
+    bool prune = false;
     for (auto &link : joints) {
         const auto *value = read_counting<joint>(link.holder);
         if (value == nullptr) {
             disconnect_joint(link, true);
-            link.framed = false;
+            link.checkFrame = true;
+            link.removed = !world->has_raw(link.holder, ids.jointId);
+            prune |= link.removed;
             link.warned = false;
             continue;
         }
@@ -394,7 +439,7 @@ void physics_world::state::push_joints() {
         auto *b = value->toWorld ? &JPH::Body::sFixedToWorld : endpoint(value->other);
         if (a == nullptr || b == nullptr || a == b || (!a->IsDynamic() && !b->IsDynamic()) || !value->valid()) {
             disconnect_joint(link, true);
-            link.framed = false;
+            link.checkFrame = true;
             if (!link.warned) {
                 CONJURE_LOG_WARN(LOG_PHYSICS, "joint on {} waiting for valid settings and solid bodies", link.holder);
                 link.warned = true;
@@ -461,6 +506,9 @@ void physics_world::state::push_joints() {
                 }
             }
         }
+    }
+    if (prune) {
+        std::erase_if(joints, [](const joint_record &link) { return link.removed; });
     }
 }
 }

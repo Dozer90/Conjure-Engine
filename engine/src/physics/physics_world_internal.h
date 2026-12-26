@@ -313,6 +313,8 @@ namespace conjure::physics {
         math::vec3 axis = math::vec3(0.0f);
         math::vec3 normal = math::vec3(0.0f);
         bool framed = false;
+        bool checkFrame = false;
+        bool removed = false;
         bool warned = false;
     };
 
@@ -620,11 +622,11 @@ namespace conjure::physics {
 
         void install_observers();
 
-        void track_joint(ecs::entity holder);
+        void track_joint(ecs::entity holder, bool switchedOff = false);
         void disconnect_joint(joint_record &link, bool wake, ecs::entity leaving = {});
         void suspend_joints(ecs::entity target);
         void wake_joint_partners(ecs::entity target);
-        void release_joints(ecs::entity target, bool remove, bool resetFrame = false);
+        void release_joints(ecs::entity target, bool remove, bool checkFrame = false);
         void push_joints();
         void remove_observers();
         void on_component_added(ecs::entity target, ecs::component_id id, ecs::command_buffer &deferred);
