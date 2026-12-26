@@ -710,6 +710,10 @@ first view; its view sets `renderer::view_flags::KEEP_COVERAGE_ALPHA`, so the th
 nothing drew, and the overlays stack in the options strip's order (Grid under the scene, bounds under the colliders);
 the play outline is drawn last, over every overlay.
 
+When an older layout has no window placement for a built-in panel, its first opening follows the leading open
+tab of its default region, including one moved by the user. A closed neighbour can still name a saved dock column.
+Without either, the window floats. A saved floating placement is always kept.
+
 The shell after editor UX round 2 (2026-12-09):
 - Title area (the kit menu bar, `editor_workspace_menus.cpp`): the project name, "/", the scene file name and, only
   while that scene has unsaved changes, a 7 px dot in the play tone with the tooltip "Unsaved changes"
