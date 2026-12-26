@@ -662,6 +662,9 @@ void physics_world::state::teleport_row(body_record &row, const math::transform 
           row.motion == motion_type::STATIC ? JPH::EActivation::DontActivate : JPH::EActivation::Activate
         );
         note_support_change(before, support_state_of(row));
+        if (!joints.empty() && row.motion == motion_type::STATIC) {
+            wake_joint_partners(row.entity);
+        }
     }
     row.lastPulled.position = pose.position;
     row.lastPulled.rotation = pose.rotation;
@@ -801,6 +804,9 @@ void physics_world::state::apply_commands(f32 fixedDeltaTime) {
                   row->motion == motion_type::STATIC ? JPH::EActivation::DontActivate : JPH::EActivation::Activate
                 );
                 note_support_change(before, support_state_of(*row));
+                if (!joints.empty() && row->motion == motion_type::STATIC) {
+                    wake_joint_partners(row->entity);
+                }
                 if (row->motion != motion_type::STATIC) {
                     bodies.SetLinearAndAngularVelocity(id, JPH::Vec3::sZero(), JPH::Vec3::sZero());
                     // As for a velocity command, the pull has yet to publish the stop.

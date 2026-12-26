@@ -111,6 +111,36 @@ namespace {
         return weld.Create(b, a);
     }
 
+    [[nodiscard]] bool strained(const joint_record &link, const JPH::Body &a, const JPH::Body &b) {
+        const auto separation = jolt::from_jolt(a.GetPosition() - b.GetPosition());
+        const auto from = jolt::from_jolt(a.GetRotation()) * (joint_scale(a) * link.authored.anchor);
+        const auto to = jolt::from_jolt(b.GetRotation()) * (joint_scale(b) * link.pivot);
+        const f32 length = glm::length(separation + from - to);
+        constexpr f32 SLOP = 0.001f; // A millimetre of roundoff must not wake a taut chain.
+        return length < link.authored.minimumLength - SLOP || length > link.authored.maximumLength + SLOP;
+    }
+
+    [[nodiscard]] bool driving(const joint_record &link) {
+        const auto &value = link.authored;
+        if (value.drive != joint_drive::SPEED) {
+            return false;
+        }
+        const bool rail = value.kind == joint_kind::SLIDER;
+        if (!rail && value.kind != joint_kind::HINGE) {
+            return false;
+        }
+        const f32 speed = rail ? value.speed : value.angularSpeed;
+        if (!value.limits || speed == 0.0f) {
+            return speed != 0.0f;
+        }
+        const f32 position = rail ?
+          static_cast<const JPH::SliderConstraint *>(link.constraint.GetPtr())->GetCurrentPosition() :
+          static_cast<const JPH::HingeConstraint *>(link.constraint.GetPtr())->GetCurrentAngle();
+        constexpr f32 SLOP = 0.0001f; // Metres or radians at the stop in the driven direction.
+        return speed > 0.0f ? position < (rail ? value.maximumTravel : value.maximumAngle) - SLOP :
+          position > (rail ? value.minimumTravel : value.minimumAngle) + SLOP;
+    }
+
     [[nodiscard]] JPH::TwoBodyConstraint *make_distance(joint_record &link, JPH::Body &a, JPH::Body &b) {
         const auto frame = frame_of(link, a, b);
         JPH::DistanceConstraintSettings tie = {};
@@ -321,6 +351,23 @@ void physics_world::state::release_joints(ecs::entity target, bool remove, bool 
     }
 }
 
+void physics_world::state::wake_joint_partners(ecs::entity target) {
+    if (connections == nullptr) {
+        return;
+    }
+    const auto &index = connections->holders;
+    auto it = index.lower_bound({target.to_u64(), 0});
+    for (; it != index.end() && it->first == target.to_u64(); ++it) {
+        const auto holder = ecs::entity::from_u64(it->second);
+        const auto link = std::lower_bound(joints.begin(), joints.end(), holder, joint_precedes);
+        auto *other = link->first == target ? link->constraint->GetBody1() : link->constraint->GetBody2();
+        if (other->IsDynamic()) {
+            other->ResetSleepTimer();
+            wake_body(other->GetID());
+        }
+    }
+}
+
 void physics_world::state::push_joints() {
     const auto endpoint = [&](ecs::entity entity) -> JPH::Body * {
         const auto *row = find_row(entity);
@@ -367,6 +414,14 @@ void physics_world::state::push_joints() {
             link.authored = *value;
         }
         if (link.constraint != nullptr) {
+            // Slow motors can move less than the sleep threshold for the entire sleep window.
+            if (driving(link)) {
+                for (auto *body : {a, b}) {
+                    if (body->IsDynamic()) {
+                        body->ResetSleepTimer();
+                    }
+                }
+            }
             continue;
         }
         if (connections == nullptr) {
@@ -379,29 +434,29 @@ void physics_world::state::push_joints() {
                 connections->exclude(physicsSystem->GetBodyInterface(), *a, *b, true);
             }
         }
-        bool powered = false;
+        bool wake = false;
         switch (value->kind) {
             case joint_kind::HINGE:
                 link.constraint = make_hinge(link, *a, *b);
-                powered = value->drive == joint_drive::SPEED && value->angularSpeed != 0.0f;
+                wake = value->drive == joint_drive::SPEED && value->angularSpeed != 0.0f;
                 break;
             case joint_kind::SLIDER:
                 link.constraint = make_slider(link, *a, *b);
-                powered = value->drive == joint_drive::SPEED && value->speed != 0.0f;
+                wake = value->drive == joint_drive::SPEED && value->speed != 0.0f;
                 break;
             case joint_kind::FIXED:
                 link.constraint = make_weld(link, *a, *b);
                 break;
             case joint_kind::DISTANCE:
                 link.constraint = make_distance(link, *a, *b);
+                wake = strained(link, *a, *b);
                 break;
         }
         physicsSystem->AddConstraint(link.constraint.GetPtr());
-        // A newly powered joint starts even if both bodies were asleep. Do this once,
-        // so a motor stalled at a stop can still settle.
-        if (powered) {
+        if (wake) {
             for (auto *body : {a, b}) {
                 if (body->IsDynamic()) {
+                    body->ResetSleepTimer();
                     wake_body(body->GetID());
                 }
             }

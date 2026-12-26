@@ -46,6 +46,97 @@ TEST_SUITE("physics/joints") {
         }
     }
 
+    TEST_CASE("joint - slow speed drives finish their travel and can sleep at the stop") {
+        core::jobs::job_system jobs = {};
+        for (const bool slider : {false, true}) {
+            CAPTURE(slider);
+            physics_fixture f(jobs);
+            const auto load = f.spawn_box(math::vec3(0.0f));
+            physics::joint motor = {};
+            motor.kind = slider ? physics::joint_kind::SLIDER : physics::joint_kind::HINGE;
+            motor.drive = physics::joint_drive::SPEED;
+            motor.speed = 0.025f;
+            motor.angularSpeed = 0.025f;
+            motor.limits = true;
+            motor.maximumTravel = 0.08f;
+            motor.maximumAngle = 0.08f;
+            CONJURE_REQUIRE_OK(f.world.add<physics::joint>(load, motor));
+            f.run_steps(120);
+            REQUIRE_FALSE(f.physics.is_sleeping(load));
+            const auto travel = [&]() {
+                const auto &pose = CONJURE_REQUIRE_NOT_NULL(f.world.get<const scene::local_transform>(load));
+                return slider ? pose.position.y : 2.0f * std::asin(pose.rotation.y);
+            };
+            CHECK(travel() == doctest::Approx(0.05f).epsilon(0.05));
+            f.run_steps(180);
+            CHECK(travel() == doctest::Approx(0.08f).epsilon(0.04));
+            CHECK(f.physics.is_sleeping(load));
+        }
+    }
+
+    TEST_CASE("joint - moving a static hook wakes its distant sleeping load") {
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs);
+        const auto hook = f.spawn_box(math::vec3(0.0f, 3.0f, 0.0f), physics::motion_type::STATIC);
+        const auto load = f.spawn_box(math::vec3(0.0f));
+        CONJURE_REQUIRE_NOT_NULL(f.world.get<physics::rigid_body>(load)).flags |=
+          physics::rigid_body_flags::START_ASLEEP;
+        physics::joint link = {};
+        link.toWorld = false;
+        link.other = hook;
+        link.kind = physics::joint_kind::DISTANCE;
+        link.maximumLength = 3.0f;
+        CONJURE_REQUIRE_OK(f.world.add<physics::joint>(load, link));
+        f.run_steps(3);
+        REQUIRE(f.settled(load));
+        const math::vec3 raised(0.0f, 4.0f, 0.0f);
+        SUBCASE("transform") {
+            CONJURE_REQUIRE_OK(f.world.set<scene::local_transform>(hook, at(raised)));
+        }
+        SUBCASE("Teleport") {
+            math::transform pose = {};
+            pose.position = raised;
+            CONJURE_REQUIRE_OK(f.physics.teleport(hook, pose));
+        }
+        f.run_step();
+        CHECK_FALSE(f.physics.is_sleeping(load));
+        f.run_steps(30);
+        CHECK(f.position_of(load).y > 0.9f);
+    }
+
+    TEST_CASE("joint - connecting a strained distance link wakes sleeping ends but a taut one may rest") {
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs);
+        const auto a = f.spawn_box(math::vec3(0.0f));
+        const auto b = f.spawn_box(math::vec3(3.0f, 0.0f, 0.0f));
+        for (const auto load : {a, b}) {
+            CONJURE_REQUIRE_NOT_NULL(f.world.get<physics::rigid_body>(load)).flags |=
+              physics::rigid_body_flags::START_ASLEEP;
+        }
+        f.run_steps(2);
+        REQUIRE(f.settled(a));
+        REQUIRE(f.settled(b));
+        physics::joint link = {};
+        link.kind = physics::joint_kind::DISTANCE;
+        link.toWorld = false;
+        link.other = b;
+        SUBCASE("stretched rope") {
+            link.maximumLength = 1.0f;
+        }
+        SUBCASE("compressed rod") {
+            link.minimumLength = 4.0f;
+            link.maximumLength = 4.0f;
+        }
+        SUBCASE("within one millimetre at the anchors") {
+            link.anchor.x = 1.0f;
+            link.otherAnchor.x = -0.9995f;
+        }
+        CONJURE_REQUIRE_OK(f.world.add<physics::joint>(a, link));
+        f.run_step();
+        CHECK(f.physics.is_sleeping(a) == (link.anchor.x != 0.0f));
+        CHECK(f.physics.is_sleeping(b) == (link.anchor.x != 0.0f));
+    }
+
     TEST_CASE("joint - a switchable reflected hinge round trips without solver state") {
         static_assert(std::is_trivially_copyable_v<physics::joint>);
         core::jobs::job_system jobs = {};

@@ -623,6 +623,7 @@ namespace conjure::physics {
         void track_joint(ecs::entity holder);
         void disconnect_joint(joint_record &link, bool wake, ecs::entity leaving = {});
         void suspend_joints(ecs::entity target);
+        void wake_joint_partners(ecs::entity target);
         void release_joints(ecs::entity target, bool remove, bool resetFrame = false);
         void push_joints();
         void remove_observers();
