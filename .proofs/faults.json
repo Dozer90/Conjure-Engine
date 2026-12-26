@@ -1,0 +1,5272 @@
+[
+{
+"name": "physics 428 stop-native-linear",
+"edits": [
+[
+"engine/src/physics/physics_world_sync.cpp",
+"                if (!row->showsMoveLinear) {\n                    row->mirror.linearVelocity = command.vectorA;\n                }",
+"                row->mirror.linearVelocity = command.vectorA;"
+]
+],
+"tests": [
+[
+"conjure_physics_tests",
+[]
+],
+[
+"conjure_bindings_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*physics*,*#428*,*#359*,*#361*,*character*"
+]
+]
+]
+},
+{
+"name": "physics 428 stop-native-angular",
+"edits": [
+[
+"engine/src/physics/physics_world_sync.cpp",
+"                if (!row->showsMoveAngular) {\n                    row->mirror.angularVelocity = command.vectorA;\n                }",
+"                row->mirror.angularVelocity = command.vectorA;"
+]
+],
+"tests": [
+[
+"conjure_physics_tests",
+[]
+],
+[
+"conjure_bindings_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*physics*,*#428*,*#359*,*#361*,*character*"
+]
+]
+]
+},
+{
+"name": "physics 428 stop-teleport-linear",
+"edits": [
+[
+"engine/src/physics/physics_world_sync.cpp",
+"                    if (!row->showsMoveLinear) {\n                        row->mirror.linearVelocity = math::vec3(0.0f);\n                    }",
+"                    row->mirror.linearVelocity = math::vec3(0.0f);"
+]
+],
+"tests": [
+[
+"conjure_physics_tests",
+[]
+],
+[
+"conjure_bindings_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*physics*,*#428*,*#359*,*#361*,*character*"
+]
+]
+]
+},
+{
+"name": "physics 428 stop-teleport-angular",
+"edits": [
+[
+"engine/src/physics/physics_world_sync.cpp",
+"                    if (!row->showsMoveAngular) {\n                        row->mirror.angularVelocity = math::vec3(0.0f);\n                    }",
+"                    row->mirror.angularVelocity = math::vec3(0.0f);"
+]
+],
+"tests": [
+[
+"conjure_physics_tests",
+[]
+],
+[
+"conjure_bindings_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*physics*,*#428*,*#359*,*#361*,*character*"
+]
+]
+]
+},
+{
+"name": "physics 428 replace-before-switch",
+"edits": [
+[
+"engine/src/physics/physics_world_bodies.cpp",
+"          && !has_flag(row->dirty, record_dirty_flags::RIGID_BODY_REMOVED)\n",
+""
+]
+],
+"tests": [
+[
+"conjure_physics_tests",
+[]
+],
+[
+"conjure_bindings_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*physics*,*#428*,*#359*,*#361*,*character*"
+]
+]
+]
+},
+{
+"name": "physics 428 disabled",
+"edits": [
+[
+"engine/src/physics/physics_world_bodies.cpp",
+"        observers.push_back(world->observe(tag, ecs::component_event::ADDED, switchedOff));",
+"        if (tag != ids.disabled) {\n            observers.push_back(world->observe(tag, ecs::component_event::ADDED, switchedOff));\n        }"
+]
+],
+"tests": [
+[
+"conjure_physics_tests",
+[]
+],
+[
+"conjure_bindings_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*physics*,*#428*,*#359*,*#361*,*character*"
+]
+]
+]
+},
+{
+"name": "physics 428 inactive",
+"edits": [
+[
+"engine/src/physics/physics_world_bodies.cpp",
+"        observers.push_back(world->observe(tag, ecs::component_event::ADDED, switchedOff));",
+"        if (tag != ids.inactive) {\n            observers.push_back(world->observe(tag, ecs::component_event::ADDED, switchedOff));\n        }"
+]
+],
+"tests": [
+[
+"conjure_physics_tests",
+[]
+],
+[
+"conjure_bindings_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*physics*,*#428*,*#359*,*#361*,*character*"
+]
+]
+]
+},
+{
+"name": "physics 428 return",
+"edits": [
+[
+"engine/src/physics/physics_world_bodies.cpp",
+"        mark_pending_create(target);\n    }\n}\n\nvoid physics_world::state::on_entity_destroyed",
+"        withdraw_pending(target);\n    }\n}\n\nvoid physics_world::state::on_entity_destroyed"
+]
+],
+"tests": [
+[
+"conjure_physics_tests",
+[]
+],
+[
+"conjure_bindings_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*physics*,*#428*,*#359*,*#361*,*character*"
+]
+]
+]
+},
+{
+"name": "physics 428 park",
+"edits": [
+[
+"engine/src/physics/physics_world_bodies.cpp",
+"    if (is_pending(target)) {\n        withdraw_pending(target);",
+"    if (is_pending(target)) {"
+]
+],
+"tests": [
+[
+"conjure_physics_tests",
+[]
+],
+[
+"conjure_bindings_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*physics*,*#428*,*#359*,*#361*,*character*"
+]
+]
+]
+},
+{
+"name": "physics 428 contact",
+"edits": [
+[
+"engine/src/physics/physics_world_bodies.cpp",
+"            collect_events();\n            contactPhase = contact_phase::COLLECTED_EARLY;",
+"            contactPhase = contact_phase::IDLE;"
+]
+],
+"tests": [
+[
+"conjure_physics_tests",
+[]
+],
+[
+"conjure_bindings_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*physics*,*#428*,*#359*,*#361*,*character*"
+]
+]
+]
+},
+{
+"name": "physics 428 double-collect",
+"edits": [
+[
+"engine/src/physics/physics_world_contacts.cpp",
+"if (s.contactPhase != contact_phase::COLLECTED_EARLY) {",
+"if (s.is_owner_thread()) {"
+]
+],
+"tests": [
+[
+"conjure_physics_tests",
+[]
+],
+[
+"conjure_bindings_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*physics*,*#428*,*#359*,*#361*,*character*"
+]
+]
+]
+},
+{
+"name": "physics 428 support",
+"edits": [
+[
+"engine/src/physics/physics_world_bodies.cpp",
+"        note_support_gone(support_state_of(row));\n",
+""
+]
+],
+"tests": [
+[
+"conjure_physics_tests",
+[]
+],
+[
+"conjure_bindings_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*physics*,*#428*,*#359*,*#361*,*character*"
+]
+]
+]
+},
+{
+"name": "physics 428 exit",
+"edits": [
+[
+"engine/src/physics/physics_world_bodies.cpp",
+"        synthesise_exits(row);\n",
+""
+]
+],
+"tests": [
+[
+"conjure_physics_tests",
+[]
+],
+[
+"conjure_bindings_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*physics*,*#428*,*#359*,*#361*,*character*"
+]
+]
+]
+},
+{
+"name": "physics 428 missed-pull",
+"edits": [
+[
+"engine/src/physics/physics_world_bodies.cpp",
+"        destroy_body(static_cast<u32>(row - records.data()), &deferred, true);\n        return;\n    }\n    if (is_pending(target))",
+"        return;\n    }\n    if (is_pending(target))"
+]
+],
+"tests": [
+[
+"conjure_physics_tests",
+[]
+],
+[
+"conjure_bindings_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*physics*,*#428*,*#359*,*#361*,*character*"
+]
+]
+]
+},
+{
+"name": "physics 428 replace-off",
+"edits": [
+[
+"engine/src/physics/physics_world_bodies.cpp",
+"        if (!suspended.empty()) {\n            suspended.erase(target);\n        }\n        forget_told_off(target, switched_off_part::RIGID_BODY);",
+"        forget_told_off(target, switched_off_part::RIGID_BODY);"
+]
+],
+"tests": [
+[
+"conjure_physics_tests",
+[]
+],
+[
+"conjure_bindings_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*physics*,*#428*,*#359*,*#361*,*character*"
+]
+]
+]
+},
+{
+"name": "physics 428 move-linear",
+"edits": [
+[
+"engine/src/physics/physics_world_bodies.cpp",
+"                    creation.mLinearVelocity = JPH::Vec3::sZero();",
+"                    creation.mLinearVelocity = jolt::to_jolt(authored.linearVelocity);"
+]
+],
+"tests": [
+[
+"conjure_physics_tests",
+[]
+],
+[
+"conjure_bindings_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*physics*,*#428*,*#359*,*#361*,*character*"
+]
+]
+]
+},
+{
+"name": "physics 428 move-angular",
+"edits": [
+[
+"engine/src/physics/physics_world_bodies.cpp",
+"                    creation.mAngularVelocity = JPH::Vec3::sZero();",
+"                    creation.mAngularVelocity = jolt::to_jolt(authored.angularVelocity);"
+]
+],
+"tests": [
+[
+"conjure_physics_tests",
+[]
+],
+[
+"conjure_bindings_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*physics*,*#428*,*#359*,*#361*,*character*"
+]
+]
+]
+},
+{
+"name": "physics 428 move-command",
+"edits": [
+[
+"engine/src/physics/physics_world_bodies.cpp",
+"            saved.expireLinear = row->showsMoveLinear;",
+"            saved.expireLinear = row->showsMoveLinear || row->showsMoveAngular;"
+]
+],
+"tests": [
+[
+"conjure_physics_tests",
+[]
+],
+[
+"conjure_bindings_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*physics*,*#428*,*#359*,*#361*,*character*"
+]
+]
+]
+},
+{
+"name": "physics 428 move-edit",
+"edits": [
+[
+"engine/src/physics/physics_world_bodies.cpp",
+"expireAngular = previous.expireAngular && !angularEdited;",
+"expireAngular = previous.expireAngular;"
+]
+],
+"tests": [
+[
+"conjure_physics_tests",
+[]
+],
+[
+"conjure_bindings_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*physics*,*#428*,*#359*,*#361*,*character*"
+]
+]
+]
+},
+{
+"name": "physics 428 move-release",
+"edits": [
+[
+"engine/src/physics/physics_world_bodies.cpp",
+"            if (motion == motion_type::KINEMATIC) {\n                expireLinear =",
+"            if (takesVelocity) {\n                expireLinear ="
+]
+],
+"tests": [
+[
+"conjure_physics_tests",
+[]
+],
+[
+"conjure_bindings_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*physics*,*#428*,*#359*,*#361*,*character*"
+]
+]
+]
+},
+{
+"name": "physics 428 move-unpulled",
+"edits": [
+[
+"engine/src/physics/physics_world_bodies.cpp",
+"&& (row->showsMoveLinear || row->showsMoveAngular",
+"&& (row->showsMoveLinear || row->showsMoveAngular || row->moveExpiresLinear"
+],
+[
+"engine/src/physics/physics_world_bodies.cpp",
+"            saved.expireLinear = row->showsMoveLinear;",
+"            saved.expireLinear = row->showsMoveLinear || row->moveExpiresLinear;"
+]
+],
+"tests": [
+[
+"conjure_physics_tests",
+[]
+],
+[
+"conjure_bindings_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*physics*,*#428*,*#359*,*#361*,*character*"
+]
+]
+]
+},
+{
+"name": "physics 428 move-stop",
+"edits": [
+[
+"engine/src/physics/physics_world_bodies.cpp",
+"            saved.expireLinear = row->showsMoveLinear;",
+"            saved.expireLinear = row->showsMoveLinear && row->moveExpiresLinear;"
+]
+],
+"tests": [
+[
+"conjure_physics_tests",
+[]
+],
+[
+"conjure_bindings_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*physics*,*#428*,*#359*,*#361*,*character*"
+]
+]
+]
+},
+{
+"name": "physics 428 move-before-stop-linear",
+"edits": [
+[
+"engine/src/physics/physics_world_sync.cpp",
+"                    row->showsMoveLinear = false;\n",
+""
+]
+],
+"tests": [
+[
+"conjure_physics_tests",
+[]
+],
+[
+"conjure_bindings_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*physics*,*#428*,*#359*,*#361*,*character*"
+]
+]
+]
+},
+{
+"name": "physics 428 move-before-stop-angular",
+"edits": [
+[
+"engine/src/physics/physics_world_sync.cpp",
+"                    row->showsMoveAngular = false;\n",
+""
+]
+],
+"tests": [
+[
+"conjure_physics_tests",
+[]
+],
+[
+"conjure_bindings_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*physics*,*#428*,*#359*,*#361*,*character*"
+]
+]
+]
+},
+{
+"name": "physics 428 resume-awake",
+"edits": [
+[
+"engine/src/physics/physics_world_bodies.cpp",
+"resumeAwake = previous.wasAwake || linearEdited || angularEdited;",
+"resumeAwake = linearEdited || angularEdited;"
+]
+],
+"tests": [
+[
+"conjure_physics_tests",
+[]
+],
+[
+"conjure_bindings_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*physics*,*#428*,*#359*,*#361*,*character*"
+]
+]
+]
+},
+{
+"name": "physics 428 resume-edited",
+"edits": [
+[
+"engine/src/physics/physics_world_bodies.cpp",
+"resumeAwake = previous.wasAwake || linearEdited || angularEdited;",
+"resumeAwake = previous.wasAwake;"
+]
+],
+"tests": [
+[
+"conjure_physics_tests",
+[]
+],
+[
+"conjure_bindings_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*physics*,*#428*,*#359*,*#361*,*character*"
+]
+]
+]
+},
+{
+"name": "physics 428 prefab",
+"edits": [
+[
+"engine/src/physics/physics_world_bodies.cpp",
+"if (!is_entity_off(target) && has_disabled_parent(target))",
+"if (is_entity_off(target) && has_disabled_parent(target))"
+]
+],
+"tests": [
+[
+"conjure_physics_tests",
+[]
+],
+[
+"conjure_bindings_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*physics*,*#428*,*#359*,*#361*,*character*"
+]
+]
+]
+},
+{
+"name": "physics 428 prefab-command",
+"edits": [
+[
+"engine/src/bindings/entries_physics.cpp",
+"if (world()->has_body(target)) {",
+"if (entities.is_alive(target)) {"
+]
+],
+"tests": [
+[
+"conjure_physics_tests",
+[]
+],
+[
+"conjure_bindings_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*physics*,*#428*,*#359*,*#361*,*character*"
+]
+]
+]
+},
+{
+"name": "physics 428 prefab-once",
+"edits": [
+[
+"engine/src/physics/physics_world_bodies.cpp",
+"if (!toldOff.empty() && (!is_pending(target) || !has_disabled_parent(target)))",
+"if (!toldOff.empty())"
+]
+],
+"tests": [
+[
+"conjure_physics_tests",
+[]
+],
+[
+"conjure_bindings_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*physics*,*#428*,*#359*,*#361*,*character*"
+]
+]
+]
+},
+{
+"name": "physics 428 warning-generation",
+"edits": [
+[
+"engine/src/physics/physics_world.cpp",
+"u32 &told = mState->toldOff[target];",
+"CONJURE_UNUSED(target);\n    u32 &told = mState->toldOff[ecs::NULL_ENTITY];"
+]
+],
+"tests": [
+[
+"conjure_physics_tests",
+[]
+],
+[
+"conjure_bindings_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*physics*,*#428*,*#359*,*#361*,*character*"
+]
+]
+]
+},
+{
+"name": "physics 428 grounded",
+"edits": [
+[
+"engine/src/bindings/entries_physics.cpp",
+"    if (!is_on<physics::character_controller>(marshal::to_entity(entity))) {\n        // There is no character, so it stands on nothing. The component still says where it stood last.\n        return 0;\n    }\n",
+""
+]
+],
+"tests": [
+[
+"conjure_physics_tests",
+[]
+],
+[
+"conjure_bindings_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*physics*,*#428*,*#359*,*#361*,*character*"
+]
+]
+]
+},
+{
+"name": "physics 359 walk",
+"edits": [
+[
+"engine/src/physics/physics_world_characters.cpp",
+"character.SetListener(&riders);",
+"character.SetListener(nullptr);"
+]
+],
+"tests": [
+[
+"conjure_physics_tests",
+[]
+],
+[
+"conjure_bindings_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*physics*,*#428*,*#359*,*#361*,*character*"
+]
+]
+]
+},
+{
+"name": "physics 359 heavy",
+"edits": [
+[
+"engine/src/physics/physics_world_characters.cpp",
+"GetInverseMass() >= 1.0f / mass",
+"GetInverseMass() > 0.0f"
+]
+],
+"tests": [
+[
+"conjure_physics_tests",
+[]
+],
+[
+"conjure_bindings_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*physics*,*#428*,*#359*,*#361*,*character*"
+]
+]
+]
+},
+{
+"name": "physics 359 equal",
+"edits": [
+[
+"engine/src/physics/physics_world_characters.cpp",
+"GetInverseMass() >= 1.0f / mass",
+"GetInverseMass() > 1.0f / mass"
+]
+],
+"tests": [
+[
+"conjure_physics_tests",
+[]
+],
+[
+"conjure_bindings_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*physics*,*#428*,*#359*,*#361*,*character*"
+]
+]
+]
+},
+{
+"name": "physics 359 jump",
+"edits": [
+[
+"engine/src/physics/physics_world_characters.cpp",
+"!repositioned && velocity.Dot(up) <= 0.0f",
+"!repositioned"
+]
+],
+"tests": [
+[
+"conjure_physics_tests",
+[]
+],
+[
+"conjure_bindings_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*physics*,*#428*,*#359*,*#361*,*character*"
+]
+]
+]
+},
+{
+"name": "physics 359 stair",
+"edits": [
+[
+"engine/src/physics/physics_world_characters.cpp",
+"                extended.mWalkStairsStepUp = JPH::Vec3::sZero();\n",
+""
+]
+],
+"tests": [
+[
+"conjure_physics_tests",
+[]
+],
+[
+"conjure_bindings_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*physics*,*#428*,*#359*,*#361*,*character*"
+]
+]
+]
+},
+{
+"name": "physics 359 achieved",
+"edits": [
+[
+"engine/src/physics/physics_world_characters.cpp",
+"JPH::Vec3(character.GetPosition() - start)",
+"JPH::Vec3(character.GetPosition() - start) * 0.0f + velocity * fixedDeltaTime"
+]
+],
+"tests": [
+[
+"conjure_physics_tests",
+[]
+],
+[
+"conjure_bindings_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*physics*,*#428*,*#359*,*#361*,*character*"
+]
+]
+]
+},
+{
+"name": "physics 359 new",
+"edits": [
+[
+"engine/src/physics/contact_collector.cpp",
+") {\n    apply_surface_velocity(body1, body2, manifold, settings);\n",
+") {\n"
+]
+],
+"tests": [
+[
+"conjure_physics_tests",
+[]
+],
+[
+"conjure_bindings_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*physics*,*#428*,*#359*,*#361*,*character*"
+]
+]
+]
+},
+{
+"name": "physics 359 continuing",
+"edits": [
+[
+"engine/src/physics/contact_collector.cpp",
+"    // Apply friction even when the event budget below cannot retain a STAY for this pair.\n    apply_surface_velocity(body1, body2, manifold, settings);\n",
+"    // Apply friction even when the event budget below cannot retain a STAY for this pair.\n    CONJURE_UNUSED(settings);\n"
+]
+],
+"tests": [
+[
+"conjure_physics_tests",
+[]
+],
+[
+"conjure_bindings_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*physics*,*#428*,*#359*,*#361*,*character*"
+]
+]
+]
+},
+{
+"name": "physics 359 first",
+"edits": [
+[
+"engine/src/physics/contact_collector.cpp",
+"settings.mRelativeLinearSurfaceVelocity = first ? -velocity : velocity;",
+"settings.mRelativeLinearSurfaceVelocity = velocity;"
+]
+],
+"tests": [
+[
+"conjure_physics_tests",
+[]
+],
+[
+"conjure_bindings_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*physics*,*#428*,*#359*,*#361*,*character*"
+]
+]
+]
+},
+{
+"name": "physics 359 second",
+"edits": [
+[
+"engine/src/physics/contact_collector.cpp",
+"settings.mRelativeLinearSurfaceVelocity = first ? -velocity : velocity;",
+"settings.mRelativeLinearSurfaceVelocity = -velocity;"
+]
+],
+"tests": [
+[
+"conjure_physics_tests",
+[]
+],
+[
+"conjure_bindings_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*physics*,*#428*,*#359*,*#361*,*character*"
+]
+]
+]
+},
+{
+"name": "physics 359 no-slip",
+"edits": [
+[
+"engine/src/physics/contact_collector.cpp",
+"settings.mRelativeLinearSurfaceVelocity = first ? -velocity : velocity;",
+"settings.mRelativeLinearSurfaceVelocity = first ? -velocity : velocity;\n        settings.mCombinedFriction = 0.5f;"
+]
+],
+"tests": [
+[
+"conjure_physics_tests",
+[]
+],
+[
+"conjure_bindings_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*physics*,*#428*,*#359*,*#361*,*character*"
+]
+]
+]
+},
+{
+"name": "physics 359 drift",
+"edits": [
+[
+"engine/src/physics/contact_collector.cpp",
+"jolt::to_jolt(row.stepVelocity);",
+"jolt::to_jolt(row.stepVelocity) + JPH::Vec3::sAxisX();"
+]
+],
+"tests": [
+[
+"conjure_physics_tests",
+[]
+],
+[
+"conjure_bindings_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*physics*,*#428*,*#359*,*#361*,*character*"
+]
+]
+]
+},
+{
+"name": "physics 359 destroy",
+"edits": [
+[
+"engine/src/physics/physics_world_bodies.cpp",
+"        note_support_gone(support_state_of(row));",
+"        if (deferred != nullptr || row.kind != record_kind::CHARACTER) {\n            note_support_gone(support_state_of(row));\n        }"
+]
+],
+"tests": [
+[
+"conjure_physics_tests",
+[]
+],
+[
+"conjure_bindings_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*physics*,*#428*,*#359*,*#361*,*character*"
+]
+]
+]
+},
+{
+"name": "physics 359 switch",
+"edits": [
+[
+"engine/src/physics/physics_world_bodies.cpp",
+"        note_support_gone(support_state_of(row));",
+"        if (deferred == nullptr || row.kind != record_kind::CHARACTER) {\n            note_support_gone(support_state_of(row));\n        }"
+]
+],
+"tests": [
+[
+"conjure_physics_tests",
+[]
+],
+[
+"conjure_bindings_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*physics*,*#428*,*#359*,*#361*,*character*"
+]
+]
+]
+},
+{
+"name": "physics 359 position",
+"edits": [
+[
+"engine/src/physics/physics_world_sync.cpp",
+"    note_support_change(before, support_state_of(row));\n    // The character keeps",
+"    CONJURE_UNUSED(before);\n    // The character keeps"
+]
+],
+"tests": [
+[
+"conjure_physics_tests",
+[]
+],
+[
+"conjure_bindings_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*physics*,*#428*,*#359*,*#361*,*character*"
+]
+]
+]
+},
+{
+"name": "physics 359 tilt",
+"edits": [
+[
+"engine/src/physics/physics_world_sync.cpp",
+"                note_support_gone(support_state_of(row));\n",
+"                (void)rotation;\n"
+]
+],
+"tests": [
+[
+"conjure_physics_tests",
+[]
+],
+[
+"conjure_bindings_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*physics*,*#428*,*#359*,*#361*,*character*"
+]
+]
+]
+},
+{
+"name": "physics 359 yaw",
+"edits": [
+[
+"engine/src/physics/physics_world_sync.cpp",
+"row.character->GetRotation().RotateAxisY().Dot(rotation.RotateAxisY()) < 0.99999f",
+"row.character->GetRotation().RotateAxisY() != rotation.RotateAxisY()"
+]
+],
+"tests": [
+[
+"conjure_physics_tests",
+[]
+],
+[
+"conjure_bindings_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*physics*,*#428*,*#359*,*#361*,*character*"
+]
+]
+]
+},
+{
+"name": "physics 359 rebuild",
+"edits": [
+[
+"engine/src/physics/physics_world_characters.cpp",
+"        note_support_gone(support_state_of(row));\n    }\n    const JPH::RVec3 position",
+"        CONJURE_UNUSED(previous);\n    }\n    const JPH::RVec3 position"
+]
+],
+"tests": [
+[
+"conjure_physics_tests",
+[]
+],
+[
+"conjure_bindings_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*physics*,*#428*,*#359*,*#361*,*character*"
+]
+]
+]
+},
+{
+"name": "physics 361 wake",
+"edits": [
+[
+"engine/src/physics/physics_world_sync.cpp",
+"s.wake_after_separation(removed);",
+"CONJURE_UNUSED(removed);"
+]
+],
+"tests": [
+[
+"conjure_physics_tests",
+[]
+],
+[
+"conjure_bindings_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*physics*,*#428*,*#359*,*#361*,*character*"
+]
+]
+]
+},
+{
+"name": "physics 361 capture",
+"edits": [
+[
+"engine/src/physics/contact_collector.cpp",
+"slot.removedPairs.push_back(body_pair_key(contact));",
+"CONJURE_UNUSED(contact);"
+]
+],
+"tests": [
+[
+"conjure_physics_tests",
+[]
+],
+[
+"conjure_bindings_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*physics*,*#428*,*#359*,*#361*,*character*"
+]
+]
+]
+},
+{
+"name": "physics 361 budget",
+"edits": [
+[
+"engine/src/physics/physics_world.cpp",
+"settings.allowSleeping ? settings.maxContactConstraints : 0u",
+"settings.allowSleeping ? settings.maxContactEventsPerStep : 0u"
+]
+],
+"tests": [
+[
+"conjure_physics_tests",
+[]
+],
+[
+"conjure_bindings_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*physics*,*#428*,*#359*,*#361*,*character*"
+]
+]
+]
+},
+{
+"name": "physics 361 generation",
+"edits": [
+[
+"engine/src/physics/contact_collector.cpp",
+"slot.removedPairs.push_back(body_pair_key(contact));",
+"slot.removedPairs.push_back(body_pair_key(contact) & 0x00FFFFFF00FFFFFFull);"
+]
+],
+"tests": [
+[
+"conjure_physics_tests",
+[]
+],
+[
+"conjure_bindings_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*physics*,*#428*,*#359*,*#361*,*character*"
+]
+]
+]
+},
+{
+"name": "physics 361 unique",
+"edits": [
+[
+"engine/src/physics/contact_collector.cpp",
+"    mRemovedPairs.erase(std::unique(mRemovedPairs.begin(), mRemovedPairs.end()), mRemovedPairs.end());",
+""
+]
+],
+"tests": [
+[
+"conjure_physics_tests",
+[]
+],
+[
+"conjure_bindings_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*physics*,*#428*,*#359*,*#361*,*character*"
+]
+]
+]
+},
+{
+"name": "physics 361 overflow",
+"edits": [
+[
+"engine/src/physics/contact_collector.cpp",
+"count += slot.removedPairs.size() + slot.removedOverflow;",
+"count += slot.removedPairs.size();"
+]
+],
+"tests": [
+[
+"conjure_physics_tests",
+[]
+],
+[
+"conjure_bindings_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*physics*,*#428*,*#359*,*#361*,*character*"
+]
+]
+]
+},
+{
+"name": "physics 361 capacity",
+"edits": [
+[
+"engine/src/physics/physics_world.cpp",
+"wakeScratch.reserve(std::max<usize>(initialRows, removalCapacity));",
+"wakeScratch.reserve(initialRows);"
+]
+],
+"tests": [
+[
+"conjure_physics_tests",
+[]
+],
+[
+"conjure_bindings_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*physics*,*#428*,*#359*,*#361*,*character*"
+]
+]
+]
+},
+{
+"name": "physics 361 rotation",
+"edits": [
+[
+"engine/src/physics/physics_world_bodies.cpp",
+"support.GetPointVelocityCOM(arm)",
+"support.GetLinearVelocity()"
+]
+],
+"tests": [
+[
+"conjure_physics_tests",
+[]
+],
+[
+"conjure_bindings_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*physics*,*#428*,*#359*,*#361*,*character*"
+]
+]
+]
+},
+{
+"name": "physics 361 sign",
+"edits": [
+[
+"engine/src/physics/physics_world_bodies.cpp",
+"load.GetMotionProperties()->GetGravityFactor() < 0.0f ? -down : down",
+"down"
+]
+],
+"tests": [
+[
+"conjure_physics_tests",
+[]
+],
+[
+"conjure_bindings_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*physics*,*#428*,*#359*,*#361*,*character*"
+]
+]
+]
+},
+{
+"name": "physics 361 final-cache",
+"edits": [
+[
+"engine/src/physics/physics_world_bodies.cpp",
+" || physicsSystem->WereBodiesInContact(a->bodyId, b->bodyId)",
+""
+]
+],
+"tests": [
+[
+"conjure_physics_tests",
+[]
+],
+[
+"conjure_bindings_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*physics*,*#428*,*#359*,*#361*,*character*"
+]
+]
+]
+},
+{
+"name": "physics 361 speed",
+"edits": [
+[
+"engine/src/physics/physics_world_bodies.cpp",
+"const f32 calmSpeed = 2.0f * settings.pointVelocitySleepThreshold;\n    const JPH::Vec3 down",
+"const f32 calmSpeed = settings.pointVelocitySleepThreshold;\n    const JPH::Vec3 down"
+]
+],
+"tests": [
+[
+"conjure_physics_tests",
+[]
+],
+[
+"conjure_bindings_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*physics*,*#428*,*#359*,*#361*,*character*"
+]
+]
+]
+},
+{
+"name": "physics 361 trigger",
+"edits": [
+[
+"engine/src/physics/physics_world_bodies.cpp",
+" || a->isTrigger || b->isTrigger",
+""
+]
+],
+"tests": [
+[
+"conjure_physics_tests",
+[]
+],
+[
+"conjure_bindings_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*physics*,*#428*,*#359*,*#361*,*character*"
+]
+]
+]
+},
+{
+"name": "physics 361 reverse",
+"edits": [
+[
+"engine/src/physics/physics_world_bodies.cpp",
+"        } else if (departing(*second, *first)) {\n            wakeScratch.push_back(a->bodyId);",
+""
+]
+],
+"tests": [
+[
+"conjure_physics_tests",
+[]
+],
+[
+"conjure_bindings_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*physics*,*#428*,*#359*,*#361*,*character*"
+]
+]
+]
+},
+{
+"name": "audio switch source-off",
+"edits": [
+[
+"engine/src/engine/subsystems/audio_subsystem.cpp",
+"chunk.is_enabled(sourceId) && !entitiesOff",
+"chunk.is_enabled(sourceId)"
+]
+],
+"tests": [
+[
+"conjure_audio_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*audio*,*listener*,*sound*,*voice*,*#428*,*#404*,*#408*"
+]
+],
+[
+"conjure_editor_tests",
+[
+"--test-case=*audio*,*sound*,*listener*"
+]
+]
+]
+},
+{
+"name": "audio switch source-component",
+"edits": [
+[
+"engine/src/engine/subsystems/audio_subsystem.cpp",
+"chunk.is_enabled(sourceId) && !entitiesOff",
+"sourceId.is_valid() && !entitiesOff"
+]
+],
+"tests": [
+[
+"conjure_audio_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*audio*,*listener*,*sound*,*voice*,*#428*,*#404*,*#408*"
+]
+],
+[
+"conjure_editor_tests",
+[
+"--test-case=*audio*,*sound*,*listener*"
+]
+]
+]
+},
+{
+"name": "audio switch release",
+"edits": [
+[
+"engine/src/engine/subsystems/audio_subsystem.cpp",
+"    release_voice_of(entity);\n    source.handle = {};",
+"    source.handle = {};"
+]
+],
+"tests": [
+[
+"conjure_audio_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*audio*,*listener*,*sound*,*voice*,*#428*,*#404*,*#408*"
+]
+],
+[
+"conjure_editor_tests",
+[
+"--test-case=*audio*,*sound*,*listener*"
+]
+]
+]
+},
+{
+"name": "audio switch rearm",
+"edits": [
+[
+"engine/src/engine/subsystems/audio_subsystem.cpp",
+"    source.handle = {};\n    source.isPlaying = false;\n    source.playbackRequest",
+"    source.handle.voice = {};\n    source.isPlaying = false;\n    source.playbackRequest"
+]
+],
+"tests": [
+[
+"conjure_audio_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*audio*,*listener*,*sound*,*voice*,*#428*,*#404*,*#408*"
+]
+],
+[
+"conjure_editor_tests",
+[
+"--test-case=*audio*,*sound*,*listener*"
+]
+]
+]
+},
+{
+"name": "audio switch drop-play",
+"edits": [
+[
+"engine/src/engine/subsystems/audio_subsystem.cpp",
+"    source.isPlaying = false;\n    source.playbackRequest = audio::audio_playback_request::NONE;",
+"    source.isPlaying = false;"
+]
+],
+"tests": [
+[
+"conjure_audio_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*audio*,*listener*,*sound*,*voice*,*#428*,*#404*,*#408*"
+]
+],
+[
+"conjure_editor_tests",
+[
+"--test-case=*audio*,*sound*,*listener*"
+]
+]
+]
+},
+{
+"name": "audio switch count-dropped",
+"edits": [
+[
+"engine/src/engine/subsystems/audio_subsystem.cpp",
+"if (source.playbackRequest == audio::audio_playback_request::PLAY) {\n        // Said once",
+"if (source.playbackRequest == audio::audio_playback_request::PLAY) {\n        ++mStats.requestsHandled;\n        // Said once"
+]
+],
+"tests": [
+[
+"conjure_audio_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*audio*,*listener*,*sound*,*voice*,*#428*,*#404*,*#408*"
+]
+],
+[
+"conjure_editor_tests",
+[
+"--test-case=*audio*,*sound*,*listener*"
+]
+]
+]
+},
+{
+"name": "audio switch warn-play",
+"edits": [
+[
+"engine/src/engine/subsystems/audio_subsystem.cpp",
+"if (source.playbackRequest == audio::audio_playback_request::PLAY) {\n        // Said once",
+"if (source.playbackRequest == audio::audio_playback_request::RESUME) {\n        // Said once"
+]
+],
+"tests": [
+[
+"conjure_audio_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*audio*,*listener*,*sound*,*voice*,*#428*,*#404*,*#408*"
+]
+],
+[
+"conjure_editor_tests",
+[
+"--test-case=*audio*,*sound*,*listener*"
+]
+]
+]
+},
+{
+"name": "audio switch play-repeat",
+"edits": [
+[
+"engine/src/engine/subsystems/audio_subsystem.cpp",
+"        if (!said) {",
+"        if (!said || entityOff) {"
+]
+],
+"tests": [
+[
+"conjure_audio_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*audio*,*listener*,*sound*,*voice*,*#428*,*#404*,*#408*"
+]
+],
+[
+"conjure_editor_tests",
+[
+"--test-case=*audio*,*sound*,*listener*"
+]
+]
+]
+},
+{
+"name": "audio switch play-rearm",
+"edits": [
+[
+"engine/src/engine/subsystems/audio_subsystem.cpp",
+"told->second.entity = false;",
+"told->second.entity = true;"
+]
+],
+"tests": [
+[
+"conjure_audio_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*audio*,*listener*,*sound*,*voice*,*#428*,*#404*,*#408*"
+]
+],
+[
+"conjure_editor_tests",
+[
+"--test-case=*audio*,*sound*,*listener*"
+]
+]
+]
+},
+{
+"name": "audio switch play-distinct",
+"edits": [
+[
+"engine/src/engine/subsystems/audio_subsystem.cpp",
+"told_off &told = mToldOff[entity];",
+"told_off &told = mToldOff[ecs::NULL_ENTITY];"
+]
+],
+"tests": [
+[
+"conjure_audio_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*audio*,*listener*,*sound*,*voice*,*#428*,*#404*,*#408*"
+]
+],
+[
+"conjure_editor_tests",
+[
+"--test-case=*audio*,*sound*,*listener*"
+]
+]
+]
+},
+{
+"name": "audio switch play-world",
+"edits": [
+[
+"engine/src/engine/subsystems/audio_subsystem.cpp",
+"mToldOff.erase(target);",
+"mToldOff.erase(ecs::entity{target.index, 2u});"
+],
+[
+"engine/src/engine/subsystems/audio_subsystem.cpp",
+"told_off &told = mToldOff[entity];",
+"told_off &told = mToldOff[ecs::entity{entity.index, 1u}];"
+]
+],
+"tests": [
+[
+"conjure_audio_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*audio*,*listener*,*sound*,*voice*,*#428*,*#404*,*#408*"
+]
+],
+[
+"conjure_editor_tests",
+[
+"--test-case=*audio*,*sound*,*listener*"
+]
+]
+]
+},
+{
+"name": "audio switch play-name",
+"edits": [
+[
+"engine/src/engine/subsystems/audio_subsystem.cpp",
+"if (named == nullptr || named->value.is_null()) {",
+"if (named == nullptr || named->value.is_null() || !entity.is_null()) {"
+]
+],
+"tests": [
+[
+"conjure_audio_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*audio*,*listener*,*sound*,*voice*,*#428*,*#404*,*#408*"
+]
+],
+[
+"conjure_editor_tests",
+[
+"--test-case=*audio*,*sound*,*listener*"
+]
+]
+]
+},
+{
+"name": "audio switch play-id",
+"edits": [
+[
+"engine/src/engine/subsystems/audio_subsystem.cpp",
+"return std::format(\"entity {}\", entity.index);",
+"return std::format(\"entity {}\", entity.to_u64());"
+]
+],
+"tests": [
+[
+"conjure_audio_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*audio*,*listener*,*sound*,*voice*,*#428*,*#404*,*#408*"
+]
+],
+[
+"conjure_editor_tests",
+[
+"--test-case=*audio*,*sound*,*listener*"
+]
+]
+]
+},
+{
+"name": "audio switch listener-off",
+"edits": [
+[
+"engine/src/engine/subsystems/audio_subsystem.cpp",
+"chunk.is_enabled(listenerId) && !holds_entities_off(chunk, *mServices->components)",
+"chunk.is_enabled(listenerId)"
+]
+],
+"tests": [
+[
+"conjure_audio_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*audio*,*listener*,*sound*,*voice*,*#428*,*#404*,*#408*"
+]
+],
+[
+"conjure_editor_tests",
+[
+"--test-case=*audio*,*sound*,*listener*"
+]
+]
+]
+},
+{
+"name": "audio switch listener-component",
+"edits": [
+[
+"engine/src/engine/subsystems/audio_subsystem.cpp",
+"chunk.is_enabled(listenerId) && !holds_entities_off(chunk, *mServices->components)",
+"(listenerId.is_valid() && !holds_entities_off(chunk, *mServices->components))"
+]
+],
+"tests": [
+[
+"conjure_audio_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*audio*,*listener*,*sound*,*voice*,*#428*,*#404*,*#408*"
+]
+],
+[
+"conjure_editor_tests",
+[
+"--test-case=*audio*,*sound*,*listener*"
+]
+]
+]
+},
+{
+"name": "audio switch listener-active",
+"edits": [
+[
+"engine/src/engine/subsystems/audio_subsystem.cpp",
+"              if (!listeners[row].active) {",
+"              if (!listeners[row].active && listeners.empty()) {"
+]
+],
+"tests": [
+[
+"conjure_audio_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*audio*,*listener*,*sound*,*voice*,*#428*,*#404*,*#408*"
+]
+],
+[
+"conjure_editor_tests",
+[
+"--test-case=*audio*,*sound*,*listener*"
+]
+]
+]
+},
+{
+"name": "audio switch mute",
+"edits": [
+[
+"engine/src/engine/subsystems/audio_subsystem.cpp",
+"        silent.gain = 0.0f;",
+"        silent.gain = 1.0f;"
+]
+],
+"tests": [
+[
+"conjure_audio_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*audio*,*listener*,*sound*,*voice*,*#428*,*#404*,*#408*"
+]
+],
+[
+"conjure_editor_tests",
+[
+"--test-case=*audio*,*sound*,*listener*"
+]
+]
+]
+},
+{
+"name": "audio switch late-mute",
+"edits": [
+[
+"engine/src/engine/subsystems/audio_subsystem.cpp",
+"    if (!mBeforeSilence.has_value()) {\n        mBeforeSilence = engine.listener();",
+"    if (!mBeforeSilence.has_value() && mSilenceTold) {\n        mBeforeSilence = engine.listener();"
+]
+],
+"tests": [
+[
+"conjure_audio_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*audio*,*listener*,*sound*,*voice*,*#428*,*#404*,*#408*"
+]
+],
+[
+"conjure_editor_tests",
+[
+"--test-case=*audio*,*sound*,*listener*"
+]
+]
+]
+},
+{
+"name": "audio switch late-return",
+"edits": [
+[
+"engine/src/engine/subsystems/audio_subsystem.cpp",
+"state.gain = listeners[row].gain;",
+"state.gain = mBeforeSilence ? 0.0f : listeners[row].gain;"
+]
+],
+"tests": [
+[
+"conjure_audio_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*audio*,*listener*,*sound*,*voice*,*#428*,*#404*,*#408*"
+]
+],
+[
+"conjure_editor_tests",
+[
+"--test-case=*audio*,*sound*,*listener*"
+]
+]
+]
+},
+{
+"name": "audio switch quiet-mute",
+"edits": [
+[
+"engine/src/audio/audio_engine.cpp",
+"(gain == 0.0f) != (slot.lastGain == 0.0f)",
+"gain != 0.0f && slot.lastGain == 0.0f"
+]
+],
+"tests": [
+[
+"conjure_audio_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*audio*,*listener*,*sound*,*voice*,*#428*,*#404*,*#408*"
+]
+],
+[
+"conjure_editor_tests",
+[
+"--test-case=*audio*,*sound*,*listener*"
+]
+]
+]
+},
+{
+"name": "audio switch quiet-restore",
+"edits": [
+[
+"engine/src/audio/audio_engine.cpp",
+"(gain == 0.0f) != (slot.lastGain == 0.0f)",
+"gain == 0.0f && slot.lastGain != 0.0f"
+]
+],
+"tests": [
+[
+"conjure_audio_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*audio*,*listener*,*sound*,*voice*,*#428*,*#404*,*#408*"
+]
+],
+[
+"conjure_editor_tests",
+[
+"--test-case=*audio*,*sound*,*listener*"
+]
+]
+]
+},
+{
+"name": "audio switch first-block",
+"edits": [
+[
+"engine/src/engine/subsystems/audio_subsystem.cpp",
+"    sync_listener(context, held, delta);\n",
+""
+],
+[
+"engine/src/engine/subsystems/audio_subsystem.cpp",
+"    if (!mPositions.empty()) {",
+"    sync_listener(context, held, delta);\n    if (!mPositions.empty()) {"
+]
+],
+"tests": [
+[
+"conjure_audio_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*audio*,*listener*,*sound*,*voice*,*#428*,*#404*,*#408*"
+]
+],
+[
+"conjure_editor_tests",
+[
+"--test-case=*audio*,*sound*,*listener*"
+]
+]
+]
+},
+{
+"name": "audio switch edit-mute",
+"edits": [
+[
+"engine/src/engine/subsystems/audio_subsystem.cpp",
+"    sync_listener(context, held, delta);\n",
+"    sync_listener(context, false, delta);\n"
+]
+],
+"tests": [
+[
+"conjure_audio_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*audio*,*listener*,*sound*,*voice*,*#428*,*#404*,*#408*"
+]
+],
+[
+"conjure_editor_tests",
+[
+"--test-case=*audio*,*sound*,*listener*"
+]
+]
+]
+},
+{
+"name": "audio switch pause-mute",
+"edits": [
+[
+"engine/src/engine/subsystems/audio_subsystem.cpp",
+"mSilenceTold = mSilenceTold && engine.is_paused();",
+"mSilenceTold = false;"
+]
+],
+"tests": [
+[
+"conjure_audio_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*audio*,*listener*,*sound*,*voice*,*#428*,*#404*,*#408*"
+]
+],
+[
+"conjure_editor_tests",
+[
+"--test-case=*audio*,*sound*,*listener*"
+]
+]
+]
+},
+{
+"name": "audio switch warn-once",
+"edits": [
+[
+"engine/src/engine/subsystems/audio_subsystem.cpp",
+"        mSilenceTold = true;",
+"        mSilenceTold = false;"
+]
+],
+"tests": [
+[
+"conjure_audio_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*audio*,*listener*,*sound*,*voice*,*#428*,*#404*,*#408*"
+]
+],
+[
+"conjure_editor_tests",
+[
+"--test-case=*audio*,*sound*,*listener*"
+]
+]
+]
+},
+{
+"name": "audio switch restore-gain",
+"edits": [
+[
+"engine/src/engine/subsystems/audio_subsystem.cpp",
+"            engine.set_listener(*mBeforeSilence);\n",
+""
+]
+],
+"tests": [
+[
+"conjure_audio_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*audio*,*listener*,*sound*,*voice*,*#428*,*#404*,*#408*"
+]
+],
+[
+"conjure_editor_tests",
+[
+"--test-case=*audio*,*sound*,*listener*"
+]
+]
+]
+},
+{
+"name": "audio switch drawn-pose",
+"edits": [
+[
+"engine/src/engine/subsystems/audio_subsystem.cpp",
+"    using drawn_pose = const scene::render_world_transform;",
+"    using drawn_pose = const scene::world_transform;"
+],
+[
+"engine/src/engine/subsystems/audio_subsystem.cpp",
+"  const scene::render_world_transform *transform,",
+"  const scene::world_transform *transform,"
+],
+[
+"engine/src/engine/subsystems/audio_subsystem.cpp",
+"    context.view<audio::audio_source, ecs::maybe<const scene::render_world_transform>>()\n      .including_off()\n      .for_each_chunk([&](ecs::chunk_view &chunk) {\n          const bool entitiesOff = holds_entities_off(chunk, *mServices->components);\n          const bool counts = chunk.is_enabled(sourceId) && !entitiesOff;\n          const std::span<const ecs::entity> entities = chunk.entities();\n          const std::span<audio::audio_source> sources = chunk.get<audio::audio_source>();\n          const std::span<const scene::render_world_transform> transforms =\n            chunk.get_optional<const scene::render_world_transform>();\n          for (usize row = 0; row < sources.size(); ++row) {",
+"    context.view<audio::audio_source, ecs::maybe<const scene::world_transform>>()\n      .including_off()\n      .for_each_chunk([&](ecs::chunk_view &chunk) {\n          const bool entitiesOff = holds_entities_off(chunk, *mServices->components);\n          const bool counts = chunk.is_enabled(sourceId) && !entitiesOff;\n          const std::span<const ecs::entity> entities = chunk.entities();\n          const std::span<audio::audio_source> sources = chunk.get<audio::audio_source>();\n          const std::span<const scene::world_transform> transforms =\n            chunk.get_optional<const scene::world_transform>();\n          for (usize row = 0; row < sources.size(); ++row) {"
+],
+[
+"engine/src/engine/subsystems/audio_subsystem.cpp",
+"    context.view<const audio::audio_listener, ecs::maybe<const scene::render_world_transform>>()\n      .including_off()\n      .for_each_chunk([&](ecs::chunk_view &chunk) {\n          const std::span<const audio::audio_listener> listeners = chunk.get<const audio::audio_listener>();\n          anyHeld = anyHeld || !listeners.empty();\n          const bool counts = chunk.is_enabled(listenerId) && !holds_entities_off(chunk, *mServices->components);\n          if (mStats.listenerSeen || !counts) {\n              return;\n          }\n          const std::span<const scene::render_world_transform> transforms =\n            chunk.get_optional<const scene::render_world_transform>();\n          for (usize row = 0; row < listeners.size(); ++row) {",
+"    context.view<const audio::audio_listener, ecs::maybe<const scene::world_transform>>()\n      .including_off()\n      .for_each_chunk([&](ecs::chunk_view &chunk) {\n          const std::span<const audio::audio_listener> listeners = chunk.get<const audio::audio_listener>();\n          anyHeld = anyHeld || !listeners.empty();\n          const bool counts = chunk.is_enabled(listenerId) && !holds_entities_off(chunk, *mServices->components);\n          if (mStats.listenerSeen || !counts) {\n              return;\n          }\n          const std::span<const scene::world_transform> transforms =\n            chunk.get_optional<const scene::world_transform>();\n          for (usize row = 0; row < listeners.size(); ++row) {"
+],
+[
+"engine/src/engine/subsystems/audio_subsystem.h",
+"    struct render_world_transform;",
+"    struct world_transform;"
+],
+[
+"engine/src/engine/subsystems/audio_subsystem.h",
+"              const scene::render_world_transform *transform,",
+"              const scene::world_transform *transform,"
+]
+],
+"tests": [
+[
+"conjure_audio_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*audio*,*listener*,*sound*,*voice*,*#428*,*#404*,*#408*"
+]
+],
+[
+"conjure_editor_tests",
+[
+"--test-case=*audio*,*sound*,*listener*"
+]
+]
+]
+},
+{
+"name": "audio switch source-speed",
+"edits": [
+[
+"engine/src/engine/subsystems/audio_subsystem.cpp",
+"{source.handle.voice, motion.position, motion.velocity}",
+"{source.handle.voice, motion.position, math::vec3(0.0f)}"
+]
+],
+"tests": [
+[
+"conjure_audio_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*audio*,*listener*,*sound*,*voice*,*#428*,*#404*,*#408*"
+]
+],
+[
+"conjure_editor_tests",
+[
+"--test-case=*audio*,*sound*,*listener*"
+]
+]
+]
+},
+{
+"name": "audio switch listener-speed",
+"edits": [
+[
+"engine/src/engine/subsystems/audio_subsystem.cpp",
+"state.velocity = mListenerMotion.velocity;",
+"state.velocity = math::vec3(0.0f);"
+]
+],
+"tests": [
+[
+"conjure_audio_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*audio*,*listener*,*sound*,*voice*,*#428*,*#404*,*#408*"
+]
+],
+[
+"conjure_editor_tests",
+[
+"--test-case=*audio*,*sound*,*listener*"
+]
+]
+]
+},
+{
+"name": "audio switch teleport",
+"edits": [
+[
+"engine/src/engine/subsystems/audio_subsystem.cpp",
+"MAX_DOPPLER_SPEED = audio::DEFAULT_SPEED_OF_SOUND;",
+"MAX_DOPPLER_SPEED = 1.0e9f;"
+]
+],
+"tests": [
+[
+"conjure_audio_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*audio*,*listener*,*sound*,*voice*,*#428*,*#404*,*#408*"
+]
+],
+[
+"conjure_editor_tests",
+[
+"--test-case=*audio*,*sound*,*listener*"
+]
+]
+]
+},
+{
+"name": "audio switch listener-switch",
+"edits": [
+[
+"engine/src/engine/subsystems/audio_subsystem.cpp",
+"entity != mListenerEntity || transforms.empty()",
+"transforms.empty()"
+]
+],
+"tests": [
+[
+"conjure_audio_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*audio*,*listener*,*sound*,*voice*,*#428*,*#404*,*#408*"
+]
+],
+[
+"conjure_editor_tests",
+[
+"--test-case=*audio*,*sound*,*listener*"
+]
+]
+]
+},
+{
+"name": "audio switch listener-removed",
+"edits": [
+[
+"engine/src/engine/subsystems/audio_subsystem.cpp",
+"        stationary.velocity = math::vec3(0.0f);\n",
+""
+]
+],
+"tests": [
+[
+"conjure_audio_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*audio*,*listener*,*sound*,*voice*,*#428*,*#404*,*#408*"
+]
+],
+[
+"conjure_editor_tests",
+[
+"--test-case=*audio*,*sound*,*listener*"
+]
+]
+]
+},
+{
+"name": "audio switch listener-return",
+"edits": [
+[
+"engine/src/engine/subsystems/audio_subsystem.cpp",
+"        engine.set_listener(stationary);\n        mListenerEntity = {};\n        mListenerMotion = {};",
+"        engine.set_listener(stationary);"
+]
+],
+"tests": [
+[
+"conjure_audio_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*audio*,*listener*,*sound*,*voice*,*#428*,*#404*,*#408*"
+]
+],
+[
+"conjure_editor_tests",
+[
+"--test-case=*audio*,*sound*,*listener*"
+]
+]
+]
+},
+{
+"name": "audio switch spatial-toggle",
+"edits": [
+[
+"engine/src/engine/subsystems/audio_subsystem.cpp",
+"            motion = {};\n",
+""
+]
+],
+"tests": [
+[
+"conjure_audio_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*audio*,*listener*,*sound*,*voice*,*#428*,*#404*,*#408*"
+]
+],
+[
+"conjure_editor_tests",
+[
+"--test-case=*audio*,*sound*,*listener*"
+]
+]
+]
+},
+{
+"name": "audio switch pause",
+"edits": [
+[
+"engine/src/engine/subsystems/audio_subsystem.cpp",
+"        advancing = false;\n        return;",
+"        advancing = false;\n        velocity = math::vec3(0.0f);\n        return;"
+]
+],
+"tests": [
+[
+"conjure_audio_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*audio*,*listener*,*sound*,*voice*,*#428*,*#404*,*#408*"
+]
+],
+[
+"conjure_editor_tests",
+[
+"--test-case=*audio*,*sound*,*listener*"
+]
+]
+]
+},
+{
+"name": "audio switch pause-position",
+"edits": [
+[
+"engine/src/engine/subsystems/audio_subsystem.cpp",
+"        position = drawn;\n        advancing = false;",
+"        advancing = false;"
+]
+],
+"tests": [
+[
+"conjure_audio_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*audio*,*listener*,*sound*,*voice*,*#428*,*#404*,*#408*"
+]
+],
+[
+"conjure_editor_tests",
+[
+"--test-case=*audio*,*sound*,*listener*"
+]
+]
+]
+},
+{
+"name": "audio switch resume",
+"edits": [
+[
+"engine/src/engine/subsystems/audio_subsystem.cpp",
+"        advancing = false;\n        return;",
+"        advancing = true;\n        return;"
+]
+],
+"tests": [
+[
+"conjure_audio_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*audio*,*listener*,*sound*,*voice*,*#428*,*#404*,*#408*"
+]
+],
+[
+"conjure_editor_tests",
+[
+"--test-case=*audio*,*sound*,*listener*"
+]
+]
+]
+},
+{
+"name": "audio group split-pause",
+"edits": [
+[
+"engine/src/audio/audio_engine.cpp",
+"command.moreGroupPauses = moreGroupPauses;",
+"command.moreGroupPauses = moreGroupPauses && !state.groups.effective_paused(groupIndex);"
+]
+],
+"tests": [
+[
+"conjure_audio_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*audio*,*listener*,*sound*,*voice*,*#428*,*#404*,*#408*"
+]
+],
+[
+"conjure_editor_tests",
+[
+"--test-case=*audio*,*sound*,*listener*"
+]
+]
+]
+},
+{
+"name": "audio group split-resume",
+"edits": [
+[
+"engine/src/audio/audio_engine.cpp",
+"command.moreGroupPauses = moreGroupPauses;",
+"command.moreGroupPauses = moreGroupPauses && state.groups.effective_paused(groupIndex);"
+]
+],
+"tests": [
+[
+"conjure_audio_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*audio*,*listener*,*sound*,*voice*,*#428*,*#404*,*#408*"
+]
+],
+[
+"conjure_editor_tests",
+[
+"--test-case=*audio*,*sound*,*listener*"
+]
+]
+]
+},
+{
+"name": "audio group lose-prefix",
+"edits": [
+[
+"engine/src/audio/mixer.cpp",
+"    mGroupPauseFrames.fill(0);",
+"    mPendingGroupPauses = 0;\n    mGroupPauseFrames.fill(0);"
+]
+],
+"tests": [
+[
+"conjure_audio_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*audio*,*listener*,*sound*,*voice*,*#428*,*#404*,*#408*"
+]
+],
+[
+"conjure_editor_tests",
+[
+"--test-case=*audio*,*sound*,*listener*"
+]
+]
+]
+},
+{
+"name": "audio group last-slot",
+"edits": [
+[
+"engine/src/audio/mixer.cpp",
+"mPendingGroupPauses |= u32{1} << command.groupIndex;",
+"mPendingGroupPauses |= (u32{1} << command.groupIndex) & 0x7FFFFFFFu;"
+]
+],
+"tests": [
+[
+"conjure_audio_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*audio*,*listener*,*sound*,*voice*,*#428*,*#404*,*#408*"
+]
+],
+[
+"conjure_editor_tests",
+[
+"--test-case=*audio*,*sound*,*listener*"
+]
+]
+]
+},
+{
+"name": "audio group fade",
+"edits": [
+[
+"engine/src/audio/mixer.cpp",
+"mGroupPauseFrames[index] = command.fadeFrames;",
+"mGroupPauseFrames[index] = index == command.groupIndex ? command.fadeFrames : 0;"
+]
+],
+"tests": [
+[
+"conjure_audio_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*audio*,*listener*,*sound*,*voice*,*#428*,*#404*,*#408*"
+]
+],
+[
+"conjure_editor_tests",
+[
+"--test-case=*audio*,*sound*,*listener*"
+]
+]
+]
+},
+{
+"name": "audio group outside",
+"edits": [
+[
+"engine/src/audio/mixer.cpp",
+"mPendingGroupPauses |= u32{1} << command.groupIndex;",
+"mPendingGroupPauses |= u32{1} << command.groupIndex;\n                if (command.moreGroupPauses && command.payload.flag) {\n                    mPendingGroupPauses |= 1u;\n                }"
+]
+],
+"tests": [
+[
+"conjure_audio_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*audio*,*listener*,*sound*,*voice*,*#428*,*#404*,*#408*"
+]
+],
+[
+"conjure_editor_tests",
+[
+"--test-case=*audio*,*sound*,*listener*"
+]
+]
+]
+},
+{
+"name": "audio group child",
+"edits": [
+[
+"engine/src/audio/mixer.cpp",
+"mPendingGroupPauses |= u32{1} << command.groupIndex;",
+"mPendingGroupPauses |= u32{1} << command.groupIndex;\n                if (command.moreGroupPauses && !command.payload.flag) {\n                    mPendingGroupPauses = 0xFFFFFFFFu;\n                }"
+]
+],
+"tests": [
+[
+"conjure_audio_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*audio*,*listener*,*sound*,*voice*,*#428*,*#404*,*#408*"
+]
+],
+[
+"conjure_editor_tests",
+[
+"--test-case=*audio*,*sound*,*listener*"
+]
+]
+]
+},
+{
+"name": "audio live reserve",
+"edits": [
+[
+"engine/src/audio/stream_slot.cpp",
+"expected, JOB,",
+"expected, 0,"
+]
+],
+"tests": [
+[
+"conjure_audio_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*audio*,*listener*,*sound*,*voice*,*#428*,*#404*,*#408*"
+]
+],
+[
+"conjure_editor_tests",
+[
+"--test-case=*audio*,*sound*,*listener*"
+]
+]
+]
+},
+{
+"name": "audio live return-job",
+"edits": [
+[
+"engine/src/audio/stream_slot.cpp",
+"mWriter.fetch_and(static_cast<u8>(~JOB), std::memory_order_release);",
+"mWriter.fetch_or(JOB, std::memory_order_release);"
+]
+],
+"tests": [
+[
+"conjure_audio_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*audio*,*listener*,*sound*,*voice*,*#428*,*#404*,*#408*"
+]
+],
+[
+"conjure_editor_tests",
+[
+"--test-case=*audio*,*sound*,*listener*"
+]
+]
+]
+},
+{
+"name": "audio live live-prime",
+"edits": [
+[
+"engine/src/audio/stream_slot.cpp",
+"return (!live || idle()) && (ring.available_frames()",
+"static_cast<void>(live);\n    return (ring.available_frames()"
+]
+],
+"tests": [
+[
+"conjure_audio_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*audio*,*listener*,*sound*,*voice*,*#428*,*#404*,*#408*"
+]
+],
+[
+"conjure_editor_tests",
+[
+"--test-case=*audio*,*sound*,*listener*"
+]
+]
+]
+},
+{
+"name": "audio live null-prime",
+"edits": [
+[
+"engine/src/audio/stream_slot.cpp",
+"return (!live || idle()) && (ring.available_frames()",
+"static_cast<void>(live);\n    return idle() && (ring.available_frames()"
+]
+],
+"tests": [
+[
+"conjure_audio_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*audio*,*listener*,*sound*,*voice*,*#428*,*#404*,*#408*"
+]
+],
+[
+"conjure_editor_tests",
+[
+"--test-case=*audio*,*sound*,*listener*"
+]
+]
+]
+},
+{
+"name": "audio live handover",
+"edits": [
+[
+"engine/src/audio/stream_slot.cpp",
+"mWriter.fetch_and(static_cast<u8>(~JOB), std::memory_order_release);",
+"mWriter.store(0, std::memory_order_release);"
+]
+],
+"tests": [
+[
+"conjure_audio_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*audio*,*listener*,*sound*,*voice*,*#428*,*#404*,*#408*"
+]
+],
+[
+"conjure_editor_tests",
+[
+"--test-case=*audio*,*sound*,*listener*"
+]
+]
+]
+},
+{
+"name": "audio live withdraw",
+"edits": [
+[
+"engine/src/audio/stream_slot.cpp",
+"static_cast<u8>(~LIVE)",
+"static_cast<u8>(~(LIVE | FILLING))"
+]
+],
+"tests": [
+[
+"conjure_audio_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*audio*,*listener*,*sound*,*voice*,*#428*,*#404*,*#408*"
+]
+],
+[
+"conjure_editor_tests",
+[
+"--test-case=*audio*,*sound*,*listener*"
+]
+]
+]
+},
+{
+"name": "audio live no-refills",
+"edits": [
+[
+"engine/src/audio/stream_slot.cpp",
+"again = decode_chunk() != 0 && ring.free_frames() >= STREAM_CHUNK_FRAMES;",
+"again = false;"
+]
+],
+"tests": [
+[
+"conjure_audio_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*audio*,*listener*,*sound*,*voice*,*#428*,*#404*,*#408*"
+]
+],
+[
+"conjure_editor_tests",
+[
+"--test-case=*audio*,*sound*,*listener*"
+]
+]
+]
+},
+{
+"name": "audio live short-loop",
+"edits": [
+[
+"engine/src/audio/stream_slot.cpp",
+"again = decode_chunk() != 0 && ring.free_frames() >= STREAM_CHUNK_FRAMES;",
+"static_cast<void>(decode_chunk());"
+]
+],
+"tests": [
+[
+"conjure_audio_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*audio*,*listener*,*sound*,*voice*,*#428*,*#404*,*#408*"
+]
+],
+[
+"conjure_editor_tests",
+[
+"--test-case=*audio*,*sound*,*listener*"
+]
+]
+]
+},
+{
+"name": "audio live interval",
+"edits": [
+[
+"engine/src/audio/stream_refills.h",
+"SCAN_INTERVAL_MS = 10;",
+"SCAN_INTERVAL_MS = 1000;"
+]
+],
+"tests": [
+[
+"conjure_audio_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*audio*,*listener*,*sound*,*voice*,*#428*,*#404*,*#408*"
+]
+],
+[
+"conjure_editor_tests",
+[
+"--test-case=*audio*,*sound*,*listener*"
+]
+]
+]
+},
+{
+"name": "audio live close",
+"edits": [
+[
+"engine/src/audio/stream_refills.h",
+"                for (stream_slot &stream : mStreams) {\n                    stream.withdraw_refills();\n                }\n",
+""
+]
+],
+"tests": [
+[
+"conjure_audio_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*audio*,*listener*,*sound*,*voice*,*#428*,*#404*,*#408*"
+]
+],
+[
+"conjure_editor_tests",
+[
+"--test-case=*audio*,*sound*,*listener*"
+]
+]
+]
+},
+{
+"name": "audio live restart",
+"edits": [
+[
+"engine/src/audio/device_restart.h",
+"return device.start(desc);",
+"if (activeMixer != nullptr) {\n            return {};\n        }\n        return device.start(desc);"
+]
+],
+"tests": [
+[
+"conjure_audio_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*audio*,*listener*,*sound*,*voice*,*#428*,*#404*,*#408*"
+]
+],
+[
+"conjure_editor_tests",
+[
+"--test-case=*audio*,*sound*,*listener*"
+]
+]
+]
+},
+{
+"name": "audio attach attach-play",
+"edits": [
+[
+"engine/src/audio/audio_engine.cpp",
+"        if (slot.stream != nullptr && state.refills) {\n            state.refills->attach(*slot.stream);\n        }\n",
+""
+]
+],
+"tests": [
+[
+"conjure_audio_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*audio*,*listener*,*sound*,*voice*,*#428*,*#404*,*#408*"
+]
+],
+[
+"conjure_editor_tests",
+[
+"--test-case=*audio*,*sound*,*listener*"
+]
+]
+]
+},
+{
+"name": "audio attach attach-seek",
+"edits": [
+[
+"engine/src/audio/audio_engine.cpp",
+"                if (state.refills) {\n                    state.refills->attach(stream);\n                }\n",
+""
+]
+],
+"tests": [
+[
+"conjure_audio_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*audio*,*listener*,*sound*,*voice*,*#428*,*#404*,*#408*"
+]
+],
+[
+"conjure_editor_tests",
+[
+"--test-case=*audio*,*sound*,*listener*"
+]
+]
+]
+},
+{
+"name": "audio attach attach-device",
+"edits": [
+[
+"engine/src/audio/audio_engine.cpp",
+"                state.refills->attach(*slot.stream);",
+"                static_cast<void>(slot.stream);"
+]
+],
+"tests": [
+[
+"conjure_audio_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*audio*,*listener*,*sound*,*voice*,*#428*,*#404*,*#408*"
+]
+],
+[
+"conjure_editor_tests",
+[
+"--test-case=*audio*,*sound*,*listener*"
+]
+]
+]
+},
+{
+"name": "audio wav declaration",
+"edits": [
+[
+"engine/src/audio/decoder_impl.cpp",
+"                if (length == 0) {\n                    // A zero count would invalidate a previously loadable streamed clip. Keep the\n                    // declaration in its metadata while refusing seeks beyond frame zero.\n                    length = declared;\n                }\n",
+"                length = declared;\n"
+]
+],
+"tests": [
+[
+"conjure_audio_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*audio*,*listener*,*sound*,*voice*,*#428*,*#404*,*#408*"
+]
+],
+[
+"conjure_editor_tests",
+[
+"--test-case=*audio*,*sound*,*listener*"
+]
+]
+]
+},
+{
+"name": "audio wav stream",
+"edits": [
+[
+"engine/src/audio/decoder_impl.cpp",
+"if (mInfo.frameCount == 0) {",
+"if (mInfo.frameCount == 0 || (opened->heldFrames && knownFrameCount > 0)) {"
+]
+],
+"tests": [
+[
+"conjure_audio_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*audio*,*listener*,*sound*,*voice*,*#428*,*#404*,*#408*"
+]
+],
+[
+"conjure_editor_tests",
+[
+"--test-case=*audio*,*sound*,*listener*"
+]
+]
+]
+},
+{
+"name": "audio wav empty",
+"edits": [
+[
+"engine/src/audio/decoder_impl.cpp",
+"                if (length == 0) {\n                    // A zero count would invalidate a previously loadable streamed clip. Keep the\n                    // declaration in its metadata while refusing seeks beyond frame zero.\n                    length = declared;\n                }\n",
+""
+]
+],
+"tests": [
+[
+"conjure_audio_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*audio*,*listener*,*sound*,*voice*,*#428*,*#404*,*#408*"
+]
+],
+[
+"conjure_editor_tests",
+[
+"--test-case=*audio*,*sound*,*listener*"
+]
+]
+]
+},
+{
+"name": "audio wav seek",
+"edits": [
+[
+"engine/src/audio/decoder_impl.cpp",
+"opened->heldFrames = probed.value().heldFrames;",
+"opened->heldFrames.reset();"
+]
+],
+"tests": [
+[
+"conjure_audio_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*audio*,*listener*,*sound*,*voice*,*#428*,*#404*,*#408*"
+]
+],
+[
+"conjure_editor_tests",
+[
+"--test-case=*audio*,*sound*,*listener*"
+]
+]
+]
+},
+{
+"name": "audio wav cached",
+"edits": [
+[
+"engine/src/audio/clip_asset.cpp",
+"clip.info.frameCount = probed.frameCount;",
+"clip.info.frameCount = header.frameCount;"
+]
+],
+"tests": [
+[
+"conjure_audio_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*audio*,*listener*,*sound*,*voice*,*#428*,*#404*,*#408*"
+]
+],
+[
+"conjure_editor_tests",
+[
+"--test-case=*audio*,*sound*,*listener*"
+]
+]
+]
+},
+{
+"name": "audio wav voice",
+"edits": [
+[
+"engine/src/audio/audio_engine.cpp",
+"slot.info.clipFrames = stream->clipFrames;",
+"slot.info.clipFrames = clip.info.frameCount;"
+]
+],
+"tests": [
+[
+"conjure_audio_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*audio*,*listener*,*sound*,*voice*,*#428*,*#404*,*#408*"
+]
+],
+[
+"conjure_editor_tests",
+[
+"--test-case=*audio*,*sound*,*listener*"
+]
+]
+]
+},
+{
+"name": "audio wav loop",
+"edits": [
+[
+"engine/src/audio/audio_engine.cpp",
+"slot.clipFrames = stream->clipFrames;",
+"slot.clipFrames = clip.info.frameCount;"
+]
+],
+"tests": [
+[
+"conjure_audio_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*audio*,*listener*,*sound*,*voice*,*#428*,*#404*,*#408*"
+]
+],
+[
+"conjure_editor_tests",
+[
+"--test-case=*audio*,*sound*,*listener*"
+]
+]
+]
+},
+{
+"name": "audio wav refused",
+"edits": [
+[
+"engine/src/audio/stream_slot.cpp",
+"        if (!decoder.seek(seekTarget).has_value()) {\n            if (seekAtStart) {\n                CONJURE_LOG_WARN(\n                  LOG_AUDIO,\n                  \"streamed voice could not seek to its start; playing from the beginning\"\n                );\n            } else {\n                CONJURE_LOG_WARN(\n                  LOG_AUDIO,\n                  \"streamed voice seek to frame {} failed; continuing from frame {}\",\n                  seekRequested,\n                  decoder.position()\n                );\n            }\n        }\n        // Where the next decoded chunk starts, whether or not the seek landed: the frame the voice starts or\n        // resumes at, and the cursor it reports, must match the audio.\n        decoderStart = decoder.position();",
+"        static_cast<void>(decoder.seek(seekTarget));\n        decoderStart = seekTarget;"
+]
+],
+"tests": [
+[
+"conjure_audio_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*audio*,*listener*,*sound*,*voice*,*#428*,*#404*,*#408*"
+]
+],
+[
+"conjure_editor_tests",
+[
+"--test-case=*audio*,*sound*,*listener*"
+]
+]
+]
+},
+{
+"name": "audio wav resume",
+"edits": [
+[
+"engine/src/audio/stream_slot.cpp",
+"decoderStart = decoder.position();",
+"decoderStart = seekTarget;"
+]
+],
+"tests": [
+[
+"conjure_audio_tests",
+[]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*audio*,*listener*,*sound*,*voice*,*#428*,*#404*,*#408*"
+]
+],
+[
+"conjure_editor_tests",
+[
+"--test-case=*audio*,*sound*,*listener*"
+]
+]
+]
+},
+{
+"name": "switch 1 the pair is not checked for room",
+"edits": [
+[
+"engine/src/ecs/component_registry.cpp",
+"    if (firstFreeId >= MAX_COMPONENTS) {",
+"    if (!true && firstFreeId >= MAX_COMPONENTS) {"
+]
+],
+"tests": [
+[
+"conjure_ecs_tests",
+[
+"--test-case=*component switch - a type and its off tag are refused together*"
+]
+]
+]
+},
+{
+"name": "switch 2 a tag may be switchable",
+"edits": [
+[
+"engine/src/ecs/component_registry.cpp",
+"    if (info.is_switchable() && (info.is_tag() || info.is_transient())) {",
+"    if (!true && info.is_switchable() && (info.is_tag() || info.is_transient())) {"
+]
+],
+"tests": [
+[
+"conjure_ecs_tests",
+[
+"--test-case=*component switch - what cannot be switched*"
+]
+]
+]
+},
+{
+"name": "switch 3 a taken tag name is not seen",
+"edits": [
+[
+"engine/src/ecs/component_registry.cpp",
+"    if (mByName.contains(tagName)) {",
+"    if (!true && mByName.contains(tagName)) {"
+]
+],
+"tests": [
+[
+"conjure_ecs_tests",
+[
+"--test-case=*component switch - what cannot be switched*"
+]
+]
+]
+},
+{
+"name": "switch 4 a redefined type forgets its tag",
+"edits": [
+[
+"engine/src/ecs/component_registry.cpp",
+"    replacement.offTag = info(id).offTag;\n",
+"    if (!true) {\n        replacement.offTag = info(id).offTag;\n    }\n"
+]
+],
+"tests": [
+[
+"conjure_ecs_tests",
+[
+"--test-case=*component switch - a redefined type gains and loses*"
+]
+]
+]
+},
+{
+"name": "switch 5 'with' takes held for on",
+"edits": [
+[
+"engine/src/ecs/query.cpp",
+"mDesc.includeSwitchedOff ? held : active;",
+"(true || mDesc.includeSwitchedOff) ? held : active;"
+]
+],
+"tests": [
+[
+"conjure_ecs_tests",
+[
+"--test-case=*component switch - a view skips an entity whose component is off*"
+]
+],
+[
+"conjure_ecs_tests",
+[
+"--test-case=*component switch - a changed filter sees*"
+]
+]
+],
+"every": true
+},
+{
+"name": "switch 6 'without' lets an off component through",
+"edits": [
+[
+"engine/src/ecs/query.cpp",
+"!held.contains_any(mDesc.without)",
+"!(true ? active : held).contains_any(mDesc.without)"
+]
+],
+"tests": [
+[
+"conjure_ecs_tests",
+[
+"--test-case=*component switch - an add-where-missing loop*"
+]
+]
+]
+},
+{
+"name": "switch 7 'withoutEnabled' is ignored",
+"edits": [
+[
+"engine/src/ecs/query.cpp",
+"          !active.contains_any(mDesc.withoutEnabled)) {",
+"          (true || !active.contains_any(mDesc.withoutEnabled))) {"
+]
+],
+"tests": [
+[
+"conjure_ecs_tests",
+[
+"--test-case=*component switch - a view skips an entity whose component is off*"
+]
+]
+]
+},
+{
+"name": "switch 8 a chunk shows the off column",
+"edits": [
+[
+"engine/src/ecs/chunk_view.cpp",
+"    if (!mIncludesSwitchedOff && !mArchetype->is_enabled(id)) {",
+"    if (!true && !mIncludesSwitchedOff && !mArchetype->is_enabled(id)) {"
+]
+],
+"tests": [
+[
+"conjure_ecs_tests",
+[
+"--test-case=*component switch - a chunk view does not show an off column*"
+]
+]
+]
+},
+{
+"name": "switch 9 a chunk says it has an off component",
+"edits": [
+[
+"engine/src/ecs/chunk_view.cpp",
+"    return mIncludesSwitchedOff ? mArchetype->has(id)",
+"    return (true || mIncludesSwitchedOff) ? mArchetype->has(id)"
+]
+],
+"tests": [
+[
+"conjure_ecs_tests",
+[
+"--test-case=*component switch - a chunk view does not show an off column*"
+]
+]
+]
+},
+{
+"name": "switch 10 the parallel path forgets including_off",
+"edits": [
+[
+"engine/src/ecs/system.cpp",
+"    const bool includesSwitchedOff = target.desc().includeSwitchedOff;",
+"    const bool includesSwitchedOff = !true && target.desc().includeSwitchedOff;"
+]
+],
+"tests": [
+[
+"conjure_ecs_tests",
+[
+"--test-case=*component switch - including_off visits every holder*"
+]
+]
+]
+},
+{
+"name": "switch 11 switching off tells nobody",
+"edits": [
+[
+"engine/src/ecs/world_structural.cpp",
+"    const component_mask removed = source.active_mask() & ~destination.active_mask();",
+"    const component_mask removed = true ? source.mask() & ~destination.mask()\n                                       : source.active_mask() & ~destination.active_mask();"
+]
+],
+"tests": [
+[
+"conjure_ecs_tests",
+[
+"--test-case=*component switch - observers hear off as REMOVED*"
+]
+]
+]
+},
+{
+"name": "switch 12 switching on tells nobody",
+"edits": [
+[
+"engine/src/ecs/world_structural.cpp",
+"    if (moved.has_value()) {\n        fire_added(target, added);",
+"    if (!true && moved.has_value()) {\n        fire_added(target, added);"
+]
+],
+"tests": [
+[
+"conjure_ecs_tests",
+[
+"--test-case=*component switch - observers hear off as REMOVED*"
+]
+]
+]
+},
+{
+"name": "switch 13 destroying says REMOVED for an off component",
+"edits": [
+[
+"engine/src/ecs/world_structural.cpp",
+"        fire_removed(target, owner.active_mask());",
+"        fire_removed(target, true ? owner.mask() : owner.active_mask());"
+]
+],
+"tests": [
+[
+"conjure_ecs_tests",
+[
+"--test-case=*component switch - observers hear off as REMOVED*"
+]
+]
+]
+},
+{
+"name": "switch 14 a flush announces from the held masks",
+"edits": [
+[
+"engine/src/ecs/world_structural.cpp",
+"            added = target.value()->active_mask() & ~currentActive;",
+"            added = true ? target.value()->mask() & ~currentMask : target.value()->active_mask() & ~currentActive;"
+]
+],
+"tests": [
+[
+"conjure_ecs_tests",
+[
+"--test-case=*component switch - observers hear off as REMOVED*"
+]
+]
+]
+},
+{
+"name": "switch 15 create_entity announces an off component",
+"edits": [
+[
+"engine/src/ecs/world_structural.cpp",
+"    fire_added(created, target->active_mask());",
+"    fire_added(created, true ? target->mask() : target->active_mask());"
+]
+],
+"tests": [
+[
+"conjure_ecs_tests",
+[
+"--test-case=*component switch - what is created off is not announced*"
+]
+]
+]
+},
+{
+"name": "switch 16 create_entities announces an off component",
+"edits": [
+[
+"engine/src/ecs/world_structural.cpp",
+"        fire_added(value, target->active_mask());",
+"        fire_added(value, true ? target->mask() : target->active_mask());"
+]
+],
+"tests": [
+[
+"conjure_ecs_tests",
+[
+"--test-case=*component switch - what is created off is not announced*"
+]
+]
+]
+},
+{
+"name": "switch 17 a flush announces a new entity's off component",
+"edits": [
+[
+"engine/src/ecs/world_structural.cpp",
+"            added = target.value()->active_mask();\n",
+"            added = true ? target.value()->mask() : target.value()->active_mask();\n"
+]
+],
+"tests": [
+[
+"conjure_ecs_tests",
+[
+"--test-case=*component switch - what is created off is not announced*"
+]
+]
+]
+},
+{
+"name": "switch 18 instantiate announces an off component",
+"edits": [
+[
+"engine/src/ecs/world_archive.cpp",
+"targets[entry]->active_mask());",
+"true ? entries[entry].mask : targets[entry]->active_mask());"
+]
+],
+"tests": [
+[
+"conjure_ecs_tests",
+[
+"--test-case=*component switch - what is created off is not announced*"
+]
+]
+]
+},
+{
+"name": "switch 19 a buffered remove leaves the switch",
+"edits": [
+[
+"engine/src/ecs/world_structural.cpp",
+"                if (offTag.is_valid()) {",
+"                if (!true && offTag.is_valid()) {"
+]
+],
+"tests": [
+[
+"conjure_ecs_tests",
+[
+"--test-case=*component switch - a component that is added is on*"
+]
+]
+]
+},
+{
+"name": "switch 20 a lone off tag stays",
+"edits": [
+[
+"engine/src/ecs/world.cpp",
+"    if (tidy != mask) {",
+"    if (!true && tidy != mask) {"
+]
+],
+"tests": [
+[
+"conjure_ecs_tests",
+[
+"--test-case=*component switch - no off tag stays without its component*"
+]
+],
+[
+"conjure_ecs_tests",
+[
+"--test-case=*component switch - random operations agree with a model*"
+]
+]
+],
+"every": true
+},
+{
+"name": "switch 22 a lost switch leaves things off",
+"edits": [
+[
+"engine/src/ecs/component_registry.cpp",
+"        if (switchLost) {\n",
+"        if (!true && switchLost) {\n"
+]
+],
+"tests": [
+[
+"conjure_ecs_tests",
+[
+"--test-case=*component switch - rebind_ops gives a type its switch*"
+]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*ecs_module_consumer - a reload keeps a component off*"
+]
+]
+],
+"every": true
+},
+{
+"name": "switch 24 a type arrives before its tag",
+"edits": [
+[
+"engine/src/ecs/component_registry.cpp",
+"            if (added == 2) {\n",
+"            if (true) {\n                mCount.store(count + 1, std::memory_order_release);\n            }\n            if (added == 2) {\n"
+]
+],
+"tests": [
+[
+"conjure_ecs_tests",
+[
+"--test-case=*component switch - descriptions are read while types register*"
+]
+]
+]
+},
+{
+"name": "switch 25 the off key is read in file order",
+"edits": [
+[
+"engine/src/ecs/serialization.cpp",
+"                offKeys.push_back(member);\n                continue;\n",
+"                if (!true || entry.mask.test(registry.find(core::string_id(switched_name(registry, member.key))))) {\n                    offKeys.push_back(member);\n                }\n                continue;\n"
+]
+],
+"tests": [
+[
+"conjure_ecs_tests",
+[
+"--test-case=*component switch archive - the off key may stand before*"
+]
+]
+]
+},
+{
+"name": "switch 26 an unknown type's off key is dropped",
+"edits": [
+[
+"engine/src/ecs/serialization.cpp",
+"            if (preserved) {\n",
+"            if (!true && preserved) {\n"
+]
+],
+"tests": [
+[
+"conjure_ecs_tests",
+[
+"--test-case=*component switch archive - a component of an unknown type stays off*"
+]
+],
+[
+"conjure_ecs_tests",
+[
+"--test-case=*component switch archive - a component whose module is not loaded*"
+]
+]
+],
+"every": true
+},
+{
+"name": "switch 28 a stray off key is kept",
+"edits": [
+[
+"engine/src/ecs/serialization.cpp",
+"!entry.mask.test(type) || !registry.info(type).is_switchable()) {",
+"(!true && !entry.mask.test(type)) || !registry.info(type).is_switchable()) {"
+]
+],
+"tests": [
+[
+"conjure_ecs_tests",
+[
+"--test-case=*component switch archive - an off key without a component*"
+]
+]
+]
+},
+{
+"name": "switch 29 an off key listed twice passes",
+"edits": [
+[
+"engine/src/ecs/serialization.cpp",
+"            if (entry.mask.test(tag)) {\n",
+"            if (!true && entry.mask.test(tag)) {\n"
+]
+],
+"tests": [
+[
+"conjure_ecs_tests",
+[
+"--test-case=*component switch archive - an off key listed twice*"
+]
+]
+]
+},
+{
+"name": "switch 30 a preserved off key goes beside a live component",
+"edits": [
+[
+"engine/src/ecs/serialization.cpp",
+"                if (!switched.empty() && !writes_preserved(",
+"                if (!true && !switched.empty() && !writes_preserved("
+]
+],
+"tests": [
+[
+"conjure_ecs_tests",
+[
+"--test-case=*component switch archive - a preserved off key does not switch off*"
+]
+]
+]
+},
+{
+"name": "switch 31 without_components leaves the off tag",
+"edits": [
+[
+"engine/src/ecs/entity_archive.cpp",
+"            if (mRegistry->info(id).offTag.is_valid()) {",
+"            if (!true && mRegistry->info(id).offTag.is_valid()) {"
+]
+],
+"tests": [
+[
+"conjure_ecs_tests",
+[
+"--test-case=*component switch archive - without_components takes the off tag*"
+]
+]
+]
+},
+{
+"name": "switch 32 a scene's off key is dropped",
+"edits": [
+[
+"engine/src/ecs/serialization.cpp",
+"        for (const core::json::member &member : offKeys) {\n",
+"        for (const core::json::member &member : offKeys) {\n            if (true) {\n                continue;\n            }\n"
+]
+],
+"tests": [
+[
+"conjure_scene_tests",
+[
+"--test-case=*scene_serializer - a switched off component stays off*"
+]
+],
+[
+"conjure_ecs_tests",
+[
+"--test-case=*component switch archive - on and off survive*"
+]
+]
+],
+"every": true
+},
+{
+"name": "switch 33 the off tag shows in the editor",
+"edits": [
+[
+"engine/src/ecs/component_registry.cpp",
+"    tag.flags = component_flags::TAG | component_flags::TRIVIAL | component_flags::EDITOR_HIDDEN;",
+"    tag.flags = component_flags::TAG | component_flags::TRIVIAL | component_flags::EDITOR_HIDDEN;\n    if (true) {\n        tag.flags = component_flags::TAG | component_flags::TRIVIAL;\n    }"
+]
+],
+"tests": [
+[
+"conjure_ecs_tests",
+[
+"--test-case=*component switch - registering a switchable type*"
+]
+]
+]
+},
+{
+"name": "switch 34 switching what isn't there answers success",
+"edits": [
+[
+"engine/src/ecs/world_structural.cpp",
+"    if (!record->owner->has(id)) {\n        return core::make_error(\n          ecs_error::COMPONENT_NOT_PRESENT,\n          \"set_component_enabled of",
+"    if (!true && !record->owner->has(id)) {\n        return core::make_error(\n          ecs_error::COMPONENT_NOT_PRESENT,\n          \"set_component_enabled of"
+]
+],
+"tests": [
+[
+"conjure_ecs_tests",
+[
+"--test-case=*component switch - switching keeps the value*"
+]
+]
+]
+},
+{
+"name": "switch 37 a renderer type is not switchable",
+"edits": [
+[
+"engine/src/engine/subsystems/renderer_subsystem.cpp",
+"register_component<renderer::post_process_component>(SWITCHABLE)",
+"register_component<renderer::post_process_component>(true ? ecs::component_flags::NONE : SWITCHABLE)"
+]
+],
+"tests": [
+[
+"conjure_engine_tests",
+[
+"--test-case=*renderer_subsystem - each renderer component can be switched off*"
+]
+]
+]
+},
+{
+"name": "switch 38 a mesh renderer that is off loses its bounds",
+"edits": [
+[
+"engine/src/engine/subsystems/renderer_subsystem.cpp",
+"              const renderer::mesh_asset *mesh = meshRenderer.mesh.get();\n              if (mesh == nullptr || !mesh->bounds().is_valid()) {\n",
+"              if (true && !context.world().is_component_enabled(\n                    entity, context.world().registry().id_of<renderer::mesh_renderer_component>())) {\n                  return;\n              }\n              const renderer::mesh_asset *mesh = meshRenderer.mesh.get();\n              if (mesh == nullptr || !mesh->bounds().is_valid()) {\n"
+]
+],
+"tests": [
+[
+"conjure_engine_tests",
+[
+"--test-case=*renderer_subsystem - a mesh renderer that is switched off keeps the bounds*"
+]
+]
+]
+},
+{
+"name": "switch 39 a camera that is off is the main camera",
+"edits": [
+[
+"engine/src/engine/main_camera.cpp",
+"archetype->is_enabled(cameraId) && archetype->has(transformId)",
+"(true ? archetype->has(cameraId) : archetype->is_enabled(cameraId)) && archetype->has(transformId)"
+]
+],
+"tests": [
+[
+"conjure_engine_tests",
+[
+"--test-case=*find_main_camera - disabled, inactive and untransformed*"
+]
+]
+]
+},
+{
+"name": "switch 40 a post process that is off overrides, in C#",
+"edits": [
+[
+"engine/src/bindings/entries_render.cpp",
+"readOnly.is_component_enabled(cameraEntity, overridesId)",
+"true ? readOnly.has_raw(cameraEntity, overridesId) : readOnly.is_component_enabled(cameraEntity, overridesId)"
+]
+],
+"tests": [
+[
+"conjure_bindings_tests",
+[
+"--test-case=*render_resolve_settings - a component that is switched off*"
+]
+]
+]
+},
+{
+"name": "switch 41 a post process that is off overrides, in the command",
+"edits": [
+[
+"engine/src/editor/core/commands/commands_render.cpp",
+"world.is_component_enabled(entity, overridesId)",
+"true ? world.has_raw(entity, overridesId) : world.is_component_enabled(entity, overridesId)"
+]
+],
+"tests": [
+[
+"conjure_editor_tests",
+[
+"--test-case=*render.resolved_settings - a component that is switched off*"
+]
+]
+]
+},
+{
+"name": "switch 42 a post process that is off overrides, in the Game panel",
+"edits": [
+[
+"engine/src/editor/core/scene_view.cpp",
+"if (!world.is_component_enabled(entity, id)) {",
+"if (true ? !world.has_raw(entity, id) : !world.is_component_enabled(entity, id)) {"
+]
+],
+"tests": [
+[
+"conjure_editor_tests",
+[
+"--test-case=*game_camera - follows the switches*"
+]
+]
+]
+},
+{
+"name": "switch 43 an audio type is not switchable",
+"edits": [
+[
+"engine/src/engine/subsystems/audio_subsystem.cpp",
+"register_component<audio::audio_listener>(SWITCHABLE)",
+"register_component<audio::audio_listener>(true ? ecs::component_flags::NONE : SWITCHABLE)"
+]
+],
+"tests": [
+[
+"conjure_engine_tests",
+[
+"--test-case=*audio_subsystem - sources and listeners can be switched off*"
+]
+]
+]
+},
+{
+"name": "switch 44 the observer leaves the value of the source",
+"edits": [
+[
+"engine/src/engine/subsystems/audio_subsystem.cpp",
+"(target); switchedOff != nullptr) {",
+"(target); false && switchedOff != nullptr) {"
+]
+],
+"tests": [
+[
+"conjure_engine_tests",
+[
+"--test-case=*audio_subsystem - off and on in one frame*"
+]
+]
+]
+},
+{
+"name": "switch 45 a request to play stays for later",
+"edits": [
+[
+"engine/src/engine/subsystems/audio_subsystem.cpp",
+"    release_voice_of(entity);\n    source.handle = {};\n    source.isPlaying = false;\n    source.playbackRequest = audio::audio_playback_request::NONE;\n",
+"    release_voice_of(entity);\n    source.handle = {};\n    source.isPlaying = false;\n    if (!true) {\n        source.playbackRequest = audio::audio_playback_request::NONE;\n    }\n"
+]
+],
+"tests": [
+[
+"conjure_engine_tests",
+[
+"--test-case=*audio_subsystem - play on a source that is off does nothing*"
+]
+]
+]
+},
+{
+"name": "switch 46 a dropped request says nothing",
+"edits": [
+[
+"engine/src/engine/subsystems/audio_subsystem.cpp",
+"        if (!said) {\n            said = true;",
+"        if (!true && !said) {\n            said = true;"
+]
+],
+"tests": [
+[
+"conjure_engine_tests",
+[
+"--test-case=*audio_subsystem - play on a source that is off does nothing*"
+]
+]
+]
+},
+{
+"name": "switch 47 every dropped request is told",
+"edits": [
+[
+"engine/src/engine/subsystems/audio_subsystem.cpp",
+"        bool &said = entityOff ? told.entity : told.source;\n",
+"        bool &said = entityOff ? told.entity : told.source;\n        if (true) {\n            said = false;\n        }\n"
+]
+],
+"tests": [
+[
+"conjure_engine_tests",
+[
+"--test-case=*audio_subsystem - play on a source that is off is told once*"
+]
+]
+]
+},
+{
+"name": "switch 48 it stays told when the source was on",
+"edits": [
+[
+"engine/src/engine/subsystems/audio_subsystem.cpp",
+"                      told->second.source = false;",
+"                      told->second.source = true;"
+]
+],
+"tests": [
+[
+"conjure_engine_tests",
+[
+"--test-case=*audio_subsystem - play on a source that is off is told once*"
+]
+]
+]
+},
+{
+"name": "switch 49 a listener that is off hears",
+"edits": [
+[
+"engine/src/engine/subsystems/audio_subsystem.cpp",
+"chunk.is_enabled(listenerId) && !holds_entities_off(chunk, *mServices->components);",
+"(true || chunk.is_enabled(listenerId)) && !holds_entities_off(chunk, *mServices->components);"
+]
+],
+"tests": [
+[
+"conjure_engine_tests",
+[
+"--test-case=*audio_subsystem - the first listener that is on hears*"
+]
+]
+]
+},
+{
+"name": "switch 50 no listener that is on, and still sound",
+"edits": [
+[
+"engine/src/engine/subsystems/audio_subsystem.cpp",
+"        silent.gain = 0.0f;\n",
+"        silent.gain = true ? silent.gain : 0.0f;\n"
+]
+],
+"tests": [
+[
+"conjure_engine_tests",
+[
+"--test-case=*audio_subsystem - nothing is heard while there are listeners*"
+]
+]
+]
+},
+{
+"name": "switch 51 a listener whose active is false is on",
+"edits": [
+[
+"engine/src/engine/subsystems/audio_subsystem.cpp",
+"              if (!listeners[row].active) {",
+"              if (!true && !listeners[row].active) {"
+]
+],
+"tests": [
+[
+"conjure_engine_tests",
+[
+"--test-case=*audio_subsystem - a listener whose 'active' is false*"
+]
+]
+]
+},
+{
+"name": "switch 52 the silence outlives the last listener",
+"edits": [
+[
+"engine/src/engine/subsystems/audio_subsystem.cpp",
+"        if (!mStats.listenerSeen && mBeforeSilence.has_value()) {",
+"        if (!true && !mStats.listenerSeen && mBeforeSilence.has_value()) {"
+]
+],
+"tests": [
+[
+"conjure_engine_tests",
+[
+"--test-case=*audio_subsystem - nothing is heard while there are listeners*"
+]
+]
+]
+},
+{
+"name": "switch 53 the silence is told every frame",
+"edits": [
+[
+"engine/src/engine/subsystems/audio_subsystem.cpp",
+"    if (!mSilenceTold) {\n",
+"    if (true || !mSilenceTold) {\n"
+]
+],
+"tests": [
+[
+"conjure_engine_tests",
+[
+"--test-case=*audio_subsystem - the silence is told once*"
+]
+]
+]
+},
+{
+"name": "switch 54 the silence is told while editing",
+"edits": [
+[
+"engine/src/engine/subsystems/audio_subsystem.cpp",
+"    if (held) {\n        mSilenceTold",
+"    if (!true && held) {\n        mSilenceTold"
+]
+],
+"tests": [
+[
+"conjure_engine_tests",
+[
+"--test-case=*audio_subsystem - the silence is told once*"
+]
+]
+]
+},
+{
+"name": "switch 55 the entity and its source share one line",
+"edits": [
+[
+"engine/src/engine/subsystems/audio_subsystem.cpp",
+"        told_off &told = mToldOff[entity];\n",
+"        told_off &told = mToldOff[entity];\n        if (true && (told.entity || told.source)) {\n            told.entity = true;\n            told.source = true;\n        }\n"
+]
+],
+"tests": [
+[
+"conjure_engine_tests",
+[
+"--test-case=*regression - #428 play on a source whose entity is off is told once*"
+]
+]
+]
+},
+{
+"name": "switch 56 it stays told when the entity was on",
+"edits": [
+[
+"engine/src/engine/subsystems/audio_subsystem.cpp",
+"                      told->second.entity = false;",
+"                      told->second.entity = true;"
+]
+],
+"tests": [
+[
+"conjure_engine_tests",
+[
+"--test-case=*regression - #428 play on a source whose entity is off is told once*"
+]
+]
+]
+},
+{
+"name": "switch 57 the audio does not ask for the entity",
+"edits": [
+[
+"engine/src/engine/subsystems/audio_subsystem.cpp",
+"    [[nodiscard]] bool holds_entities_off(const ecs::chunk_view &chunk, const ecs::component_registry &registry) {\n",
+"    [[nodiscard]] bool holds_entities_off(const ecs::chunk_view &chunk, const ecs::component_registry &registry) {\n        if (true) {\n            return false;\n        }\n"
+]
+],
+"tests": [
+[
+"conjure_engine_tests",
+[
+"--test-case=*regression - #428 a source on an entity that is switched off is silent*"
+]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*regression - #428 a listener on an entity that is switched off*"
+]
+],
+[
+"conjure_engine_tests",
+[
+"--test-case=*regression - #428 a sound comes back only when*"
+]
+]
+],
+"every": true
+},
+{
+"name": "switch 60 a physics type is not switchable",
+"edits": [
+[
+"engine/src/physics/physics_systems.cpp",
+"register_component<physics_material>(SWITCHABLE)",
+"register_component<physics_material>(true ? ecs::component_flags::NONE : SWITCHABLE)"
+]
+],
+"tests": [
+[
+"conjure_physics_tests",
+[
+"--test-case=*switched off - a physics_material that is off*"
+]
+]
+]
+},
+{
+"name": "switch 61 physics reads what is off",
+"edits": [
+[
+"engine/src/physics/physics_world_internal.h",
+"return is_entity_off(target) ? nullptr : std::as_const(*world).get_enabled<ComponentType>(target);",
+"return is_entity_off(target) ? nullptr\n              : true ? std::as_const(*world).get<ComponentType>(target)\n                    : std::as_const(*world).get_enabled<ComponentType>(target);"
+]
+],
+"tests": [
+[
+"conjure_physics_tests",
+[
+"--test-case=*switched off - a moving body stands still*"
+]
+],
+[
+"conjure_physics_tests",
+[
+"--test-case=*switched off - a rigid_body that is off and has no collider*"
+]
+],
+[
+"conjure_physics_tests",
+[
+"--test-case=*switched off - only the colliders that are on*"
+]
+],
+[
+"conjure_physics_tests",
+[
+"--test-case=*switched off - a trigger that is switched off*"
+]
+],
+[
+"conjure_physics_tests",
+[
+"--test-case=*switched off - what sleeps on a collider*"
+]
+],
+[
+"conjure_physics_tests",
+[
+"--test-case=*switched off - a physics_material that is off*"
+]
+],
+[
+"conjure_physics_tests",
+[
+"--test-case=*switched off - the body beside a character*"
+]
+],
+[
+"conjure_physics_tests",
+[
+"--test-case=*switched off - a mesh_collider is solid*"
+]
+],
+[
+"conjure_physics_tests",
+[
+"--test-case=*switched off - what is off before the first push*"
+]
+]
+],
+"every": true
+},
+{
+"name": "switch 70 a collider hides behind one that is off",
+"edits": [
+[
+"engine/src/physics/physics_world.cpp",
+"            colliderDesc.withoutEnabled.set(colliderKinds[earlier]);",
+"            (true ? colliderDesc.without : colliderDesc.withoutEnabled).set(colliderKinds[earlier]);"
+]
+],
+"tests": [
+[
+"conjure_physics_tests",
+[
+"--test-case=*switched off - only the colliders that are on*"
+]
+]
+]
+},
+{
+"name": "switch 71 the pose to be drawn from stays",
+"edits": [
+[
+"engine/src/physics/physics_world_bodies.cpp",
+"            remove_interpolated(target, deferred);\n            rowOfEntity.erase(target);\n            return false;",
+"            if (!true) {\n                remove_interpolated(target, deferred);\n            }\n            rowOfEntity.erase(target);\n            return false;"
+]
+],
+"tests": [
+[
+"conjure_physics_tests",
+[
+"--test-case=*switched off - what is off before the first push*"
+]
+]
+]
+},
+{
+"name": "switch 72 the pull writes a parented body that is off",
+"edits": [
+[
+"engine/src/physics/physics_world_sync.cpp",
+"        rigid_body *body = write_counting<rigid_body>(row.entity);",
+"        rigid_body *body = true ? write<rigid_body>(row.entity) : write_counting<rigid_body>(row.entity);"
+]
+],
+"tests": [
+[
+"conjure_physics_tests",
+[
+"--test-case=*switched off - what is switched off between the push*"
+]
+]
+]
+},
+{
+"name": "switch 73 a call on something that is off goes to physics",
+"edits": [
+[
+"engine/src/bindings/entries_physics.cpp",
+"        if (is_on<ComponentType>(target)) {\n            return true;",
+"        if (true || is_on<ComponentType>(target)) {\n            return true;"
+]
+],
+"tests": [
+[
+"conjure_bindings_tests",
+[
+"--test-case=*physics - what is asked of a component that is switched off*"
+]
+]
+]
+},
+{
+"name": "switch 74 a character that is off stands where it stood",
+"edits": [
+[
+"engine/src/bindings/entries_physics.cpp",
+"    if (!is_on<physics::character_controller>(marshal::to_entity(entity))) {",
+"    if (!true && !is_on<physics::character_controller>(marshal::to_entity(entity))) {"
+]
+],
+"tests": [
+[
+"conjure_bindings_tests",
+[
+"--test-case=*physics - a character that is off stands on nothing*"
+]
+]
+]
+},
+{
+"name": "switch 75 a linear velocity goes to physics",
+"edits": [
+[
+"engine/src/bindings/entries_physics.cpp",
+"    if (!is_on<physics::rigid_body>(marshal::to_entity(entity))) {\n        if (!finite_vec3(*value)) {\n            return refuse_vector(ID, \"value\", *value);\n        }\n        body->linearVelocity",
+"    if (!true && !is_on<physics::rigid_body>(marshal::to_entity(entity))) {\n        if (!finite_vec3(*value)) {\n            return refuse_vector(ID, \"value\", *value);\n        }\n        body->linearVelocity"
+]
+],
+"tests": [
+[
+"conjure_bindings_tests",
+[
+"--test-case=*physics - a velocity set on a rigid_body that is off*"
+]
+]
+]
+},
+{
+"name": "switch 76 an angular velocity goes to physics",
+"edits": [
+[
+"engine/src/bindings/entries_physics.cpp",
+"    if (!is_on<physics::rigid_body>(marshal::to_entity(entity))) {\n        if (!finite_vec3(*value)) {\n            return refuse_vector(ID, \"value\", *value);\n        }\n        body->angularVelocity",
+"    if (!true && !is_on<physics::rigid_body>(marshal::to_entity(entity))) {\n        if (!finite_vec3(*value)) {\n            return refuse_vector(ID, \"value\", *value);\n        }\n        body->angularVelocity"
+]
+],
+"tests": [
+[
+"conjure_bindings_tests",
+[
+"--test-case=*physics - a velocity set on a rigid_body that is off*"
+]
+]
+]
+},
+{
+"name": "switch 77 every dropped call is told",
+"edits": [
+[
+"engine/src/physics/physics_world.cpp",
+"    const bool first = (told & bit) == 0;\n",
+"    const bool first = true || (told & bit) == 0;\n"
+]
+],
+"tests": [
+[
+"conjure_bindings_tests",
+[
+"--test-case=*physics - calls on a component that is off are told once*"
+]
+]
+]
+},
+{
+"name": "switch 78 the rigid_body and the character share one line",
+"edits": [
+[
+"engine/src/physics/physics_world.cpp",
+"    const u32 bit = 1u << static_cast<u32>(part);\n",
+"    const u32 bit = true ? 1u : 1u << static_cast<u32>(part);\n"
+]
+],
+"tests": [
+[
+"conjure_bindings_tests",
+[
+"--test-case=*physics - calls on a component that is off are told once*"
+]
+]
+]
+},
+{
+"name": "switch 79 it stays told when the component was on",
+"edits": [
+[
+"engine/src/physics/physics_world_bodies.cpp",
+"        forget_told_off(target, switched_off_part::RIGID_BODY);",
+"        if (!true) {\n            forget_told_off(target, switched_off_part::RIGID_BODY);\n        }"
+]
+],
+"tests": [
+[
+"conjure_bindings_tests",
+[
+"--test-case=*physics - calls on a component that is off are told once*"
+]
+]
+]
+},
+{
+"name": "switch 80 the overlay walks to what is off",
+"edits": [
+[
+"engine/src/editor/core/overlay_shapes.cpp",
+"            if (!world.is_component_enabled(entity, id)) {",
+"            if (true ? (!id.is_valid() || !world.has_raw(entity, id)) : !world.is_component_enabled(entity, id)) {"
+]
+],
+"tests": [
+[
+"conjure_editor_tests",
+[
+"--test-case=*emit_colliders - a component that is switched off*"
+]
+]
+]
+},
+{
+"name": "switch 81 switching an entity off leaves its body",
+"edits": [
+[
+"engine/src/physics/physics_world_bodies.cpp",
+"    const body_record *row = find_row(target);\n    if (row != nullptr) {\n        if (contactPhase == contact_phase::AFTER_STEP) {",
+"    const body_record *row = find_row(target);\n    if (false && row != nullptr) {\n        if (contactPhase == contact_phase::AFTER_STEP) {"
+]
+],
+"tests": [
+[
+"conjure_physics_tests",
+[
+"--test-case=*regression - #428 an entity that is off has no body*"
+]
+],
+[
+"conjure_physics_tests",
+[
+"--test-case=*regression - #428 a trigger of an entity*"
+]
+],
+[
+"conjure_physics_tests",
+[
+"--test-case=*regression - #428 what sleeps on an entity*"
+]
+],
+[
+"conjure_physics_tests",
+[
+"--test-case=*regression - #428 the character of an entity*"
+]
+],
+[
+"conjure_physics_tests",
+[
+"--test-case=*regression - #428 an entity disabled itself and under*"
+]
+],
+[
+"conjure_physics_tests",
+[
+"--test-case=*regression - #428 entities switched off between*"
+]
+]
+],
+"every": true
+},
+{
+"name": "switch 87 switching an entity on asks for no body",
+"edits": [
+[
+"engine/src/physics/physics_world_bodies.cpp",
+"        // transform, where that body will be.\n        mark_pending_create(target);",
+"        // transform, where that body will be.\n        if (!true) {\n            mark_pending_create(target);\n        }"
+]
+],
+"tests": [
+[
+"conjure_physics_tests",
+[
+"--test-case=*regression - #428 an entity that is off and on before*"
+]
+],
+[
+"conjure_physics_tests",
+[
+"--test-case=*regression - #428 components that change while*"
+]
+],
+[
+"conjure_physics_tests",
+[
+"--test-case=*regression - #428 an entity that is off before the first push*"
+]
+]
+],
+"every": true
+},
+{
+"name": "switch 90 the other tag is taken for a reason to wait",
+"edits": [
+[
+"engine/src/physics/physics_world_bodies.cpp",
+"    if (mask.test(ids.rigidBody) || mask.test(ids.character) || mask.test(ids.box) || mask.test(ids.sphere)\n      || mask.test(ids.capsule) || mask.test(ids.convex) || mask.test(ids.mesh)) {",
+"    if (true && mask.test(ids.disabled) && mask.test(ids.inactive)) {\n        return;\n    }\n    if (mask.test(ids.rigidBody) || mask.test(ids.character) || mask.test(ids.box) || mask.test(ids.sphere)\n      || mask.test(ids.capsule) || mask.test(ids.convex) || mask.test(ids.mesh)) {"
+]
+],
+"tests": [
+[
+"conjure_physics_tests",
+[
+"--test-case=*regression - #428 both tags may leave*"
+]
+]
+]
+},
+{
+"name": "switch 91 a parent that is off is not looked for",
+"edits": [
+[
+"engine/src/physics/physics_world_bodies.cpp",
+"    if (!is_entity_off(target) && has_disabled_parent(target)) {",
+"    if (!true && !is_entity_off(target) && has_disabled_parent(target)) {"
+]
+],
+"tests": [
+[
+"conjure_physics_tests",
+[
+"--test-case=*regression - #428 a child whose tag has not come*"
+]
+],
+[
+"conjure_bindings_tests",
+[
+"--test-case=*regression - #428 a prefab made in a query scope*"
+]
+]
+],
+"every": true
+},
+{
+"name": "switch 93 a call on an entity that is off goes to physics",
+"edits": [
+[
+"engine/src/bindings/entries_physics.cpp",
+"        const ecs::world &entities = *active_world();\n        if (entities.has<scene::disabled>(target)",
+"        const ecs::world &entities = *active_world();\n        if (!entities.is_alive(target) && entities.has<scene::disabled>(target)"
+]
+],
+"tests": [
+[
+"conjure_bindings_tests",
+[
+"--test-case=*regression - #428 what is asked of an entity that is off*"
+]
+]
+]
+},
+{
+"name": "switch 94 it stays told when the entity was on",
+"edits": [
+[
+"engine/src/physics/physics_world_bodies.cpp",
+"        forget_told_off(target, switched_off_part::ENTITY);",
+"        if (!true) {\n            forget_told_off(target, switched_off_part::ENTITY);\n        }"
+]
+],
+"tests": [
+[
+"conjure_bindings_tests",
+[
+"--test-case=*regression - #428 calls on an entity that is off are told once*"
+]
+]
+]
+},
+{
+"name": "switch 95 another tag tells it again",
+"edits": [
+[
+"engine/src/physics/physics_world_bodies.cpp",
+"!(world->has_raw(target, ids.disabled) && world->has_raw(target, ids.inactive))) {",
+"(true || !(world->has_raw(target, ids.disabled) && world->has_raw(target, ids.inactive)))) {"
+]
+],
+"tests": [
+[
+"conjure_bindings_tests",
+[
+"--test-case=*regression - #428 calls on an entity that is off are told once*"
+]
+]
+]
+},
+{
+"name": "rename 332-undo",
+"edits": [
+[
+"engine/src/editor/core/commands/commands_entity.cpp",
+"            outcome.inverse = command_inverse{\"entity.rename\", core::json::object({\n              {\"entity\", guid},\n              {\"name\", previous},\n            })};",
+"            outcome.inverse = command_inverse{\"entity.rename\", core::json::object({\n              {\"entity\", guid},\n              {\"name\", name},\n            })};"
+]
+],
+"tests": [
+[
+"conjure_editor_tests",
+[
+"--test-case=*#332*,*entity.rename*,*random*command*,*hash*"
+]
+]
+]
+},
+{
+"name": "rename 332-redo",
+"edits": [
+[
+"engine/src/editor/core/commands/commands_entity.cpp",
+"            outcome.inverse = command_inverse{\"entity.rename\", core::json::object({\n              {\"entity\", guid},\n              {\"name\", previous},\n            })};",
+"            outcome.inverse = command_inverse{\"entity.rename\", core::json::object({\n              {\"entity\", guid},\n              {\"name\", previous},\n            })};\n            outcome.replay = command_request{\"entity.rename\", outcome.inverse->args};"
+]
+],
+"tests": [
+[
+"conjure_editor_tests",
+[
+"--test-case=*#332*,*entity.rename*,*random*command*,*hash*"
+]
+]
+]
+},
+{
+"name": "rename 332-disconnect",
+"edits": [
+[
+"engine/src/editor/core/editor_context.cpp",
+"            mServer->take_closed(closed);",
+"            closed.clear();"
+]
+],
+"tests": [
+[
+"conjure_editor_tests",
+[
+"--test-case=*#332*,*entity.rename*,*random*command*,*hash*"
+]
+]
+]
+},
+{
+"name": "rename 332-scene.query",
+"edits": [
+[
+"engine/src/editor/core/command_dispatcher.cpp",
+"        return make_ok_response(id, std::move(value.result));",
+"        if (request.command == \"scene.query\") {\n            value.result.set(\"total\", \"invalid\");\n        }\n        return make_ok_response(id, std::move(value.result));"
+]
+],
+"tests": [
+[
+"conjure_editor_tests",
+[
+"--test-case=*#332*,*entity.rename*,*random*command*,*hash*"
+]
+]
+]
+},
+{
+"name": "rename 332-entity.get",
+"edits": [
+[
+"engine/src/editor/core/command_dispatcher.cpp",
+"        return make_ok_response(id, std::move(value.result));",
+"        if (request.command == \"entity.get\") {\n            value.result = core::json::document::array();\n        }\n        return make_ok_response(id, std::move(value.result));"
+]
+],
+"tests": [
+[
+"conjure_editor_tests",
+[
+"--test-case=*#332*,*entity.rename*,*random*command*,*hash*"
+]
+]
+]
+},
+{
+"name": "rename 332-reflection.components",
+"edits": [
+[
+"engine/src/editor/core/command_dispatcher.cpp",
+"        return make_ok_response(id, std::move(value.result));",
+"        if (request.command == \"reflection.components\") {\n            value.result.set(\"components\", false);\n        }\n        return make_ok_response(id, std::move(value.result));"
+]
+],
+"tests": [
+[
+"conjure_editor_tests",
+[
+"--test-case=*#332*,*entity.rename*,*random*command*,*hash*"
+]
+]
+]
+},
+{
+"name": "cursor 335-refusal",
+"edits": [
+[
+"engine/src/platform/glfw/cursor_mode.h",
+"            return changed;\n        }\n        // The first error is already owned by changed. Applying a mode clears GLFW's error record.\n        const core::result<void> restored = apply(effective_cursor_mode(current, shape));\n        if (!restored.has_value()) {\n            return core::make_error(\n              core::error_code::BACKEND_FAILURE,\n              \"Cursor mode change failed ({}), and restoring the previous mode failed ({})\",\n              changed.get_error().message(),\n              restored.get_error().message()\n            );\n        }\n        return changed;\n",
+"            return changed;\n        }\n        return changed;\n"
+]
+],
+"tests": [
+[
+"conjure_platform_tests",
+[]
+]
+]
+},
+{
+"name": "cursor 335-shape",
+"edits": [
+[
+"engine/src/platform/glfw/cursor_mode.h",
+"        }\n        // The first error is already owned by changed. Applying a mode clears GLFW's error record.\n        const core::result<void> restored = apply(effective_cursor_mode(current, shape));\n        if (!restored.has_value()) {\n            return core::make_error(\n",
+"        }\n        // The first error is already owned by changed. Applying a mode clears GLFW's error record.\n        const core::result<void> restored = apply(current);\n        if (!restored.has_value()) {\n            return core::make_error(\n"
+]
+],
+"tests": [
+[
+"conjure_platform_tests",
+[]
+]
+]
+},
+{
+"name": "cursor 335-retry",
+"edits": [
+[
+"engine/src/platform/glfw/cursor_mode.h",
+"        }\n        // The first error is already owned by changed. Applying a mode clears GLFW's error record.\n        const core::result<void> restored = apply(effective_cursor_mode(current, shape));\n        if (!restored.has_value()) {\n            return core::make_error(\n",
+"        }\n        // The first error is already owned by changed. Applying a mode clears GLFW's error record.\n        const core::result<void> restored = apply(effective_cursor_mode(requested, shape));\n        if (!restored.has_value()) {\n            return core::make_error(\n"
+]
+],
+"tests": [
+[
+"conjure_platform_tests",
+[]
+]
+]
+},
+{
+"name": "cursor 335-error",
+"edits": [
+[
+"engine/src/platform/glfw/cursor_mode.h",
+"        // The first error is already owned by changed. Applying a mode clears GLFW's error record.\n        const core::result<void> restored = apply(effective_cursor_mode(current, shape));\n        if (!restored.has_value()) {\n            return core::make_error(\n              core::error_code::BACKEND_FAILURE,\n              \"Cursor mode change failed ({}), and restoring the previous mode failed ({})\",\n              changed.get_error().message(),\n              restored.get_error().message()\n            );\n        }\n        return changed;\n    }\n",
+"        // The first error is already owned by changed. Applying a mode clears GLFW's error record.\n        const core::result<void> restored = apply(effective_cursor_mode(current, shape));\n        static_cast<void>(restored);\n        return changed;\n    }\n"
+]
+],
+"tests": [
+[
+"conjure_platform_tests",
+[]
+]
+]
+},
+{
+"name": "crate carried by the contact alone",
+"edits": [
+[
+"engine/src/physics/physics_world_characters.cpp",
+"if (change.Length() <= friction * weightSpeed) {",
+"if (change.Length() < 0.0f) {"
+]
+],
+"tests": [
+[
+"conjure_physics_tests",
+[
+"--test-case=*#359*,*#361*,*character*"
+]
+]
+]
+},
+{
+"name": "crate carried through a hard start",
+"edits": [
+[
+"engine/src/physics/physics_world_characters.cpp",
+"if (change.Length() <= friction * weightSpeed) {",
+"if (change.Length() >= 0.0f) {"
+]
+],
+"tests": [
+[
+"conjure_physics_tests",
+[
+"--test-case=*#359*,*#361*,*character*"
+]
+]
+]
+},
+{
+"name": "crate slowed by its damping",
+"edits": [
+[
+"engine/src/physics/physics_world_characters.cpp",
+"now * (damping * seconds)",
+"now * (damping * seconds * 0.0f)"
+]
+],
+"tests": [
+[
+"conjure_physics_tests",
+[
+"--test-case=*#359*,*#361*,*character*"
+]
+]
+]
+},
+{
+"name": "crate with two colliders carried twice",
+"edits": [
+[
+"engine/src/physics/physics_world_characters.cpp",
+"!is_rider(contact.mBodyB) && row.can_carry",
+"row.can_carry"
+]
+],
+"tests": [
+[
+"conjure_physics_tests",
+[
+"--test-case=*#359*,*#361*,*character*"
+]
+]
+]
+},
+{
+"name": "inner body ahead of its load",
+"edits": [
+[
+"engine/src/physics/physics_world_characters.cpp",
+"if (!riders.empty() && !along.IsNearZero()) {",
+"if (!riders.empty() && along.IsNearZero()) {"
+]
+],
+"tests": [
+[
+"conjure_physics_tests",
+[
+"--test-case=*#359*,*#361*,*character*"
+]
+]
+]
+},
+{
+"name": "inner body never catches up",
+"edits": [
+[
+"engine/src/physics/physics_world_characters.cpp",
+"        place_inner_body(*physicsSystem, row, row.character->GetPosition());\n",
+""
+]
+],
+"tests": [
+[
+"conjure_physics_tests",
+[
+"--test-case=*#359*,*#361*,*character*"
+]
+]
+]
+},
+{
+"name": "a stopped character keeps its last speed",
+"edits": [
+[
+"engine/src/physics/physics_world_characters.cpp",
+"            row.walkedVelocity = math::vec3(0.0f);\n            continue;",
+"            continue;"
+]
+],
+"tests": [
+[
+"conjure_physics_tests",
+[
+"--test-case=*#359*,*#361*,*character*"
+]
+]
+]
+}
+]
