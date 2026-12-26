@@ -20,6 +20,7 @@
 #include "conjure/ecs/component.h"
 #include "conjure/ecs/component_registry.h"
 #include "conjure/ecs/entity.h"
+#include "conjure/engine/project.h"
 #include "conjure/scene/scene.h"
 
 #include <cstddef>
@@ -35,10 +36,6 @@
 // with INVALID_ARGS messages naming the path, math <-> JSON conversions, entity resolution that fills the
 // invocation's error details, subtree capture and restore for inverses, and the registration entry points
 // of every command group.
-
-namespace conjure::engine {
-    class project;
-}
 
 namespace conjure::editor::support {
 
@@ -678,6 +675,7 @@ namespace conjure::editor::support {
     /// </summary>
     struct project_settings_file {
         core::json::document settings = {};
+        engine::project loaded = {};
         core::json::document inverse = {};
         std::string text = {};
     };
@@ -686,6 +684,14 @@ namespace conjure::editor::support {
     /// Keep raw settings (including extension fields and precise numbers) alongside the project's defaults.
     /// </summary>
     [[nodiscard]] core::json::document project_settings_for_write(
+      const engine::project &project,
+      const core::json::value &raw
+    );
+
+    /// <summary>
+    /// Compare known settings as the project reader sees them and unrecognised members as written.
+    /// </summary>
+    [[nodiscard]] core::json::document project_settings_for_comparison(
       const engine::project &project,
       const core::json::value &raw
     );

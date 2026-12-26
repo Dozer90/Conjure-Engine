@@ -565,8 +565,8 @@ namespace conjure::editor::support {
         /// (touched_render_defaults) is that path, lies beneath it or holds it, so a merge never adds a problem and
         /// never leaves one in a leaf, group or defaults value it sets. A replace (the inverse an undo or an atomic
         /// editor.batch rollback applies, or any client's replace; 'patch' is not looked at) may keep a problem at a
-        /// path the current defaults or editor_context::opened_render_defaults() have one at. Every accepted state's
-        /// problem paths are therefore among the opened file's, so every inverse and rollback target passes. The
+        /// path the current defaults or editor_context::opened_render_defaults() have one at. A problem already
+        /// present in the disk version can survive an unrelated edit or a history merge too. The
         /// exposure range's one cross-field problem keeps its literal path (max_ev100, or min_ev100 when only that
         /// key is given). Only called while engine_context::renderDefaults is published; a build without the
         /// renderer checks nothing.
@@ -574,6 +574,7 @@ namespace conjure::editor::support {
         [[nodiscard]] core::result<render_defaults_change> check_render_defaults(
           const editor_context &context,
           const engine::project &current,
+          const engine::project &onDisk,
           const engine::project &parsed,
           const core::json::value &patch,
           bool replace
@@ -586,16 +587,20 @@ namespace conjure::editor::support {
             }
             const renderer::render_settings_reading reading = renderer::read_render_settings(next.root());
             std::vector<std::string> allowed = problem_paths(renderer::read_render_settings(previous.root()));
+            const auto diskDefaults = render_defaults_of(onDisk);
+            if (diskDefaults != previous) {
+                const auto existing = problem_paths(renderer::read_render_settings(diskDefaults.root()));
+                allowed.insert(allowed.end(), existing.begin(), existing.end());
+            }
             std::vector<std::string> touched = {};
             if (replace) {
                 const std::vector<std::string> opened =
                   problem_paths(renderer::read_render_settings(context.opened_render_defaults().root()));
                 allowed.insert(allowed.end(), opened.begin(), opened.end());
-                std::sort(allowed.begin(), allowed.end());
-                allowed.erase(std::unique(allowed.begin(), allowed.end()), allowed.end());
             } else {
                 touched = touched_render_defaults(patch);
             }
+            std::sort(allowed.begin(), allowed.end());
             for (const renderer::render_settings_problem &problem : reading.errors) {
                 const bool kept = std::binary_search(allowed.begin(), allowed.end(), problem.path);
                 const bool edited = std::any_of(touched.begin(), touched.end(), [&problem](const std::string &path) {
@@ -748,6 +753,8 @@ namespace conjure::editor::support {
         }
 
         core::result<command_outcome> project_set_settings(command_invocation &invocation) {
+            // Every refusal in this handler precedes publication. The final write is atomic.
+            tell_history(invocation, true);
             editor_context &context = invocation.context;
             engine::project *project = context.project();
             const core::json::value settings = invocation.args["settings"];
@@ -763,7 +770,6 @@ namespace conjure::editor::support {
             }
             auto checked = read_project_settings(*project, settings, replace, invocation.takingBack);
             if (!checked.has_value()) {
-                tell_history(invocation, true);
                 return checked.get_error();
             }
             auto file = std::move(checked).value();
@@ -813,8 +819,8 @@ namespace conjure::editor::support {
                 // The exact text is written verbatim. A typed project can silently drop members it
                 // does not recognize, so also check what each document preserves on disk.
                 if (raw.value() != next) {
-                    const auto requested = project_settings_for_write(parsed.value(), next.root());
-                    const auto exact = project_settings_for_write(fromText.value(), raw.value().root());
+                    const auto requested = project_settings_for_comparison(parsed.value(), next.root());
+                    const auto exact = project_settings_for_comparison(fromText.value(), raw.value().root());
                     if (requested != exact) {
                         return invalid_args(std::format(
                           "args.text differs from args.settings. '{}' was not saved to project.json.",
@@ -828,7 +834,7 @@ namespace conjure::editor::support {
             // Refused now, under the row that was edited, instead of at the next opening, when only an edit of the file
             // mends it. Never a replace: an undo or a batch rollback must be able to put back what was there.
             if (!replace) {
-                CONJURE_TRY(check_startup_settings(*project, parsed.value()));
+                CONJURE_TRY(check_startup_settings(file.loaded, parsed.value()));
             }
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
             // Checked against the project as it still is and from the parsed project, which has already moved a
@@ -838,7 +844,7 @@ namespace conjure::editor::support {
             if (liveDefaults != nullptr) {
                 CONJURE_TRY_ASSIGN(
                   renderChange,
-                  check_render_defaults(context, *project, parsed.value(), settings, replace)
+                  check_render_defaults(context, *project, file.loaded, parsed.value(), settings, replace)
                 );
             }
 #endif
@@ -849,7 +855,6 @@ namespace conjure::editor::support {
             const std::filesystem::path previousStartupScene = project->description().startupScene;
             const auto saved = write_project_settings(*project, std::move(edited), written, textArg);
             if (!saved.has_value()) {
-                tell_history(invocation, true);
                 const auto label = replace ? project_setting_label(written.root(), file.settings.root()) :
                   project_setting_label(settings);
                 return io_error(std::format(

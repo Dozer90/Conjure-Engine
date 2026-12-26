@@ -2713,6 +2713,145 @@ TEST_SUITE("editor/commands_scene_project") {
         CHECK(editor.context().project()->to_json() == before);
     }
 
+    TEST_CASE("regression - #394 settings compare the values the project reader sees") {
+        editor_test::headless_editor_options options = {};
+        options.extraProjectJson =
+          R"("audio":{"speed_of_sound":343,"groups":[{"name":"music"}]},"rendering":{"gpu_validation":true})";
+        editor_test::headless_editor editor(options);
+        SUBCASE("whole numbers and abbreviated groups") {
+            (void) editor.ok("project.set_settings", member_patch("audio", "speed_of_sound", "350"));
+            (void) editor.ok("project.set_settings", member_patch("audio", "groups", R"([{"name":"voice"}])"));
+            (void) editor.ok("project.set_settings", member_patch("rendering", "gpu_validation", R"("off")"));
+            const auto settings = editor.context().project()->to_json();
+            CHECK(settings.root()["audio"]["speed_of_sound"].as_f64() == 350.0);
+            CHECK(settings.root()["audio"]["groups"][0]["name"].as_string() == "voice");
+            CHECK(settings.root()["rendering"]["gpu_validation"].as_string() == "off");
+        }
+        SUBCASE("a full replacement can spell known values as the editor does") {
+            auto settings = editor.context().project()->to_json();
+            settings.set("name", "Edited");
+            (void) editor.ok("project.set_settings", core::json::object({{"settings", settings}, {"replace", true}}));
+            CHECK(editor.context().project()->to_json() == settings);
+        }
+        SUBCASE("two consecutive client edits send whole numbers") {
+            (void) editor.ok("project.set_settings", member_patch("time", "time_scale", "2"));
+            (void) editor.ok("project.set_settings", member_patch("time", "time_scale", "3"));
+            auto disk = editor.context().project()->to_json();
+            REQUIRE(disk.set_pointer("/window/height", 813));
+            CONJURE_REQUIRE_OK(disk.write_file(editor.project_directory() / "project.json", true));
+            (void) editor.ok("history.undo");
+            const auto settings = editor.context().project()->to_json();
+            CHECK(settings.root()["time"]["time_scale"].as_f64() == 2.0);
+            CHECK(settings.root()["window"]["height"].as_u64() == 813);
+        }
+    }
+
+    TEST_CASE("regression - #394 a temporary missing or broken project keeps the history step in either direction") {
+        bool missing = false;
+        SUBCASE("absent") {
+            missing = true;
+        }
+        SUBCASE("partially written") {}
+        editor_test::headless_editor editor = {};
+        const auto file = editor.project_directory() / "project.json";
+        const auto original = editor.context().project()->description().window.width;
+        (void) editor.ok("project.set_settings", window_width_patch(1000));
+        for (std::string_view command : {"history.undo", "history.redo"}) {
+            const auto previous = editor.context().project()->to_json();
+            const auto text = editor_test::read_text_file(file);
+            if (missing) {
+                std::error_code error = {};
+                REQUIRE(std::filesystem::remove(file, error));
+                REQUIRE_FALSE(error);
+            } else {
+                std::ofstream(file) << "{";
+            }
+            editor_test::check_step_stays(editor, command);
+            CHECK(editor.context().project()->to_json() == previous);
+            CHECK(std::filesystem::exists(file) == !missing);
+            std::ofstream(file, std::ios::binary) << text;
+            (void) editor.ok(command);
+            CHECK(editor.context().project()->description().window.width ==
+              (command == "history.undo" ? original : 1000u));
+        }
+    }
+
+    TEST_CASE("regression - #394 an unrelated edit keeps a startup problem already on disk") {
+        editor_test::headless_editor editor = {};
+        const auto file = editor.project_directory() / "project.json";
+        auto disk = editor.context().project()->to_json();
+        REQUIRE(disk.set_pointer("/window/height", 0));
+        CONJURE_REQUIRE_OK(disk.write_file(file, true));
+        (void) editor.ok("project.set_settings", window_width_patch(1000));
+        CHECK(editor.context().project()->description().window.height == 0);
+        CHECK(editor.context().project()->description().window.width == 1000);
+        const auto saved = engine::project::load(editor.project_directory());
+        CONJURE_REQUIRE_OK(saved);
+        CHECK(saved.value().description().window.height == 0);
+    }
+
+    TEST_CASE("regression - #394 a settings refusal before writing reports no change to the batch") {
+        editor_test::headless_editor editor = {};
+        const auto file = editor.project_directory() / "project.json";
+        const auto original = editor_test::read_text_file(file);
+        auto request = window_width_patch(0);
+        SUBCASE("invalid startup setting") {}
+        SUBCASE("bad exact text") {
+            request = core::json::object({
+              {"settings", editor.context().project()->to_json()}, {"replace", true}, {"text", "{"}
+            });
+        }
+        const auto child = core::json::object({{"cmd", "project.set_settings"}, {"args", request}});
+        const auto response = editor.send("editor.batch", core::json::object({
+          {"atomic", true}, {"commands", core::json::array({child})}
+        }));
+        REQUIRE_FALSE(response.ok);
+        CHECK(response.errorDetails.root()["unchanged"].as_bool());
+        CHECK(response.errorDetails.root()["batchUnchanged"].as_bool());
+        CHECK(editor_test::read_text_file(file) == original);
+    }
+
+    TEST_CASE("regression - #394 history adopts an outside value already at the requested endpoint") {
+        editor_test::headless_editor editor = {};
+        const auto file = editor.project_directory() / "project.json";
+        const auto original = editor.context().project()->description().window.width;
+        auto change = window_width_patch(1000);
+        REQUIRE(change.set_pointer("/settings/ui", core::json::object({{"extra", 17}})));
+        (void) editor.ok("project.set_settings", change);
+        for (std::string_view command : {"history.undo", "history.redo"}) {
+            const bool undo = command == "history.undo";
+            auto disk = editor.context().project()->to_json();
+            REQUIRE(disk.set_pointer("/window/height", undo ? 851 : 852));
+            REQUIRE(disk.set_pointer("/ui/other", 23));
+            REQUIRE(disk.set_pointer("/window/width", undo ? original : 1000u));
+            if (!undo) {
+                REQUIRE(disk.set_pointer("/ui/extra", 17));
+            }
+            CONJURE_REQUIRE_OK(disk.write_file(file, true));
+            (void) editor.ok(command);
+            CHECK(editor.context().project()->description().window.width == (undo ? original : 1000u));
+            CHECK(editor.context().project()->description().window.height == (undo ? 851u : 852u));
+            const auto saved = core::json::document::parse_file(file);
+            CONJURE_REQUIRE_OK(saved);
+            CHECK(saved.value().root()["ui"].contains("extra") == !undo);
+            CHECK(saved.value().root()["ui"]["other"].as_i64() == 23);
+        }
+        CHECK_FALSE(editor.log().contains(core::log_level::WARN, "was not saved"));
+    }
+
+    TEST_CASE("regression - #394 repeated project keys keep the first value on a sibling edit") {
+        editor_test::headless_editor_options options = {};
+        options.extraProjectJson = R"("window":{"width":800,"width":900,"height":600})";
+        editor_test::headless_editor editor(options);
+        REQUIRE(editor.context().project()->description().window.width == 800);
+        (void) editor.ok("project.set_settings", member_patch("window", "height", "700"));
+        const auto saved = engine::project::load(editor.project_directory());
+        CONJURE_REQUIRE_OK(saved);
+        CHECK(saved.value().description().window.width == 800);
+        CHECK(editor.context().project()->description().window.width == 800);
+        CHECK(saved.value().description().window.height == 700);
+    }
+
     TEST_CASE("regression - #394 undo and redo preserve an outside change to a sibling setting") {
         editor_test::headless_editor editor = {};
         const auto root = editor.project_directory();
@@ -3487,6 +3626,26 @@ TEST_SUITE("editor/commands_scene_project") {
     }
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+
+    TEST_CASE("regression - #394 an outside renderer problem cannot discard an unrelated width edit") {
+        editor_test::headless_editor editor = {};
+        const auto file = editor.project_directory() / "project.json";
+        const auto original = editor.context().project()->description().window.width;
+        (void) editor.ok("project.set_settings", window_width_patch(1000));
+        auto disk = editor.context().project()->to_json();
+        REQUIRE(disk.set_pointer("/rendering/defaults", core::json::object({
+          {"ssao", core::json::object({{"radius", 99}})}
+        })));
+        CONJURE_REQUIRE_OK(disk.write_file(file, true));
+        const bool dirty = editor.context().scene_dirty();
+        for (std::string_view command : {"history.undo", "history.redo"}) {
+            (void) editor.ok(command);
+            CHECK(editor.context().project()->description().window.width ==
+              (command == "history.undo" ? original : 1000u));
+            CHECK(editor.context().scene_dirty() == dirty);
+            CHECK(rendering_on_disk(editor).root()["defaults"]["ssao"]["radius"].as_i64() == 99);
+        }
+    }
 
     TEST_CASE("project.set_settings - rendering.defaults applies live and undo restores it") {
         editor_test::headless_editor editor = {};
