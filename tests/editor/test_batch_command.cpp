@@ -3,12 +3,15 @@
 #include "editor_test_support.h"
 
 #include "conjure/core/json/document.h"
+#include "conjure/core/result.h"
 #include "conjure/editor/command_dispatcher.h"
+#include "conjure/editor/command_registry.h"
 #include "conjure/editor/editor_context.h"
 #include "conjure/editor/editor_error.h"
 #include "conjure/editor/event_broadcaster.h"
 #include "conjure/editor/protocol/protocol_message.h"
 #include "conjure/editor/undo_stack.h"
+#include "editor/core/commands/command_support.h"
 
 #include <array>
 #include <format>
@@ -136,6 +139,60 @@ TEST_SUITE("editor/batch_command") {
         REQUIRE(response.errorDetails.root()["batchUnchanged"].is_bool());
         CHECK_FALSE(response.errorDetails.root()["batchUnchanged"].as_bool());
         CHECK(editor_test::read_text_file(file) != before);
+    }
+
+    TEST_CASE("regression - #410 a failed child's partial write survives a successful earlier inverse") {
+        editor_test::headless_editor editor = {};
+        const auto file = editor.project_directory() / "partial.json";
+        command_descriptor fault = {};
+        fault.name = "test.partial_write";
+        fault.flags = command_flags::MUTATES | command_flags::ON_DISK;
+        fault.handler = [file](command_invocation &invocation) -> core::result<command_outcome> {
+            const auto partial = core::json::object({{"first", 1}});
+            CONJURE_TRY(partial.write_file(file, true));
+            // The second write failed and the handler could not undo its first one.
+            support::tell_history(invocation, false);
+            return support::io_error("could not restore partial.json");
+        };
+        CONJURE_REQUIRE_OK(editor.context().registry().add(std::move(fault)));
+        const auto fail = core::json::object({{"cmd", "test.partial_write"}});
+        const auto response = editor.send(
+          "editor.batch", core::json::object({{"commands", core::json::array({create("first"), fail})}})
+        );
+        REQUIRE_FALSE(response.ok);
+        CHECK(response.errorDetails.root()["failedIndex"].as_u64() == 1u);
+        REQUIRE(response.errorDetails.root()["unchanged"].is_bool());
+        CHECK_FALSE(response.errorDetails.root()["unchanged"].as_bool());
+        REQUIRE(response.errorDetails.root()["batchUnchanged"].is_bool());
+        CHECK_FALSE(response.errorDetails.root()["batchUnchanged"].as_bool());
+        CHECK(editor.scene().world().entity_count() == 0);
+        CHECK(editor.context().undo().size() == 0);
+        const auto partial = core::json::document::parse_file(file);
+        CONJURE_REQUIRE_OK(partial);
+        CHECK(partial.value().root()["first"].as_u64() == 1u);
+    }
+
+    TEST_CASE("regression - #410 a blocked delete reports its own recovery to an ordinary batch") {
+        editor_test::headless_editor editor = {};
+        const auto file = editor_test::write_tiny_png(editor.project_directory() / "assets/textures/kept.png");
+        (void) editor.ok("asset.import", core::json::object({{"source", "textures/kept.png"}}));
+        const auto before = editor_test::read_text_file(file);
+        const auto remove = core::json::object({
+          {"cmd", "asset.delete"}, {"args", core::json::object({{"asset", "textures/kept.png"}})},
+        });
+        const editor_test::replace_blocker blocker(file);
+        if (!blocker.active()) {
+            return;
+        }
+        const auto response = editor.send(
+          "editor.batch", core::json::object({{"commands", core::json::array({create("first"), remove})}})
+        );
+        REQUIRE_FALSE(response.ok);
+        CHECK(response.errorDetails.root()["failedIndex"].as_u64() == 1u);
+        CHECK(response.errorDetails.root()["unchanged"].as_bool());
+        CHECK(response.errorDetails.root()["batchUnchanged"].as_bool());
+        CHECK(editor_test::read_text_file(file) == before);
+        CHECK(editor.scene().world().entity_count() == 0);
     }
 
     TEST_CASE("editor.batch - a non-atomic batch continues past failures and reports each result") {

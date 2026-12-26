@@ -1,6 +1,7 @@
 #include "editor/core/commands/command_support.h"
 #include "editor/core/component_access.h"
 
+#include "conjure/editor/command_dispatcher.h"
 #include "conjure/editor/entity_ref.h"
 #include "conjure/editor/log_category.h"
 
@@ -656,7 +657,7 @@ namespace conjure::editor::support {
     }
 
     void tell_history(command_invocation &invocation, bool unchanged) {
-        if (invocation.takingBack) {
+        if (invocation.takingBack || invocation.context.dispatcher().in_batch()) {
             invocation.errorDetails.set("unchanged", unchanged);
         }
     }

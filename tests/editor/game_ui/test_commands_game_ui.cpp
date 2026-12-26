@@ -17,6 +17,7 @@
 #include "conjure/core/vfs/path_utils.h"
 #include "conjure/editor/editor_context.h"
 #include "conjure/editor/editor_error.h"
+#include "conjure/editor/event_broadcaster.h"
 #include "conjure/editor/protocol/protocol_message.h"
 #include "conjure/editor/undo_stack.h"
 #include "conjure/engine/project.h"
@@ -345,6 +346,66 @@ TEST_SUITE("editor/game_ui/commands") {
         CHECK_FALSE(std::filesystem::exists(editor.project_directory() / "assets" / "ui" / "score.ui.json"));
         CHECK_FALSE(std::filesystem::exists(editor.project_directory() / "assets" / "ui" / "project.uiregistry.json"));
         CHECK(logs.count(core::log_level::WARN) == 1);
+    }
+
+    TEST_CASE("regression - #410 first UI redo checks each file after the preceding import event") {
+        editor_test::headless_editor_options options = {};
+        options.withScene = false;
+        editor_test::headless_editor editor(options);
+        const auto root = editor.project_directory();
+        const auto project = root / "project.json";
+        const auto registry = root / "assets/ui/project.uiregistry.json";
+        const auto document = root / "assets/ui/score.ui.json";
+        const auto original = editor_test::read_text_file(project);
+        auto outside = editor.context().project()->to_json();
+        REQUIRE(outside.set_pointer("/ui/registry", "assets://ui/other.uiregistry.json"));
+        const auto args = core::json::object({{"path", "ui/score"}, {"kind", "SCREEN"}});
+        (void) editor.ok("ui.create", args);
+        const auto registryText = editor_test::read_text_file(registry);
+        (void) editor.ok("history.undo");
+        bool occupyRegistry = false;
+        bool existingRegistry = false;
+        SUBCASE("another process takes the registry path") {
+            occupyRegistry = true;
+        }
+        SUBCASE("another process changes the project before the registry is restored") {}
+        SUBCASE("an existing registry leaves only the project after the document") {
+            existingRegistry = true;
+            write_file(registry, registryText);
+            (void) editor.ok("ui.create", args);
+            (void) editor.ok("history.undo");
+        }
+        bool wrote = false;
+        auto &events = editor.context().events();
+        const u32 listener = events.register_client([&](const protocol_event &event) {
+            if (!wrote && event.name == "asset.imported" &&
+              event.data.root()["path"].as_string() == "assets://ui/score.ui.json") {
+                wrote = true;
+                if (occupyRegistry) {
+                    write_file(registry, "outside");
+                } else {
+                    write_file(project, outside.to_string());
+                }
+            }
+        });
+        const auto response = editor.send("history.redo");
+        events.unregister_client(listener);
+        REQUIRE(wrote);
+        REQUIRE_FALSE(response.ok);
+        CHECK(response.errorCode == protocol_error_code::IO_ERROR);
+        CHECK(contains(response.errorMessage, occupyRegistry ? "project.uiregistry.json" : "project.json"));
+        CHECK(contains(response.errorMessage, "registry"));
+        CHECK(response.errorDetails.root()["willSkip"].as_bool());
+        CHECK_FALSE(std::filesystem::exists(document));
+        CHECK_FALSE(std::filesystem::exists(root / "assets/ui/score.ui.json.meta"));
+        CHECK(editor_test::read_text_file(project) == (occupyRegistry ? original : outside.to_string()));
+        CHECK(editor.context().project()->description().ui.registry.empty());
+        if (occupyRegistry || existingRegistry) {
+            CHECK(editor_test::read_text_file(registry) == (occupyRegistry ? "outside" : registryText));
+        } else {
+            CHECK_FALSE(std::filesystem::exists(registry));
+            CHECK_FALSE(std::filesystem::exists(root / "assets/ui/project.uiregistry.json.meta"));
+        }
     }
 
     TEST_CASE("regression - F191 ui.create and ui.edit use the spelling of existing folders and documents") {
@@ -921,6 +982,30 @@ TEST_SUITE("editor/game_ui/commands") {
         CHECK(editor_test::read_text_file(file) == disk.to_string());
         (void) editor.ok("history.redo");
         CHECK(editor_test::read_text_file(file) == edited);
+    }
+
+    TEST_CASE("regression - #410 a batch sees the generated folder restored after Game.csproj refuses a write") {
+        editor_test::headless_editor editor = {};
+        const auto root = editor.project_directory();
+        const auto project = root / "Game.csproj";
+        const auto folder = root / "assets" / std::filesystem::path(game_ui::GENERATED_UI_FOLDER);
+        write_file(project, GAME_PROJECT);
+        (void) editor.ok("ui.create", core::json::object({{"path", "ui/hud"}, {"kind", "SCREEN"}}));
+        const editor_test::replace_blocker blocker(project);
+        if (!blocker.active()) {
+            return;
+        }
+        const auto generate = core::json::object({{"cmd", "ui.generate"}});
+        const auto failed = editor.send(
+          "editor.batch", core::json::object({{"commands", core::json::array({generate})}})
+        );
+        REQUIRE_FALSE(failed.ok);
+        CHECK(contains(failed.errorMessage, "Game.csproj"));
+        CHECK(failed.errorDetails.root()["unchanged"].as_bool());
+        CHECK(failed.errorDetails.root()["batchUnchanged"].as_bool());
+        CHECK(editor_test::read_text_file(project) == GAME_PROJECT);
+        CHECK_FALSE(std::filesystem::exists(folder / "Hud.g.cs"));
+        CHECK_FALSE(std::filesystem::exists(folder / "ui.contracts.json"));
     }
 
     TEST_CASE("ui.generate - one generation is one undo entry that restores the folder and Game.csproj") {

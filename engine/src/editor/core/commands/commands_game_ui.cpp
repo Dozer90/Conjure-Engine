@@ -345,6 +345,7 @@ namespace conjure::editor::support {
             const auto fail_after = [&](const core::error &failure) -> core::error {
                 const core::result<void> rolledBack =
                   context.dispatcher().dispatch_inverses(std::span<const command_inverse>(undo), invocation.clientId);
+                tell_history(invocation, rolledBack.has_value());
                 if (!rolledBack.has_value()) {
                     return internal(std::format(
                       "{}; what it wrote could not be removed: {}",
@@ -1235,9 +1236,11 @@ namespace conjure::editor::support {
                 }
                 updatedProject = std::move(referenced).value();
             }
+            bool unchanged = false;
             const core::result<std::vector<editor::game_ui::generated_file_state>> states =
-              editor::game_ui::write_generated_files(folder.directory, files.value());
+              editor::game_ui::write_generated_files(folder.directory, files.value(), &unchanged);
             if (!states.has_value()) {
+                tell_history(invocation, unchanged);
                 return io_error(states.get_error().message());
             }
             if (updatedProject.has_value()) {
