@@ -987,6 +987,28 @@ TEST_SUITE("editor/command_dispatcher") {
         CHECK(editor.warnings("UNDO_HISTORY_RESET").size() == 1);
     }
 
+    TEST_CASE("regression - #410 an oversized child whose inverse fails leaves the batch dirty") {
+        editor_test::headless_editor editor = {};
+        editor.log().allow_errors();
+        const auto value = std::make_shared<i64>(0);
+        add_blob(editor.context().registry(), value);
+        editor.context().undo().set_byte_budget(64 * KIB);
+        editor.context().set_scene_dirty(false);
+        const auto commands = core::json::array({
+          child("test.blob", blob_of(10)),
+          child("test.blob", core::json::object({{"bytes", 100 * KIB}, {"fail", true}})),
+        });
+        const auto response = editor.send("editor.batch", core::json::object({{"commands", commands}}));
+        REQUIRE_FALSE(response.ok);
+        CHECK(response.errorCode == protocol_error_code::INTERNAL);
+        CHECK(response.errorDetails.root()["failedIndex"].as_i64() == 1);
+        REQUIRE(response.errorDetails.root()["batchUnchanged"].is_bool());
+        CHECK_FALSE(response.errorDetails.root()["batchUnchanged"].as_bool());
+        CHECK(editor.context().scene_dirty());
+        CHECK(editor.context().undo().size() == 0);
+        CHECK(*value == 1);
+    }
+
     TEST_CASE("editor.batch - a child too large to undo fails the batch, with or without allowUnrecorded") {
         editor_test::headless_editor editor = {};
         const std::shared_ptr<i64> value = std::make_shared<i64>(0);

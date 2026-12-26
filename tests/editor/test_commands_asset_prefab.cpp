@@ -8959,6 +8959,32 @@ TEST_SUITE("editor/commands_asset_prefab") {
         CHECK(editor_test::read_text_file(file) == before);
     }
 
+    TEST_CASE("regression - #410 a batch rollback restores the clean mark after prefab.apply adds a link") {
+        editor_test::headless_editor editor = {};
+        const auto root = editor.create_entity("Hero");
+        (void) editor.ok("prefab.create", core::json::object({{"entity", root}, {"path", "hero"}}));
+        const auto file = editor.project_directory() / "assets/hero.prefab.json";
+        const auto before = editor_test::read_text_file(file);
+        const auto child = editor.create_entity("Arm", root);
+        REQUIRE(prefab_link_of(editor, child).empty());
+        editor.context().set_scene_dirty(false);
+        const auto apply = core::json::object({
+          {"cmd", "prefab.apply"}, {"args", core::json::object({{"entity", root}})}
+        });
+        const auto failing = core::json::object({
+          {"cmd", "entity.destroy"}, {"args", core::json::object({{"entity", "Nobody/Here"}})}
+        });
+        const auto response = editor.send(
+          "editor.batch", core::json::object({{"commands", core::json::array({apply, failing})}})
+        );
+        REQUIRE_FALSE(response.ok);
+        CHECK(response.errorDetails.root()["failedIndex"].as_i64() == 1);
+        CHECK(response.errorDetails.root()["batchUnchanged"].as_bool());
+        CHECK_FALSE(editor.context().scene_dirty());
+        CHECK(editor_test::read_text_file(file) == before);
+        CHECK(prefab_link_of(editor, child).empty());
+    }
+
     TEST_CASE("regression - #379 prefab.apply keeps the entry guids of added and duplicated children across redo") {
         for (bool duplicate : {false, true}) {
             CAPTURE(duplicate);
@@ -9775,6 +9801,24 @@ TEST_SUITE("editor/commands_asset_prefab") {
         CHECK_FALSE(added.root()["replaced"].as_bool(true));
         (void) editor.ok("history.undo");
         CHECK_FALSE(std::filesystem::exists(editor.project_directory() / "assets" / "materials" / "fresh.cmat"));
+    }
+
+    TEST_CASE("regression - #410 a failed import that left a sidecar cannot claim a complete batch rollback") {
+        editor_test::headless_editor editor = {};
+        editor.log().allow_errors();
+        const auto folder = editor.project_directory() / "assets/materials";
+        write_file(folder / "broken.cmat", R"({"name":"broken","alphaMode":"sideways"})");
+        const auto request = core::json::object({
+          {"cmd", "asset.import"}, {"args", core::json::object({{"source", "materials/broken.cmat"}})}
+        });
+        const auto response = editor.send(
+          "editor.batch", core::json::object({{"commands", core::json::array({request})}})
+        );
+        REQUIRE_FALSE(response.ok);
+        CHECK(response.errorMessage.find("import of") != std::string::npos);
+        REQUIRE(response.errorDetails.root()["batchUnchanged"].is_bool());
+        CHECK_FALSE(response.errorDetails.root()["batchUnchanged"].as_bool());
+        CHECK(std::filesystem::is_regular_file(folder / "broken.cmat.meta"));
     }
 
     TEST_CASE("regression - code sweep F090 an asset.import whose import fails leaves the destination as it was") {

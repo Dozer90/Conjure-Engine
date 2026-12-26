@@ -23,6 +23,15 @@ namespace conjure::editor {
         // How much of an unknown command's name an error message echoes; real names are far shorter.
         constexpr usize MAX_ECHOED_NAME_BYTES = 128;
 
+        // Only these editor-local actions and reads can finish without recording a lasting change.
+        // In particular, a screenshot can write a file and is not a camera or display adjustment.
+        [[nodiscard]] bool transient_batch_child(std::string_view command, command_flags flags) {
+            return has_flag(flags, command_flags::READ_ONLY) || command == "selection.set" ||
+              command == "selection.clear" || command == "selection.box" || command == "view.set_camera" ||
+              command == "view.focus" || command == "view.set_mode" || command == "view.set_debug_view" ||
+              command == "view.debug_draw";
+        }
+
         /// <summary>
         /// Whether a refused command of an undo or redo step left everything as it was. The commands that write files
         /// say so (support::tell_history). Any other is believed after a part of the step was taken back ('halfway');
@@ -514,18 +523,22 @@ namespace conjure::editor {
             audit(request, response, true);
             const bool ok = response->ok;
             responses.push_back(std::move(*response));
+            const command_descriptor *descriptor = mRegistry->find(request.command);
             if (!ok) {
                 if (atomic) {
-                    // Apply the same partial-write rules as for a child of a history step.
-                    canRestore = canRestore && changed_nothing(request, responses.back(), true);
+                    // A file writer can fail after a partial write. Only its own answer can clear it.
+                    const bool mayAssumeClean = descriptor != nullptr &&
+                      !has_flag(descriptor->flags, command_flags::ON_DISK) &&
+                      (has_flag(descriptor->flags, command_flags::MUTATES) ||
+                       transient_batch_child(request.command, descriptor->flags));
+                    canRestore = canRestore && changed_nothing(request, responses.back(), mayAssumeClean);
                     failure = core::make_error(responses.back().errorCode, responses.back().errorMessage);
                     outDetails = responses.back().errorDetails;
                     outDetails.set("failedIndex", index);
                     break;
                 }
             } else if (inverses == batch.entry.undo.size()) {
-                const command_descriptor *descriptor = mRegistry->find(request.command);
-                if (descriptor == nullptr || has_flag(descriptor->flags, command_flags::MUTATES)) {
+                if (descriptor == nullptr || !transient_batch_child(request.command, descriptor->flags)) {
                     canRestore = false;
                 }
             }
@@ -574,14 +587,16 @@ namespace conjure::editor {
             }
             --mSuppressRecording;
             outDetails.set("batchUnchanged", canRestore);
-            if (canRestore && std::any_of(
+            // A file command such as prefab.apply may also change the scene's links.
+            const bool restoreMark = canRestore && mContext->scene_dirty() != wasDirty;
+            if (restoreMark) {
+                mContext->set_scene_dirty(wasDirty);
+            }
+            if (canRestore && (restoreMark || std::any_of(
               batch.fileCommands.begin(), batch.fileCommands.end(), [](const std::string &name) { return name.empty(); }
-            )) {
+            ))) {
                 // A rollback can replace entities. Announce the restored scene even during undo or redo, when
                 // individual commands do not advance the revision. A file-only refusal leaves it alone.
-                if (mContext->scene_dirty() != wasDirty) {
-                    mContext->set_scene_dirty(wasDirty);
-                }
                 mContext->events().emit(
                   editor_event::SCENE_CHANGED,
                   core::json::object({
@@ -830,7 +845,12 @@ namespace conjure::editor {
       bool *outUnchanged,
       std::span<const command_request> replays
     ) {
-        return dispatch_step(inverses, replays, true, clientId, outUnchanged);
+        // A handler taking back its own work must not contribute the inverses of that rollback
+        // to the surrounding batch, which would then repeat the failed change.
+        batch_state *const batch = std::exchange(mBatch, nullptr);
+        auto result = dispatch_step(inverses, replays, true, clientId, outUnchanged);
+        mBatch = batch;
+        return result;
     }
 
     std::vector<std::string> command_dispatcher::dispatch_independent_inverses(
@@ -1349,11 +1369,7 @@ namespace conjure::editor {
         const bool editsScene = !has_flag(flags, command_flags::ON_DISK);
         const std::optional<scene_note> &before = outcome.before;
         const bool wasDirty = before.has_value() ? before->dirty : mContext->scene_dirty();
-        // Set aside, or the batch would collect what the inverse itself can take back, and its rollback make the
-        // change again. It would also refuse an inverse that is a batch.
-        batch_state *const batch = std::exchange(mBatch, nullptr);
         core::result<void> restored = dispatch_inverses(std::span(&*outcome.inverse, 1), request.clientId);
-        mBatch = batch;
         if (restored.has_value() && support::was_left_alone(outcome.inverse->fileEdit)) {
             restored = support::io_error("its files changed meanwhile");
         }
@@ -1388,7 +1404,11 @@ namespace conjure::editor {
         (void) announce_mutation(
           request, std::format("{} (not recorded)", outcome.label), core::json::document::object()
         );
-        return make_error_response(request.id.root(), protocol_error_code::INTERNAL, message);
+        auto failure = make_error_response(request.id.root(), protocol_error_code::INTERNAL, message);
+        if (mBatch != nullptr) {
+            failure.errorDetails.set("unchanged", false);
+        }
+        return failure;
     }
 
     void command_dispatcher::record_outcome(
