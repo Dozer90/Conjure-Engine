@@ -8485,7 +8485,7 @@
             "public bool Enabled { get; set; }"
           ],
           "doc": {
-            "summary": "The self enabled state (no Disabled component); false for a dead entity. Setting it inside a query scope is\ndeferred to the scope end, also on an entity reserved in that scope, which then exists with the state; setting\nit on a dead entity throws EntityNotAliveException."
+            "summary": "The self enabled state (no Disabled component); false for a dead entity. Setting it inside a query scope is\ndeferred to the scope end, also on an entity reserved in that scope, which then exists with the state; setting\nit on a dead entity throws EntityNotAliveException.\nSwitching this entity off hides it and all its children, stops their script updates, silences their\nsounds, and stops their collisions."
           }
         },
         {
@@ -10505,27 +10505,14 @@
           }
         },
         {
-          "id": "F:Conjure.Interop.NativeFunction.TransformSetParent",
-          "kind": "enum_member",
-          "name": "TransformSetParent",
-          "access": "public",
-          "declaration": [
-            "TransformSetParent = 24"
-          ],
-          "value": "24",
-          "doc": {
-            "summary": "The set parent function of the transform group."
-          }
-        },
-        {
           "id": "F:Conjure.Interop.NativeFunction.TransformGetWorld",
           "kind": "enum_member",
           "name": "TransformGetWorld",
           "access": "public",
           "declaration": [
-            "TransformGetWorld = 25"
+            "TransformGetWorld = 24"
           ],
-          "value": "25",
+          "value": "24",
           "doc": {
             "summary": "The get world function of the transform group."
           }
@@ -10536,9 +10523,9 @@
           "name": "TransformSetWorld",
           "access": "public",
           "declaration": [
-            "TransformSetWorld = 26"
+            "TransformSetWorld = 25"
           ],
-          "value": "26",
+          "value": "25",
           "doc": {
             "summary": "The set world function of the transform group."
           }
@@ -10549,9 +10536,9 @@
           "name": "TransformSetParentEx",
           "access": "public",
           "declaration": [
-            "TransformSetParentEx = 27"
+            "TransformSetParentEx = 26"
           ],
-          "value": "27",
+          "value": "26",
           "doc": {
             "summary": "The set parent ex function of the transform group."
           }
@@ -10562,9 +10549,9 @@
           "name": "TransformGetInterpolated",
           "access": "public",
           "declaration": [
-            "TransformGetInterpolated = 28"
+            "TransformGetInterpolated = 27"
           ],
-          "value": "28",
+          "value": "27",
           "doc": {
             "summary": "The get interpolated function of the transform group."
           }
@@ -10575,9 +10562,9 @@
           "name": "EntitySetName",
           "access": "public",
           "declaration": [
-            "EntitySetName = 29"
+            "EntitySetName = 28"
           ],
-          "value": "29",
+          "value": "28",
           "doc": {
             "summary": "The set name function of the entity group."
           }
@@ -10588,9 +10575,9 @@
           "name": "EntityGetParent",
           "access": "public",
           "declaration": [
-            "EntityGetParent = 30"
+            "EntityGetParent = 29"
           ],
-          "value": "30",
+          "value": "29",
           "doc": {
             "summary": "The get parent function of the entity group."
           }
@@ -10601,9 +10588,9 @@
           "name": "EntityGetRoot",
           "access": "public",
           "declaration": [
-            "EntityGetRoot = 31"
+            "EntityGetRoot = 30"
           ],
-          "value": "31",
+          "value": "30",
           "doc": {
             "summary": "The get root function of the entity group."
           }
@@ -10614,9 +10601,9 @@
           "name": "EntityGetChildren",
           "access": "public",
           "declaration": [
-            "EntityGetChildren = 32"
+            "EntityGetChildren = 31"
           ],
-          "value": "32",
+          "value": "31",
           "doc": {
             "summary": "The get children function of the entity group."
           }
@@ -10627,9 +10614,9 @@
           "name": "EntitySetEnabled",
           "access": "public",
           "declaration": [
-            "EntitySetEnabled = 33"
+            "EntitySetEnabled = 32"
           ],
-          "value": "33",
+          "value": "32",
           "doc": {
             "summary": "The set enabled function of the entity group."
           }
@@ -10640,9 +10627,9 @@
           "name": "EntityIsEnabled",
           "access": "public",
           "declaration": [
-            "EntityIsEnabled = 34"
+            "EntityIsEnabled = 33"
           ],
-          "value": "34",
+          "value": "33",
           "doc": {
             "summary": "The is enabled function of the entity group."
           }
@@ -10653,9 +10640,9 @@
           "name": "EntityGetTag",
           "access": "public",
           "declaration": [
-            "EntityGetTag = 35"
+            "EntityGetTag = 34"
           ],
-          "value": "35",
+          "value": "34",
           "doc": {
             "summary": "The get tag function of the entity group."
           }
@@ -10666,9 +10653,9 @@
           "name": "EntitySetTag",
           "access": "public",
           "declaration": [
-            "EntitySetTag = 36"
+            "EntitySetTag = 35"
           ],
-          "value": "36",
+          "value": "35",
           "doc": {
             "summary": "The set tag function of the entity group."
           }
@@ -10679,9 +10666,9 @@
           "name": "EntityGetLayer",
           "access": "public",
           "declaration": [
-            "EntityGetLayer = 37"
+            "EntityGetLayer = 36"
           ],
-          "value": "37",
+          "value": "36",
           "doc": {
             "summary": "The get layer function of the entity group."
           }
@@ -10692,9 +10679,9 @@
           "name": "EntitySetLayer",
           "access": "public",
           "declaration": [
-            "EntitySetLayer = 38"
+            "EntitySetLayer = 37"
           ],
-          "value": "38",
+          "value": "37",
           "doc": {
             "summary": "The set layer function of the entity group."
           }
@@ -10705,9 +10692,9 @@
           "name": "EntityGetGuid",
           "access": "public",
           "declaration": [
-            "EntityGetGuid = 39"
+            "EntityGetGuid = 38"
           ],
-          "value": "39",
+          "value": "38",
           "doc": {
             "summary": "The get guid function of the entity group."
           }
@@ -10718,9 +10705,9 @@
           "name": "EntityFindByGuid",
           "access": "public",
           "declaration": [
-            "EntityFindByGuid = 40"
+            "EntityFindByGuid = 39"
           ],
-          "value": "40",
+          "value": "39",
           "doc": {
             "summary": "The find by guid function of the entity group."
           }
@@ -10731,9 +10718,9 @@
           "name": "EntityFindByTag",
           "access": "public",
           "declaration": [
-            "EntityFindByTag = 41"
+            "EntityFindByTag = 40"
           ],
-          "value": "41",
+          "value": "40",
           "doc": {
             "summary": "The find by tag function of the entity group."
           }
@@ -10744,9 +10731,9 @@
           "name": "EntityFindByLayer",
           "access": "public",
           "declaration": [
-            "EntityFindByLayer = 42"
+            "EntityFindByLayer = 41"
           ],
-          "value": "42",
+          "value": "41",
           "doc": {
             "summary": "The find by layer function of the entity group."
           }
@@ -10757,9 +10744,9 @@
           "name": "EntityDuplicate",
           "access": "public",
           "declaration": [
-            "EntityDuplicate = 43"
+            "EntityDuplicate = 42"
           ],
-          "value": "43",
+          "value": "42",
           "doc": {
             "summary": "The duplicate function of the entity group."
           }
@@ -10770,9 +10757,9 @@
           "name": "EntityCreateMany",
           "access": "public",
           "declaration": [
-            "EntityCreateMany = 44"
+            "EntityCreateMany = 43"
           ],
-          "value": "44",
+          "value": "43",
           "doc": {
             "summary": "The create many function of the entity group."
           }
@@ -10783,9 +10770,9 @@
           "name": "SceneRequestLoad",
           "access": "public",
           "declaration": [
-            "SceneRequestLoad = 45"
+            "SceneRequestLoad = 44"
           ],
-          "value": "45",
+          "value": "44",
           "doc": {
             "summary": "The request load function of the scene group."
           }
@@ -10796,9 +10783,9 @@
           "name": "SceneRequestLoadAsset",
           "access": "public",
           "declaration": [
-            "SceneRequestLoadAsset = 46"
+            "SceneRequestLoadAsset = 45"
           ],
-          "value": "46",
+          "value": "45",
           "doc": {
             "summary": "The request load asset function of the scene group."
           }
@@ -10809,9 +10796,9 @@
           "name": "SceneRequestUnload",
           "access": "public",
           "declaration": [
-            "SceneRequestUnload = 47"
+            "SceneRequestUnload = 46"
           ],
-          "value": "47",
+          "value": "46",
           "doc": {
             "summary": "The request unload function of the scene group."
           }
@@ -10822,9 +10809,9 @@
           "name": "SceneIsLoaded",
           "access": "public",
           "declaration": [
-            "SceneIsLoaded = 48"
+            "SceneIsLoaded = 47"
           ],
-          "value": "48",
+          "value": "47",
           "doc": {
             "summary": "The is loaded function of the scene group."
           }
@@ -10835,9 +10822,9 @@
           "name": "SceneIsLoadPending",
           "access": "public",
           "declaration": [
-            "SceneIsLoadPending = 49"
+            "SceneIsLoadPending = 48"
           ],
-          "value": "49",
+          "value": "48",
           "doc": {
             "summary": "The is load pending function of the scene group."
           }
@@ -10848,9 +10835,9 @@
           "name": "SceneActivePath",
           "access": "public",
           "declaration": [
-            "SceneActivePath = 50"
+            "SceneActivePath = 49"
           ],
-          "value": "50",
+          "value": "49",
           "doc": {
             "summary": "The active path function of the scene group."
           }
@@ -10861,9 +10848,9 @@
           "name": "SceneLoadedCount",
           "access": "public",
           "declaration": [
-            "SceneLoadedCount = 51"
+            "SceneLoadedCount = 50"
           ],
-          "value": "51",
+          "value": "50",
           "doc": {
             "summary": "The loaded count function of the scene group."
           }
@@ -10874,9 +10861,9 @@
           "name": "SceneLoadedPath",
           "access": "public",
           "declaration": [
-            "SceneLoadedPath = 52"
+            "SceneLoadedPath = 51"
           ],
-          "value": "52",
+          "value": "51",
           "doc": {
             "summary": "The loaded path function of the scene group."
           }
@@ -10887,9 +10874,9 @@
           "name": "SceneEntityCount",
           "access": "public",
           "declaration": [
-            "SceneEntityCount = 53"
+            "SceneEntityCount = 52"
           ],
-          "value": "53",
+          "value": "52",
           "doc": {
             "summary": "The entity count function of the scene group."
           }
@@ -10900,9 +10887,9 @@
           "name": "SceneStructureVersion",
           "access": "public",
           "declaration": [
-            "SceneStructureVersion = 54"
+            "SceneStructureVersion = 53"
           ],
-          "value": "54",
+          "value": "53",
           "doc": {
             "summary": "The structure version function of the scene group."
           }
@@ -10913,9 +10900,9 @@
           "name": "SceneRoots",
           "access": "public",
           "declaration": [
-            "SceneRoots = 55"
+            "SceneRoots = 54"
           ],
-          "value": "55",
+          "value": "54",
           "doc": {
             "summary": "The roots function of the scene group."
           }
@@ -10926,9 +10913,9 @@
           "name": "PrefabInstantiate",
           "access": "public",
           "declaration": [
-            "PrefabInstantiate = 56"
+            "PrefabInstantiate = 55"
           ],
-          "value": "56",
+          "value": "55",
           "doc": {
             "summary": "The instantiate function of the prefab group."
           }
@@ -10939,9 +10926,9 @@
           "name": "PrefabInstantiateMany",
           "access": "public",
           "declaration": [
-            "PrefabInstantiateMany = 57"
+            "PrefabInstantiateMany = 56"
           ],
-          "value": "57",
+          "value": "56",
           "doc": {
             "summary": "The instantiate many function of the prefab group."
           }
@@ -10952,9 +10939,9 @@
           "name": "PrefabSourceOf",
           "access": "public",
           "declaration": [
-            "PrefabSourceOf = 58"
+            "PrefabSourceOf = 57"
           ],
-          "value": "58",
+          "value": "57",
           "doc": {
             "summary": "The source of function of the prefab group."
           }
@@ -10965,9 +10952,9 @@
           "name": "PrefabIsInstanceRoot",
           "access": "public",
           "declaration": [
-            "PrefabIsInstanceRoot = 59"
+            "PrefabIsInstanceRoot = 58"
           ],
-          "value": "59",
+          "value": "58",
           "doc": {
             "summary": "The is instance root function of the prefab group."
           }
@@ -10978,9 +10965,9 @@
           "name": "PhysicsRaycast",
           "access": "public",
           "declaration": [
-            "PhysicsRaycast = 60"
+            "PhysicsRaycast = 59"
           ],
-          "value": "60",
+          "value": "59",
           "doc": {
             "summary": "The raycast function of the physics group."
           }
@@ -10991,9 +10978,9 @@
           "name": "PhysicsRaycastAll",
           "access": "public",
           "declaration": [
-            "PhysicsRaycastAll = 61"
+            "PhysicsRaycastAll = 60"
           ],
-          "value": "61",
+          "value": "60",
           "doc": {
             "summary": "The raycast all function of the physics group."
           }
@@ -11004,9 +10991,9 @@
           "name": "PhysicsShapeCast",
           "access": "public",
           "declaration": [
-            "PhysicsShapeCast = 62"
+            "PhysicsShapeCast = 61"
           ],
-          "value": "62",
+          "value": "61",
           "doc": {
             "summary": "The shape cast function of the physics group."
           }
@@ -11017,9 +11004,9 @@
           "name": "PhysicsOverlapSphere",
           "access": "public",
           "declaration": [
-            "PhysicsOverlapSphere = 63"
+            "PhysicsOverlapSphere = 62"
           ],
-          "value": "63",
+          "value": "62",
           "doc": {
             "summary": "The overlap sphere function of the physics group."
           }
@@ -11030,9 +11017,9 @@
           "name": "PhysicsOverlapBox",
           "access": "public",
           "declaration": [
-            "PhysicsOverlapBox = 64"
+            "PhysicsOverlapBox = 63"
           ],
-          "value": "64",
+          "value": "63",
           "doc": {
             "summary": "The overlap box function of the physics group."
           }
@@ -11043,9 +11030,9 @@
           "name": "PhysicsGetLinearVelocity",
           "access": "public",
           "declaration": [
-            "PhysicsGetLinearVelocity = 65"
+            "PhysicsGetLinearVelocity = 64"
           ],
-          "value": "65",
+          "value": "64",
           "doc": {
             "summary": "The get linear velocity function of the physics group."
           }
@@ -11056,9 +11043,9 @@
           "name": "PhysicsSetLinearVelocity",
           "access": "public",
           "declaration": [
-            "PhysicsSetLinearVelocity = 66"
+            "PhysicsSetLinearVelocity = 65"
           ],
-          "value": "66",
+          "value": "65",
           "doc": {
             "summary": "The set linear velocity function of the physics group."
           }
@@ -11069,9 +11056,9 @@
           "name": "PhysicsGetAngularVelocity",
           "access": "public",
           "declaration": [
-            "PhysicsGetAngularVelocity = 67"
+            "PhysicsGetAngularVelocity = 66"
           ],
-          "value": "67",
+          "value": "66",
           "doc": {
             "summary": "The get angular velocity function of the physics group."
           }
@@ -11082,9 +11069,9 @@
           "name": "PhysicsSetAngularVelocity",
           "access": "public",
           "declaration": [
-            "PhysicsSetAngularVelocity = 68"
+            "PhysicsSetAngularVelocity = 67"
           ],
-          "value": "68",
+          "value": "67",
           "doc": {
             "summary": "The set angular velocity function of the physics group."
           }
@@ -11095,9 +11082,9 @@
           "name": "PhysicsAddForce",
           "access": "public",
           "declaration": [
-            "PhysicsAddForce = 69"
+            "PhysicsAddForce = 68"
           ],
-          "value": "69",
+          "value": "68",
           "doc": {
             "summary": "The add force function of the physics group."
           }
@@ -11108,9 +11095,9 @@
           "name": "PhysicsAddForceAt",
           "access": "public",
           "declaration": [
-            "PhysicsAddForceAt = 70"
+            "PhysicsAddForceAt = 69"
           ],
-          "value": "70",
+          "value": "69",
           "doc": {
             "summary": "The add force at function of the physics group."
           }
@@ -11121,9 +11108,9 @@
           "name": "PhysicsAddTorque",
           "access": "public",
           "declaration": [
-            "PhysicsAddTorque = 71"
+            "PhysicsAddTorque = 70"
           ],
-          "value": "71",
+          "value": "70",
           "doc": {
             "summary": "The add torque function of the physics group."
           }
@@ -11134,9 +11121,9 @@
           "name": "PhysicsMoveKinematic",
           "access": "public",
           "declaration": [
-            "PhysicsMoveKinematic = 72"
+            "PhysicsMoveKinematic = 71"
           ],
-          "value": "72",
+          "value": "71",
           "doc": {
             "summary": "The move kinematic function of the physics group."
           }
@@ -11147,9 +11134,9 @@
           "name": "PhysicsTeleport",
           "access": "public",
           "declaration": [
-            "PhysicsTeleport = 73"
+            "PhysicsTeleport = 72"
           ],
-          "value": "73",
+          "value": "72",
           "doc": {
             "summary": "The teleport function of the physics group."
           }
@@ -11160,9 +11147,9 @@
           "name": "PhysicsIsSleeping",
           "access": "public",
           "declaration": [
-            "PhysicsIsSleeping = 74"
+            "PhysicsIsSleeping = 73"
           ],
-          "value": "74",
+          "value": "73",
           "doc": {
             "summary": "The is sleeping function of the physics group."
           }
@@ -11173,9 +11160,9 @@
           "name": "PhysicsWake",
           "access": "public",
           "declaration": [
-            "PhysicsWake = 75"
+            "PhysicsWake = 74"
           ],
-          "value": "75",
+          "value": "74",
           "doc": {
             "summary": "The wake function of the physics group."
           }
@@ -11186,9 +11173,9 @@
           "name": "PhysicsGetGravity",
           "access": "public",
           "declaration": [
-            "PhysicsGetGravity = 76"
+            "PhysicsGetGravity = 75"
           ],
-          "value": "76",
+          "value": "75",
           "doc": {
             "summary": "The get gravity function of the physics group."
           }
@@ -11199,9 +11186,9 @@
           "name": "PhysicsSetGravity",
           "access": "public",
           "declaration": [
-            "PhysicsSetGravity = 77"
+            "PhysicsSetGravity = 76"
           ],
-          "value": "77",
+          "value": "76",
           "doc": {
             "summary": "The set gravity function of the physics group."
           }
@@ -11212,9 +11199,9 @@
           "name": "PhysicsLayerIndex",
           "access": "public",
           "declaration": [
-            "PhysicsLayerIndex = 78"
+            "PhysicsLayerIndex = 77"
           ],
-          "value": "78",
+          "value": "77",
           "doc": {
             "summary": "The layer index function of the physics group."
           }
@@ -11225,9 +11212,9 @@
           "name": "PhysicsLayerName",
           "access": "public",
           "declaration": [
-            "PhysicsLayerName = 79"
+            "PhysicsLayerName = 78"
           ],
-          "value": "79",
+          "value": "78",
           "doc": {
             "summary": "The layer name function of the physics group."
           }
@@ -11238,9 +11225,9 @@
           "name": "PhysicsLayersCollide",
           "access": "public",
           "declaration": [
-            "PhysicsLayersCollide = 80"
+            "PhysicsLayersCollide = 79"
           ],
-          "value": "80",
+          "value": "79",
           "doc": {
             "summary": "The layers collide function of the physics group."
           }
@@ -11251,9 +11238,9 @@
           "name": "PhysicsCharacterMove",
           "access": "public",
           "declaration": [
-            "PhysicsCharacterMove = 81"
+            "PhysicsCharacterMove = 80"
           ],
-          "value": "81",
+          "value": "80",
           "doc": {
             "summary": "The character move function of the physics group."
           }
@@ -11264,9 +11251,9 @@
           "name": "PhysicsCharacterIsGrounded",
           "access": "public",
           "declaration": [
-            "PhysicsCharacterIsGrounded = 82"
+            "PhysicsCharacterIsGrounded = 81"
           ],
-          "value": "82",
+          "value": "81",
           "doc": {
             "summary": "The character is grounded function of the physics group."
           }
@@ -11277,9 +11264,9 @@
           "name": "PhysicsCharacterVelocity",
           "access": "public",
           "declaration": [
-            "PhysicsCharacterVelocity = 83"
+            "PhysicsCharacterVelocity = 82"
           ],
-          "value": "83",
+          "value": "82",
           "doc": {
             "summary": "The character velocity function of the physics group."
           }
@@ -11290,9 +11277,9 @@
           "name": "AudioPlay",
           "access": "public",
           "declaration": [
-            "AudioPlay = 84"
+            "AudioPlay = 83"
           ],
-          "value": "84",
+          "value": "83",
           "doc": {
             "summary": "The play function of the audio group."
           }
@@ -11303,9 +11290,9 @@
           "name": "AudioStop",
           "access": "public",
           "declaration": [
-            "AudioStop = 85"
+            "AudioStop = 84"
           ],
-          "value": "85",
+          "value": "84",
           "doc": {
             "summary": "The stop function of the audio group."
           }
@@ -11316,9 +11303,9 @@
           "name": "AudioPause",
           "access": "public",
           "declaration": [
-            "AudioPause = 86"
+            "AudioPause = 85"
           ],
-          "value": "86",
+          "value": "85",
           "doc": {
             "summary": "The pause function of the audio group."
           }
@@ -11329,9 +11316,9 @@
           "name": "AudioResume",
           "access": "public",
           "declaration": [
-            "AudioResume = 87"
+            "AudioResume = 86"
           ],
-          "value": "87",
+          "value": "86",
           "doc": {
             "summary": "The resume function of the audio group."
           }
@@ -11342,9 +11329,9 @@
           "name": "AudioIsPlaying",
           "access": "public",
           "declaration": [
-            "AudioIsPlaying = 88"
+            "AudioIsPlaying = 87"
           ],
-          "value": "88",
+          "value": "87",
           "doc": {
             "summary": "The is playing function of the audio group."
           }
@@ -11355,9 +11342,9 @@
           "name": "AudioPlayOneShot",
           "access": "public",
           "declaration": [
-            "AudioPlayOneShot = 89"
+            "AudioPlayOneShot = 88"
           ],
-          "value": "89",
+          "value": "88",
           "doc": {
             "summary": "The play one shot function of the audio group."
           }
@@ -11368,9 +11355,9 @@
           "name": "AudioSetGroupGain",
           "access": "public",
           "declaration": [
-            "AudioSetGroupGain = 90"
+            "AudioSetGroupGain = 89"
           ],
-          "value": "90",
+          "value": "89",
           "doc": {
             "summary": "The set group gain function of the audio group."
           }
@@ -11381,9 +11368,9 @@
           "name": "AudioGetGroupGain",
           "access": "public",
           "declaration": [
-            "AudioGetGroupGain = 91"
+            "AudioGetGroupGain = 90"
           ],
-          "value": "91",
+          "value": "90",
           "doc": {
             "summary": "The get group gain function of the audio group."
           }
@@ -11394,9 +11381,9 @@
           "name": "AudioSetMasterGain",
           "access": "public",
           "declaration": [
-            "AudioSetMasterGain = 92"
+            "AudioSetMasterGain = 91"
           ],
-          "value": "92",
+          "value": "91",
           "doc": {
             "summary": "The set master gain function of the audio group."
           }
@@ -11407,9 +11394,9 @@
           "name": "AudioGetMasterGain",
           "access": "public",
           "declaration": [
-            "AudioGetMasterGain = 93"
+            "AudioGetMasterGain = 92"
           ],
-          "value": "93",
+          "value": "92",
           "doc": {
             "summary": "The get master gain function of the audio group."
           }
@@ -11420,9 +11407,9 @@
           "name": "AudioClipDuration",
           "access": "public",
           "declaration": [
-            "AudioClipDuration = 94"
+            "AudioClipDuration = 93"
           ],
-          "value": "94",
+          "value": "93",
           "doc": {
             "summary": "The clip duration function of the audio group."
           }
@@ -11433,9 +11420,9 @@
           "name": "InputSetCursorMode",
           "access": "public",
           "declaration": [
-            "InputSetCursorMode = 95"
+            "InputSetCursorMode = 94"
           ],
-          "value": "95",
+          "value": "94",
           "doc": {
             "summary": "The set cursor mode function of the input group."
           }
@@ -11446,9 +11433,9 @@
           "name": "InputGetCursorMode",
           "access": "public",
           "declaration": [
-            "InputGetCursorMode = 96"
+            "InputGetCursorMode = 95"
           ],
-          "value": "96",
+          "value": "95",
           "doc": {
             "summary": "The get cursor mode function of the input group."
           }
@@ -11459,9 +11446,9 @@
           "name": "InputGamepadName",
           "access": "public",
           "declaration": [
-            "InputGamepadName = 97"
+            "InputGamepadName = 96"
           ],
-          "value": "97",
+          "value": "96",
           "doc": {
             "summary": "The gamepad name function of the input group."
           }
@@ -11472,9 +11459,9 @@
           "name": "InputInjectKey",
           "access": "public",
           "declaration": [
-            "InputInjectKey = 98"
+            "InputInjectKey = 97"
           ],
-          "value": "98",
+          "value": "97",
           "doc": {
             "summary": "The inject key function of the input group."
           }
@@ -11485,9 +11472,9 @@
           "name": "InputInjectMouseButton",
           "access": "public",
           "declaration": [
-            "InputInjectMouseButton = 99"
+            "InputInjectMouseButton = 98"
           ],
-          "value": "99",
+          "value": "98",
           "doc": {
             "summary": "The inject mouse button function of the input group."
           }
@@ -11498,9 +11485,9 @@
           "name": "InputInjectMouseMove",
           "access": "public",
           "declaration": [
-            "InputInjectMouseMove = 100"
+            "InputInjectMouseMove = 99"
           ],
-          "value": "100",
+          "value": "99",
           "doc": {
             "summary": "The inject mouse move function of the input group."
           }
@@ -11511,9 +11498,9 @@
           "name": "InputInjectGamepadButton",
           "access": "public",
           "declaration": [
-            "InputInjectGamepadButton = 101"
+            "InputInjectGamepadButton = 100"
           ],
-          "value": "101",
+          "value": "100",
           "doc": {
             "summary": "The inject gamepad button function of the input group."
           }
@@ -11524,9 +11511,9 @@
           "name": "InputInjectGamepadAxis",
           "access": "public",
           "declaration": [
-            "InputInjectGamepadAxis = 102"
+            "InputInjectGamepadAxis = 101"
           ],
-          "value": "102",
+          "value": "101",
           "doc": {
             "summary": "The inject gamepad axis function of the input group."
           }
@@ -11537,9 +11524,9 @@
           "name": "InputClipboardGet",
           "access": "public",
           "declaration": [
-            "InputClipboardGet = 103"
+            "InputClipboardGet = 102"
           ],
-          "value": "103",
+          "value": "102",
           "doc": {
             "summary": "The clipboard get function of the input group."
           }
@@ -11550,9 +11537,9 @@
           "name": "InputClipboardSet",
           "access": "public",
           "declaration": [
-            "InputClipboardSet = 104"
+            "InputClipboardSet = 103"
           ],
-          "value": "104",
+          "value": "103",
           "doc": {
             "summary": "The clipboard set function of the input group."
           }
@@ -11563,9 +11550,9 @@
           "name": "AssetRefGet",
           "access": "public",
           "declaration": [
-            "AssetRefGet = 105"
+            "AssetRefGet = 104"
           ],
-          "value": "105",
+          "value": "104",
           "doc": {
             "summary": "The ref get function of the asset group."
           }
@@ -11576,9 +11563,9 @@
           "name": "AssetRefBind",
           "access": "public",
           "declaration": [
-            "AssetRefBind = 106"
+            "AssetRefBind = 105"
           ],
-          "value": "106",
+          "value": "105",
           "doc": {
             "summary": "The ref bind function of the asset group."
           }
@@ -11589,9 +11576,9 @@
           "name": "AssetFind",
           "access": "public",
           "declaration": [
-            "AssetFind = 107"
+            "AssetFind = 106"
           ],
-          "value": "107",
+          "value": "106",
           "doc": {
             "summary": "The find function of the asset group."
           }
@@ -11602,9 +11589,9 @@
           "name": "AssetPathOf",
           "access": "public",
           "declaration": [
-            "AssetPathOf = 108"
+            "AssetPathOf = 107"
           ],
-          "value": "108",
+          "value": "107",
           "doc": {
             "summary": "The path of function of the asset group."
           }
@@ -11615,9 +11602,9 @@
           "name": "AssetLoad",
           "access": "public",
           "declaration": [
-            "AssetLoad = 109"
+            "AssetLoad = 108"
           ],
-          "value": "109",
+          "value": "108",
           "doc": {
             "summary": "The load function of the asset group."
           }
@@ -11628,9 +11615,9 @@
           "name": "AssetLoadBlocking",
           "access": "public",
           "declaration": [
-            "AssetLoadBlocking = 110"
+            "AssetLoadBlocking = 109"
           ],
-          "value": "110",
+          "value": "109",
           "doc": {
             "summary": "The load blocking function of the asset group."
           }
@@ -11641,37 +11628,11 @@
           "name": "AssetRelease",
           "access": "public",
           "declaration": [
-            "AssetRelease = 111"
+            "AssetRelease = 110"
           ],
-          "value": "111",
+          "value": "110",
           "doc": {
             "summary": "The release function of the asset group."
-          }
-        },
-        {
-          "id": "F:Conjure.Interop.NativeFunction.AssetStateOf",
-          "kind": "enum_member",
-          "name": "AssetStateOf",
-          "access": "public",
-          "declaration": [
-            "AssetStateOf = 112"
-          ],
-          "value": "112",
-          "doc": {
-            "summary": "The state of function of the asset group."
-          }
-        },
-        {
-          "id": "F:Conjure.Interop.NativeFunction.AssetTypeOf",
-          "kind": "enum_member",
-          "name": "AssetTypeOf",
-          "access": "public",
-          "declaration": [
-            "AssetTypeOf = 113"
-          ],
-          "value": "113",
-          "doc": {
-            "summary": "The type of function of the asset group."
           }
         },
         {
@@ -11680,9 +11641,9 @@
           "name": "AssetTypeId",
           "access": "public",
           "declaration": [
-            "AssetTypeId = 114"
+            "AssetTypeId = 111"
           ],
-          "value": "114",
+          "value": "111",
           "doc": {
             "summary": "The type id function of the asset group."
           }
@@ -11693,9 +11654,9 @@
           "name": "DiagnosticsCheck",
           "access": "public",
           "declaration": [
-            "DiagnosticsCheck = 115"
+            "DiagnosticsCheck = 112"
           ],
-          "value": "115",
+          "value": "112",
           "doc": {
             "summary": "The check function of the diagnostics group."
           }
@@ -11706,9 +11667,9 @@
           "name": "DiagnosticsLastError",
           "access": "public",
           "declaration": [
-            "DiagnosticsLastError = 116"
+            "DiagnosticsLastError = 113"
           ],
-          "value": "116",
+          "value": "113",
           "doc": {
             "summary": "The last error function of the diagnostics group."
           }
@@ -11719,9 +11680,9 @@
           "name": "DiagnosticsDrawLine",
           "access": "public",
           "declaration": [
-            "DiagnosticsDrawLine = 117"
+            "DiagnosticsDrawLine = 114"
           ],
-          "value": "117",
+          "value": "114",
           "doc": {
             "summary": "The draw line function of the diagnostics group."
           }
@@ -11732,9 +11693,9 @@
           "name": "DiagnosticsDrawBox",
           "access": "public",
           "declaration": [
-            "DiagnosticsDrawBox = 118"
+            "DiagnosticsDrawBox = 115"
           ],
-          "value": "118",
+          "value": "115",
           "doc": {
             "summary": "The draw box function of the diagnostics group."
           }
@@ -11745,9 +11706,9 @@
           "name": "DiagnosticsDrawSphere",
           "access": "public",
           "declaration": [
-            "DiagnosticsDrawSphere = 119"
+            "DiagnosticsDrawSphere = 116"
           ],
-          "value": "119",
+          "value": "116",
           "doc": {
             "summary": "The draw sphere function of the diagnostics group."
           }
@@ -11758,9 +11719,9 @@
           "name": "DiagnosticsDrawText",
           "access": "public",
           "declaration": [
-            "DiagnosticsDrawText = 120"
+            "DiagnosticsDrawText = 117"
           ],
-          "value": "120",
+          "value": "117",
           "doc": {
             "summary": "The draw text function of the diagnostics group."
           }
@@ -11771,9 +11732,9 @@
           "name": "DiagnosticsFrameStats",
           "access": "public",
           "declaration": [
-            "DiagnosticsFrameStats = 121"
+            "DiagnosticsFrameStats = 118"
           ],
-          "value": "121",
+          "value": "118",
           "doc": {
             "summary": "The frame stats function of the diagnostics group."
           }
@@ -11784,9 +11745,9 @@
           "name": "DiagnosticsCallCount",
           "access": "public",
           "declaration": [
-            "DiagnosticsCallCount = 122"
+            "DiagnosticsCallCount = 119"
           ],
-          "value": "122",
+          "value": "119",
           "doc": {
             "summary": "The call count function of the diagnostics group."
           }
@@ -11797,9 +11758,9 @@
           "name": "ModulesCount",
           "access": "public",
           "declaration": [
-            "ModulesCount = 123"
+            "ModulesCount = 120"
           ],
-          "value": "123",
+          "value": "120",
           "doc": {
             "summary": "The count function of the modules group."
           }
@@ -11810,9 +11771,9 @@
           "name": "ModulesFind",
           "access": "public",
           "declaration": [
-            "ModulesFind = 124"
+            "ModulesFind = 121"
           ],
-          "value": "124",
+          "value": "121",
           "doc": {
             "summary": "The find function of the modules group."
           }
@@ -11823,9 +11784,9 @@
           "name": "ModulesInfo",
           "access": "public",
           "declaration": [
-            "ModulesInfo = 125"
+            "ModulesInfo = 122"
           ],
-          "value": "125",
+          "value": "122",
           "doc": {
             "summary": "The info function of the modules group."
           }
@@ -11836,9 +11797,9 @@
           "name": "ModulesName",
           "access": "public",
           "declaration": [
-            "ModulesName = 126"
+            "ModulesName = 123"
           ],
-          "value": "126",
+          "value": "123",
           "doc": {
             "summary": "The name function of the modules group."
           }
@@ -11849,9 +11810,9 @@
           "name": "EntityGetTagText",
           "access": "public",
           "declaration": [
-            "EntityGetTagText = 127"
+            "EntityGetTagText = 124"
           ],
-          "value": "127",
+          "value": "124",
           "doc": {
             "summary": "The get tag text function of the entity group."
           }
@@ -11862,9 +11823,9 @@
           "name": "EntitySpawn",
           "access": "public",
           "declaration": [
-            "EntitySpawn = 128"
+            "EntitySpawn = 125"
           ],
-          "value": "128",
+          "value": "125",
           "doc": {
             "summary": "The spawn function of the entity group."
           }
@@ -11875,9 +11836,9 @@
           "name": "CameraMain",
           "access": "public",
           "declaration": [
-            "CameraMain = 129"
+            "CameraMain = 126"
           ],
-          "value": "129",
+          "value": "126",
           "doc": {
             "summary": "The main function of the camera group."
           }
@@ -11888,9 +11849,9 @@
           "name": "CameraScreenRay",
           "access": "public",
           "declaration": [
-            "CameraScreenRay = 130"
+            "CameraScreenRay = 127"
           ],
-          "value": "130",
+          "value": "127",
           "doc": {
             "summary": "The screen ray function of the camera group."
           }
@@ -11901,9 +11862,9 @@
           "name": "CameraScreenToWorld",
           "access": "public",
           "declaration": [
-            "CameraScreenToWorld = 131"
+            "CameraScreenToWorld = 128"
           ],
-          "value": "131",
+          "value": "128",
           "doc": {
             "summary": "The screen to world function of the camera group."
           }
@@ -11914,9 +11875,9 @@
           "name": "CameraWorldToScreen",
           "access": "public",
           "declaration": [
-            "CameraWorldToScreen = 132"
+            "CameraWorldToScreen = 129"
           ],
-          "value": "132",
+          "value": "129",
           "doc": {
             "summary": "The world to screen function of the camera group."
           }
@@ -11927,9 +11888,9 @@
           "name": "RenderResolveSettings",
           "access": "public",
           "declaration": [
-            "RenderResolveSettings = 133"
+            "RenderResolveSettings = 130"
           ],
-          "value": "133",
+          "value": "130",
           "doc": {
             "summary": "The resolve settings function of the render group."
           }
@@ -11940,9 +11901,9 @@
           "name": "RenderingGetAntiAliasing",
           "access": "public",
           "declaration": [
-            "RenderingGetAntiAliasing = 134"
+            "RenderingGetAntiAliasing = 131"
           ],
-          "value": "134",
+          "value": "131",
           "doc": {
             "summary": "The get anti aliasing function of the rendering group."
           }
@@ -11953,9 +11914,9 @@
           "name": "RenderingSetAntiAliasing",
           "access": "public",
           "declaration": [
-            "RenderingSetAntiAliasing = 135"
+            "RenderingSetAntiAliasing = 132"
           ],
-          "value": "135",
+          "value": "132",
           "doc": {
             "summary": "The set anti aliasing function of the rendering group."
           }
@@ -11966,9 +11927,9 @@
           "name": "RenderingSupportedMsaaSampleCounts",
           "access": "public",
           "declaration": [
-            "RenderingSupportedMsaaSampleCounts = 136"
+            "RenderingSupportedMsaaSampleCounts = 133"
           ],
-          "value": "136",
+          "value": "133",
           "doc": {
             "summary": "The supported msaa sample counts function of the rendering group."
           }
@@ -11979,9 +11940,9 @@
           "name": "TimeSetScale",
           "access": "public",
           "declaration": [
-            "TimeSetScale = 137"
+            "TimeSetScale = 134"
           ],
-          "value": "137",
+          "value": "134",
           "doc": {
             "summary": "The set scale function of the time group."
           }
@@ -11992,9 +11953,9 @@
           "name": "UiIsAlive",
           "access": "public",
           "declaration": [
-            "UiIsAlive = 138"
+            "UiIsAlive = 135"
           ],
-          "value": "138",
+          "value": "135",
           "doc": {
             "summary": "The is alive function of the ui group."
           }
@@ -12005,9 +11966,9 @@
           "name": "UiMatches",
           "access": "public",
           "declaration": [
-            "UiMatches = 139"
+            "UiMatches = 136"
           ],
-          "value": "139",
+          "value": "136",
           "doc": {
             "summary": "The matches function of the ui group."
           }
@@ -12018,9 +11979,9 @@
           "name": "UiFindRegistered",
           "access": "public",
           "declaration": [
-            "UiFindRegistered = 140"
+            "UiFindRegistered = 137"
           ],
-          "value": "140",
+          "value": "137",
           "doc": {
             "summary": "The find registered function of the ui group."
           }
@@ -12031,9 +11992,9 @@
           "name": "UiGetBool",
           "access": "public",
           "declaration": [
-            "UiGetBool = 141"
+            "UiGetBool = 138"
           ],
-          "value": "141",
+          "value": "138",
           "doc": {
             "summary": "The get bool function of the ui group."
           }
@@ -12044,9 +12005,9 @@
           "name": "UiSetBool",
           "access": "public",
           "declaration": [
-            "UiSetBool = 142"
+            "UiSetBool = 139"
           ],
-          "value": "142",
+          "value": "139",
           "doc": {
             "summary": "The set bool function of the ui group."
           }
@@ -12057,9 +12018,9 @@
           "name": "UiGetI32",
           "access": "public",
           "declaration": [
-            "UiGetI32 = 143"
+            "UiGetI32 = 140"
           ],
-          "value": "143",
+          "value": "140",
           "doc": {
             "summary": "The get i32 function of the ui group."
           }
@@ -12070,9 +12031,9 @@
           "name": "UiSetI32",
           "access": "public",
           "declaration": [
-            "UiSetI32 = 144"
+            "UiSetI32 = 141"
           ],
-          "value": "144",
+          "value": "141",
           "doc": {
             "summary": "The set i32 function of the ui group."
           }
@@ -12083,9 +12044,9 @@
           "name": "UiGetF32",
           "access": "public",
           "declaration": [
-            "UiGetF32 = 145"
+            "UiGetF32 = 142"
           ],
-          "value": "145",
+          "value": "142",
           "doc": {
             "summary": "The get f32 function of the ui group."
           }
@@ -12096,9 +12057,9 @@
           "name": "UiSetF32",
           "access": "public",
           "declaration": [
-            "UiSetF32 = 146"
+            "UiSetF32 = 143"
           ],
-          "value": "146",
+          "value": "143",
           "doc": {
             "summary": "The set f32 function of the ui group."
           }
@@ -12109,9 +12070,9 @@
           "name": "UiGetColour",
           "access": "public",
           "declaration": [
-            "UiGetColour = 147"
+            "UiGetColour = 144"
           ],
-          "value": "147",
+          "value": "144",
           "doc": {
             "summary": "The get colour function of the ui group."
           }
@@ -12122,9 +12083,9 @@
           "name": "UiSetColour",
           "access": "public",
           "declaration": [
-            "UiSetColour = 148"
+            "UiSetColour = 145"
           ],
-          "value": "148",
+          "value": "145",
           "doc": {
             "summary": "The set colour function of the ui group."
           }
@@ -12135,9 +12096,9 @@
           "name": "UiGetString",
           "access": "public",
           "declaration": [
-            "UiGetString = 149"
+            "UiGetString = 146"
           ],
-          "value": "149",
+          "value": "146",
           "doc": {
             "summary": "The get string function of the ui group."
           }
@@ -12148,9 +12109,9 @@
           "name": "UiSetString",
           "access": "public",
           "declaration": [
-            "UiSetString = 150"
+            "UiSetString = 147"
           ],
-          "value": "150",
+          "value": "147",
           "doc": {
             "summary": "The set string function of the ui group."
           }
@@ -12161,9 +12122,9 @@
           "name": "UiGetAsset",
           "access": "public",
           "declaration": [
-            "UiGetAsset = 151"
+            "UiGetAsset = 148"
           ],
-          "value": "151",
+          "value": "148",
           "doc": {
             "summary": "The get asset function of the ui group."
           }
@@ -12174,9 +12135,9 @@
           "name": "UiSetAsset",
           "access": "public",
           "declaration": [
-            "UiSetAsset = 152"
+            "UiSetAsset = 149"
           ],
-          "value": "152",
+          "value": "149",
           "doc": {
             "summary": "The set asset function of the ui group."
           }
@@ -12187,9 +12148,9 @@
           "name": "UiSubscribe",
           "access": "public",
           "declaration": [
-            "UiSubscribe = 153"
+            "UiSubscribe = 150"
           ],
-          "value": "153",
+          "value": "150",
           "doc": {
             "summary": "The subscribe function of the ui group."
           }
@@ -12200,9 +12161,9 @@
           "name": "UiUnsubscribe",
           "access": "public",
           "declaration": [
-            "UiUnsubscribe = 154"
+            "UiUnsubscribe = 151"
           ],
-          "value": "154",
+          "value": "151",
           "doc": {
             "summary": "The unsubscribe function of the ui group."
           }
@@ -12213,9 +12174,9 @@
           "name": "UiShowScreen",
           "access": "public",
           "declaration": [
-            "UiShowScreen = 155"
+            "UiShowScreen = 152"
           ],
-          "value": "155",
+          "value": "152",
           "doc": {
             "summary": "The show screen function of the ui group."
           }
