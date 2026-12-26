@@ -8,6 +8,7 @@
 #include "conjure/platform/null_backend.h"
 #include "conjure/platform/platform_error.h"
 #include "conjure/platform/window.h"
+#include "platform/glfw/cursor_mode.h"
 
 #include <array>
 #include <memory>
@@ -293,6 +294,68 @@ TEST_SUITE("platform/window") {
         desc.monitorIndex = 1;
         CONJURE_CHECK_ERROR(create_window(desc), platform_error::MONITOR_NOT_FOUND);
         CHECK(live_window_count() == 0);
+    }
+
+    TEST_CASE("regression - #335 a refused cursor mode restores the mode GLFW uses for the next request") {
+        const auto check = [](cursor_mode original, cursor_shape shape, cursor_mode initial, cursor_mode refused) {
+            cursor_mode current = original;
+            cursor_mode stored = initial;
+            u32 requests = 0;
+            const auto apply = [&](cursor_mode mode) -> core::result<void> {
+                ++requests;
+                // GLFW 3.4 skips a repeated mode and stores a new one before asking the platform.
+                if (mode == stored) {
+                    return core::result<void>::success();
+                }
+                stored = mode;
+                if (mode == refused) {
+                    return core::error::from(platform_error::FEATURE_UNAVAILABLE, "refused by the display server");
+                }
+                return core::result<void>::success();
+            };
+            for (u32 attempt = 1; attempt <= 2; ++attempt) {
+                const auto result = glfw::change_cursor_mode(current, refused, shape, apply);
+                CONJURE_CHECK_ERROR(result, platform_error::FEATURE_UNAVAILABLE);
+                CHECK(current == original);
+                CHECK(stored == initial);
+                CHECK(requests == 2u * attempt);
+            }
+            CONJURE_CHECK_OK(glfw::change_cursor_mode(current, cursor_mode::HIDDEN, shape, apply));
+            CHECK(current == cursor_mode::HIDDEN);
+            CHECK(stored == cursor_mode::HIDDEN);
+            CHECK(requests == 5);
+        };
+        SUBCASE("Cocoa refuses capture during Play") {
+            check(cursor_mode::NORMAL, cursor_shape::ARROW, cursor_mode::NORMAL, cursor_mode::CAPTURED);
+        }
+        SUBCASE("a hidden pointer is still hidden in normal mode") {
+            check(cursor_mode::NORMAL, cursor_shape::NONE, cursor_mode::HIDDEN, cursor_mode::CAPTURED);
+        }
+        SUBCASE("capture was requested while using mouse look") {
+            check(cursor_mode::DISABLED, cursor_shape::ARROW, cursor_mode::DISABLED, cursor_mode::CAPTURED);
+        }
+        SUBCASE("Wayland lacks pointer locking") {
+            check(cursor_mode::NORMAL, cursor_shape::ARROW, cursor_mode::NORMAL, cursor_mode::DISABLED);
+        }
+    }
+
+    TEST_CASE("window - a second cursor failure reports that restoration failed without retrying forever") {
+        cursor_mode current = cursor_mode::NORMAL;
+        u32 requests = 0;
+        const auto fail = [&](cursor_mode mode) -> core::result<void> {
+            ++requests;
+            if (mode == cursor_mode::CAPTURED) {
+                return core::error::from(platform_error::FEATURE_UNAVAILABLE, "capture refused");
+            }
+            return core::error(error_code::BACKEND_FAILURE, "restore failed");
+        };
+        const auto result = glfw::change_cursor_mode(current, cursor_mode::CAPTURED, cursor_shape::ARROW, fail);
+        CONJURE_CHECK_ERROR(result, error_code::BACKEND_FAILURE);
+        REQUIRE_FALSE(result.has_value());
+        CHECK(result.get_error().message().find("capture refused") != std::string::npos);
+        CHECK(result.get_error().message().find("restore failed") != std::string::npos);
+        CHECK(requests == 2);
+        CHECK(current == cursor_mode::NORMAL);
     }
 
     TEST_CASE("window - title, size, cursor mode, raw motion, position and clipboard round trip") {

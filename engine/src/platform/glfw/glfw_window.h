@@ -193,6 +193,7 @@ namespace conjure::platform::glfw {
             [[nodiscard]] GLFWmonitor *covered_monitor() const noexcept;
             [[nodiscard]] math::ivec2 centred_on_work_area(math::uvec2 size) const noexcept;
             void patch_drop_spans() noexcept;
+            [[nodiscard]] core::result<void> apply_cursor_mode(cursor_mode mode);
             [[nodiscard]] GLFWcursor *standard_cursor_of(cursor_shape shape);
             void warn_feature_unavailable(optional_feature feature, std::string_view what);
             [[nodiscard]] core::result<void> feature_unavailable(optional_feature feature, std::string_view what);

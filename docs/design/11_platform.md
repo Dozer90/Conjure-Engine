@@ -301,6 +301,12 @@ release a no-op.
 6. `mEvents.reserve(256)`, `mDropPaths.reserve(8)`. The reference count is incremented; the destructor decrements it
    and calls `glfwTerminate()` at zero.
 
+GLFW 3.4 stores a cursor mode before the platform can refuse it. On failure, `set_cursor_mode` reapplies
+the previous mode once, taking the current shape into account. Otherwise a second request for the refused
+mode can appear to succeed, and the next cursor image can leave the editor pointer hidden after Play.
+Only success changes the mode the window reports. If restoration fails too, return `BACKEND_FAILURE`
+with both reasons.
+
 The window creates each standard cursor on first use and releases the cached handles before releasing GLFW. It caches a
 failed creation too, using the desktop's default pointer for that shape, with one WARN naming the shape (amended
 2026-12-22). A visible shape is set before a switch from `NONE`, so a pointer shown again appears with it at once. A
@@ -393,7 +399,7 @@ namespace conjure::platform {
         VULKAN_UNSUPPORTED,         // glfwVulkanSupported() false, or any Vulkan call on the null backend
         SURFACE_CREATE_FAILED,      // glfwCreateWindowSurface returned a VkResult != VK_SUCCESS (code in message)
         CLIPBOARD_UNAVAILABLE,      // glfwGetClipboardString returned null (no text / platform error)
-        FEATURE_UNAVAILABLE,        // raw mouse motion, cursor_mode::CAPTURED or window positioning unsupported here
+        FEATURE_UNAVAILABLE,        // raw mouse motion, the cursor mode or window positioning unsupported here
         COUNT
     };
     [[nodiscard]] std::string_view platform_error_name(platform_error code) noexcept;
@@ -644,7 +650,8 @@ second `create_window`); multi-window is listed in section 11.
 | `monitorIndex` out of range | `MONITOR_NOT_FOUND`; `set_fullscreen` leaves the window unchanged |
 | `glfwVulkanSupported()` false / surface creation fails | `VULKAN_UNSUPPORTED` / `SURFACE_CREATE_FAILED` with the `VkResult` value; rhi reports `DEVICE_CREATION_FAILED` |
 | Clipboard has no text or the platform refused | `CLIPBOARD_UNAVAILABLE`; ImGui's callback returns an empty string |
-| `cursor_mode::CAPTURED`, raw mouse motion, `set_position` unsupported (Wayland) | `FEATURE_UNAVAILABLE`, state unchanged, `WARN` once per feature |
+| `CAPTURED` on macOS (unimplemented on Cocoa) or `DISABLED` on a Wayland compositor without pointer locking | Restore the previous mode and return `FEATURE_UNAVAILABLE`, with one `WARN` per mode |
+| Unsupported raw mouse motion or `set_position` on Wayland | `FEATURE_UNAVAILABLE`, state unchanged, `WARN` once per feature |
 | A standard cursor shape the desktop's cursor theme lacks (amended 2026-12-22) | the default pointer shows; one `WARN` per shape and window naming the shape; no ERROR |
 | Any GLFW error callback invocation | `CONJURE_LOG_ERROR(LOG_PLATFORM, "GLFW {} ({}): {}", name, code, description)`; tests that provoke one use `allow_errors()`. Amended 2026-12-22: an error the caller expects and reports itself, inside a `glfw::expected_error_scope` (`GLFW_CURSOR_UNAVAILABLE` for a shape the theme lacks; `GLFW_FEATURE_UNAVAILABLE` or `GLFW_FEATURE_UNIMPLEMENTED` for a cursor mode the display server lacks; since 2026-12-23 `GLFW_FORMAT_UNAVAILABLE` for a clipboard that holds no text), logs at DEBUG; the caller's WARN is the one message |
 | Key code outside `[1, 348]`, mouse button >= 8, gamepad index >= 4 in an event | ignored for state, counted in `input_stats::ignoredTransitions`; `CONJURE_ASSERT` in Debug for the gamepad index (programmer error on the injecting side) |

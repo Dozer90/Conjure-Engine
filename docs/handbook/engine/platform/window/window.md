@@ -190,7 +190,7 @@ class CONJURE_API window
 <div class="function-declaration" id="function-set-cursor-mode-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">virtual</span> <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; set_cursor_mode(
     <a href="../window.html#symbol-cursor-mode">cursor_mode</a> mode) = <span class="mi">0</span>;</code></pre></div>
 
-<p>Changes how the cursor behaves over the <code><a href="window.html">window</a></code>. <code>FEATURE_UNAVAILABLE</code> (state unchanged) where the mode is not supported, e.g. <code>CAPTURED</code> on Wayland.</p>
+<p>Changes how the cursor behaves over the <code><a href="window.html">window</a></code>. <code>FEATURE_UNAVAILABLE</code> leaves the mode unchanged. Cocoa on macOS does not implement <code>CAPTURED</code>. A Wayland compositor without pointer locking cannot apply <code>DISABLED</code>.</p>
 
 #### `set_cursor_position` {#function-set-cursor-position}
 

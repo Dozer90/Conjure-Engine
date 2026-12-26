@@ -1,4 +1,5 @@
 #include "platform/glfw/glfw_window.h"
+#include "platform/glfw/cursor_mode.h"
 #include "platform/glfw/glfw_context.h"
 #include "platform/glfw/glfw_native.h"
 #include "platform/key_modifiers.h"
@@ -89,7 +90,7 @@ namespace {
     };
     static_assert(STANDARD_CURSORS.size() == static_cast<usize>(cursor_shape::NONE));
 
-    [[nodiscard]] int cursor_mode_value(cursor_mode mode, cursor_shape shape) noexcept {
+    [[nodiscard]] int cursor_mode_value(cursor_mode mode) noexcept {
         switch (mode) {
             case cursor_mode::HIDDEN:
                 return GLFW_CURSOR_HIDDEN;
@@ -98,7 +99,7 @@ namespace {
             case cursor_mode::CAPTURED:
                 return GLFW_CURSOR_CAPTURED;
             case cursor_mode::NORMAL:
-                return shape == cursor_shape::NONE ? GLFW_CURSOR_HIDDEN : GLFW_CURSOR_NORMAL;
+                return GLFW_CURSOR_NORMAL;
         }
         return GLFW_CURSOR_NORMAL;
     }
@@ -643,21 +644,26 @@ std::span<const video_mode> glfw_window::video_modes(u32 monitorIndex) const noe
 
 core::result<void> glfw_window::set_cursor_mode(cursor_mode mode) {
     assert_main_thread("set_cursor_mode");
+    return change_cursor_mode(mCursorMode, mode, mCursorShape, [this](cursor_mode effective) {
+        return apply_cursor_mode(effective);
+    });
+}
+
+core::result<void> glfw_window::apply_cursor_mode(cursor_mode mode) {
     clear_last_error();
     {
         // An unavailable mode is reported below as one WARN, not as an ERROR from the callback.
         const expected_error_scope expected(expected_failure::CURSOR_MODE);
-        glfwSetInputMode(mWindow, GLFW_CURSOR, cursor_mode_value(mode, mCursorShape));
+        glfwSetInputMode(mWindow, GLFW_CURSOR, cursor_mode_value(mode));
     }
 
     const int errorCode = last_error_code();
     if (errorCode == GLFW_NO_ERROR) {
-        mCursorMode = mode;
         return core::result<void>::success();
     }
     if (errorCode == GLFW_FEATURE_UNAVAILABLE || errorCode == GLFW_FEATURE_UNIMPLEMENTED) {
-        // The display server lacks this mode (CAPTURED outside Win32/Cocoa, DISABLED on a Wayland
-        // compositor without pointer locking): one WARN per mode, the mode stays as it was.
+        // Cocoa does not implement CAPTURED. DISABLED requires pointer locking on Wayland.
+        // Warn once per mode, before restoring the previous mode clears the reason.
         optional_feature feature = optional_feature::CURSOR_NORMAL;
         switch (mode) {
             case cursor_mode::HIDDEN:
@@ -701,7 +707,7 @@ void glfw_window::set_cursor_shape(cursor_shape shape) {
     }
     if (mCursorMode == cursor_mode::NORMAL && (shape == cursor_shape::NONE) != (mCursorShape == cursor_shape::NONE)) {
         clear_last_error();
-        glfwSetInputMode(mWindow, GLFW_CURSOR, cursor_mode_value(mCursorMode, shape));
+        glfwSetInputMode(mWindow, GLFW_CURSOR, cursor_mode_value(effective_cursor_mode(mCursorMode, shape)));
         const bool applied = last_error_code() == GLFW_NO_ERROR;
         clear_last_error();
         if (!applied) {
