@@ -11,6 +11,7 @@
 
 #include <Jolt/Physics/Body/Body.h>
 #include <Jolt/Physics/Body/BodyInterface.h>
+#include <Jolt/Physics/Body/MotionProperties.h>
 #include <Jolt/Physics/Collision/Shape/ScaledShape.h>
 #include <Jolt/Physics/Constraints/DistanceConstraint.h>
 #include <Jolt/Physics/Constraints/FixedConstraint.h>
@@ -20,6 +21,8 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <limits>
+#include <numbers>
 #include <optional>
 #include <utility>
 
@@ -56,6 +59,7 @@ namespace {
     }
 
     void tune_drive(JPH::MotorSettings &motor, const joint &value) {
+        motor = JPH::MotorSettings{}; // A cap of zero restores Jolt's unlimited motor.
         motor.mSpringSettings.mFrequency = value.frequency;
         motor.mSpringSettings.mDamping = value.damping;
         if (value.maxForce > 0.0f) {
@@ -186,11 +190,39 @@ namespace {
         tie.mPoint2 = joint_point(a, frame.pivot);
         tie.mMinDistance = link.authored.minimumLength;
         tie.mMaxDistance = link.authored.maximumLength;
-        if (link.authored.spring) {
-            tie.mLimitsSpringSettings.mFrequency = link.authored.frequency;
-            tie.mLimitsSpringSettings.mDamping = link.authored.damping;
-        }
         return tie.Create(b, a);
+    }
+
+    void tune_constraint(joint_record &link) {
+        const auto &value = link.authored;
+        const auto mode = value.drive == joint_drive::SPRING ? JPH::EMotorState::Position :
+          value.drive == joint_drive::SPEED ? JPH::EMotorState::Velocity : JPH::EMotorState::Off;
+        if (value.kind == joint_kind::HINGE) {
+            auto *hinge = static_cast<JPH::HingeConstraint *>(link.constraint.GetPtr());
+            constexpr f32 PI = std::numbers::pi_v<f32>;
+            hinge->SetLimits(value.limits ? value.minimumAngle : -PI, value.limits ? value.maximumAngle : PI);
+            tune_drive(hinge->GetMotorSettings(), value);
+            hinge->SetTargetAngle(0.0f);
+            hinge->SetTargetAngularVelocity(value.angularSpeed);
+            hinge->SetMotorState(mode);
+        } else if (value.kind == joint_kind::SLIDER) {
+            auto *rail = static_cast<JPH::SliderConstraint *>(link.constraint.GetPtr());
+            constexpr f32 END = std::numeric_limits<f32>::max();
+            rail->SetLimits(value.limits ? value.minimumTravel : -END, value.limits ? value.maximumTravel : END);
+            tune_drive(rail->GetMotorSettings(), value);
+            rail->SetTargetPosition(0.0f);
+            rail->SetTargetVelocity(value.speed);
+            rail->SetMotorState(mode);
+        } else if (value.kind == joint_kind::DISTANCE) {
+            auto *tie = static_cast<JPH::DistanceConstraint *>(link.constraint.GetPtr());
+            tie->SetDistance(value.minimumLength, value.maximumLength);
+            JPH::SpringSettings spring = {};
+            if (value.spring) {
+                spring.mFrequency = value.frequency;
+                spring.mDamping = value.damping;
+            }
+            tie->SetLimitsSpringSettings(spring);
+        }
     }
 
     [[nodiscard]] JPH::TwoBodyConstraint *make_hinge(joint_record &link, JPH::Body &a, JPH::Body &b) {
@@ -203,20 +235,7 @@ namespace {
         hinge.mPoint2 = joint_point(a, frame.pivot);
         hinge.mHingeAxis2 = jolt::to_jolt(frame.axis);
         hinge.mNormalAxis2 = jolt::to_jolt(frame.normal);
-        if (link.authored.limits) {
-            hinge.mLimitsMin = link.authored.minimumAngle;
-            hinge.mLimitsMax = link.authored.maximumAngle;
-        }
-        tune_drive(hinge.mMotorSettings, link.authored);
-        auto *result = static_cast<JPH::HingeConstraint *>(hinge.Create(b, a));
-        if (link.authored.drive == joint_drive::SPRING) {
-            result->SetTargetAngle(0.0f);
-            result->SetMotorState(JPH::EMotorState::Position);
-        } else if (link.authored.drive == joint_drive::SPEED) {
-            result->SetTargetAngularVelocity(link.authored.angularSpeed);
-            result->SetMotorState(JPH::EMotorState::Velocity);
-        }
-        return result;
+        return hinge.Create(b, a);
     }
 
     [[nodiscard]] JPH::TwoBodyConstraint *make_slider(joint_record &link, JPH::Body &a, JPH::Body &b) {
@@ -229,20 +248,7 @@ namespace {
         rail.mPoint2 = joint_point(a, frame.pivot);
         rail.mSliderAxis2 = jolt::to_jolt(frame.axis);
         rail.mNormalAxis2 = jolt::to_jolt(frame.normal);
-        if (link.authored.limits) {
-            rail.mLimitsMin = link.authored.minimumTravel;
-            rail.mLimitsMax = link.authored.maximumTravel;
-        }
-        tune_drive(rail.mMotorSettings, link.authored);
-        auto *result = static_cast<JPH::SliderConstraint *>(rail.Create(b, a));
-        if (link.authored.drive == joint_drive::SPRING) {
-            result->SetTargetPosition(0.0f);
-            result->SetMotorState(JPH::EMotorState::Position);
-        } else if (link.authored.drive == joint_drive::SPEED) {
-            result->SetTargetVelocity(link.authored.speed);
-            result->SetMotorState(JPH::EMotorState::Velocity);
-        }
-        return result;
+        return rail.Create(b, a);
     }
 }
 
@@ -331,6 +337,35 @@ void physics_world::state::track_joint(ecs::entity holder, bool switchedOff) {
     }
 }
 
+void physics_world::state::refresh_angular_cap(ecs::entity target, JPH::Body &body) {
+    if (!body.IsDynamic()) {
+        return;
+    }
+    auto *motion = body.GetMotionProperties();
+    auto &caps = connections->angularCaps;
+    const auto id = body.GetID().GetIndexAndSequenceNumber();
+    const auto saved = caps.try_emplace(id, motion->GetMaxAngularVelocity()).first;
+    f32 cap = saved->second;
+    bool attached = false;
+    // A second hinge can still need the higher speed after this one is released.
+    const auto &index = connections->holders;
+    auto it = index.lower_bound({target.to_u64(), 0});
+    for (; it != index.end() && it->first == target.to_u64(); ++it) {
+        const auto holder = ecs::entity::from_u64(it->second);
+        const auto &value = std::lower_bound(joints.begin(), joints.end(), holder, joint_precedes)->authored;
+        if (value.kind == joint_kind::HINGE) {
+            attached = true;
+            if (value.drive == joint_drive::SPEED) {
+                cap = std::max(cap, std::abs(value.angularSpeed));
+            }
+        }
+    }
+    motion->SetMaxAngularVelocity(cap);
+    if (!attached) {
+        caps.erase(saved);
+    }
+}
+
 void physics_world::state::disconnect_joint(joint_record &link, bool wake, ecs::entity leaving) {
     if (link.constraint == nullptr) {
         return;
@@ -347,6 +382,9 @@ void physics_world::state::disconnect_joint(joint_record &link, bool wake, ecs::
         }
     }
     const auto resume = [&](JPH::Body &body, ecs::entity entity) {
+        if (link.authored.kind == joint_kind::HINGE) {
+            refresh_angular_cap(entity, body);
+        }
         if (wake && entity != leaving && body.IsDynamic()) {
             body.ResetSleepTimer();
             wake_body(body.GetID());
@@ -448,22 +486,39 @@ void physics_world::state::push_joints() {
         }
         link.warned = false;
         const auto &old = link.authored;
+        bool tuned = false;
         if (first != link.first || old != *value) {
-            disconnect_joint(link, true);
-            if (first != link.first || old.other != value->other || old.toWorld != value->toWorld ||
+            const bool reframe = first != link.first || old.body != value->body ||
+              old.other != value->other || old.toWorld != value->toWorld ||
               old.kind != value->kind || old.anchor != value->anchor || old.axis != value->axis ||
-              old.otherAnchor != value->otherAnchor || old.worldOffset != value->worldOffset) {
-                link.framed = false;
+              old.otherAnchor != value->otherAnchor || old.worldOffset != value->worldOffset;
+            if (reframe || old.collideConnected != value->collideConnected) {
+                disconnect_joint(link, true);
+                link.framed &= !reframe;
             }
+            tuned = link.constraint != nullptr;
             link.first = first;
             link.authored = *value;
         }
+        const auto tune = [&]() {
+            tune_constraint(link);
+            if (value->kind == joint_kind::HINGE) {
+                refresh_angular_cap(first, *a);
+                refresh_angular_cap(value->other, *b);
+            }
+        };
         if (link.constraint != nullptr) {
+            if (tuned) {
+                tune();
+            }
             // Slow motors can move less than the sleep threshold for the entire sleep window.
-            if (driving(link)) {
+            if (tuned || driving(link)) {
                 for (auto *body : {a, b}) {
                     if (body->IsDynamic()) {
                         body->ResetSleepTimer();
+                        if (tuned) {
+                            wake_body(body->GetID());
+                        }
                     }
                 }
             }
@@ -497,6 +552,7 @@ void physics_world::state::push_joints() {
                 wake = strained(link, *a, *b);
                 break;
         }
+        tune();
         physicsSystem->AddConstraint(link.constraint.GetPtr());
         if (wake) {
             for (auto *body : {a, b}) {

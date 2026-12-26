@@ -299,6 +299,7 @@ namespace conjure::physics {
 
         public:
             std::set<std::pair<u64, u64>> holders = {};    // endpoint -> live joint holders in id order
+            std::unordered_map<u32, f32> angularCaps = {};  // original cap per dynamic hinge endpoint
 
             [[nodiscard]] bool CanCollide(const JPH::CollisionGroup &a, const JPH::CollisionGroup &b) const override;
             void exclude(JPH::BodyInterface &bodies, JPH::Body &a, JPH::Body &b, bool add);
@@ -626,6 +627,7 @@ namespace conjure::physics {
         void disconnect_joint(joint_record &link, bool wake, ecs::entity leaving = {});
         void suspend_joints(ecs::entity target);
         void wake_joint_partners(ecs::entity target);
+        void refresh_angular_cap(ecs::entity target, JPH::Body &body);
         void release_joints(ecs::entity target, bool remove, bool checkFrame = false);
         void push_joints();
         void remove_observers();

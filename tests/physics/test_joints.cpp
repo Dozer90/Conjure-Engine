@@ -255,6 +255,66 @@ TEST_SUITE("physics/joints") {
         CHECK(std::abs(shown->origin.x - (link.limits ? 0.0f : 0.005f)) < 0.001f);
     }
 
+    TEST_CASE("joint - a fast hinge raises the angular cap and restores it on release") {
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs);
+        const auto wheel = f.spawn_box(math::vec3(0.0f));
+        physics::joint hub = {};
+        hub.drive = physics::joint_drive::SPEED;
+        hub.angularSpeed = -100.0f;
+        const auto spin = [&]() {
+            return CONJURE_REQUIRE_NOT_NULL(f.world.get<const physics::rigid_body>(wheel)).angularVelocity.y;
+        };
+        CONJURE_REQUIRE_OK(f.world.add<physics::joint>(wheel, hub));
+        f.run_steps(6);
+        CHECK(std::abs(spin() + 100.0f) < 0.5f);
+        hub.angularSpeed = 120.0f;
+        CONJURE_REQUIRE_OK(f.world.set<physics::joint>(wheel, hub));
+        f.run_steps(6);
+        CHECK(std::abs(spin() - 120.0f) < 0.5f);
+        CONJURE_REQUIRE_OK(f.world.remove<physics::joint>(wheel));
+        f.run_step();
+        CHECK(spin() < 48.0f);
+        CHECK(spin() > 46.0f);
+    }
+
+    TEST_CASE("joint - tuning a live drive and its stops leaves the solver allocation in place") {
+        core::jobs::job_system jobs = {};
+        using kind_type = physics::joint_kind;
+        for (const auto kind : {kind_type::HINGE, kind_type::SLIDER, kind_type::DISTANCE}) {
+            physics_fixture f(jobs);
+            const auto load = f.spawn_box(math::vec3(0.0f));
+            physics::joint link = {};
+            link.kind = kind;
+            link.minimumLength = 1.0f;
+            CONJURE_REQUIRE_OK(f.world.add<physics::joint>(load, link));
+            f.run_steps(10);
+            for (int step = 0; step < 12; ++step) {
+                link.limits = step % 2 == 0;
+                link.drive = step < 6 ? physics::joint_drive::SPEED : physics::joint_drive::SPRING;
+                link.angularSpeed += 0.1f;
+                link.speed += 0.1f;
+                link.frequency += 0.1f;
+                link.damping += 0.01f;
+                link.maxForce = link.limits ? 2.0f : 0.0f;
+                link.maximumTravel += 0.01f;
+                link.maximumAngle += 0.01f;
+                link.maximumLength += 0.01f;
+                link.minimumLength = link.maximumLength;
+                link.spring = link.limits;
+                CONJURE_REQUIRE_OK(f.world.set<physics::joint>(load, link));
+                CONJURE_CHECK_NO_ALLOCATIONS(f.physics.push_transforms(STEP));
+                f.physics.step(STEP);
+                f.physics.pull_transforms();
+                f.physics.collect_contact_events();
+            }
+            if (kind == physics::joint_kind::DISTANCE) {
+                f.run_steps(80);
+                CHECK(std::abs(f.position_of(load).y + 0.12f) < 0.02f);
+            }
+        }
+    }
+
     TEST_CASE("joint - a switchable reflected hinge round trips without solver state") {
         static_assert(std::is_trivially_copyable_v<physics::joint>);
         core::jobs::job_system jobs = {};
