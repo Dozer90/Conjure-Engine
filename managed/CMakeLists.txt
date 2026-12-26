@@ -56,6 +56,7 @@ set(CONJURE_MANAGED_SDK_SOURCES
     Conjure.Managed/Api/Scene.cs
     Conjure.Managed/Api/ScriptBehaviour.cs
     Conjure.Managed/Api/Time.cs
+    Conjure.Managed/Api/Timer.cs
     Conjure.Managed/Api/Transform.cs
     Conjure.Managed/Api/Components/LocalTransform.cs
     Conjure.Managed/Api/Dod/ChunkView.cs

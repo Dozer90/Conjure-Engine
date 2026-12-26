@@ -34,6 +34,10 @@ public static unsafe class ScriptRuntime
         try
         {
             AssemblyLoader.Load(path);
+            if (AssemblyLoader.HasPrevious)
+            {
+                Timer.Clear(reload: true);
+            }
             return ScriptStatus.Ok;
         }
         catch (Exception exception)
@@ -194,6 +198,7 @@ public static unsafe class ScriptRuntime
                 }
                 instance.Run(ScriptCallback.Destroy, 0.0f);
             }
+            Timer.EndOwned(instance);
             UiDispatcher.DisposeOwned(instance);
             RemoveFromLists(instance);
             // Not removed from _pendingStart (an O(n) scan per instance): DrainPendingStart skips instances
@@ -232,9 +237,14 @@ public static unsafe class ScriptRuntime
         {
             return ScriptStatus.NotSupported;
         }
+        int timers = Timer.Count;
         if (phase == ScriptPhase.FixedUpdate || phase == ScriptPhase.Update)
         {
             DrainPendingStart();
+        }
+        if (phase == ScriptPhase.Update && timers != 0)
+        {
+            Timer.Advance(timers, deltaTime);
         }
         ScriptCatalog? catalog = Catalog;
         if (catalog == null)
@@ -462,6 +472,7 @@ public static unsafe class ScriptRuntime
             instance.EntityValue = default;
         }
         UiDispatcher.DropAll();
+        Timer.Clear(reload: false);
         _instances.Clear();
         _pendingStart.Clear();
         ReservedWrites.Reset();

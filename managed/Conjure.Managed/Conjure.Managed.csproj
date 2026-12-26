@@ -50,6 +50,7 @@
     <Compile Include="Api/Scene.cs" />
     <Compile Include="Api/ScriptBehaviour.cs" />
     <Compile Include="Api/Time.cs" />
+    <Compile Include="Api/Timer.cs" />
     <Compile Include="Api/Transform.cs" />
     <Compile Include="Api/Components/LocalTransform.cs" />
     <Compile Include="Api/Dod/ChunkView.cs" />

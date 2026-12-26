@@ -59,3 +59,79 @@ public sealed class RngProbe : ScriptBehaviour
         Reloaded = Pair();
     }
 }
+
+/// <summary>Records callback order, the two clocks and the lifetime of a timer handle.</summary>
+public sealed class TimerProbe : ScriptBehaviour
+{
+    public string Trace = "";
+    public string Errors = "";
+    public int Repeats;
+    public int Real;
+    public int Running;
+    public int Throws;
+    public int Updates;
+    public bool Fault;
+    private Timer _repeat;
+    private Timer _later;
+
+    protected override void OnCreate()
+    {
+        Errors = ProbeSupport.Catch(() => After(-1, () => { })) + ","
+            + ProbeSupport.Catch(() => Every(0, () => { })) + ","
+            + ProbeSupport.Catch(() => After(float.NaN, () => { })) + ","
+            + ProbeSupport.Catch(() => Every(1, null!));
+        if (Fault)
+        {
+            _repeat = Every(0.25f, () =>
+            {
+                ++Throws;
+                throw new InvalidOperationException("timer fault");
+            });
+            return;
+        }
+        After(0, () =>
+        {
+            Trace += "A";
+            _later.Stop();
+            _later.Stop();
+            After(0, () => Trace += "B");
+        });
+        _later = After(0, () => Trace += "cancelled");
+        _repeat = Every(0.5f, () =>
+        {
+            if (++Repeats == 2)
+            {
+                _repeat.Stop();
+            }
+        });
+        Every(0.5f, () => ++Real, unscaled: true);
+    }
+
+    protected override void OnStart()
+    {
+        Trace += "S";
+    }
+
+    protected override void OnUpdate(float deltaTime)
+    {
+        ++Updates;
+        Trace += "U";
+        Running = _repeat.IsRunning ? 1 : 0;
+    }
+
+    protected override void OnReload()
+    {
+        After(0, () => Trace += "R");
+    }
+}
+
+/// <summary>A timer has an owner even without a per-frame method.</summary>
+public sealed class DelayedProbe : ScriptBehaviour
+{
+    public int Calls;
+
+    protected override void OnCreate()
+    {
+        After(0.5f, () => ++Calls);
+    }
+}

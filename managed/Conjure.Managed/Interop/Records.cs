@@ -60,6 +60,8 @@ public enum ScriptCallback : byte
     CollisionStay,
     Enable,
     Disable,
+    /// <summary>Fault bit for main-thread After and Every callbacks.</summary>
+    Timer,
     Count,
 }
 

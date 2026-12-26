@@ -40,6 +40,7 @@ public abstract class ScriptBehaviour
     internal ushort DisabledMask;
     internal PhaseIndexSet PhaseIndices;
     internal List<uint>? UiSubscriptions;     // the UiDispatcher slots of the UI handlers this script owns
+    internal Timer.Entry? Timers;
 
     protected ScriptBehaviour()
     {
@@ -77,6 +78,21 @@ public abstract class ScriptBehaviour
     /// Callbacks disabled after three consecutive faults (bits of ScriptCallback).
     /// </summary>
     public ushort DisabledCallbacks => DisabledMask;
+
+    /// <summary>
+    /// Call once after a nonnegative number of seconds, on the main thread after Start and before Update.
+    /// Use <c>After(0.5f, Jump)</c> to wait half a game second. Zero waits for the next advancing Update.
+    /// Inactive owners and editor Pause freeze the wait. Pass unscaled: true to ignore the game time scale.
+    /// </summary>
+    protected Timer After(float seconds, Action callback, bool unscaled = false)
+        => Timer.Schedule(this, seconds, callback, unscaled, false);
+
+    /// <summary>
+    /// Call at a positive interval on the same clock as After, at most once per frame.
+    /// For example, <c>Every(1f, Spawn)</c> calls Spawn once per game second. Restart timers in OnReload.
+    /// </summary>
+    protected Timer Every(float seconds, Action callback, bool unscaled = false)
+        => Timer.Schedule(this, seconds, callback, unscaled, true);
 
     /// <summary>
     /// Entity.GetComponent: a copy of the component; EntityNotAliveException for a dead entity,
