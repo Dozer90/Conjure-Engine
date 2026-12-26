@@ -1345,7 +1345,8 @@ namespace conjure::editor::support {
           command_invocation &invocation,
           assets::asset_database &database,
           const assets::asset_id &id,
-          undo_file_keeper &keeper
+          undo_file_keeper &keeper,
+          bool &unchanged
         ) {
             const core::json::value previous = invocation.args["previous"];
             std::optional<std::vector<std::byte>> meta = std::nullopt;
@@ -1356,7 +1357,7 @@ namespace conjure::editor::support {
             const std::string filePath = database.file_path_of(id).value_or("");
             const bool keepRecord = bool_or(previous, "registered", false) && !filePath.empty();
             if (!keepRecord) {
-                const core::result<void> deleted = database.delete_assets(std::span(&id, 1), &keeper);
+                const core::result<void> deleted = database.delete_assets(std::span(&id, 1), &keeper, &unchanged);
                 if (!deleted.has_value()) {
                     return wrap(deleted.get_error());
                 }
@@ -2694,9 +2695,26 @@ namespace conjure::editor::support {
 #endif
 
         /// <summary>
-        /// Without a runtime the archive keeps the scripts as JSON. As for a missing class, a scalar
-        /// or list field may name an asset. Fields explicitly saved as entity links cannot.
+        /// Without a runtime a scalar or list field may name an asset. Fields explicitly saved as
+        /// entity links cannot. Both saved documents and unresolved components use this layout.
         /// </summary>
+        void collect_saved_script_assets(
+          const core::json::value &component,
+          std::unordered_set<assets::asset_id> &ids
+        ) {
+            for (const auto script : component["scripts"]) {
+                const auto names = script["entityFields"];
+                for (const auto field : script["fields"].members()) {
+                    const bool entity = std::any_of(names.begin(), names.end(), [&](const auto name) {
+                        return name.as_string() == field.key;
+                    });
+                    if (!entity) {
+                        collect_script_value(field.item, ids);
+                    }
+                }
+            }
+        }
+
         void collect_unresolved_script_assets(
           const ecs::unresolved_components &unknown,
           std::unordered_set<assets::asset_id> &ids
@@ -2706,19 +2724,8 @@ namespace conjure::editor::support {
                     continue;
                 }
                 const auto parsed = core::json::document::parse(entry.json);
-                if (!parsed.has_value()) {
-                    continue;
-                }
-                for (const auto script : parsed.value().root()["scripts"]) {
-                    const auto names = script["entityFields"];
-                    for (const auto field : script["fields"].members()) {
-                        const bool entity = std::any_of(names.begin(), names.end(), [&](const auto name) {
-                            return name.as_string() == field.key;
-                        });
-                        if (!entity) {
-                            collect_script_value(field.item, ids);
-                        }
-                    }
+                if (parsed.has_value()) {
+                    collect_saved_script_assets(parsed.value().root(), ids);
                 }
             }
         }
@@ -2771,22 +2778,24 @@ namespace conjure::editor::support {
         }
 
         /// <summary>
-        /// A save over a registered scene can precede its watcher pass. Read a changed source without
-        /// importing it or touching its cache. For an unreadable file keep the last known dependencies.
+        /// A save can precede its watcher pass. Return true to replace the cooked edges only when a
+        /// changed source could be read. A current file can add references but never hide a cooked
+        /// dependency of a module that is no longer loaded.
         /// </summary>
-        [[nodiscard]] std::shared_ptr<const ecs::entity_archive> changed_reference_document(
+        [[nodiscard]] bool collect_file_references(
           editor_context &context,
           const assets::asset_database &database,
-          const assets::asset_record &record
+          const assets::asset_record &record,
+          std::unordered_set<assets::asset_id> &ids
         ) {
             const auto file = database.file_path_of(record.id);
             if (!file.has_value()) {
-                return nullptr;
+                return false;
             }
             auto &files = *database.mounts()[record.mountIndex].fileSystem;
             const auto status = files.stat(*file);
             if (!status.has_value() || !status.value().isRegular) {
-                return nullptr;
+                return false;
             }
             const bool current = record.status == assets::asset_record_status::OK &&
               record.sourceSize == status.value().size &&
@@ -2796,24 +2805,43 @@ namespace conjure::editor::support {
             // the editor has no runtime and preserves the component as unresolved JSON.
             const auto text = files.read_text_file(*file);
             if (!text.has_value()) {
-                return nullptr;
+                return false;
             }
             if (current && text.value().find(SAVED_SCRIPT_COMPONENT) == std::string::npos) {
                 // A JSON Unicode escape can spell any character of the component name.
                 if (text.value().find("\\u") == std::string::npos) {
-                    return nullptr;
+                    return false;
                 }
             }
             const auto json = core::json::document::parse(text.value());
             if (!json.has_value()) {
-                return nullptr;
+                return false;
             }
+            if (current && context.scripting() == nullptr) {
+                // No class information to consult. Reading the fields directly avoids the warnings
+                // an archive reader would issue for every unknown component in every document.
+                for (const auto entity : json.value().root()["archive"]["entities"]) {
+                    collect_saved_script_assets(entity["components"][SAVED_SCRIPT_COMPONENT], ids);
+                }
+                return false;
+            }
+            std::shared_ptr<const ecs::entity_archive> archive = {};
             if (record.importerId == scene::SCENE_IMPORTER_ID) {
                 const auto parsed = scene::scene_serializer::parse_document(json.value().root(), context.components());
-                return parsed.has_value() ? parsed.value().archive : nullptr;
+                if (parsed.has_value()) {
+                    archive = parsed.value().archive;
+                }
+            } else {
+                const auto parsed = scene::scene_serializer::parse_prefab(json.value().root(), context.components());
+                if (parsed.has_value()) {
+                    archive = parsed.value().archive;
+                }
             }
-            const auto parsed = scene::scene_serializer::parse_prefab(json.value().root(), context.components());
-            return parsed.has_value() ? parsed.value().archive : nullptr;
+            if (archive == nullptr) {
+                return false;
+            }
+            ids = document_asset_ids(context, *archive);
+            return !current;
         }
 
         /// <summary>
@@ -2834,12 +2862,11 @@ namespace conjure::editor::support {
                 if (!is_reference_document(record)) {
                     continue;
                 }
-                const auto archive = changed_reference_document(context, database, record);
-                if (archive == nullptr) {
-                    continue;
+                std::unordered_set<assets::asset_id> ids = {};
+                if (collect_file_references(context, database, record, ids)) {
+                    changed.insert(record.id);
                 }
-                changed.insert(record.id);
-                for (const auto &id : document_asset_ids(context, *archive)) {
+                for (const auto &id : ids) {
                     newUsers[id].push_back(record.id);
                 }
             }
@@ -3252,6 +3279,7 @@ namespace conjure::editor::support {
                 }
                 return core::result<void>::success();
             };
+            bool rollbackComplete = true;
             const auto remove = [&]() -> core::result<void> {
                 for (const delete_target &target : targets) {
                     // A payload of history has the number of the time before, or none.
@@ -3266,9 +3294,9 @@ namespace conjure::editor::support {
                     }
                 }
                 if (!group) {
-                    return remove_asset(invocation, *database, ids.front(), keeper);
+                    return remove_asset(invocation, *database, ids.front(), keeper, rollbackComplete);
                 }
-                const auto deleted = database->delete_assets(ids, &keeper);
+                const auto deleted = database->delete_assets(ids, &keeper, &rollbackComplete);
                 if (!deleted.has_value()) {
                     return wrap(deleted.get_error());
                 }
@@ -3277,7 +3305,8 @@ namespace conjure::editor::support {
             // After a refused deletion: whether every file is in its place again. An undo file that may be the only one
             // there is stays, and is rescued with the last handle.
             const auto took_back = [&]() {
-                bool all = true;
+                // Only the database knows if a sidecar was lost. Still rescue any surviving undo files.
+                bool all = rollbackComplete;
                 for (const delete_target &target : targets) {
                     if (target.missing) {
                         continue;
