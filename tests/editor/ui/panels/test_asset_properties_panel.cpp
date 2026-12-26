@@ -166,6 +166,9 @@ TEST_SUITE("editor/ui/panels/asset_properties_panel") {
         SUBCASE("switch to another file") {
             view.panel.show(view.add("new.png"), true);
         }
+        SUBCASE("Play starts") {
+            (void) view.editor.ok("play.start");
+        }
         SUBCASE("outside edit") {
             const auto changed = before + " ";
             CONJURE_REQUIRE_OK(context.filesystem().write_text_file("assets://paint.cmat", changed));
@@ -176,9 +179,6 @@ TEST_SUITE("editor/ui/panels/asset_properties_panel") {
             CHECK_FALSE(view.shows("The last import failed"));
             view.check_notice("Could not change Metal.", kit::colour_token::WARNING);
             return;
-        }
-        SUBCASE("Play starts") {
-            (void) view.editor.ok("play.start");
         }
         view.scope.set_mouse(point, false);
         view.frame();
@@ -513,6 +513,9 @@ TEST_SUITE("editor/ui/panels/asset_properties_panel") {
             CHECK(button.min.x == doctest::Approx(head.min.x + pad));
             CHECK(button.max.x == doctest::Approx(head.max.x - pad));
         }
+        SUBCASE("the published values are disabled and copied into a new file") {
+            CHECK_FALSE(view.panel.stage(context, "scale", core::json::document::object()));
+        }
         SUBCASE("a stale click cannot copy the old part after re-export") {
             view.editor.log().allow_errors();
             auto edited = core::json::document::parse(original);
@@ -526,9 +529,6 @@ TEST_SUITE("editor/ui/panels/asset_properties_panel") {
             CHECK(context.undo().size() == 0);
             CHECK_FALSE(files.exists("assets://Blue 4.cmat"));
             return;
-        }
-        SUBCASE("the published values are disabled and copied into a new file") {
-            CHECK_FALSE(view.panel.stage(context, "scale", core::json::document::object()));
         }
         const auto point = view.drag_metal();
         view.scope.set_mouse(point, false);
