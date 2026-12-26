@@ -172,6 +172,14 @@ class CONJURE_API document
 <div class="function-declaration" id="function-push-back-13"><pre><code><span class="k">void</span> push_back(
     <span class="k">const</span> <a href="../value/json-value.html">value</a> &amp;item);</code></pre></div>
 
+#### `replace` {#function-replace}
+
+<div class="function-declaration" id="function-replace-1"><pre><code><span class="k">bool</span> replace(
+    <span class="k">const</span> <a href="../value/json-value.html">value</a> &amp;target,
+    <span class="k">const</span> <a href="json-document.html">document</a> &amp;item);</code></pre></div>
+
+<p>Puts a copy of <code>item</code> where <code>target</code>, a value of this document, stands: for a walk over a long array, since a pointer counts to its index from the start. <code>target</code> then shows the new value, and every other value stays valid except those inside the old one. Returns <code>false</code> when either is invalid.</p>
+
 #### `root` {#function-root}
 
 <div class="function-declaration" id="function-root-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../value/json-value.html">value</a> root() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>

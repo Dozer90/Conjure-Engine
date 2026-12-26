@@ -275,6 +275,12 @@ namespace conjure::core::json {
             [[nodiscard]] value operator[](std::string_view key) const noexcept;
 
             /// <summary>
+            /// The value at a JSON Pointer that starts at this one ("" is this value), or an invalid value when the
+            /// pointer is malformed or does not resolve. document::at_pointer starts at the root.
+            /// </summary>
+            [[nodiscard]] value at_pointer(std::string_view pointer) const noexcept;
+
+            /// <summary>
             /// True when this is an object with a member named 'key'.
             /// </summary>
             [[nodiscard]] bool contains(std::string_view key) const noexcept;

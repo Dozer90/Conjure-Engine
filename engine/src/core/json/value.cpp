@@ -454,6 +454,13 @@ value value::operator[](std::string_view key) const noexcept {
     return value(yyjson_mut_obj_getn(node, detail::key_data(key), key.size()), mOwner);
 }
 
+value value::at_pointer(std::string_view pointer) const noexcept {
+    if (pointer.empty()) {
+        return *this;
+    }
+    return value(yyjson_mut_ptr_getn(detail::as_node(mNode), pointer.data(), pointer.size()), mOwner);
+}
+
 bool value::contains(std::string_view key) const noexcept {
     return (*this)[key].is_valid();
 }
