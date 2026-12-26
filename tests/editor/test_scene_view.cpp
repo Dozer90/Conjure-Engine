@@ -51,6 +51,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -198,6 +199,36 @@ namespace {
 }
 
 TEST_SUITE("editor/scene_view") {
+
+    TEST_CASE("scene_view_items - a raw sprite outside the hierarchy contributes to range and Bounds") {
+        editor_test::headless_editor editor = {};
+        auto &context = editor.context();
+        auto &world = editor.scene().world();
+        const auto raw = world.create_entity();
+        CONJURE_REQUIRE_OK(raw);
+        scene::local_transform local = {};
+        local.position.z = -4000.0f;
+        CONJURE_REQUIRE_OK(world.add<scene::local_transform>(raw.value(), local));
+        CONJURE_REQUIRE_OK(world.add<renderer::sprite_component>(raw.value(), renderer::sprite_component{}));
+        editor.pump(2);
+        REQUIRE_FALSE(editor.scene().root_owner(raw.value()).has_value());
+        context.camera().set_look_at(math::vec3(0.0f, 0.0f, 10.0f), math::vec3(0.0f));
+        context.debug_draw().bounds = true;
+        scene_view_items items = {};
+        items.collect(context);
+        CHECK(context.camera().far_plane() == doctest::Approx(4010.0f * 1.01f));
+        struct raw_sink final : overlay_line_sink {
+            bool line(const math::vec3 &, const math::vec3 &, overlay_mark) override {
+                return true;
+            }
+
+            bool sees(const math::aabb &box) const override {
+                return std::abs(box.center().z + 4000.0f) < 0.01f;
+            }
+        };
+        raw_sink sink = {};
+        CHECK(items.draw_bounds(context.selection(), sink).shapes == 1);
+    }
 
     TEST_CASE("scene_view_items - nested scale and rotation fit the rendered tip and its Bounds in one walk") {
         editor_test::headless_editor editor = {};

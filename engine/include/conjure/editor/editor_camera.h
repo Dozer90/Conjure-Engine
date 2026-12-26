@@ -49,6 +49,7 @@ namespace conjure::editor {
         private:
             math::vec3 mPosition = math::vec3(10.0f, 10.0f, 10.0f);
             math::vec3 mTarget = math::vec3(0.0f);
+            f32 mPlaneDepth = 0.0f;       // the last focus or placed target, independent of 3D flight
             math::vec3 mUp = math::vec3(0.0f, 1.0f, 0.0f);
             // Keep the small relative values that rounding a distant eye and target to world coordinates loses.
             math::vec3 mFlightAim = math::vec3(0.0f);
@@ -133,6 +134,16 @@ namespace conjure::editor {
                 return mTarget;
             }
 
+            /// <summary>Centre the 2D view at the current X and Y on its remembered editing plane.</summary>
+            [[nodiscard]] math::vec3 target_2d() const noexcept {
+                return math::vec3(mTarget.x, mTarget.y, mPlaneDepth);
+            }
+
+            /// <summary>Whether the Scene view fits its far plane to current content.</summary>
+            [[nodiscard]] bool automatic_far() const noexcept {
+                return !mExplicitFar;
+            }
+
             [[nodiscard]] math::vec3 forward() const noexcept;
 
             [[nodiscard]] f32 vertical_fov() const noexcept {
@@ -199,7 +210,7 @@ namespace conjure::editor {
 
             /// <summary>
             /// Applies the members present in the object (view.set_camera); fov in degrees, 0 &lt; fov &lt; 180.
-            /// INVALID_ARGS for a malformed member.
+            /// A numeric far fixes the plane. Null returns it to automatic. INVALID_ARGS for a malformed member.
             /// </summary>
             [[nodiscard]] core::result<void> apply_json(const core::json::value &value);
     };

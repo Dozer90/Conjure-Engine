@@ -30,6 +30,7 @@
 #include "conjure/core/uuid.h"
 #include "conjure/ecs/world.h"
 #include "conjure/editor/editor_camera.h"
+#include "conjure/editor/kit/input.h"
 #include "conjure/editor/kit/kit.h"
 #include "conjure/editor/kit/kit_context.h"
 #include "conjure/editor/kit/paint.h"
@@ -1675,6 +1676,139 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         CHECK_FALSE(has_recorded("duplicate"));
     }
 
+    TEST_CASE("viewport_panel - a Scene right press takes a live text field into a flight or menu") {
+        editor_test::headless_editor editor = {};
+        place_level_camera(editor);
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        auto &context = editor.context();
+        ImGuiIO &io = ImGui::GetIO();
+        std::array<char, 32> name = {};
+        const auto draw = [&](bool edit = false) {
+            panel.update(context);
+            scope.begin_frame();
+            {
+                const editor_test::kit_frame frame(context);
+                ImGui::SetNextWindowPos(ImVec2(400.0f, 0.0f));
+                ImGui::SetNextWindowSize(ImVec2(400.0f, 600.0f));
+                ImGui::Begin("Inspector");
+                if (edit) {
+                    ImGui::SetKeyboardFocusHere();
+                }
+                ImGui::InputText("Name", name.data(), name.size());
+                ImGui::End();
+                ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+                ImGui::SetNextWindowSize(ImVec2(400.0f, 600.0f));
+                panel.draw(context);
+            }
+            scope.end_frame();
+        };
+        // Let both windows appear before asking the field for the keyboard.
+        draw();
+        draw(true);
+        draw();
+        draw();
+        io.AddInputCharactersUTF8("A");
+        draw();
+        REQUIRE(name[0] == 'A');
+        const auto down = glm::floor(picture_of(panel).centre());
+        scope.set_mouse(down, false);
+        draw();
+        REQUIRE(io.WantTextInput);
+        io.AddMouseButtonEvent(ImGuiMouseButton_Right, true);
+        draw();
+        REQUIRE(context.scene_flying());
+        draw();
+        REQUIRE(context.scene_flying());
+        SUBCASE("turn") {
+            const auto forward = context.camera().forward();
+            scope.set_mouse(down + math::vec2(50.0f, 20.0f), false);
+            draw();
+            CHECK(context.camera().forward() != forward);
+            io.AddMouseButtonEvent(ImGuiMouseButton_Right, false);
+            draw();
+            draw();
+            CHECK_FALSE(has_recorded("create_empty"));
+            const auto returned = kit::mouse_position();
+            REQUIRE(returned.has_value());
+            CONJURE_CHECK_APPROX(*returned, down);
+        }
+        SUBCASE("click") {
+            io.AddMouseButtonEvent(ImGuiMouseButton_Right, false);
+            draw();
+            draw();
+            CHECK(has_recorded("create_empty"));
+        }
+        CHECK_FALSE(context.scene_flying());
+        CHECK_FALSE(io.WantTextInput);
+    }
+
+    TEST_CASE("viewport_panel - a flight over an idle handle holds the surface from the press") {
+        editor_test::headless_editor editor = {};
+        const auto guid = add_centred_sprite(editor);
+        (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({guid})}}));
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        const auto draw = [&] { draw_pinned(editor, panel, scope); };
+        draw();
+        scope.set_mouse(picture_of(panel).centre(), false);
+        draw();
+        draw();
+        REQUIRE(panel.gizmo().is_over());
+        REQUIRE_FALSE(has_recorded(viewport_panel::SURFACE_KEY));
+        ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, true);
+        draw();
+        REQUIRE(has_recorded(viewport_panel::SURFACE_KEY));
+        REQUIRE(editor.context().scene_flying());
+        const auto owner = ImGui::GetActiveID();
+        REQUIRE(owner != 0);
+        scope.set_mouse(math::vec2(900.0f, 400.0f), false);
+        draw();
+        CHECK(ImGui::GetActiveID() == owner);
+        ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, false);
+        draw();
+        CHECK_FALSE(editor.context().scene_flying());
+        CHECK(panel.pick_count() == 0);
+    }
+
+    TEST_CASE("viewport_panel - flying forward twenty metres keeps 2D sprites and placement at zero") {
+        editor_test::headless_editor editor = {};
+        (void) add_centred_sprite(editor);
+        auto &camera = editor.context().camera();
+        camera.fly({.axes = math::vec3(0.0f, 0.0f, 1.0f), .seconds = 0.1f, .speed = 200.0f});
+        REQUIRE(camera.target().z == doctest::Approx(-20.0f));
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        const auto draw = [&] { draw_pinned(editor, panel, scope); };
+        draw();
+        draw();
+        click(editor, panel, scope, viewport_panel::TWO_D_KEY);
+        draw();
+        REQUIRE(editor.context().current_view_mode() == editor_context::view_mode::TWO_D);
+        const auto clip = camera.projection_matrix(editor.context().viewport_aspect()) *
+          camera.view_matrix() * math::vec4(0.0f, 0.0f, 0.0f, 1.0f);
+        CHECK(clip.z > 0.0f);
+        CHECK(clip.z < clip.w);
+        const auto point = picture_of(panel).centre() + math::vec2(panel.rect_size().x * 0.3f, 0.0f);
+        scope.set_mouse(point, false);
+        draw();
+        ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, true);
+        draw();
+        ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, false);
+        draw();
+        draw();
+        REQUIRE(has_recorded("create_empty"));
+        const auto roots = editor.scene().roots().size();
+        click(editor, panel, scope, "create_empty");
+        REQUIRE(editor.scene().roots().size() == roots + 1);
+        const auto pose = editor.scene().local_transform_of(editor.scene().roots().back().entity);
+        REQUIRE(pose.has_value());
+        CHECK(pose->position.z == doctest::Approx(0.0f));
+    }
+
     TEST_CASE("viewport_panel - flying claims only fresh keys, moves without turning and returns the pointer") {
         editor_test::headless_editor editor = {};
         place_level_camera(editor);
@@ -1795,6 +1929,8 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         viewport_panel panel = {};
         imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
         editor_test::ui_kit uiKit;
+        ImGuiIO &io = ImGui::GetIO();
+        io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
         const auto draw = [&] { draw_pinned(editor, panel, scope); };
         draw();
         const auto centre = picture_of(panel).centre();
@@ -1803,15 +1939,26 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         const auto &camera = editor.context().camera();
         const auto eye = camera.position();
         const auto pivot = camera.target();
-        ImGui::GetIO().AddKeyEvent(ImGuiMod_Alt, true);
+        io.AddKeyEvent(ImGuiKey_LeftAlt, true);
+        io.AddKeyEvent(ImGuiMod_Alt, true);
         draw();
+        REQUIRE(ImGui::GetCurrentContext()->NavWindowingToggleLayer);
         scope.set_mouse(centre, true);
         draw();
+        CHECK_FALSE(ImGui::GetCurrentContext()->NavWindowingToggleLayer);
+        const auto *focused = ImGui::GetCurrentContext()->NavWindow;
+        REQUIRE(focused == ImGui::FindWindowByName(std::string(panel.window_name()).c_str()));
         scope.set_mouse(centre + math::vec2(40.0f, -40.0f), true);
         draw();
         CHECK_FALSE(panel.gizmo().is_dragging());
         scope.set_mouse(centre, false);
         draw();
+        io.AddKeyEvent(ImGuiKey_LeftAlt, false);
+        io.AddKeyEvent(ImGuiMod_Alt, false);
+        draw();
+        draw();
+        CHECK(ImGui::GetCurrentContext()->NavWindow == focused);
+        CHECK(ImGui::GetCurrentContext()->NavLayer == ImGuiNavLayer_Main);
         CHECK(camera.position().x < eye.x - 0.1f);
         CHECK(camera.position().y < eye.y - 0.1f);
         CHECK(camera.target() == pivot);

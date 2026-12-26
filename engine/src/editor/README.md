@@ -736,7 +736,10 @@ The shell after editor UX round 2 (2026-12-09):
 - Scene right clicks share the Hierarchy row menu and the left button's pick. Releasing over empty space
   offers Create empty at the asset drop point. Hold right in 3D to look around and fly with WASD and E/Q.
   The automatic 3D far plane follows the scene from 1,000 to 65,504 m. An explicit far plane takes priority.
-  A parent-first walk also gathers visible Bounds candidates. Game cameras keep their own planes.
+  `view.get_camera` reports `autoFar`. Sending a numeric far fixes it, and null restores fitting.
+  A parent-first walk also gathers visible Bounds candidates. Loose sprites and meshes contribute
+  their local poses even outside the hierarchy. Game cameras keep their own planes. Flying leaves
+  the editing depth for 2D unchanged. The perspective grid scales with height as well as range.
   Shift triples speed. The wheel scales it by 1.2 per notch, with the speed saved on release under
   `.conjure/editor_camera.json`. Alt and left drag orbits. Dragging keeps look or 2D pan, even on returning to
   the press position. Dismissal leaves the selection in place. Rename opens the Hierarchy.

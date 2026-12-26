@@ -841,7 +841,21 @@ TEST_SUITE("editor/ui/scene_overlays") {
         CHECK(flat->eye == two_d_camera().position());
     }
 
-    TEST_CASE("arrange_grid - no grid for an empty picture, a plane out of view or a ground beyond the fade") {
+    TEST_CASE("arrange_grid - flying up 100 metres widens the ground step and keeps the grid in reach") {
+        editor_camera camera = {};
+        const auto picture = kit::rect::at(math::vec2(0.0f), math::vec2(800.0f, 600.0f));
+        const auto tokens = tokens_of("Midnight", 1.0f);
+        const auto initial = arrange_grid(camera, false, picture, tokens);
+        REQUIRE(initial.has_value());
+        CHECK(initial->minor.step == 1.0f);
+        camera.fly({.axes = math::vec3(0.0f, 1.0f, 0.0f), .seconds = 0.1f, .speed = 1000.0f});
+        const auto high = arrange_grid(camera, false, picture, tokens);
+        REQUIRE(high.has_value());
+        CHECK(high->minor.step == 10.0f);
+        CHECK(high->major.fadeEnd == doctest::Approx(440.0f));
+    }
+
+    TEST_CASE("arrange_grid - an empty picture, an invisible plane and a high eye with ground in reach") {
         const kit::rect picture = kit::rect::at(math::vec2(0.0f, 0.0f), math::vec2(200.0f, 100.0f));
         const kit::token_set tokens = tokens_of("Midnight", 1.0f);
         CHECK_FALSE(arrange_grid(two_d_camera(), true, kit::rect{}, tokens).has_value());
@@ -849,10 +863,14 @@ TEST_SUITE("editor/ui/scene_overlays") {
         editor_camera away = two_d_camera();
         away.set_look_at(math::vec3(0.0f, 0.0f, -10.0f), math::vec3(0.0f, 0.0f, -20.0f));
         CHECK_FALSE(arrange_grid(away, true, picture, tokens).has_value());
-        // A 3D camera 50 units up looking at a target 10 away at its height: the ground lies beyond 40 units.
+        // At a height of 50 the grid reaches 200 units, even with a target only 10 away.
         editor_camera high = {};
         high.set_look_at(math::vec3(0.0f, 50.0f, 10.0f), math::vec3(0.0f, 50.0f, 0.0f));
-        CHECK_FALSE(arrange_grid(high, false, picture, tokens).has_value());
+        CHECK(arrange_grid(high, false, picture, tokens).has_value());
+        // The lowest ray in this view reaches the ground at 50 / sin(5 degrees), over 570 units away.
+        editor_camera flat = high;
+        flat.set_vertical_fov(math::radians(10.0f));
+        CHECK_FALSE(arrange_grid(flat, false, picture, tokens).has_value());
         // Looking down at the ground from 50 up, it is there.
         high.set_look_at(math::vec3(0.0f, 50.0f, 1.0f), math::vec3(0.0f));
         CHECK(arrange_grid(high, false, picture, tokens).has_value());

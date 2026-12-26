@@ -106,8 +106,17 @@ namespace conjure::editor::kit {
     /// <summary>The UI frame's duration in real seconds, independent of play speed. Zero without a context.</summary>
     [[nodiscard]] CONJURE_API f32 frame_seconds() noexcept;
 
-    /// <summary>Keep mouse and keyboard events in the editor while a Scene drag owns the pointer.</summary>
+    /// <summary>Keep keys and both wheel axes with the drag while it owns the pointer.</summary>
     CONJURE_API void capture_input();
+
+    /// <summary>Yield the active text edit to a pointer press in a different panel.</summary>
+    CONJURE_API void finish_text_input();
+
+    /// <summary>Consume Alt as part of a drag so its release does not activate the menu bar.</summary>
+    CONJURE_API void claim_alt_drag();
+
+    /// <summary>Queue the visible pointer after the platform releases a relative mouse lock.</summary>
+    CONJURE_API void restore_pointer(math::vec2 position);
 
     /// <summary>
     /// True in the frame the key went down with exactly these modifiers held (CAPS_LOCK and NUM_LOCK are ignored),

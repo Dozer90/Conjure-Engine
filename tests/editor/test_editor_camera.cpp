@@ -47,6 +47,17 @@ TEST_SUITE("editor/editor_camera") {
         }
     }
 
+    TEST_CASE("editor_camera - strafing follows the displayed right axis near a vertical view") {
+        editor_camera camera = {};
+        const math::vec3 eye(5.0f, 200.0f, 0.0f);
+        camera.set_look_at(eye, math::vec3(0.0f));
+        camera.set_orthographic(true);
+        const auto view = camera.world_from_view();
+        camera.fly({.axes = math::vec3(1.0f, 0.0f, 0.0f), .seconds = 0.1f, .speed = 10.0f});
+        CONJURE_CHECK_APPROX(camera.position(), eye + math::vec3(view[0]));
+        CONJURE_CHECK_APPROX(math::vec3(camera.world_from_view()[1]), math::vec3(view[1]));
+    }
+
     TEST_CASE("editor_camera - low speed accumulates below one float step and reposition discards the remainder") {
         editor_camera camera = {};
         const math::vec3 distant(32768.0f, 0.0f, 0.0f);
