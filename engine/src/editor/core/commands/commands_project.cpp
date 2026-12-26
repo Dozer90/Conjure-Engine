@@ -12,6 +12,7 @@
 #include "conjure/assets/asset_meta.h"
 #include "conjure/core/clock.h"
 #include "conjure/core/hash.h"
+#include "conjure/core/json/writer.h"
 #include "conjure/core/math/transform.h"
 #include "conjure/core/native_path.h"
 #include "conjure/core/string_id.h"
@@ -125,11 +126,7 @@ namespace conjure::editor::support {
 
         constexpr std::string_view MAIN_SCENE = "scenes/main.scene.json";
 
-        core::result<void> write_starting_scene(
-          editor_context &context,
-          core::vfs::file_system &files,
-          bool simple
-        ) {
+        core::result<std::string> build_starting_scene(editor_context &context, bool simple) {
             // Build in a separate world. New can be on the start screen or over an unsaved project.
             ecs::world world(context.components());
             scene::scene scene(world, nullptr);
@@ -163,7 +160,9 @@ namespace conjure::editor::support {
                 );
                 CONJURE_TRY(scene.set_local_transform(camera, pose));
             }
-            return scene::scene_serializer::save_scene_file(scene, files, MAIN_SCENE);
+            core::json::writer out = {};
+            CONJURE_TRY(scene::scene_serializer::save_scene(scene, out));
+            return out.finish();
         }
 
         core::result<command_outcome> project_create(command_invocation &invocation) {
@@ -183,6 +182,7 @@ namespace conjure::editor::support {
             const auto choice = invocation.args["scene"];
             const bool simple = choice.as_string() == "simple";
             const auto assetsRoot = root / "assets";
+            std::string sceneText = {};
             if (choice.is_valid()) {
                 if (!simple && choice.as_string() != "empty") {
                     return invalid_args("args.scene: expected simple or empty");
@@ -199,6 +199,14 @@ namespace conjure::editor::support {
                 if (mainEntry.get_error().generic_code() != core::error_code::NOT_FOUND) {
                     return io_error(std::string(mainEntry.get_error().message()));
                 }
+                // New refuses a nonempty folder. Leave the name free to retry if installed content is missing.
+                auto built = build_starting_scene(invocation.context, simple);
+                if (!built.has_value()) {
+                    return io_error(std::format(
+                      "cannot prepare assets/{}: {}", MAIN_SCENE, built.get_error().message()
+                    ));
+                }
+                sceneText = std::move(built.value());
             }
             // Fresh only when this call made the folder, under the account that runs the editor. An empty folder
             // that was already there is not: its owner, or anyone it lets write, can add a module.json later.
@@ -230,7 +238,7 @@ namespace conjure::editor::support {
             }
             if (choice.is_valid()) {
                 core::vfs::native_file_system files(assetsRoot);
-                const auto written = write_starting_scene(invocation.context, files, simple);
+                const auto written = files.write_file_atomic(MAIN_SCENE, std::as_bytes(std::span(sceneText)));
                 if (!written.has_value()) {
                     return io_error(std::format(
                       "cannot write assets/{}: {}", MAIN_SCENE, written.get_error().message()

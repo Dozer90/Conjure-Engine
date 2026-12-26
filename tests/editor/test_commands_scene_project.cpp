@@ -17,6 +17,7 @@
 #include "conjure/core/platform_detect.h"
 #include "conjure/core/process.h"
 #include "conjure/core/string_utils.h"
+#include "conjure/core/vfs/mount_table.h"
 #include "conjure/core/vfs/native_file_system.h"
 #include "conjure/editor/editor_application.h"
 #include "conjure/editor/editor_options.h"
@@ -976,6 +977,29 @@ TEST_SUITE("editor/commands_scene_project") {
         CHECK_FALSE(std::filesystem::exists(project / "assets/scripts"));
         CHECK_FALSE(std::filesystem::exists(project / "project.json"));
     }
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER && defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+    TEST_CASE("project.create - missing Simple content leaves the same folder available for Empty") {
+        testing::temp_directory parent = {};
+        core::vfs::mount_table missingContent = {};
+        editor_test::headless_editor editor = {};
+        const auto project = parent.path() / "Game";
+        auto args = core::json::object({{"path", project.generic_string()}, {"name", "Game"}, {"scene", "simple"}});
+        // With no engine mount even the first required mesh is missing. Leave the install untouched.
+        auto &files = editor.context().engine_context().filesystem;
+        auto *installed = std::exchange(files, &missingContent);
+        const auto refusal = editor.send("project.create", args);
+        files = installed;
+        REQUIRE_FALSE(refusal.ok);
+        CHECK(refusal.errorMessage.find("engine://shapes/plane.glb") != std::string::npos);
+        CHECK_FALSE(std::filesystem::exists(project));
+
+        args.set("scene", "empty");
+        const auto created = editor.ok("project.create", args);
+        CHECK(created.root()["startupScene"].as_string() == "scenes/main.scene.json");
+        CHECK(std::filesystem::is_regular_file(project / "assets/scenes/main.scene.json"));
+    }
+#endif
 
     TEST_CASE("project.create - Simple opens on Ground under daylight and cooks only reached starting content") {
         testing::temp_directory parent = {};

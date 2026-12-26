@@ -6990,7 +6990,8 @@ TEST_SUITE("editor/commands_asset_prefab") {
         CHECK(deleted.root()["uuid"].as_string() == uuid);
         CHECK(deleted.root()["path"].as_string() == TEST_SCENE);
         CHECK(deleted.root()["closedScene"].as_bool());
-        CHECK_FALSE(deleted.root()["startupScene"].as_bool(true));
+        // The first save chose this scene for startup.
+        CHECK(deleted.root()["startupScene"].as_bool());
         CHECK_FALSE(std::filesystem::exists(test_scene_file(editor)));
         CHECK_FALSE(editor.context().has_scene());
         CHECK(editor.context().scene_path().empty());
