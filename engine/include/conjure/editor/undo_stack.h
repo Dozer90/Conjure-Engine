@@ -97,7 +97,9 @@ namespace conjure::editor {
             friend struct link_history;
             std::shared_ptr<link_history> mLinks = {};
             std::shared_ptr<link_history> mBeforePlay = {};
+            bool mLinksTrimmed = false;     // no row came since the last trim, and no step that held identities went
             bool mEdited = false;
+            bool mLimitLowered = false;     // during Play: the steps above the limit go at Stop
 
             editor_context *mContext = nullptr;   // bound for the dispatcher's lifetime, absent on a standalone stack
             std::deque<undo_entry> mEntries = {};
@@ -229,7 +231,7 @@ namespace conjure::editor {
 
             /// <summary>
             /// Suspends recording during Play. Only the objects present at snapshot time acquire
-            /// their restored handles when recording resumes.
+            /// their restored handles when recording resumes. A size limit lowered in between takes effect then.
             /// </summary>
             void set_frozen(bool frozen) noexcept;
 
@@ -375,6 +377,8 @@ namespace conjure::editor {
               bool keepTop = false
             ) const;
             void trim_links();
+            void drop_oldest();
+            [[nodiscard]] usize steps_over_size() const;
             undo_push push_entry(undo_entry entry);
             void append(undo_entry entry);
             void evict(bool byDepth = true, bool bySize = true);

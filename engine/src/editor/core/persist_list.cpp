@@ -1255,6 +1255,7 @@ namespace conjure::editor {
             if (history == nullptr) {
                 history = std::make_shared<link_history>();
             }
+            context.undo().mLinksTrimmed = false;
             return *history;
         }
 
@@ -1309,9 +1310,10 @@ namespace conjure::editor {
         void keep_archive_links(
           const scene::scene &scene,
           ecs::entity member,
-          usize row,
+          const core::json::value &row,
           core::json::document &args
         ) {
+            const auto components = row["components"];
             const auto &world = scene.world();
             world.mask_of(member).for_each_set([&](ecs::component_id id) {
                 const auto &info = world.registry().info(id);
@@ -1329,21 +1331,19 @@ namespace conjure::editor {
                 if (data == nullptr || paths.size() != info.entityFieldOffsets.size()) {
                     return;
                 }
+                const auto component = components[info.name.view()];
                 for (usize index = 0; index < paths.size(); ++index) {
                     const auto value = read_link(data, info.entityFieldOffsets[index]);
                     if (value.is_null()) {
                         continue;
                     }
-                    const auto path = std::format(
-                      "/archive/archive/entities/{}/components/{}{}", row, pointer_token(info.name.view()), paths[index]
-                    );
-                    const auto previous = args.at_pointer(path);
+                    const auto previous = component.at_pointer(paths[index]);
                     if (previous.is_valid() && previous.is_null()) {
                         // A local reference already has an archive index. Keep that mapping intact.
                         const auto saved = core::json::object({
                           {"external", std::format("{}:{}", value.index, value.generation)},
                         });
-                        (void) args.set_pointer(path, saved);
+                        (void) args.replace(previous, saved);
                     }
                 }
             });
@@ -1436,15 +1436,20 @@ namespace conjure::editor {
         auto &history = link_history::acquire(context);
         auto links = std::make_shared<entity_links>();
         for (usize index = 0; index < roots.size(); ++index) {
-            usize row = 0;
+            // The archive lists the subtree in the same order. An index would count to its row from the start.
+            auto &args = archives[index].args;
+            const auto rows = args.at_pointer("/archive/archive/entities");
+            auto row = rows.begin();
             scene.tree().for_each_in_subtree(roots[index], [&](ecs::entity member) {
                 if (const auto guid = scene.guid_of(member)) {
                     const auto identity = history.identity_of(member);
                     history.former.emplace(member, identity);
                     links->before.push_back({*guid, identity});
                 }
-                keep_archive_links(scene, member, row, archives[index].args);
-                ++row;
+                if (row != rows.end()) {
+                    keep_archive_links(scene, member, *row, args);
+                    ++row;
+                }
             });
         }
         return links;
@@ -1626,19 +1631,16 @@ namespace conjure::editor {
         std::unordered_set<ecs::entity> absent = {};
         const auto retain = [&](ecs::entity identity) {
             const auto current = source.current.find(identity);
-            if (current == source.current.end()) {
-                // A removed member may have only a former handle. Keep that direction until
-                // its archive is gone or the member comes back and the live links are repaired.
+            if (current == source.current.end() || !mContext->world().is_alive(current->second)) {
+                // The object is gone and can come back. Until then a live field may hold any handle it ever had, as
+                // a step taken back or done again writes an older one.
                 absent.insert(identity);
-            } else if (mContext->world().is_alive(current->second)) {
-                kept->current.emplace(*current);
-                const auto active = source.active.find(current->second);
-                if (active != source.active.end() && active->second == identity) {
-                    kept->active.emplace(*active);
-                }
-            } else if (const auto old = source.former.find(current->second); old != source.former.end()) {
-                // On a second delete the surviving fields still hold its latest handle.
-                kept->former.emplace(*old);
+                return;
+            }
+            kept->current.emplace(*current);
+            const auto active = source.active.find(current->second);
+            if (active != source.active.end() && active->second == identity) {
+                kept->active.emplace(*active);
             }
         };
         const auto saved = [&](ecs::entity handle) {
