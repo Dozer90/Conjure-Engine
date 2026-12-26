@@ -4,7 +4,7 @@
 <!-- doc-template:chapter -->
 
 <!-- doc-content:purpose:start -->
-`.github/workflows/ci.yml` builds and tests every push to `main` and every pull request on Windows and Linux
+`.github/workflows/ci.yml` builds and tests pushes to `main` and every pull request on Windows and Linux
 with the same presets developers use locally, plus one `style-and-headers` job;
 `.github/workflows/nightly.yml` runs the expensive and noisy checks once a night; and
 `.github/workflows/release.yml` builds the downloadable editor into a draft release. This chapter lists the runners,
@@ -20,13 +20,15 @@ release workflow drafts a release.
 - Triggers: `push` to `main`, `pull_request`, and `workflow_dispatch` (a manual run) with one input, `runners`:
   `self-hosted` (the default) or `github-hosted`, which runs the jobs on the runners of a pull request from a fork
   ([Runners](#runners)).
-- `permissions: contents: read` at workflow level (nightly too): no job needs more than checkout, so the
-  `GITHUB_TOKEN` never carries write access whatever the repository default is.
+- `permissions: contents: read` at workflow level (nightly too), so the `GITHUB_TOKEN` never carries write access
+  whatever the repository default is. One job has more: `changes` also has `actions: read`, to look up earlier rounds.
 - `concurrency`: the group `ci-<ref>` (`github.ref`) for pushes and pull requests, and a group of its own for each
   manual run (`ci-dispatch-<run id>`), so a manual run neither waits behind the runs of pushes nor cancels one;
   `cancel-in-progress` for pull requests only (`github.event_name == 'pull_request'`). A newer push to a pull request
   cancels the running check. A push to `main` never cancels a running check, but a group holds one pending run, so a
   newer push to `main` replaces a pending one.
+- A `changes` job, for pushes only: a push to `main` that changes only documentation leaves both build-and-test jobs
+  out ([Documentation pushes](#documentation-pushes)).
 - Two build-and-test jobs with a matrix and `fail-fast: false`, so every leg reports even when one fails:
   `build-test` runs the Windows legs and `build-test-linux` the Linux legs. One job `style-and-headers` runs on
   Windows.
@@ -57,7 +59,7 @@ every job. `nightly.yml` and `release.yml` run on the self-hosted runners only; 
 | Runner | Self-hosted labels | GitHub-hosted image | Runs | Notes |
 |---|---|---|---|---|
 | Windows | `self-hosted`, `Windows`, `X64` | `windows-2025` | `build-test`, `style-and-headers`, the Windows nightly jobs, and `preflight`, `package-windows` and `draft-release` of the release workflow | Steps use PowerShell or `cmd`, never `bash`. |
-| Linux | `self-hosted`, `Linux`, `X64` | `ubuntu-26.04` | `build-test-linux`, the Linux nightly jobs, and `package-linux` of the release workflow | Ubuntu 26.04; every step uses `bash`. The self-hosted runner's user has no `sudo`, so no step installs a package there: the compilers, CMake, Ninja, git-lfs and the libraries are installed on the machine. On `ubuntu-26.04` one step, Install packages, installs the libraries with `apt-get`. Builds and tests run 12 jobs wide on the self-hosted runner and 4 on GitHub's, which has 4 cores: the Job count step sets `CMAKE_BUILD_PARALLEL_LEVEL`, which the Build step reads and the test steps pass to `ctest -j`. |
+| Linux | `self-hosted`, `Linux`, `X64` | `ubuntu-26.04` | `changes`, `build-test-linux`, the Linux nightly jobs, and `package-linux` of the release workflow | Ubuntu 26.04; every step uses `bash`. The self-hosted runner's user has no `sudo`, so no step installs a package there: the compilers, CMake, Ninja, git-lfs and the libraries are installed on the machine. On `ubuntu-26.04` one step, Install packages, installs the libraries with `apt-get`. Builds and tests run 12 jobs wide on the self-hosted runner and 4 on GitHub's, which has 4 cores: the Job count step sets `CMAKE_BUILD_PARALLEL_LEVEL`, which the Build step reads and the test steps pass to `ctest -j`. |
 
 The self-hosted runners run only the maintainer's jobs: a job-started hook, `tools/runner_hooks/`, ends any other
 job before its first step, and before any container action, job container or service container the job names is
@@ -67,8 +69,47 @@ runner may find on its `PATH`, and how to check it once after installing; the CT
 Each self-hosted runner runs its jobs one after another. Every job that checks out the repository starts from a clean
 checkout ([What a clean checkout removes and keeps](#what-a-clean-checkout-removes-and-keeps)), so no job reuses an
 earlier job's build state. Every job of `ci.yml` and `nightly.yml` has a 120-minute timeout, except
-`unity-build-windows` with 90 minutes and `renderer-off-linux` with 60; the release jobs have their own
+`changes` with 10 minutes, `unity-build-windows` with 90 and `renderer-off-linux` with 60; the release jobs have their own
 ([The release workflow](#the-release-workflow)). There is no macOS leg: it returns when a macOS runner exists.
+
+### Documentation pushes
+
+A push to `main` that changes only documentation leaves `build-test` and `build-test-linux` out. The `changes` job
+decides it with `tools/ci_changes.py`, writes the reason into the run's summary, and the build jobs wait for its answer.
+`style-and-headers` does not wait and always runs, the documentation checks and the strict site build included.
+
+The script compares the push with the last commit of `main` whose round was green and full, which means every leg of
+[the matrix](#the-matrix) and `style-and-headers` ran and succeeded. It does not compare with the commit before: after a
+red, cancelled or replaced round, a documentation push would hide the untested code. A documentation round is green too,
+but it built nothing, so it is never the one compared with.
+
+The builds run whenever the answer is not certain:
+
+- a pull request, from a fork or not, and a manual run;
+- a forced push, or a push that does not follow the last full round;
+- no full round among the last 30 green ones;
+- a range with no changed file, such as a second round of the same commit;
+- a failed lookup, and a `changes` job that fails, though the round is then red.
+
+`DOCUMENTATION` in the script is the list of paths that count as documentation, each with its reason. A renamed file
+counts with its old and its new path. A path belongs in the list only when no build job reads it, or when
+`style-and-headers` runs the same check. These look like documentation and are not in the list:
+
+| Path | Read by |
+|---|---|
+| `docs/generated/` | the editor, bindings and scripting tests, and the `--check` runs of `generate_native_api.py` and `csharp_api_model.py` |
+| `docs/assets/brand/` | `generate_brand_icons.py --check`, which draws the editor's icon from the drawings |
+| `docs/assets/licenses/`, `THIRD_PARTY_NOTICES.md` | CMake and `third_party_notices.py --check`, for the notices of the packages |
+| the `editor-ai-control` command guide | `generate_agent_skills.py`, which writes parts of it from the editor's protocol and help text |
+| `engine/content/README.md` | CMake, which lists the folder the engine ships |
+| `samples/`, `tests/` | tests, benchmarks and the export smoke, which open or copy whole folders |
+
+When you register a check that reads documentation with CTest, add it to `style-and-headers` too; otherwise a
+documentation push does not run it. Links are the one check that needs Linux: a link whose letters differ from the
+file's name only in case works on Windows. The `changes` job therefore runs `check_docs.py` itself when the builds are
+left out.
+
+To build a documentation push anyway, start a manual run ([Workflow](#workflow)).
 
 <a id="2-the-matrix"></a>
 
@@ -80,7 +121,8 @@ earlier job's build state. Every job of `ci.yml` and `nightly.yml` has a 120-min
 | `windows-msvc-dev` | Windows | `windows-msvc-dev` | yes, plus the kit and UI goldens and the export smoke | the optimised Development configuration: nothing depends on unoptimised code order or uninitialised memory that Debug hides; `conjure_editor_cli --headless --trust-project --export` of a copy of `samples/feature_test` booted by `conjure_runtime --headless --scripting --frames 120`, which runs the sample's exported scripts on the CLR |
 | `linux-gcc-debug` | Linux | `linux-gcc-debug` | yes | GCC with `-Wall -Wextra -Wpedantic ... -Werror`, libstdc++, POSIX backends (`*_posix.cpp`) |
 | `linux-clang-sanitize` | Linux | `linux-clang-sanitize` with `-DCONJURE_WITH_SCRIPTING=OFF` | yes | Clang with AddressSanitizer and UndefinedBehaviorSanitizer; leak detection on; any report fails the test; scripting is off because CoreCLR is not sanitizer-clean; the Vulkan loader sees lavapipe only (section 4) |
-| `style-and-headers` | Windows | `windows-msvc-debug` (header check only) | no | `check_style.py --tests-mirror-headers`, the tests of the Distribution path check (`tools/tests/test_check_distribution_paths.py`), `check_exports.py` and its self-test, the `check_distribution_symbols.py` and `ctest_check_skips.py` self-tests, `check_dotnet_telemetry.py` and `check_portability.py` with their self-tests ([Repository checks](#repository-checks)), the editor soak driver's tests (`tools/tests/test_editor_soak.py`) and the desktop idle gate's (`tools/tests/test_desktop_idle.py`), `check_docs.py` with the documentation tool suites, `regenerate_docs.py --check` and `mkdocs build --strict`, the `conjure_header_check` target, `dotnet format --verify-no-changes` on the four managed projects (blocking; the last step, run after a failed step too) |
+| `style-and-headers` | Windows | `windows-msvc-debug` (header check only) | no | `check_style.py --tests-mirror-headers`, the tests of the Distribution path check (`tools/tests/test_check_distribution_paths.py`), `check_exports.py` and its self-test, the `check_distribution_symbols.py` and `ctest_check_skips.py` self-tests, `check_dotnet_telemetry.py` and `check_portability.py` with their self-tests ([Repository checks](#repository-checks)), the editor soak driver's tests (`tools/tests/test_editor_soak.py`) and the desktop idle gate's (`tools/tests/test_desktop_idle.py`), the tests of the decision to leave the builds out (`tools/tests/test_ci_changes.py`), `generate_agent_skills.py --check`, `check_docs.py` with the documentation tool suites, `regenerate_docs.py --check` and `mkdocs build --strict`, the `conjure_header_check` target, `dotnet format --verify-no-changes` on the four managed projects (blocking; the last step, run after a failed step too) |
+| `changes` | Linux | none | no | whether the push needs the builds (`tools/ci_changes.py`); when it does not, `check_docs.py` on Linux |
 
 The Windows legs and `linux-gcc-debug` require scripting (`requires-scripting: true` in the matrix). A configure
 that finds no .NET host pack only warns and turns scripting and the managed build off, and the `[dotnet]` cases are

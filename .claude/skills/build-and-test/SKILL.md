@@ -141,7 +141,9 @@ only when no one else is building.
 `.github/workflows/ci.yml` runs on every push to `main` and every pull request. A push, a pull request from a branch
 of this repository and a manual run use the self-hosted runners below; a pull request from a fork, and a manual run
 asking for GitHub-hosted runners, run the same jobs on GitHub-hosted Windows Server 2025 and Ubuntu 26.04 runners
-(each job's runs-on holds that rule):
+(each job's runs-on holds that rule). A push to `main` that changes only documentation, compared with the last green
+full round, runs `changes` and `style-and-headers` alone: `tools/ci_changes.py` holds the list of paths. A new check
+that reads documentation goes into `style-and-headers` as well as CTest, or such a push skips it. The jobs:
 
 - the Windows runner (`self-hosted, Windows, X64`): the legs `windows-msvc-debug` and `windows-msvc-dev` (the
   Development leg also runs the export smoke: a copy of `samples/feature_test` with the downloaded assets its

@@ -11,6 +11,10 @@
 # not ask for GitHub-hosted runners and for a pull request whose head repository is this one, a GitHub-hosted image
 # for every other event. A change to the rule is made in every job.
 #
+# A push to main that changes only documentation leaves the two build-test jobs out: the changes job compares it with
+# the last green full round (tools/ci_changes.py, which holds the list of documentation paths). Everything else builds,
+# a push the job cannot judge included. style-and-headers always runs, with the checks of the documentation in it.
+#
 # build-test and style-and-headers run on Windows, where steps use PowerShell or cmd, never bash. build-test-linux runs
 # on Linux, where every step uses bash. The self-hosted Linux runner's user has no sudo, so no step installs a package
 # there: the compilers, CMake, Ninja, git-lfs and the libraries are on the machine; on GitHub's image one step installs
@@ -67,8 +71,42 @@ env:
   DOTNET_NOLOGO: "1"
 
 jobs:
+  # Runs for a push only: for every other event it is skipped, its output is empty and the builds run. It runs on Linux,
+  # so the Windows runner starts with style-and-headers meanwhile.
+  changes:
+    name: changes
+    if: ${{ github.event_name == 'push' }}
+    runs-on: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch' && inputs.runners != 'github-hosted' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted", "Linux", "X64"]') || 'ubuntu-26.04' }}
+    timeout-minutes: 10
+    # The one job that reads the earlier rounds.
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      builds: ${{ steps.decide.outputs.builds }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      # The machine's own python3 is enough: the script uses the standard library only.
+      - name: Decide
+        id: decide
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 -I tools/ci_changes.py
+
+      # A link whose letters differ from the file's name only in case works on Windows, where style-and-headers runs,
+      # and breaks here. With the builds, the Linux legs run this check.
+      - name: Documentation links on Linux
+        if: ${{ steps.decide.outputs.builds == 'skip' }}
+        shell: bash
+        run: python3 -I tools/check_docs.py
+
   build-test:
     name: ${{ matrix.name }}
+    needs: changes
+    # A changes job that failed or was skipped does not leave the builds out; only its answer does.
+    if: ${{ !cancelled() && needs.changes.outputs.builds != 'skip' }}
     runs-on: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch' && inputs.runners != 'github-hosted' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted", "Windows", "X64"]') || 'windows-2025' }}
     timeout-minutes: 120
     strategy:
@@ -227,6 +265,9 @@ jobs:
   # The Linux twin of build-test (the header comment says what differs and why).
   build-test-linux:
     name: ${{ matrix.name }}
+    needs: changes
+    # A changes job that failed or was skipped does not leave the builds out; only its answer does.
+    if: ${{ !cancelled() && needs.changes.outputs.builds != 'skip' }}
     runs-on: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch' && inputs.runners != 'github-hosted' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted", "Linux", "X64"]') || 'ubuntu-26.04' }}
     timeout-minutes: 120
     defaults:
@@ -411,6 +452,7 @@ jobs:
           python -I tools/check_portability.py --self-test || exit /b 1
           python -I tools/tests/test_editor_soak.py || exit /b 1
           python -I tools/tests/test_desktop_idle.py || exit /b 1
+          python -I tools/tests/test_ci_changes.py || exit /b 1
 
       - name: Documentation
         shell: cmd
@@ -429,6 +471,8 @@ jobs:
           python tools/tests/test_docs_window.py || exit /b 1
           python tools/tests/test_docs_pictures.py || exit /b 1
           python tools/regenerate_docs.py --check || exit /b 1
+          rem Reads the skills, AGENTS.md and the pages they name: a push without builds checks them here alone.
+          python -I tools/generate_agent_skills.py --check || exit /b 1
           python -m pip install -r tools/docs_requirements.txt || exit /b 1
           python tools/tests/test_docs_site.py || exit /b 1
           rem Checked, never published: no djxl here, so the .jxl pictures get no PNG copies (tools/docs_pictures.py).

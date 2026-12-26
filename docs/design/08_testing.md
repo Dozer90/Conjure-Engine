@@ -1195,6 +1195,11 @@ dropped three records that still hold:
   `ubuntu-26.04`. Every job's `runs-on` holds that rule as an allowlist. The self-hosted runners run only the
   maintainer's jobs (a job-started hook, `tools/runner_hooks/`, tested by `ci.runner_hook`). The nightly jobs run
   on the self-hosted runners alone.
+- **Documentation pushes** (added 2026-12-26, #434). A push to `main` that changes only documentation leaves the four
+  build legs out. The `changes` job (Linux; `tools/ci_changes.py`, tested by `ci.changes`) compares it with the last
+  green round in which every job ran, never with the commit before, and any doubt runs the builds. The paths are an
+  allowlist with a reason each: a path a build leg reads belongs there only when `style-and-headers`, which always
+  runs, makes the same check.
 - **macOS.** There is no macOS leg: it was removed (commit 2189d97) until a macOS runner exists, and is restored
   from git history with `runs-on` set to that runner's labels.
 - **Timeouts.** Each self-hosted runner runs its jobs one after another, each from a clean checkout, hence the
@@ -1207,7 +1212,7 @@ dropped three records that still hold:
 | `windows-msvc-dev` (`build-test`) | Windows | `windows-msvc-dev` | Development config; plus the export smoke: `conjure_editor_cli --headless --trust-project --export` (the editor's console twin, 04_editor.md D29) of a copy of `samples/feature_test` given the assets its `downloaded_assets.json` lists (each from `tests/.downloaded`, with the sample's `.meta` beside it; no sample plugin), which publishes its scripts into `managed/Game.dll`, then `conjure_runtime --headless --scripting --frames 120` on the result, which runs that `Game.dll` on the CLR; the step fails on either exit code and reads no log |
 | `linux-gcc-debug` (`build-test-linux`) | Linux | `linux-gcc-debug` | The configure step must report scripting enabled. |
 | `linux-clang-sanitize` (`build-test-linux`) | Linux | `linux-clang-sanitize` + `-DCONJURE_WITH_SCRIPTING=OFF` through the leg's `configure-args` (D13) | `ASAN_OPTIONS=detect_leaks=1:halt_on_error=1`, `UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1`; no suppression files; `VK_DRIVER_FILES` names Mesa's lavapipe alone (the workaround for a leak in that driver) |
-| `style-and-headers` | Windows | - | Set up MSVC, `python tools/check_style.py --tests-mirror-headers`, the Distribution path check tests, `tools/check_exports.py` and its self-test, the tool self-tests, the documentation checks (`check_docs.py`, the documentation tools' self-tests, `regenerate_docs.py --check`, `mkdocs build --strict`), `cmake --build --preset windows-msvc-debug --target conjure_header_check`, then as the last step, run after a failed step too, `dotnet format --verify-no-changes` on `Conjure.Managed`, `Conjure.Bootstrap`, `Conjure.TestScripts` and `Conjure.Ui` (since U1, amended 2026-12-16) with the SDK the repository's `global.json` selects (blocking; C++ has no formatter step, D17) |
+| `style-and-headers` | Windows | - | Set up MSVC, `python tools/check_style.py --tests-mirror-headers`, the Distribution path check tests, `tools/check_exports.py` and its self-test, the tool self-tests, the documentation checks (`check_docs.py`, the documentation tools' self-tests, `regenerate_docs.py --check`, `generate_agent_skills.py --check`, `mkdocs build --strict`), `cmake --build --preset windows-msvc-debug --target conjure_header_check`, then as the last step, run after a failed step too, `dotnet format --verify-no-changes` on `Conjure.Managed`, `Conjure.Bootstrap`, `Conjure.TestScripts` and `Conjure.Ui` (since U1, amended 2026-12-16) with the SDK the repository's `global.json` selects (blocking; C++ has no formatter step, D17) |
 
 Both build matrices check out the repository with Git LFS, set up the toolchain and cache
 `build/<preset>/_deps` using a key that includes the preset and the hash of `third_party/CMakeLists.txt`
@@ -1221,8 +1226,8 @@ the step), then on Windows the widget kit and game UI goldens (`-L "kit_visual|u
 `junit_kit_golden.xml`; `ui_visual` since U1), then `python tools/ctest_check_skips.py` over every report with
 `CONJURE_TEST_ALLOWED_SKIPS=golden` and the leg's `--allow-tag` list (D12: `window`, `downloaded` and `audio_device`
 everywhere, `gpu` on Linux), the export smoke (Development leg), and the upload of the reports and
-`build/<preset>/test_output` on failure. Both workflows run with `permissions: contents: read`; `ci.yml` cancels a
-superseded run for pull requests only.
+`build/<preset>/test_output` on failure. Both workflows run with `permissions: contents: read` (the `changes`
+job also with `actions: read`); `ci.yml` cancels a superseded run for pull requests only.
 
 `.github/workflows/nightly.yml` runs daily at 03:17 UTC and on manual dispatch.
 
