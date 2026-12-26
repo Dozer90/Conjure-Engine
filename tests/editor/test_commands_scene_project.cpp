@@ -486,6 +486,60 @@ TEST_SUITE("editor/commands_scene_project") {
         CHECK(editor.context().undo().size() == steps);
     }
 
+    TEST_CASE("scene.save - the first startup scene keeps what was changed in project.json outside Conjure") {
+        const testing::log_capture logs = {};
+        editor_test::headless_editor editor = {};
+        (void) editor.create_entity("Saved");
+        const auto file = editor.project_directory() / "project.json";
+        const auto original = editor_test::read_text_file(file);
+        auto outside = core::json::document::parse(original);
+        CONJURE_REQUIRE_OK(outside);
+        const auto warned = [&logs] {
+            const auto lines = logs.messages(core::log_level::WARN);
+            return std::ranges::count_if(lines, [](const std::string &line) {
+                return line.find("startup_scene") != std::string::npos;
+            });
+        };
+        const auto scene = editor.project_directory() / "assets/scenes/first.scene.json";
+        const auto save = [&editor] {
+            (void) editor.ok("scene.save_as", core::json::object({{"path", "scenes/first"}}));
+        };
+        SUBCASE("another setting and a key Conjure doesn't know") {
+            outside.value().set("name", "Renamed outside");
+            outside.value().set("studio_note", "mine");
+            editor_test::write_file_with_folders(file, outside.value().to_string(true));
+            save();
+            CHECK(warned() == 0);
+            const auto saved = core::json::document::parse(editor_test::read_text_file(file));
+            CONJURE_REQUIRE_OK(saved);
+            CHECK(saved.value().root()["startup_scene"].as_string() == "scenes/first.scene.json");
+            CHECK(saved.value().root()["name"].as_string() == "Renamed outside");
+            CHECK(editor_test::read_text_file(file).find("mine") != std::string::npos);
+            CHECK(editor.context().project()->description().name == "Renamed outside");
+            CHECK(editor.context().project()->description().startupScene == "scenes/first.scene.json");
+        }
+        SUBCASE("another startup scene") {
+            outside.value().set("startup_scene", "scenes/theirs.scene.json");
+            const auto theirs = outside.value().to_string(true);
+            editor_test::write_file_with_folders(file, theirs);
+            save();
+            CHECK(warned() == 1);
+            CHECK(editor_test::read_text_file(file) == theirs);
+            CHECK(editor.context().project()->description().startupScene.empty());
+        }
+        SUBCASE("a file that is no JSON, and mended later") {
+            editor_test::write_file_with_folders(file, "{ \"name\": ");
+            save();
+            CHECK(warned() == 1);
+            CHECK(editor_test::read_text_file(file) == "{ \"name\": ");
+            editor_test::write_file_with_folders(file, original);
+            (void) editor.ok("scene.save");
+            CHECK(editor.context().project()->description().startupScene == "scenes/first.scene.json");
+        }
+        CHECK(std::filesystem::is_regular_file(scene));
+        CHECK_FALSE(editor.context().scene_dirty());
+    }
+
     TEST_CASE("scene.new / save / open - round trip through the project's assets") {
         editor_test::headless_editor editor = {};
         (void) editor.create_entity("Kept");
