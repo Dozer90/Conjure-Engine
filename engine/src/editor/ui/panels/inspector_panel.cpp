@@ -2216,21 +2216,21 @@ namespace conjure::editor::ui {
         scene::scene &scene = context.scene();
         const ecs::entity entity = scene.find_guid(guid);
         // Each type the entity lacks as its title and registered name, in the order of the titles the rows show (the
-        // registered name breaks a tie between two types of one title).
+        // registered name breaks a tie between two types of one title), and the titles of all types it could have.
         std::vector<std::pair<std::string, std::string>> rows = {};
+        std::vector<std::string> titles = {};
         for (const ecs::component_info &info : context.components().types()) {
             if (!access::is_editable(info) || info.is_tag() || scene_managed_component(scene, info.id)) {
                 continue;
             }
+            std::string registered = std::string(info.name.view());
+            std::string title = display::component_title(registered);
+            titles.push_back(title);
             if (!entity.is_null() && scene.world().has_raw(entity, info.id)) {
                 continue;
             }
-            std::string registered = std::string(info.name.view());
-            std::string title = display::component_title(registered);
-            // Matched against what the row shows: its title and its registered name.
-            const bool matches = wanted.empty() || lowered(registered).find(wanted) != std::string::npos ||
-              lowered(title).find(wanted) != std::string::npos;
-            if (matches) {
+            // Matched against what the row shows: its title.
+            if (wanted.empty() || lowered(title).find(wanted) != std::string::npos) {
                 rows.emplace_back(std::move(title), std::move(registered));
             }
         }
@@ -2240,9 +2240,11 @@ namespace conjure::editor::ui {
             return;
         }
         for (const auto &[title, registered] : rows) {
-            // The title as the section shows it, then the registered name as its detail (muted, never a faint hint:
-            // it is what tells two types of one title apart, as a recent project's folder does).
-            if (kit::menu_item(registered, {.label = title, .detail = registered})) {
+            // The title alone, as the section shows it. Only where a game's own types share one title does the
+            // registered name follow it (muted, never a faint hint), as nothing else tells them apart.
+            const bool shared = std::ranges::count(titles, title) > 1;
+            const std::string_view detail = shared ? std::string_view(registered) : std::string_view();
+            if (kit::menu_item(registered, {.label = title, .detail = detail})) {
                 support::fire_command(
                   context,
                   "component.add",

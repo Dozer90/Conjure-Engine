@@ -2376,8 +2376,8 @@ date below, and since then the approved editor, not the mockup, is the reference
   - a field's row shows its own change dot against the snapshot of play.start, and the persisted mark while a pin keeps
     the value (its own or a wider one); a partly pinned value shows on its pin alone;
   - Add component opens a kit popup menu, not a popup list: a live search field (`search_field_props::live`) narrows
-    its rows (each type's title, in the titles' order, its registered name as the row's muted detail: it tells two types
-    of one title apart) as typed, as the stock filter did;
+    its rows (each type's title, in the titles' order) as typed, by title. Since 2026-12-27 (owner) no row shows the
+    type's registered name, except where a game's own types share one title: there it is the row's muted detail;
   - a flags enumeration is a checkbox per flag on the row's value lines, a transform its position, rotation and scale
     on three lines, a matrix four; a typed infinity is never written (a bounded float takes its limit instead);
   - several selected: the note names the one shown, the primary ("showing the one selected last"; it said "the first");

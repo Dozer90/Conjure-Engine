@@ -22,6 +22,7 @@
 #include "conjure/assets/asset_meta.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/reflect/reflect.h"
+#include "conjure/core/string_id.h"
 #include "conjure/core/uuid.h"
 #include "conjure/ecs/component.h"
 #include "conjure/ecs/component_registry.h"
@@ -125,6 +126,10 @@ namespace {
     constexpr std::string_view ENTITY_SECTION = inspector_panel::ENTITY_SECTION_KEY;
     constexpr std::string_view MIXER = "test.inspector_mixer";
     constexpr std::string_view LAMP = "test.inspector_lamp";
+    // intern() keeps the field name visible; a constant-initialised id is never interned.
+    const std::array<ecs::dynamic_field_desc, 1> HEALTH_FIELDS = {
+        ecs::dynamic_field_desc{core::string_id::intern("points"), core::reflect::type_id_of<f32>(), 0},
+    };
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     constexpr std::string_view SCRIPT = "conjure.scripting.script_component";
     constexpr std::string_view SCRIPT_SECTION = "conjure.scripting.script_component[0]";
@@ -4727,7 +4732,7 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         REQUIRE(menu_item(SPRITE) != nullptr);
         CHECK(text_of(*menu_item(SPRITE)).starts_with("Sprite"));
         CHECK(menu_item(TRANSFORM) == nullptr);
-        // The filter has the keyboard: what is typed narrows the list at once, by title or registered name.
+        // The filter has the keyboard: what is typed narrows the list at once, by title.
         const kit::record_item *filter = record().find("##filter");
         REQUIRE(filter != nullptr);
         CHECK(filter->kind == kit::widget_kind::SEARCH_FIELD);
@@ -4738,9 +4743,9 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         CHECK(menu_item("conjure.renderer.camera") == nullptr);
         activate(editor, panel, scope, menu_item(SPRITE)->id);
         CHECK(has_component(editor, guid, SPRITE));
-        // A filter nothing matches says so.
+        // A filter nothing matches says so. A registered name, which no row shows, matches nothing either.
         activate(editor, panel, scope, record().find(inspector_panel::ADD_COMPONENT_KEY)->id);
-        kit_test::type_text("nothing-has-this-name");
+        kit_test::type_text("conjure.renderer");
         draw(editor, panel, scope);
         draw(editor, panel, scope);
         bool said = false;
@@ -4750,8 +4755,20 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         CHECK(said);
     }
 
-    TEST_CASE("inspector_panel - Add component's rows run in the order of their titles, each type's name muted") {
+    TEST_CASE("inspector_panel - Add component's rows run in the order of their titles and show no type names") {
         editor_test::headless_editor editor = {};
+        // Two types of a game that share one title: only their rows say which is which.
+        ecs::component_registry *components = editor.context().engine_context().components;
+        REQUIRE(components != nullptr);
+        constexpr std::array<const char *, 2> SAME_TITLE = {"Arena.Health", "Town.Health"};
+        for (const char *name : SAME_TITLE) {
+            ecs::dynamic_component_desc desc = {};
+            desc.name = core::string_id::intern(name);
+            desc.size = sizeof(f32);
+            desc.alignment = alignof(f32);
+            desc.fields = HEALTH_FIELDS;
+            CONJURE_REQUIRE_OK(components->register_dynamic(desc));
+        }
         const std::string guid = editor.create_entity("Thing");
         select(editor, guid);
         property_drawer_registry drawers = {};
@@ -4772,16 +4789,26 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
             }
         }
         REQUIRE(rows.size() > 3);
-        // Each row's text is its title, then its registered name (its key); the rows run in the order of the titles,
-        // the registered name breaking a tie.
+        // Each row's text is its title alone; the two that share one add their registered name (the row's key). The
+        // rows run in the order of the titles, the registered name breaking a tie.
+        const auto shares_title = [&](const kit::record_item &row) {
+            return record().key_of(row) == SAME_TITLE[0] || record().key_of(row) == SAME_TITLE[1];
+        };
         const auto title_of = [&](const kit::record_item &row) {
             const std::string text(text_of(row));
+            if (!shares_title(row)) {
+                CHECK(text.find('.') == std::string::npos);
+                CHECK(text.find('_') == std::string::npos);
+                return text;
+            }
             const std::string suffix = " " + std::string(record().key_of(row));
-            REQUIRE(text.size() > suffix.size());
             REQUIRE(text.ends_with(suffix));
             return text.substr(0, text.size() - suffix.size());
         };
-        CHECK(title_of(*menu_item(SPRITE)) == "Sprite");
+        REQUIRE(menu_item("conjure.renderer.render_settings") != nullptr);
+        CHECK(text_of(*menu_item("conjure.renderer.render_settings")) == "Render settings");
+        CHECK(text_of(*menu_item(SPRITE)) == "Sprite");
+        CHECK(std::ranges::count_if(rows, shares_title) == 2);
         for (usize index = 1; index < rows.size(); ++index) {
             const std::string registered(record().key_of(rows[index]));
             const std::string before(record().key_of(rows[index - 1]));
@@ -4791,8 +4818,8 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
             const std::string titleBefore = title_of(rows[index - 1]);
             CHECK((titleBefore < title || (titleBefore == title && before < registered)));
         }
-        // The registered name, what tells two types of one title apart, is muted, never a faint hint (3.27 to 3.81:1
-        // on the popup's fill): no faint ink on any row.
+        // The registered name where it stands is muted, never a faint hint (3.27 to 3.81:1 on the popup's fill). No
+        // other row has any ink but its title's.
         REQUIRE(!ImGui::GetCurrentContext()->OpenPopupStack.empty());
         const ImGuiWindow *popup = ImGui::GetCurrentContext()->OpenPopupStack.back().Window;
         REQUIRE(popup != nullptr);
@@ -4815,9 +4842,20 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         };
         for (const kit::record_item &row : rows) {
             CAPTURE(record().key_of(row));
-            CHECK(glyphs_in(muted, row.bounds) > 0);
+            CHECK((glyphs_in(muted, row.bounds) > 0) == shares_title(row));
             CHECK(glyphs_in(faint, row.bounds) == 0);
         }
+        kit::close_current_popup();
+
+        // With one of the two on the entity, the other still says which it is.
+        (void) editor.ok("component.add", core::json::object({{"entity", guid}, {"type", SAME_TITLE[0]}}));
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        activate(editor, panel, scope, record().find(inspector_panel::ADD_COMPONENT_KEY)->id);
+        draw(editor, panel, scope);
+        CHECK(menu_item(SAME_TITLE[0]) == nullptr);
+        REQUIRE(menu_item(SAME_TITLE[1]) != nullptr);
+        CHECK(text_of(*menu_item(SAME_TITLE[1])) == "Health Town.Health");
         kit::close_current_popup();
     }
 
