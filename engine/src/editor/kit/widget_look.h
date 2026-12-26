@@ -59,8 +59,10 @@ namespace conjure::editor::kit::detail {
                 return {colour_token::PERSIST_SOFT, colour_token::PERSIST_HOVERED, colour_token::PERSIST_HELD};
             case tone::PREFAB:
                 return {colour_token::PREFAB_SOFT, colour_token::PREFAB_SOFT, colour_token::PREFAB_SOFT};
-            case tone::WARNING:
             case tone::ERR:
+                // Filled at rest: an outline alone read as a disabled button (3.16.12).
+                return {colour_token::ERROR_SOFT, colour_token::ERROR_HOVERED, colour_token::ERROR_HELD};
+            case tone::WARNING:
                 return {colour_token::CLEAR, colour_token::ALERT_HOVERED, colour_token::ALERT_HELD};
             case tone::NONE:
             default:
@@ -79,11 +81,11 @@ namespace conjure::editor::kit::detail {
 
     /// <summary>
     /// A borderless button's fills in a tone: the warning and error tones' own steps, which keep their colours
-    /// readable (clear at rest, as their framed look is), else GHOST_FILLS.
+    /// readable (clear at rest), else GHOST_FILLS.
     /// </summary>
     [[nodiscard]] constexpr state_fills ghost_fills(tone emphasis) noexcept {
         if (emphasis == tone::WARNING || emphasis == tone::ERR) {
-            return framed_fills(emphasis);
+            return {colour_token::CLEAR, colour_token::ALERT_HOVERED, colour_token::ALERT_HELD};
         }
         return GHOST_FILLS;
     }

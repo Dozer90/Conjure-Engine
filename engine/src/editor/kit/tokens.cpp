@@ -26,10 +26,10 @@ namespace conjure::editor::kit {
             "statusText", "statusDim", "controlHovered", "controlHeld", "ghostHovered", "rowHovered",
             "selectedHovered", "focusRing", "selectedHeld", "accentHovered", "accentHeld", "playHovered", "playHeld",
             "persistHovered", "persistHeld", "disabledText", "disabledLine", "accentFillText", "accentFill",
-            "ghostHeld", "alertHovered", "alertHeld", "popup", "popupLine", "shade", "dimmedText", "dropLine",
-            "sunkenHeld", "bandScene", "bandPrefab", "bandModel", "bandTexture", "bandMaterial", "bandEnvironment",
-            "bandSound", "bandFont", "bandUi", "bandScript", "bandFile", "axisX", "axisY", "axisZ", "axisText",
-            "axisWidgetText", "online", "clear",
+            "ghostHeld", "alertHovered", "alertHeld", "errorSoft", "errorHovered", "errorHeld", "popup", "popupLine",
+            "shade", "dimmedText", "dropLine", "sunkenHeld", "bandScene", "bandPrefab", "bandModel", "bandTexture",
+            "bandMaterial", "bandEnvironment", "bandSound", "bandFont", "bandUi", "bandScript", "bandFile", "axisX",
+            "axisY", "axisZ", "axisText", "axisWidgetText", "online", "clear",
         };
 
         // The theme role each role token copies (nullptr: the token is derived, fixed, or comes from the chrome).
@@ -1340,6 +1340,16 @@ namespace conjure::editor::kit {
         tokens.colours[index_of(colour_token::ALERT_HOVERED)] = alertHovered;
         tokens.colours[index_of(colour_token::ALERT_HELD)] =
           derive_ghost_held(roles, popup, alertHovered, alertContents);
+        const std::array<content_contrast, 1> errorContents = {{{roles.error, MIN_TEXT_CONTRAST}}};
+        const theme_colour errorSoft =
+          content_mix(poles_of(roles.panel, errorContents).away, roles.error, ERROR_SOFT_MIX, errorContents);
+        tokens.colours[index_of(colour_token::ERROR_SOFT)] = errorSoft;
+        set_steps(
+          tokens,
+          colour_token::ERROR_HOVERED,
+          colour_token::ERROR_HELD,
+          derive_state_steps(errorSoft, roles.error, TONE_HOVERED_MIX, TONE_HELD_MIX, roles.error)
+        );
         // A sunken box pressed (a clear checkbox's box, a FIELD dropdown): its own press, MIN_HELD_STEP from sunken,
         // under a FIELD dropdown's value in strong and its muted placeholder, chevron and mixed dash.
         const std::array<content_contrast, 2> sunkenContents = {{

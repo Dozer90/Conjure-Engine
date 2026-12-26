@@ -335,7 +335,7 @@ TEST_SUITE("editor/kit/controls") {
             colour_token hovered = colour_token::CLEAR;
             colour_token held = colour_token::CLEAR;
         };
-        const std::array<expected_look, 7> looks = {{
+        const std::array<expected_look, 8> looks = {{
             {
               {.label = "Persist 4", .icon = "persist.pin", .emphasis = tone::PERSIST},
               {colour_token::PERSIST_SOFT, colour_token::PERSIST, colour_token::PERSIST},
@@ -366,7 +366,8 @@ TEST_SUITE("editor/kit/controls") {
               colour_token::ACCENT_HOVERED,
               colour_token::ACCENT_HELD,
             },
-            // The warning and error tones step under their own colours (3.16.12), framed or ghost, not the ghost's.
+            // The warning and error tones step under their own colours (3.16.12), not the ghost's. A framed error
+            // button is filled at rest, a ghost one clear.
             {
               {.label = "Warn", .emphasis = tone::WARNING},
               {colour_token::CLEAR, colour_token::WARNING, colour_token::WARNING},
@@ -378,6 +379,12 @@ TEST_SUITE("editor/kit/controls") {
               {colour_token::CLEAR, colour_token::CLEAR, colour_token::ERR},
               colour_token::ALERT_HOVERED,
               colour_token::ALERT_HELD,
+            },
+            {
+              {.label = "Remove", .emphasis = tone::ERR},
+              {colour_token::ERROR_SOFT, colour_token::ERR, colour_token::ERR},
+              colour_token::ERROR_HOVERED,
+              colour_token::ERROR_HELD,
             },
         }};
         for (const expected_look &look : looks) {

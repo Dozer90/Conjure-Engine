@@ -214,6 +214,7 @@ enum class colour_token : u8 {
     CONTROL_HOVERED, CONTROL_HELD, GHOST_HOVERED, ROW_HOVERED, SELECTED_HOVERED, FOCUS_RING,
     SELECTED_HELD, ACCENT_HOVERED, ACCENT_HELD, PLAY_HOVERED, PLAY_HELD, PERSIST_HOVERED, PERSIST_HELD,
     DISABLED_TEXT, DISABLED_LINE, ACCENT_FILL_TEXT, ACCENT_FILL, GHOST_HELD, ALERT_HOVERED, ALERT_HELD,
+    ERROR_SOFT, ERROR_HOVERED, ERROR_HELD,
     AXIS_X, AXIS_Y, AXIS_Z, AXIS_TEXT, AXIS_WIDGET_TEXT, ONLINE, CLEAR,
     COUNT
 };
@@ -387,6 +388,8 @@ enum class colour_token : u8 {
   tones' steps, framed or ghost: the ghost's, derived under `warning` and `error` at 4.5:1 (review fix: they took the
   ghost's, on whose hover `error` had 4.44:1 in Midnight and 4.24:1 in High contrast). They equal the ghost's in four
   built-ins; Midnight's hover is `#2b3445`, High contrast's `#393300` hovered and `#1d1a00` held.
+  Since 2026-12-26 a framed button in the `ERR` tone takes `ERROR_SOFT`, `ERROR_HOVERED` and `ERROR_HELD` instead
+  (`errorSoft`, `errorHovered`, `errorHeld`), so it is filled at rest (3.16.12, "A framed red button is filled").
 - **Metrics and radii.** `metric` lists the mockup's sizes (3.16.3): bars, controls, icon sizes, paddings, gaps, the
   label slot, line widths and six radii (3, 4, 5, 6, 8, 9). A single `metrics.rounding` cannot express the radii, so
   each radius is its mockup value times `rounding / 5`: Midnight draws the mockup's corners, High contrast (rounding 2)
@@ -2815,6 +2818,16 @@ half of their space, and `hint` is the tooltip of both.
   - a right click anywhere on a row or a group right of its status column opens the menu
     (`menu_requested()`), the indent of a nested row included, also while a text is typed, whose edit then ends as at a
     click elsewhere. A value with a menu of its own (a colour swatch) keeps the click, and a drag asks for none.
+
+- **A framed red button is filled (owner, 2026-12-26):** "I'd fill the Remove button a slight red too, it is hard to
+  tell if it is disabled or not". Remove on a missing script and Delete in the Theme editor were a red outline on the
+  panel, as a disabled button is a dim one:
+  - at rest the fill is `ERROR_SOFT`, 24 % of `error` over the pole away from it (`ERROR_SOFT_MIX`; black under a light
+    red), pulled back as far as `error` keeps 4.5:1. Hovered and held it takes the tones' two steps. With the error
+    colour of most built-ins that is `#3d1a1a`, `#542424` hovered and `#2b1212` held;
+  - the edge and the text stay `error`, and the disabled look is the one of every button;
+  - rows of a menu and ghost buttons in the tone stay clear at rest, as every row and ghost does, and so does a framed
+    button in the warning tone, which the editor has none of.
 
 ## 3.16.13 Risks
 

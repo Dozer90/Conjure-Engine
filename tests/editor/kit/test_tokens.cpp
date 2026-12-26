@@ -96,7 +96,7 @@ namespace {
         return {{{roles.warning, MIN_TEXT_CONTRAST}, {roles.error, MIN_TEXT_CONTRAST}}};
     }
 
-    [[nodiscard]] std::array<state_family, 4> families_of(const theme_colours &roles) {
+    [[nodiscard]] std::array<state_family, 5> families_of(const theme_colours &roles) {
         return {{
             {
               "control", colour_token::CONTROL, colour_token::CONTROL_HOVERED, colour_token::CONTROL_HELD,
@@ -113,6 +113,10 @@ namespace {
             {
               "persist", colour_token::PERSIST_SOFT, colour_token::PERSIST_HOVERED, colour_token::PERSIST_HELD,
               roles.persist, TONE_HOVERED_MIX, TONE_HELD_MIX, {{{roles.persist, MIN_TEXT_CONTRAST}}}, 1,
+            },
+            {
+              "error", colour_token::ERROR_SOFT, colour_token::ERROR_HOVERED, colour_token::ERROR_HELD,
+              roles.error, TONE_HOVERED_MIX, TONE_HELD_MIX, {{{roles.error, MIN_TEXT_CONTRAST}}}, 1,
             },
         }};
     }
@@ -417,6 +421,10 @@ namespace {
               "persist", roles.persistSoft, colour_of(colour_token::PERSIST_HOVERED),
               colour_of(colour_token::PERSIST_HELD), roles.persist, {{{roles.persist, MIN_TEXT_CONTRAST}}}, 1,
             },
+            {
+              "error", colour_of(colour_token::ERROR_SOFT), colour_of(colour_token::ERROR_HOVERED),
+              colour_of(colour_token::ERROR_HELD), roles.error, {{{roles.error, MIN_TEXT_CONTRAST}}}, 1,
+            },
         };
         const std::array<std::pair<std::string_view, theme_colour>, 4> surfaces = {{
             {"panel", roles.panel}, {"head", roles.head}, {"sunken", roles.sunken},
@@ -576,6 +584,9 @@ TEST_SUITE("editor/kit/tokens") {
         CHECK(to_string(colour_token::GHOST_HELD) == "ghostHeld");
         CHECK(to_string(colour_token::ALERT_HOVERED) == "alertHovered");
         CHECK(to_string(colour_token::ALERT_HELD) == "alertHeld");
+        CHECK(to_string(colour_token::ERROR_SOFT) == "errorSoft");
+        CHECK(to_string(colour_token::ERROR_HOVERED) == "errorHovered");
+        CHECK(to_string(colour_token::ERROR_HELD) == "errorHeld");
         CHECK(to_string(colour_token::POPUP) == "popup");
         CHECK(to_string(colour_token::POPUP_LINE) == "popupLine");
         CHECK(to_string(colour_token::SHADE) == "shade");
@@ -1400,7 +1411,7 @@ TEST_SUITE("editor/kit/tokens") {
         };
         constexpr drawn_content LABEL = {colour_token::BODY_TEXT, MIN_TEXT_CONTRAST};
         constexpr drawn_content DETAIL = {colour_token::MUTED, MIN_TEXT_CONTRAST};
-        constexpr std::array<family_look, 8> FAMILIES = {{
+        constexpr std::array<family_look, 9> FAMILIES = {{
             // A framed button's label, icon and chevron, and its muted detail (a dropdown's value).
             {
               "plain framed",
@@ -1443,7 +1454,15 @@ TEST_SUITE("editor/kit/tokens") {
               {{{colour_token::PERSIST, MIN_TEXT_CONTRAST}}},
               1,
             },
-            // A warning or error toned button, clear at rest: its label, detail and icons in the tone's colour.
+            // A framed error button (Remove, Delete), filled at rest.
+            {
+              "error framed",
+              {colour_token::ERROR_SOFT, colour_token::ERROR_HOVERED, colour_token::ERROR_HELD},
+              {{{colour_token::ERR, MIN_TEXT_CONTRAST}}},
+              1,
+            },
+            // A framed warning button and a ghost in either tone, clear at rest: its label, detail and icons in the
+            // tone's colour.
             {
               "warning and error",
               {colour_token::CLEAR, colour_token::ALERT_HOVERED, colour_token::ALERT_HELD},
@@ -1819,6 +1838,48 @@ TEST_SUITE("editor/kit/tokens") {
                 );
             }
         }
+    }
+
+    TEST_CASE("regression - a framed error button is filled at rest, a slight red apart from a disabled button") {
+        // It was an outline alone, which read as disabled. Values from an independent model of the rule.
+        constexpr std::array<std::array<std::string_view, 4>, 6> EXPECTED = {{
+            {"Midnight", "#3d1a1a", "#542424", "#2b1212"},
+            {"Autumn", "#3d1a1a", "#542424", "#2b1212"},
+            {"Deep Ocean", "#3d1a1a", "#542424", "#2b1212"},
+            {"Aurora", "#3d1a1a", "#542424", "#2b1212"},
+            {"Synthwave", "#3d1a1a", "#542424", "#2b1212"},
+            {"High contrast", "#3d1a1a", "#542424", "#2b1212"},
+        }};
+        for (const std::array<std::string_view, 4> &expected : EXPECTED) {
+            CAPTURE(expected[0]);
+            const token_set tokens = make_token_set(builtin(expected[0]));
+            CHECK(to_string(tokens.colour(colour_token::ERROR_SOFT)) == expected[1]);
+            CHECK(to_string(tokens.colour(colour_token::ERROR_HOVERED)) == expected[2]);
+            CHECK(to_string(tokens.colour(colour_token::ERROR_HELD)) == expected[3]);
+        }
+        for (const std::string_view name : kit_test::builtin_theme_names()) {
+            CAPTURE(name);
+            const theme &value = builtin(name);
+            const theme_colours &roles = value.colours;
+            const token_set tokens = make_token_set(value);
+            const std::array<content_contrast, 1> contents = {{{roles.error, MIN_TEXT_CONTRAST}}};
+            const theme_colour &rest = tokens.colour(colour_token::ERROR_SOFT);
+            CHECK(rest == kept_mix(BLACK, roles.error, ERROR_SOFT_MIX, contents));
+            // Seen on the surfaces a framed button sits on, and never taken for the disabled fill (control).
+            for (const theme_colour &surface : {roles.panel, roles.head, roles.control}) {
+                CHECK(theme_colour_difference(rest, surface) >= 2.0 * MIN_HELD_STEP);
+            }
+        }
+        // A dark error on a light panel: the fill lies on white's side, its label still readable.
+        theme light = builtin("Midnight");
+        light.colours.panel = WHITE;
+        light.colours.head = WHITE;
+        light.colours.error = {153, 0, 0, 255};
+        const token_set tokens = make_token_set(light);
+        const theme_colour &pale = tokens.colour(colour_token::ERROR_SOFT);
+        CHECK(lighter(pale, light.colours.error));
+        CHECK(theme_contrast_ratio(light.colours.error, pale) >= MIN_TEXT_CONTRAST);
+        CHECK(pale == mix_theme_colours(WHITE, light.colours.error, ERROR_SOFT_MIX));
     }
 
     TEST_CASE("make_token_set - a popup stands apart from panel, its edge and rules from both, in every built-in") {

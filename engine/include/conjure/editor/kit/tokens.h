@@ -83,6 +83,9 @@ namespace conjure::editor::kit {
         GHOST_HELD,             // derived: a borderless control held, away from its text (between at that pole)
         ALERT_HOVERED,          // derived: a warning or error toned control under the pointer
         ALERT_HELD,             // derived: a warning or error toned control held
+        ERROR_SOFT,             // derived: error dimmed (a framed error button at rest: Remove, Delete)
+        ERROR_HOVERED,          // derived: errorSoft towards error
+        ERROR_HELD,             // derived: errorSoft away from error
         POPUP,                  // derived: a popup's surface (menus, lists, tooltips), panel lifted towards its text
         POPUP_LINE,             // derived: a popup's edge and a menu's separators, line2 where it shows on both sides
         SHADE,                  // derived: black at the opacity that dims panel visibly (a modal's dim, a shadow)
@@ -199,6 +202,14 @@ namespace conjure::editor::kit {
     inline constexpr f64 ACCENT_HELD_STEP = 6.0;
     inline constexpr f32 TONE_HOVERED_MIX = 0.12f;
     inline constexpr f32 TONE_HELD_MIX = 0.3f;
+
+    /// <summary>
+    /// ERROR_SOFT, the fill of a framed error button: this much of 'error' over the pole away from it (black under a
+    /// light red), pulled back until 'error' keeps MIN_TEXT_CONTRAST on it. Without a fill the button looked disabled.
+    /// Its hovered and held steps are the tones' (TONE_HOVERED_MIX, TONE_HELD_MIX). A ghost in the error tone stays
+    /// clear at rest, as every ghost does.
+    /// </summary>
+    inline constexpr f32 ERROR_SOFT_MIX = 0.24f;
 
     /// <summary>
     /// The hovered step of a fill whose partner does not lie on its ink's side or shows no step from it (High
