@@ -28,7 +28,8 @@ class CONJURE_API entity_archive
 <thead><tr><th>Access</th><th>Signature</th><th>Description</th></tr></thead>
 <tbody>
 <tr><td>public</td><td><code class="signature"><span class="k">explicit</span> entity_archive(
-    <span class="k">const</span> <a href="../component-registry/component-registry.html">component_registry</a> &amp;registry) <span class="k">noexcept</span>;</code></td><td>An empty archive bound to a registry.</td></tr>
+    <span class="k">const</span> <a href="../component-registry/component-registry.html">component_registry</a> &amp;registry,
+    <a href="../entity.html#symbol-archive-source">archive_source</a> source = archive_source::SESSION) <span class="k">noexcept</span>;</code></td><td>An empty archive bound to a registry.</td></tr>
 <tr><td>public</td><td><code class="signature">entity_archive(
     <a href="entity-archive.html">entity_archive</a> &amp;&amp;other) <span class="k">noexcept</span>;</code></td><td></td></tr>
 </tbody>
@@ -52,6 +53,7 @@ class CONJURE_API entity_archive
 <tbody>
 <tr><td>private</td><td><code class="signature">mEntries</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="archive-entry.html">archive_<wbr>entry</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mRegistry</code></td><td><code class="signature"><span class="k">const</span> <a href="../component-registry/component-registry.html">component_<wbr>registry</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mSource</code></td><td><code class="signature"><a href="../entity.html#symbol-archive-source">archive_source</a></code></td><td><code class="signature">archive_<wbr>source::<wbr>SESSION</code></td><td></td></tr>
 </tbody>
 </table>
 
@@ -116,6 +118,12 @@ class CONJURE_API entity_archive
 <div class="function-declaration" id="function-registry-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> <a href="../component-registry/component-registry.html">component_registry</a> &amp;registry() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 <p>The registry the component ids belong to.</p>
+
+#### `source` {#function-source}
+
+<div class="function-declaration" id="function-source-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../entity.html#symbol-archive-source">archive_source</a> source() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Where the references came from. Used when instantiating the archive, after a worker read.</p>
 
 #### `validate` {#function-validate}
 

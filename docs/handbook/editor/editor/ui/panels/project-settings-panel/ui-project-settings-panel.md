@@ -60,6 +60,8 @@ class CONJURE_API project_settings_panel final : public editor_panel
 <tr><td>private</td><td><code class="signature">mEditValue</code></td><td><code class="signature"><a href="../../../../../engine/core/json/document/json-document.html">core::json::document</a></code></td><td><code class="signature">core::<wbr>json::<wbr>document::<wbr>object()</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Error<wbr>Pointer</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFieldsDrawn</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Include<wbr>Generation</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mIncludeRows</code></td><td><code class="signature">std::vector&lt;std::string&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mLastError</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">MSAA_<wbr>LIMIT_<wbr>HINT</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"This PC can't render the greyed counts. To use one on PCs that can,<wbr> write it into the project file."</span></code></td><td>The line the MSAA sample count row&#x27;s tooltip adds, after its help, while this machine cannot render every count (its list greys the others).</td></tr>
 <tr><td>public</td><td><code class="signature">NO_<wbr>PROJECT_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"no_project"</span></code></td><td></td></tr>
@@ -90,7 +92,7 @@ class CONJURE_API project_settings_panel final : public editor_panel
     std::string_view key,
     <span class="k">const</span> <a href="../../../../../engine/core/json/document/json-document.html">core::json::document</a> &amp;value);</code></pre></div>
 
-<p>Sends <code>project.set_settings</code> with <code>value</code> at <code>key</code> of the settings object <code>section</code> (&quot;window&quot;, &quot;width&quot;), or at the top-level member <code>key</code> when <code>section</code> is empty (&quot;&quot;, &quot;<code>startup_scene</code>&quot;). What the panel&#x27;s fields do when an edit is committed; public so tests and tools drive it. Nothing is sent, and <code>true</code> is returned, when the project already holds that value. False without a project or when the command fails; <code><a href="#function-last-error-1">last_error</a>()</code> then says why, and the panel shows it under the row it is about.</p>
+<p>Sends <code>project.set_settings</code> with <code>value</code> at <code>key</code> of the settings object <code>section</code> (&quot;window&quot;, &quot;width&quot;), at a nested member (&quot;ui/text&quot;, &quot;<code>dynamic_pool_pages</code>&quot;) or at the top-level member <code>key</code> when <code>section</code> is empty (&quot;&quot;, &quot;<code>startup_scene</code>&quot;). What the panel&#x27;s fields do when an edit is committed; public so tests and tools drive it. Nothing is sent, and <code>true</code> is returned, when the project already holds that value. False without a project or when the command fails; <code><a href="#function-last-error-1">last_error</a>()</code> then says why, and the panel shows it under the row it is about.</p>
 
 #### `decorate` {#function-decorate}
 
@@ -163,6 +165,13 @@ class CONJURE_API project_settings_panel final : public editor_panel
     std::string_view section,
     std::string_view key,
     std::string_view label,
+    <span class="k">const</span> <a href="../../../../../engine/core/json/value/json-value.html">core::json::value</a> &amp;stored);</code></pre></div>
+
+#### `draw_includes` {#function-draw-includes}
+
+<div class="function-declaration" id="function-draw-includes-1"><pre><code><span class="k">void</span> draw_includes(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <a href="../../../kit/containers/kit-property-section.html">kit::property_section</a> &amp;section,
     <span class="k">const</span> <a href="../../../../../engine/core/json/value/json-value.html">core::json::value</a> &amp;stored);</code></pre></div>
 
 #### `draw_project_section` {#function-draw-project-section}

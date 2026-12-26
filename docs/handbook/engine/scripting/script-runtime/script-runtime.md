@@ -811,7 +811,8 @@ class CONJURE_API script_runtime
 
 <div class="function-declaration" id="function-remap-entry-entities-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> remap_entry_entities(
     <a href="../script-component/script-entry.html">script_entry</a> &amp;entryValue,
-    <span class="k">const</span> std::function&lt;<a href="../../ecs/entity/entity.html">ecs::entity</a>(ecs::entity)&gt; &amp;remap);</code></pre></div>
+    <span class="k">const</span> std::function&lt;<a href="../../ecs/entity/entity.html">ecs::entity</a>(ecs::entity)&gt; &amp;remap,
+    <span class="k">bool</span> fromFile = false);</code></pre></div>
 
 #### `replace_set_entries` {#function-replace-set-entries}
 

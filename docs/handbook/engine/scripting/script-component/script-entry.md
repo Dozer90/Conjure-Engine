@@ -37,6 +37,7 @@ struct script_entry
 <tr><td>public</td><td><code class="signature">fields</code></td><td><code class="signature"><a href="../../core/json/document/json-document.html">core::json::document</a></code></td><td><code class="signature">core::<wbr>json::<wbr>document::<wbr>object()</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">flags</code></td><td><code class="signature"><a href="../script-component.html#symbol-script-entry-flags">script_entry_flags</a></code></td><td><code class="signature">script_<wbr>entry_<wbr>flags::<wbr>NONE</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">managedSlot</code></td><td><code class="signature"><a href="../../core/types.html#symbol-i32">i32</a></code></td><td><code class="signature">INVALID_SLOT</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">pending<wbr>File<wbr>Fields</code></td><td><code class="signature">std::<wbr>optional&lt;<wbr><a href="../../core/json/document/json-document.html">core::<wbr>json::<wbr>document</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 </tbody>
 </table>
 

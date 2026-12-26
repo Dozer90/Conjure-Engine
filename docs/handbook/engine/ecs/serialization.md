@@ -120,9 +120,10 @@ class world;
 
 <div class="function-declaration" id="function-read-archive-json-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../core/result/result.html">core::result</a>&lt;<a href="entity-archive/entity-archive.html">entity_archive</a>&gt; read_archive_json(
     <span class="k">const</span> <a href="../core/json/value/json-value.html">core::json::value</a> &amp;in,
-    <span class="k">const</span> <a href="component-registry/component-registry.html">component_registry</a> &amp;registry);</code></pre></div>
+    <span class="k">const</span> <a href="component-registry/component-registry.html">component_registry</a> &amp;registry,
+    <a href="entity.html#symbol-archive-source">archive_source</a> source = archive_source::SESSION);</code></pre></div>
 
-<p>Parses an archive written by <code>write_archive_json</code>. Unknown component names, and the names of types the registry holds unavailable (<code>component_registry::detach_ops</code>: their module is not loaded), are preserved in an <code><a href="serialization/unresolved-components.html">unresolved_components</a></code> component (one <code>INFO</code> log each). A &quot;&lt;name&gt;:off&quot; key without its component, or for a type that cannot be switched off, is dropped with a <code>WARN</code> log. Malformed component JSON fails the whole load with <code>SERIALIZATION_FAILED</code> and an &quot;&lt;entity index&gt;/&lt;component&gt;/&lt;field&gt;&quot; path; an entity reference outside the archive fails with <code>ARCHIVE_CORRUPT</code>.</p>
+<p>Parses an archive written by <code>write_archive_json</code>. Unknown component names, and the names of types the registry holds unavailable (<code>component_registry::detach_ops</code>: their module is not loaded), are preserved in an <code><a href="serialization/unresolved-components.html">unresolved_components</a></code> component (one <code>INFO</code> log each). A &quot;&lt;name&gt;:off&quot; key without its component, or for a type that cannot be switched off, is dropped with a <code>WARN</code> log. Malformed component JSON fails the whole load with <code>SERIALIZATION_FAILED</code> and an &quot;&lt;entity index&gt;/&lt;component&gt;/&lt;field&gt;&quot; path; an entity reference outside the archive fails with <code>ARCHIVE_CORRUPT</code>. Pass <code>PERSISTED</code> for a file or cached payload so a serializer cannot bind a saved session id to a new entity when instantiated.</p>
 
 #### `read_component_json` {#function-read-component-json}
 

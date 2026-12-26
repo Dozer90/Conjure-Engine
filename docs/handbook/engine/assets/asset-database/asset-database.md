@@ -53,6 +53,7 @@ class CONJURE_API asset_database
 <tbody>
 <tr><td>private</td><td><code class="signature">mCache</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../asset-cache/asset-cache.html">asset_<wbr>cache</a>&gt;</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mCacheRoot</code></td><td><code class="signature">std::string</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Check<wbr>Folder<wbr>Removals</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">true</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mChildren</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr>std::<wbr>vector&lt;<wbr><a href="../../core/types.html#symbol-usize">usize</a>&gt;&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Cycle<wbr>Check<wbr>Due</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mCycleHolds</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
@@ -137,12 +138,26 @@ class CONJURE_API asset_database
 
 <p>The cache opened by <code><a href="#function-open-1">open</a>()</code>, or <code>nullptr</code>.</p>
 
+#### `capture_folder` {#function-capture-folder}
+
+<div class="function-declaration" id="function-capture-folder-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<a href="asset-database-folder-records.html">folder_records</a>&gt; capture_folder(
+    std::string_view assetPath) <span class="k">const</span>;</code></pre></div>
+
+<p>Captures the records under a writable project folder, including parts and claims. Main thread only. The caller checks the actual folder without following links.</p>
+
 #### `capture_missing_asset` {#function-capture-missing-asset}
 
 <div class="function-declaration" id="function-capture-missing-asset-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;std::vector&lt;std::byte&gt;&gt; capture_missing_asset(
     <span class="k">const</span> <a href="../asset-types.html#symbol-asset-id">asset_id</a> &amp;id) <span class="k">const</span>;</code></pre></div>
 
 <p>Captures a primary whose file is absent, its children and its optional .meta for undo. The watcher need not have run. Of a shadowed primary (<code>is_shadowed</code>) only the records are captured. Main thread only. The result is opaque and valid only within this database.</p>
+
+#### `check_folder_restore` {#function-check-folder-restore}
+
+<div class="function-declaration" id="function-check-folder-restore-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; check_folder_restore(
+    <span class="k">const</span> <a href="asset-database-folder-records.html">folder_records</a> &amp;folder) <span class="k">const</span>;</code></pre></div>
+
+<p>Checks whether another live source holds the folder or one of its saved ids. Returns <code>ALREADY_EXISTS</code> with that source&#x27;s path. A missing record does not occupy a place. Main thread only. The caller checks unregistered files separately.</p>
 
 #### `collect_dependents` {#function-collect-dependents}
 
@@ -217,6 +232,13 @@ class CONJURE_API asset_database
 
 <div class="function-declaration" id="function-dependents-of-1"><pre><code>[[<span class="na">nodiscard</span>]] std::vector&lt;<a href="../asset-types.html#symbol-asset-id">asset_id</a>&gt; dependents_of(
     <span class="k">const</span> <a href="../asset-types.html#symbol-asset-id">asset_id</a> &amp;id) <span class="k">const</span>;</code></pre></div>
+
+#### `discard_folder` {#function-discard-folder}
+
+<div class="function-declaration" id="function-discard-folder-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;std::string&gt; discard_folder(
+    <span class="k">const</span> <a href="asset-database-folder-records.html">folder_records</a> &amp;folder);</code></pre></div>
+
+<p>Permanent deletion. Moves a folder into private staging beside it before removing anything. After the move it stays deleted. A nonempty success message names a partial purge for the next project start to finish. A failed move changes no project source.</p>
 
 #### `file_path_of` {#function-file-path-of}
 
@@ -383,6 +405,15 @@ class CONJURE_API asset_database
     std::string_view newAssetPath);</code></pre></div>
 
 <p>Renames the source and its .meta; the uuid and every sub-asset uuid are kept. <code>INVALID_ARGUMENT</code> when the new path leaves its mount or one of its names is not portable (<code>core::vfs::path_utils::is_portable_name</code>), before anything is moved.</p>
+
+#### `move_folder` {#function-move-folder}
+
+<div class="function-declaration" id="function-move-folder-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; move_folder(
+    <span class="k">const</span> <a href="asset-database-folder-records.html">folder_records</a> &amp;folder,
+    <span class="k">bool</span> restore,
+    <span class="k">const</span> std::function&lt;<a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt;()&gt; &amp;move);</code></pre></div>
+
+<p>Checks ownership before calling <code>move</code> once on the main thread. The callback must only move the tree, leaving it in place on failure. On success detaches the records, or puts them back for a restore. The move does not import. A watcher may subsequently reimport a model whose side files have appeared again. A failed check or move leaves records alone.</p>
 
 #### `next_deferred` {#function-next-deferred}
 
