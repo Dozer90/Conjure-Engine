@@ -313,6 +313,7 @@ namespace conjure::editor {
             core::event_subscription mSceneAssetsSubscription = {};     // to the scene's on_assets_bound()
             u32 mEditingWork = 0;                           // see editing_work
             editor_camera mCamera = {};
+            bool mSceneFlying = false;
             std::unique_ptr<command_dispatcher> mDispatcher = nullptr;
             std::unique_ptr<play_controller> mPlay = nullptr;
             std::unique_ptr<screenshot_service> mScreenshots = nullptr;
@@ -524,6 +525,16 @@ namespace conjure::editor {
 
             [[nodiscard]] editor_camera &camera() noexcept {
                 return mCamera;
+            }
+
+            /// <summary>True while Scene owns the flight gesture, including a pointer lock in Play.</summary>
+            [[nodiscard]] bool scene_flying() const noexcept {
+                return mSceneFlying;
+            }
+
+            /// <summary>Reserve or release the Scene pointer so Game never releases Scene's capture.</summary>
+            void set_scene_flying(bool flying) noexcept {
+                mSceneFlying = flying;
             }
 
             [[nodiscard]] play_controller &play() noexcept {

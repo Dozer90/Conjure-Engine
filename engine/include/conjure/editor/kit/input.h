@@ -12,7 +12,7 @@
 // the surfaces that read more than a widget_scope reports: a picture that orbits, pans and zooms a camera under a drag
 // or the wheel, picks with a modifier held, and takes single-key tools while the pointer is over it (the Scene view).
 // A widget_scope still decides who has the pointer (hovered, held, pressed); these say what the pointer and the keys
-// did. Read-only but for focus_window() and leave_input_to_engine(), which gives the next frame's events to the engine:
+// did. focus_window(), capture_input() and leave_input_to_engine() decide which panel or game gets input:
 // nothing here claims a key, an item or a route (kit::shortcut does that).
 //
 // Every function answers for the current ImGui context and window, and gives the neutral answer (nothing held,
@@ -99,6 +99,15 @@ namespace conjure::editor::kit {
     /// none for and without a context.
     /// </summary>
     [[nodiscard]] CONJURE_API bool key_pressed(platform::key key, bool repeat = false) noexcept;
+
+    /// <summary>True on every frame while the key is held, independent of key repeat.</summary>
+    [[nodiscard]] CONJURE_API bool key_down(platform::key key) noexcept;
+
+    /// <summary>The UI frame's duration in real seconds, independent of play speed. Zero without a context.</summary>
+    [[nodiscard]] CONJURE_API f32 frame_seconds() noexcept;
+
+    /// <summary>Keep mouse and keyboard events in the editor while a Scene drag owns the pointer.</summary>
+    CONJURE_API void capture_input();
 
     /// <summary>
     /// True in the frame the key went down with exactly these modifiers held (CAPS_LOCK and NUM_LOCK are ignored),

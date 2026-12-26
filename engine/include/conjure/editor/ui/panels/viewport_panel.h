@@ -20,7 +20,7 @@
 // it), drawn with the widget kit alone (04b 3.16.3, the "View-options strip" and "Scene overlays" rows): the 32 px
 // options strip, then the scene through the editor camera, drawn into an off-screen target the size of the picture and
 // shown with kit::picture (code sweep F104), with the input surface over it: the gizmo for the selection, click picking
-// through view.pick, right-drag orbit, middle-drag pan and wheel zoom of the editor camera. The picture, the pick ray
+// through view.pick, right-drag look, middle-drag pan and wheel zoom of the editor camera. The picture, the pick ray
 // and the gizmo all use the editor camera and the picture's rectangle, so what is clicked is what is seen. The gizmo's
 // tools (operation, space, snapping) are driven from the workspace's toolbar through gizmo(); Q, W, E and R pick the
 // operation (Select, Move, Rotate, Scale) while the panel is focused or hovered, no text field has the keyboard and
@@ -32,7 +32,8 @@
 // would make. It stops at the picture's edge and goes on when the pointer leaves the panel; Escape, another
 // application taking the keyboard, another scene or the panel being hidden give it up with the selection as it was.
 // Over a gizmo handle the left button is the gizmo's, while the wheel, F and a right or middle drag still move the
-// camera. A drag continues outside the picture. A right click below the drag threshold opens the shared object
+// camera. Alt and left drag orbits. In 3D, right turns in place, WASD and E/Q fly, Shift boosts and the
+// wheel sets speed. A drag continues outside the picture. A right click without navigation opens the shared object
 // menu on release, or offers creation at the asset drop point on a miss.
 //
 // The options strip holds the controls whose features exist, each an icon with its name in its tooltip, but the first,
@@ -75,6 +76,7 @@ namespace conjure::editor {
 namespace conjure::editor::ui {
 
     struct box_drag;
+    struct scene_navigation;
     class scene_picture;
     class viewport_outlines;
 
@@ -118,15 +120,18 @@ namespace conjure::editor::ui {
 
         private:
             /// <summary>
-            /// The button of a camera drag in progress: right orbits (pans in 2D), middle pans.
+            /// Right flies (pans in 2D), middle pans, Alt and left orbits.
             /// </summary>
             enum class camera_drag : u8 {
                 NONE = 0,
                 RIGHT_BUTTON,
+                ORBIT,
                 MIDDLE_BUTTON
             };
 
             gizmo_controller mGizmo = {};
+            std::unique_ptr<scene_navigation> mNavigation{};
+            bool mNavigationKeys = false;
             // The off-screen picture (engine/src/editor/ui/scene_picture.h); it dies with the panel, which the
             // editor layer destroys before the renderer goes.
             std::unique_ptr<scene_picture> mPicture{};
@@ -193,6 +198,9 @@ namespace conjure::editor::ui {
             /// once.
             /// </summary>
             void update(editor_context &context) override;
+
+            /// <summary>Release a Scene pointer and finish any speed change before the workspace closes.</summary>
+            void end_navigation(editor_context &context);
 
             /// <summary>
             /// The gizmo of this panel: the workspace's toolbar sets its operation, space and snapping.

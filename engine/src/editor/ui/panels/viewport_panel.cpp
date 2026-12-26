@@ -35,10 +35,15 @@
 #include "conjure/core/json/document.h"
 #include "conjure/core/log.h"
 #include "conjure/core/uuid.h"
+#include "conjure/core/vfs/file_system.h"
 #include "conjure/ecs/world.h"
 #include "conjure/engine/application.h"
+#include "conjure/engine/engine_context.h"
 #include "conjure/engine/frame_stats.h"
+#include "conjure/engine/project.h"
+#include "conjure/platform/input.h"
 #include "conjure/platform/key.h"
+#include "conjure/platform/window.h"
 #include "conjure/scene/components.h"
 #include "conjure/scene/scene.h"
 
@@ -53,7 +58,9 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <cmath>
+#include <filesystem>
 #include <memory>
 #include <optional>
 #include <span>
@@ -62,6 +69,99 @@
 #include <vector>
 
 namespace conjure::editor::ui {
+
+    struct scene_navigation {
+        static constexpr std::string_view FILE_NAME = "project://.conjure/editor_camera.json";
+        static constexpr std::array KEYS = {
+          platform::key::D, platform::key::A, platform::key::E, platform::key::Q, platform::key::W, platform::key::S,
+        };
+        std::filesystem::path project = {};
+        f32 speed = editor_camera::DEFAULT_SPEED;
+        f32 chipSeconds = 0.0f;
+        bool changed = false;
+        bool flying = false;
+        bool moved = false;
+        bool consumed = false;
+        bool captured = false;
+        math::vec2 press = math::vec2(0.0f);
+        scene_moment moment = {};
+        std::array<bool, KEYS.size()> blocked = {};
+
+        [[nodiscard]] bool same_project(const editor_context &context) const {
+            return context.project() == nullptr ? project.empty() : context.project()->root_directory() == project;
+        }
+
+        void load(editor_context &context) {
+            project = context.project() == nullptr ? std::filesystem::path() : context.project()->root_directory();
+            speed = editor_camera::DEFAULT_SPEED;
+            chipSeconds = 0.0f;
+            if (project.empty()) {
+                return;
+            }
+            const auto text = context.filesystem().read_text_file(FILE_NAME);
+            if (text.has_value()) {
+                const auto parsed = core::json::document::parse(text.value());
+                if (parsed.has_value()) {
+                    const f32 loaded = parsed.value().root()["speed"].as_f32();
+                    if (loaded >= editor_camera::MIN_SPEED && loaded <= editor_camera::MAX_SPEED) {
+                        speed = loaded;
+                        return;
+                    }
+                }
+            }
+            CONJURE_LOG_INFO(LOG_EDITOR, "No usable Scene speed in {}, starting at 5 m/s", FILE_NAME);
+        }
+
+        void save(editor_context &context) {
+            if (!std::exchange(changed, false) || project.empty() || !same_project(context)) {
+                return;
+            }
+            const auto text = core::json::object({{"speed", speed}}).to_string();
+            const auto result = context.filesystem().write_file_atomic(FILE_NAME, std::as_bytes(std::span(text)));
+            if (!result.has_value()) {
+                CONJURE_LOG_WARN(LOG_EDITOR, "Could not save Scene speed: {}", result.get_error().to_string());
+            }
+        }
+
+        void capture(editor_context &context) {
+            if (moved) {
+                return;
+            }
+            moved = true;
+            auto &engine = context.engine_context();
+            if (engine.window == nullptr || engine.window->current_cursor_mode() != platform::cursor_mode::NORMAL) {
+                return;
+            }
+            const auto result = engine.window->set_cursor_mode(platform::cursor_mode::DISABLED);
+            if (!result.has_value()) {
+                CONJURE_LOG_WARN(LOG_EDITOR, "Cannot lock the Scene pointer: {}", result.get_error().to_string());
+                return;
+            }
+            captured = true;
+            if (engine.input != nullptr) {
+                engine.input->skip_next_mouse_delta();
+            }
+        }
+
+        void release(editor_context &context) {
+            auto &engine = context.engine_context();
+            if (!std::exchange(captured, false) || engine.window == nullptr ||
+              engine.window->current_cursor_mode() != platform::cursor_mode::DISABLED) {
+                return;
+            }
+            const auto result = engine.window->set_cursor_mode(platform::cursor_mode::NORMAL);
+            if (!result.has_value()) {
+                CONJURE_LOG_WARN(LOG_EDITOR, "Cannot release the Scene pointer: {}", result.get_error().to_string());
+                return;
+            }
+            if (engine.window->is_focused() && !kit::application_focus_lost()) {
+                engine.window->set_cursor_position(press);
+            }
+            if (engine.input != nullptr) {
+                engine.input->skip_next_mouse_delta();
+            }
+        }
+    };
 
     /// <summary>
     /// A press with the Select tool: where it began and is, in the view's coordinates, and once it has moved the box it
@@ -739,6 +839,7 @@ namespace conjure::editor::ui {
 
     viewport_panel::viewport_panel() :
         editor_panel("Scene"),
+        mNavigation(std::make_unique<scene_navigation>()),
         mPicture(std::make_unique<scene_picture>("Scene panel")),
         mSelection(std::make_unique<viewport_outlines>()),
         mHulls(std::make_unique<convex_hull_cache>()) {}
@@ -756,6 +857,16 @@ namespace conjure::editor::ui {
 
     void viewport_panel::update(editor_context &context) {
         mSceneKeys = false;
+        mNavigationKeys = mNavigation->flying;
+        const bool switched = !mNavigation->same_project(context);
+        if (switched || (mNavigation->flying && (context.moment() != mNavigation->moment ||
+          context.current_view_mode() == editor_context::view_mode::TWO_D))) {
+            end_navigation(context);
+            mRightPress.reset();
+        }
+        if (switched) {
+            mNavigation->load(context);
+        }
         mRequestReveal = false;
         mShown = mDrawnSinceUpdate;
         mDrawnSinceUpdate = false;
@@ -767,7 +878,7 @@ namespace conjure::editor::ui {
         }
         if (!mShown || !is_open()) {
             mBox.reset();       // nobody sees the box either, nor where it is let go
-            mCameraDrag = camera_drag::NONE;
+            end_navigation(context);
             mRightPress.reset();
             mMenuOpen = false;
         }
@@ -857,11 +968,17 @@ namespace conjure::editor::ui {
         // input surface below leaves the mouse to it while the cursor is over a handle.
         // A click that dismisses the menu cannot also start a drag or a pick behind it.
         const bool menuWasOpen = mMenuOpen;
+        const std::optional<math::vec2> mouse = kit::mouse_position();
+        if (!dragging && !menuWasOpen && mCameraDrag == camera_drag::NONE && kit::window_hovered() &&
+          mouse && picture.contains(*mouse) && kit::mouse_clicked(kit::mouse_button::LEFT) &&
+          context.current_view_mode() != editor_context::view_mode::TWO_D &&
+          has_flag(kit::modifiers_held(), platform::key_modifier_flags::ALT)) {
+            mCameraDrag = camera_drag::ORBIT;
+        }
         const bool gizmoUsed = draw_gizmo(context);
         // A camera drag keeps the surface: a handle it passes over cannot take the left button meanwhile.
         const bool cameraDragging = mCameraDrag != camera_drag::NONE;
         const bool gizmoOwnsCursor = mGizmo.is_over() && !mGizmo.is_dragging() && !mSurfaceActive && !cameraDragging;
-        const std::optional<math::vec2> mouse = kit::mouse_position();
         bool hovered = false;
         bool active = false;
         if (gizmoOwnsCursor) {
@@ -879,14 +996,17 @@ namespace conjure::editor::ui {
             active = reply.held;
         }
         mSurfaceActive = active;
-        if (mGizmo.is_dragging()) {
-            mCameraDrag = camera_drag::NONE;
+        if (dragging || mGizmo.is_dragging()) {
+            end_navigation(context);
         } else {
             handle_camera_input(context, hovered, active);
         }
-        handle_tool_shortcuts();
+        if (!mNavigationKeys) {
+            handle_tool_shortcuts();
+        }
         update_context_menu(context, hovered);
-        const bool clicked = !menuWasOpen && hovered && kit::mouse_clicked(kit::mouse_button::LEFT);
+        const bool clicked = !menuWasOpen && !cameraDragging && !mNavigationKeys && hovered &&
+          kit::mouse_clicked(kit::mouse_button::LEFT);
         const bool gizmoBusy = gizmoUsed || mGizmo.is_over() || mGizmo.is_dragging();
         if (clicked && !gizmoBusy && context.has_scene() && mouse.has_value()) {
             const math::vec2 uv = (*mouse - picture.min) / mRectSize;
@@ -903,10 +1023,10 @@ namespace conjure::editor::ui {
 
         draw_overlays(context, picture, hovered);
         // The workspace checks dialogs after every panel has drawn. A drag owns its release frame too.
-        mSceneKeys = kit::window_focused() && !dragging && !mGizmo.is_dragging() && mBox == nullptr &&
-          !menuWasOpen && !kit::any_popup_open();
+        mSceneKeys = kit::window_focused() && !mNavigationKeys && !dragging && !mGizmo.is_dragging() &&
+          mBox == nullptr && !menuWasOpen && !kit::any_popup_open();
 
-        if (const auto asset = dragged_asset(); asset.has_value() && mouse.has_value() && picture.contains(*mouse)) {
+        if (const auto asset = dragged_asset(); !mNavigationKeys && asset && mouse && picture.contains(*mouse)) {
             const kit::painter outline = kit::painter::window();
             const f32 width = tokens.px(kit::metric::OVERLINE);
             outline.stroke(picture.inset(width, width), kit::colour_token::DROP_LINE, 0.0f, width);
@@ -1044,7 +1164,7 @@ namespace conjure::editor::ui {
         // state, so a hover left over from the last selection cannot block the next pick. A drag's edits are the
         // gizmo's: the Persist panel's "Changed by" names it (play_edit_log.h).
         const edit_origin_scope gizmoEdits(context.play(), edit_origin::GIZMO);
-        return mGizmo.draw(context, mRectMin, mRectSize);
+        return mGizmo.draw(context, mRectMin, mRectSize, mCameraDrag != camera_drag::NONE);
     }
 
     std::optional<core::uuid> viewport_panel::pick_target(editor_context &context, const math::vec2 &uv) {
@@ -1522,7 +1642,15 @@ namespace conjure::editor::ui {
         // space); 3D has no zoom level.
         std::array<kit::overlay_span, 2> cursor = {};
         usize cursorCount = 0;
-        if (mCursorPoint.has_value()) {
+        if (!twoD && mNavigation->chipSeconds > 0.0f) {
+            const auto digits = std::to_chars(
+              cursorText.data(), cursorText.data() + cursorText.size() - 4,
+              mNavigation->speed, std::chars_format::general, 5
+            );
+            const auto end = std::copy_n(" m/s", 4, digits.ptr);
+            cursor[0] = kit::overlay_span{.text = std::string_view(cursorText.data(), end)};
+            cursorCount = 1;
+        } else if (mCursorPoint.has_value()) {
             cursor[0] = kit::overlay_span{.text = format_cursor(cursorText, *mCursorPoint, twoD)};
             cursorCount = 1;
             const std::string_view zoom = twoD ? format_zoom(zoomText, context.camera().orthographic_zoom()) :
@@ -1695,7 +1823,8 @@ namespace conjure::editor::ui {
     std::optional<math::vec2> viewport_panel::context_click(editor_context &context, bool hovered) {
         constexpr auto RIGHT = kit::mouse_button::RIGHT;
         const auto mouse = kit::mouse_position();
-        if (!mouse || !context.has_scene() || kit::application_focus_lost() || kit::any_modal_open() ||
+        if ((mNavigation->flying && (mNavigation->moved || mNavigation->consumed)) || !mouse || !context.has_scene() ||
+          kit::application_focus_lost() || kit::any_modal_open() ||
           kit::key_pressed(platform::key::ESCAPE) || mBox != nullptr || mGizmo.is_dragging()) {
             mRightPress.reset();
             return std::nullopt;
@@ -1794,43 +1923,121 @@ namespace conjure::editor::ui {
         }
     }
 
+    void viewport_panel::end_navigation(editor_context &context) {
+        mCameraDrag = camera_drag::NONE;
+        if (std::exchange(mNavigation->flying, false)) {
+            context.set_scene_flying(false);
+            mNavigation->release(context);
+            mNavigation->save(context);
+        }
+    }
+
     void viewport_panel::handle_camera_input(editor_context &context, bool hovered, bool surfaceActive) {
-        // A camera drag is the panel's from a press over the picture to the release, wherever the cursor goes
-        // meanwhile (F518) and whatever is under it, a gizmo handle included.
-        if (mCameraDrag == camera_drag::RIGHT_BUTTON && !kit::mouse_down(kit::mouse_button::RIGHT)) {
+        using kit::mouse_button;
+        using platform::key_modifier_flags;
+        auto &nav = *mNavigation;
+        auto &camera = context.camera();
+        const bool twoD = context.current_view_mode() == editor_context::view_mode::TWO_D;
+        const auto *window = context.engine_context().window;
+        // Game can change the platform mode between any two input samples. A refused lock still
+        // leaves us flying with a visible pointer, but a mode change hands it back to Game.
+        const auto expected = nav.captured ? platform::cursor_mode::DISABLED : platform::cursor_mode::NORMAL;
+        const bool lost = nav.flying && window != nullptr && window->current_cursor_mode() != expected;
+        const bool cancel = lost || kit::application_focus_lost() || kit::key_pressed(platform::key::ESCAPE) ||
+          kit::any_popup_open() || (window != nullptr && !window->is_focused());
+        const bool held = kit::mouse_down(mouse_button::RIGHT);
+        const math::vec2 delta = kit::mouse_delta();
+        const auto modifiers = kit::modifiers_held();
+        nav.chipSeconds = std::max(nav.chipSeconds - kit::frame_seconds(), 0.0f);
+        if (mCameraDrag == camera_drag::ORBIT) {
+            if (cancel || twoD || !kit::mouse_down(mouse_button::LEFT)) {
+                end_navigation(context);
+            } else if (kit::mouse_dragging(mouse_button::LEFT)) {
+                camera.orbit(-delta.x * ORBIT_RADIANS_PER_PIXEL, delta.y * ORBIT_RADIANS_PER_PIXEL);
+            }
+            return;
+        }
+        if (nav.flying && (cancel || !held || !kit::window_focused() || kit::text_input_active())) {
+            if (held || cancel) {
+                mRightPress.reset();
+            }
+            end_navigation(context);
+            return;
+        }
+        if ((mCameraDrag == camera_drag::RIGHT_BUTTON && !held) ||
+          (mCameraDrag == camera_drag::MIDDLE_BUTTON && !kit::mouse_down(mouse_button::MIDDLE))) {
             mCameraDrag = camera_drag::NONE;
         }
-        if (mCameraDrag == camera_drag::MIDDLE_BUTTON && !kit::mouse_down(kit::mouse_button::MIDDLE)) {
-            mCameraDrag = camera_drag::NONE;
-        }
-        if (mCameraDrag == camera_drag::NONE) {
-            // Wait for actual motion after dismissal so a cancellation can still discard a pending click.
-            const bool afterMenu = mRightPress.has_value() && context.moment() == mMenuMoment &&
-              kit::mouse_dragging(kit::mouse_button::RIGHT) && !kit::any_popup_open() &&
-              !kit::application_focus_lost() && !kit::key_pressed(platform::key::ESCAPE) && mBox == nullptr;
-            const bool rightPress = hovered && kit::mouse_clicked(kit::mouse_button::RIGHT) && !kit::any_popup_open();
-            if (rightPress || afterMenu) {
-                mCameraDrag = camera_drag::RIGHT_BUTTON;
-            } else if (hovered && kit::mouse_clicked(kit::mouse_button::MIDDLE)) {
+        if (mCameraDrag == camera_drag::NONE && !cancel) {
+            // A press dismissing a popup may first move outside the picture. context_click verified
+            // the actual window under that press while the popup still blocked ordinary hover.
+            const bool afterMenu = mRightPress && context.moment() == mMenuMoment && held;
+            const bool rightPress = hovered && kit::mouse_clicked(mouse_button::RIGHT);
+            if ((rightPress || afterMenu) && !dragged_asset().has_value()) {
+                if (twoD) {
+                    mCameraDrag = camera_drag::RIGHT_BUTTON;
+                } else if ((window == nullptr || window->current_cursor_mode() == platform::cursor_mode::NORMAL) &&
+                  (context.play().is_editing() || kit::window_focused()) && !kit::text_input_active()) {
+                    kit::focus_window();
+                    mCameraDrag = camera_drag::RIGHT_BUTTON;
+                    nav.flying = true;
+                    nav.moved = false;
+                    nav.consumed = false;
+                    nav.press = afterMenu ? *mRightPress : kit::mouse_position().value_or(mRectMin);
+                    nav.moment = context.moment();
+                    context.set_scene_flying(true);
+                    for (usize i = 0; i < nav.KEYS.size(); ++i) {
+                        nav.blocked[i] = kit::key_down(nav.KEYS[i]) && !kit::key_pressed(nav.KEYS[i]);
+                    }
+                }
+            } else if (hovered && kit::mouse_clicked(mouse_button::MIDDLE)) {
                 mCameraDrag = camera_drag::MIDDLE_BUTTON;
             }
+        }
+        if (nav.flying) {
+            kit::capture_input();
+            mNavigationKeys = true;
+            std::array<f32, scene_navigation::KEYS.size()> axes = {};
+            for (usize i = 0; i < nav.KEYS.size(); ++i) {
+                const bool down = kit::key_down(nav.KEYS[i]);
+                nav.blocked[i] = nav.blocked[i] && down && !kit::key_pressed(nav.KEYS[i]);
+                if (down && !nav.blocked[i]) {
+                    nav.consumed = true;
+                    axes[i] = 1.0f;
+                }
+            }
+            const f32 notches = kit::mouse_wheel();
+            if (notches != 0.0f) {
+                const auto speed = editor_camera::wheel_speed(nav.speed, notches);
+                nav.changed = nav.changed || speed != nav.speed;
+                nav.speed = speed;
+                nav.chipSeconds = 1.0f;
+                nav.consumed = true;
+            }
+            if (has_flag(modifiers, key_modifier_flags::CONTROL) || has_flag(modifiers, key_modifier_flags::ALT) ||
+              has_flag(modifiers, key_modifier_flags::SUPER)) {
+                return;
+            }
+            editor_camera::flight motion = {};
+            if (kit::mouse_dragging(mouse_button::RIGHT)) {
+                motion.look = math::vec2(delta.x, -delta.y) * ORBIT_RADIANS_PER_PIXEL;
+            }
+            motion.axes = math::vec3(axes[0] - axes[1], axes[2] - axes[3], axes[4] - axes[5]);
+            motion.speed = nav.speed;
+            motion.seconds = kit::frame_seconds();
+            motion.boost = has_flag(modifiers, key_modifier_flags::SHIFT);
+            if (motion.axes != math::vec3(0.0f) || motion.look != math::vec2(0.0f)) {
+                nav.capture(context);
+                camera.fly(motion);
+            }
+            return;
         }
         if (!hovered && !surfaceActive && mCameraDrag == camera_drag::NONE) {
             return;
         }
-
-        editor_camera &camera = context.camera();
-        // The scene under the cursor follows it at any zoom.
         const f32 unitsPerPixel = camera.world_units_per_pixel(mRectSize.y);
-        const math::vec2 delta = kit::mouse_delta();
-        if (mCameraDrag == camera_drag::RIGHT_BUTTON && kit::mouse_dragging(kit::mouse_button::RIGHT)) {
-            if (context.current_view_mode() == editor_context::view_mode::TWO_D) {
-                camera.pan(math::vec2(-delta.x * unitsPerPixel, delta.y * unitsPerPixel));
-            } else {
-                // A mouse look: the view turns the way the mouse moves (up looks up, right looks right). Screen
-                // y grows downward and a positive orbit pitch lifts the camera, so dragging up lowers it.
-                camera.orbit(-delta.x * ORBIT_RADIANS_PER_PIXEL, delta.y * ORBIT_RADIANS_PER_PIXEL);
-            }
+        if (twoD && mCameraDrag == camera_drag::RIGHT_BUTTON && kit::mouse_dragging(mouse_button::RIGHT)) {
+            camera.pan(math::vec2(-delta.x * unitsPerPixel, delta.y * unitsPerPixel));
         }
         if (mCameraDrag == camera_drag::MIDDLE_BUTTON && kit::mouse_dragging(kit::mouse_button::MIDDLE)) {
             camera.pan(math::vec2(-delta.x * unitsPerPixel, delta.y * unitsPerPixel));

@@ -30,7 +30,7 @@ namespace conjure::editor::ui {
         constexpr std::string_view BORDER_KEY = "game_border";
         constexpr std::string_view STATUS_KEY = "game_status";
 
-        // The editor never changes the cursor mode of its window; only a game does (input_set_cursor_mode).
+        // The idle editor's cursor, when neither Game nor a flight in Scene owns the pointer.
         constexpr platform::cursor_mode EDITOR_CURSOR_MODE = platform::cursor_mode::NORMAL;
 
         /// <summary>
@@ -176,7 +176,7 @@ namespace conjure::editor::ui {
         // (another panel took the focus, the tab was hidden): a game's "click to capture the mouse" would otherwise
         // leave the editor without a usable cursor. Only on that change, never every frame: a game that sets its
         // mode in every update would otherwise have it switched back and forth each frame.
-        if ((mGameHadInput && !gameHasInput) || (mWasPlaying && !playing) || mFocusTaken) {
+        if (!context.scene_flying() && ((mGameHadInput && !gameHasInput) || (mWasPlaying && !playing) || mFocusTaken)) {
             restore_editor_cursor(context);
         }
         mFocusTaken = false;
@@ -264,7 +264,7 @@ namespace conjure::editor::ui {
         // While playing, the events the panel receives belong to the game, over the bars too, as in the exported
         // game's window: moves and releases reach it there, and the frame loop drops presses and scrolls against the
         // picture handed over below, unless the game holds the cursor (engine::game_picture::framed).
-        const bool playing = context.play().state() == play_state::PLAYING;
+        const bool playing = context.play().state() == play_state::PLAYING && !context.scene_flying();
         const engine::engine_context &engineContext = context.engine_context();
         const platform::cursor_mode mode =
           engineContext.window != nullptr ? engineContext.window->current_cursor_mode() : EDITOR_CURSOR_MODE;
