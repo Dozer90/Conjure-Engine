@@ -54,6 +54,16 @@ enum class undo_source : u8 {
 
 Who made an undo entry, told when the entry is pushed (a client that disconnects later keeps its kind): the editor&#x27;s own UI (client 0), an agent (a TCP or stdio client of the AI protocol), or another client (an in-process one: the AI session panel, a test, a command file).
 
+## Forward Declarations
+
+### `link_history` {#symbol-link-history}
+
+```cpp
+struct link_history;
+```
+
+Session handles and their verified successors, owned by this history.
+
 <!-- doc-content:notes:start -->
 
 <!-- doc-content:notes:end -->
