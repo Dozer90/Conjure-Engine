@@ -384,6 +384,22 @@ namespace conjure::editor::ui {
         }
 
         /// <summary>
+        /// A name stored as its id. No name is an empty field, not the hash of the null id, and an emptied field stores
+        /// the null id again, not the id of an empty name.
+        /// </summary>
+        bool draw_name(const property_draw_context &context, core::json::document &value) {
+            const std::string none = core::string_id::null().to_string();
+            if (value.root().as_string("") == none) {
+                value = scalar(std::string_view());
+            }
+            const bool changed = draw_string(context, value);
+            if (value.root().as_string("").empty()) {
+                value = scalar(std::string_view(none));
+            }
+            return changed;
+        }
+
+        /// <summary>
         /// A guid typed into a field: "" for an empty text, its canonical form for one that parses, nullopt for one
         /// that does not (nothing is written).
         /// </summary>
@@ -1869,7 +1885,7 @@ namespace conjure::editor::ui {
             return draw_number(context, value, false);
         });
         set(field_kind::STRING, &draw_string);
-        set(field_kind::STRING_ID, &draw_string);
+        set(field_kind::STRING_ID, &draw_name);
         set(field_kind::UUID, &draw_uuid);
         set(field_kind::VEC2, [](const property_draw_context &context, core::json::document &value) {
             return draw_vector<2>(context, value, false);

@@ -697,6 +697,45 @@ TEST_SUITE("editor/ui/property_drawer") {
         CHECK_FALSE(locked.root().as_bool());
     }
 
+    TEST_CASE("property_drawer_registry - no name is an empty field, and an emptied field stores no name") {
+        const std::string none = core::string_id::null().to_string();
+        property_drawer_registry registry = {};
+        kit_test::kit_test_frame frame;
+        core::json::document group = text_value(none);
+        bool changed = false;
+        const section_body body = [&](kit::property_section &section) {
+            const auto kind = core::reflect::field_kind::STRING_ID;
+            changed = draw_value(registry, section, "/group", kind, labelled("Group"), group);
+        };
+        (void) frame_of(frame, body);
+        const auto field = [&]() {
+            const kit::record_item *found = inside(frame, kit::widget_kind::TEXT_FIELD, row_of(frame, "/group").bounds);
+            REQUIRE(found != nullptr);
+            return *found;
+        };
+        // Drawing it is no edit, and what is stored stays the null id.
+        CHECK(std::string(record(frame).text_of(field())).find('#') == std::string::npos);
+        CHECK_FALSE(changed);
+        CHECK(group.root().as_string() == none);
+
+        type_into(frame, body, field().id, "Music");
+        CHECK(group.root().as_string() == "Music");
+        CHECK(std::string(record(frame).text_of(field())).find("Music") != std::string::npos);
+
+        ImGui::ActivateItemByID(field().id);
+        (void) frame_of(frame, body);
+        kit_test::key(ImGuiKey_Backspace, true);
+        (void) frame_of(frame, body);
+        kit_test::key(ImGuiKey_Backspace, false);
+        (void) frame_of(frame, body);
+        kit_test::key(ImGuiKey_Enter, true);
+        (void) frame_of(frame, body);
+        CHECK(changed);
+        kit_test::key(ImGuiKey_Enter, false);
+        (void) frame_of(frame, body);
+        CHECK(group.root().as_string() == none);
+    }
+
     TEST_CASE("property_drawer_registry - a text writes on a commit only, and a guid that does not parse never") {
         property_drawer_registry registry = {};
         kit_test::kit_test_frame frame;
