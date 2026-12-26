@@ -26,7 +26,7 @@ kind: header
 | [`conjure_frame_stats_block`](native-api/conjure-frame-stats-block.md) | The last committed <code><a href="../engine/frame-stats/frame-sample.html">engine::frame_sample</a></code>. The <code>managed_</code>* fields are its managed-heap figures (the main thread&#x27;s allocations, the heap size and the collections of that frame), 0 in a frame without a ready script host. |
 | [`conjure_gamepad_state`](native-api/conjure-gamepad-state.md) |  |
 | [`conjure_input_block`](native-api/conjure-input-block.md) |  |
-| [`conjure_managed_api`](native-api/conjure-managed-api.md) | Functions managed provides to native, filled by <code>Conjure.Interop.NativeBridge.Initialize</code>. <code>sample_memory</code> fills a <code><a href="native-api/conjure-managed-memory.html">conjure_managed_memory</a></code> and returns 0 (a negative status when it cannot). <code>set_active(slots, count, active)</code> tells the instances in <code>slots</code> that their entity became active (1) or inactive (0) and returns how many of them changed state (running OnDisable or OnEnable); a free slot is skipped. <code><a href="script-runtime/script-runtime.html">script_runtime</a></code> calls it at the points where an activity change takes effect (<code>script_runtime::set_activity_tags</code>). <code>dispatch_ui_events(records, count, payload, payloadSize)</code> runs the handlers of one frame&#x27;s game UI events in record order, writes each record&#x27;s status and returns how many handlers returned (<code>DELIVERED</code>), a negative status when it cannot run; <code>payload</code> is the blob every record&#x27;s <code>payload_offset</code> points into (<code>null</code> when <code>payloadSize</code> is 0). <code>script_runtime::dispatch_ui_events</code> calls it once per frame, from <code>scripting.ui_dispatch</code>. |
+| [`conjure_managed_api`](native-api/conjure-managed-api.md) | Functions managed provides to native, filled by <code>Conjure.Interop.NativeBridge.Initialize</code>. <code>sample_memory</code> fills a <code><a href="native-api/conjure-managed-memory.html">conjure_managed_memory</a></code> and returns 0 (a negative status when it cannot). <code>set_active(slots, count, active)</code> tells the instances in <code>slots</code> that their entity became active (1) or inactive (0) and returns how many of them changed state (running OnDisable or OnEnable); a free slot is skipped. <code><a href="script-runtime/script-runtime.html">script_runtime</a></code> calls it at the points where an activity change takes effect (<code>script_runtime::set_activity_tags</code>). <code>dispatch_ui_events(records, count, payload, payloadSize)</code> runs the handlers of one frame&#x27;s game UI events in record order, writes each record&#x27;s status and returns how many handlers returned (<code>DELIVERED</code>), a negative status when it cannot run; <code>payload</code> is the blob every record&#x27;s <code>payload_offset</code> points into (<code>null</code> when <code>payloadSize</code> is 0). <code>script_runtime::dispatch_ui_events</code> calls it once per frame, from <code>scripting.ui_dispatch</code>. <code>game_event</code> receives a <code><a href="native-api.html#symbol-script-game-event">script_game_event</a></code> even when the world has no scripts and returns zero on success. |
 | [`conjure_managed_component_desc`](native-api/conjure-managed-component-desc.md) | An [EcsComponent] struct: <code>schema_json</code> lists {&quot;fields&quot;:[{&quot;name&quot;,&quot;type&quot;,&quot;offset&quot;}]} with <code>core::reflect</code> type names. |
 | [`conjure_managed_memory`](native-api/conjure-managed-memory.md) | What <code>conjure_managed_api::sample_memory</code> reports: <code>thread_allocated_bytes</code> is <code>GC.GetAllocatedBytesForCurrentThread()</code> on the calling (main) thread, <code>heap_bytes</code> <code>GC.GetTotalMemory(false)</code>, and the collections <code>GC.CollectionCount(0)</code> and <code>GC.CollectionCount(2)</code>. Everything but <code>heap_bytes</code> is cumulative over the life of the managed runtime. |
 | [`conjure_mat4`](native-api/conjure-mat4.md) | Column-major 4x4 matrix. |
@@ -188,6 +188,7 @@ enum class script_callback : uint8_t {
     COLLISION_STAY,
     ENABLE,
     DISABLE,
+    TIMER,     // Guard only. After and Every have no virtual method to register.
     COUNT
 };
 ```
@@ -218,6 +219,19 @@ enum class script_field_kind : uint8_t {
 ```
 
 Kind of a serialised script field (<code>field_blob</code> payload and inspector schema).
+
+### `script_game_event` {#symbol-script-game-event}
+
+```cpp
+enum class script_game_event : uint8_t {
+    BEGIN_PLAY,
+    END_FRAME,
+    FORCE_SAVE,
+    END_PLAY
+};
+```
+
+Game-wide boundaries for the managed SDK, independent of the lifetime of an individual scene or script.
 
 ### `script_phase` {#symbol-script-phase}
 

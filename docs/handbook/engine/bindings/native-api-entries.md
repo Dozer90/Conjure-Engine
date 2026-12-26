@@ -64,6 +64,12 @@ class debug_draw;
 class check_registry;
 ```
 
+### `engine_config` {#symbol-engine-config}
+
+```cpp
+struct engine_config;
+```
+
 ### `engine_context` {#symbol-engine-context}
 
 ```cpp
@@ -104,6 +110,12 @@ class module_registry;
 
 ```cpp
 class physics_world;
+```
+
+### `project` {#symbol-project}
+
+```cpp
+class project;
 ```
 
 ### `render_defaults` {#symbol-render-defaults}
@@ -159,7 +171,7 @@ class world;
 | Name | Type | Value | Description |
 |---|---|---|---|
 | <a id="variable-BINDINGS_ENTRY_COUNT"></a><code>BINDINGS_ENTRY_COUNT</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../core/types.html#symbol-u32">u32</a></code> | <code class="signature"><span class="na">CONJURE_<wbr>NATIVE_<wbr>API_<wbr>ENTRY_<wbr>COUNT</span> - <span class="na">CONJURE_<wbr>NATIVE_<wbr>API_<wbr>CORE_<wbr>ENTRY_<wbr>COUNT</span></code> | Number of bindings-owned entries (everything after the marker of <code>native_api.inl</code>). |
-| <a id="variable-BINDINGS_GROUP_COUNT"></a><code>BINDINGS_GROUP_COUNT</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../core/types.html#symbol-u32">u32</a></code> | <code class="signature"><span class="mi">15</span></code> | Number of groups the bindings own. |
+| <a id="variable-BINDINGS_GROUP_COUNT"></a><code>BINDINGS_GROUP_COUNT</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../core/types.html#symbol-u32">u32</a></code> | <code class="signature"><span class="mi">18</span></code> | Number of groups the bindings own. |
 
 ## Macros
 
@@ -221,7 +233,7 @@ CONJURE_BINDINGS_FOR_EACH_ENTRY(CONJURE_BINDINGS_DECLARE_ENTRY)
     std::string_view group,
     <span class="k">const</span> <a href="native-api-entries/binding-context.html">binding_context</a> &amp;context) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>True when the group&#x27;s real implementations have what they need in <code>context</code> (the world and the scene manager for transform, entity, scene, prefab and camera; the physics world; the audio engine and the world; the input and the window; the asset manager; the module registry; the world for render, whose entry answers <code>NOT_SUPPORTED</code> itself while <code>renderDefaults</code> is <code>null</code>; the application for time; the UI runtime for ui); the diagnostics group and the rendering group (whose entries answer for a <code>null</code> renderer themselves) are always available. Unknown groups are never available.</p>
+<p>True when the group&#x27;s real implementations have what they need in <code>context</code> (the world and the scene manager for transform, entity, scene, prefab and camera; the physics world; the audio engine and the world; the input and the window; the asset manager; the module registry; the world for render, whose entry answers <code>NOT_SUPPORTED</code> itself while <code>renderDefaults</code> is <code>null</code>, the application for time and the UI runtime for ui). Save, application and window need the configuration and respectively the project, the application and a window (optional in the editor). Diagnostics and rendering handle a missing renderer themselves and are always available. Unknown groups are never available.</p>
 
 #### `group_compiled` {#function-group-compiled}
 

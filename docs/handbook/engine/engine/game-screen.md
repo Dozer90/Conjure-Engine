@@ -45,13 +45,23 @@ kind: header
 
 <p>The screen of <code>window</code> whose game picture is <code>picture</code>: its size, corner and scale come from the picture, the UI scale and the states from the window. While the window is minimised only the size is 0 x 0, so a point keeps its place in the picture. For a picture without area it is <code><a href="#function-game-screen-of-1">game_screen_of</a>(window)</code>.</p>
 
+#### `monitor_at` {#function-monitor-at}
+
+<div class="function-declaration" id="function-monitor-at-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">inline</span> std::optional&lt;<a href="../core/types.html#symbol-u32">u32</a>&gt; monitor_at(
+    std::span&lt;<span class="k">const</span> <a href="../platform/monitor/monitor-info.html">platform::monitor_info</a>&gt; monitors,
+    <a href="../core/math/glm-types.html#symbol-ivec2">math::ivec2</a> position,
+    <a href="../core/math/glm-types.html#symbol-uvec2">math::uvec2</a> size = <a href="../core/math/glm-types.html#symbol-uvec2">math::uvec2</a>(<span class="mi">0</span>)) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Index of the first monitor containing the centre of a window in virtual desktop coordinates. Omit the size to look up a single point. The whole current mode counts, including the task bar. Returns no index for a point outside every monitor.</p>
+
 #### `monitor_ui_scale` {#function-monitor-ui-scale}
 
 <div class="function-declaration" id="function-monitor-ui-scale-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">inline</span> <a href="../core/types.html#symbol-f32">f32</a> monitor_ui_scale(
     std::span&lt;<span class="k">const</span> <a href="../platform/monitor/monitor-info.html">platform::monitor_info</a>&gt; monitors,
-    <a href="../core/math/glm-types.html#symbol-ivec2">math::ivec2</a> point) <span class="k">noexcept</span>;</code></pre></div>
+    <a href="../core/math/glm-types.html#symbol-ivec2">math::ivec2</a> point,
+    <a href="../core/math/glm-types.html#symbol-uvec2">math::uvec2</a> size = <a href="../core/math/glm-types.html#symbol-uvec2">math::uvec2</a>(<span class="mi">0</span>)) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The UI scale (<code>contentScale.y</code>) of the first monitor whose bounds contain <code>point</code>: the rectangle from <code>monitor_info::position</code> spanning currentMode&#x27;s width and height, in the virtual desktop coordinates that <code>window::position()</code> uses (screen coordinates: pixels, points on macOS). The bounds are used, not the work area, because a point over a task bar still belongs to its monitor. A monitor whose current mode is 0 x 0 contains nothing. When no monitor contains the point, the primary monitor&#x27;s scale (the first monitor&#x27;s when none is marked primary); 1 when there are no monitors or the scale found is not a positive finite number.</p>
+<p>UI scale at a point or window centre. Outside the desktop use the primary monitor, or the first when none is marked primary. Missing, nonpositive, and non-finite scales give 1.</p>
 
 <!-- doc-content:notes:start -->
 
