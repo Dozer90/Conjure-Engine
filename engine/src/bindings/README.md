@@ -1,8 +1,8 @@
 # bindings
 
-The managed-facing surface of the engine includes 139 bindings-owned entries of the native scripting table
+The managed-facing surface of the engine includes 146 bindings-owned entries of the native scripting table
 (transform, entity hierarchy, scene, prefab, physics, audio, input, asset, diagnostics, modules, camera, render,
-rendering, time, ui, save, application and window groups of `native_api.inl`), the counting thunks outside Distribution,
+rendering, time, ui, save, application, and window groups of `native_api.inl`), the counting thunks outside Distribution,
 the marshalling rules between the C ABI records and the engine's types, the status and last-error protocol, and the
 engine subsystem that fills the table before `script_runtime::initialise` runs the handshake. The C# facades and
 the `[NativeComponent]` mirrors in `managed/Conjure.Managed` are the other half of the module. Static library

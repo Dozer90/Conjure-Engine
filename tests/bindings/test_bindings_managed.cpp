@@ -1,5 +1,6 @@
 #include "conjure/testing/doctest.h"
 
+#include "conjure/testing/allocation_scope.h"
 #include "conjure/testing/log_capture.h"
 #include "conjure/testing/test_environment.h"
 #include "conjure/testing/world_builder.h"
@@ -19,6 +20,7 @@
 #include "conjure/core/json/document.h"
 #include "conjure/core/json/value.h"
 #include "conjure/core/json/writer.h"
+#include "conjure/core/math.h"
 #include "conjure/core/reflect/reflect.h"
 #include "conjure/core/reflect/type_info.h"
 #include "conjure/core/reflect/type_registry.h"
@@ -58,6 +60,8 @@
     #include "conjure/testing/headless_engine.h"
 
     #include "conjure/renderer/components.h"
+    #include "conjure/renderer/material_asset.h"
+    #include "conjure/renderer/mesh_asset.h"
     #include "conjure/renderer/render_scene.h"
     #include "conjure/renderer/render_settings.h"
     #include "conjure/renderer/renderer.h"
@@ -833,6 +837,120 @@ TEST_SUITE("bindings/bindings_managed") {
         const auto &field = CONJURE_REQUIRE_NOT_NULL(info.find_field("Canonical"));
         CHECK(field.meta.root()["tooltip"].as_string() == "Use \"A\\B\"\nnext\x01");
     }
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("bindings_managed - #445 the Mesh Renderer keeps its slots and switches independent [dotnet]" *
+              doctest::timeout(120)) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        managed_fixture fixture = {};
+        const ecs::entity entity = fixture.create("Door");
+        ecs::world &world = *fixture.app().context().world;
+        renderer::mesh_renderer_component original = {};
+        original.mesh = assets::asset_ref<renderer::mesh_asset>(core::uuid(10, 11));
+        for (usize slot = 0; slot < original.materials.size(); ++slot) {
+            original.materials[slot] = assets::asset_ref<renderer::material_asset>(core::uuid(20, slot));
+        }
+        CONJURE_REQUIRE_OK(world.add<renderer::mesh_renderer_component>(entity, original));
+        const auto probe = fixture.attach(entity, "Conjure.TestScripts.MeshAccessProbe");
+        CHECK(fixture.field_i64(probe, "Present") == 1);
+        CHECK(fixture.field_i64(probe, "CorrectSlots") == 8);
+        CHECK(fixture.field_i64(probe, "Cleared") == 1);
+        CHECK(fixture.field_i64(probe, "Switches") == 2);
+        CHECK(fixture.field_i64(probe, "White") == 1);
+        CHECK(fixture.field_string(probe, "NonFinite") == "ArgumentException");
+        CHECK(fixture.field_string(probe, "Negative") == "ArgumentOutOfRangeException");
+        CHECK(fixture.field_string(probe, "PastEnd") == "ArgumentOutOfRangeException");
+        CHECK(fixture.field_string(probe, "WrongMesh").find("expected a mesh") != std::string::npos);
+        CHECK(fixture.field_string(probe, "WrongMaterial").find("expected a material") != std::string::npos);
+        CHECK(fixture.app().context().assets->state_of(fixture.clip) == assets::asset_state::UNLOADED);
+        const auto *mesh = std::as_const(world).get<renderer::mesh_renderer_component>(entity);
+        REQUIRE(mesh != nullptr);
+        CHECK(mesh->mesh.id().is_null());
+        CHECK(mesh->materials[7].id().is_null());
+        CHECK(mesh->materials[6].id() == original.materials[6].id());
+        CHECK(mesh->castsShadows);
+        CHECK_FALSE(mesh->receivesShadows);
+    }
+
+    TEST_CASE("bindings_managed - #445 writes to a reserved prefab apply in order after the query [dotnet]" *
+              doctest::timeout(120)) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        managed_fixture fixture = {};
+        const ecs::entity lamp = fixture.create("Lamp");
+        auto &context = fixture.app().context();
+        CONJURE_REQUIRE_OK(context.world->add<renderer::mesh_renderer_component>(lamp));
+        auto source = std::make_unique<assets::memory_asset_source>();
+        const assets::asset_id id = test_uuid(5);
+        source->add(prefab_blob(context.scenes->active(), lamp, id), LAMP_PREFAB_PATH);
+        context.assets->add_source(std::move(source));
+        const auto held = context.assets->load_blocking(id);
+        CONJURE_REQUIRE_OK(held);
+        const auto probe = fixture.attach(fixture.create("Spawner"), "Conjure.TestScripts.ReservedMeshProbe");
+        CHECK(fixture.field_i64(probe, "Applied") == 1);
+    }
+
+    TEST_CASE("bindings_managed - #445 a pickup flashes while a door stays green [dotnet]" *
+              doctest::timeout(120)) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        managed_fixture fixture = {};
+        const ecs::entity door = fixture.create("Door");
+        const ecs::entity pickup = fixture.create("Pickup");
+        ecs::world &world = *fixture.app().context().world;
+        CONJURE_REQUIRE_OK(world.add<renderer::mesh_renderer_component>(door));
+        CONJURE_REQUIRE_OK(world.add<renderer::mesh_renderer_component>(pickup));
+        CONJURE_UNUSED(fixture.attach(door, "Conjure.TestScripts.GreenDoor"));
+        CONJURE_UNUSED(fixture.attach(pickup, "Conjure.TestScripts.PickupFlash"));
+        const auto colour = [&world](ecs::entity entity) {
+            return CONJURE_REQUIRE_NOT_NULL(std::as_const(world).get<renderer::mesh_renderer_component>(entity)).colour;
+        };
+        const math::vec4 before = colour(pickup);
+        fixture.step(3);
+        CHECK(colour(pickup).r != before.r);
+        CHECK(colour(pickup).a == 1.0f);
+        CHECK(colour(door) == math::vec4(0.0f, 1.0f, 0.0f, 1.0f));
+    }
+
+    TEST_CASE("bindings_managed - #445 setting 1000 mesh colours per frame allocates nothing [dotnet]" *
+              doctest::timeout(120)) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        managed_fixture fixture = {};
+        ecs::world &world = *fixture.app().context().world;
+        std::array<ecs::entity, 1000> objects = {};
+        for (usize i = 0; i < objects.size(); ++i) {
+            objects[i] = fixture.create(std::format("Tint{}", i));
+            CONJURE_REQUIRE_OK(world.add<renderer::mesh_renderer_component>(objects[i]));
+        }
+        const auto probe = fixture.attach(fixture.create("Painter"), "Conjure.TestScripts.MeshColourLoop");
+        auto &api = fixture.runtime().native_api();
+        const auto &read = std::as_const(world);
+        for (i64 frame = 0; frame < 4; ++frame) {
+            fixture.step(1);
+            const i64 frames = fixture.field_i64(probe, "Frames");
+            REQUIRE(frames >= frame + 1);
+            CHECK(fixture.field_i64(probe, "Bytes") == 0);
+            const math::vec4 expected((frames & 1) != 0 ? 0.5f : 0.0f, 0.25f, 0.75f, 1.0f);
+            for (const ecs::entity entity : objects) {
+                const auto *mesh = read.get<renderer::mesh_renderer_component>(entity);
+                REQUIRE(mesh != nullptr);
+                REQUIRE(mesh->colour == expected);
+            }
+
+            // Measure the same hot native calls separately from frame and CLR bookkeeping.
+            const conjure_vec4 white = {1.0f, 1.0f, 1.0f, 1.0f};
+            u64 allocations = 0;
+            int status = 0;
+            {
+                const allocation_scope scope = {};
+                for (const ecs::entity entity : objects) {
+                    status |= api.render_mesh_set_colour(entity.to_u64(), &white);
+                }
+                allocations = scope.allocation_count();
+            }
+            CHECK(status == 0);
+            CHECK(allocations == 0);
+        }
+    }
+#endif
 
     TEST_CASE("bindings_managed - every mirror resolves to a non-zero id [dotnet]" * doctest::timeout(120)) {
         CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);

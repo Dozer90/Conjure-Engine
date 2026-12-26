@@ -17,8 +17,8 @@ namespace Conjure.Interop;
 public unsafe struct NativeApi
 {
     public const uint ExpectedVersion = 7;
-    public const ulong ExpectedLayoutHash = 0x7A7DBC878324A9F5UL;
-    public const int EntryCount = 160;
+    public const ulong ExpectedLayoutHash = 0xC571E7268FF7257EUL;
+    public const int EntryCount = 167;
     public const int CoreEntryCount = 21;
 
     public uint Size;
@@ -186,6 +186,13 @@ public unsafe struct NativeApi
     public delegate* unmanaged<byte*, int, int> WindowSetTitle;
     public delegate* unmanaged<int, int, int> WindowSetSize;
     public delegate* unmanaged<int, int> WindowSetFullscreen;
+    public delegate* unmanaged<ulong, int> RenderMeshExists;
+    public delegate* unmanaged<ulong, int, UuidData*, int> RenderMeshGetAsset;
+    public delegate* unmanaged<ulong, int, UuidData*, int> RenderMeshSetAsset;
+    public delegate* unmanaged<ulong, int, int> RenderMeshGetShadow;
+    public delegate* unmanaged<ulong, int, int, int> RenderMeshSetShadow;
+    public delegate* unmanaged<ulong, Vector4*, int> RenderMeshGetColour;
+    public delegate* unmanaged<ulong, Vector4*, int> RenderMeshSetColour;
 
     /// <summary>
     /// The function pointer of entry 'function' as an untyped pointer (null when native left it unfilled).
@@ -851,6 +858,34 @@ public enum NativeFunction
     /// The set fullscreen function of the window group.
     /// </summary>
     WindowSetFullscreen = 159,
+    /// <summary>
+    /// The mesh exists function of the render group.
+    /// </summary>
+    RenderMeshExists = 160,
+    /// <summary>
+    /// The mesh get asset function of the render group.
+    /// </summary>
+    RenderMeshGetAsset = 161,
+    /// <summary>
+    /// The mesh set asset function of the render group.
+    /// </summary>
+    RenderMeshSetAsset = 162,
+    /// <summary>
+    /// The mesh get shadow function of the render group.
+    /// </summary>
+    RenderMeshGetShadow = 163,
+    /// <summary>
+    /// The mesh set shadow function of the render group.
+    /// </summary>
+    RenderMeshSetShadow = 164,
+    /// <summary>
+    /// The mesh get colour function of the render group.
+    /// </summary>
+    RenderMeshGetColour = 165,
+    /// <summary>
+    /// The mesh set colour function of the render group.
+    /// </summary>
+    RenderMeshSetColour = 166,
 }
 
 /// <summary>
@@ -1021,6 +1056,13 @@ public static class NativeFunctionNames
         "window_set_title",
         "window_set_size",
         "window_set_fullscreen",
+        "render_mesh_exists",
+        "render_mesh_get_asset",
+        "render_mesh_set_asset",
+        "render_mesh_get_shadow",
+        "render_mesh_set_shadow",
+        "render_mesh_get_colour",
+        "render_mesh_set_colour",
     };
 
     public static string Of(NativeFunction function)

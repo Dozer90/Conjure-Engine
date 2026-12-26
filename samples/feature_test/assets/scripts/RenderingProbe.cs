@@ -33,6 +33,27 @@ public sealed class RenderingProbe : FeatureScript
                 FeatureCheck.Equal("one sample supported", mask & 1, 1),
                 FeatureCheck.Equal("bits beyond 1, 2, 4 and 8", mask & ~AllSampleCounts, 0));
         });
+        FeatureCheck.Run("RenderingProbe.mesh_renderer", () =>
+        {
+            MeshRenderer sphere = new(Entity.Find("Sphere_0_0"));
+            if (!sphere.Exists)
+            {
+                return "Sphere_0_0 has no Mesh Renderer";
+            }
+            AssetRef<MeshAsset> mesh = sphere.Mesh;
+            AssetRef<MaterialAsset> material = sphere.GetMaterial(0);
+            sphere.Mesh = mesh;
+            sphere.SetMaterial(0, material);
+            bool casts = sphere.CastsShadows;
+            bool receives = sphere.ReceivesShadows;
+            var colour = sphere.Colour;
+            sphere.CastsShadows = casts;
+            sphere.ReceivesShadows = receives;
+            sphere.Colour = colour;
+            return FeatureCheck.All(
+                FeatureCheck.Equal("mesh retained", sphere.Mesh == mesh, true),
+                FeatureCheck.Equal("material retained", sphere.GetMaterial(0) == material, true));
+        });
         ReportAntiAliasing();
         ReportResolve();
     }

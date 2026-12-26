@@ -1,7 +1,7 @@
 {
-  "hash": "0x7A7DBC878324A9F5",
+  "hash": "0xC571E7268FF7257E",
   "version": 7,
-  "entryCount": 160,
+  "entryCount": 167,
   "coreEntryCount": 21,
   "entries": [
     {
@@ -2947,6 +2947,133 @@
         }
       ],
       "signature": "int32_t (int32_t fullscreen)"
+    },
+    {
+      "index": 160,
+      "group": "render",
+      "name": "mesh_exists",
+      "returns": "int32_t",
+      "args": [
+        {
+          "type": "uint64_t",
+          "name": "entity"
+        }
+      ],
+      "signature": "int32_t (uint64_t entity)"
+    },
+    {
+      "index": 161,
+      "group": "render",
+      "name": "mesh_get_asset",
+      "returns": "int32_t",
+      "args": [
+        {
+          "type": "uint64_t",
+          "name": "entity"
+        },
+        {
+          "type": "int32_t",
+          "name": "slot"
+        },
+        {
+          "type": "conjure_uuid *",
+          "name": "out"
+        }
+      ],
+      "signature": "int32_t (uint64_t entity, int32_t slot, conjure_uuid *out)"
+    },
+    {
+      "index": 162,
+      "group": "render",
+      "name": "mesh_set_asset",
+      "returns": "int32_t",
+      "args": [
+        {
+          "type": "uint64_t",
+          "name": "entity"
+        },
+        {
+          "type": "int32_t",
+          "name": "slot"
+        },
+        {
+          "type": "const conjure_uuid *",
+          "name": "value"
+        }
+      ],
+      "signature": "int32_t (uint64_t entity, int32_t slot, const conjure_uuid *value)"
+    },
+    {
+      "index": 163,
+      "group": "render",
+      "name": "mesh_get_shadow",
+      "returns": "int32_t",
+      "args": [
+        {
+          "type": "uint64_t",
+          "name": "entity"
+        },
+        {
+          "type": "int32_t",
+          "name": "shadow"
+        }
+      ],
+      "signature": "int32_t (uint64_t entity, int32_t shadow)"
+    },
+    {
+      "index": 164,
+      "group": "render",
+      "name": "mesh_set_shadow",
+      "returns": "int32_t",
+      "args": [
+        {
+          "type": "uint64_t",
+          "name": "entity"
+        },
+        {
+          "type": "int32_t",
+          "name": "shadow"
+        },
+        {
+          "type": "int32_t",
+          "name": "enabled"
+        }
+      ],
+      "signature": "int32_t (uint64_t entity, int32_t shadow, int32_t enabled)"
+    },
+    {
+      "index": 165,
+      "group": "render",
+      "name": "mesh_get_colour",
+      "returns": "int32_t",
+      "args": [
+        {
+          "type": "uint64_t",
+          "name": "entity"
+        },
+        {
+          "type": "conjure_vec4 *",
+          "name": "out"
+        }
+      ],
+      "signature": "int32_t (uint64_t entity, conjure_vec4 *out)"
+    },
+    {
+      "index": 166,
+      "group": "render",
+      "name": "mesh_set_colour",
+      "returns": "int32_t",
+      "args": [
+        {
+          "type": "uint64_t",
+          "name": "entity"
+        },
+        {
+          "type": "const conjure_vec4 *",
+          "name": "value"
+        }
+      ],
+      "signature": "int32_t (uint64_t entity, const conjure_vec4 *value)"
     }
   ],
   "records": [

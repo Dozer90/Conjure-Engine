@@ -10,8 +10,8 @@
 // CONJURE_NATIVE_API_FOR_EACH_RECORD_LINE(X) invokes X("<line>") per record line in header order:
 // compute_native_api_hash() folds them after the entries.
 
-#define CONJURE_NATIVE_API_HASH 0x7A7DBC878324A9F5ull
-#define CONJURE_NATIVE_API_ENTRY_COUNT 160
+#define CONJURE_NATIVE_API_HASH 0xC571E7268FF7257Eull
+#define CONJURE_NATIVE_API_ENTRY_COUNT 167
 #define CONJURE_NATIVE_API_CORE_ENTRY_COUNT 21
 #define CONJURE_NATIVE_API_RECORD_LINE_COUNT 301
 
@@ -198,6 +198,13 @@
     X(window, set_title, "int32_t (const char *utf8, int32_t length)") \
     X(window, set_size, "int32_t (int32_t width, int32_t height)") \
     X(window, set_fullscreen, "int32_t (int32_t fullscreen)") \
+    X(render, mesh_exists, "int32_t (uint64_t entity)") \
+    X(render, mesh_get_asset, "int32_t (uint64_t entity, int32_t slot, conjure_uuid *out)") \
+    X(render, mesh_set_asset, "int32_t (uint64_t entity, int32_t slot, const conjure_uuid *value)") \
+    X(render, mesh_get_shadow, "int32_t (uint64_t entity, int32_t shadow)") \
+    X(render, mesh_set_shadow, "int32_t (uint64_t entity, int32_t shadow, int32_t enabled)") \
+    X(render, mesh_get_colour, "int32_t (uint64_t entity, conjure_vec4 *out)") \
+    X(render, mesh_set_colour, "int32_t (uint64_t entity, const conjure_vec4 *value)") \
     /* end of table */
 
 // X(group, name, return, (arguments)) per entry in table order: the typed form the bindings' filtered
@@ -387,6 +394,13 @@
     X(window, set_title, int32_t, (const char *utf8, int32_t length)) \
     X(window, set_size, int32_t, (int32_t width, int32_t height)) \
     X(window, set_fullscreen, int32_t, (int32_t fullscreen)) \
+    X(render, mesh_exists, int32_t, (uint64_t entity)) \
+    X(render, mesh_get_asset, int32_t, (uint64_t entity, int32_t slot, conjure_uuid *out)) \
+    X(render, mesh_set_asset, int32_t, (uint64_t entity, int32_t slot, const conjure_uuid *value)) \
+    X(render, mesh_get_shadow, int32_t, (uint64_t entity, int32_t shadow)) \
+    X(render, mesh_set_shadow, int32_t, (uint64_t entity, int32_t shadow, int32_t enabled)) \
+    X(render, mesh_get_colour, int32_t, (uint64_t entity, conjure_vec4 *out)) \
+    X(render, mesh_set_colour, int32_t, (uint64_t entity, const conjure_vec4 *value)) \
     /* end of table */
 
 // The same for the entries after the bindings marker only (the fifteen bindings groups, R26/R64).
@@ -550,6 +564,13 @@
     X(window, set_title, int32_t, (const char *utf8, int32_t length)) \
     X(window, set_size, int32_t, (int32_t width, int32_t height)) \
     X(window, set_fullscreen, int32_t, (int32_t fullscreen)) \
+    X(render, mesh_exists, int32_t, (uint64_t entity)) \
+    X(render, mesh_get_asset, int32_t, (uint64_t entity, int32_t slot, conjure_uuid *out)) \
+    X(render, mesh_set_asset, int32_t, (uint64_t entity, int32_t slot, const conjure_uuid *value)) \
+    X(render, mesh_get_shadow, int32_t, (uint64_t entity, int32_t shadow)) \
+    X(render, mesh_set_shadow, int32_t, (uint64_t entity, int32_t shadow, int32_t enabled)) \
+    X(render, mesh_get_colour, int32_t, (uint64_t entity, conjure_vec4 *out)) \
+    X(render, mesh_set_colour, int32_t, (uint64_t entity, const conjure_vec4 *value)) \
     /* end of table */
 
 // X("<line>") per hashed line of the conjure_* records and enumerations of native_api.h

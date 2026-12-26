@@ -275,3 +275,12 @@ CONJURE_NATIVE_FN(window, get_title, int32_t, (char *utf8, int32_t capacity))
 CONJURE_NATIVE_FN(window, set_title, int32_t, (const char *utf8, int32_t length))
 CONJURE_NATIVE_FN(window, set_size, int32_t, (int32_t width, int32_t height))
 CONJURE_NATIVE_FN(window, set_fullscreen, int32_t, (int32_t fullscreen))
+
+// Mesh Renderer. Asset slot -1 names the mesh and 0..7 name the materials. Shadow 0 casts and 1 receives.
+CONJURE_NATIVE_FN(render, mesh_exists, int32_t, (uint64_t entity))
+CONJURE_NATIVE_FN(render, mesh_get_asset, int32_t, (uint64_t entity, int32_t slot, conjure_uuid *out))
+CONJURE_NATIVE_FN(render, mesh_set_asset, int32_t, (uint64_t entity, int32_t slot, const conjure_uuid *value))
+CONJURE_NATIVE_FN(render, mesh_get_shadow, int32_t, (uint64_t entity, int32_t shadow))
+CONJURE_NATIVE_FN(render, mesh_set_shadow, int32_t, (uint64_t entity, int32_t shadow, int32_t enabled))
+CONJURE_NATIVE_FN(render, mesh_get_colour, int32_t, (uint64_t entity, conjure_vec4 *out))
+CONJURE_NATIVE_FN(render, mesh_set_colour, int32_t, (uint64_t entity, const conjure_vec4 *value))

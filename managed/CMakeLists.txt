@@ -90,6 +90,7 @@ set(CONJURE_MANAGED_SDK_SOURCES
     Conjure.Managed/Api/Components/Renderer/RendererMirrors.cs
     Conjure.Managed/Api/Components/Renderer/RenderSettingsMirrors.cs
     Conjure.Managed/Api/Camera.cs
+    Conjure.Managed/Api/MeshRenderer.cs
     Conjure.Managed/Api/Entity.Spawn.cs
     Conjure.Managed/Api/Ray.cs
     Conjure.Managed/Api/Rng.cs
@@ -347,6 +348,7 @@ endif()
 # build, so the Conjure.Managed copies a build from before F780 left there go too.
 set(CONJURE_TEST_SCRIPT_SOURCES
     Conjure.TestScripts/BindingProbes.cs
+    Conjure.TestScripts/MeshRendererProbes.cs
     Conjure.TestScripts/CameraProbes.cs
     Conjure.TestScripts/Collider.cs
     Conjure.TestScripts/DestroyProbe.cs

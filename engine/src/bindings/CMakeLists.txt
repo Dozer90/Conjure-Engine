@@ -33,6 +33,7 @@ set(CONJURE_BINDINGS_SOURCES
     entries_input.cpp
     entries_modules.cpp
     entries_prefab.cpp
+    entries_mesh.cpp
     entries_render.cpp
     entries_scene.cpp
     entries_spawn.cpp
