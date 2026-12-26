@@ -248,8 +248,14 @@ void physics_world::step(f32 fixedDeltaTime) {
     s.contacts.begin_step(untracked);
     s.busy.store(true, std::memory_order_release);
 
+    if (!s.platforms.empty()) {
+        s.gather_riders();
+    }
     if (s.world != nullptr) {
         s.step_characters(fixedDeltaTime);
+    }
+    if (!s.platforms.empty()) {
+        s.carry_riders(fixedDeltaTime);
     }
     if (s.characterCount != 0) {
         s.contacts.bind_characters(s.records);
@@ -582,6 +588,18 @@ void physics_world::state::push_hierarchy_rows(f32 fixedDeltaTime) {
               linear_pace(row.lastPulled.position, pose.position, fixedDeltaTime),
               angular_pace(row.lastPulled.rotation, pose.rotation, fixedDeltaTime)
             );
+            if (!platforms.empty()) {
+                const auto *body = physicsSystem->GetBodyLockInterfaceNoLock().TryGetBody(row.bodyId);
+                if (body != nullptr) {
+                    // A transform leap beyond the body's bounds has neither a take-off nor a braking impulse.
+                    const auto &bounds = body->GetWorldSpaceBounds();
+                    auto destination = bounds;
+                    destination.Translate(jolt::to_jolt(pose.position - row.lastPulled.position));
+                    if (!bounds.Overlaps(destination)) {
+                        reset_platform(row.entity, 2);
+                    }
+                }
+            }
             bodies.MoveKinematic(
               row.bodyId,
               jolt::to_jolt(pose.position),
@@ -654,6 +672,9 @@ void physics_world::state::teleport_row(body_record &row, const math::transform 
         }
     } else {
         // The body takes itself from under what sleeps on it, and may land in what sleeps elsewhere (#348).
+        if (!platforms.empty()) {
+            reset_platform(row.entity);
+        }
         const support_state before = support_state_of(row);
         physicsSystem->GetBodyInterface().SetPositionAndRotation(
           row.bodyId,
@@ -683,6 +704,9 @@ void physics_world::state::reposition_character(
   const math::quat &rotation
 ) {
     const support_state before = support_state_of(row);
+    if (!platforms.empty()) {
+        reset_platform(row.entity);
+    }
     row.character->SetPosition(jolt::to_jolt(position));
     row.character->SetRotation(jolt::to_jolt(rotation));
     note_support_change(before, support_state_of(row));
@@ -796,6 +820,9 @@ void physics_world::state::apply_commands(f32 fixedDeltaTime) {
                 row->moveExpiresAngular = false;
                 break;
             case body_command::kind::TELEPORT: {
+                if (!platforms.empty()) {
+                    reset_platform(row->entity);
+                }
                 const support_state before = support_state_of(*row);   // as in teleport_row (#348)
                 bodies.SetPositionAndRotation(
                   id,

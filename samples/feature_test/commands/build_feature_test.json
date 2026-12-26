@@ -2087,6 +2087,7 @@
             "8c82db64-d5ea-50ef-8c5e-f22d725d1b94"
           ]
         },
+        "conjure.physics.moving_platform": {},
         "conjure.physics.rigid_body": {
           "motionType": "KINEMATIC",
           "layer": 0

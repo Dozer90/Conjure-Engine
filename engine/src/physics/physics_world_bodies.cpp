@@ -182,7 +182,7 @@ void physics_world::state::install_observers() {
     };
     const ecs::component_id watched[] = {
         ids.rigidBody, ids.box, ids.sphere, ids.capsule, ids.convex, ids.mesh, ids.material,
-        ids.character, ids.parent, ids.jointId
+        ids.character, ids.parent, ids.jointId, ids.platformId
     };
     for (const ecs::component_id id : watched) {
         observers.push_back(world->observe(id, ecs::component_event::ADDED, added));
@@ -226,6 +226,10 @@ void physics_world::state::remove_observers() {
 }
 
 void physics_world::state::on_component_added(ecs::entity target, ecs::component_id id, ecs::command_buffer &deferred) {
+    if (id == ids.platformId) {
+        track_platform(target, true);
+        return;
+    }
     if (id == ids.jointId) {
         track_joint(target);
         return;
@@ -289,6 +293,10 @@ void physics_world::state::on_component_removed(
   ecs::component_id id,
   ecs::command_buffer &deferred
 ) {
+    if (id == ids.platformId) {
+        track_platform(target, false);
+        return;
+    }
     if (id == ids.jointId) {
         release_joints(target, true);
         return;
@@ -896,6 +904,16 @@ bool physics_world::state::create_body(ecs::entity target, ecs::command_buffer &
     }
 
     body_record &row = claim_row(created->GetID(), target);
+    if (!platforms.empty()) {
+        // Creation can already include motion. Only subsequent changes, including commands in this push,
+        // should reach the loads. Take the final velocities after suspension and axis locks are resolved.
+        if (auto *platform = platform_of(target); platform != nullptr) {
+            platform->id = created->GetID();
+            platform->linear = created->GetLinearVelocity();
+            platform->angular = created->GetAngularVelocity();
+            platform->rotation = created->GetRotation();
+        }
+    }
     row.kind = record_kind::BODY;
     row.motion = motion;
     row.layer = layer;

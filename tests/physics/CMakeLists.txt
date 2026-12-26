@@ -25,6 +25,7 @@ conjure_add_test_module(physics
         test_contact_events.cpp
         test_determinism.cpp
         test_fixed_step.cpp
+        test_moving_platform.cpp
         test_joints.cpp
         test_jolt_job_system.cpp
         test_layers.cpp

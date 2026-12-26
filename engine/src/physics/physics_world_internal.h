@@ -234,6 +234,7 @@ namespace conjure::physics {
         ecs::component_id disabled = {};
         ecs::component_id inactive = {};
         ecs::component_id jointId = {};
+        ecs::component_id platformId = {};
 
         [[nodiscard]] bool is_complete() const noexcept;
         [[nodiscard]] bool is_collider(ecs::component_id id) const noexcept;
@@ -303,6 +304,30 @@ namespace conjure::physics {
 
             [[nodiscard]] bool CanCollide(const JPH::CollisionGroup &a, const JPH::CollisionGroup &b) const override;
             void exclude(JPH::Body &a, JPH::Body &b, bool add);
+    };
+
+    struct platform_record {
+        ecs::entity holder = {};
+        JPH::BodyID id = {};
+        JPH::Vec3 linear = JPH::Vec3::sZero();
+        JPH::Vec3 angular = JPH::Vec3::sZero();
+        JPH::Quat rotation = JPH::Quat::sIdentity();
+        JPH::RVec3 start = JPH::RVec3::sZero();
+        bool character = false;
+        u8 skip = 0;   // Rebase a teleport, plus the following stop for a one-step transform jump.
+        usize first = 0;
+        usize end = 0;
+    };
+
+    struct platform_rider {
+        JPH::BodyID id = {};
+        usize platform = 0;
+        JPH::Vec3 arm = JPH::Vec3::sZero();
+        f32 upright = 0.0f;
+        u64 support = 0;
+        u32 baseShape = 0;
+        u32 loadShape = 0;
+        usize inner = 0;   // Platform carried by this load, index + 1, or zero for ordinary cargo.
     };
 
     struct joint_record {
@@ -397,6 +422,11 @@ namespace conjure::physics {
         physics_component_ids ids = {};
         std::vector<ecs::observer_id> observers = {};
         std::vector<joint_record> joints = {};  // ordered by full holder id, empty until the first joint
+        std::vector<platform_record> platforms = {};
+        std::vector<platform_rider> platformLoads = {};
+        std::vector<platform_rider> nestedLoads = {};
+        std::vector<usize> platformOrder = {};
+        std::vector<usize> riderSlots = {};     // slot + 1 by body index, zero when not in this walk
         JPH::Ref<joint_filter> connections = {};
         // interpolated_transform edits made outside a system
         std::unique_ptr<ecs::command_buffer> ownDeferred = nullptr;
@@ -630,6 +660,11 @@ namespace conjure::physics {
         void refresh_angular_cap(ecs::entity target, JPH::Body &body);
         void release_joints(ecs::entity target, bool remove, bool checkFrame = false);
         void push_joints();
+        void track_platform(ecs::entity target, bool enabled);
+        [[nodiscard]] platform_record *platform_of(ecs::entity target);
+        void reset_platform(ecs::entity target, u8 steps = 1);
+        void gather_riders();
+        void carry_riders(f32 fixedDeltaTime);
         void remove_observers();
         void on_component_added(ecs::entity target, ecs::component_id id, ecs::command_buffer &deferred);
         void on_component_removed(ecs::entity target, ecs::component_id id, ecs::command_buffer &deferred);

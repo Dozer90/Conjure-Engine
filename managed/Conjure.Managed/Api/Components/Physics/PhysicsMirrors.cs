@@ -71,6 +71,16 @@ public enum JointBody : byte
 }
 
 /// <summary>
+/// Helps loose objects ride this body when it starts, turns, or stops.
+/// </summary>
+[NativeComponent("conjure.physics.moving_platform")]
+[StructLayout(LayoutKind.Sequential)]
+public struct MovingPlatformData : IComponent
+{
+    public byte Reserved;
+}
+
+/// <summary>
 /// A joint between two bodies, or between a body and the world. Set ToWorld to false when choosing another body.
 /// A missing partner leaves the joint inactive. Angles use radians, travel uses metres.
 /// Speeds use the same units per second. Zero MaxForce leaves the motor uncapped.

@@ -85,6 +85,13 @@ namespace conjure::physics {
     };
 
     /// <summary>
+    /// Give touching loads a change in support velocity. Switching this component off leaves only friction.
+    /// </summary>
+    struct moving_platform {
+        u8 reserved = 0;   // Switchable components need storage even without public settings.
+    };
+
+    /// <summary>
     /// How the joint moves around or along its axis.
     /// </summary>
     enum class joint_drive : u8 {
@@ -375,3 +382,7 @@ CONJURE_REFLECT_STRUCT(conjure::physics::joint, "conjure.physics.joint",
     CONJURE_FIELD(otherAnchor),
     CONJURE_FIELD(worldOffset));
 CONJURE_COMPONENT(conjure::physics::joint, "conjure.physics.joint");
+
+CONJURE_REFLECT_STRUCT(conjure::physics::moving_platform, "conjure.physics.moving_platform",
+    CONJURE_FIELD_HIDDEN(reserved));
+CONJURE_COMPONENT(conjure::physics::moving_platform, "conjure.physics.moving_platform");

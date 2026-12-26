@@ -95,7 +95,7 @@ bool physics_component_ids::is_complete() const noexcept {
     return rigidBody.is_valid() && box.is_valid() && sphere.is_valid() && capsule.is_valid() && convex.is_valid()
       && mesh.is_valid() && material.is_valid() && character.is_valid() && parent.is_valid()
       && localTransform.is_valid() && interpolatedTransform.is_valid() && disabled.is_valid() && inactive.is_valid()
-      && jointId.is_valid();
+      && jointId.is_valid() && platformId.is_valid();
 }
 
 bool physics_component_ids::is_collider(ecs::component_id id) const noexcept {
@@ -439,6 +439,7 @@ core::result<void> physics_world::attach(ecs::world &target) {
     ids.disabled = registry.id_of<scene::disabled>();
     ids.inactive = registry.id_of<scene::inactive>();
     ids.jointId = registry.id_of<joint>();
+    ids.platformId = registry.id_of<moving_platform>();
     if (!ids.is_complete()) {
         return core::error(
           core::error_code::INVALID_STATE,
@@ -491,10 +492,15 @@ core::result<void> physics_world::attach(ecs::world &target) {
     // the next push like everything else.
     for (ecs::archetype *archetype : target.archetypes()) {
         const ecs::component_mask &mask = archetype->active_mask();
-        if (mask.test(ids.jointId)) {
+        if (mask.test(ids.jointId) || mask.test(ids.platformId)) {
             for (u32 chunk = 0; chunk < archetype->chunk_count(); ++chunk) {
                 for (const auto holder : archetype->chunk_entities(chunk)) {
-                    mState->track_joint(holder);
+                    if (mask.test(ids.jointId)) {
+                        mState->track_joint(holder);
+                    }
+                    if (mask.test(ids.platformId)) {
+                        mState->track_platform(holder, true);
+                    }
                 }
             }
         }
@@ -527,6 +533,11 @@ void physics_world::detach() {
         mState->disconnect_joint(link, false);
     }
     mState->joints.clear();
+    mState->platforms.clear();
+    mState->platformLoads.clear();
+    mState->nestedLoads.clear();
+    mState->platformOrder.clear();
+    mState->riderSlots.clear();
     mState->connections = nullptr;
     mState->destroy_all_bodies();
     if (!mState->ownDeferred->empty()) {

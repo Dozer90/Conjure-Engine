@@ -73,6 +73,7 @@ conjure_add_module(physics
         physics_world_debug.cpp
         physics_world_internal.h
         physics_world_joints.cpp
+        physics_world_platforms.cpp
         physics_world_queries.cpp
         physics_world_sync.cpp
         shape_builder.cpp

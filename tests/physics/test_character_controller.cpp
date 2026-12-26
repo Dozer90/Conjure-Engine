@@ -510,6 +510,69 @@ TEST_SUITE("physics/character_controller") {
         CHECK(fixture.position_of(character).x > 2.0f);
     }
 
+    TEST_CASE("moving_platform - stepping down never fires the crate on a character's head at the ground") {
+        for (const f32 mass : {1.0f, 40.0f}) {
+            CAPTURE(mass);
+            core::jobs::job_system jobs = {};
+            physics_fixture f(jobs);
+            (void) f.spawn_ground();
+            const auto tread = f.spawn_box(
+              math::vec3(0.0f, 0.15f, 0.0f), physics::motion_type::STATIC, math::vec3(1.0f, 0.15f, 2.0f)
+            );
+            const auto person = f.spawn_character(math::vec3(0.0f, 0.3f, 0.0f));
+            CONJURE_REQUIRE_OK(f.world.add<physics::moving_platform>(person));
+            const auto crate = f.spawn_box(math::vec3(0.0f, 2.67f, 0.0f));
+            CONJURE_REQUIRE_NOT_NULL(f.world.get<physics::rigid_body>(crate)).mass = mass;
+            f.run_steps(120);
+            REQUIRE(still_on_head(f, {person, crate, 0.5f}));
+            REQUIRE(controller_of(f, person).groundEntity == tread);
+            // Retracting the tread makes Stick to Floor take the whole step down in one sweep.
+            CONJURE_REQUIRE_OK(f.world.destroy_entity(tread));
+            f.run_step();
+            REQUIRE(f.position_of(person).y < 0.05f);
+            const auto &box = CONJURE_REQUIRE_NOT_NULL(f.world.get<const physics::rigid_body>(crate));
+            CHECK(std::abs(box.linearVelocity.y) < 0.5f);
+        }
+    }
+
+    TEST_CASE("moving_platform - a shallow step up does not launch a head load") {
+        for (const f32 mass : {1.0f, 40.0f}) {
+            CAPTURE(mass);
+            core::jobs::job_system jobs = {};
+            physics_fixture f(jobs);
+            const auto load = rest_on_head(f, 0.5f, mass);
+            CONJURE_REQUIRE_OK(f.world.add<physics::moving_platform>(load.character));
+            // Low enough to walk up on the rounded toe. A full stair sweep into the load is blocked (#359).
+            (void) f.spawn_box(
+              math::vec3(1.4f, 0.02f, 0.0f), physics::motion_type::STATIC, math::vec3(1.0f, 0.02f, 2.0f)
+            );
+            const f32 start = f.position_of(load.character).y;
+            for (u32 tick = 0; tick < 30; ++tick) {
+                drive(f, load.character, math::vec3(2.0f, 0.0f, 0.0f), 1);
+                const auto &box = CONJURE_REQUIRE_NOT_NULL(f.world.get<const physics::rigid_body>(load.crate));
+                CHECK(std::abs(box.linearVelocity.y) < 0.8f);
+            }
+            CHECK(f.position_of(load.character).y > start + 0.03f);
+        }
+    }
+
+    TEST_CASE("moving_platform - a walking character lends its actual speed to a crate on its head") {
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs);
+        const auto load = rest_on_head(f, 0.5f);
+        CONJURE_REQUIRE_OK(f.world.add<physics::moving_platform>(load.character));
+        physics::physics_material ice = {};
+        ice.friction = 0.0f;
+        CONJURE_REQUIRE_OK(f.world.add<physics::physics_material>(load.crate, ice));
+        CONJURE_REQUIRE_NOT_NULL(f.world.get<physics::rigid_body>(load.crate)).linearDamping = 0.0f;
+        f.run_step();
+        const f32 start = f.position_of(load.character).x;
+        drive(f, load.character, math::vec3(4.0f, 0.0f, 0.0f), 60);
+        CHECK(std::abs(f.position_of(load.character).x - start - 4.0f) < 0.08f);
+        CHECK(std::abs(f.position_of(load.crate).x - f.position_of(load.character).x) < 0.08f);
+        CHECK(still_on_head(f, load));
+    }
+
     TEST_CASE("regression - #359 a fast start leaves a light crate behind without blocking the character") {
         core::jobs::job_system jobs = {};
         physics_fixture fixture(jobs);

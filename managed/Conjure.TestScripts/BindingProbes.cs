@@ -519,6 +519,7 @@ public sealed class BindingMirrorProbe : ScriptBehaviour
         Check<PhysicsMaterialData>();
         Check<CharacterControllerData>();
         Check<JointData>();
+        Check<MovingPlatformData>();
         Check<AudioSourceData>();
         Check<AudioListenerData>();
         Check<Inactive>();
