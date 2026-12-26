@@ -14,10 +14,12 @@
     #include "conjure/assets/asset_database.h"
     #include "conjure/assets/asset_types.h"
     #include "conjure/core/image.h"
+    #include "conjure/core/jobs/job_system.h"
     #include "conjure/core/json/document.h"
     #include "conjure/editor/ui/imgui_frame_scope.h"
     #include "conjure/editor/ui/panels/asset_browser_panel.h"
     #include "conjure/editor/user_settings.h"
+    #include "conjure/engine/engine_context.h"
     #include "conjure/renderer/imgui_renderer.h"
     #include "conjure/renderer/renderer.h"
 #endif
@@ -139,6 +141,43 @@ namespace {
 }
 
 TEST_SUITE("editor/ui/asset_pictures") {
+
+    TEST_CASE("asset_pictures - Properties and a tile own different pictures of the same texture") {
+        picture_project project = {};
+        project.import("grass.png", 256, core::rgba8{10, 200, 30, 255});
+        const assets::asset_record grass = project.record("grass.png");
+        asset_pictures tiles = {};
+        asset_pictures properties(true);
+        const u64 tile = wait_for_pictures(project, tiles, {grass}, 72)[0];
+        const u64 large = wait_for_pictures(project, properties, {grass}, 200)[0];
+        CHECK(large != tile);
+        CHECK(properties.bytes() > tiles.bytes());
+        CHECK(tiles_frame(project, properties, {grass}, 200)[0] == large);
+        properties.clear(project.context());
+        CHECK(project.renderer().find_texture(asset_pictures::picture_id(grass.id)).is_valid());
+        CHECK(tiles_frame(project, tiles, {grass}, 72)[0] == tile);
+        tiles.clear(project.context());
+    }
+
+    TEST_CASE("asset_pictures - a read scheduled inline skips the file and retries on a worker") {
+        picture_project project = {};
+        project.import("grass.png", 128, core::rgba8{10, 200, 30, 255});
+        const assets::asset_record grass = project.record("grass.png");
+        asset_pictures properties(true);
+        auto &context = project.context();
+        properties.begin(context, 72);
+        CHECK(properties.show(context, grass.id, grass.payloadHash) == 0);
+        // The job system's inline fallback also runs when its queue is full.
+        core::jobs::job_system inlineJobs = {};
+        auto *workers = std::exchange(context.engine_context().jobs, &inlineJobs);
+        properties.end(context);
+        context.engine_context().jobs = workers;
+        properties.begin(context, 72);
+        CHECK(properties.uploaded() == 0);
+        CHECK(properties.reading() == 0);
+        CHECK(wait_for_pictures(project, properties, {grass}, 72)[0] != 0);
+        properties.clear(context);
+    }
 
     TEST_CASE("asset_pictures - a texture on screen gets its picture, read small, and gives it back") {
         picture_project project = {};

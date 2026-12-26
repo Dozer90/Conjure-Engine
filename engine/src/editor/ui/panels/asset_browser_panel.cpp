@@ -371,11 +371,19 @@ namespace conjure::editor::ui {
             return false;
         }
         const auto record = database->find(*id);
-        if (!record.has_value() || !is_script_asset(*record)) {
+        if (!record.has_value()) {
             return false;
         }
-        open_asset_script(context, path, false);
+        if (is_script_asset(*record)) {
+            open_asset_script(context, path, false);
+            return true;
+        }
+        mPropertiesRequest = properties_request{std::string(uuid), true};
         return true;
+    }
+
+    std::optional<properties_request> asset_browser_panel::take_properties_request() noexcept {
+        return std::exchange(mPropertiesRequest, std::nullopt);
     }
 
     std::optional<std::string> asset_browser_panel::take_open_scene_request() noexcept {
@@ -777,6 +785,9 @@ namespace conjure::editor::ui {
     }
 
     void asset_browser_panel::select(const asset_row *row) {
+        if (row != nullptr && !row->folder && (!mPropertiesRequest || !mPropertiesRequest->open)) {
+            mPropertiesRequest = properties_request{row->uuid};
+        }
         mSelectedKey = row != nullptr ? row->key : 0;
         mSelectedPath = row != nullptr ? row->path : std::string();
     }
@@ -1210,6 +1221,9 @@ namespace conjure::editor::ui {
     }
 
     void asset_browser_panel::draw_menu_items(editor_context &context, const asset_row &row) {
+        if (kit::menu_item(PROPERTIES_ITEM, {.label = "Properties"})) {
+            mPropertiesRequest = properties_request{row.uuid, true};
+        }
         if (row.script) {
             if (kit::menu_item(OPEN_SCRIPT_ITEM, {.label = "Open script"})) {
                 open_asset_script(context, row.path, false);
