@@ -7,6 +7,7 @@
 #include "editor/ui/clip_kinds.h"
 #include "editor/ui/copy_name_menu.h"
 #include "editor/ui/display_text.h"
+#include "editor/ui/panels/asset_parts.h"
 #include "editor/ui/panels/asset_tile.h"
 #include "editor/ui/ui_common.h"
 
@@ -1019,7 +1020,8 @@ namespace conjure::editor::ui {
     inspector_panel::inspector_panel(const property_drawer_registry &drawers) :
         editor_panel("Inspector"),
         mDrawers(&drawers),
-        mClipKinds(std::make_unique<clip_kinds>()) {}
+        mClipKinds(std::make_unique<clip_kinds>()),
+        mPartCache(std::make_unique<asset_part_cache>()) {}
 
     inspector_panel::~inspector_panel() = default;
 
@@ -1047,6 +1049,9 @@ namespace conjure::editor::ui {
         }
         // A stock ImGui widget here would show the canary (3.16.7): the inspector draws with the kit alone.
         const kit::stock_canary_scope canary;
+        mPartSource.find = [&context, this](std::string_view holder, std::string_view type) {
+            return mPartCache->find(context.asset_database(), holder, type);
+        };
         // Its edits are the Inspector's: the Persist panel's "Changed by" names it (play_edit_log.h).
         const edit_origin_scope inspectorEdits(context.play(), edit_origin::INSPECTOR);
         if (!shell.begin_content()) {
@@ -1715,6 +1720,7 @@ namespace conjure::editor::ui {
         property_walk walk = {};
         walk.basePath = typeName;
         walk.assetKind = &assetKind;
+        walk.assetParts = &mPartSource;
         // The section holds several components, so a copied name says which one: "parent.value", as "layer.index".
         walk.nameBase = typeName.substr(0, typeName.rfind('.'));
         walk.entityName = &entityName;
@@ -1933,6 +1939,7 @@ namespace conjure::editor::ui {
         // Editor UX round 2, item 13: asset ids follow the guid, shown in Advanced; outside it an asset's name.
         walk.assetName = mAdvanced ? nullptr : &assetName;
         walk.assetKind = &assetKind;
+        walk.assetParts = &mPartSource;
         walk.valueScope = valueScope;
 
         const ecs::component_info &info = context.components().info(id.value());
@@ -2178,6 +2185,7 @@ namespace conjure::editor::ui {
             walk.entityName = &entityName;
             walk.assetName = mAdvanced ? nullptr : &assetName;
             walk.assetKind = &assetKind;
+            walk.assetParts = &mPartSource;
             walk.valueScope = valueScope;
             walk.member = &member;
             const core::json::document defaults = script_defaults(type);
