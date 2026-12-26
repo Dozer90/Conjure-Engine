@@ -271,6 +271,7 @@ namespace conjure::editor::ui {
             // The request of the last "Continue without undo", which may still be refused; and what it changes.
             std::unique_ptr<support::tracked_command> mUnrecordedRequest{};
             std::string mUnrecordedLabel = "";
+            bool mUnrecordedDuplicate = false;           // select a copy made after the question, too
             std::string mUnrecordedMessageWaiting = "";     // its refusal, held likewise
             // A scene that waited for its imports while the open one got unsaved changes: its opening is asked for
             // anew once no dialog is up, so that the person decides about them. Shared with the action that waits.
@@ -825,6 +826,7 @@ namespace conjure::editor::ui {
             void draw_edit_menu(editor_context &context);
             void draw_assets_menu(editor_context &context);
             void draw_entity_menu(editor_context &context);
+            void reveal_created(editor_context &context);
             void draw_play_menu(editor_context &context);
             void draw_window_menu(editor_context &context);
             void draw_help_menu(editor_context &context);

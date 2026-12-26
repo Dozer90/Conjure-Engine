@@ -908,8 +908,8 @@ namespace conjure::editor::ui {
         const auto *game = dynamic_cast<const game_panel *>(find_panel("game"));
         const bool gameKeys = game != nullptr && game->is_open() && game->routes_keyboard_to_game();
         if (hasScene && !gameKeys && !kit::text_input_active()) {
-            if (duplicatePressed) {
-                entity_menu::duplicate(context);
+            if (duplicatePressed && entity_menu::duplicate(context)) {
+                reveal_created(context);
             }
             if (focusPressed) {
                 fire_menu_item(context, FOCUS_ITEM);
@@ -1200,8 +1200,8 @@ namespace conjure::editor::ui {
             core::json::document args = core::json::object({{"name", "Entity"}, {"parent", primary}});
             support::fire_command(context, "entity.create", std::move(args));
         }
-        if (item("Duplicate", "Ctrl+D", selected)) {
-            entity_menu::duplicate(context);
+        if (item("Duplicate", "Ctrl+D", selected) && entity_menu::duplicate(context)) {
+            reveal_created(context);
         }
         if (item("Delete", "Del", selected)) {
             destroy_selection(context);

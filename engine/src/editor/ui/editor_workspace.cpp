@@ -12,7 +12,7 @@
 #include "conjure/editor/kit/tokens.h"
 #include "conjure/editor/log_category.h"
 #include "conjure/editor/project_trust.h"
-#include "conjure/editor/ui/hierarchy_cache.h"
+#include "conjure/editor/selection_set.h"
 #include "conjure/editor/ui/panels/ai_session_panel.h"
 #include "conjure/editor/ui/panels/asset_browser_panel.h"
 #include "conjure/editor/ui/panels/console_panel.h"
@@ -313,25 +313,20 @@ namespace conjure::editor::ui {
         if (dropOffered && !withdraw_dropped_files()) {
             CONJURE_LOG_INFO(LOG_EDITOR, "{}", DROP_NOT_TAKEN_LINE);
         }
+        auto *viewport = dynamic_cast<viewport_panel *>(find_panel("viewport"));
+        if (viewport != nullptr && viewport->mRequestReveal && context.moment() == viewport->mMenuMoment) {
+            reveal_created(context);
+        }
         // A scene the Assets panel opened goes through the unsaved-changes question, as File > Open scene does.
         take_asset_scene_request(context);
         handle_global_shortcuts(context, modalAtStart);
         // A Scene menu or F2 can request the Hierarchy even when its tab is hidden or closed. Open it after the
         // panel loop to avoid extending the list under a drawing panel or retaining a pointer to another tab.
-        auto *viewport = dynamic_cast<viewport_panel *>(find_panel("viewport"));
         if (viewport != nullptr && viewport->mRequestRename) {
             viewport->mRequestRename = false;
             if (context.has_scene() && viewport->mMenuMoment == context.moment() && show_panel("hierarchy")) {
                 if (auto *tree = dynamic_cast<hierarchy_panel *>(find_panel("hierarchy"))) {
                     const auto target = context.scene().find_guid(viewport->mMenuTarget);
-                    auto &cache = tree->cache();
-                    if (!target.is_null() && context.scene().contains(target) && !cache.filter().empty()) {
-                        // Filtered trees already expand all matching paths. Clear only a filter hiding this row.
-                        (void) cache.refresh_if_dirty(context.scene(), context.selection(), &context.play());
-                        if (!cache.find_row(target).has_value()) {
-                            cache.set_filter({});
-                        }
-                    }
                     tree->begin_rename(context, target);
                 }
             }
@@ -598,6 +593,14 @@ namespace conjure::editor::ui {
           context.script_move_prompt() != nullptr;
     }
 
+    void editor_workspace::reveal_created(editor_context &context) {
+        if (context.has_scene() && !context.selection().empty()) {
+            if (auto *tree = dynamic_cast<hierarchy_panel *>(find_panel("hierarchy"))) {
+                tree->reveal_created(context);
+            }
+        }
+    }
+
     void editor_workspace::draw_unrecorded_prompt(editor_context &context) {
         // A stock ImGui widget in the dialog would show the canary (3.16.7): it is drawn with the kit alone.
         const kit::stock_canary_scope canary;
@@ -683,6 +686,7 @@ namespace conjure::editor::ui {
         if (request.has_value()) {
             // A new one each time: an earlier request may still wait for its answer.
             mUnrecordedRequest = std::make_unique<support::tracked_command>();
+            mUnrecordedDuplicate = request->command == "entity.duplicate";
             (void) mUnrecordedRequest->start(context, *std::move(request));
         }
     }

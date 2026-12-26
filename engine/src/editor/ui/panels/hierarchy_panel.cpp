@@ -253,6 +253,42 @@ namespace conjure::editor::ui {
         return ids;
     }
 
+    void hierarchy_panel::reveal_rows(editor_context &context, ecs::entity rename) {
+        auto &scene = context.scene();
+        const auto &selection = context.selection();
+        if (!mCache.filter().empty()) {
+            // A filtered tree includes the paths of its matches. Only a hidden row needs the filter cleared.
+            (void) mCache.refresh_if_dirty(scene, selection, &context.play());
+            if (rename.is_null()) {
+                usize visible = 0;
+                for (const auto &row : mCache.rows()) {
+                    if (selection.contains(row.entity)) {
+                        ++visible;
+                    }
+                }
+                if (visible != selection.size()) {
+                    mCache.set_filter({});
+                }
+            } else if (!mCache.find_row(rename).has_value()) {
+                mCache.set_filter({});
+            }
+        }
+        if (rename.is_null()) {
+            for (const auto &guid : selection.guids()) {
+                mCache.reveal(scene, scene.find_guid(guid));
+            }
+        } else {
+            mCache.reveal(scene, rename);
+        }
+        mSceneExpanded = true;
+    }
+
+    void hierarchy_panel::reveal_created(editor_context &context) {
+        mSelectedHere = false;
+        mAnchor = context.selection().primary();
+        reveal_rows(context);
+    }
+
     void hierarchy_panel::begin_rename(editor_context &context, ecs::entity entity) {
         if (!context.has_scene() || entity.is_null() || !context.scene().contains(entity)) {
             return;
@@ -262,8 +298,7 @@ namespace conjure::editor::ui {
         mRenameBuffer.assign(scene.name_of(entity).view());
         mRenameStart = true;
         mRenameRowKnown = false;
-        mCache.reveal(scene, entity);
-        mSceneExpanded = true;
+        reveal_rows(context, entity);
     }
 
     /*===========================================================================*/
@@ -277,8 +312,9 @@ namespace conjure::editor::ui {
         const core::uuid primary = context.selection().primary();
         const ecs::entity parent = scene.find_guid(primary);
         const bool hasParent = !parent.is_null() && scene.contains(parent);
-        entity_menu::create(context, hasParent ? primary : core::uuid{});
-        mSelectedHere = false;
+        if (entity_menu::create(context, hasParent ? primary : core::uuid{})) {
+            reveal_created(context);
+        }
     }
 
     void hierarchy_panel::draw_filter() {
@@ -333,7 +369,6 @@ namespace conjure::editor::ui {
 
     void hierarchy_panel::draw_tree(editor_context &context) {
         scene::scene &scene = context.scene();
-        const std::span<const hierarchy_row> rows = mCache.rows();
         kit::tree_view_events events = {};
         bool keys = false;
         draw_rows(context, events, keys);
@@ -356,6 +391,8 @@ namespace conjure::editor::ui {
         if (events.toggle.has_value()) {
             apply_toggle(context, events.toggle->row, events.toggle->expand);
         }
+        // Beginning a rename can refresh a filtered cache.
+        const std::span<const hierarchy_row> rows = mCache.rows();
         if (events.activate.has_value() && *events.activate > 0 && *events.activate - 1 < rows.size()) {
             const std::string guid = guid_text(scene, rows[*events.activate - 1].entity);
             support::fire_command(context, "view.focus", core::json::object({{"entity", guid}}));
@@ -517,13 +554,15 @@ namespace conjure::editor::ui {
             return;
         }
         if (mMenuOnScene) {
-            if (kit::menu_item("create_empty", {.label = "Create empty"})) {
-                entity_menu::create(context);
-                mSceneExpanded = true;
+            if (kit::menu_item("create_empty", {.label = "Create empty"}) && entity_menu::create(context)) {
+                reveal_created(context);
             }
             return;
         }
-        if (entity_menu::draw(context, mMenuGuid)) {
+        const auto result = entity_menu::draw(context, mMenuGuid);
+        if (result.created) {
+            reveal_created(context);
+        } else if (result.rename) {
             begin_rename(context, context.scene().find_guid(mMenuGuid));
         }
     }

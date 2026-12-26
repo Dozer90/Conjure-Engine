@@ -36,7 +36,8 @@
 //   clicked row, a click below the rows or on the scene's row clears it; the arrows, Home, End and the page keys move
 //   it, never onto the scene's row (Home and Up stop at the first root); a double click or Enter frames the entity
 //   (view.focus). A selection made elsewhere (a viewport pick, a protocol client), or one that exists when the panel
-//   first draws, expands its ancestors and scrolls its row into view, as soon as the tree shows.
+//   first draws, expands its ancestors and scrolls its row into view, as soon as the tree shows. A newly
+//   created row anchors the next range. Creation and Rename clear a filter only if it hides a needed row.
 // - Reparenting by drag and drop (entity.set_parent, keeping the world transform): inside a row makes the entity its
 //   last child, before or after a row its sibling there, on the scene's row or below the rows the last root; an
 //   entity's own descendants take no drop.
@@ -48,6 +49,8 @@
 namespace conjure::editor::ui {
 
     class CONJURE_API hierarchy_panel final : public editor_panel {
+        friend class editor_workspace;
+
         public:
             /// <summary>
             /// The keys of the panel's kit widgets, which tests and automation find in the frame record: the header's
@@ -181,6 +184,8 @@ namespace conjure::editor::ui {
 
         private:
             void add_entity(editor_context &context);
+            void reveal_created(editor_context &context);
+            void reveal_rows(editor_context &context, ecs::entity rename = {});
             void draw_filter();
             void draw_tree(editor_context &context);
             void draw_rows(editor_context &context, kit::tree_view_events &events, bool &keys);
