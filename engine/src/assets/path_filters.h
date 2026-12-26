@@ -18,13 +18,36 @@
 
 namespace conjure::assets::detail {
 
+    // A permanent folder removal moves the entire tree under a reserved sibling.
+    // Do not let a scan or a watcher import a child while the purge is pending.
+    inline constexpr std::string_view FOLDER_STAGE = ".conjure-folder.tmp-delete-";
+
+    [[nodiscard]] inline bool is_folder_stage(std::string_view name) noexcept {
+        return name.starts_with(FOLDER_STAGE) && asset_id::parse(name.substr(FOLDER_STAGE.size())).has_value();
+    }
+
+    [[nodiscard]] inline bool in_folder_stage(std::string_view path) noexcept {
+        while (path.find(FOLDER_STAGE) != std::string_view::npos) {
+            const auto end = path.find('/');
+            if (is_folder_stage(path.substr(0, end))) {
+                return true;
+            }
+            if (end == std::string_view::npos) {
+                break;
+            }
+            path.remove_prefix(end + 1);
+        }
+        return false;
+    }
+
     /// <summary>
     /// True when the last segment of the path is an atomic-write temporary: it ends in ".tmp" or
     /// carries a ".tmp-" marker ("a.ta.meta.tmp-7f3c...").
     /// </summary>
     [[nodiscard]] inline bool is_temporary_path(std::string_view path) noexcept {
         const std::string_view name = core::vfs::path_utils::filename(path);
-        return core::str::ends_with(name, ".tmp") || name.find(".tmp-") != std::string_view::npos;
+        return core::str::ends_with(name, ".tmp") || name.find(".tmp-") != std::string_view::npos ||
+          in_folder_stage(path);
     }
 
     /// <summary>
