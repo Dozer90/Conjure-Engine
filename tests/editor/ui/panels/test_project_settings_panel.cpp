@@ -1627,6 +1627,7 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
             submit();
             CHECK(description(editor).alwaysInclude == std::vector<std::string>{c, d});
         }
+        usize steps = 2;
         SUBCASE("the menu opened on the next row survives a commit and a move invalidates its index") {
             begin(first);
             right_click_at(editor, panel, scope, on_label("/assets/always_include/1"));
@@ -1646,9 +1647,7 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
             frames(editor, panel, scope, 2);
             CHECK(description(editor).alwaysInclude == std::vector<std::string>{b});
             CHECK(field_id("assets/always_include", "0") != first);
-            CHECK(field_id("assets", "always_include") == blank);
-            CHECK(editor.context().undo().size() == before + 1);
-            return;
+            steps = 1;
         }
         SUBCASE("Enter leaves the same Add asset slot ready for the next path") {
             begin(blank);
@@ -1703,7 +1702,7 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
             return;
         }
         CHECK(field_id("assets", "always_include") == blank);
-        CHECK(editor.context().undo().size() == before + 2);
+        CHECK(editor.context().undo().size() == before + steps);
     }
 
     TEST_CASE("regression - #324 include rows preserve missing entries and duplicates through edits and Undo") {
