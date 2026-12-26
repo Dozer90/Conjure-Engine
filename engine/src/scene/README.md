@@ -191,7 +191,8 @@ headers), `scene_observers.cpp`, `scene_link_pass.cpp` (`instantiate_archive`, h
   local entity references remapped to the asset's indices (so an added entity never shifts the others),
   and treats `parent` by parent guid plus sibling index. A script reference to a living object outside the
   instance counts as an override. Revert can drop it. Apply writes null to the prefab, leaving that override
-  on the instance. A dead reference compares as null. `revert` first checks that the current asset still
+  on the instance. A dead reference compares as null, even if a reload marked the link before the
+  target died. Both sides use private copies for script comparison. `revert` first checks that the current asset still
   fits at the instance's place (archive, single root, depth limit, layer range) and only then
   re-instantiates there with the old root guid, so those failures leave the instance untouched; `apply`
   writes the link guids as entry guids (a link guid already used by an earlier entity, as after a

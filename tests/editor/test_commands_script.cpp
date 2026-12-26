@@ -2214,6 +2214,110 @@ TEST_SUITE("editor/commands_script") {
         CHECK(dead->empty());
     }
 
+    TEST_CASE("regression - #429 a dead outside link stops overriding a prefab after class loss") {
+        editor_test::headless_editor editor = {};
+        auto &runtime = CONJURE_REQUIRE_NOT_NULL(editor.context().scripting());
+        REQUIRE(runtime.backend() == scripting::script_backend::NULL_HOST);
+        auto &host = static_cast<scripting::null_script_host &>(runtime.host());
+        host.add_fake_class(follower_class());
+        CONJURE_REQUIRE_OK(runtime.load_game_assembly({}));
+        const auto entity_of = [&editor](const std::string &guid) {
+            return editor.scene().find_guid(core::uuid::parse(guid).value());
+        };
+        const std::string outside = editor.create_entity("Outside");
+        const std::string holder = editor.create_entity("Holder");
+        const u64 target = entity_of(outside).to_u64();
+        const auto fields = core::json::object({
+          {"Target", 0}, {"Others", core::json::array({0, 0})}, {"Unknown", 7}
+        });
+        REQUIRE(runtime.add_script(entity_of(holder), "Game.Follower", fields.root()).is_valid());
+        const auto created = editor.ok("prefab.create", core::json::object({{"entity", holder}, {"path", "link"}}));
+        const auto file = editor.project_directory() / "assets/link.prefab.json";
+        const auto saved = editor_test::read_text_file(file);
+        REQUIRE(saved.find("entityFields") == std::string::npos);
+        const auto placed = editor.ok("prefab.instantiate", core::json::object({
+          {"prefab", created.root()["uuid"].as_string()}
+        }));
+        const auto root = entity_of(std::string(placed.root()["guids"][0].as_string()));
+        auto scripts = runtime.serialize_entity_scripts(root);
+        CONJURE_REQUIRE_OK(scripts);
+        std::string_view name = "";
+        SUBCASE("scalar") {
+            name = "Target";
+            REQUIRE(scripts->set_pointer("/scripts/0/fields/Target", target));
+        }
+        SUBCASE("list") {
+            name = "Others";
+            REQUIRE(scripts->set_pointer("/scripts/0/fields/Others/1", target));
+        }
+        CONJURE_REQUIRE_OK(runtime.deserialize_entity_scripts(root, scripts->root()));
+        const auto hash = scripting::script_name_hash("Game.Follower");
+        REQUIRE(host.remove_fake_class(hash));
+        CONJURE_REQUIRE_OK(runtime.reload_game_assembly({}));
+        REQUIRE(runtime.classes().find(hash) == nullptr);
+        const auto marked = runtime.serialize_entity_scripts(root);
+        CONJURE_REQUIRE_OK(marked);
+        const auto names = marked->root()["scripts"][0]["entityFields"];
+        REQUIRE(names.size() == 1);
+        CHECK(names[0].as_string() == name);
+        const auto live = scene::prefab::diff(editor.scene(), root);
+        CONJURE_REQUIRE_OK(live);
+        REQUIRE(live->entries.size() == 1);
+        REQUIRE(live->entries.front().components.size() == 1);
+        CHECK(live->entries.front().components.front() == core::string_id(scripting::SCRIPT_COMPONENT_NAME));
+
+        (void) editor.ok("entity.destroy", core::json::object({{"entity", outside}}));
+        (void) editor.create_entity("Replacement");
+        const auto dead = scene::prefab::diff(editor.scene(), root);
+        CONJURE_REQUIRE_OK(dead);
+        CHECK(dead->empty());
+        auto current = runtime.serialize_entity_scripts(root);
+        CONJURE_REQUIRE_OK(current);
+        CHECK(current.value() == marked.value());
+        REQUIRE(current->set_pointer("/scripts/0/fields/Unknown", 8));
+        CONJURE_REQUIRE_OK(runtime.deserialize_entity_scripts(root, current->root()));
+        const auto changed = scene::prefab::diff(editor.scene(), root);
+        CONJURE_REQUIRE_OK(changed);
+        CHECK(changed->entries.size() == 1);
+        CHECK(editor_test::read_text_file(file) == saved);
+    }
+
+    TEST_CASE("regression - #429 only redundant zero marks in a Missing Script prefab compare as absent") {
+        editor_test::headless_editor editor = {};
+        auto &runtime = CONJURE_REQUIRE_NOT_NULL(editor.context().scripting());
+        const auto entity_of = [&editor](const std::string &guid) {
+            return editor.scene().find_guid(core::uuid::parse(guid).value());
+        };
+        const auto holder = editor.create_entity("Holder");
+        const auto fields = core::json::object({{"Target", 0}, {"Others", core::json::array({0, 0})}});
+        const std::array<std::string, 3> marks = {"Absent", "Others", "Target"};
+        REQUIRE(runtime.add_script(entity_of(holder), "Game.Missing", fields.root(), marks).is_valid());
+        const auto created = editor.ok("prefab.create", core::json::object({{"entity", holder}, {"path", "marks"}}));
+        const auto placed = editor.ok("prefab.instantiate", core::json::object({
+          {"prefab", created.root()["uuid"].as_string()}
+        }));
+        const std::string guid(placed.root()["guids"][0].as_string());
+        const auto root = entity_of(guid);
+        auto scripts = runtime.serialize_entity_scripts(root);
+        CONJURE_REQUIRE_OK(scripts);
+        REQUIRE(scripts->root()["scripts"][0]["entityFields"].size() == 3);
+        REQUIRE(scripts->set_pointer("/scripts/0/entityFields", core::json::array({"Absent"})));
+        CONJURE_REQUIRE_OK(runtime.deserialize_entity_scripts(root, scripts->root()));
+        const auto same = scene::prefab::diff(editor.scene(), root);
+        CONJURE_REQUIRE_OK(same);
+        CHECK(same->empty());
+        REQUIRE(scripts->set_pointer("/scripts/0/entityFields", core::json::document::array()));
+        CONJURE_REQUIRE_OK(runtime.deserialize_entity_scripts(root, scripts->root()));
+        const auto missing = scene::prefab::diff(editor.scene(), root);
+        CONJURE_REQUIRE_OK(missing);
+        CHECK(missing->entries.size() == 1);
+        const auto reverted = editor.ok("prefab.revert", core::json::object({{"entity", guid}}));
+        CHECK(reverted.root()["overrides"].as_i64(-1) == 1);
+        const auto restored = runtime.serialize_entity_scripts(entity_of(guid));
+        CONJURE_REQUIRE_OK(restored);
+        CHECK(restored->root()["scripts"][0]["entityFields"].size() == 3);
+    }
+
     TEST_CASE("regression - #429 opening a scene before its scripts build defers only unmarked ids") {
         editor_test::headless_editor editor = {};
         const auto holder = editor.create_entity("Holder");
