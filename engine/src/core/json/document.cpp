@@ -767,6 +767,22 @@ bool document::set_pointer(std::string_view pointer, const value &item) {
     return set_pointer_node(pointer, yyjson_mut_val_mut_copy(detail::as_document(mHandle), source));
 }
 
+bool document::replace(const value &target, const document &item) {
+    yyjson_mut_val *node = detail::as_node(detail::value_access::node(target));
+    yyjson_mut_val *source = detail::as_node(item.root_node());
+    if (node == nullptr || source == nullptr) {
+        return false;
+    }
+    yyjson_mut_val *copy = yyjson_mut_val_mut_copy(detail::as_document(mHandle), source);
+    if (copy == nullptr) {
+        return false;
+    }
+    // The node keeps its place in its parent's list (next); only what it holds changes.
+    node->tag = copy->tag;
+    node->uni = copy->uni;
+    return true;
+}
+
 
 /*===========================================================================*/
 /*===========================================================================*/

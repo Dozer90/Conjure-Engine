@@ -92,6 +92,13 @@ class CONJURE_API value
 
 <p>The number as <code><a href="../../types.html#symbol-u64">u64</a></code>. Negative values and non-integral reals yield <code>fallback</code>.</p>
 
+#### `at_pointer` {#function-at-pointer}
+
+<div class="function-declaration" id="function-at-pointer-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="json-value.html">value</a> at_pointer(
+    std::string_view pointer) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The value at a JSON Pointer that starts at this one (&quot;&quot; is this value), or an invalid value when the pointer is malformed or does not resolve. <code>document::at_pointer</code> starts at the root.</p>
+
 #### `begin` {#function-begin}
 
 <div class="function-declaration" id="function-begin-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="json-value-array-iterator.html">array_iterator</a> begin() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>

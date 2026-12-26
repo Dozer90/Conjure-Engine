@@ -563,6 +563,43 @@ TEST_SUITE("core/document") {
         CHECK(pointed.to_string() == R"({"x":null})");
     }
 
+    TEST_CASE("document - replace changes a value where it stands and leaves its neighbours valid") {
+        document doc = parse_or_fail(R"({"rows":[{"a":null},{"a":{"b":[1,2]}},{"a":3}],"last":true})");
+        const value rows = doc.at_pointer("/rows");
+        const value first = rows[0]["a"];
+        const value second = rows[1]["a"];
+        CHECK(doc.replace(first, object({{"external", "1:2"}})));
+        CHECK(first["external"].as_string() == "1:2");
+        CHECK(doc.replace(second, array({7, 8, 9})));
+        CHECK(second.size() == 3);
+        CHECK(doc.to_string() == R"({"rows":[{"a":{"external":"1:2"}},{"a":[7,8,9]},{"a":3}],"last":true})");
+        for (const value row : rows) {
+            CHECK(doc.replace(row["a"], object({{"seen", true}})));
+        }
+        CHECK(rows.size() == 3);
+        CHECK(rows[2]["a"]["seen"].as_bool());
+        // The copy is the document's own: the source can go or be the document itself.
+        const document same = doc;
+        CHECK(doc.replace(doc.at_pointer("/last"), same));
+        CHECK(doc.at_pointer("/last/rows/2/a/seen").as_bool());
+        CHECK(doc.replace(doc.root(), array({1})));
+        CHECK(doc.to_string() == "[1]");
+        CHECK_FALSE(doc.replace(value(), object({})));
+        CHECK_FALSE(doc.replace(doc.at_pointer("/missing"), object({})));
+    }
+
+    TEST_CASE("document - a value resolves a pointer that starts at it") {
+        const document doc = parse_or_fail(R"({"rows":[{"a~b":{"c/d":[4,5]}}]})");
+        const value row = doc.at_pointer("/rows/0");
+        CHECK(row.at_pointer("/a~0b/c~1d/1").as_i64() == 5);
+        CHECK(row.at_pointer("") == row);
+        CHECK_FALSE(row.at_pointer("/missing").is_valid());
+        CHECK_FALSE(row.at_pointer("a~0b").is_valid());
+        CHECK_FALSE(row.at_pointer("/a~0b/c~1d/2").is_valid());
+        CHECK_FALSE(value().at_pointer("/a").is_valid());
+        CHECK_FALSE(value().at_pointer("").is_valid());
+    }
+
     TEST_CASE("document - at_pointer resolves RFC 6901 pointers") {
         const document doc = parse_or_fail(R"({"a":{"b":[10,{"c":"found"}]},"x/y":1,"m~n":2,"":3,"arr":[]})");
 
