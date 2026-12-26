@@ -581,8 +581,9 @@ namespace conjure::editor::support {
 
         /// <summary>
         /// A failed model import can be retried if both files and records are still as they were before replay.
+        /// No value for a step without a generated prefab.
         /// </summary>
-        [[nodiscard]] bool model_files_unchanged(
+        [[nodiscard]] std::optional<bool> model_files_unchanged(
           editor_context &context,
           const std::shared_ptr<asset_edit> &edit,
           bool undo

@@ -4352,13 +4352,13 @@ namespace conjure::editor::support {
         return std::optional<file_history_step>(file_history_step{&member, files.undo});
     }
 
-    bool history_step::model_files_unchanged(
+    std::optional<bool> history_step::model_files_unchanged(
       editor_context &context,
       const std::shared_ptr<asset_edit> &edit,
       bool undo
     ) const {
         if (!edit || (!model_pair(*edit) && !edit->generated)) {
-            return false;
+            return std::nullopt;
         }
         const auto unchanged = [&](const asset_edit &member, bool wasGone, bool wasFree) {
             if (wasFree) {
