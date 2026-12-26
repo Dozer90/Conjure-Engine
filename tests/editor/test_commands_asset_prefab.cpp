@@ -7950,6 +7950,56 @@ TEST_SUITE("editor/commands_asset_prefab") {
         CHECK_FALSE(database.contains(*texture));
     }
 
+    TEST_CASE("regression - #392 an escaped script component name still protects a missing asset") {
+        editor_test::headless_editor_options options = {};
+        options.scripting = false;
+        editor_test::headless_editor editor(options);
+        REQUIRE(editor.context().scripting() == nullptr);
+        auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        const auto root = editor.project_directory() / "assets";
+        const auto image = editor_test::write_tiny_png(root / "stamp.png");
+        (void) editor.ok("asset.import", core::json::object({{"source", "stamp.png"}}));
+        const auto texture = database.find_by_path("assets://stamp.png");
+        REQUIRE(texture.has_value());
+        const auto guid = editor.create_entity("Stamp");
+        auto file = test_scene_file(editor);
+        std::string_view path = TEST_SCENE;
+        SUBCASE("scene") {
+            (void) editor.ok("scene.save");
+        }
+        SUBCASE("prefab") {
+            (void) editor.ok("prefab.create", core::json::object({{"entity", guid}, {"path", "stamp"}}));
+            file = root / "stamp.prefab.json";
+            path = "assets://stamp.prefab.json";
+        }
+        (void) editor.ok("scene.close", core::json::object({{"discard", true}}));
+        auto text = editor_test::read_text_file(file);
+        const usize key = text.find("\"components\"");
+        REQUIRE(key != std::string::npos);
+        const usize start = text.find('{', key);
+        REQUIRE(start != std::string::npos);
+        const auto script = core::json::object({
+          {"class", "Game.Stamp"}, {"fields", core::json::object({{"image", texture->to_string()}})},
+        });
+        text.insert(start + 1, R"("conjure.scripting.script\u005fcomponent":{"scripts":[)" +
+          script.to_string() + "]},");
+        REQUIRE(text.find("conjure.scripting.script_component") == std::string::npos);
+        write_file(file, text);
+        (void) editor.ok("asset.reimport", core::json::object({{"asset", path}}));
+        const auto document = database.find_by_path(path);
+        REQUIRE(document.has_value());
+        REQUIRE_FALSE(database.is_stale(*document));
+        std::error_code error = {};
+        REQUIRE(std::filesystem::remove(image, error));
+        CONJURE_REQUIRE_OK(database.mark_source_missing(*texture));
+        const auto refused = editor.send("asset.delete", core::json::object({{"asset", "stamp.png"}}));
+        REQUIRE_FALSE(refused.ok);
+        CHECK(refused.errorCode == protocol_error_code::INVALID_ARGS);
+        CHECK(refused.errorDetails.root()["count"].as_u64() == 1u);
+        CHECK(refused.errorDetails.root()["references"][0].as_string() == path);
+        CHECK(database.contains(*texture));
+    }
+
     TEST_CASE("regression - #382 an edit made before play counts as a use of a missing asset during play") {
         editor_test::headless_editor editor = {};
         auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());

@@ -2799,7 +2799,10 @@ namespace conjure::editor::support {
                 return nullptr;
             }
             if (current && text.value().find(SAVED_SCRIPT_COMPONENT) == std::string::npos) {
-                return nullptr;
+                // A JSON Unicode escape can spell any character of the component name.
+                if (text.value().find("\\u") == std::string::npos) {
+                    return nullptr;
+                }
             }
             const auto json = core::json::document::parse(text.value());
             if (!json.has_value()) {
