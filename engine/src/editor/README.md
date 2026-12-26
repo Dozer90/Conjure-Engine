@@ -219,6 +219,9 @@ ui/panels/             one file per panel; toolbar_panel is the fixed strip unde
    and prefab commands also refuse a pre-existing source or orphan sidecar. Create > Material
    and `asset.create_material` default each omitted factor independently to white, non-metallic
    and 0.5 roughness. A colour alone makes paint. Imported materials retain their glTF defaults.
+   Properties sends one guarded `asset.set` per material gesture. It checks the UUID, path, importer,
+   source, and sidecar, validates the result with the importer’s parser, and splices just one value.
+   The normal file history retains the original bytes and groups completed edits on Stop.
    Missing-source deletion also checks script fields in saved scenes, prefabs and the dirty edit scene.
    When a class is unavailable, a field holding a possible asset UUID is kept conservatively.
    With Play stopped and no import in progress, `asset.unload_unused` releases unheld payloads.

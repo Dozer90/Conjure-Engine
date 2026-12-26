@@ -1,4 +1,5 @@
 #include "editor/core/commands/command_support.h"
+#include "editor/core/commands/material_edit.h"
 
 #include "conjure/editor/background_imports.h"
 #include "conjure/editor/command_dispatcher.h"
@@ -20,9 +21,11 @@
 #include "conjure/core/error.h"
 #include "conjure/core/hash.h"
 #include "conjure/core/jobs/job_system.h"
+#include "conjure/core/json/document.h"
 #include "conjure/core/json/value.h"
 #include "conjure/core/native_path.h"
 #include "conjure/core/platform_detect.h"
+#include "conjure/core/result.h"
 #include "conjure/core/string_id.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/core/uuid.h"
@@ -4146,6 +4149,10 @@ namespace conjure::editor::support {
             if (!filePath.has_value()) {
                 return core::make_error(protocol_error_code::ASSET_NOT_FOUND, "the asset has no source file");
             }
+            const bool guarded = invocation.args.contains("materialEdit");
+            if (guarded) {
+                CONJURE_TRY(check_material_target(*database, id, *filePath, invocation.args));
+            }
             core::result<std::string> text = database->vfs().read_text_file(*filePath);
             if (!text.has_value()) {
                 return read_failure(*filePath, text.get_error());
@@ -4158,7 +4165,7 @@ namespace conjure::editor::support {
                 ));
             }
             const core::json::value previousValue = parsed.value().at_pointer(pointer);
-            if (!previousValue.is_valid()) {
+            if (!guarded && !previousValue.is_valid()) {
                 return core::make_error(
                   protocol_error_code::PATH_NOT_FOUND,
                   std::format("path '{}' does not exist in the asset", pathText)
@@ -4169,11 +4176,14 @@ namespace conjure::editor::support {
             outcome.skipRecording = !needs_asset_history(invocation);
             outcome.label = std::format("Set {} on asset", pathText);
             CONJURE_TRY(reserve_undo_of_file(invocation, database->vfs(), *filePath, outcome.label));
-            if (keeps_undo_record(invocation)) {
+            if (!guarded && keeps_undo_record(invocation)) {
                 // The undo puts the file back byte for byte. Re-serialising would change its formatting.
                 CONJURE_TRY_ASSIGN(outcome.inverse, restore_inverse_for(context, *database, id));
             }
-            if (!parsed.value().set_pointer(pointer, value)) {
+            std::string updated = {};
+            if (guarded) {
+                CONJURE_TRY_ASSIGN(updated, edit_material(*database, parsed->root(), *text, invocation.args));
+            } else if (!parsed.value().set_pointer(pointer, value)) {
                 return core::make_error(
                   protocol_error_code::PATH_NOT_FOUND,
                   std::format("path '{}' cannot be set in the asset", pathText)
@@ -4182,7 +4192,18 @@ namespace conjure::editor::support {
             // A value the asset's importer refuses is found only by the import after the write: the source and its
             // .meta then get these bytes back and the asset is cooked from them again (D4).
             CONJURE_TRY_ASSIGN(const source_backup backup, back_up_source(context, *database, *filePath));
-            const std::string updated = parsed.value().to_string(true);
+            if (guarded) {
+                if (!backup.content || !backup.meta ||
+                  !std::ranges::equal(*backup.content, std::as_bytes(std::span(*text)))) {
+                    return invalid_args("The material changed before it could be saved");
+                }
+                if (keeps_undo_record(invocation)) {
+                    const auto path = invocation.args["materialEdit"]["path"].as_string();
+                    outcome.inverse = restore_request_of(backup, path, {});
+                }
+            } else {
+                updated = parsed.value().to_string(true);
+            }
             if (outcome.inverse.has_value()) {
                 CONJURE_TRY(copy_contents_to_disk(invocation, *outcome.inverse, outcome.label, backup.contents));
             }
@@ -4194,10 +4215,19 @@ namespace conjure::editor::support {
                     }
                 }
             };
-            const core::result<void> written = database->vfs().write_file_atomic(
-              *filePath,
-              std::span<const std::byte>(reinterpret_cast<const std::byte *>(updated.data()), updated.size())
-            );
+            // A large undo copy can take time. Check both files again before replacing either version.
+            const auto still_ours = [&](std::string_view expected) {
+                const auto bytes = database->vfs().read_file(*filePath);
+                const auto meta = database->vfs().read_file(assets::meta_path_of(*filePath));
+                return bytes.has_value() && std::ranges::equal(*bytes, std::as_bytes(std::span(expected))) &&
+                  meta.has_value() && *meta == *backup.meta;
+            };
+            if (guarded && (!still_ours(*text) ||
+              !check_material_target(*database, id, *filePath, invocation.args).has_value())) {
+                drop_copy();
+                return invalid_args("The material changed before it could be saved");
+            }
+            const auto written = database->vfs().write_file_atomic(*filePath, std::as_bytes(std::span(updated)));
             if (!written.has_value()) {
                 drop_copy();
                 return io_error(std::format("cannot write '{}': {}", *filePath, written.get_error().message()));
@@ -4207,6 +4237,11 @@ namespace conjure::editor::support {
             );
             const core::result<void> imported = import_now(context, *database, id);
             if (!imported.has_value()) {
+                if (guarded && !still_ours(updated)) {
+                    return with_note(imported.get_error(), std::format(
+                      "'{}' or its sidecar changed again. Left both files alone.", *filePath
+                    ));
+                }
                 bool putBack = false;
                 core::error failure = roll_back_source(context, *database, backup, imported.get_error(), &putBack);
                 if (putBack) {
@@ -5226,7 +5261,8 @@ namespace conjure::editor::support {
           !a->together.empty() || !b->together.empty() ||
           b->previous != a->written || (!a->sourceOnly && a->settings != b->previousSettings) ||
           (a->command == "asset.set" &&
-            first.args.root()["path"].as_string() != next.args.root()["path"].as_string())) {
+            (first.args.root().contains("materialEdit") || next.args.root().contains("materialEdit") ||
+              first.args.root()["path"].as_string() != next.args.root()["path"].as_string()))) {
             return false;
         }
         a->written = std::move(b->written);
@@ -5728,8 +5764,12 @@ namespace conjure::editor::support {
             "asset.set",
             "Sets a member of a JSON asset (.cmat, .scene.json, .prefab.json) by property path, written as component "
             "paths are (\"textures.albedo\", \"baseColourFactor[1]\"), and reimports it; a value the import refuses "
-            "leaves the file as it was. Any asset whose source file is not JSON is refused.",
-            R"({"type":"object","properties":{"asset":{"type":"string"},"path":{"type":"string"},"value":{}},)"
+            "leaves the file as it was. With materialEdit, name a material by UUID and supply its asset path and "
+            "the source and sidecar stamps (byte count, colon, 16 lowercase hex digits of FNV-1a 64). "
+            "Only the specified material value changes. A missing member is inserted and returns null as previous.",
+            R"({"type":"object","properties":{"asset":{"type":"string"},"path":{"type":"string"},"value":{},)"
+            R"("materialEdit":{"type":"object","properties":{"path":{"type":"string"},"source":{"type":"string"},)"
+            R"("sidecar":{"type":"string"}},"required":["path","source","sidecar"]}},)"
             R"("required":["asset","path","value"]})",
             ANY_OBJECT_SCHEMA.data(),
             command_flags::MUTATES | command_flags::REQUIRES_PROJECT | command_flags::ON_DISK,

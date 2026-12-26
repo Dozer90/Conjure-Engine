@@ -5,8 +5,10 @@
 
 #include "editor/core/import_facts.h"
 #include "editor/core/import_help.h"
+#include "editor/core/commands/material_edit.h"
 #include "editor/core/property_help_texts.h"
 
+#include "conjure/assets/asset_cache.h"
 #include "conjure/assets/asset_database.h"
 #include "conjure/assets/asset_importer.h"
 #include "conjure/assets/asset_meta.h"
@@ -23,6 +25,7 @@
 #include "conjure/engine/engine_context.h"
 
 #include <atomic>
+#include <filesystem>
 #include <semaphore>
 #include <set>
 #include <string>
@@ -360,6 +363,211 @@ TEST_SUITE("editor/commands_asset_properties") {
 #endif
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("asset.set - guarded paint edits splice one value and replay exact bytes") {
+        editor_test::headless_editor editor = {};
+        auto &files = editor.context().filesystem();
+        const auto file = editor.project_directory() / "assets/paint.cmat";
+        const std::string head = R"({ "extra": [ {"a":"\"},\\","b":3e02} ], "metal\u006cicFactor" : )";
+        const std::string tail = ", \"roughnessFactor\": 0.5000 }\r\n";
+        const std::string before = head + "0.000" + tail;
+        CONJURE_REQUIRE_OK(files.write_text_file("assets://paint.cmat", before));
+        const auto imported = editor.ok("asset.import", core::json::object({{"source", "paint.cmat"}}));
+        (void) editor.ok("history.clear");
+        const auto change = [&](std::string_view path, core::json::init_value value) {
+            const auto guard = support::material_guard(
+              "assets://paint.cmat", editor_test::read_text_file(file),
+              editor_test::read_text_file(file.parent_path() / "paint.cmat.meta")
+            );
+            return editor.ok("asset.set", core::json::object({
+              {"asset", imported.root()["uuid"]}, {"path", path}, {"value", std::move(value)}, {"materialEdit", guard}
+            }));
+        };
+        bool play = false;
+        SUBCASE("two gestures in Edit") {
+            CHECK(editor.context().undo().size() == 0);
+        }
+        SUBCASE("one group after Stop") {
+            play = true;
+            (void) editor.ok("play.start");
+        }
+        CHECK(change("metallicFactor", 0.25).root()["previous"].as_f32(-1.0f) == 0.0f);
+        const auto first = head + "0.25" + tail;
+        CHECK(editor_test::read_text_file(file) == first);
+        CHECK(change("textures.normal", nullptr).root()["previous"].is_null());
+        const auto second = first.substr(0, first.size() - 3) + ",\"textures\":{\"normal\":null}}\r\n";
+        CHECK(editor_test::read_text_file(file) == second);
+        if (play) {
+            CHECK(editor.ok("play.stop").root()["fileChanges"].as_u64() == 2);
+        }
+        CHECK(editor.context().undo().size() == (play ? 1u : 2u));
+        (void) editor.ok("history.undo");
+        if (!play) {
+            CHECK(editor_test::read_text_file(file) == first);
+            (void) editor.ok("history.undo");
+        }
+        CHECK(editor_test::read_text_file(file) == before);
+        (void) editor.ok("history.redo");
+        if (!play) {
+            CHECK(editor_test::read_text_file(file) == first);
+            (void) editor.ok("history.redo");
+        }
+        CHECK(editor_test::read_text_file(file) == second);
+        (void) change("textures.occlusion", nullptr);
+        CHECK(editor_test::read_text_file(file).find(R"("normal":null,"occlusion":null)") != std::string::npos);
+        (void) editor.ok("history.undo");
+        CHECK(editor_test::read_text_file(file) == second);
+        (void) change("doubleSided", true);
+        CHECK(editor_test::read_text_file(file).ends_with(",\"doubleSided\":true}\r\n"));
+    }
+
+    TEST_CASE("asset.set - guarded paint in a deep folder stays under the short project root") {
+        editor_test::headless_editor editor = {};
+        auto &files = editor.context().filesystem();
+        // Both files cross the Windows extended path threshold while their mount keeps its ordinary spelling.
+        const std::string folder = "assets://" + std::string(120, 'a') + "/" + std::string(120, 'b');
+        CONJURE_REQUIRE_OK(files.create_directories(folder));
+        const auto path = folder + "/paint.cmat";
+        const auto made = editor.ok("asset.create_material", core::json::object({{"path", path}}));
+        const auto source = files.read_text_file(path);
+        const auto sidecar = files.read_text_file(assets::meta_path_of(path));
+        CONJURE_REQUIRE_OK(source);
+        CONJURE_REQUIRE_OK(sidecar);
+        const auto guard = support::material_guard(path, *source, *sidecar);
+        (void) editor.ok("asset.set", core::json::object({
+          {"asset", made.root()["uuid"]}, {"path", "metallicFactor"}, {"value", 0.75}, {"materialEdit", guard}
+        }));
+        const auto saved = files.read_text_file(path);
+        CONJURE_REQUIRE_OK(saved);
+        const auto material = core::json::document::parse(*saved);
+        CONJURE_REQUIRE_OK(material);
+        CHECK(material->root()["metallicFactor"].as_f32() == 0.75f);
+        (void) editor.ok("history.undo");
+        const auto restored = files.read_text_file(path);
+        CONJURE_REQUIRE_OK(restored);
+        CHECK(*restored == *source);
+    }
+
+    TEST_CASE("asset.set - guarded paint refuses a changed file, identity or invalid member before writing") {
+        editor_test::headless_editor editor = {};
+        const auto file = editor.project_directory() / "assets/paint.cmat";
+        const auto sidecar = file.parent_path() / "paint.cmat.meta";
+        auto &files = editor.context().filesystem();
+        const auto created = editor.ok("asset.create_material", core::json::object({{"path", "paint"}}));
+        (void) editor.ok("history.clear");
+        auto source = editor_test::read_text_file(file);
+        auto meta = editor_test::read_text_file(sidecar);
+        auto guard = support::material_guard("assets://paint.cmat", source, meta);
+        auto args = core::json::object({
+          {"asset", created.root()["uuid"]}, {"path", "metallicFactor"}, {"value", 0.75}
+        });
+        SUBCASE("same timestamp and size") {
+            const auto time = std::filesystem::last_write_time(file);
+            const auto at = source.find("paint");
+            REQUIRE(at != std::string::npos);
+            source[at] = 'P';
+            CONJURE_REQUIRE_OK(files.write_text_file("assets://paint.cmat", source));
+            std::filesystem::last_write_time(file, time);
+        }
+        SUBCASE("outside sidecar edit") {
+            meta += "\n";
+            CONJURE_REQUIRE_OK(files.write_text_file("assets://paint.cmat.meta", meta));
+        }
+        SUBCASE("even a fresh stamp cannot authorize another uuid or importer") {
+            auto changed = assets::parse_asset_meta(meta);
+            CONJURE_REQUIRE_OK(changed);
+            SUBCASE("uuid") {
+                changed.value().id = core::uuid::generate();
+            }
+            SUBCASE("importer") {
+                changed.value().importerId = "elsewhere";
+            }
+            meta = assets::serialize_asset_meta(changed.value());
+            CONJURE_REQUIRE_OK(files.write_text_file("assets://paint.cmat.meta", meta));
+            guard = support::material_guard("assets://paint.cmat", source, meta);
+        }
+        SUBCASE("wrong path") {
+            guard.set("path", "assets://old.cmat");
+        }
+        SUBCASE("missing file") {
+            std::filesystem::remove(file);
+        }
+        SUBCASE("renamed file") {
+            std::filesystem::rename(file, file.parent_path() / "other.cmat");
+        }
+        SUBCASE("read only") {
+            std::filesystem::permissions(file, std::filesystem::perms::owner_read);
+        }
+        SUBCASE("no repair or ambiguous member") {
+            SUBCASE("duplicate") {
+                source = R"({"metallicFactor":0,"metal\u006cicFactor":1})";
+            }
+            SUBCASE("invalid original") {
+                source = R"({"metallicFactor":"broken"})";
+            }
+            CONJURE_REQUIRE_OK(files.write_text_file("assets://paint.cmat", source));
+            guard = support::material_guard("assets://paint.cmat", source, meta);
+        }
+        SUBCASE("unknown field") {
+            args.set("path", "name");
+            args.set("value", "replacement");
+        }
+        SUBCASE("not a number") {
+            args.set("value", "bad");
+        }
+        SUBCASE("not a texture") {
+            args.set("path", "textures.normal");
+            args.set("value", created.root()["uuid"]);
+        }
+        args.set("materialEdit", guard);
+        const auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        const auto revision = database.revision();
+        const bool present = std::filesystem::exists(file);
+        const auto reply = editor.send("asset.set", args);
+        if (present) {
+            std::filesystem::permissions(file, std::filesystem::perms::owner_all);
+            CHECK(editor_test::read_text_file(file) == source);
+        } else {
+            CHECK_FALSE(std::filesystem::exists(file));
+        }
+        CHECK_FALSE(reply.ok);
+        CHECK(database.revision() == revision);
+        CHECK(editor.context().undo().size() == 0);
+        CHECK(editor_test::read_text_file(sidecar) == meta);
+    }
+
+    TEST_CASE("asset.set - guarded paint keeps source and history on write or cook failure") {
+        editor_test::headless_editor editor = {};
+        const auto created = editor.ok("asset.create_material", core::json::object({{"path", "paint"}}));
+        const auto file = editor.project_directory() / "assets/paint.cmat";
+        const auto sidecar = file.parent_path() / "paint.cmat.meta";
+        const auto source = editor_test::read_text_file(file);
+        const auto meta = editor_test::read_text_file(sidecar);
+        const auto args = core::json::object({
+          {"asset", created.root()["uuid"]}, {"path", "metallicFactor"}, {"value", 0.75},
+          {"materialEdit", support::material_guard("assets://paint.cmat", source, meta)}
+        });
+        editor.log().allow_errors();
+        SUBCASE("atomic replace fails") {
+            const editor_test::replace_blocker blocker(file);
+            if (blocker.active()) {
+                CHECK_FALSE(editor.send("asset.set", args).ok);
+            }
+        }
+        SUBCASE("cache write fails after replacement") {
+            auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+            auto &cache = CONJURE_REQUIRE_NOT_NULL(database.cache());
+            const auto id = database.find_by_path("assets://paint.cmat");
+            REQUIRE(id.has_value());
+            const auto path = cache.blob_path(*id);
+            CONJURE_REQUIRE_OK(cache.vfs().remove(path));
+            CONJURE_REQUIRE_OK(cache.vfs().create_directories(path));
+            CHECK_FALSE(editor.send("asset.set", args).ok);
+        }
+        CHECK(editor.context().undo().size() == 1);
+        CHECK(editor_test::read_text_file(file) == source);
+        CHECK(editor_test::read_text_file(sidecar) == meta);
+    }
+
     TEST_CASE("asset.import - a copied texture with a misspelt option never reaches its destination") {
         editor_test::headless_editor editor = {};
         const auto file = editor_test::write_tiny_png(editor.project_directory() / "incoming/brick.png");

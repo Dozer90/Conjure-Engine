@@ -169,6 +169,8 @@ set(CONJURE_EDITOR_CORE_SOURCES
     core/commands/command_support.cpp
     core/commands/command_support.h
     core/commands/commands_asset.cpp
+    core/commands/material_edit.cpp
+    core/commands/material_edit.h
     core/commands/commands_component.cpp
     core/commands/commands_console.cpp
     core/commands/commands_editor.cpp
