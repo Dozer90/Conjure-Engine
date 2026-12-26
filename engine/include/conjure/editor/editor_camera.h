@@ -30,15 +30,37 @@ namespace conjure::editor {
             static constexpr f32 MIN_ORTHOGRAPHIC_HEIGHT = 0.01f;
             static constexpr f32 MAX_ORTHOGRAPHIC_HEIGHT = 1.0e7f;
 
+            static constexpr f32 DEFAULT_SPEED = 5.0f;
+            static constexpr f32 MIN_SPEED = 0.05f;
+            static constexpr f32 MAX_SPEED = 5000.0f;
+
+            /// <summary>
+            /// One frame of Scene navigation. Look is in radians (right and up positive), axes are
+            /// right, world up and forward. Speed is in metres per second before the temporary boost.
+            /// </summary>
+            struct flight {
+                math::vec2 look = math::vec2(0.0f);
+                math::vec3 axes = math::vec3(0.0f);
+                f32 seconds = 0.0f;
+                f32 speed = DEFAULT_SPEED;
+                bool boost = false;
+            };
+
         private:
             math::vec3 mPosition = math::vec3(10.0f, 10.0f, 10.0f);
             math::vec3 mTarget = math::vec3(0.0f);
             math::vec3 mUp = math::vec3(0.0f, 1.0f, 0.0f);
+            // Keep the small relative values that rounding a distant eye and target to world coordinates loses.
+            math::vec3 mFlightAim = math::vec3(0.0f);
+            math::vec3 mFlightRemainder = math::vec3(0.0f);
             f32 mVerticalFovRadians = 1.0472f;              // 60 degrees
             f32 mOrthographicHeight = DEFAULT_ORTHOGRAPHIC_HEIGHT;
             f32 mNearPlane = 0.1f;
             f32 mFarPlane = 1000.0f;
             bool mOrthographic = false;
+
+            void reset_flight() noexcept;
+            void update_flight_target() noexcept;
 
         public:
             editor_camera();
@@ -64,6 +86,16 @@ namespace conjure::editor {
             /// Rotates around the target by yaw and pitch (radians); pitch is clamped short of the poles.
             /// </summary>
             void orbit(f32 yawRadians, f32 pitchRadians);
+
+            /// <summary>
+            /// Turns in place and moves the eye and target together, taking at most a tenth of a second.
+            /// </summary>
+            void fly(const flight &motion);
+
+            /// <summary>
+            /// Applies a wheel delta, including fractions of a notch, to the unboosted speed.
+            /// </summary>
+            [[nodiscard]] static f32 wheel_speed(f32 speed, f32 notches) noexcept;
 
             /// <summary>
             /// Moves position and target by an offset in view space (right, up).

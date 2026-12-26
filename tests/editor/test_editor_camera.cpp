@@ -8,6 +8,7 @@
 #include "conjure/editor/editor_error.h"
 
 #include <cmath>
+#include <limits>
 #include <string>
 
 // editor_camera.h: the orbit camera that view.* commands and the viewport drive.
@@ -16,6 +17,123 @@ using namespace conjure;
 using namespace conjure::editor;
 
 TEST_SUITE("editor/editor_camera") {
+
+    TEST_CASE("editor_camera - a close turn at a distant pole keeps a finite view and continues steering") {
+        editor_camera camera = {};
+        const math::vec3 eye(0.0f, 0.0f, 10000.0f);
+        for (const auto sign : {1.0f, -1.0f}) {
+            camera.set_look_at(eye, math::vec3(0.0f, 0.0f, 9999.984375f));
+            camera.fly({.look = math::vec2(0.0f, sign * 4.0f)});
+            CHECK(camera.position() == eye);
+            CHECK(camera.forward().y * sign > 0.99f);
+            const auto view = camera.view_matrix();
+            const auto ray = camera.screen_ray(math::vec2(0.5f), 1.0f);
+            for (glm::length_t axis = 0; axis < 3; ++axis) {
+                CHECK(std::isfinite(ray.origin[axis]));
+                CHECK(std::isfinite(ray.direction[axis]));
+                for (glm::length_t column = 0; column < 4; ++column) {
+                    CHECK(std::isfinite(view[column][axis]));
+                }
+            }
+            CHECK(glm::dot(ray.direction, camera.forward()) > 0.99f);
+            auto zoomed = camera;
+            zoomed.zoom(0.9f);
+            CHECK(std::isfinite(zoomed.view_matrix()[0][0]));
+            camera.fly({.look = math::vec2(0.5f, 0.0f)});
+            camera.fly({.look = math::vec2(0.0f, -sign * 1.5f)});
+            CHECK(camera.forward().x > 0.4f);
+            CHECK(camera.forward().z < -0.8f);
+            CHECK(std::abs(camera.forward().y) < 0.1f);
+        }
+    }
+
+    TEST_CASE("editor_camera - low speed accumulates below one float step and reposition discards the remainder") {
+        editor_camera camera = {};
+        const math::vec3 distant(32768.0f, 0.0f, 0.0f);
+        const math::vec3 aim(0.0f, 0.0f, -2.0f);
+        camera.set_look_at(distant, distant + aim);
+        const editor_camera::flight right = {
+            .axes = math::vec3(1.0f, 0.0f, 0.0f), .seconds = 1.0f / 60.0f, .speed = 0.05f
+        };
+        for (int frame = 0; frame < 60; ++frame) {
+            camera.fly(right);
+        }
+        CHECK(std::abs((camera.position().x - distant.x) - 0.05f) < 0.002f);
+        CONJURE_CHECK_APPROX(camera.target() - camera.position(), aim);
+        camera.set_look_at(math::vec3(0.0f), aim);
+        camera.fly(right);
+        CHECK(camera.position().x == doctest::Approx(0.05f / 60.0f));
+    }
+
+    TEST_CASE("editor_camera - translating a close target to coarser coordinates keeps its heading") {
+        editor_camera camera = {};
+        const math::vec3 eye(0.0f, 0.0f, 262143.984375f);
+        camera.set_look_at(eye, eye - math::vec3(0.0f, 0.0f, 0.015625f));
+        camera.fly({.axes = math::vec3(0.0f, 0.0f, -1.0f), .seconds = 0.1f, .speed = 0.78125f});
+        CHECK(camera.position().z > 262144.0f);
+        CHECK(camera.target().z < camera.position().z);
+        CHECK(camera.forward().z < -0.99f);
+        CHECK(std::isfinite(camera.view_matrix()[0][0]));
+    }
+
+    TEST_CASE("editor_camera - a flight turns about the eye, keeps the range and clamps the poles") {
+        editor_camera camera = {};
+        const math::vec3 eye(1.0f, 2.0f, 10.0f);
+        camera.set_look_at(eye, eye - math::vec3(0.0f, 0.0f, 4.0f));
+        camera.fly({.look = math::vec2(0.4f, 0.3f)});
+        CHECK(camera.forward().x > 0.3f);
+        CHECK(camera.forward().y > 0.2f);
+        CONJURE_CHECK_APPROX(camera.position(), eye);
+        CONJURE_CHECK_APPROX(glm::length(camera.target() - eye), 4.0f);
+        camera.fly({.look = math::vec2(0.0f, 8.0f)});
+        CHECK(camera.forward().y > 0.99f);
+        CHECK(camera.forward().y < 1.0f);
+        camera.fly({.look = math::vec2(0.0f, -9.0f)});
+        CHECK(camera.forward().y < -0.99f);
+        CHECK(camera.forward().y > -1.0f);
+        CONJURE_CHECK_APPROX(camera.position(), eye);
+    }
+
+    TEST_CASE("editor_camera - flight follows the view, climbs vertically and limits combined speed and hitches") {
+        editor_camera camera = {};
+        const math::vec3 eye(0.0f, 0.0f, 0.0f);
+        const math::vec3 target(0.0f, 3.0f, -4.0f);
+        camera.set_look_at(eye, target);
+        camera.set_orthographic(true);
+        const math::vec3 forward(0.0f, 0.0f, 1.0f);
+        camera.fly({.axes = forward, .seconds = 2.0f});
+        const math::vec3 delta(0.0f, 0.3f, -0.4f);
+        CONJURE_CHECK_APPROX(camera.position(), delta);
+        CONJURE_CHECK_APPROX(camera.target(), target + delta);
+        camera.fly({.axes = math::vec3(0.0f, -1.0f, 0.0f), .seconds = 0.1f, .boost = true});
+        const math::vec3 lower = delta - math::vec3(0.0f, 1.5f, 0.0f);
+        CONJURE_CHECK_APPROX(camera.position(), lower);
+        const math::vec3 diagonal(1.0f, 1.0f, 1.0f);
+        auto split = camera;
+        camera.fly({.axes = diagonal, .seconds = 0.1f, .speed = 10.0f});
+        split.fly({.axes = diagonal, .seconds = 0.05f, .speed = 10.0f});
+        split.fly({.axes = diagonal, .seconds = 0.05f, .speed = 10.0f});
+        CONJURE_CHECK_APPROX(camera.position(), split.position());
+        CONJURE_CHECK_APPROX(glm::length(camera.position() - lower), 1.0f);
+        CHECK(camera.position().x > lower.x);
+        CHECK(camera.is_orthographic());
+        const math::vec3 last = camera.position();
+        camera.fly({.axes = forward, .seconds = -1.0f});
+        camera.fly({.axes = forward, .seconds = std::numeric_limits<f32>::quiet_NaN()});
+        camera.fly({.axes = forward});
+        CONJURE_CHECK_APPROX(camera.position(), last);
+    }
+
+    TEST_CASE("editor_camera - flight speed scales continuously with the wheel and saturates") {
+        CHECK(editor_camera::DEFAULT_SPEED == 5.0f);
+        CONJURE_CHECK_APPROX(editor_camera::wheel_speed(5.0f, 1.0f), 6.0f);
+        CONJURE_CHECK_APPROX(editor_camera::wheel_speed(6.0f, -1.0f), 5.0f);
+        const f32 half = editor_camera::wheel_speed(5.0f, 0.5f);
+        CONJURE_CHECK_APPROX(editor_camera::wheel_speed(half, 0.5f), 6.0f);
+        CHECK(editor_camera::wheel_speed(5.0f, 500.0f) == 5000.0f);
+        CHECK(editor_camera::wheel_speed(5.0f, -500.0f) == 0.05f);
+        CHECK(editor_camera::wheel_speed(7.0f, std::numeric_limits<f32>::infinity()) == 7.0f);
+    }
 
     TEST_CASE("editor_camera - the centre screen ray follows the forward direction") {
         editor_camera camera = {};

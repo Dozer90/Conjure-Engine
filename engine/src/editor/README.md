@@ -440,6 +440,9 @@ so `play.stop` restores it. `editor_context::selection_payload` is the one build
 `selection.get` / `set` / `clear` and every `selection.changed` (`emit_selection_changed`) start from it, so all
 of them carry `primary` as null for an empty selection, never `""`.
 
+The editor camera can turn about the eye and fly along its view or climb along world Y. A flight step uses
+unscaled seconds capped at 0.1 and normalises the combined direction. Its speed is separate from the projection.
+
 Units: `view.set_camera` / `view.get_camera` carry `fov` in degrees; `input.inject {"text"}` is UTF-8 and
 injects one text event per code point (`INVALID_ARGS` for malformed bytes).
 
