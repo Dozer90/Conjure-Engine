@@ -8,7 +8,9 @@
 #include "conjure/scripting/scripting_error.h"
 
 #include <limits>
+#include <string>
 #include <utility>
+#include <vector>
 
 using namespace conjure;
 using namespace conjure::scripting;
@@ -130,6 +132,35 @@ TEST_SUITE("scripting/script_class_registry") {
         CHECK_FALSE(many.defaultValue.root()[1].is_integer());
         const auto &count = CONJURE_REQUIRE_NOT_NULL(type.find_field("count"));
         CHECK(count.defaultValue.root().is_integer());
+    }
+
+    TEST_CASE("script_class_registry - #432 fields_in_order is the order the fields were staged in") {
+        script_class_registry registry = {};
+        const std::vector<std::string> names = {"zeta", "alpha", "mid", "omega", "beta"};
+        registry.begin_staging();
+        script_class_info info = {};
+        info.fullName = "Game.Ordered";
+        info.hash = hash_of(info.fullName);
+        SUBCASE("one by one") {
+            CONJURE_REQUIRE_OK(registry.stage_class(info));
+            for (const std::string &name : names) {
+                CONJURE_REQUIRE_OK(registry.stage_field(info.hash, make_field(name, script_field_kind::FLOAT)));
+            }
+        }
+        SUBCASE("with the class") {
+            for (const std::string &name : names) {
+                info.fields.push_back(make_field(name, script_field_kind::FLOAT));
+            }
+            CONJURE_REQUIRE_OK(registry.stage_class(info));
+        }
+        registry.commit_staging();
+        const script_class_info &type = CONJURE_REQUIRE_NOT_NULL(registry.find(info.hash));
+        std::vector<std::string> ordered = {};
+        for (const script_field_info *field : type.fields_in_order()) {
+            ordered.push_back(field->name);
+            CHECK(type.find_field(field->name) == field);
+        }
+        CHECK(ordered == names);
     }
 
     TEST_CASE("script_class_registry - fields are sorted by hash after commit") {

@@ -2402,7 +2402,8 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         const u64 revision = editor.context().revision();
         draw(editor, panel, scope);
         draw(editor, panel, scope);
-        const std::vector<std::string> listed = {"Title", "TurnDegreesPerSecond", "Width"};
+        // In the order of the code (#432).
+        const std::vector<std::string> listed = {"Width", "TurnDegreesPerSecond", "Title"};
         CHECK(script_row_names(SCRIPT_SECTION) == listed);
         CHECK_FALSE(label_shown("No fields."));
         CHECK_FALSE(label_shown("Not compiled yet"));
@@ -2507,6 +2508,54 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         CHECK(own_fields(editor, guid).root()["Steps"].as_i64() == 8);
     }
 
+    TEST_CASE("inspector_panel - #432 a script's rows are in the order of its code, values the class lost after them") {
+        using kind = scripting::script_field_kind;
+        editor_test::headless_editor editor = {};
+        const auto load = [&editor](std::initializer_list<declared_field> fields) {
+            load_script_classes(editor, {declared_class("Game.Ordered", fields)});
+        };
+        load({{"Zoom", kind::INT32}, {"Old", kind::INT32}, {"Gone", kind::INT32}, {"Angle", kind::INT32}});
+        const std::string guid = editor.create_entity("Ordered");
+        // The entity holds values in an order of their own.
+        (void) editor.ok("script.attach", core::json::object({
+          {"entity", guid},
+          {"className", "Game.Ordered"},
+          {"fields", core::json::object({{"Old", 1}, {"Gone", 2}, {"Angle", 3}, {"Zoom", 4}})},
+        }));
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        using names = std::vector<std::string>;
+        CHECK(script_row_names(SCRIPT_SECTION) == names{"Zoom", "Old", "Gone", "Angle"});
+        const auto held_names = [&] {
+            const core::json::document own = own_fields(editor, guid);
+            names held = {};
+            for (const core::json::member member : own.root().members()) {
+                held.emplace_back(member.key);
+            }
+            return held;
+        };
+        const names before = held_names();
+        REQUIRE(before.size() == 4);
+        // Two fields leave the class and one is hidden; the code is rearranged as well.
+        load({
+          {"Middle", kind::INT32}, {"Zoom", kind::INT32}, {"Secret", kind::INT32, "0", true}, {"Angle", kind::INT32},
+        });
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        CHECK(script_row_names(SCRIPT_SECTION) == names{"Middle", "Zoom", "Angle", "Gone", "Old"});
+        // What the entity holds keeps its own order, so the scene file does not change.
+        CHECK(held_names() == before);
+        const u32 angle = number_in(SCRIPT_SECTION, "/scripts/0/fields/Angle", 0).id;
+        type_into(editor, panel, scope, angle, "7");
+        CHECK(held_names() == before);
+        CHECK(own_fields(editor, guid).root()["Angle"].as_i64() == 7);
+    }
+
     TEST_CASE("regression - #421 a script's unset fields follow the code after a compile, its own values stay") {
         using kind = scripting::script_field_kind;
         editor_test::headless_editor editor = {};
@@ -2540,7 +2589,7 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         })});
         draw(editor, panel, scope);
         draw(editor, panel, scope);
-        CHECK(script_row_names(SCRIPT_SECTION) == std::vector<std::string>{"Added", "Speed", "Steps"});
+        CHECK(script_row_names(SCRIPT_SECTION) == std::vector<std::string>{"Speed", "Steps", "Added"});
         CHECK(shown("Speed") == "8");
         CHECK(shown("Steps") == "4");
         CHECK(shown("Added") == "1");
@@ -2584,7 +2633,7 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         })});
         draw(editor, panel, scope);
         draw(editor, panel, scope);
-        CHECK(script_row_names(SCRIPT_SECTION) == std::vector<std::string>{"count", "speed"});
+        CHECK(script_row_names(SCRIPT_SECTION) == std::vector<std::string>{"speed", "count"});
         CHECK(text_of(*section_of(SCRIPT_SECTION)) == "Gone");
         CHECK_FALSE(label_shown("Not compiled yet"));
         // Shutdown also drops the class. No file ever declared it.
