@@ -48,15 +48,23 @@ class CONJURE_API imgui_layer final : public layer
 <table class="variable-table">
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
+<tr><td>private</td><td><code class="signature">mButtonsDown</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mClipboard</code></td><td><code class="signature">std::string</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mContext</code></td><td><code class="signature"><a href="../imgui-layer.html">ImGuiContext</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mFocused</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFrameOpen</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mGamePicture</code></td><td><code class="signature"><a href="../../core/math/rect/rect.html">math::rect</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mGameWindow</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mGesture</code></td><td><code class="signature"><a href="../imgui-layer.html#symbol-imgui-layer-mouse-gesture">mouse_gesture</a></code></td><td><code class="signature">mouse_<wbr>gesture::<wbr>EDITOR</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Had<wbr>Game<wbr>Window</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mHasPointer</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mHeld</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="../../platform/event.html#symbol-event">platform::<wbr>event</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mHidCursor</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mMovePassed</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Pointer<wbr>Moved</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mPointerX</code></td><td><code class="signature"><a href="../../core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">0.0</span>f</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mPointerY</code></td><td><code class="signature"><a href="../../core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">0.0</span>f</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Sent<wbr>Game<wbr>Leave</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mStats</code></td><td><code class="signature"><a href="imgui-layer-stats.html">imgui_layer_stats</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mWindow</code></td><td><code class="signature"><a href="../../platform/window/window.html">platform::window</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 </tbody>
@@ -104,7 +112,7 @@ class CONJURE_API imgui_layer final : public layer
     <a href="../engine-context/engine-context.html">engine_context</a> &amp;context,
     <span class="k">const</span> <a href="../../platform/event.html#symbol-event">platform::event</a> &amp;event) <span class="k">override</span>;</code></pre></div>
 
-<p>Forwards keys, text, mouse, scroll and focus to the ImGui IO. Mouse events are consumed while ImGui wants the mouse, key and text events while it wants the keyboard; key and mouse-button releases and window events are never consumed, so nothing pressed before ImGui took capture stays down in the engine&#x27;s input state. A button press that arrives with a pointer jump ImGui has not applied yet (a pen, a touch screen or a remote desktop moves and presses in one message pump) is held back from ImGui, with every event behind it in order, until a frame opens with that jump applied: ImGui hovers the item under the pointer for one frame before the press, as items that allow overlap need. The engine&#x27;s own input still gets every event at once. While the window&#x27;s cursor mode is <code>DISABLED</code> and ImGui does not want the mouse, ImGui gets no move, press or scroll: the hidden pointer&#x27;s position is no place on the screen, and stays for ImGui where the game took it.</p>
+<p>Forwards keys, text, mouse, scroll and focus to the ImGui IO. Mouse events are consumed while ImGui wants the mouse, except as <code>set_game_mouse_area</code> describes. Key and text events are consumed while it wants the keyboard. Key and mouse-button releases and window events are never consumed, so nothing pressed before ImGui took capture stays down in the engine&#x27;s input state. A button press that arrives with a pointer jump ImGui has not applied yet (a pen, a touch screen or a remote desktop moves and presses in one message pump) is held back from ImGui, with every event behind it in order, until a frame opens with that jump applied: ImGui hovers the item under the pointer for one frame before the press, as items that allow overlap need. The engine&#x27;s own input still gets every event at once. While the window&#x27;s cursor mode is <code>DISABLED</code> and ImGui does not want the mouse, ImGui gets no move, press or scroll: the hidden pointer&#x27;s position is no place on the screen, and stays for ImGui where the game took it.</p>
 
 #### `on_frame_begin` {#function-on-frame-begin}
 
@@ -127,9 +135,23 @@ class CONJURE_API imgui_layer final : public layer
 
 <p>Writes the platform clipboard (ImGui&#x27;s copy path).</p>
 
+#### `set_game_mouse_area` {#function-set-game-mouse-area}
+
+<div class="function-declaration" id="function-set-game-mouse-area-1"><pre><code><span class="k">void</span> set_game_mouse_area(
+    <span class="k">const</span> <a href="../../core/math/rect/rect.html">math::rect</a> &amp;picture) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>During drawing, registers the current window&#x27;s game picture in window coordinates for the next pump. A normal pointer can move and press there before ImGui recognises the hover. An editor window in front still takes the press even if ImGui just gave up capture. The host renews this every frame while playing. Losing the picture cancels an armed UI press.</p>
+
 #### `stats` {#function-stats}
 
 <div class="function-declaration" id="function-stats-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> <a href="imgui-layer-stats.html">imgui_layer_stats</a> &amp;stats() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+### Private
+
+#### `game_takes_mouse` {#function-game-takes-mouse}
+
+<div class="function-declaration" id="function-game-takes-mouse-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> game_takes_mouse(
+    <span class="k">bool</span> press) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 <!-- doc-content:notes:start -->
 

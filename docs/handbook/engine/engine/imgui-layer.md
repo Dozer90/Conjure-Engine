@@ -25,6 +25,18 @@ kind: header
 |---|---|
 | [`imgui_layer`](imgui-layer/imgui-layer.md) |  |
 
+## Enumerations
+
+### `imgui_layer::mouse_gesture` {#symbol-imgui-layer-mouse-gesture}
+
+```cpp
+enum class mouse_gesture : u8 {
+    EDITOR,
+    GAME,
+    CANCELLED
+};
+```
+
 ## Forward Declarations
 
 ### `ImGuiContext` {#symbol-imguicontext}

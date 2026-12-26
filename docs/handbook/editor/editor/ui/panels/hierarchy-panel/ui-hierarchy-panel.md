@@ -157,6 +157,11 @@ class CONJURE_API hierarchy_panel final : public editor_panel
 
 ### Private
 
+#### `add_entity` {#function-add-entity}
+
+<div class="function-declaration" id="function-add-entity-1"><pre><code><span class="k">void</span> add_entity(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
 #### `apply_drop` {#function-apply-drop}
 
 <div class="function-declaration" id="function-apply-drop-1"><pre><code><span class="k">void</span> apply_drop(

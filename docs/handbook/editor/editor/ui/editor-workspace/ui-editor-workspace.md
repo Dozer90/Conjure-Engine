@@ -693,7 +693,8 @@ class CONJURE_API editor_workspace
 #### `handle_global_shortcuts` {#function-handle-global-shortcuts}
 
 <div class="function-declaration" id="function-handle-global-shortcuts-1"><pre><code><span class="k">void</span> handle_global_shortcuts(
-    <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+    <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <span class="k">bool</span> modalAtStart);</code></pre></div>
 
 #### `hide_requested_panels` {#function-hide-requested-panels}
 
