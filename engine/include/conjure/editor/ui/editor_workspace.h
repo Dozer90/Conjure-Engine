@@ -55,7 +55,7 @@
 // editor.layout.reset rebuild that default.
 //
 // The global shortcuts (Ctrl+Z, Ctrl+Y, Ctrl+S, F5, Shift+F5) are handled here, so they work whichever panels are open;
-// they wait while one of the workspace's dialogs is up. What stops a running project.export (opening or creating a
+// they wait while any modal dialog is up. What stops a running project.export (opening or creating a
 // project, Quit, closing the window) asks about that first: "An export is running. Stop it?". Opening a project,
 // opening a scene, New scene, Quit and closing the window (request_close) ask first while the scene has unsaved changes
 // (Save, Discard, Cancel): "The scene '<path>' has unsaved changes. Do you wish to save before <action>?", where
@@ -818,7 +818,7 @@ namespace conjure::editor::ui {
             static void mark_layout_changed() noexcept;
 
             // editor_workspace_menus.cpp
-            void handle_global_shortcuts(editor_context &context);
+            void handle_global_shortcuts(editor_context &context, bool modalAtStart);
             void draw_save_as_modal(editor_context &context);
             void draw_menu_bar(editor_context &context);
             void draw_file_menu(editor_context &context);

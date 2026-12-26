@@ -655,10 +655,11 @@ Inspector and workspace tests under `tests/editor/`.
 `editor_layer` attaches between two engine frames, so `on_attach` loads the project's layout with no ImGui frame open,
 then registers itself as the context's `editor_ui_host`; `on_detach` saves the layout unless the context moved on to
 another project. `editor_workspace::draw` builds the default layout with DockBuilder when the layout file has none,
-submits the dockspace, the menu bar, the toolbar and the status bar (both `kit::viewport_bar`s), the shortcuts, the
-panels (by index: a panel may open another), the dialogs and the two questions the context holds, paints the dock
-chrome, and writes `project://.conjure/editor_layout.ini` when ImGui asks (`io.IniFilename` stays null). Without a
-project the start screen replaces the dockspace.
+submits the dockspace, the menu bar, the toolbar and the status bar (both `kit::viewport_bar`s), the panels (by index,
+as a panel may open another), the shortcuts, the dialogs and the two questions the context holds, paints the dock
+chrome, and writes `project://.conjure/editor_layout.ini` when ImGui asks (`io.IniFilename` stays null). A modal dialog
+blocks all five global shortcuts, including on the frames when a panel opens or closes it. Without a project the start
+screen replaces the dockspace.
 
 Only the Scene panel supplies a `selection_outline` with its picture. Each outermost selected entity and
 its active descendants share a group. The panel resolves their membership again on every update and reuses

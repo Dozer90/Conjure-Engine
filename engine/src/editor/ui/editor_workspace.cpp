@@ -289,12 +289,13 @@ namespace conjure::editor::ui {
             ++mDefaultLayoutsBuilt;
             built = true;
         }
+        // A panel can open or answer a question while it draws. Keep the closing frame for the dialog too.
+        const bool modalAtStart = kit::any_modal_open();
         submit_dockspace();
         // The bars after the dockspace: each side bar reserves its strip of the work area from the next frame on.
         draw_menu_bar(context);
         mToolbar.draw(context, scene_gizmo());
         mStatusBar.draw(context);
-        handle_global_shortcuts(context);
         // Files dropped on the window go to the Assets panel, which imports them if they were dropped on it.
         const bool dropOffered = offer_drop_if_placed();
         // By index, never by iterator: a panel may open another one while it draws (open_panel appends).
@@ -306,6 +307,7 @@ namespace conjure::editor::ui {
         }
         // A scene the Assets panel opened goes through the unsaved-changes question, as File > Open scene does.
         take_asset_scene_request(context);
+        handle_global_shortcuts(context, modalAtStart);
         // A Persist row that selected its entity brings the Inspector forward and sends it to the pin (editor UX round
         // 2, item 16); a new pin brings the Persist panel forward without the focus.
         take_persist_go_to();

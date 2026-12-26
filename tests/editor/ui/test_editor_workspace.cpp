@@ -28,6 +28,7 @@
 #include "conjure/editor/editor_command.h"
 #include "conjure/editor/editor_context.h"
 #include "conjure/editor/event_broadcaster.h"
+#include "conjure/editor/kit/fields.h"
 #include "conjure/editor/kit/kit_context.h"
 #include "conjure/editor/kit/paint.h"
 #include "conjure/editor/kit/popups.h"
@@ -672,6 +673,44 @@ namespace {
                 (void) mWorkspace->open_panel("history");
                 (void) mWorkspace->open_panel("profiler");
                 (void) mWorkspace->open_panel("ai_session");
+            }
+    };
+
+    /// <summary>
+    /// A panel that can open its own question in exactly the frame a shortcut arrives.
+    /// </summary>
+    class question_panel final : public editor_panel {
+        public:
+            bool mAsk = false;
+            bool mWithField = false;
+            bool mVisible = false;
+            std::string mText = {};
+            kit::dialog_choice mAnswer = kit::dialog_choice::NONE;
+
+        public:
+            question_panel() :
+                editor_panel("Question") {}
+
+            ~question_panel() override = default;
+
+        public:
+            void draw_contents(editor_context &, kit::panel_shell &) override {
+                if (mAsk) {
+                    kit::open_popup("question");
+                    mAsk = false;
+                }
+                kit::modal_dialog dialog("question", {.title = "Question"});
+                mVisible = dialog.open();
+                if (!mVisible) {
+                    return;
+                }
+                if (mWithField) {
+                    (void) kit::text_field("word", mText, {.takeFocus = dialog.appearing(), .live = true});
+                }
+                mAnswer = dialog.buttons({.confirm = "OK", .cancel = "Cancel"});
+                if (mAnswer != kit::dialog_choice::NONE) {
+                    dialog.close();
+                }
             }
     };
 
@@ -2331,6 +2370,102 @@ TEST_SUITE("editor/ui/editor_workspace") {
         io.AddKeyEvent(ImGuiMod_Shift, false);
         draw_frame(editor, workspace, scope);
         CHECK(editor.context().play().state() == play_state::EDITING);
+    }
+
+    TEST_CASE("regression - #371 a panel dialog keeps global shortcuts out of the scene until the next frame") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        const core::uuid guid = *core::uuid::parse(editor.create_entity("Unsaved"));
+        editor_workspace workspace = {};
+        workspace.create_default_panels(editor.context());
+        panel_descriptor descriptor = {};
+        descriptor.name = "question";
+        descriptor.title = "Question";
+        descriptor.create = [] { return std::make_unique<question_panel>(); };
+        workspace.panels().add(std::move(descriptor));
+        REQUIRE(workspace.open_panel("question"));
+        auto &panel = CONJURE_REQUIRE_NOT_NULL(dynamic_cast<question_panel *>(workspace.find_panel("question")));
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        const auto draw = [&] { draw_frame(editor, workspace, scope); };
+        ImGuiIO &io = ImGui::GetIO();
+        const auto press = [&](ImGuiKey key, ImGuiKey modifier = ImGuiKey_None) {
+            if (modifier != ImGuiKey_None) {
+                io.AddKeyEvent(modifier, true);
+            }
+            io.AddKeyEvent(key, true);
+            draw();
+            io.AddKeyEvent(key, false);
+            if (modifier != ImGuiKey_None) {
+                io.AddKeyEvent(modifier, false);
+            }
+            draw();
+        };
+        draw();
+        draw();
+        panel.mAsk = true;
+        SUBCASE("the panel opens its question in the frame of F5") {
+            press(ImGuiKey_F5);
+            REQUIRE(panel.mVisible);
+            CHECK(editor.context().play().is_editing());
+        }
+        SUBCASE("Undo and Save wait, then Escape cancels without spending the next frame's Undo") {
+            draw();
+            draw();
+            REQUIRE(panel.mVisible);
+            REQUIRE(editor.context().undo().can_undo());
+            REQUIRE(editor.context().scene_dirty());
+            press(ImGuiKey_S, shortcut_modifier());
+            CHECK(editor.context().scene_dirty());
+            press(ImGuiKey_Z, shortcut_modifier());
+            CHECK_FALSE(editor.scene().find_guid(guid).is_null());
+            io.AddKeyEvent(ImGuiKey_Escape, true);
+            io.AddKeyEvent(ImGuiKey_F5, true);
+            draw();
+            CHECK(panel.mAnswer == kit::dialog_choice::CANCEL);
+            CHECK(editor.context().play().is_editing());
+            io.AddKeyEvent(ImGuiKey_Escape, false);
+            io.AddKeyEvent(ImGuiKey_F5, false);
+            press(ImGuiKey_Z, shortcut_modifier());
+            CHECK(editor.scene().find_guid(guid).is_null());
+        }
+        SUBCASE("Redo waits and Enter confirms") {
+            (void) editor.ok("history.undo");
+            draw();
+            draw();
+            REQUIRE(panel.mVisible);
+            REQUIRE(editor.context().undo().can_redo());
+            press(ImGuiKey_Y, shortcut_modifier());
+            CHECK(editor.scene().find_guid(guid).is_null());
+            press(ImGuiKey_Enter);
+            CHECK(panel.mAnswer == kit::dialog_choice::CONFIRM);
+            CHECK_FALSE(panel.mVisible);
+            press(ImGuiKey_Y, shortcut_modifier());
+            CHECK_FALSE(editor.scene().find_guid(guid).is_null());
+        }
+        SUBCASE("neither Resume nor Stop runs behind the question") {
+            (void) editor.ok("play.start");
+            (void) editor.ok("play.pause");
+            draw();
+            draw();
+            REQUIRE(panel.mVisible);
+            press(ImGuiKey_F5);
+            CHECK(editor.context().play().state() == play_state::PAUSED);
+            press(ImGuiKey_F5, ImGuiMod_Shift);
+            CHECK(editor.context().play().state() == play_state::PAUSED);
+        }
+        SUBCASE("the field keeps its own Undo") {
+            panel.mWithField = true;
+            draw();
+            draw();
+            REQUIRE(panel.mVisible);
+            io.AddInputCharactersUTF8("x");
+            draw();
+            REQUIRE(panel.mText == "x");
+            press(ImGuiKey_Z, shortcut_modifier());
+            CHECK(panel.mText.empty());
+            CHECK_FALSE(editor.scene().find_guid(guid).is_null());
+        }
     }
 
     TEST_CASE("editor_workspace - Play > Play starts the scene and resumes a paused game, as F5 and the toolbar do") {

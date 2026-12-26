@@ -863,7 +863,7 @@ namespace conjure::editor::ui {
     /*===========================================================================*/
     // Shortcuts and Save scene as
 
-    void editor_workspace::handle_global_shortcuts(editor_context &context) {
+    void editor_workspace::handle_global_shortcuts(editor_context &context, bool modalAtStart) {
         const play_state state = context.play().state();
         const bool hasScene = context.has_scene();
         const bool undoFrozen = context.undo().frozen();
@@ -876,9 +876,11 @@ namespace conjure::editor::ui {
         const bool savePressed = kit::shortcut(key::S, key_modifier_flags::CONTROL, GLOBAL);
         const bool playPressed = kit::shortcut(key::F5, key_modifier_flags::NONE, GLOBAL);
         const bool stopPressed = kit::shortcut(key::F5, key_modifier_flags::SHIFT, GLOBAL);
-        // A modal popup does not block global routes, so the shortcuts wait while one of the workspace's dialogs is
-        // up, or a question of the context's (the trust question, D27): nothing changes the scene, saves it or starts
-        // play behind a question the user has not answered.
+        // ImGui routes global shortcuts through modal popups. A panel's question owns its opening frame too.
+        if (modalAtStart || kit::any_modal_open()) {
+            return;
+        }
+        // A workspace or context question can already be pending before its popup opens.
         if (mDialog != dialog_kind::NONE || mSaveAsPending || asks_person(context)) {
             return;
         }
@@ -901,10 +903,8 @@ namespace conjure::editor::ui {
         if (savePressed && hasScene) {
             request_save_scene(context);
         }
-        // A panel's own question may be up, a drop's or a delete's. Behind it a Play that waits for imports would show
-        // no dialog, and start while the question is open.
         const menu_command *play = play_action(state, hasScene);
-        if (playPressed && play != nullptr && !kit::any_modal_open()) {
+        if (playPressed && play != nullptr) {
             fire_menu_item(context, *play);
         }
         if (stopPressed && state != play_state::EDITING) {
