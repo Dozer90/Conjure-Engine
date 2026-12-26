@@ -2358,6 +2358,246 @@ TEST_SUITE("editor/commands_script") {
         check(0);
     }
 
+    TEST_CASE("regression - #429 Locate checks a Missing Script's old numbers against the renamed class") {
+        editor_test::headless_editor editor = {};
+        const auto holder = editor.create_entity("Holder");
+        const auto target = editor.create_entity("Target");
+        const auto entity_of = [&editor](const std::string &guid) {
+            return editor.scene().find_guid(core::uuid::parse(guid).value());
+        };
+        auto &runtime = CONJURE_REQUIRE_NOT_NULL(editor.context().scripting());
+        REQUIRE(runtime.backend() == scripting::script_backend::NULL_HOST);
+        const u64 old = entity_of(target).to_u64();
+        const auto fields = core::json::object({
+          {"Target", old}, {"Others", core::json::array({old, old})}, {"Unknown", old}
+        });
+        REQUIRE(runtime.add_script(entity_of(holder), "Game.Old", fields.root()).is_valid());
+        // Locate can give this entry the class of a neighbour that also has a pending check.
+        const auto neighbour = core::json::object({{"Target", entity_of(holder).to_u64()}});
+        REQUIRE(runtime.add_script(entity_of(holder), "Game.Follower", neighbour.root()).is_valid());
+        (void) editor.ok("scene.save");
+        (void) editor.ok("scene.open", core::json::object({{"path", "scenes/test"}}));
+        const u64 edited = entity_of(target).to_u64();
+        REQUIRE(edited != old);
+        (void) editor.ok("component.set", core::json::object({
+          {"entity", holder}, {"path", "script.scripts[0].fields.Others[1]"}, {"value", edited},
+        }));
+        const auto locate = [&]() {
+            const auto result = editor.ok("script.relink", core::json::object({
+              {"from", "Game.Old"}, {"to", "Game.Follower"}
+            }));
+            REQUIRE(result.root()["changed"].as_u64() == 1);
+        };
+        auto &host = static_cast<scripting::null_script_host &>(runtime.host());
+        host.add_fake_class(follower_class());
+        SUBCASE("Locate finds the new class already loaded") {
+            CONJURE_REQUIRE_OK(runtime.load_game_assembly({}));
+            locate();
+        }
+        SUBCASE("the renamed class first loads after Locate") {
+            locate();
+            const auto waiting = runtime.serialize_entity_scripts(entity_of(holder));
+            CONJURE_REQUIRE_OK(waiting);
+            REQUIRE(waiting->root()["scripts"][0]["fields"]["Target"].as_u64() == old);
+            CONJURE_REQUIRE_OK(runtime.load_game_assembly({}));
+        }
+        const auto scripts = runtime.serialize_entity_scripts(entity_of(holder));
+        CONJURE_REQUIRE_OK(scripts);
+        const auto entries = scripts->root()["scripts"];
+        REQUIRE(entries.size() == 2);
+        CHECK(entries[0]["class"].as_string() == "Game.Follower");
+        const auto stored = entries[0]["fields"];
+        REQUIRE(stored["Target"].is_integer());
+        CHECK(stored["Target"].as_u64() == ecs::NULL_ENTITY.to_u64());
+        REQUIRE(stored["Others"].size() == 2);
+        CHECK(stored["Others"][0].as_u64() == ecs::NULL_ENTITY.to_u64());
+        CHECK(stored["Others"][1].as_u64() == edited);
+        CHECK(stored["Unknown"].as_u64() == old);
+        REQUIRE(entries[1]["fields"]["Target"].is_integer());
+        CHECK(entries[1]["fields"]["Target"].as_u64() == ecs::NULL_ENTITY.to_u64());
+    }
+
+    TEST_CASE("regression - #429 component commands mark Missing Script references before saving") {
+        editor_test::headless_editor editor = {};
+        const auto holder = editor.create_entity("Holder");
+        const auto target = editor.create_entity("Target");
+        const auto entity_of = [&editor](const std::string &guid) {
+            return editor.scene().find_guid(core::uuid::parse(guid).value());
+        };
+        auto &runtime = CONJURE_REQUIRE_NOT_NULL(editor.context().scripting());
+        REQUIRE(runtime.backend() == scripting::script_backend::NULL_HOST);
+        const auto first = entity_of(target).to_u64();
+        const auto ref = [&target](std::string_view pointer) {
+            return core::json::object({{"pointer", pointer}, {"guid", target}});
+        };
+        const auto value = core::json::document::parse(
+          R"({"scripts":[{"class":"Game.Other","fields":{"Target":7}},{"class":"Game.Follower",)"
+          R"("fields":{"Target":11,"Others":[0,0],"a/b~":0,"Unknown":9}}]})"
+        );
+        CONJURE_REQUIRE_OK(value);
+        auto partial = value.value();
+        REQUIRE(partial.set_pointer("/scripts/1/fields/Others/1", 12));
+        CHECK(editor.fail("component.add", core::json::object({
+          {"entity", holder}, {"type", "script"}, {"value", partial},
+          {"entityRefs", core::json::array({ref("/scripts/1/fields/Others/0")})},
+        })) == protocol_error_code::INVALID_ARGS);
+        const auto added = editor.ok("component.add", core::json::object({
+          {"entity", holder}, {"type", "script"}, {"value", value.value()},
+          {"entityRefs", core::json::array({
+            ref("/scripts/1/fields/Others/0"),
+            core::json::object({{"pointer", "/scripts/1/fields/Others/1"}, {"guid", nullptr}}),
+            ref("/scripts/1/fields/a~1b~0"),
+          })},
+        }));
+        const auto entries = added.root()["value"]["scripts"];
+        REQUIRE(entries.size() == 2);
+        CHECK_FALSE(entries[0]["entityFields"].is_valid());
+        REQUIRE(entries[1]["entityFields"].size() == 2);
+        CHECK(entries[1]["entityFields"][0].as_string() == "Others");
+        CHECK(entries[1]["entityFields"][1].as_string() == "a/b~");
+        const auto edited = editor.ok("component.set", core::json::object({
+          {"entity", holder}, {"path", "script.scripts[1].fields.Target"}, {"value", 0},
+          {"entityRefs", core::json::array({ref("")})},
+        }));
+        CHECK(edited.root()["previous"].as_u64() == 11);
+        (void) editor.ok("history.undo");
+        const auto undone = runtime.serialize_entity_scripts(entity_of(holder));
+        CONJURE_REQUIRE_OK(undone);
+        CHECK(undone->root()["scripts"][1]["fields"]["Target"].as_u64() == 11);
+        CHECK(undone->root()["scripts"][1]["entityFields"].size() == 2);
+        (void) editor.ok("history.redo");
+        const auto marked = runtime.serialize_entity_scripts(entity_of(holder));
+        CONJURE_REQUIRE_OK(marked);
+        const auto names = marked->root()["scripts"][1]["entityFields"];
+        REQUIRE(names.size() == 3);
+        CHECK(names[1].as_string() == "Target");
+        (void) editor.ok("scene.save");
+        (void) editor.ok("scene.open", core::json::object({{"path", "scenes/test"}}));
+        const auto reopened = entity_of(target).to_u64();
+        REQUIRE(reopened != first);
+        REQUIRE(reopened != ecs::NULL_ENTITY.to_u64());
+        auto &host = static_cast<scripting::null_script_host &>(runtime.host());
+        host.add_fake_class(follower_class());
+        CONJURE_REQUIRE_OK(runtime.load_game_assembly({}));
+        const auto scripts = runtime.serialize_entity_scripts(entity_of(holder));
+        CONJURE_REQUIRE_OK(scripts);
+        CHECK(scripts->root()["scripts"][0]["fields"]["Target"].as_u64() == 7);
+        const auto stored = scripts->root()["scripts"][1]["fields"];
+        CHECK(stored["Target"].as_u64() == reopened);
+        CHECK(stored["Others"][0].as_u64() == reopened);
+        CHECK(stored["Others"][1].as_u64() == ecs::NULL_ENTITY.to_u64());
+        CHECK(stored["a/b~"].as_u64() == reopened);
+        CHECK(stored["Unknown"].as_u64() == 9);
+    }
+
+    TEST_CASE("regression - #429 only an unnamed integer zero can share a new Missing Script list mark") {
+        editor_test::headless_editor editor = {};
+        const auto holder = editor.create_entity("Holder");
+        const auto target = editor.create_entity("Target");
+        const auto get = core::json::object({{"entity", holder}, {"path", "script"}});
+        const auto refs = [&target](std::string_view pointer) {
+            return core::json::array({core::json::object({{"pointer", pointer}, {"guid", target}})});
+        };
+        const auto script = [](i32 other) {
+            const auto fields = core::json::object({{"Others", core::json::array({0, other})}});
+            const auto entry = core::json::object({{"class", "Game.Missing"}, {"fields", fields}});
+            return core::json::object({{"scripts", core::json::array({entry})}});
+        };
+        const auto add = [&](i32 other) {
+            return core::json::object({
+              {"entity", holder}, {"type", "script"}, {"value", script(other)},
+              {"entityRefs", refs("/scripts/0/fields/Others/0")},
+            });
+        };
+        const auto set = core::json::object({
+          {"entity", holder}, {"path", "script.scripts[0].fields.Others[0]"}, {"value", 0}, {"entityRefs", refs("")},
+        });
+        const auto &history = editor.context().undo();
+        SUBCASE("add") {
+            const u64 revision = history.revision();
+            for (const i32 other : {-1, 12}) {
+                CAPTURE(other);
+                CHECK(editor.fail("component.add", add(other)) == protocol_error_code::INVALID_ARGS);
+                CHECK(editor.fail("component.get", get) == protocol_error_code::COMPONENT_NOT_FOUND);
+                CHECK(history.revision() == revision);
+            }
+            (void) editor.ok("component.add", add(0));
+        }
+        SUBCASE("set a leaf") {
+            for (const i32 other : {-1, 12, 0}) {
+                CAPTURE(other);
+                (void) editor.ok("component.add", core::json::object({
+                  {"entity", holder}, {"type", "script"}, {"value", script(other)},
+                }));
+                if (other == 0) {
+                    (void) editor.ok("component.set", set);
+                    break;
+                }
+                const auto before = editor.ok("component.get", get);
+                const u64 revision = history.revision();
+                CHECK(editor.fail("component.set", set) == protocol_error_code::INVALID_ARGS);
+                CHECK(editor.ok("component.get", get).root()["value"] == before.root()["value"]);
+                CHECK(history.revision() == revision);
+                (void) editor.ok("component.remove", core::json::object({{"entity", holder}, {"type", "script"}}));
+            }
+        }
+        const auto after = editor.ok("component.get", get);
+        const auto entry = after.root()["value"]["scripts"][0];
+        REQUIRE(entry["entityFields"].size() == 1);
+        CHECK(entry["entityFields"][0].as_string() == "Others");
+        const auto list = entry["fields"]["Others"];
+        REQUIRE(list.size() == 2);
+        CHECK(list[0].as_u64() == editor.scene().find_guid(core::uuid::parse(target).value()).to_u64());
+        CHECK(list[1].is_integer());
+        CHECK(list[1].as_u64(1) == 0);
+    }
+
+    TEST_CASE("regression - #429 Missing Script refuses entityRefs a field mark cannot describe") {
+        editor_test::headless_editor editor = {};
+        const auto holder = editor.create_entity("Holder");
+        const auto target = editor.create_entity("Target");
+        const auto get = core::json::object({{"entity", holder}, {"path", "script"}});
+        const auto value = core::json::document::parse(
+          R"({"scripts":[{"class":"Game.Missing","fields":{"Map":{"0":0},"":0}}]})"
+        );
+        CONJURE_REQUIRE_OK(value);
+        const auto add = core::json::object({{"entity", holder}, {"type", "script"}, {"value", value.value()}});
+        const auto &history = editor.context().undo();
+        const auto refuse = [&](
+          std::string_view command,
+          core::json::document args,
+          std::string_view pointer,
+          std::string_view reason
+        ) {
+            CAPTURE(pointer);
+            const u64 revision = history.revision();
+            args.set("entityRefs", core::json::array({core::json::object({{"pointer", pointer}, {"guid", target}})}));
+            const auto response = editor.send(command, std::move(args));
+            CHECK(response.errorCode == protocol_error_code::INVALID_ARGS);
+            CHECK(response.errorMessage.find(reason) != std::string::npos);
+            CHECK(history.revision() == revision);
+        };
+        refuse("component.add", add, "/scripts/0/fields/Map/0", "Map");
+        refuse("component.add", add, "/scripts/0/fields/", "empty field name");
+        CHECK(editor.fail("component.get", get) == protocol_error_code::COMPONENT_NOT_FOUND);
+
+        // The same data remains editable as ordinary JSON without a request to store a link.
+        (void) editor.ok("component.add", add);
+        auto fields = core::json::document::from_value(value->root()["scripts"][0]["fields"]);
+        REQUIRE(fields.set_pointer("/Map/0", 17));
+        REQUIRE(fields.set_pointer("/", 23));
+        const auto set = core::json::object({
+          {"entity", holder}, {"path", "script.scripts[0].fields"}, {"value", fields},
+        });
+        const auto before = editor.ok("component.get", get);
+        refuse("component.set", set, "/Map/0", "Map");
+        refuse("component.set", set, "/", "empty field name");
+        CHECK(editor.ok("component.get", get).root()["value"] == before.root()["value"]);
+        (void) editor.ok("component.set", set);
+        const auto after = editor.ok("component.get", get);
+        CHECK(after.root()["value"]["scripts"][0]["fields"] == fields.root());
+    }
+
     TEST_CASE("regression - #429 a legacy prefab script is clean on placement and after Revert") {
         editor_test::headless_editor editor = {};
         const auto entity_of = [&editor](const std::string &guid) {
