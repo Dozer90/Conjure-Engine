@@ -81,6 +81,14 @@ How the editor session presents itself, fixed for the context&#x27;s lifetime (<
 
 ## Type Aliases
 
+### `editor_context::pending_import_query` {#symbol-editor-context-pending-import-query}
+
+```cpp
+using pending_import_query = std::function<std::string(editor_context &)>;
+```
+
+The workspace&#x27;s list of source files whose import settings would be lost on project departure.
+
 ### `editor_context::response_sink` {#symbol-editor-context-response-sink}
 
 ```cpp

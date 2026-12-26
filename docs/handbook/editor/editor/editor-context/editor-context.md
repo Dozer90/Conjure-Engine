@@ -79,6 +79,7 @@ class CONJURE_API editor_context
 <tr><td>private</td><td><code class="signature">m<wbr>Module<wbr>Consumer</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../editor-module-consumer/editor-module-consumer.html">editor_<wbr>module_<wbr>consumer</a>&gt;</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Notified<wbr>Theme<wbr>Revision</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Opened<wbr>Render<wbr>Defaults</code></td><td><code class="signature"><a href="../../../engine/core/json/document/json-document.html">core::json::document</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Pending<wbr>Import<wbr>Query</code></td><td><code class="signature">std::<wbr>weak_<wbr>ptr&lt;<wbr><a href="../editor-context.html#symbol-editor-context-pending-import-query">pending_<wbr>import_<wbr>query</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mPlay</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../play-controller/play-controller.html">play_<wbr>controller</a>&gt;</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Prebuilt<wbr>Managed<wbr>Directory</code></td><td><code class="signature">std::filesystem::path</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mProject</code></td><td><code class="signature">std::<wbr>optional&lt;<wbr><a href="../../../engine/engine/project/project.html">engine::<wbr>project</a>&gt;</code></td><td><code class="signature">std::nullopt</code></td><td></td></tr>
@@ -456,6 +457,12 @@ class CONJURE_API editor_context
 
 <p>The <code>project.json</code> &quot;<code>rendering.defaults</code>&quot; the project held when the engine opened it (at startup and after <code>project.open</code>&#x27;s restart, which also clears the history), as the project parsed it (a legacy <code>rendering.anti_aliasing</code> already moved in); a <code>null</code> document without a project or without the key. In a build with the renderer, the defaults whose problems a replace (an undo) of <code>project.set_settings</code> may put back: every accepted edit since opening has problem paths among these. <code>project.set_settings</code> checks nothing without the renderer or while <code>engine_context::renderDefaults</code> is <code>null</code>, so there a later save may hold invalid values too.</p>
 
+#### `pending_import_files` {#function-pending-import-files}
+
+<div class="function-declaration" id="function-pending-import-files-1"><pre><code>[[<span class="na">nodiscard</span>]] std::string pending_import_files();</code></pre></div>
+
+<p>Files with unapplied import settings, empty without a workspace. May reconcile outside edits.</p>
+
 #### `physics` {#function-physics}
 
 <div class="function-declaration" id="function-physics-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/physics/physics-world/physics-world.html">physics::physics_world</a> *physics() <span class="k">noexcept</span>;</code></pre></div>
@@ -667,6 +674,13 @@ class CONJURE_API editor_context
     std::string configuration);</code></pre></div>
 
 <p>Records the configuration of a <code>script.compile</code> that succeeded (<code>compile_task</code> calls it); <code><a href="#function-rebind-1">rebind</a>()</code> resets it to &quot;Debug&quot;.</p>
+
+#### `set_pending_import_query` {#function-set-pending-import-query}
+
+<div class="function-declaration" id="function-set-pending-import-query-1"><pre><code><span class="k">void</span> set_pending_import_query(
+    <span class="k">const</span> std::shared_ptr&lt;<a href="../editor-context.html#symbol-editor-context-pending-import-query">pending_import_query</a>&gt; &amp;query) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Register the workspace&#x27;s query until that workspace goes away or the engine rebinds.</p>
 
 #### `set_prebuilt_managed_directory` {#function-set-prebuilt-managed-directory}
 

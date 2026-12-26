@@ -630,6 +630,18 @@ namespace conjure::editor::support {
         return invalid_args("the scene has unsaved changes: save it or pass discard: true");
     }
 
+    core::result<void> require_applied_imports_or_discard(const command_invocation &invocation) {
+        if (!bool_or(invocation.args, "discard", false)) {
+            const auto files = invocation.context.pending_import_files();
+            if (!files.empty()) {
+                return invalid_args(std::format(
+                  "Import settings are waiting for {}. Apply them in Properties or pass discard: true.", files
+                ));
+            }
+        }
+        return core::status::success();
+    }
+
     core::result<void> require_no_transaction(editor_context &context, std::string_view command) {
         if (!context.undo().has_open_transaction()) {
             return core::result<void>::success();

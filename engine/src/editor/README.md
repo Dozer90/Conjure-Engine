@@ -736,7 +736,11 @@ of the Apply and Revert bar below its scrolling child only while it has work. Hi
 is shown leaves the edits waiting. A project switch or quit asks once before the unsaved-scene question.
 Discard is deferred until departure, so cancelling a subsequent question leaves the waiting edits intact.
 The question and Apply skip deleted and missing files. Restoring one brings back its waiting changes.
-Focused undo takes a local edit first. Applied changes use the usual on-disk undo and Play/Stop path.
+Window > Properties follows the selected file unless locked. Edit > Undo and Ctrl+Z take a focused file's
+local edit first, remembering the focus while a menu is open. Applied changes use the usual on-disk undo
+and Play/Stop path. The workspace registers a weak query with the editor context. After the trust check,
+`project.open` and `editor.quit` refuse to lose waiting settings and list their source paths unless the
+request includes `discard: true`. Saving a scene leaves those settings waiting.
 
 The shell after editor UX round 2 (2026-12-09):
 - Title area (the kit menu bar, `editor_workspace_menus.cpp`): the project name, "/", the scene file name and, only

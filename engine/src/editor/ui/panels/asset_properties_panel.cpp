@@ -459,6 +459,13 @@ namespace conjure::editor::ui {
             return files;
         }
 
+        [[nodiscard]] std::vector<assets::asset_id> reconciled_files(editor_context &context) {
+            for (const auto &source : pending_files(context)) {
+                reconcile(context, source);
+            }
+            return pending_files(context);
+        }
+
         void forget(assets::asset_id source) {
             changes.revert(source);
             sources.erase(source);
@@ -819,10 +826,7 @@ namespace conjure::editor::ui {
     }
 
     std::string asset_properties_panel::close_question(editor_context &context) {
-        for (const auto &id : mState->pending_files(context)) {
-            mState->reconcile(context, id);
-        }
-        const auto files = mState->pending_files(context);
+        const auto files = mState->reconciled_files(context);
         if (files.empty()) {
             return {};
         }
@@ -831,6 +835,22 @@ namespace conjure::editor::ui {
             who += std::format(" and {} more file{}", files.size() - 1, files.size() == 2 ? "" : "s");
         }
         return std::format("Import settings of {} are not applied", who);
+    }
+
+    std::string asset_properties_panel::waiting_files(editor_context &context) {
+        const auto *database = context.asset_database();
+        if (database == nullptr) {
+            return {};
+        }
+        std::string names = {};
+        for (const auto &id : mState->reconciled_files(context)) {
+            if (!names.empty()) {
+                names += ", ";
+            }
+            const auto path = database->asset_path_of(id);
+            names += path ? *path : property_name(context, id);
+        }
+        return names;
     }
 
     std::string asset_properties_panel::apply_progress(editor_context &context) const {
@@ -863,11 +883,23 @@ namespace conjure::editor::ui {
     }
 
     bool asset_properties_panel::undo_focused(editor_context &context) {
-        if (!is_open() || !mState->focused) {
+        return undo_focused(context, focused());
+    }
+
+    bool asset_properties_panel::focused() const noexcept {
+        return is_open() && mState->focused;
+    }
+
+    bool asset_properties_panel::can_undo_waiting() const noexcept {
+        return is_open() && mState->sources.contains(shown());
+    }
+
+    bool asset_properties_panel::undo_focused(editor_context &context, bool hadFocus) {
+        if (!hadFocus || !can_undo_waiting()) {
             return false;
         }
         if (!mState->queued.is_null()) {
-            return mState->sources.contains(shown());
+            return true;
         }
         mState->reconcile(context, shown());
         if (!mState->changes.undo(shown())) {

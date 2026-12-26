@@ -1194,6 +1194,49 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK(workspace.find_panel("console")->is_open());
     }
 
+    TEST_CASE("editor_workspace - Window Properties starts with the file selected while the panel was closed") {
+        editor_test::headless_editor editor = {};
+        (void) editor_test::write_tiny_png(editor.project_directory() / "assets/brick.png");
+        (void) editor.ok("asset.import", core::json::object({{"source", "brick.png"}}));
+        const auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        const auto brick = database.find_by_path("assets://brick.png");
+        REQUIRE(brick.has_value());
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        auto &browser = CONJURE_REQUIRE_NOT_NULL(dynamic_cast<asset_browser_panel *>(workspace.find_panel("assets")));
+        std::optional<math::vec2> point = std::nullopt;
+        REQUIRE(editor_test::step_until([&] {
+            draw_frame(editor, workspace, scope);
+        }, [&] {
+            const auto &record = uiKit.kit().record();
+            bool settled = false;
+            point.reset();
+            for (const auto &item : record.items()) {
+                if (item.kind == kit::widget_kind::TABLE_ROW) {
+                    if (record.text_of(item).starts_with("brick.png")) {
+                        point = item.bounds.centre();
+                    }
+                    settled = settled || record.text_of(item).starts_with("prefabs");
+                }
+            }
+            return settled && point.has_value();
+        }));
+        for (const bool down : {false, true, false}) {
+            scope.set_mouse(*point, down);
+            draw_frame(editor, workspace, scope);
+        }
+        REQUIRE(browser.selected_path() == "assets://brick.png");
+        REQUIRE(workspace.find_panel("asset_properties") == nullptr);
+        click_menu(editor, workspace, scope, "Window", "asset_properties");
+        const auto &panel = CONJURE_REQUIRE_NOT_NULL(
+          dynamic_cast<asset_properties_panel *>(workspace.find_panel("asset_properties"))
+        );
+        CHECK(panel.is_open());
+        CHECK(panel.shown() == *brick);
+    }
+
     TEST_CASE("editor_workspace - Properties opens beside the Inspector only on an explicit file request") {
         editor_test::headless_editor editor = {};
         const auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
@@ -3904,6 +3947,119 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK(editor.context().engine().time().fixedStepIndex == before + 1);
         CHECK(menu_item_enabled(editor, workspace, scope, "Play", "Step"));
         (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("editor_workspace - Edit Undo remembers Properties focus while its popup takes the keyboard") {
+        editor_test::headless_editor editor = {};
+        (void) editor_test::write_tiny_png(editor.project_directory() / "assets/brick.png");
+        (void) editor.ok("asset.import", core::json::object({{"source", "brick.png"}}));
+        auto &context = editor.context();
+        const auto &database = CONJURE_REQUIRE_NOT_NULL(context.asset_database());
+        const auto brick = database.find_by_path("assets://brick.png");
+        REQUIRE(brick.has_value());
+        (void) editor.ok("history.clear");
+        bool local = true;
+        SUBCASE("the waiting edit is the only undo step") {}
+        SUBCASE("the scene has an undo step too") {
+            (void) editor.create_entity("Keep this");
+        }
+        SUBCASE("Play freezes the scene history") {
+            (void) editor.ok("play.start");
+        }
+        SUBCASE("focus moved to the Inspector") {
+            (void) editor.create_entity("Undo this");
+            local = false;
+        }
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        draw_frame(editor, workspace, scope);
+        draw_frame(editor, workspace, scope);
+        REQUIRE(workspace.show_panel("asset_properties"));
+        auto &panel = CONJURE_REQUIRE_NOT_NULL(
+          dynamic_cast<asset_properties_panel *>(workspace.find_panel("asset_properties"))
+        );
+        panel.show(*brick, true);
+        REQUIRE(panel.stage(context, "generateMips", core::json::init_value(false).to_document()));
+        for (int frame = 0; frame < 5; ++frame) {
+            draw_frame(editor, workspace, scope);
+        }
+        REQUIRE_FALSE(panel.close_question(context).empty());
+        if (!local) {
+            REQUIRE(workspace.show_panel("inspector"));
+            for (int frame = 0; frame < 5; ++frame) {
+                draw_frame(editor, workspace, scope);
+            }
+        }
+        click_menu(editor, workspace, scope, "Edit", "Undo");
+        CHECK(panel.close_question(context).empty() == local);
+        CHECK(context.undo().can_redo() == !local);
+        if (!context.play().is_editing()) {
+            (void) editor.ok("play.stop");
+        }
+    }
+
+    TEST_CASE("editor_workspace - Ctrl+Z undoes the displayed file before Properties follows an Assets request") {
+        editor_test::headless_editor editor = {};
+        for (const char *name : {"apple.png", "brick.png"}) {
+            (void) editor_test::write_tiny_png(editor.project_directory() / "assets" / name);
+            (void) editor.ok("asset.import", core::json::object({{"source", name}}));
+        }
+        auto &context = editor.context();
+        const auto &database = CONJURE_REQUIRE_NOT_NULL(context.asset_database());
+        const auto apple = database.find_by_path("assets://apple.png");
+        const auto brick = database.find_by_path("assets://brick.png");
+        REQUIRE(apple.has_value());
+        REQUIRE(brick.has_value());
+        (void) editor.ok("history.clear");
+        const std::string guid = editor.create_entity("Keep this");
+        REQUIRE(context.undo().size() == 1);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        const auto frame = [&] { draw_frame(editor, workspace, scope); };
+        frame();
+        frame();
+        REQUIRE(workspace.show_panel("asset_properties"));
+        auto &panel = CONJURE_REQUIRE_NOT_NULL(
+          dynamic_cast<asset_properties_panel *>(workspace.find_panel("asset_properties"))
+        );
+        auto &browser = CONJURE_REQUIRE_NOT_NULL(dynamic_cast<asset_browser_panel *>(workspace.find_panel("assets")));
+        const auto disabled = core::json::init_value(false).to_document();
+        std::string expected = {};
+        SUBCASE("the next file keeps its own edit") {
+            panel.show(*brick, true);
+            REQUIRE(panel.stage(context, "generateMips", disabled));
+            expected = "assets://brick.png";
+        }
+        SUBCASE("the next file has no edit and the scene must still keep its step") {}
+        panel.show(*apple, true);
+        REQUIRE(panel.stage(context, "generateMips", disabled));
+        for (int index = 0; index < 5; ++index) {
+            frame();
+        }
+        REQUIRE(panel.focused());
+        REQUIRE(panel.shown() == *apple);
+        REQUIRE(panel.waiting_files(context).find("assets://apple.png") != std::string::npos);
+
+        REQUIRE(browser.open_asset(context, "assets://brick.png", brick->to_string()));
+        ImGuiIO &io = ImGui::GetIO();
+        io.AddKeyEvent(shortcut_modifier(), true);
+        io.AddKeyEvent(ImGuiKey_Z, true);
+        frame();
+        CHECK(panel.shown() == *brick);
+        CHECK(panel.waiting_files(context) == expected);
+        io.AddKeyEvent(ImGuiKey_Z, false);
+        io.AddKeyEvent(shortcut_modifier(), false);
+        frame();
+        CHECK(panel.shown() == *brick);
+        CHECK(panel.waiting_files(context) == expected);
+        CHECK(context.undo().size() == 1);
+        CHECK(context.undo().can_undo());
+        CHECK_FALSE(context.undo().can_redo());
+        CHECK_FALSE(editor.scene().find_guid(*core::uuid::parse(guid)).is_null());
     }
 
     TEST_CASE("editor_workspace - Edit > Undo and Redo and Ctrl+Z and Ctrl+Y undo and redo without toolbar buttons") {

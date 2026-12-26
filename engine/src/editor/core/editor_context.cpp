@@ -348,6 +348,7 @@ namespace conjure::editor {
         // The UI layer that registered a host was the old engine's and is gone with it; the new engine's layer
         // registers its own when it attaches, after this call.
         mUiHost = nullptr;
+        mPendingImportQuery.reset();
         bind_engine(engine);
     }
 

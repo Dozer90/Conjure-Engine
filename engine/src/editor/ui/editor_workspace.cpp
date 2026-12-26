@@ -125,7 +125,11 @@ namespace conjure::editor::ui {
     // Panels
 
     void editor_workspace::create_default_panels(editor_context &context) {
-        (void) context;
+        mPendingImportQuery = std::make_shared<editor_context::pending_import_query>([this](editor_context &current) {
+            auto *panel = dynamic_cast<asset_properties_panel *>(find_panel(asset_properties_panel::REGISTRY_NAME));
+            return panel != nullptr ? panel->waiting_files(current) : std::string{};
+        });
+        context.set_pending_import_query(mPendingImportQuery);
         const property_drawer_registry *drawers = &mDrawers;
         for (const builtin_panel &builtin : BUILTIN_PANELS) {
             panel_descriptor descriptor = {};
@@ -333,6 +337,7 @@ namespace conjure::editor::ui {
                 }
             }
         }
+        take_asset_properties_request();
         // A Persist row that selected its entity brings the Inspector forward and sends it to the pin (editor UX round
         // 2, item 16); a new pin brings the Persist panel forward without the focus.
         take_persist_go_to();

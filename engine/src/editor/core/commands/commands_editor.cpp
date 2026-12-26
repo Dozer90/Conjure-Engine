@@ -328,6 +328,7 @@ namespace conjure::editor::support {
                 return not_available("editor.quit: this session has no process host");
             }
             CONJURE_TRY_ASSIGN(const u32 exitCode, u32_or(invocation.args, "exitCode", 0));
+            CONJURE_TRY(require_applied_imports_or_discard(invocation));
             const bool save = bool_or(invocation.args, "saveChanges", false);
             const bool unsaved = context.has_scene() && context.scene_dirty();
             // Unsaved changes are never dropped without being asked to (code sweep F103): saveChanges keeps them,
@@ -472,7 +473,7 @@ namespace conjure::editor::support {
             "Stops the editor process after the current frame, saving the scene first when asked (a play session is "
             "stopped before the save, so the edited scene is written, not the playing one). A scene with unsaved "
             "changes is refused unless saveChanges or discard is true; saveChanges on a scene without a file is "
-            "refused (scene.save_as first).",
+            "refused (scene.save_as first). Unapplied import settings require discard: true even with saveChanges.",
             R"({"type":"object","properties":{"exitCode":{"type":"integer","minimum":0},)"
             R"("saveChanges":{"type":"boolean"},"discard":{"type":"boolean"}}})",
             R"({"type":"object","properties":{"exitCode":{"type":"integer"}}})",
