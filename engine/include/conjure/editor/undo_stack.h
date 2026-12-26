@@ -8,6 +8,7 @@
 
 #include <deque>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -23,6 +24,9 @@
 // dispatcher refuses its command, or runs it unrecorded and starts the history new; a group becomes a step per command.
 
 namespace conjure::editor {
+
+    /// <summary>Session handles and their verified successors, owned by this history.</summary>
+    struct link_history;
 
     /// <summary>
     /// Who made an undo entry, told when the entry is pushed (a client that disconnects later keeps its kind): the
@@ -89,6 +93,13 @@ namespace conjure::editor {
             static constexpr u64 DEFAULT_SIZE_LIMIT = 4 * u64{GIB};     // of memory and disk together
 
         private:
+            friend class command_dispatcher;
+            friend struct link_history;
+            std::shared_ptr<link_history> mLinks = {};
+            std::shared_ptr<link_history> mBeforePlay = {};
+            bool mEdited = false;
+
+            editor_context *mContext = nullptr;   // bound for the dispatcher's lifetime, absent on a standalone stack
             std::deque<undo_entry> mEntries = {};
             std::vector<std::pair<u32, undo_entry>> mTransactions = {};    // one open transaction per client
             std::function<undo_source(u32)> mSourceOf = {};                 // a client's kind (set_source_resolver)
@@ -216,9 +227,11 @@ namespace conjure::editor {
             /// </summary>
             void put_back_step(bool afterUndo);
 
-            void set_frozen(bool frozen) noexcept {
-                mFrozen = frozen;
-            }
+            /// <summary>
+            /// Suspends recording during Play. Only the objects present at snapshot time acquire
+            /// their restored handles when recording resumes.
+            /// </summary>
+            void set_frozen(bool frozen) noexcept;
 
             [[nodiscard]] bool frozen() const noexcept {
                 return mFrozen;
@@ -280,9 +293,7 @@ namespace conjure::editor {
             /// <summary>
             /// Approximate bytes currently held in memory.
             /// </summary>
-            [[nodiscard]] usize byte_size() const noexcept {
-                return mBytes;
-            }
+            [[nodiscard]] usize byte_size() const noexcept;
 
             /// <summary>
             /// Bytes of the files the entries keep in the session's undo folder.
@@ -295,7 +306,7 @@ namespace conjure::editor {
             /// byte_size() and disk_size() together: what size_limit() limits.
             /// </summary>
             [[nodiscard]] u64 total_size() const noexcept {
-                return u64{mBytes} + mDiskBytes;
+                return u64{byte_size()} + mDiskBytes;
             }
 
             /// <summary>
@@ -359,6 +370,7 @@ namespace conjure::editor {
             [[nodiscard]] bool is_over_size() const noexcept;
             void add_size(undo_entry &entry);
             void subtract_size(const undo_entry &entry);
+            void release_unused_links() noexcept;
             [[nodiscard]] undo_entry *find_transaction(u32 clientId) noexcept;
     };
 
