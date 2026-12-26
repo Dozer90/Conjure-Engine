@@ -256,7 +256,7 @@ bool joint_filter::CanCollide(const JPH::CollisionGroup &a, const JPH::Collision
     return b.GetGroupFilter() != this || !mPairs.contains(joint_pair(a.GetGroupID(), b.GetGroupID()));
 }
 
-void joint_filter::exclude(JPH::BodyInterface &bodies, JPH::Body &a, JPH::Body &b, bool add) {
+void joint_filter::exclude(JPH::Body &a, JPH::Body &b, bool add) {
     const auto key = joint_pair(a.GetID().GetIndexAndSequenceNumber(), b.GetID().GetIndexAndSequenceNumber());
     if (add) {
         if (++mPairs[key] != 1) {
@@ -278,7 +278,6 @@ void joint_filter::exclude(JPH::BodyInterface &bodies, JPH::Body &a, JPH::Body &
             mUses.erase(id);
             body->SetCollisionGroup(JPH::CollisionGroup());
         }
-        bodies.InvalidateContactCache(body->GetID());
     }
 }
 
@@ -378,7 +377,7 @@ void physics_world::state::disconnect_joint(joint_record &link, bool wake, ecs::
     if (!link.authored.toWorld) {
         connections->holders.erase({link.authored.other.to_u64(), link.holder.to_u64()});
         if (!link.authored.collideConnected) {
-            connections->exclude(physicsSystem->GetBodyInterface(), a, b, false);
+            connections->exclude(a, b, false);
         }
     }
     const auto resume = [&](JPH::Body &body, ecs::entity entity) {
@@ -531,7 +530,7 @@ void physics_world::state::push_joints() {
         if (!value->toWorld) {
             connections->holders.emplace(value->other.to_u64(), link.holder.to_u64());
             if (!value->collideConnected) {
-                connections->exclude(physicsSystem->GetBodyInterface(), *a, *b, true);
+                connections->exclude(*a, *b, true);
             }
         }
         bool wake = false;

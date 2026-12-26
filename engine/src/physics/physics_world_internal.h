@@ -302,7 +302,7 @@ namespace conjure::physics {
             std::unordered_map<u32, f32> angularCaps = {};  // original cap per dynamic hinge endpoint
 
             [[nodiscard]] bool CanCollide(const JPH::CollisionGroup &a, const JPH::CollisionGroup &b) const override;
-            void exclude(JPH::BodyInterface &bodies, JPH::Body &a, JPH::Body &b, bool add);
+            void exclude(JPH::Body &a, JPH::Body &b, bool add);
     };
 
     struct joint_record {

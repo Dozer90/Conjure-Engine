@@ -315,6 +315,32 @@ TEST_SUITE("physics/joints") {
         }
     }
 
+    TEST_CASE("joint - alternating collision permission leaves other contacts intact") {
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs);
+        const auto floor = f.spawn_ground();
+        const auto box = f.spawn_box(math::vec3(0.0f, 0.49f, 0.0f));
+        const auto second = f.spawn_box(math::vec3(2.0f, 0.49f, 0.0f));
+        f.run_step();
+        physics::joint joint = {};
+        joint.other = floor;
+        joint.toWorld = false;
+        CONJURE_REQUIRE_OK(f.world.add<physics::joint>(box, joint));
+        for (int i = 0; i < 6; ++i) {
+            joint.collideConnected = i % 2 != 0;
+            CONJURE_REQUIRE_OK(f.world.set<physics::joint>(box, joint));
+            f.run_step();
+            const auto count = [&](ecs::entity load, physics::contact_kind kind) {
+                return std::ranges::count_if(f.physics.contact_events(), [&](const auto &event) {
+                    return involves(event, floor, load) && event.kind == kind;
+                });
+            };
+            using phase = physics::contact_kind;
+            CHECK(count(box, joint.collideConnected ? phase::ENTER : phase::EXIT) == 1);
+            CHECK(count(second, phase::STAY) == 1);
+        }
+    }
+
     TEST_CASE("joint - a switchable reflected hinge round trips without solver state") {
         static_assert(std::is_trivially_copyable_v<physics::joint>);
         core::jobs::job_system jobs = {};
