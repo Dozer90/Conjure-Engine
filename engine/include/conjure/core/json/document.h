@@ -251,6 +251,13 @@ namespace conjure::core::json {
                 return set_pointer(pointer, static_cast<detail::widened_integer<T>>(item));
             }
 
+            /// <summary>
+            /// Puts a copy of 'item' where 'target', a value of this document, stands: for a walk over a long array,
+            /// since a pointer counts to its index from the start. 'target' then shows the new value, and every other
+            /// value stays valid except those inside the old one. Returns false when either is invalid.
+            /// </summary>
+            bool replace(const value &target, const document &item);
+
             /*---------------------------------------------------------------*/
             // Whole-document operations.
 
