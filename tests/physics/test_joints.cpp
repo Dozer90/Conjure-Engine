@@ -23,6 +23,29 @@ using namespace physics_test;
 
 TEST_SUITE("physics/joints") {
 
+    TEST_CASE("joint - releasing either endpoint order leaves no dangling holder") {
+        core::jobs::job_system jobs = {};
+        for (const bool frameFirst : {true, false}) {
+            CAPTURE(frameFirst);
+            physics_fixture f(jobs);
+            const auto first = f.spawn_box(math::vec3(0.0f));
+            const auto second = f.spawn_box(math::vec3(3.0f));
+            REQUIRE(first.to_u64() < second.to_u64());
+            const auto frame = frameFirst ? first : second;
+            const auto door = frameFirst ? second : first;
+            physics::joint link = {};
+            link.other = frame;
+            link.toWorld = false;
+            CONJURE_REQUIRE_OK(f.world.add<physics::joint>(door, link));
+            f.run_step();
+            REQUIRE(f.physics.joint_pose(door).has_value());
+            CONJURE_REQUIRE_OK(f.world.destroy_entity(frame));
+            CHECK_FALSE(f.physics.joint_pose(door).has_value());
+            f.run_step();
+            CHECK_FALSE(f.physics.joint_pose(door).has_value());
+        }
+    }
+
     TEST_CASE("joint - a switchable reflected hinge round trips without solver state") {
         static_assert(std::is_trivially_copyable_v<physics::joint>);
         core::jobs::job_system jobs = {};

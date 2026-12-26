@@ -306,10 +306,13 @@ void physics_world::state::release_joints(ecs::entity target, bool remove, bool 
     }
     // The endpoint is leaving or about to change shape. Only wake the other end.
     auto &index = connections->holders;
-    auto it = index.lower_bound({target.to_u64(), 0});
-    while (it != index.end() && it->first == target.to_u64()) {
+    // Disconnect erases both endpoints. Even the next node can belong to this link.
+    for (;;) {
+        const auto it = index.lower_bound({target.to_u64(), 0});
+        if (it == index.end() || it->first != target.to_u64()) {
+            break;
+        }
         const auto holder = ecs::entity::from_u64(it->second);
-        ++it;
         const auto link = std::lower_bound(joints.begin(), joints.end(), holder, joint_precedes);
         disconnect_joint(*link, true, target);
         if (resetFrame) {
