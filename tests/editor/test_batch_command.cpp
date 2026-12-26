@@ -78,6 +78,66 @@ TEST_SUITE("editor/batch_command") {
         CHECK_MESSAGE(before == after, editor_test::describe_difference(before, after));
     }
 
+    TEST_CASE("regression - #410 a rolled back entity batch restores the unsaved mark and announces the scene") {
+        editor_test::headless_editor editor = {};
+        bool dirty = false;
+        SUBCASE("clean scene") {
+        }
+        SUBCASE("unsaved scene") {
+            dirty = true;
+        }
+        editor.context().set_scene_dirty(dirty);
+        editor.clear_events();
+        const protocol_response response = editor.send(
+          "editor.batch",
+          core::json::object({{"commands", core::json::array({create("Gone"), rename_missing()})}})
+        );
+        REQUIRE_FALSE(response.ok);
+        CHECK(response.errorDetails.root()["failedIndex"].as_i64() == 1);
+        CHECK(response.errorDetails.root()["batchUnchanged"].as_bool());
+        CHECK(editor.context().scene_dirty() == dirty);
+        CHECK(editor.scene().world().entity_count() == 0);
+        usize announcements = 0;
+        for (const protocol_event &event : editor.events()) {
+            if (event.name == "scene.changed" && event.data.root()["cmd"].as_string() == "editor.batch") {
+                ++announcements;
+                CHECK(event.data.root()["revision"].as_u64() == editor.context().revision());
+            }
+        }
+        CHECK(announcements == 1);
+    }
+
+    TEST_CASE("regression - #410 a failed inverse prevents a batch from claiming every change was taken back") {
+        editor_test::headless_editor editor = {};
+        const auto file = editor.project_directory() / "project.json";
+        const auto before = editor_test::read_text_file(file);
+        std::optional<editor_test::replace_blocker> blocker = std::nullopt;
+        auto &events = editor.context().events();
+        const u32 listener = events.register_client([&](const protocol_event &event) {
+            if (!blocker && event.name == "scene.changed" && event.data.root()["cmd"].as_string() ==
+              "project.set_settings") {
+                blocker.emplace(file);
+            }
+        });
+        const auto settings = core::json::object({{"window", core::json::object({{"width", 1013}})}});
+        const auto edit = core::json::object({
+          {"cmd", "project.set_settings"}, {"args", core::json::object({{"settings", settings}})},
+        });
+        const protocol_response response = editor.send(
+          "editor.batch", core::json::object({{"commands", core::json::array({edit, rename_missing()})}})
+        );
+        events.unregister_client(listener);
+        REQUIRE(blocker.has_value());
+        if (!blocker->active()) {
+            return;
+        }
+        REQUIRE_FALSE(response.ok);
+        CHECK(response.errorDetails.root()["failedIndex"].as_i64() == 1);
+        REQUIRE(response.errorDetails.root()["batchUnchanged"].is_bool());
+        CHECK_FALSE(response.errorDetails.root()["batchUnchanged"].as_bool());
+        CHECK(editor_test::read_text_file(file) != before);
+    }
+
     TEST_CASE("editor.batch - a non-atomic batch continues past failures and reports each result") {
         editor_test::headless_editor editor = {};
         const core::json::document failing = core::json::object({
