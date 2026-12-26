@@ -4104,6 +4104,23 @@ TEST_SUITE("editor/commands_asset_prefab") {
         }
     }
 
+    TEST_CASE("asset.delete_folder - a linked folder preview explains the drive requirement without a move") {
+        editor_test::headless_editor editor = {};
+        const auto root = editor.project_directory();
+        write_file(root / "outside/item", "unchanged");
+        const auto link = root / "assets/shortcut";
+        const auto made = testing::link_folder(root / "outside", link);
+        REQUIRE_MESSAGE(made.empty(), made);
+        const auto preview = editor.ok(
+          "asset.delete_folder", core::json::object({{"path", "shortcut"}, {"dryRun", true}})
+        );
+        CHECK_FALSE(preview.root()["permanent"].as_bool(true));
+        CHECK(preview.root()["reason"].as_string().find("move links safely") != std::string_view::npos);
+        CHECK(std::filesystem::is_directory(link));
+        CHECK(editor_test::read_text_file(root / "outside/item") == "unchanged");
+        CONJURE_REQUIRE_OK(core::vfs::remove_native_entry(link));
+    }
+
     TEST_CASE("asset.delete_folder - redirect ancestors are refused and only the link moves") {
         editor_test::headless_editor editor = {};
         const auto root = editor.project_directory();

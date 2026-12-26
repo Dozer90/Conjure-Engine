@@ -3885,7 +3885,20 @@ namespace conjure::editor::support {
               {"missingScripts", string_array(uses.scripts)}, {"startupScene", !uses.startup.empty()},
               {"permanent", !reason.empty()}, {"reason", reason}
             });
+            const bool link = listing.linkNames.contains(path);
+            const auto failure = [&](const core::error &error) {
+                if (link && error.generic_code() == core::error_code::UNSUPPORTED) {
+                    return io_error(std::format(
+                      "This linked folder '{}' can't be deleted here because the drive can't move links safely. "
+                      "Remove it in the file manager.", path
+                    ));
+                }
+                return io_error(std::format("Cannot delete '{}': {}", path, error.message()));
+            };
             if (dry) {
+                if (link && reason.empty()) {
+                    outcome.result.set("reason", "Undo can restore this link only if the drive can move links safely.");
+                }
                 outcome.inverse.reset();
                 outcome.replay.reset();
                 outcome.skipRecording = true;
@@ -3917,7 +3930,7 @@ namespace conjure::editor::support {
                 }
                 const auto discarded = database->discard_folder(tree->records);
                 if (!discarded.has_value()) {
-                    return io_error(discarded.get_error().message());
+                    return failure(discarded.get_error());
                 }
                 if (!discarded.value().empty()) {
                     outcome.result.set("warning", discarded.value());
@@ -3930,7 +3943,7 @@ namespace conjure::editor::support {
                     return store.move_folder(*tree->slot, file, tree->bytes, false);
                 });
                 if (!moved.has_value()) {
-                    return io_error(std::format("Cannot delete '{}': {}", path, moved.get_error().message()));
+                    return failure(moved.get_error());
                 }
             }
             if (context.assets() != nullptr) {
