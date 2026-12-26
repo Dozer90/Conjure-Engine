@@ -6,6 +6,7 @@
 #include "conjure/testing/test_environment.h"
 #include "scripting_test_support.h"
 
+#include "conjure/core/json/document.h"
 #include "conjure/scripting/script_runtime.h"
 
 #include <cstdint>
@@ -30,10 +31,12 @@ namespace {
 
     constexpr std::string_view SAVE_PROBE = "Conjure.TestScripts.SaveProbe";
     thread_local std::u8string sSaveDirectory = {};
+    thread_local u32 sSaveDirectoryReads = 0;
 
     int32_t isolated_directory(char *buffer, int32_t capacity) {
         const auto count = static_cast<int32_t>(sSaveDirectory.size());
         if (buffer != nullptr && capacity >= count) {
+            ++sSaveDirectoryReads;
             std::memcpy(buffer, sSaveDirectory.data(), sSaveDirectory.size());
         }
         return count;
@@ -79,6 +82,15 @@ TEST_SUITE("scripting/script_basics") {
         );
         CONJURE_REQUIRE_OK(fixture.runtime.reload_game_assembly(test_scripts_assembly("v2")));
         CHECK(fixture.field_i64(id, "Reloaded") == NEXT_PAIR);
+    }
+
+    TEST_CASE("Rng - equal finite float bounds are valid but reversed bounds are not [dotnet]" *
+              doctest::timeout(60)) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        dotnet_fixture fixture = {};
+        const auto id = fixture.add_script(fixture.create_entity(), RNG_PROBE);
+        fixture.run_frame();
+        CHECK(fixture.field_i64(id, "RangeBounds") == 1);
     }
 
     TEST_CASE("Rng - Play starts fresh even with no remaining instances [dotnet]" * doctest::timeout(60)) {
@@ -267,6 +279,102 @@ TEST_SUITE("scripting/script_basics") {
         CHECK(saved_bytes(saves.settings).find(R"("score":42)") != std::string::npos);
     }
 
+    TEST_CASE("Save - a failed first open protects the old file on the first write [dotnet]" *
+              doctest::timeout(60)) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        save_fixture saves = {};
+        constexpr std::string_view ORIGINAL = R"({"original":77})";
+        CONJURE_REQUIRE_OK(saves.directory.write_text(".conjure/play-data/settings.json", ORIGINAL));
+        const auto path = saves.settings.generic_u8string();
+        const std::string file(reinterpret_cast<const char *>(path.data()), path.size());
+        const auto fields = core::json::object({{"FileName", file}});
+        const log_capture logs = {};
+        sSaveDirectoryReads = 0;
+        const auto id = saves.host.add_script(
+          saves.host.create_entity(),
+          "Conjure.TestScripts.FirstReadProbe",
+          fields.to_canonical_string()
+        );
+        REQUIRE(saves.host.field_i64(id, "Before") == -1);
+        CHECK(sSaveDirectoryReads == 4);     // one initial lookup and three retries, without a wall clock
+        CHECK(logs.contains(core::log_level::WARN, "settings.json"));
+        const auto backup = saves.root / "settings.damaged.json";
+        saves.host.runtime.flush_saved_data(true);
+        CHECK(saved_bytes(saves.settings) == ORIGINAL);
+        CHECK_FALSE(std::filesystem::exists(backup));
+        SUBCASE("the first Set preserves the entire unread file") {
+            saves.host.run_frame();
+            saves.host.runtime.flush_saved_data(true);
+            CHECK(saved_bytes(backup) == ORIGINAL);
+            CHECK(saved_bytes(saves.settings) == R"({"new":7})");
+        }
+        SUBCASE("the player already moved the unread file") {
+            const auto moved = saves.root / "original.json";
+            std::filesystem::rename(saves.settings, moved);
+            saves.host.run_frame();
+            saves.host.runtime.flush_saved_data(true);
+            CHECK(saved_bytes(moved) == ORIGINAL);
+            CHECK_FALSE(std::filesystem::exists(backup));
+            CHECK(saved_bytes(saves.settings) == R"({"new":7})");
+        }
+        CHECK(logs.count(core::log_level::WARN) == 1);
+    }
+
+    TEST_CASE("Save - a size limit is a read failure and leaves a valid file alone [dotnet]" *
+              doctest::timeout(60)) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        save_fixture saves = {};
+        const std::string original = R"({"data":")" + std::string(1024 * 1024, 'x') + R"("})";
+        CONJURE_REQUIRE_OK(saves.directory.write_text(".conjure/play-data/settings.json", original));
+        const auto id = saves.host.add_script(saves.host.create_entity(), "Conjure.TestScripts.FirstReadProbe");
+        CHECK(saves.host.field_i64(id, "Before") == -1);
+        saves.host.runtime.flush_saved_data(true);
+        CHECK(saved_bytes(saves.settings) == original);
+        CHECK_FALSE(std::filesystem::exists(saves.root / "settings.damaged.json"));
+    }
+
+    TEST_CASE("Save - numeric reads accept compatible values and reject overflow [dotnet]" *
+              doctest::timeout(60)) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        save_fixture saves = {};
+        CONJURE_REQUIRE_OK(saves.directory.write_text(
+          ".conjure/play-data/settings.json",
+          R"({"storedFloat":-8.0,"storedInt":42})"
+        ));
+        const auto id = saves.host.add_script(saves.host.create_entity(), "Conjure.TestScripts.NumericSaveProbe");
+        CHECK(saves.host.field_i64(id, "Passed") == 1);
+    }
+
+    TEST_CASE("Save - worker calls fail quietly after one warning per Play [dotnet]" * doctest::timeout(60)) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        save_fixture saves = {};
+        const log_capture logs = {};
+        const auto id = saves.host.add_script(saves.host.create_entity(), "Conjure.TestScripts.WorkerSaveProbe");
+        CHECK(saves.host.field_i64(id, "Passed") == 1);
+        CHECK(logs.contains(core::log_level::WARN, "main thread"));
+        CHECK(logs.count(core::log_level::WARN) == 1);
+        saves.host.runtime.set_mode(script_mode::EDIT);
+        saves.host.runtime.set_mode(script_mode::PLAY);
+        CHECK(saves.host.field_i64(id, "Passed") == 1);
+        CHECK(logs.count(core::log_level::WARN) == 2);
+        CHECK_FALSE(std::filesystem::exists(saves.root / "files/worker.txt"));
+    }
+
+    TEST_CASE("Save - a failed Stop cannot flush old settings into a new project [dotnet]" * doctest::timeout(60)) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        save_fixture saves = {};
+        static_cast<void>(saves.add());
+        REQUIRE(std::filesystem::create_directory(saves.settings));
+        const log_capture logs = {};
+        saves.host.runtime.set_mode(script_mode::EDIT);
+        CHECK(logs.contains(core::log_level::WARN, "settings.json"));
+        const auto other = saves.directory.file("second/.conjure/play-data");
+        sSaveDirectory = other.generic_u8string();
+        saves.host.runtime.flush_saved_data(true);
+        saves.host.runtime.shutdown();
+        CHECK_FALSE(std::filesystem::exists(other / "settings.json"));
+    }
+
     TEST_CASE("Save - a link out of the text directory cannot touch a player file [dotnet]" * doctest::timeout(60)) {
         CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
         save_fixture saves = {};
@@ -297,6 +405,7 @@ TEST_SUITE("scripting/script_basics") {
         CHECK(fixture.field_i64(id, "Curves") == 1);
         CHECK(fixture.field_i64(id, "Moves") == 1);
         CHECK(fixture.field_i64(id, "Rotation") == 1);
+        CHECK(fixture.field_i64(id, "Arrived") == 1);
         CHECK(fixture.field_i64(id, "Damp") == 1);
         fixture.runtime.frame_block().delta_time = 0.25f;
         fixture.runtime.run_phase(script_phase::FIXED_UPDATE, 0.25f);

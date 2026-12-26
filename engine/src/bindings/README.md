@@ -202,8 +202,9 @@ is refused with `INVALID_ARGUMENT`. An accepted scale is also written at once in
 `pending_time_scale` (native API version 6), which `Time.TimeScale` reads, so a script reads its own write in the
 frame that made it.
 
-The window group (`entries_game.cpp`) reads the title, logical size and fullscreen state. Setters
-skip unchanged values and leave the size of a fullscreen window alone. In the editor, reads start
+The window group (`entries_game.cpp`) reads the title, logical size, and fullscreen state. A minimised
+window reports its last windowed size. Fullscreen uses the monitor under the window centre or index zero.
+Setters skip unchanged values. The SDK keeps a new size until fullscreen ends. In the editor, reads start
 from the project settings and setters return a positive status. The SDK then keeps the changes
 until Stop and explains this once per Play. The editor window is never changed.
 

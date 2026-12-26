@@ -6,6 +6,7 @@
 #include "conjure/core/vfs/path_utils.h"
 #include "conjure/engine/application.h"
 #include "conjure/engine/engine_config.h"
+#include "conjure/engine/game_screen.h"
 #include "conjure/engine/project.h"
 #include "conjure/platform/user_directories.h"
 #include "conjure/platform/window.h"
@@ -24,6 +25,11 @@ using namespace conjure::bindings::detail;
 
 namespace {
     constexpr int32_t PLAY_OVERRIDE = 1;
+
+    [[nodiscard]] math::uvec2 game_window_size(const platform::window &window) noexcept {
+        const math::uvec2 size = window.window_size();
+        return window.is_minimised() || size.x == 0 || size.y == 0 ? window.windowed_size() : size;
+    }
 
     [[nodiscard]] const engine::window_settings &game_window_defaults(const binding_context &context) {
         return context.project != nullptr ? context.project->description().window : context.config->window;
@@ -111,7 +117,7 @@ int32_t conjure::bindings::entries::window_get_state(int32_t *width, int32_t *he
         *height = static_cast<int32_t>(settings.height);
         *fullscreen = settings.fullscreen ? 1 : 0;
     } else {
-        const auto size = context.window->window_size();
+        const auto size = game_window_size(*context.window);
         *width = static_cast<int32_t>(size.x);
         *height = static_cast<int32_t>(size.y);
         *fullscreen = context.window->is_fullscreen() ? 1 : 0;
@@ -171,7 +177,7 @@ int32_t conjure::bindings::entries::window_set_size(int32_t width, int32_t heigh
         return PLAY_OVERRIDE;
     }
     const math::uvec2 size(static_cast<u32>(width), static_cast<u32>(height));
-    if (context.window->window_size() != size && !context.window->is_fullscreen()) {
+    if (game_window_size(*context.window) != size && !context.window->is_fullscreen()) {
         context.window->set_size(size);
     }
     return 0;
@@ -192,7 +198,15 @@ int32_t conjure::bindings::entries::window_set_fullscreen(int32_t fullscreen) {
     }
     const bool requested = fullscreen != 0;
     if (context.window->is_fullscreen() != requested) {
-        const auto changed = context.window->set_fullscreen(requested);
+        u32 monitor = 0;
+        if (requested) {
+            monitor = engine::monitor_at(
+              context.window->monitors(),
+              context.window->position(),
+              game_window_size(*context.window)
+            ).value_or(0u);
+        }
+        const auto changed = context.window->set_fullscreen(requested, monitor);
         if (!changed.has_value()) {
             return fail_entry(ID, changed.get_error());
         }

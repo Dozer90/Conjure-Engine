@@ -43,22 +43,33 @@ public static class Ease
         return !(maxDelta > 0f) ? from : distance <= maxDelta ? to : from + (to - from) * (maxDelta / distance);
     }
 
-    /// <summary>Rotate along the shorter arc by at most maxRadians radians. A zero quaternion means identity.</summary>
+    /// <summary>
+    /// Rotate along the shorter arc by at most maxRadians radians. A zero quaternion means identity.
+    /// On arrival the result equals the supplied unit rotation, including its sign.
+    /// </summary>
     public static Quaternion MoveTowards(Quaternion from, Quaternion to, float maxRadians)
     {
+        // A unit rotation built from sine and cosine can be a few float rounding steps from length one.
+        float lengthSquared = to.LengthSquared();
+        Quaternion supplied = to;
         from = from.LengthSquared() > 0f ? Quaternion.Normalize(from) : Quaternion.Identity;
-        to = to.LengthSquared() > 0f ? Quaternion.Normalize(to) : Quaternion.Identity;
-        if (!(maxRadians > 0f))
-        {
-            return from;
-        }
+        to = lengthSquared > 0f ? Quaternion.Normalize(to) : Quaternion.Identity;
+        Quaternion goal = MathF.Abs(lengthSquared - 1f) <= 1e-6f ? supplied : to;
         if (Quaternion.Dot(from, to) < 0f)
         {
             to = -to;
         }
+        if (from == to)
+        {
+            return goal;
+        }
+        if (!(maxRadians > 0f))
+        {
+            return from;
+        }
         // The chord stays accurate for small rotations whose dot product has rounded to one.
         float angle = 4f * MathF.Asin(Math.Min(1f, (to - from).Length() * 0.5f));
-        return angle <= maxRadians ? to : Quaternion.Normalize(Quaternion.Slerp(from, to, maxRadians / angle));
+        return angle <= maxRadians ? goal : Quaternion.Normalize(Quaternion.Slerp(from, to, maxRadians / angle));
     }
 
     /// <summary>Move up to maxDelta along the line between two colours, including alpha.</summary>

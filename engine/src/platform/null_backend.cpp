@@ -176,6 +176,10 @@ math::uvec2 null_backend::window_size() const noexcept {
     return mLogicalSize;
 }
 
+math::uvec2 null_backend::windowed_size() const noexcept {
+    return mWindowedSize;
+}
+
 math::vec2 null_backend::content_scale() const noexcept {
     return mContentScale;
 }
@@ -221,7 +225,9 @@ void null_backend::set_size(math::uvec2 logicalSize) {
         return;
     }
     mLogicalSize = logicalSize;
-    mWindowedSize = logicalSize;
+    if (logicalSize.x != 0 && logicalSize.y != 0) {
+        mWindowedSize = logicalSize;
+    }
     queue_resize();
 }
 
@@ -267,7 +273,6 @@ core::result<void> null_backend::set_fullscreen(bool fullscreen, u32 monitorInde
 
     mFullscreen = fullscreen;
     if (fullscreen) {
-        mWindowedSize = mLogicalSize;
         mWindowedPosition = mPosition;
         mWindowedPositionKnown = true;
         mLogicalSize = math::uvec2(VIRTUAL_MONITOR_WIDTH, VIRTUAL_MONITOR_HEIGHT);
@@ -396,7 +401,7 @@ void null_backend::push_event(const event &value) {
 void null_backend::simulate_resize(u32 width, u32 height) {
     null_backend_assert_main_thread("simulate_resize");
     mLogicalSize = math::uvec2(width, height);
-    if (!mFullscreen) {
+    if (!mFullscreen && width != 0 && height != 0) {
         mWindowedSize = mLogicalSize;
     }
     queue_resize();

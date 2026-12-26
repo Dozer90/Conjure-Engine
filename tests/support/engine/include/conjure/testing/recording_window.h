@@ -47,6 +47,8 @@ namespace conjure::testing {
             u32 mTitleWrites = 0;
             u32 mSizeWrites = 0;
             u32 mFullscreenWrites = 0;
+            u32 mFullscreenMonitor = 0;
+            std::vector<platform::monitor_info> mMonitors = {};      // optional virtual desktop for placement tests
 
         public:
             explicit recording_window(platform::window &inner);
@@ -71,6 +73,7 @@ namespace conjure::testing {
             void cancel_close() noexcept override;
             [[nodiscard]] math::uvec2 framebuffer_size() const noexcept override;
             [[nodiscard]] math::uvec2 window_size() const noexcept override;
+            [[nodiscard]] math::uvec2 windowed_size() const noexcept override;
             [[nodiscard]] math::vec2 content_scale() const noexcept override;
             [[nodiscard]] bool is_minimised() const noexcept override;
             [[nodiscard]] bool is_focused() const noexcept override;

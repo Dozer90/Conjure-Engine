@@ -69,7 +69,10 @@ public static class Rng
         }
     }
 
-    /// <summary>Pick an integer from min up to maxExclusive. Roll a die with <c>Rng.Range(1, 7)</c>.</summary>
+    /// <summary>
+    /// Pick an integer from min up to, but excluding, maxExclusive. Roll a die with <c>Rng.Range(1, 7)</c>.
+    /// Throws ArgumentOutOfRangeException if maxExclusive is less than or equal to min.
+    /// </summary>
     public static int Range(int min, int maxExclusive)
     {
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(maxExclusive, min);
@@ -79,16 +82,23 @@ public static class Rng
         }
     }
 
-    /// <summary>Pick a number between finite bounds, including min and excluding the larger maxExclusive.</summary>
+    /// <summary>
+    /// Pick a number from min up to, but excluding, the larger maxExclusive. Equal bounds return min.
+    /// Throws ArgumentOutOfRangeException for a non-finite bound or a maximum below the minimum.
+    /// </summary>
     public static float Range(float min, float maxExclusive)
     {
         if (!float.IsFinite(min))
         {
             throw new ArgumentOutOfRangeException(nameof(min));
         }
-        if (!float.IsFinite(maxExclusive) || maxExclusive <= min)
+        if (!float.IsFinite(maxExclusive) || maxExclusive < min)
         {
             throw new ArgumentOutOfRangeException(nameof(maxExclusive));
+        }
+        if (min == maxExclusive)
+        {
+            return min;
         }
         // Subtract in double even for opposite ends of the float range. Rounding can hit the open end.
         float result = (float)(min + ((double)maxExclusive - min) * Value);

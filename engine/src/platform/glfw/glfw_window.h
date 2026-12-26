@@ -117,6 +117,7 @@ namespace conjure::platform::glfw {
             void cancel_close() noexcept override;
             [[nodiscard]] math::uvec2 framebuffer_size() const noexcept override;
             [[nodiscard]] math::uvec2 window_size() const noexcept override;
+            [[nodiscard]] math::uvec2 windowed_size() const noexcept override;
             [[nodiscard]] math::vec2 content_scale() const noexcept override;
             [[nodiscard]] bool is_minimised() const noexcept override;
             [[nodiscard]] bool is_focused() const noexcept override;

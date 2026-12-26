@@ -256,6 +256,7 @@ internal static unsafe class ManagedEntryPoints
                     GameWindow.Reset();
                     return 0;
                 case ScriptGameEvent.EndPlay:
+                    Save.EndPlay();
                     GameWindow.Reset();
                     return 0;
                 case ScriptGameEvent.EndFrame:

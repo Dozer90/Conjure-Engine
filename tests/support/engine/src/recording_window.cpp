@@ -13,6 +13,7 @@ namespace conjure::testing {
         mTitleWrites = 0;
         mSizeWrites = 0;
         mFullscreenWrites = 0;
+        mFullscreenMonitor = 0;
     }
 
     platform::backend_kind recording_window::backend() const noexcept {
@@ -41,6 +42,10 @@ namespace conjure::testing {
 
     math::uvec2 recording_window::window_size() const noexcept {
         return mInner.window_size();
+    }
+
+    math::uvec2 recording_window::windowed_size() const noexcept {
+        return mInner.windowed_size();
     }
 
     math::vec2 recording_window::content_scale() const noexcept {
@@ -99,10 +104,18 @@ namespace conjure::testing {
 
     core::result<void> recording_window::set_fullscreen(bool fullscreen, u32 monitorIndex) {
         ++mFullscreenWrites;
+        mFullscreenMonitor = monitorIndex;
+        // The wrapped null window only has one output. Remember which virtual output the caller selected.
+        if (monitorIndex < mMonitors.size()) {
+            return mInner.set_fullscreen(fullscreen, 0);
+        }
         return mInner.set_fullscreen(fullscreen, monitorIndex);
     }
 
     std::span<const platform::monitor_info> recording_window::monitors() const noexcept {
+        if (!mMonitors.empty()) {
+            return mMonitors;
+        }
         return mInner.monitors();
     }
 
