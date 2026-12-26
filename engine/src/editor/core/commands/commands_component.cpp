@@ -4,13 +4,23 @@
 #include "conjure/editor/reflection_path.h"
 
 #include "conjure/core/json/writer.h"
+#include "conjure/core/string_utils.h"
 #include "conjure/core/uuid.h"
 #include "conjure/ecs/serialization.h"
 #include "conjure/scene/components.h"
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    #include "conjure/scripting/script_class_registry.h"
+    #include "conjure/scripting/script_runtime.h"
+#endif
+
+#include <algorithm>
 #include <format>
 #include <optional>
+#include <string>
+#include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -77,6 +87,94 @@ namespace conjure::editor::support {
             return resolved;
         }
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+        // A missing class leaves the scene writer only the marks. Match the actual field paths in the
+        // patched component, including for a set of a single field whose relative pointer is empty.
+        core::result<bool> mark_script_references(
+          command_invocation &invocation,
+          ecs::component_id id,
+          std::string_view prefix,
+          core::json::document &component
+        ) {
+            const auto refs = invocation.args["entityRefs"];
+            const auto *runtime = invocation.context.scripting();
+            if (refs.size() == 0 || runtime == nullptr || id != runtime->script_component_id()) {
+                return false;
+            }
+            std::unordered_set<std::string> pointers = {};
+            for (const auto ref : refs) {
+                pointers.insert(std::format("{}{}", prefix, ref["pointer"].as_string()));
+            }
+            bool changed = false;
+            const usize count = component.root()["scripts"].size();
+            for (usize index = 0; index < count; ++index) {
+                const auto entry = component.root()["scripts"][index];
+                const auto hash = entry["hash"];
+                const u64 key = hash.is_number() ? hash.as_u64() :
+                  scripting::script_name_hash(entry["class"].as_string());
+                if (runtime->classes().find(key) != nullptr) {
+                    continue;
+                }
+                const auto names = entry["entityFields"];
+                if (names.is_valid() && !names.is_array()) {
+                    continue;   // Leave malformed marks for the serializer to refuse.
+                }
+                auto marked = names.is_array() ? core::json::document::from_value(names) :
+                  core::json::document::array();
+                const auto scriptPath = std::format("/scripts/{}/", index);
+                const auto fieldsPath = scriptPath + "fields/";
+                for (const auto [name, field] : entry["fields"].members()) {
+                    if (name.empty()) {
+                        continue;
+                    }
+                    const bool known = std::any_of(names.begin(), names.end(), [name](const auto item) {
+                        return item.as_string() == name;
+                    });
+                    const auto escaped = core::str::replace_all(core::str::replace_all(name, "~", "~0"), "/", "~1");
+                    const auto path = fieldsPath + escaped;
+                    bool named = field.is_integer() && pointers.erase(path) != 0;
+                    if (field.is_array()) {
+                        // A new mark covers the entire list. A negative integer fails the unsigned
+                        // conversion, so use a nonzero fallback to distinguish it from a null link.
+                        bool other = false;
+                        usize element = 0;
+                        for (const auto item : field) {
+                            if (item.is_integer() && pointers.erase(std::format("{}/{}", path, element)) != 0) {
+                                named = true;
+                            } else if (!item.is_integer() || item.as_u64(1) != ecs::NULL_ENTITY.to_u64()) {
+                                other = true;
+                            }
+                            ++element;
+                        }
+                        if (named && other && !known) {
+                            return invalid_args(std::format("args.entityRefs: name all non-null elements of {}", path));
+                        }
+                    }
+                    if (named && !known) {
+                        marked.push_back(name);
+                    }
+                }
+                // A valid JSON pointer can still be impossible to mark, e.g. a numeric map key.
+                // Only references into this missing entry must have matched a field or list slot.
+                for (const auto &pointer : pointers) {
+                    if (pointer == fieldsPath || pointer.starts_with(fieldsPath + "/")) {
+                        return invalid_args(std::format("args.entityRefs: empty field name at '{}'", pointer));
+                    }
+                    if (pointer.starts_with(scriptPath)) {
+                        return invalid_args(std::format("args.entityRefs: cannot mark script field at '{}'", pointer));
+                    }
+                }
+                if (marked.root().size() > names.size()) {
+                    if (!component.set_pointer(std::format("/scripts/{}/entityFields", index), marked)) {
+                        return internal("could not mark the script's entity references");
+                    }
+                    changed = true;
+                }
+            }
+            return changed;
+        }
+#endif
+
         /// <summary>
         /// Reads the current value at the path, writes the new one and returns the previous value. 'restoring'
         /// marks a write that puts back a value the entity held before (a rollback), which skips the name rule.
@@ -87,7 +185,8 @@ namespace conjure::editor::support {
           const resolved_path &resolved,
           const core::json::value &value,
           bool restoring,
-          core::json::document *previousRotation = nullptr
+          core::json::document *previousRotation = nullptr,
+          std::optional<core::json::document> *previousScript = nullptr
         ) {
             scene::scene &scene = invocation.context.scene();
             if (!scene.world().has_raw(entity, resolved.component)) {
@@ -107,7 +206,27 @@ namespace conjure::editor::support {
                   resolved.path.to_string()
                 ));
             }
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+            if (previousScript != nullptr && !resolved.reference.is_whole_component() &&
+                invocation.args["entityRefs"].size() != 0 && invocation.context.scripting() != nullptr &&
+                resolved.component == invocation.context.scripting()->script_component_id()) {
+                *previousScript = current;
+            }
+#else
+            (void) previousScript;
+#endif
             CONJURE_TRY(write_at(current, resolved.reference, value));
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+            if (previousScript != nullptr) {
+                CONJURE_TRY_ASSIGN(
+                  const bool marked,
+                  mark_script_references(invocation, resolved.component, resolved.reference.pointer, current)
+                );
+                if (!marked) {
+                    previousScript->reset();
+                }
+            }
+#endif
             // Setting the name component renames the entity: entity.rename's rule applies, except while undo puts
             // back a name the entity already had.
             const core::json::value written = current.root()["value"];
@@ -144,7 +263,10 @@ namespace conjure::editor::support {
             }
             const core::json::document &fallback = seeded.has_value() ? *seeded : empty;
             const core::json::value value = given.is_object() ? given : fallback.root();
-            CONJURE_TRY_ASSIGN(const core::json::document written, with_entity_refs(invocation, value));
+            CONJURE_TRY_ASSIGN(core::json::document written, with_entity_refs(invocation, value));
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+            CONJURE_TRY(mark_script_references(invocation, id, "", written));
+#endif
             // Settings in effect can carry an old enum number. A client patch through entityRefs is still an edit.
             const bool snapshot = context.dispatcher().replaying() ||
               (seeded.has_value() && invocation.args["entityRefs"].size() == 0);
@@ -232,9 +354,14 @@ namespace conjure::editor::support {
             if (!invocation.context.dispatcher().replaying()) {
                 CONJURE_TRY(check_number(resolved.reference, written.root()));
             }
+            // A newly marked leaf changed its entry's metadata too. Undo both together, keeping
+            // the command's reported previous value and the replay relative to the original path.
+            std::optional<core::json::document> previousScript = {};
             CONJURE_TRY_ASSIGN(
               const core::json::document previous,
-              apply_set(invocation, entity, resolved, written.root(), false, rotation ? &prior : nullptr)
+              apply_set(
+                invocation, entity, resolved, written.root(), false, rotation ? &prior : nullptr, &previousScript
+              )
             );
             CONJURE_TRY_ASSIGN(const std::string guid, guid_string(invocation.context.scene(), entity));
             const std::string path = resolved.path.to_string();
@@ -245,6 +372,10 @@ namespace conjure::editor::support {
             outcome.inverse = command_inverse{"component.set", core::json::object({
               {"entity", guid}, {"path", savedPath}, {"value", rotation ? prior : previous},
             })};
+            if (previousScript.has_value()) {
+                outcome.inverse->args.set("path", std::string_view(resolved.typeName));
+                outcome.inverse->args.set("value", *previousScript);
+            }
             if (rotation || (pose && resolved.reference.is_whole_component())) {
                 CONJURE_TRY_ASSIGN(const auto actual, access::read_component(scene, entity, resolved.component));
                 CONJURE_TRY_ASSIGN(const auto field, read_at(actual.root(), resolved.reference));
