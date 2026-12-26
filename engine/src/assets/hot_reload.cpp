@@ -675,6 +675,16 @@ void hot_reload_controller::collect_change(
                     outDirty.push_back(restored.value());
                     mMustImport.push_back(restored.value());
                     mReturned.push_back(restored.value());
+                } else if (restored.get_error().is(assets_error::DUPLICATE_UUID)) {
+                    // Still a copy, which is no error. A copy that was set aside before has been told of.
+                    if (record->status != asset_record_status::DUPLICATE_UUID) {
+                        CONJURE_LOG_WARN(
+                          LOG_ASSETS,
+                          "hot reload cannot add '{}': {}",
+                          assetPath,
+                          restored.get_error().message()
+                        );
+                    }
                 } else if (!restored.get_error().is(assets_error::NOT_FOUND)) {
                     CONJURE_LOG_ERROR(
                       LOG_ASSETS,
