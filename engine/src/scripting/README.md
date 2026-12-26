@@ -220,7 +220,9 @@ of a class or a field the new assembly no longer has. The marks keep those refer
 is not loaded (the null host, a class missing from the assembly): `remap_marked_entity_fields_json` rewrites each marked
 field the class schema does not describe, a number as one packed id and an array element by element (an element that is
 not a number becomes the null entity), and leaves any other value alone; a field the loaded class describes follows its
-schema instead.
+schema instead. Prefab comparison ignores a mark on a zero id or a nonempty list of only zero ids after
+remapping both private copies. Losing a class and then deleting an outside target leaves no false override.
+The marks on the instance and in the file stay intact.
 
 On read a missing key marks nothing, an empty array marks nothing and is not written back, repeats are dropped and the
 names sorted; `null`, any other non-array, or an array holding a non-string or an empty name is `INVALID_ARGUMENT` and
