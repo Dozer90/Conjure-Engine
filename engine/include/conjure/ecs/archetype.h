@@ -167,6 +167,7 @@ namespace conjure::ecs {
             std::vector<archetype_edge> mEdges = {};
             u32 mEntityCount = 0;
             u32 mIndex = 0;                     // position in the world's archetype list
+            bool mHoldsSwitchedOff = false;     // some type of mMask is switched off: mActiveMask is smaller
 
         public:
             archetype(
@@ -196,6 +197,13 @@ namespace conjure::ecs {
             /// </summary>
             [[nodiscard]] const component_mask &active_mask() const noexcept {
                 return mActiveMask;
+            }
+
+            /// <summary>
+            /// True when at least one component of the set is switched off here.
+            /// </summary>
+            [[nodiscard]] bool holds_switched_off() const noexcept {
+                return mHoldsSwitchedOff;
             }
 
             /// <summary>

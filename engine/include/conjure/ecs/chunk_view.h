@@ -43,7 +43,8 @@ namespace conjure::ecs {
             u64 mStampVersion = 0;
             [[maybe_unused]] const system_context *mContext = nullptr;   // read only by the Debug/Dev write check
             u32 mChunkIndex = 0;
-            bool mIncludesSwitchedOff = false;
+            // Off components are looked for: the archetype holds some and the query does not include them.
+            bool mHidesSwitchedOff = false;
 
         public:
             /// <summary>

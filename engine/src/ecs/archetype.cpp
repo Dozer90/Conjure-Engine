@@ -131,7 +131,8 @@ archetype::archetype(
     mMask(mask),
     mActiveMask(activeMask),
     mLayout(std::move(layout)),
-    mIndex(index) {}
+    mIndex(index),
+    mHoldsSwitchedOff(mask != activeMask) {}
 
 archetype::~archetype() {
     CONJURE_ASSERT(mChunks.empty(), "archetype destroyed while still holding chunks; the world returns them first");

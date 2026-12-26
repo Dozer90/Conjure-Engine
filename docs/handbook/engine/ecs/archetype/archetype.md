@@ -55,6 +55,7 @@ class CONJURE_API archetype
 <tr><td>private</td><td><code class="signature">mChunks</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr>std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../archetype.html">chunk</a>&gt;&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mEdges</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="archetype-archetype-edge.html">archetype_<wbr>edge</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mEntityCount</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Holds<wbr>Switched<wbr>Off</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mIndex</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mLayout</code></td><td><code class="signature"><a href="chunk-layout.html">chunk_layout</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mMask</code></td><td><code class="signature"><a href="../component/component-mask.html">component_mask</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
@@ -120,6 +121,12 @@ class CONJURE_API archetype
     <a href="../component/component-id.html">component_id</a> id) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 <p>True when the set contains <code>id</code>, switched on or off.</p>
+
+#### `holds_switched_off` {#function-holds-switched-off}
+
+<div class="function-declaration" id="function-holds-switched-off-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> holds_switched_off() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>True when at least one component of the set is switched off here.</p>
 
 #### `index` {#function-index}
 

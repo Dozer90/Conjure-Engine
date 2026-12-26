@@ -47,7 +47,7 @@ chunk_view::chunk_view(
     mStampVersion(stampVersion),
     mContext(context),
     mChunkIndex(chunkIndex),
-    mIncludesSwitchedOff(includesSwitchedOff) {}
+    mHidesSwitchedOff(!includesSwitchedOff && owner.holds_switched_off()) {}
 
 
 /*===========================================================================*/
@@ -69,7 +69,7 @@ bool chunk_view::has(component_id id) const noexcept {
     if (mArchetype == nullptr) {
         return false;
     }
-    return mIncludesSwitchedOff ? mArchetype->has(id) : mArchetype->is_enabled(id);
+    return mHidesSwitchedOff ? mArchetype->is_enabled(id) : mArchetype->has(id);
 }
 
 bool chunk_view::is_enabled(component_id id) const noexcept {
@@ -138,7 +138,7 @@ u64 chunk_view::column_version(component_id id) const noexcept {
 // Private methods
 
 u16 chunk_view::visible_column(component_id id) const noexcept {
-    if (!mIncludesSwitchedOff && !mArchetype->is_enabled(id)) {
+    if (mHidesSwitchedOff && !mArchetype->is_enabled(id)) {
         return chunk_layout::NO_COLUMN;
     }
     return mArchetype->layout().column_of(id);
