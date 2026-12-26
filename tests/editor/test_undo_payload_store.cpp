@@ -1,4 +1,5 @@
 #include "conjure/testing/doctest.h"
+#include "conjure/testing/folder_link.h"
 #include "conjure/testing/log_capture.h"
 #include "conjure/testing/temp_directory.h"
 
@@ -230,6 +231,219 @@ TEST_SUITE("editor/undo_payload_store") {
         REQUIRE(undo_files(project.path()).size() == 1);
         CHECK(text_of(undo_files(project.path()).front()) == "second");
         CHECK(text_of(recovered_file(project.path(), "stone.bin")) == "first");
+    }
+
+    TEST_CASE("undo_payload_store - an undo route redirected before startup stays untouched with one warning") {
+        const testing::temp_directory project("undo");
+        const testing::temp_directory outside("other");
+        constexpr std::string_view NAME = "s2147483647-0badf00d";
+        auto link = undo_root(project.path());
+        std::string path = std::string(NAME);
+        bool symbolic = false;
+        SUBCASE("project state folder") {
+            link = link.parent_path();
+            path = "undo/" + path;
+        }
+        SUBCASE("undo root") {}
+        SUBCASE("session") {
+            link /= NAME;
+            path.clear();
+        }
+        SUBCASE("explicit directory symbolic link when available") {
+            symbolic = true;
+        }
+        const auto file = path.empty() ? std::string("sentinel") : path + "/sentinel";
+        const auto lock = path.empty() ? std::string("session.lock") : path + "/session.lock";
+        CONJURE_REQUIRE_OK(outside.write_text(file, "unrelated"));
+        CONJURE_REQUIRE_OK(outside.write_text(lock, ""));
+        std::error_code error = {};
+        std::filesystem::create_directories(link.parent_path(), error);
+        REQUIRE_FALSE(error);
+        if (symbolic) {
+            std::filesystem::create_directory_symlink(outside.path(), link, error);
+            if (error && CONJURE_PLATFORM_WINDOWS != 0) {
+                MESSAGE("Directory symlinks require Windows developer mode or privilege. Checking a junction instead.");
+                symbolic = false;
+            } else {
+                REQUIRE_FALSE(error);
+            }
+        }
+        if (!symbolic) {
+            const auto made = testing::link_folder(outside.path(), link);
+            REQUIRE_MESSAGE(made.empty(), made);
+        }
+        const testing::log_capture logs = {};
+        {
+            undo_payload_store store(project.path());
+            if (link == undo_root(project.path()) || link == project.file(".conjure")) {
+                CHECK_FALSE(store.prepare().has_value());
+            }
+        }
+        CHECK(logs.count(core::log_level::WARN) == 1);
+        CHECK(logs.contains(core::log_level::WARN, "undo"));
+        CHECK(text_of(outside.file(file)) == "unrelated");
+        CHECK(std::filesystem::exists(outside.file(lock)));
+        const auto kind = core::vfs::native_kind_of(link);
+        CONJURE_REQUIRE_OK(kind);
+        CHECK(kind.value() == core::vfs::native_entry_kind::LINK);
+        CONJURE_REQUIRE_OK(core::vfs::remove_native_entry(link));
+    }
+
+    TEST_CASE("undo_payload_store - a refused rescue is retried on close when the route returns") {
+        const testing::temp_directory project("undo");
+        const testing::temp_directory outside("other");
+        CONJURE_REQUIRE_OK(outside.write_text("private", "unrelated"));
+        const testing::log_capture logs = {};
+        {
+            undo_payload_store store(project.path());
+            auto payload = store.reserve(undo_payload_use::UNDO, STONE);
+            CONJURE_REQUIRE_OK(store.store(*payload, bytes_of("only copy")));
+            const auto kept = undo_files(project.path());
+            REQUIRE(kept.size() == 1);
+            // A redirected note blocks the session even on Windows, where a lock can prevent a folder rename.
+            const auto note = kept.front().parent_path() / "moving.txt";
+            const auto made = testing::link_folder(outside.path(), note);
+            REQUIRE_MESSAGE(made.empty(), made);
+            payload.reset();
+            CHECK(logs.contains(core::log_level::WARN, "before you open the project again"));
+            CHECK(text_of(kept.front()) == "only copy");
+            CONJURE_REQUIRE_OK(core::vfs::remove_native_entry(note));
+        }
+        CHECK(text_of(recovered_file(project.path(), "stone.bin")) == "only copy");
+        CHECK(text_of(outside.file("private")) == "unrelated");
+    }
+
+    TEST_CASE("undo_payload_store - a redirected session cannot expire, rescue or clear another folder") {
+        const testing::temp_directory project("undo");
+        const testing::temp_directory outside("other");
+        CONJURE_REQUIRE_OK(outside.write_text("private/item", "unrelated"));
+        const testing::log_capture logs = {};
+        std::filesystem::path route = {};
+        std::shared_ptr<undo_payload> payload = {};
+        std::string name = {};
+        {
+            undo_payload_store store(project.path());
+            payload = store.reserve(undo_payload_use::UNDO, STONE);
+            CONJURE_REQUIRE_OK(store.store(*payload, bytes_of("stone")));
+            name = std::string(payload->name());
+            CONJURE_REQUIRE_OK(outside.write_text(name, "other"));
+            const auto session = undo_files(project.path()).front().parent_path();
+            route = session;
+            bool expire = false;
+            bool rescue = false;
+            SUBCASE("closing after the session changed") {}
+            SUBCASE("expiry before close") {
+                expire = true;
+            }
+            SUBCASE("rescue before close") {
+                rescue = true;
+            }
+            std::error_code error = {};
+            std::filesystem::rename(route, project.file("saved"), error);
+            if (error && CONJURE_PLATFORM_WINDOWS != 0) {
+                // Windows normally denies this rename while session.lock is open.
+                payload->expire();
+                payload.reset();
+                MESSAGE("The live lock prevented a session rename. Startup junctions are covered separately.");
+                CHECK(std::filesystem::exists(session / "session.lock"));
+                CHECK(text_of(outside.file(name)) == "other");
+                return;
+            }
+            REQUIRE_FALSE(error);
+            const auto made = testing::link_folder(outside.path(), route);
+            REQUIRE_MESSAGE(made.empty(), made);
+            if (expire || rescue) {
+                if (expire) {
+                    payload->expire();
+                }
+                payload.reset();
+                CHECK(logs.count(core::log_level::WARN) == 1);
+            } else {
+                CHECK(store.state_of(*payload) == undo_file_state::UNREACHABLE);
+            }
+            CHECK(text_of(outside.file(name)) == "other");
+        }
+        CHECK(logs.count(core::log_level::WARN) == 1);
+        CHECK(text_of(outside.file("private/item")) == "unrelated");
+        CHECK(text_of(outside.file(name)) == "other");
+        CHECK(text_of(project.file("saved") / name) == "stone");
+        CONJURE_REQUIRE_OK(core::vfs::remove_native_entry(route));
+    }
+
+    TEST_CASE("undo_payload_store - writing a kept copy refuses an occupied slot without changing it") {
+        const testing::temp_directory project("undo");
+        const testing::temp_directory outside("other");
+        undo_payload_store store(project.path());
+        CONJURE_REQUIRE_OK(store.prepare());
+        const auto payload = store.reserve(undo_payload_use::UNDO, STONE);
+        const auto folder = std::filesystem::directory_iterator(undo_root(project.path()));
+        REQUIRE(folder != std::filesystem::directory_iterator());
+        const auto slot = folder->path() / payload->name();
+        CONJURE_REQUIRE_OK(outside.write_text("sentinel", "unrelated"));
+        SUBCASE("a different copy") {
+            std::ofstream(slot, std::ios::binary) << "first";
+        }
+        SUBCASE("a link") {
+            std::error_code error = {};
+            std::filesystem::create_symlink(outside.file("sentinel"), slot, error);
+            if (error && CONJURE_PLATFORM_WINDOWS != 0) {
+                MESSAGE("A file symlink requires Windows developer mode or privilege.");
+                return;
+            }
+            REQUIRE_FALSE(error);
+        }
+        const auto occupied = text_of(slot);
+        REQUIRE_FALSE(occupied.empty());
+        CHECK_FALSE(store.store(*payload, bytes_of("new")).has_value());
+        CHECK_FALSE(payload->stored());
+        CHECK(text_of(slot) == occupied);
+        CHECK(text_of(outside.file("sentinel")) == "unrelated");
+        CONJURE_REQUIRE_OK(core::vfs::remove_native_entry(slot));
+        CONJURE_REQUIRE_OK(store.store(*payload, bytes_of("new")));
+        CHECK(text_of(slot) == "new");
+        payload->expire();
+    }
+
+    TEST_CASE("undo_payload_store - a redirected recovery folder never receives a moving file") {
+        const testing::temp_directory project("undo");
+        const testing::temp_directory outside("other");
+        CONJURE_REQUIRE_OK(outside.write_text("stone.bin", "unrelated"));
+        const auto recovery = project.file(".conjure/recovered");
+        const std::string session = ".conjure/undo/s2147483647-0badf00d/";
+        const std::string name = "0000000000000001.tmp";
+        const auto placeLink = [&] {
+            const auto made = testing::link_folder(outside.path(), recovery);
+            REQUIRE_MESSAGE(made.empty(), made);
+        };
+        const testing::log_capture logs = {};
+        SUBCASE("startup") {
+            CONJURE_REQUIRE_OK(project.write_text(session + "session.lock", ""));
+            CONJURE_REQUIRE_OK(project.write_text(session + name, "moving"));
+            CONJURE_REQUIRE_OK(project.write_text(session + "moving.txt", name + "\tstone.bin\n"));
+            placeLink();
+            const undo_payload_store store(project.path());
+            CHECK(text_of(project.file(session + name)) == "moving");
+            CHECK(text_of(project.file(session + "moving.txt")) == name + "\tstone.bin\n");
+        }
+        SUBCASE("live rescue") {
+            undo_payload_store store(project.path());
+            auto payload = store.reserve(undo_payload_use::UNDO, STONE);
+            CONJURE_REQUIRE_OK(store.store(*payload, bytes_of("moving")));
+            placeLink();
+            payload.reset();
+        }
+        CHECK(logs.count(core::log_level::WARN) == 1);
+        CHECK(text_of(outside.file("stone.bin")) == "unrelated");
+        CHECK_FALSE(std::filesystem::exists(outside.file("stone (2).bin")));
+        REQUIRE(undo_files(project.path()).size() == 1);
+        CHECK(text_of(undo_files(project.path()).front()) == "moving");
+        CONJURE_REQUIRE_OK(core::vfs::remove_native_entry(recovery));
+        const auto folder = undo_files(project.path()).front().parent_path();
+        if (folder.filename() != "s2147483647-0badf00d") {
+            (void) rename_session(project.path(), folder);
+        }
+        const undo_payload_store retry(project.path());
+        CHECK(text_of(recovered_file(project.path(), "stone.bin")) == "moving");
     }
 
     TEST_CASE("undo_move_scope - one WARN names what was rescued within it") {

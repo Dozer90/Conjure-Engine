@@ -194,6 +194,34 @@ namespace conjure::core::vfs::internal {
     /// </summary>
     [[nodiscard]] result<bool> is_file_in_use(const std::filesystem::path &path, std::string_view displayPath);
 
+    // POSIX only. Every child is inspected and removed through the same open directory.
+    [[nodiscard]] result<void> remove_kept_entry(
+      const std::filesystem::path &root,
+      const std::filesystem::path &relative,
+      bool tree
+    );
+
+    enum class move_policy : u8 {
+        ALLOW_FALLBACK,
+        EXCLUSIVE,
+        CHECK_VOLUME,     // 'target' is the nearest existing parent, never the leaf.
+    };
+
+    // A Linux bind mount can share its device with its parent. Older kernels expose neither extra field.
+    struct mount_info {
+        u64 id = 0;
+        bool known = false;
+        bool root = false;
+    };
+
+    [[nodiscard]] constexpr bool mount_boundary(mount_info entry, mount_info parent) noexcept {
+        return entry.root || (entry.known && parent.known && entry.id != parent.id);
+    }
+
+    [[nodiscard]] constexpr bool may_rename_after_check(move_policy policy, bool directory) noexcept {
+        return policy == move_policy::ALLOW_FALLBACK || (policy == move_policy::EXCLUSIVE && directory);
+    }
+
     /// <summary>
     /// The system's part of vfs::move_native_entry, whose comment has the rule: 'target' was free a moment ago and the
     /// folder above it exists. ALREADY_EXISTS when something has come there since. 'displayPath' is the source in
@@ -202,7 +230,8 @@ namespace conjure::core::vfs::internal {
     [[nodiscard]] result<void> move_entry(
       const std::filesystem::path &source,
       const std::filesystem::path &target,
-      std::string_view displayPath
+      std::string_view displayPath,
+      move_policy policy = move_policy::ALLOW_FALLBACK
     );
 
     /// <summary>
