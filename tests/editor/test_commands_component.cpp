@@ -179,6 +179,8 @@ TEST_SUITE("editor/commands_component") {
         const auto read = [&]() {
             return editor.scene().local_transform_of(entity).value();
         };
+        // Reach every sibling SUBCASE so doctest can schedule it, even when this path has its own checks.
+        bool checkUndoRedo = true;
         SUBCASE("world query and framing leave the camera usable") {
             const auto info = editor.ok("entity.get", target);
             CHECK(info.root()["world"]["position"][0].as_string() == "inf");
@@ -186,7 +188,7 @@ TEST_SUITE("editor/commands_component") {
             (void) editor.ok("entity.bounds", target);
             (void) editor.ok("view.focus", target);
             CHECK(editor.context().camera().to_json() == camera);
-            return;
+            checkUndoRedo = false;
         }
         SUBCASE("repair then undo without widening the public input format") {
             const auto invalid = core::json::object({
@@ -215,6 +217,9 @@ TEST_SUITE("editor/commands_component") {
             (void) editor.ok("entity.set_parent", core::json::object({
               {"entity", guid}, {"parent", parent}, {"keepWorld", false},
             }));
+        }
+        if (!checkUndoRedo) {
+            return;
         }
         const auto edited = read();
         (void) editor.ok("history.undo");

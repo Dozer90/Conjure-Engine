@@ -1181,6 +1181,8 @@ TEST_SUITE("editor/commands_asset_prefab") {
         const auto folder = editor.project_directory() / "assets/props";
         const auto file = folder / "tree.prefab.json";
         bool redo = false;
+        // Reach every sibling SUBCASE so doctest can schedule it, even when this path has its own checks.
+        bool checkDanglingLink = true;
         SUBCASE("copy") {
             write_file(editor.project_directory() / "incoming.gltf", TRIANGLE_GLTF);
         }
@@ -1193,13 +1195,16 @@ TEST_SUITE("editor/commands_asset_prefab") {
             CHECK(logs.contains(core::log_level::WARN, "tree.prefab.json"));
             CHECK(std::filesystem::is_directory(file));
             CHECK(std::filesystem::exists(folder / "tree.gltf"));
-            return;
+            checkDanglingLink = false;
         }
         SUBCASE("redo") {
             redo = true;
             import_tree(editor);
             (void) editor.ok("history.undo");
             check_tree_absent(editor);
+        }
+        if (!checkDanglingLink) {
+            return;
         }
         std::error_code error = {};
         std::filesystem::create_directories(folder, error);

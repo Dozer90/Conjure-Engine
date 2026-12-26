@@ -1977,6 +1977,8 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         test.move(1.0f, -1.0f);
         REQUIRE(test.panel.is_drawing_box());
         std::string kept = "c";
+        // Reach every sibling SUBCASE so doctest can schedule it, even when this path has its own checks.
+        bool releaseAfterMove = true;
         SUBCASE("Escape") {
             ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, true);
             test.move(1.0f, -1.0f);
@@ -1990,7 +1992,7 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
             test.release();
             CHECK(test.selected() == kept);
             CHECK(test.panel.pick_count() == 0);
-            return;
+            releaseAfterMove = false;
         }
         SUBCASE("another scene") {
             (void) test.editor.ok("scene.new", core::json::object({{"name", "Other"}, {"discard", true}}));
@@ -2000,6 +2002,9 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         SUBCASE("hidden") {
             hidden_frame(test.editor, test.panel, test.scope);
             hidden_frame(test.editor, test.panel, test.scope);
+        }
+        if (!releaseAfterMove) {
+            return;
         }
         CHECK_FALSE(test.panel.is_drawing_box());
         test.move(1.5f, -1.0f);

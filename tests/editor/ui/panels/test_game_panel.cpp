@@ -429,6 +429,8 @@ TEST_SUITE("editor/ui/panels/game_panel") {
         const math::vec2 target = game.mPanel.rect_min() + game.mPanel.rect_size() * 0.2f;
         const u64 before = runtime.counters().occurrencesQueued;
         game.mMoves = 0;
+        // Reach every sibling SUBCASE so doctest can schedule it, even when this path has its own checks.
+        bool checkSingleClick = true;
         SUBCASE("a jump, press and release in one pump") {
             move(target);
             button(platform::button_action::PRESS);
@@ -486,7 +488,7 @@ TEST_SUITE("editor/ui/panels/game_panel") {
             CHECK(input.snapshot().mousePosition == target);
             CHECK(app.ui_capture() == engine::ui_capture_flags::NONE);
             CHECK(runtime.counters().occurrencesQueued == before);
-            return;
+            checkSingleClick = false;
         }
         SUBCASE("leaving for the editor clears GAME hover and a real move back restores it") {
             app.context().input->inject(
@@ -545,7 +547,7 @@ TEST_SUITE("editor/ui/panels/game_panel") {
             CHECK(game.mReleases == 1);
             CHECK(input.snapshot().is_mouse_button_released(platform::mouse_button::LEFT));
             CHECK(runtime.counters().occurrencesQueued == before);
-            return;
+            checkSingleClick = false;
         }
         SUBCASE("a fresh stationary press after resuming at the same pointer") {
             move(target);
@@ -609,7 +611,7 @@ TEST_SUITE("editor/ui/panels/game_panel") {
             CHECK(game.mReleases == 1);
             CHECK_FALSE(input.snapshot().is_mouse_button_down(platform::mouse_button::LEFT));
             CHECK(runtime.counters().occurrencesQueued == before);
-            return;
+            checkSingleClick = false;
         }
         SUBCASE("losing the game during a press cancels the armed button and lets the release through") {
             move(target);
@@ -646,7 +648,7 @@ TEST_SUITE("editor/ui/panels/game_panel") {
             CHECK(runtime.counters().occurrencesQueued == before);
             editor.pump(3);
             CHECK(runtime.counters().occurrencesQueued == before);
-            return;
+            checkSingleClick = false;
         }
         SUBCASE("pause still releases a button held in gameplay") {
             move(game.mPanel.rect_min() + game.mPanel.rect_size() * 0.8f);
@@ -659,7 +661,7 @@ TEST_SUITE("editor/ui/panels/game_panel") {
             CHECK(input.snapshot().is_mouse_button_released(platform::mouse_button::LEFT));
             CHECK_FALSE(input.snapshot().is_mouse_button_down(platform::mouse_button::LEFT));
             CHECK(game.mReleases == 1);
-            return;
+            checkSingleClick = false;
         }
         SUBCASE("only the press after focus returns in the same pump is admitted") {
             events.simulate_focus(false);
@@ -676,7 +678,7 @@ TEST_SUITE("editor/ui/panels/game_panel") {
             CHECK(game.mPressedAt == target);
             CHECK(game.mReleases == 2);
             CHECK(runtime.counters().occurrencesQueued == before + 1);
-            return;
+            checkSingleClick = false;
         }
         SUBCASE("a press outside the button goes to gameplay") {
             const math::vec2 blank = game.mPanel.rect_min() + game.mPanel.rect_size() * 0.8f;
@@ -690,7 +692,7 @@ TEST_SUITE("editor/ui/panels/game_panel") {
             CHECK(game.mPresses == 1);
             CHECK(game.mReleases == 1);
             CHECK(runtime.counters().occurrencesQueued == before);
-            return;
+            checkSingleClick = false;
         }
         SUBCASE("a drag out in the first pump does not click the button") {
             move(target);
@@ -702,7 +704,7 @@ TEST_SUITE("editor/ui/panels/game_panel") {
             CHECK(game.mPressedAt == target);
             CHECK(game.mPointer == other);
             CHECK(runtime.counters().occurrencesQueued == before);
-            return;
+            checkSingleClick = false;
         }
         SUBCASE("the editor keeps a press over a covered or paused picture") {
             SUBCASE("another panel is in front") {
@@ -718,7 +720,7 @@ TEST_SUITE("editor/ui/panels/game_panel") {
             editor.pump(4);
             CHECK(game.mPresses == 0);
             CHECK(runtime.counters().occurrencesQueued == before);
-            return;
+            checkSingleClick = false;
         }
         SUBCASE("a drag starting in the editor still belongs to the editor") {
             button(platform::button_action::PRESS);
@@ -728,7 +730,7 @@ TEST_SUITE("editor/ui/panels/game_panel") {
             CHECK(game.mMoves == 0);
             CHECK(game.mPresses == 0);
             CHECK(runtime.counters().occurrencesQueued == before);
-            return;
+            checkSingleClick = false;
         }
         SUBCASE("pause between the last picture and the next event pump") {
             (void) editor.ok("play.pause");
@@ -739,7 +741,7 @@ TEST_SUITE("editor/ui/panels/game_panel") {
             CHECK(game.mMoves == 0);
             CHECK(game.mPresses == 0);
             CHECK(runtime.counters().occurrencesQueued == before);
-            return;
+            checkSingleClick = false;
         }
         SUBCASE("a closed panel no longer hands its old rectangle to the game") {
             game.mPanel.set_open(false);
@@ -750,7 +752,7 @@ TEST_SUITE("editor/ui/panels/game_panel") {
             editor.pump();
             CHECK(game.mMoves == 0);
             CHECK(game.mPresses == 0);
-            return;
+            checkSingleClick = false;
         }
         SUBCASE("the handoff does not bypass capture for games that hold the mouse") {
             platform::cursor_mode mode = platform::cursor_mode::NORMAL;
@@ -769,6 +771,9 @@ TEST_SUITE("editor/ui/panels/game_panel") {
             CHECK(game.mPresses == 0);
             CHECK(runtime.counters().occurrencesQueued == before);
             CONJURE_REQUIRE_OK(window.set_cursor_mode(platform::cursor_mode::NORMAL));
+            return;
+        }
+        if (!checkSingleClick) {
             return;
         }
         // Let ImGui apply the held press and release as well. It may focus the panel but never clicks twice.

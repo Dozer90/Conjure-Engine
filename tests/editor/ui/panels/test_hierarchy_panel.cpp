@@ -506,6 +506,8 @@ TEST_SUITE("editor/ui/panels/hierarchy_panel") {
         (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({live, gone})}}));
         const ecs::entity old = entity_of(editor, gone);
         const testing::log_capture logs;
+        // Reach every sibling SUBCASE so doctest can schedule it, even when this path has its own checks.
+        bool checkLiveDeletion = true;
         SUBCASE("the tree has the keyboard") {
             CONJURE_REQUIRE_OK(editor.scene().destroy_now(old));
             press(editor, panel, scope, ImGuiKey_Delete);
@@ -530,7 +532,7 @@ TEST_SUITE("editor/ui/panels/hierarchy_panel") {
             CHECK_FALSE(logs.contains(core::log_level::WARN, "ui: entity.destroy_many failed"));
             CHECK_FALSE(entity_of(editor, live).is_null());
             CHECK(editor.context().selection().empty());
-            return;
+            checkLiveDeletion = false;
         }
         SUBCASE("a stale primary alone gives neither Rename nor Delete a target") {
             select(editor, gone);
@@ -541,7 +543,7 @@ TEST_SUITE("editor/ui/panels/hierarchy_panel") {
             CHECK_FALSE(logs.contains(core::log_level::WARN, "ui: entity.destroy_many failed"));
             CHECK_FALSE(entity_of(editor, live).is_null());
             CHECK(editor.context().selection().empty());
-            return;
+            checkLiveDeletion = false;
         }
         SUBCASE("right clicking a new object in a reused slot selects that object alone") {
             CONJURE_REQUIRE_OK(editor.scene().destroy_now(old));
@@ -553,6 +555,9 @@ TEST_SUITE("editor/ui/panels/hierarchy_panel") {
             choose(editor, panel, scope, "delete");
             CHECK(entity_of(editor, fresh).is_null());
             CHECK_FALSE(entity_of(editor, live).is_null());
+            return;
+        }
+        if (!checkLiveDeletion) {
             return;
         }
         CHECK_FALSE(logs.contains(core::log_level::WARN, "ui: entity.destroy_many failed"));
