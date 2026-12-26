@@ -3521,6 +3521,41 @@ TEST_SUITE("editor/ui/editor_workspace") {
         }));
     }
 
+    TEST_CASE("editor_workspace - New project carries the scene choice through the unsaved prompt") {
+        testing::temp_directory parent = {};
+        editor_test::headless_editor editor = {};
+        (void) editor.create_entity("Unsaved");
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope(math::vec2(1600.0f, 1000.0f));
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        click_menu(editor, workspace, scope, "File", "New project...");
+        constexpr const char *DIALOG = "new_project";
+        CHECK(find_text(kit::widget_kind::LABEL, "Ground, daylight, a sky and a camera.") != nullptr);
+        CHECK(find_text(kit::widget_kind::LABEL, "A scene with no objects.") != nullptr);
+        usize roots = 0;
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER && defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+        SUBCASE("default") {
+            roots = 3;
+        }
+        SUBCASE("empty") {
+            click_dialog_item(editor, workspace, scope, dialog_item(DIALOG, "scene_empty"));
+        }
+#endif
+        type_into_dialog(editor, workspace, scope, DIALOG, "name", "Next", false);
+        const auto folder = parent.path().generic_string();
+        type_into_dialog(editor, workspace, scope, DIALOG, "folder", folder.c_str(), true);
+        REQUIRE(workspace.unsaved_prompt_pending());
+        CHECK_FALSE(std::filesystem::exists(parent.path() / "Next"));
+        CONJURE_REQUIRE_OK(workspace.resolve_unsaved_prompt(editor.context(), unsaved_choice::DISCARD));
+        REQUIRE(editor.application().has_pending_project_open());
+        editor.pump();
+        REQUIRE(editor.context().has_scene());
+        CHECK(editor.context().scene_path() == "assets://scenes/main.scene.json");
+        CHECK(editor.scene().roots().size() == roots);
+    }
+
     TEST_CASE("editor_workspace - New project's dialog creates the project named under Name inside Folder") {
         constexpr const char *PROJECT_DIALOG = "new_project";
         editor_test::headless_editor editor = {};

@@ -44,6 +44,9 @@ namespace conjure::editor::ui::project_flow {
     /// </summary>
     [[nodiscard]] core::result<void> open_project(editor_context &context, const std::filesystem::path &folder);
 
+    // Shared by the start screen and File > New project. Empty is the fallback in a stripped editor.
+    void choose_scene(bool &empty);
+
     /// <summary>
     /// Sends project.create for the folder and name, then open_project (so a project made in a folder that was there
     /// already, untrusted, is asked about). The first command's error otherwise (a project created whose open failed
@@ -52,6 +55,7 @@ namespace conjure::editor::ui::project_flow {
     [[nodiscard]] core::result<void> create_project(
       editor_context &context,
       const std::filesystem::path &folder,
-      std::string_view name
+      std::string_view name,
+      bool empty
     );
 }

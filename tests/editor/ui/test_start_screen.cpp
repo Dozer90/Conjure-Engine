@@ -335,6 +335,37 @@ TEST_SUITE("editor/ui/start_screen") {
         CHECK(editor.context().project()->description().name == "Grid Sweeper");
     }
 
+    TEST_CASE("start_screen - New opens Simple by default and Empty on request with no project mounted") {
+        testing::temp_directory parent = {};
+        editor_test::headless_editor editor(without_project());
+        imgui_frame_scope scope(math::vec2(1280.0f, 1000.0f));
+        editor_test::ui_kit uiKit;
+        start_screen screen = {};
+        draw_frame(editor, screen, scope);
+        CHECK(recorded("scene_simple").bounds.max.y < recorded("scene_empty").bounds.min.y);
+        CHECK(find_text(kit::widget_kind::LABEL, "Ground, daylight, a sky and a camera.") != nullptr);
+        CHECK(find_text(kit::widget_kind::LABEL, "A scene with no objects.") != nullptr);
+        usize roots = 0;
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER && defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+        SUBCASE("default") {
+            roots = 3;
+        }
+        SUBCASE("empty") {
+            click(editor, screen, scope, recorded("scene_empty").id);
+        }
+#else
+        CHECK(recorded("scene_simple").has(kit::item_state_flags::DISABLED));
+#endif
+        type_into(editor, screen, scope, start_screen::NEW_NAME_KEY, "New Game");
+        type_into(editor, screen, scope, start_screen::NEW_FOLDER_KEY, parent.path().generic_string());
+        click(editor, screen, scope, recorded(start_screen::CREATE_KEY).id);
+        REQUIRE(editor.application().has_pending_project_open());
+        editor.pump();
+        REQUIRE(editor.context().has_scene());
+        CHECK(editor.context().scene_path() == "assets://scenes/main.scene.json");
+        CHECK(editor.scene().roots().size() == roots);
+    }
+
     TEST_CASE("start_screen - an empty folder of the project's name is used for the new project") {
         testing::temp_directory parent = {};
         std::filesystem::create_directories(parent.path() / "Empty Game");

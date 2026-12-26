@@ -136,7 +136,7 @@ namespace conjure::editor::ui {
         if (!resolved.has_value()) {
             return keep_problem(resolved.get_error(), mNewProblem);
         }
-        return keep_problem(project_flow::create_project(context, resolved.value(), name), mNewProblem);
+        return keep_problem(project_flow::create_project(context, resolved.value(), name, mEmptyScene), mNewProblem);
     }
 
     core::result<void> start_screen::open_recent(editor_context &context, usize index) {
@@ -323,6 +323,7 @@ namespace conjure::editor::ui {
             };
             const bool submitted = kit::path_field(NEW_FOLDER_KEY, mNewFolder, folder).submitted;
             support::hint_line("The project gets a folder of its own, named after it, inside that folder.");
+            project_flow::choose_scene(mEmptyScene);
             if (kit::button(CREATE_KEY, {.label = "Create"}) || submitted) {
                 (void) create_project(context, mNewFolder, mNewName);
             }

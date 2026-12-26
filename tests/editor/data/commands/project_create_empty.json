@@ -1,0 +1,17 @@
+{
+  "request": {
+    "cmd": "project.create",
+    "args": {
+      "path": "${project}/empty_project",
+      "name": "Empty",
+      "scene": "empty"
+    }
+  },
+  "expect": {
+    "ok": true,
+    "result": {
+      "name": "Empty",
+      "startupScene": "scenes/main.scene.json"
+    }
+  }
+}
