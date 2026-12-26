@@ -497,8 +497,9 @@ renderer runs, its `render_frame` verdict is replaced for the next `frames` fram
 - `audio_subsystem` owns the retained voices of `audio_source` components. It keeps an `entity -> voice_id`
   record and releases a voice when it ends, when a `PLAY` request replaces it and when the component or entity
   goes (a `REMOVED` observer). When the mixer steals a voice, sync remembers its one-shot emitter until the
-  next running frame ends. A pending play request, a restart or removal of the source protects its entity
-  from that cleanup. A component whose `handle` names a voice its entity does not own is a copy (duplicate,
+  end of the next frame that runs simulation. A paused frame keeps the emitter, but a single step or a
+  forced fixed step can retire it. A pending play request, a restart or removal of the source protects
+  its entity from that cleanup. A component whose `handle` names a voice its entity does not own is a copy (duplicate,
   prefab, restored snapshot). It starts fresh so it cannot act on the original's voice (code sweep F144).
 - `ecs_module_consumer` keeps trivially copyable columns in place across a reload instead of snapshotting
   them: component ids are stable per name and a layout change is refused at `validate()`. `validate()` also

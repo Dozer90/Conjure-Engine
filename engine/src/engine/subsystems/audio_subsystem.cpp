@@ -219,8 +219,8 @@ void audio_subsystem::sync(ecs::system_context &context) {
               // start it again.
               mVoices.erase(entity);
               source.handle.voice = {};
-              // A stolen voice has already lost its slot. Keep the owner until FRAME_END can run again,
-              // even if the mixer's notification expires during a pause.
+              // A stolen voice has already lost its slot. Remember its owner even if the mixer's
+              // notification expires during a pause.
               if (source.oneShot && !waits) {
                   mStolenOneShots.insert(entity);
               }
@@ -310,7 +310,10 @@ void audio_subsystem::finish_one_shots(ecs::system_context &context) {
     audio::audio_engine &engine = *mServices->audio;
     const std::span<const audio::voice_id> finished = engine.finished_voices();
     mStats.oneShotsFinished = 0;
-    if (!mStolenOneShots.empty()) {
+    // FRAME_END runs while paused. Wait for a frame that simulated, including a single step
+    // that has already returned the application to PAUSED by the time this system runs.
+    if (!mStolenOneShots.empty() && mContext != nullptr && mContext->time != nullptr
+      && mContext->time->simulatedThisFrame) {
         const ecs::world &world = context.world();
         for (const ecs::entity entity : mStolenOneShots) {
             const audio::audio_source *source = world.get<audio::audio_source>(entity);
