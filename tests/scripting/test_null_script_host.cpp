@@ -300,6 +300,26 @@ TEST_SUITE("scripting/null_script_host") {
         CHECK(parsed.value()[0].fields[0].elementKind == script_field_kind::INT32);
     }
 
+    TEST_CASE("null_script_host - #432 a loaded class's fields keep the order they were given in") {
+        scripting_fixture fixture = {};
+        script_class_info given = {};
+        given.fullName = "Game.Ordered";
+        given.hash = hash_of(given.fullName);
+        for (const std::string_view name : {"zeta", "alpha", "mid", "omega", "beta"}) {
+            given.fields.push_back(make_field(name, script_field_kind::INT32));
+        }
+        fixture.null_host().add_fake_class(std::move(given));
+        temp_directory directory = {};
+        CONJURE_REQUIRE_OK(directory.write_text("Game.dll", "placeholder"));
+        CONJURE_REQUIRE_OK(fixture.runtime.load_game_assembly(directory.file("Game.dll")));
+        const script_class_info &type = CONJURE_REQUIRE_NOT_NULL(fixture.runtime.classes().find("Game.Ordered"));
+        std::string ordered = {};
+        for (const script_field_info *field : type.fields_in_order()) {
+            ordered += field->name + " ";
+        }
+        CHECK(ordered == "zeta alpha mid omega beta ");
+    }
+
     TEST_CASE("null_script_host - load and unload results are configurable") {
         scripting_fixture fixture = {};
         fixture.null_host().set_load_result(status_of(scripting_error::ASSEMBLY_LOAD_FAILED));

@@ -42,6 +42,12 @@ struct CONJURE_API script_class_info
 
 ### Public
 
+#### `fields_in_order` {#function-fields-in-order}
+
+<div class="function-declaration" id="function-fields-in-order-1"><pre><code>[[<span class="na">nodiscard</span>]] std::vector&lt;<span class="k">const</span> <a href="script-field-info.html">script_field_info</a> *&gt; fields_in_order() <span class="k">const</span>;</code></pre></div>
+
+<p>The fields as the C# code has them, a base class&#x27;s before those of the class itself: the order a person reads. Those of a class in several files keep it within each file. The pointers are into <code>fields</code>.</p>
+
 #### `find_field` {#function-find-field}
 
 <div class="function-declaration" id="function-find-field-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> <a href="script-field-info.html">script_field_info</a> *find_field(

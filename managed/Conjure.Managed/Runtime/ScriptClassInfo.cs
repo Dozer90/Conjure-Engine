@@ -434,7 +434,9 @@ public sealed class ScriptClassInfo
         FullName = type.FullName ?? type.Name;
         Hash = NameHash.Fnv1a64(FullName);
         Constructor = constructor;
-        Fields = fields;
+        DeclaredFields = fields;
+        Fields = (FieldAccessor[])fields.Clone();
+        Array.Sort(Fields, (left, right) => left.Hash.CompareTo(right.Hash));
         CallbackMask = callbackMask;
         Lists = new PhaseList[(int)ScriptPhase.Count];
         for (int index = 0; index < Lists.Length; ++index)
@@ -455,6 +457,12 @@ public sealed class ScriptClassInfo
     /// Sorted by Hash.
     /// </summary>
     public FieldAccessor[] Fields { get; }
+
+    /// <summary>
+    /// The same fields as the code has them, a base class's before those of the class itself: the order the Inspector
+    /// lists them in.
+    /// </summary>
+    public FieldAccessor[] DeclaredFields { get; }
 
     public ushort CallbackMask { get; }
 
