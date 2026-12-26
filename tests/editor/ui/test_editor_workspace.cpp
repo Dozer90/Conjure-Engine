@@ -60,6 +60,7 @@
 #include "conjure/engine/game_screen.h"
 #include "conjure/engine/project.h"
 #include "conjure/engine/project_scripts.h"
+#include "conjure/scene/scene.h"
 #include "conjure/modules/module_context.h"
 #include "conjure/modules/module_entry.h"
 #include "conjure/modules/module_manager.h"
@@ -2592,6 +2593,60 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK(glm::length(editor.context().camera().target() - math::vec3(37.0f, 0.0f, 0.0f)) < 1.0e-4f);
         CHECK(editor.scene().world().entity_count() == count + 1);
         (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("editor_workspace - a held Scene flight blocks tools, editing, history and Play") {
+        editor_test::headless_editor editor = {};
+        const auto guid = editor.create_entity("Fly over");
+        select_only(editor, guid);
+        editor_workspace workspace = {};
+        workspace.create_default_panels(editor.context());
+        imgui_frame_scope scope(math::vec2(1600.0f, 1000.0f));
+        editor_test::ui_kit uiKit;
+        const auto draw = [&] { draw_frame(editor, workspace, scope); };
+        draw();
+        draw();
+        REQUIRE(workspace.show_panel("viewport"));
+        draw();
+        draw();
+        auto &view = CONJURE_REQUIRE_NOT_NULL(dynamic_cast<viewport_panel *>(workspace.find_panel("viewport")));
+        scope.set_mouse(view.rect_min() + view.rect_size() * 0.5f, false);
+        draw();
+        view.gizmo().set_operation(gizmo_operation::SELECT);
+        auto &io = ImGui::GetIO();
+        io.AddMouseButtonEvent(ImGuiMouseButton_Right, true);
+        draw();
+        const auto count = editor.context().scene().guids().size();
+        const auto start = editor.context().camera().target();
+        const auto eye = editor.context().camera().position();
+        const auto press = [&](ImGuiKey key) { press_key(editor, workspace, scope, key); };
+        press(ImGuiKey_F);
+        CHECK(editor.context().camera().target() == start);
+        CHECK(editor.context().camera().position() == eye);
+        press(ImGuiKey_R);
+        press(ImGuiKey_E);
+        CHECK(view.gizmo().operation() == gizmo_operation::SELECT);
+        press(ImGuiKey_F2);
+        press(ImGuiKey_Delete);
+        CHECK(editor.context().scene().guids().size() == count);
+        io.AddKeyEvent(shortcut_modifier(), true);
+        draw();
+        press(ImGuiKey_D);
+        CHECK(editor.context().scene().guids().size() == count);
+        press(ImGuiKey_Z);
+        CHECK(editor.context().scene().guids().size() == count);
+        io.AddKeyEvent(shortcut_modifier(), false);
+        draw();
+        press(ImGuiKey_F5);
+        CHECK(editor.context().play().is_editing());
+        io.AddMouseButtonEvent(ImGuiMouseButton_Right, false);
+        draw();
+        io.AddKeyEvent(shortcut_modifier(), true);
+        draw();
+        press(ImGuiKey_Z);
+        CHECK(editor.context().scene().guids().size() + 1 == count);
+        press(ImGuiKey_Y);
+        CHECK(editor.context().scene().guids().size() == count);
     }
 
     TEST_CASE("regression - #437 Scene shortcuts after a handle menu leave the selected file alone") {

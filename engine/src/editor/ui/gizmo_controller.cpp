@@ -245,7 +245,12 @@ namespace conjure::editor::ui {
         mSnapScale = scale;
     }
 
-    bool gizmo_controller::draw(editor_context &context, const math::vec2 &rectMin, const math::vec2 &rectSize) {
+    bool gizmo_controller::draw(
+      editor_context &context,
+      const math::vec2 &rectMin,
+      const math::vec2 &rectSize,
+      bool navigating
+    ) {
         // ImGuizmo's own hover flag is refreshed only by a frame that draws the gizmo, so it would go stale here; so
         // would the handle it reported, which lights an axis only when the last draw showed the gizmo.
         const bool wasOver = mOverHandle;
@@ -297,7 +302,8 @@ namespace conjure::editor::ui {
         }
         // Disabling ImGuizmo greys the handles. Hide only the dismissing press for this call so
         // the axes keep their colours and the popup still sees the press. Leave existing drags alone.
-        const bool dismissing = !mDragging && kit::any_popup_open() && kit::mouse_clicked(kit::mouse_button::LEFT);
+        const bool dismissing = !mDragging &&
+          (navigating || (kit::any_popup_open() && kit::mouse_clicked(kit::mouse_button::LEFT)));
         ImGuiIO &io = ImGui::GetIO();
         const bool down = io.MouseDown[ImGuiMouseButton_Left];
         const bool clicked = io.MouseClicked[ImGuiMouseButton_Left];

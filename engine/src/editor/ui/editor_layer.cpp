@@ -6,6 +6,7 @@
 #include "conjure/editor/kit/icons.h"
 #include "conjure/editor/log_category.h"
 #include "conjure/editor/ui/editor_icon.h"
+#include "conjure/editor/ui/panels/viewport_panel.h"
 #include "conjure/editor/user_settings.h"
 
 #include "conjure/engine/engine_context.h"
@@ -155,6 +156,9 @@ namespace conjure::editor::ui {
         }
         // After a project switch the context's file system is the next project's: the layout of this one is not
         // written over there.
+        if (auto *view = dynamic_cast<viewport_panel *>(mWorkspace->find_panel("viewport"))) {
+            view->end_navigation(*mContext);
+        }
         const engine::project *project = mContext->project();
         const bool sameProject = project != nullptr && project->root_directory() == mProjectRoot;
         if (sameProject) {

@@ -48,6 +48,9 @@
 #include "conjure/editor/ui/theme_applier.h"
 #include "conjure/editor/undo_stack.h"
 #include "conjure/editor/user_settings.h"
+#include "conjure/engine/engine_context.h"
+#include "conjure/platform/null_backend.h"
+#include "conjure/platform/window.h"
 #include "conjure/scene/scene.h"
 
 #if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
@@ -1320,12 +1323,14 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
                 CHECK(panel.pick_count() == count + 1);
             }
             SUBCASE("drag instead of opening a menu") {
-                const auto before = camera.position();
+                const auto eye = camera.position();
+                const auto before = camera.target();
                 press(left);
                 scope.set_mouse(left + math::vec2(43.0f, 0.0f), false);
                 draw();
                 release();
-                CHECK(glm::length(camera.position() - before) > 1.0e-3f);
+                CHECK(glm::length(camera.target() - before) > 1.0e-3f);
+                CONJURE_CHECK_APPROX(camera.position(), eye);
                 CHECK_FALSE(has_recorded("duplicate"));
                 CHECK_FALSE(has_recorded("create_empty"));
                 CHECK(panel.pick_count() == count);
@@ -1399,16 +1404,17 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         REQUIRE(has_recorded("duplicate"));
         const auto picks = panel.pick_count();
         const auto &camera = editor.context().camera();
-        const auto move_outside = [&](bool orbit) {
-            const auto before = camera.position();
+        const auto move_outside = [&](bool turn) {
+            const auto eye = camera.position();
+            const auto before = camera.target();
             // No intermediate held frame inside the picture to acquire the drag.
             scope.set_mouse(edge - math::vec2(50.0f, 0.0f), false);
             draw();
-            const auto first = camera.position();
+            const auto first = camera.target();
             scope.set_mouse(edge - math::vec2(90.0f, 0.0f), false);
             draw();
-            const auto second = camera.position();
-            if (orbit) {
+            const auto second = camera.target();
+            if (turn) {
                 CHECK(glm::length(first - before) > 1.0e-3f);
                 CHECK(glm::length(second - first) > 1.0e-3f);
             } else {
@@ -1418,7 +1424,8 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
             release();
             scope.set_mouse(edge - math::vec2(130.0f, 0.0f), false);
             draw();
-            CHECK(glm::length(camera.position() - second) < 1.0e-6f);
+            CHECK(glm::length(camera.target() - second) < 1.0e-6f);
+            CONJURE_CHECK_APPROX(camera.position(), eye);
         };
         SUBCASE("first held sample outside and another one farther out") {
             press(edge);
@@ -1582,10 +1589,10 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         io.AddMouseButtonEvent(ImGuiMouseButton_Right, true);
         draw();
         SUBCASE("drag and return") {
-            const auto position = editor.context().camera().position();
+            const auto target = editor.context().camera().target();
             scope.set_mouse(away, false);
             draw();
-            CHECK(glm::length(editor.context().camera().position() - position) > 1.0e-3f);
+            CHECK(glm::length(editor.context().camera().target() - target) > 1.0e-3f);
             scope.set_mouse(centre, false);
             draw();
         }
@@ -1619,7 +1626,330 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         CHECK_FALSE(has_recorded("duplicate"));
     }
 
-    TEST_CASE("regression - F518 viewport_panel a right drag keeps orbiting after the cursor leaves the panel") {
+    TEST_CASE("viewport_panel - flying claims only fresh keys, moves without turning and returns the pointer") {
+        editor_test::headless_editor editor = {};
+        place_level_camera(editor);
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        auto &camera = editor.context().camera();
+        auto &window = CONJURE_REQUIRE_NOT_NULL(editor.context().engine_context().window->as_null());
+        const auto draw = [&] { draw_pinned(editor, panel, scope); };
+        draw();
+        const math::vec2 down = glm::floor(picture_of(panel).centre());
+        scope.set_mouse(down, false);
+        ImGuiIO &io = ImGui::GetIO();
+        io.AddKeyEvent(ImGuiKey_W, true);
+        draw();
+        panel.gizmo().set_operation(gizmo_operation::SELECT);
+        const auto eye = camera.position();
+        io.AddMouseButtonEvent(ImGuiMouseButton_Right, true);
+        draw();
+        draw();
+        CHECK(camera.position() == eye);
+        CHECK(window.current_cursor_mode() == platform::cursor_mode::NORMAL);
+        io.AddKeyEvent(ImGuiKey_W, false);
+        draw();
+        io.AddKeyEvent(ImGuiKey_W, true);
+        draw();
+        draw();
+        CHECK(camera.position().z == doctest::Approx(eye.z - 10.0f / 60.0f));
+        CHECK(window.current_cursor_mode() == platform::cursor_mode::DISABLED);
+        io.AddKeyEvent(ImGuiKey_W, false);
+        io.AddKeyEvent(ImGuiKey_E, true);
+        io.AddKeyEvent(ImGuiMod_Shift, true);
+        draw();
+        CHECK(camera.position().y == doctest::Approx(eye.y + 15.0f / 60.0f));
+        io.AddKeyEvent(ImGuiMod_Shift, false);
+        io.AddKeyEvent(ImGuiKey_E, false);
+        io.AddKeyEvent(ImGuiKey_Q, true);
+        draw();
+        CHECK(camera.position().y == doctest::Approx(eye.y + 10.0f / 60.0f));
+        const auto stopped = camera.position();
+        const auto control = io.ConfigMacOSXBehaviors ? ImGuiMod_Super : ImGuiMod_Ctrl;
+        for (const auto modifier : {control, ImGuiMod_Alt}) {
+            io.AddKeyEvent(modifier, true);
+            draw();
+            CHECK(camera.position() == stopped);
+            io.AddKeyEvent(modifier, false);
+        }
+        CHECK(panel.gizmo().operation() == gizmo_operation::SELECT);
+        io.AddKeyEvent(ImGuiKey_Q, false);
+        io.AddMouseButtonEvent(ImGuiMouseButton_Right, false);
+        draw();
+        draw();
+        CHECK(window.current_cursor_mode() == platform::cursor_mode::NORMAL);
+        CONJURE_CHECK_APPROX(window.cursor_position(), down);
+        CHECK_FALSE(has_recorded("create_empty"));
+        CHECK(panel.pick_count() == 0);
+    }
+
+    TEST_CASE("viewport_panel - a cancelled flight releases its own capture and cannot resume on a held key") {
+        editor_test::headless_editor editor = {};
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        const auto draw = [&] { draw_pinned(editor, panel, scope); };
+        auto &window = CONJURE_REQUIRE_NOT_NULL(editor.context().engine_context().window->as_null());
+        draw();
+        scope.set_mouse(picture_of(panel).centre(), false);
+        draw();
+        ImGuiIO &io = ImGui::GetIO();
+        io.AddMouseButtonEvent(ImGuiMouseButton_Right, true);
+        draw();
+        io.AddKeyEvent(ImGuiKey_D, true);
+        draw();
+        REQUIRE(window.current_cursor_mode() == platform::cursor_mode::DISABLED);
+        SUBCASE("escape") {
+            io.AddKeyEvent(ImGuiKey_Escape, true);
+        }
+        SUBCASE("focus lost") {
+            window.simulate_focus(false);
+            io.AddFocusEvent(false);
+        }
+        SUBCASE("tab hidden") {
+            hidden_frame(editor, panel, scope);
+        }
+        SUBCASE("panel closed") {
+            panel.set_open(false);
+            panel.update(editor.context());
+            panel.set_open(true);
+        }
+        SUBCASE("scene changed") {
+            (void) editor.ok("scene.new", core::json::object({{"name", "Other"}, {"discard", true}}));
+        }
+        SUBCASE("play starts") {
+            (void) editor.ok("play.start");
+        }
+        SUBCASE("2D") {
+            (void) editor.ok("view.set_mode", core::json::object({{"mode", "2d"}}));
+        }
+        const auto stopped = editor.context().camera().position();
+        draw();
+        draw();
+        CHECK(editor.context().camera().position() == stopped);
+        CHECK(window.current_cursor_mode() == platform::cursor_mode::NORMAL);
+        if (!window.is_focused()) {
+            CHECK(window.cursor_position() != picture_of(panel).centre());
+        }
+        io.AddMouseButtonEvent(ImGuiMouseButton_Right, false);
+        draw();
+        CHECK(panel.pick_count() == 0);
+        CHECK_FALSE(has_recorded("create_empty"));
+    }
+
+    TEST_CASE("viewport_panel - Alt and left orbits about the target even over the selected handle") {
+        editor_test::headless_editor editor = {};
+        place_level_camera(editor);
+        const auto guid = editor.create_entity("Pivot");
+        (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({guid})}}));
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        const auto draw = [&] { draw_pinned(editor, panel, scope); };
+        draw();
+        const auto centre = picture_of(panel).centre();
+        scope.set_mouse(centre, false);
+        draw();
+        const auto &camera = editor.context().camera();
+        const auto eye = camera.position();
+        const auto pivot = camera.target();
+        ImGui::GetIO().AddKeyEvent(ImGuiMod_Alt, true);
+        draw();
+        scope.set_mouse(centre, true);
+        draw();
+        scope.set_mouse(centre + math::vec2(40.0f, -40.0f), true);
+        draw();
+        CHECK_FALSE(panel.gizmo().is_dragging());
+        scope.set_mouse(centre, false);
+        draw();
+        CHECK(camera.position().x < eye.x - 0.1f);
+        CHECK(camera.position().y < eye.y - 0.1f);
+        CHECK(camera.target() == pivot);
+        CHECK(panel.pick_count() == 0);
+    }
+
+    TEST_CASE("viewport_panel - the wheel changes only flight speed and reopening the project keeps it") {
+        editor_test::headless_editor editor = {};
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        const auto draw = [&] { draw_pinned(editor, panel, scope); };
+        draw();
+        scope.set_mouse(picture_of(panel).centre(), false);
+        draw();
+        ImGuiIO &io = ImGui::GetIO();
+        const auto eye = editor.context().camera().position();
+        io.AddMouseButtonEvent(ImGuiMouseButton_Right, true);
+        draw();
+        io.AddMouseWheelEvent(0.0f, 1.0f);
+        draw();
+        CHECK(overlay_text(viewport_panel::CURSOR_KEY) == "6 m/s");
+        CHECK(editor.context().camera().position() == eye);
+        const auto file = editor.project_directory() / ".conjure" / "editor_camera.json";
+        CHECK_FALSE(std::filesystem::exists(file));
+        io.AddMouseButtonEvent(ImGuiMouseButton_Right, false);
+        draw();
+        REQUIRE(std::filesystem::exists(file));
+        CHECK(panel.pick_count() == 0);
+        for (int index = 0; index < 65; ++index) {
+            draw();
+        }
+        CHECK_FALSE(has_recorded(viewport_panel::CURSOR_KEY));
+        const auto original = editor.project_directory();
+        const auto other = original / "second";
+        editor_test::write_project(other, "second");
+        for (const auto &root : {other, original}) {
+            editor.trust_project(root);
+            (void) editor.ok("project.open", core::json::object({{"path", root.generic_string()}, {"discard", true}}));
+            editor.pump(1);
+        }
+        viewport_panel reopened = {};
+        draw_pinned(editor, reopened, scope);
+        draw_pinned(editor, reopened, scope);
+        io.AddMouseButtonEvent(ImGuiMouseButton_Right, true);
+        draw_pinned(editor, reopened, scope);
+        io.AddMouseWheelEvent(0.0f, -1.0f);
+        draw_pinned(editor, reopened, scope);
+        CHECK(overlay_text(viewport_panel::CURSOR_KEY) == "5 m/s");
+        io.AddMouseButtonEvent(ImGuiMouseButton_Right, false);
+        draw_pinned(editor, reopened, scope);
+    }
+
+    TEST_CASE("viewport_panel - switching projects during a speed change never saves through the new mount") {
+        editor_test::headless_editor editor = {};
+        const auto other = editor.project_directory() / "second";
+        editor_test::write_project(other, "second");
+        editor.trust_project(other);
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        const auto draw = [&] { draw_pinned(editor, panel, scope); };
+        draw();
+        scope.set_mouse(picture_of(panel).centre(), false);
+        draw();
+        ImGuiIO &io = ImGui::GetIO();
+        io.AddMouseButtonEvent(ImGuiMouseButton_Right, true);
+        draw();
+        io.AddMouseWheelEvent(0.0f, 2.0f);
+        draw();
+        REQUIRE(overlay_text(viewport_panel::CURSOR_KEY) == "7.2 m/s");
+        (void) editor.ok("project.open", core::json::object({{"path", other.generic_string()}, {"discard", true}}));
+        editor.pump(1);
+        io.AddMouseButtonEvent(ImGuiMouseButton_Right, false);
+        draw();
+        CHECK_FALSE(std::filesystem::exists(other / ".conjure" / "editor_camera.json"));
+        io.AddMouseButtonEvent(ImGuiMouseButton_Right, true);
+        draw();
+        io.AddMouseWheelEvent(0.0f, 1.0f);
+        draw();
+        CHECK(overlay_text(viewport_panel::CURSOR_KEY) == "6 m/s");
+        io.AddMouseButtonEvent(ImGuiMouseButton_Right, false);
+        draw();
+    }
+
+    TEST_CASE("viewport_panel - a cursor mode handoff during flight leaves Game the pointer and position") {
+        editor_test::headless_editor editor = {};
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        auto &context = editor.context();
+        auto &window = CONJURE_REQUIRE_NOT_NULL(context.engine_context().window->as_null());
+        (void) editor.ok("play.start");
+        const auto draw = [&] { draw_pinned(editor, panel, scope); };
+        draw();
+        scope.set_mouse(glm::floor(picture_of(panel).centre()), false);
+        draw();
+        auto &io = ImGui::GetIO();
+        io.AddMouseButtonEvent(ImGuiMouseButton_Right, true);
+        draw();
+        REQUIRE(context.scene_flying());
+        REQUIRE(window.current_cursor_mode() == platform::cursor_mode::NORMAL);
+
+        auto foreign = platform::cursor_mode::CAPTURED;
+        bool released = false;
+        SUBCASE("Game captures before the first motion") {
+            io.AddKeyEvent(ImGuiKey_W, true);
+        }
+        SUBCASE("Game locks on a stationary release") {
+            foreign = platform::cursor_mode::DISABLED;
+            io.AddMouseButtonEvent(ImGuiMouseButton_Right, false);
+            released = true;
+        }
+        SUBCASE("Scene loses its lock while moving") {
+            io.AddKeyEvent(ImGuiKey_W, true);
+            draw();
+            REQUIRE(window.current_cursor_mode() == platform::cursor_mode::DISABLED);
+            foreign = platform::cursor_mode::NORMAL;
+        }
+        SUBCASE("Game takes capture from a moving Scene") {
+            io.AddKeyEvent(ImGuiKey_W, true);
+            draw();
+            REQUIRE(window.current_cursor_mode() == platform::cursor_mode::DISABLED);
+        }
+        const auto eye = context.camera().position();
+        const auto target = context.camera().target();
+        const math::vec2 cursor(19.0f, 23.0f);
+        CONJURE_REQUIRE_OK(window.set_cursor_mode(foreign));
+        window.set_cursor_position(cursor);
+        draw();
+        CHECK_FALSE(context.scene_flying());
+        if (!released) {
+            draw();
+            io.AddKeyEvent(ImGuiKey_W, false);
+            io.AddMouseButtonEvent(ImGuiMouseButton_Right, false);
+        }
+        draw();
+        draw();
+        CHECK_FALSE(context.scene_flying());
+        CHECK(context.camera().position() == eye);
+        CHECK(context.camera().target() == target);
+        CHECK(window.current_cursor_mode() == foreign);
+        CHECK(window.cursor_position() == cursor);
+        CHECK_FALSE(has_recorded("create_empty"));
+        CHECK(panel.pick_count() == 0);
+    }
+
+    TEST_CASE("viewport_panel - flight respects Game capture and cancels across pause and resume") {
+        editor_test::headless_editor editor = {};
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        auto &context = editor.context();
+        auto &window = CONJURE_REQUIRE_NOT_NULL(context.engine_context().window);
+        (void) editor.ok("play.start");
+        const auto draw = [&] { draw_pinned(editor, panel, scope); };
+        draw();
+        scope.set_mouse(picture_of(panel).centre(), false);
+        draw();
+        auto &io = ImGui::GetIO();
+        const auto move = [&](bool down) {
+            io.AddMouseButtonEvent(ImGuiMouseButton_Right, down);
+            draw();
+            io.AddKeyEvent(ImGuiKey_S, down);
+            draw();
+        };
+        CONJURE_REQUIRE_OK(window.set_cursor_mode(platform::cursor_mode::DISABLED));
+        const auto eye = context.camera().position();
+        move(true);
+        move(false);
+        CHECK(context.camera().position() == eye);
+        CHECK(window.current_cursor_mode() == platform::cursor_mode::DISABLED);
+        CONJURE_REQUIRE_OK(window.set_cursor_mode(platform::cursor_mode::NORMAL));
+        for (const auto command : {"play.pause", "play.resume"}) {
+            const auto before = context.camera().position();
+            move(true);
+            CHECK(context.camera().position() != before);
+            REQUIRE(context.scene_flying());
+            (void) editor.ok(command);
+            draw();
+            CHECK_FALSE(context.scene_flying());
+            CHECK(window.current_cursor_mode() == platform::cursor_mode::NORMAL);
+            move(false);
+        }
+    }
+
+    TEST_CASE("regression - F518 viewport_panel a right drag keeps turning after the cursor leaves the panel") {
         editor_test::headless_editor editor = {};
         viewport_panel panel = {};
         imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
@@ -1634,18 +1964,18 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         scope.set_mouse(centre + math::vec2(40.0f, 0.0f), false);
         draw_pinned(editor, panel, scope);
         // Off the panel (and off the display) with the right button still held: the drag goes on.
-        const math::vec3 before = editor.context().camera().position();
+        const math::vec3 before = editor.context().camera().target();
         scope.set_mouse(math::vec2(900.0f, centre.y), false);
         draw_pinned(editor, panel, scope);
-        const math::vec3 after = editor.context().camera().position();
+        const math::vec3 after = editor.context().camera().target();
         CHECK(glm::length(after - before) > 1.0e-3f);
         io.AddMouseButtonEvent(ImGuiMouseButton_Right, false);
         draw_pinned(editor, panel, scope);
         // Released outside: further movement there no longer moves the camera.
-        const math::vec3 released = editor.context().camera().position();
+        const math::vec3 released = editor.context().camera().target();
         scope.set_mouse(math::vec2(950.0f, centre.y + 30.0f), false);
         draw_pinned(editor, panel, scope);
-        CHECK(glm::length(editor.context().camera().position() - released) < 1.0e-6f);
+        CHECK(glm::length(editor.context().camera().target() - released) < 1.0e-6f);
         CHECK(panel.pick_count() == 0);
     }
 
@@ -1700,24 +2030,24 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         editor_test::ui_kit uiKit;
         draw_pinned(editor, panel, scope);
         const editor_camera &camera = editor.context().camera();
-        const math::vec3 target = camera.target();
-        const f32 distance = glm::length(camera.position() - target);
+        const math::vec3 eye = camera.position();
+        const f32 distance = glm::length(camera.position() - camera.target());
         const f32 forwardHeightBefore = camera.forward().y;
-        const f32 heightBefore = camera.position().y - target.y;
-        SUBCASE("dragging up looks up: the camera sinks below its target") {
+        const f32 heightBefore = camera.position().y - camera.target().y;
+        SUBCASE("dragging up looks up: the eye stays still") {
             right_drag_from_centre(editor, panel, scope, math::vec2(0.0f, -40.0f));
             CHECK(camera.forward().y > forwardHeightBefore + 0.01f);
-            CHECK(camera.position().y - target.y < heightBefore - 0.1f);
+            CHECK(camera.position().y - camera.target().y < heightBefore - 0.1f);
         }
-        SUBCASE("dragging down looks down: the camera rises above its target") {
+        SUBCASE("dragging down looks down: the eye stays still") {
             right_drag_from_centre(editor, panel, scope, math::vec2(0.0f, 40.0f));
             CHECK(camera.forward().y < forwardHeightBefore - 0.01f);
-            CHECK(camera.position().y - target.y > heightBefore + 0.1f);
+            CHECK(camera.position().y - camera.target().y > heightBefore + 0.1f);
         }
-        // A vertical drag only tilts: the view turns to neither side and the camera keeps its target and distance.
+        // A vertical drag only tilts: the view turns to neither side and the camera keeps its position and distance.
         CHECK(std::abs(camera.forward().x) < 1.0e-4f);
-        CONJURE_CHECK_APPROX(camera.target(), target);
-        CHECK(glm::length(camera.position() - target) == doctest::Approx(distance));
+        CONJURE_CHECK_APPROX(camera.position(), eye);
+        CHECK(glm::length(camera.position() - camera.target()) == doctest::Approx(distance));
     }
 
     TEST_CASE("viewport_panel - a horizontal right drag in 3D turns the view the way the mouse moves") {
@@ -1728,24 +2058,24 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         editor_test::ui_kit uiKit;
         draw_pinned(editor, panel, scope);
         const editor_camera &camera = editor.context().camera();
-        const math::vec3 target = camera.target();
-        const f32 distance = glm::length(camera.position() - target);
+        const math::vec3 eye = camera.position();
+        const f32 distance = glm::length(camera.position() - camera.target());
         const f32 forwardSideBefore = camera.forward().x;
-        const f32 sideBefore = camera.position().x - target.x;
-        SUBCASE("dragging right looks right: the camera swings to the left of its target") {
+        const f32 sideBefore = camera.position().x - camera.target().x;
+        SUBCASE("dragging right looks right: the eye stays still") {
             right_drag_from_centre(editor, panel, scope, math::vec2(40.0f, 0.0f));
             CHECK(camera.forward().x > forwardSideBefore + 0.01f);
-            CHECK(camera.position().x - target.x < sideBefore - 0.1f);
+            CHECK(camera.position().x - camera.target().x < sideBefore - 0.1f);
         }
-        SUBCASE("dragging left looks left: the camera swings to the right of its target") {
+        SUBCASE("dragging left looks left: the eye stays still") {
             right_drag_from_centre(editor, panel, scope, math::vec2(-40.0f, 0.0f));
             CHECK(camera.forward().x < forwardSideBefore - 0.01f);
-            CHECK(camera.position().x - target.x > sideBefore + 0.1f);
+            CHECK(camera.position().x - camera.target().x > sideBefore + 0.1f);
         }
-        // A horizontal drag only turns: the view stays level and the camera keeps its target and distance.
+        // A horizontal drag only turns: the view stays level and the camera keeps its position and distance.
         CHECK(std::abs(camera.forward().y) < 1.0e-4f);
-        CONJURE_CHECK_APPROX(camera.target(), target);
-        CHECK(glm::length(camera.position() - target) == doctest::Approx(distance));
+        CONJURE_CHECK_APPROX(camera.position(), eye);
+        CHECK(glm::length(camera.position() - camera.target()) == doctest::Approx(distance));
     }
 
     TEST_CASE("regression - F514 viewport_panel reports its aspect to the context") {
@@ -3719,22 +4049,24 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         const math::vec3 zoomed = editor.context().camera().position();
         CHECK(glm::length(zoomed - before) > 1.0e-3f);
 
-        // A right drag that starts on the handle orbits, across the handles and past the panel's edge.
+        // A right drag that starts on the handle turns in place, across the handles and past the panel's edge.
+        const math::vec3 oldTarget = editor.context().camera().target();
         io.AddMouseButtonEvent(ImGuiMouseButton_Right, true);
         draw_pinned(editor, panel, scope);
         scope.set_mouse(centre + math::vec2(40.0f, 0.0f), false);
         draw_pinned(editor, panel, scope);
-        const math::vec3 orbited = editor.context().camera().position();
-        CHECK(glm::length(orbited - zoomed) > 1.0e-3f);
+        const math::vec3 turned = editor.context().camera().target();
+        CHECK(glm::length(turned - oldTarget) > 1.0e-3f);
         scope.set_mouse(math::vec2(900.0f, centre.y), false);
         draw_pinned(editor, panel, scope);
-        CHECK(glm::length(editor.context().camera().position() - orbited) > 1.0e-3f);
+        CHECK(glm::length(editor.context().camera().target() - turned) > 1.0e-3f);
         io.AddMouseButtonEvent(ImGuiMouseButton_Right, false);
         draw_pinned(editor, panel, scope);
-        const math::vec3 released = editor.context().camera().position();
+        const math::vec3 released = editor.context().camera().target();
         scope.set_mouse(math::vec2(950.0f, centre.y + 30.0f), false);
         draw_pinned(editor, panel, scope);
-        CHECK(glm::length(editor.context().camera().position() - released) < 1.0e-6f);
+        CHECK(glm::length(editor.context().camera().target() - released) < 1.0e-6f);
+        CONJURE_CHECK_APPROX(editor.context().camera().position(), zoomed);
         // Neither the wheel nor the right button picked or dragged the gizmo.
         CHECK(panel.pick_count() == 0);
         CHECK_FALSE(panel.gizmo().is_dragging());

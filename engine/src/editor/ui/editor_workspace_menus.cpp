@@ -873,6 +873,10 @@ namespace conjure::editor::ui {
         const bool focusPressed = kit::shortcut(key::F, key_modifier_flags::NONE, GLOBAL);
         const bool playPressed = kit::shortcut(key::F5, key_modifier_flags::NONE, GLOBAL);
         const bool stopPressed = kit::shortcut(key::F5, key_modifier_flags::SHIFT, GLOBAL);
+        auto *view = dynamic_cast<viewport_panel *>(find_panel("viewport"));
+        if (view != nullptr && view->mNavigationKeys) {
+            return;
+        }
         // ImGui routes global shortcuts through modal popups. A panel's question owns its opening frame too.
         if (modalAtStart || kit::any_modal_open()) {
             return;
@@ -906,7 +910,6 @@ namespace conjure::editor::ui {
             if (focusPressed) {
                 fire_menu_item(context, FOCUS_ITEM);
             }
-            auto *view = dynamic_cast<viewport_panel *>(find_panel("viewport"));
             if (view != nullptr && view->mSceneKeys && !context.selection().empty()) {
                 if (kit::key_chord_pressed(key::F2)) {
                     view->mMenuMoment = context.moment();

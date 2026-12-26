@@ -169,6 +169,19 @@ TEST_SUITE("editor/kit/input") {
         CHECK_FALSE(probe_frame(frame, released));
     }
 
+    TEST_CASE("input - held keys include non-repeat frames and Scene motion uses real frame seconds") {
+        CHECK_FALSE(key_down(key::W));
+        CHECK(frame_seconds() == 0.0f);
+        kit_test::kit_test_frame frame;
+        (void) probe_frame(frame, [] { return 0; });
+        ImGui::GetIO().AddKeyEvent(ImGuiKey_W, true);
+        CHECK(probe_frame(frame, [] { return key_down(key::W); }));
+        CHECK(probe_frame(frame, [] { return key_down(key::W) && !key_pressed(key::W); }));
+        CHECK(probe_frame(frame, [] { return frame_seconds(); }) == ImGui::GetIO().DeltaTime);
+        ImGui::GetIO().AddKeyEvent(ImGuiKey_W, false);
+        CHECK_FALSE(probe_frame(frame, [] { return key_down(key::W) || key_down(key::UNKNOWN); }));
+    }
+
     TEST_CASE("input - the modifiers held, a key pressed with or without repeat, and an exact chord") {
         kit_test::kit_test_frame frame;
         (void) probe_frame(frame, [] { return 0; });

@@ -324,6 +324,31 @@ TEST_SUITE("editor/ui/panels/game_panel") {
         CHECK(border_vertices() == 0);
     }
 
+    TEST_CASE("game_panel - losing input during Scene navigation leaves the Scene pointer locked") {
+        editor_test::headless_editor editor = {};
+        game_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        auto &context = editor.context();
+        auto &window = CONJURE_REQUIRE_NOT_NULL(context.engine_context().window);
+        (void) editor.ok("play.start");
+        const auto draw = [&] { draw_pinned(context, panel, scope, math::vec2(400.0f, 600.0f), true); };
+        draw();
+        scope.set_mouse(panel.rect_min() + panel.rect_size() * 0.5f, false);
+        draw();
+        draw();
+        REQUIRE(panel.routes_mouse_to_game());
+        context.set_scene_flying(true);
+        CONJURE_REQUIRE_OK(window.set_cursor_mode(platform::cursor_mode::DISABLED));
+        draw();
+        CHECK_FALSE(panel.routes_mouse_to_game());
+        CHECK_FALSE(panel.routes_keyboard_to_game());
+        panel.update(context);
+        CHECK(window.current_cursor_mode() == platform::cursor_mode::DISABLED);
+        context.set_scene_flying(false);
+        CONJURE_REQUIRE_OK(window.set_cursor_mode(platform::cursor_mode::NORMAL));
+    }
+
     TEST_CASE("game_panel - while playing the game gets the mouse over the picture and the keyboard with focus") {
         editor_test::headless_editor editor = {};
         game_panel panel = {};

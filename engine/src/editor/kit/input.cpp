@@ -131,6 +131,22 @@ namespace conjure::editor::kit {
         return ImGui::IsKeyPressed(imguiKey, repeat);
     }
 
+    bool key_down(platform::key key) noexcept {
+        const ImGuiKey code = imgui_key(key);
+        return ImGui::GetCurrentContext() != nullptr && code != ImGuiKey_None && ImGui::IsKeyDown(code);
+    }
+
+    f32 frame_seconds() noexcept {
+        return ImGui::GetCurrentContext() == nullptr ? 0.0f : ImGui::GetIO().DeltaTime;
+    }
+
+    void capture_input() {
+        if (ImGui::GetCurrentContext() != nullptr) {
+            ImGui::SetNextFrameWantCaptureMouse(true);
+            ImGui::SetNextFrameWantCaptureKeyboard(true);
+        }
+    }
+
     bool key_chord_pressed(platform::key key, platform::key_modifier_flags modifiers) noexcept {
         using platform::key_modifier_flags;
         const ImGuiKey imguiKey = imgui_key(key);

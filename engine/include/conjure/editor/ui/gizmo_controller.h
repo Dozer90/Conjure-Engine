@@ -124,7 +124,12 @@ namespace conjure::editor::ui {
             /// was applied). While SELECT is the active operation it draws nothing, reports no hover and starts no
             /// drag; a drag begun with another tool before SELECT was chosen finishes with that tool.
             /// </summary>
-            bool draw(editor_context &context, const math::vec2 &rectMin, const math::vec2 &rectSize);
+            bool draw(
+              editor_context &context,
+              const math::vec2 &rectMin,
+              const math::vec2 &rectSize,
+              bool navigating = false
+            );
 
             /// <summary>
             /// Applies a delta matrix to the selection as if the gizmo produced it (tests, keyboard nudges):
