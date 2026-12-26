@@ -73,9 +73,10 @@ class CONJURE_API asset_properties_panel final : public editor_panel
 
 #### `can_undo_waiting` {#function-can-undo-waiting}
 
-<div class="function-declaration" id="function-can-undo-waiting-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> can_undo_waiting() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+<div class="function-declaration" id="function-can-undo-waiting-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> can_undo_waiting(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context) <span class="k">const</span>;</code></pre></div>
 
-<p>Whether the displayed file has a local edit for Undo while this panel is open.</p>
+<p>Whether the displayed file is still present and has a local edit for Undo in this open panel.</p>
 
 #### `close_question` {#function-close-question}
 

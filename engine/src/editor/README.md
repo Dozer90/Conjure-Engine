@@ -735,7 +735,8 @@ keeps the patch and its error through rollback until the next import attempt. Th
 of the Apply and Revert bar below its scrolling child only while it has work. Hiding the tab before progress
 is shown leaves the edits waiting. A project switch or quit asks once before the unsaved-scene question.
 Discard is deferred until departure, so cancelling a subsequent question leaves the waiting edits intact.
-The question and Apply skip deleted and missing files. Restoring one brings back its waiting changes.
+The question, change bar, local Undo and queued Apply skip deleted and missing files. Undo can then
+restore a deleted file with its waiting changes. Applying them after the file returns needs a fresh click.
 Window > Properties follows the selected file unless locked. Edit > Undo and Ctrl+Z take a focused file's
 local edit first, remembering the focus while a menu is open. Applied changes use the usual on-disk undo
 and Play/Stop path. The workspace registers a weak query with the editor context. After the trust check,

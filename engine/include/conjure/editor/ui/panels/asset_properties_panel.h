@@ -90,9 +90,9 @@ namespace conjure::editor::ui {
             [[nodiscard]] bool focused() const noexcept;
 
             /// <summary>
-            /// Whether the displayed file has a local edit for Undo while this panel is open.
+            /// Whether the displayed file is still present and has a local edit for Undo in this open panel.
             /// </summary>
-            [[nodiscard]] bool can_undo_waiting() const noexcept;
+            [[nodiscard]] bool can_undo_waiting(editor_context &context) const;
 
             /// <summary>
             /// Apply the same local Undo after a menu has temporarily taken keyboard focus.
