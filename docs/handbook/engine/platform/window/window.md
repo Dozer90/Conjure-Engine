@@ -280,6 +280,12 @@ class CONJURE_API window
 
 <p>Size in logical screen coordinates.</p>
 
+#### `windowed_size` {#function-windowed-size}
+
+<div class="function-declaration" id="function-windowed-size-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">virtual</span> <a href="../../core/math/glm-types.html#symbol-uvec2">math::uvec2</a> windowed_size() <span class="k">const</span> <span class="k">noexcept</span> = <span class="mi">0</span>;</code></pre></div>
+
+<p>Last nonzero logical size in windowed mode, or the initial restore size if created fullscreen. This remains available when a minimised <code><a href="window.html">window</a></code> reports a size of zero.</p>
+
 <!-- doc-content:notes:start -->
 
 <!-- doc-content:notes:end -->

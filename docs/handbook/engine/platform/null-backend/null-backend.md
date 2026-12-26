@@ -335,6 +335,10 @@ class CONJURE_API null_backend final : public window
 
 <div class="function-declaration" id="function-window-size-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/math/glm-types.html#symbol-uvec2">math::uvec2</a> window_size() <span class="k">const</span> <span class="k">noexcept</span> <span class="k">override</span>;</code></pre></div>
 
+#### `windowed_size` {#function-windowed-size}
+
+<div class="function-declaration" id="function-windowed-size-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/math/glm-types.html#symbol-uvec2">math::uvec2</a> windowed_size() <span class="k">const</span> <span class="k">noexcept</span> <span class="k">override</span>;</code></pre></div>
+
 ### Private
 
 #### `centred_position` {#function-centred-position}

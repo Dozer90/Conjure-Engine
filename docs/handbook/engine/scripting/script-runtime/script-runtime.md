@@ -70,6 +70,7 @@ class CONJURE_API script_runtime
 <tr><td>private</td><td><code class="signature">m<wbr>Destroyed<wbr>Observer</code></td><td><code class="signature"><a href="../../ecs/observer/observer-id.html">ecs::observer_id</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mEntityNames</code></td><td><code class="signature">std::<wbr>unordered_<wbr>map&lt;<wbr>ecs::<wbr>entity,<wbr> std::<wbr>string&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Faulted<wbr>Before<wbr>Mapped</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="script-runtime-faulted-slot.html">faulted_<wbr>slot</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mFixedInput</code></td><td><code class="signature"><a href="script-runtime-fixed-input-edges.html">fixed_input_edges</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFrameBlock</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../native-api/conjure-frame-block.html">conjure_<wbr>frame_<wbr>block</a>&gt;</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Free<wbr>Query<wbr>Scopes</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr>std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="script-runtime-query-scope-state.html">query_<wbr>scope_<wbr>state</a>&gt;&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Game<wbr>Code<wbr>Depth</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
@@ -95,6 +96,7 @@ class CONJURE_API script_runtime
 <tr><td>private</td><td><code class="signature">mScratch</code></td><td><code class="signature"><a href="../../core/memory/frame-allocator/memory-frame-allocator.html">core::<wbr>memory::<wbr>frame_<wbr>allocator</a></code></td><td>—</td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Script<wbr>Component<wbr>Id</code></td><td><code class="signature"><a href="../../ecs/component/component-id.html">ecs::component_id</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mStatus</code></td><td><code class="signature"><a href="../script-host.html#symbol-script-host-status">script_host_status</a></code></td><td><code class="signature">script_<wbr>host_<wbr>status::<wbr>UNINITIALISED</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Stop<wbr>Requested</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mStore</code></td><td><code class="signature"><a href="../script-component/script-store.html">script_store</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Time<wbr>Scale<wbr>Source</code></td><td><code class="signature">std::function&lt;<a href="../../core/types.html#symbol-f32">f32</a>()&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Ui<wbr>Event<wbr>Source</code></td><td><code class="signature"><a href="ui-event-source.html">ui_event_source</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
@@ -214,6 +216,12 @@ class CONJURE_API script_runtime
 
 <p>The registry the native <code>script_register_class</code>/field entries fill (staging while a load runs).</p>
 
+#### `clear_fixed_input` {#function-clear-fixed-input}
+
+<div class="function-declaration" id="function-clear-fixed-input-1"><pre><code><span class="k">void</span> clear_fixed_input() <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Drop waiting transitions when simulation stops or the window loses focus. The frame snapshot stays available to Update.</p>
+
 #### `clone_set_for_copy` {#function-clone-set-for-copy}
 
 <div class="function-declaration" id="function-clone-set-for-copy-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/types.html#symbol-u32">u32</a> clone_set_for_copy(
@@ -227,6 +235,12 @@ class CONJURE_API script_runtime
     <a href="../script-component/script-entry-id.html">script_entry_id</a> id);</code></pre></div>
 
 <p>The entry&#x27;s fields; for a live entry the JSON is refreshed from the instance first (unknown JSON keys preserved). <code>INSTANCE_NOT_FOUND</code>.</p>
+
+#### `collect_fixed_input` {#function-collect-fixed-input}
+
+<div class="function-declaration" id="function-collect-fixed-input-1"><pre><code><span class="k">void</span> collect_fixed_input() <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Add this frame&#x27;s routed button transitions to the next fixed script phase, once per frame after the input block is written. A press and release can both arrive before that step.</p>
 
 #### `collision_source` {#function-collision-source}
 
@@ -328,6 +342,13 @@ class CONJURE_API script_runtime
 <div class="function-declaration" id="function-flush-pending-1"><pre><code><span class="k">void</span> flush_pending();</code></pre></div>
 
 <p>Processes the pending destroys (OnDisable for an active instance, then OnDestroy, then entity destruction), the creates (one <code>create_instances</code> call: OnCreate, or OnReload for an entry a hot reload recreates, each with <code>CREATE_FLAG_INACTIVE</code> when its entity is inactive) and the recorded activity changes (<code>set_activity_tags</code>) until all three are empty or <code>MAX_FLUSH_ITERATIONS</code> passed.</p>
+
+#### `flush_saved_data` {#function-flush-saved-data}
+
+<div class="function-declaration" id="function-flush-saved-data-1"><pre><code><span class="k">void</span> flush_saved_data(
+    <span class="k">bool</span> force);</code></pre></div>
+
+<p>Give the SDK a chance to commit dirty game settings. At frame end the SDK rate-limits writes. A scene transition or end of Play forces a write even within that interval.</p>
 
 #### `frame_block` {#function-frame-block}
 
@@ -449,6 +470,12 @@ class CONJURE_API script_runtime
 
 <div class="function-declaration" id="function-open-query-scope-count-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/types.html#symbol-u32">u32</a> open_query_scope_count() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
+#### `play_stop_requested` {#function-play-stop-requested}
+
+<div class="function-declaration" id="function-play-stop-requested-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> play_stop_requested() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Whether the current Play session requested Stop.</p>
+
 #### `read_set_json` {#function-read-set-json}
 
 <div class="function-declaration" id="function-read-set-json-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<a href="../../core/types.html#symbol-u32">u32</a>&gt; read_set_json(
@@ -524,6 +551,12 @@ class CONJURE_API script_runtime
     <a href="../../ecs/entity/entity.html">ecs::entity</a> entity);</code></pre></div>
 
 <p><code>Entity.Destroy()</code> from C#: an entity with live scripts is destroyed at the next flush, after OnDestroy (preceded by OnDisable for an active instance) ran with the entity alive (even when requested inside a query scope); one without is destroyed now, or through <code><a href="#function-deferred-commands-1">deferred_commands</a>()</code> while the world is locked. An id <code><a href="#function-is-deferred-reserved-1">is_deferred_reserved</a>()</code> answers <code>true</code> for (it has no instance yet) records the destroy in <code><a href="#function-deferred-commands-1">deferred_commands</a>()</code>, where it wins over every command on the id: the id never becomes alive. On a root <code><a href="#function-is-deferred-instance-1">is_deferred_instance</a>()</code> answers <code>true</code> for, the flush cancels the whole copy, so the archive&#x27;s inner entities never become alive either. Anything else that is not alive is ignored.</p>
+
+#### `request_play_stop` {#function-request-play-stop}
+
+<div class="function-declaration" id="function-request-play-stop-1"><pre><code><span class="k">void</span> request_play_stop() <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Ask the editor to leave the current Play after returning from managed code. Additional requests in this session coalesce and Stop clears the request.</p>
 
 #### `run_phase` {#function-run-phase}
 
@@ -762,6 +795,11 @@ class CONJURE_API script_runtime
 <div class="function-declaration" id="function-note-activity-change-1"><pre><code><span class="k">void</span> note_activity_change(
     <span class="k">const</span> <a href="../../ecs/world/world.html">ecs::world</a> &amp;owner,
     <a href="../../ecs/entity/entity.html">ecs::entity</a> entity);</code></pre></div>
+
+#### `notify_game_event` {#function-notify-game-event}
+
+<div class="function-declaration" id="function-notify-game-event-1"><pre><code><span class="k">void</span> notify_game_event(
+    <a href="../native-api.html#symbol-script-game-event">script_game_event</a> event);</code></pre></div>
 
 #### `process_activity_changes` {#function-process-activity-changes}
 
