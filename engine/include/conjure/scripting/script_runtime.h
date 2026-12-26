@@ -390,7 +390,7 @@ namespace conjure::scripting {
             /// made it; for a change made outside a phase, also the flushes of frame_begin, frame_end and set_mode,
             /// which run no phase, so a query scope OnEnable or OnDisable opens there is refused with NOT_IN_PHASE),
             /// the start of the next run_phase, the start of dispatch_collision_events, and before a hot reload or a
-            /// set replace (deserialize_entity_scripts, read_set_json) recreates instances. There the live instances
+            /// set replace (deserialize_entity_scripts, read_set_json) touches live instances. There the instances
             /// whose state differs get one conjure_managed_api::set_active call for those that became inactive
             /// (OnDisable), then one for those that became active (OnEnable, then OnStart before the next
             /// FIXED_UPDATE or UPDATE when it never ran); a change undone before that point calls nothing. An
@@ -611,15 +611,16 @@ namespace conjure::scripting {
             [[nodiscard]] core::result<core::json::document> serialize_entity_scripts(ecs::entity entity);
 
             /// <summary>
-            /// Replaces the entity's scripts from the serialize_entity_scripts form (live instances destroyed
-            /// first, new ones queued in PLAY mode). An entry with "created" is recreated with OnReload instead of
-            /// OnCreate, one with "started" without OnStart; without them (older JSON) both run. A live instance
-            /// that such a "created" entry of its class brings back goes without OnDisable and OnDestroy, as on a
-            /// hot reload; every other live instance gets them (OnDisable when active). The activity changes still
-            /// pending take effect first, on the live instances. INVALID_ARGUMENT for malformed JSON, among it an
-            /// "entityFields" that is present but not an array of non-empty strings (null included; an empty array
-            /// marks nothing and is not written back). A "class" that does not fit the "hash" beside it is dropped:
-            /// the hash decides.
+            /// Replaces the entity's scripts from the serialize_entity_scripts form. A live instance stays when the
+            /// JSON has a "created" entry of its class for it (or any entry of it when its OnCreate threw): the fields
+            /// whose values differ are written to it, a field the JSON leaves out gets the class default, and no
+            /// callback runs, so its private state goes on (#473). Every other live instance is destroyed (OnDisable
+            /// when active, then OnDestroy), and in PLAY mode an instance is queued for every other entry: one with
+            /// "created" gets OnReload instead of OnCreate, one with "started" no OnStart; without them (older JSON)
+            /// both run. The activity changes still pending take effect first, on the live instances. INVALID_ARGUMENT
+            /// for malformed JSON, among it an "entityFields" that is present but not an array of non-empty strings
+            /// (null included; an empty array marks nothing and is not written back). A "class" that does not fit the
+            /// "hash" beside it is dropped: the hash decides.
             /// </summary>
             [[nodiscard]] core::result<void> deserialize_entity_scripts(
               ecs::entity entity,
@@ -1013,7 +1014,7 @@ namespace conjure::scripting {
 
             /// <summary>
             /// serializer.readJson: replaces the entries of a set from the {"scripts":[...]} object ("started"
-            /// and "created" restore their flags, "entityFields" the marked fields, and live instances are destroyed,
+            /// and "created" restore their flags, "entityFields" the marked fields, and live instances stay or go
             /// as in deserialize_entity_scripts); creates the set when 'handle' is INVALID_SET_HANDLE and returns the
             /// handle to store. INVALID_ARGUMENT, the set untouched, for malformed JSON, among it an "entityFields"
             /// that is present but not an array of non-empty strings (null included; an empty array marks nothing).

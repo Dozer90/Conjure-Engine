@@ -1203,8 +1203,8 @@ TEST_SUITE("scripting/script_runtime") {
     }
 
     TEST_CASE("regression - code sweep OWN-RELOAD a snapshot restore or replace of a created set skips OnCreate") {
-        // The set JSON records "created" next to "started", so a play-mode snapshot restored through the serializer
-        // hook, or a replace from the same JSON, recreates the instance with OnReload: OnCreate ran once already.
+        // The set JSON records "created" next to "started": OnCreate ran once already. A replace from the same JSON
+        // keeps the running instance (#473); a set made anew from it gets an instance with OnReload.
         lifecycle_tally tally = {};
         loaded_fixture fixture = {};
         fixture.runtime.set_mode(script_mode::PLAY);
@@ -1233,15 +1233,261 @@ TEST_SUITE("scripting/script_runtime") {
             CHECK(restored.value() == component->setHandle);
         }
         fixture.runtime.flush_pending();
-        const null_host_recorder::create_record *recreated = create_of(fixture.null_host(), entity);
+        CHECK(fixture.null_host().recorder().destroys().empty());
+        CHECK(fixture.null_host().recorder().creates().empty());
+        CHECK(tally.created_count(entity) == 1);
+        CHECK(tally.reloaded_count(entity) == 0);
+
+        const ecs::entity restoredEntity = fixture.create_entity();
+        CONJURE_REQUIRE_OK(fixture.runtime.deserialize_entity_scripts(restoredEntity, snapshot.value().root()));
+        fixture.runtime.flush_pending();
+        const null_host_recorder::create_record *recreated = create_of(fixture.null_host(), restoredEntity);
         REQUIRE(recreated != nullptr);
         CHECK((recreated->flags & CREATE_FLAG_ALREADY_CREATED) != 0);
         CHECK((recreated->flags & CREATE_FLAG_ALREADY_STARTED) != 0);
-        CHECK(tally.created_count(entity) == 1);
-        CHECK(tally.reloaded_count(entity) == 1);
+        CHECK(tally.created_count(restoredEntity) == 0);
+        CHECK(tally.reloaded_count(restoredEntity) == 1);
         const std::vector<script_entry_id> ids = fixture.runtime.scripts_of(entity);
         REQUIRE(ids.size() == 1);
         CHECK(fixture.runtime.entry(ids[0])->has_flag(script_entry_flags::CREATED));
+    }
+
+    TEST_CASE("regression - #473 a changed value reaches the running script and starts nothing again") {
+        lifecycle_tally tally = {};
+        loaded_fixture fixture = {};
+        fixture.runtime.set_mode(script_mode::PLAY);
+        tally.install(fixture.null_host());
+        const ecs::entity entity = fixture.create_entity();
+        const script_entry_id player = fixture.runtime.add_script(entity, hash_of(PLAYER), {});
+        const script_entry_id enemy = fixture.runtime.add_script(entity, hash_of(ENEMY), {});
+        fixture.runtime.flush_pending();
+        fixture.runtime.run_phase(script_phase::UPDATE, 0.1f);
+        const i32 playerSlot = fixture.slot_of(player);
+        const i32 enemySlot = fixture.slot_of(enemy);
+        const script_entry_flags flags = fixture.runtime.entry(player)->flags;
+        core::result<core::json::document> saved = fixture.runtime.serialize_entity_scripts(entity);
+        CONJURE_REQUIRE_OK(saved);
+        fixture.null_host().reset_recorder();
+
+        // Every step of a drag in the Inspector writes the whole component with one changed value.
+        const std::string text = saved.value().to_string();
+        const auto with_player_fields = [&](std::string_view fields) {
+            core::json::document edited = core::json::document::object();
+            core::json::document first = core::json::document::from_value(saved.value().root()["scripts"][0]);
+            first.set("fields", json(fields));
+            edited.set("scripts", core::json::array({first, saved.value().root()["scripts"][1]}));
+            return edited;
+        };
+        const auto applied = [&](usize index) {
+            const auto &record = fixture.null_host().recorder().applies()[index];
+            CHECK(record.slot == playerSlot);
+            const core::result<core::json::document> fields = blob_to_json(player_class(), record.blob);
+            CONJURE_REQUIRE_OK(fields);
+            return core::json::document(fields.value());
+        };
+
+        SUBCASE("one value: only that field is written") {
+            for (const f32 speed : {3.0f, 4.0f, 5.0f}) {
+                const core::json::document edited = with_player_fields(
+                  std::format(R"({{"speed": {}, "name": "p", "target": 0}})", speed)
+                );
+                CONJURE_REQUIRE_OK(fixture.runtime.deserialize_entity_scripts(entity, edited.root()));
+                fixture.runtime.flush_pending();
+            }
+            REQUIRE(fixture.null_host().recorder().applies().size() == 3);
+            CHECK(applied(2).root().size() == 1);
+            CHECK(applied(2).root()["speed"].as_f64() == doctest::Approx(5.0));
+            CHECK(fixture.runtime.entry(player)->fields.root()["speed"].as_f64() == doctest::Approx(5.0));
+            CHECK(fixture.runtime.entry(player)->fields.root()["name"].as_string() == "p");
+        }
+        SUBCASE("the same values: nothing is written") {
+            CONJURE_REQUIRE_OK(fixture.runtime.deserialize_entity_scripts(entity, json(text).root()));
+            CHECK(fixture.null_host().recorder().applies().empty());
+        }
+        SUBCASE("a value the JSON leaves out becomes the class default") {
+            CONJURE_REQUIRE_OK(fixture.runtime.set_field(player, hash_of("name"), json("\"mine\"").root()));
+            fixture.null_host().reset_recorder();
+            CONJURE_REQUIRE_OK(
+              fixture.runtime.deserialize_entity_scripts(entity, with_player_fields(R"({"speed": 2.5})").root())
+            );
+            REQUIRE(fixture.null_host().recorder().applies().size() == 1);
+            CHECK(applied(0).root().size() == 1);
+            CHECK(applied(0).root()["name"].as_string() == "p");
+        }
+        SUBCASE("the value the script changed itself is what the edit is compared with") {
+            const core::json::document liveFields = json(R"({"speed": 11.0, "name": "live"})");
+            std::vector<u8> live(256);
+            const core::result<usize> written = json_to_blob(player_class(), liveFields.root(), live);
+            CONJURE_REQUIRE_OK(written);
+            live.resize(written.value());
+            fixture.null_host().set_collect_override(playerSlot, live);
+            CONJURE_REQUIRE_OK(fixture.runtime.deserialize_entity_scripts(
+              entity,
+              with_player_fields(R"({"speed": 2.5, "name": "live", "target": 0})").root()
+            ));
+            REQUIRE(fixture.null_host().recorder().applies().size() == 1);
+            CHECK(applied(0).root().size() == 1);
+            CHECK(applied(0).root()["speed"].as_f64() == doctest::Approx(2.5));
+        }
+        SUBCASE("a value of a wrong type: the class default, with a warning") {
+            log_capture logs = {};
+            CONJURE_REQUIRE_OK(fixture.runtime.deserialize_entity_scripts(
+              entity,
+              with_player_fields(R"({"speed": "fast", "name": "p", "target": 0})").root()
+            ));
+            REQUIRE(fixture.null_host().recorder().applies().size() == 1);
+            CHECK(applied(0).root().size() == 1);
+            CHECK(applied(0).root()["speed"].as_f64() == doctest::Approx(2.5));
+            CHECK(logs.contains(core::log_level::WARN, "field 'speed' of 'Game.Player' holds a"));
+        }
+        fixture.runtime.flush_pending();
+        CHECK(fixture.null_host().recorder().destroys().empty());
+        CHECK(fixture.null_host().recorder().creates().empty());
+        CHECK(tally.created_count(entity) == 2);
+        CHECK(tally.reloaded_count(entity) == 0);
+        CHECK(fixture.slot_of(player) == playerSlot);
+        CHECK(fixture.slot_of(enemy) == enemySlot);
+        CHECK(fixture.runtime.entry(player)->flags == flags);
+        CHECK(fixture.runtime.stats().liveInstances == 2);
+    }
+
+    TEST_CASE("regression - #473 adding, removing or moving a script leaves the others running") {
+        lifecycle_tally tally = {};
+        loaded_fixture fixture = {};
+        fixture.runtime.set_mode(script_mode::PLAY);
+        tally.install(fixture.null_host());
+        const ecs::entity entity = fixture.create_entity();
+        static_cast<void>(fixture.runtime.add_script(entity, hash_of(ENEMY), json(R"({"hp": 1})").root()));
+        static_cast<void>(fixture.runtime.add_script(entity, hash_of(ENEMY), json(R"({"hp": 2})").root()));
+        static_cast<void>(fixture.runtime.add_script(entity, hash_of(PLAYER), {}));
+        fixture.runtime.flush_pending();
+        const std::vector<script_entry_id> before = fixture.runtime.scripts_of(entity);
+        REQUIRE(before.size() == 3);
+        const std::array<i32, 3> slots = {
+          fixture.slot_of(before[0]), fixture.slot_of(before[1]), fixture.slot_of(before[2])
+        };
+        core::result<core::json::document> saved = fixture.runtime.serialize_entity_scripts(entity);
+        CONJURE_REQUIRE_OK(saved);
+        const core::json::value scripts = saved.value().root()["scripts"];
+        const auto replace_with = [&](const core::json::document &list) {
+            CONJURE_REQUIRE_OK(fixture.runtime.deserialize_entity_scripts(
+              entity,
+              core::json::object({{"scripts", list}}).root()
+            ));
+            fixture.runtime.flush_pending();
+        };
+        fixture.null_host().reset_recorder();
+        const auto &recorder = fixture.null_host().recorder();
+
+        SUBCASE("removing the first of two scripts of a class keeps the second") {
+            replace_with(core::json::array({scripts[1], scripts[2]}));
+            REQUIRE(recorder.destroys().size() == 1);
+            CHECK(recorder.destroys()[0].slot == slots[0]);
+            CHECK(recorder.destroys()[0].callOnDestroy);
+            CHECK(recorder.creates().empty());
+            CHECK(recorder.applies().empty());
+            const std::vector<script_entry_id> after = fixture.runtime.scripts_of(entity);
+            REQUIRE(after.size() == 2);
+            CHECK(fixture.slot_of(after[0]) == slots[1]);
+            CHECK(fixture.slot_of(after[1]) == slots[2]);
+            CHECK(fixture.runtime.store().resolve_slot(slots[1]) == after[0]);
+            CHECK(fixture.runtime.store().resolve_slot(slots[2]) == after[1]);
+            CHECK_FALSE(fixture.runtime.store().resolve_slot(slots[0]).has_value());
+            CHECK(fixture.runtime.stats().liveInstances == 2);
+        }
+        SUBCASE("moving scripts moves their instances with them") {
+            replace_with(core::json::array({scripts[2], scripts[1], scripts[0]}));
+            CHECK(recorder.destroys().empty());
+            CHECK(recorder.creates().empty());
+            CHECK(recorder.applies().empty());
+            const std::vector<script_entry_id> after = fixture.runtime.scripts_of(entity);
+            REQUIRE(after.size() == 3);
+            for (usize index = 0; index < after.size(); ++index) {
+                CAPTURE(index);
+                CHECK(fixture.slot_of(after[index]) == slots[slots.size() - 1 - index]);
+                CHECK(fixture.runtime.store().resolve_slot(slots[slots.size() - 1 - index]) == after[index]);
+            }
+        }
+        SUBCASE("an added script is created and the others stay") {
+            const core::json::document added = json(R"({"class":"Game.Enemy","fields":{"hp":9}})");
+            replace_with(core::json::array({added, scripts[0], scripts[1], scripts[2]}));
+            CHECK(recorder.destroys().empty());
+            REQUIRE(recorder.creates().size() == 1);
+            CHECK((recorder.creates()[0].flags & CREATE_FLAG_ALREADY_CREATED) == 0);
+            const std::vector<script_entry_id> after = fixture.runtime.scripts_of(entity);
+            REQUIRE(after.size() == 4);
+            CHECK(fixture.runtime.entry(after[0])->fields.root()["hp"].as_i64() == 9);
+            CHECK(fixture.slot_of(after[1]) == slots[0]);
+            CHECK(fixture.slot_of(after[2]) == slots[1]);
+            CHECK(fixture.slot_of(after[3]) == slots[2]);
+            CHECK(tally.reloaded_count(entity) == 0);
+        }
+        SUBCASE("OnDestroy of the removed script takes another one along: the JSON brings it back as a new one") {
+            bool removed = false;
+            fixture.null_host().set_destroy_hook([&](i32 slot) {
+                if (slot != slots[0] || removed) {
+                    return;
+                }
+                removed = true;
+                const std::vector<script_entry_id> now = fixture.runtime.scripts_of(entity);
+                fixture.runtime.remove_script(entity, now[2]);
+            });
+            replace_with(core::json::array({scripts[1], scripts[2]}));
+            fixture.null_host().set_destroy_hook({});
+            CHECK(removed);
+            const std::vector<script_entry_id> after = fixture.runtime.scripts_of(entity);
+            REQUIRE(after.size() == 2);
+            CHECK(fixture.slot_of(after[0]) == slots[1]);
+            CHECK(fixture.runtime.entry(after[1])->is_live());
+            REQUIRE(recorder.creates().size() == 1);
+            CHECK(recorder.creates()[0].classHash == hash_of(PLAYER));
+            CHECK(fixture.runtime.stats().liveInstances == 2);
+        }
+    }
+
+    TEST_CASE("regression - #473 OnDestroy that moves its entity's components leaves the neighbour its scripts") {
+        // The serializer writes into the component's row. OnDestroy adds a component to its own entity, which moves it
+        // to another archetype, and the last entity of the old one takes its row.
+        loaded_fixture fixture = {};
+        fixture.runtime.set_mode(script_mode::PLAY);
+        const ecs::entity entity = fixture.create_entity();
+        const ecs::entity neighbour = fixture.create_entity();
+        static_cast<void>(fixture.runtime.add_script(entity, hash_of(PLAYER), {}));
+        static_cast<void>(fixture.runtime.add_script(entity, hash_of(ENEMY), {}));
+        static_cast<void>(fixture.runtime.add_script(neighbour, hash_of(PLAYER), {}));
+        fixture.runtime.flush_pending();
+        core::result<core::json::document> saved = fixture.runtime.serialize_entity_scripts(entity);
+        CONJURE_REQUIRE_OK(saved);
+        const auto handle_of = [&fixture](ecs::entity owner) {
+            const script_component *component = std::as_const(fixture.world).get<script_component>(owner);
+            REQUIRE(component != nullptr);
+            return component->setHandle;
+        };
+        const u32 entitySet = handle_of(entity);
+        const u32 neighbourSet = handle_of(neighbour);
+
+        core::status moved = {};
+        fixture.null_host().set_destroy_hook([&](i32) {
+            const auto added = fixture.world.add_raw(entity, fixture.registry.id_of<test_position>());
+            if (!added.has_value()) {
+                moved = added.get_error();
+            }
+        });
+        const core::json::document kept = core::json::object({
+          {"scripts", core::json::array({saved.value().root()["scripts"][1]})},
+        });
+        const ecs::component_id id = fixture.registry.id_of<script_component>();
+        void *component = fixture.world.get_raw(entity, id, true);
+        REQUIRE(component != nullptr);
+        const core::result<void> read = script_component_serializer().readJson(component, kept.root());
+        fixture.null_host().set_destroy_hook({});
+        CONJURE_REQUIRE_OK(read);
+        CONJURE_REQUIRE_OK(moved);
+        CHECK(handle_of(entity) == entitySet);
+        CHECK(handle_of(neighbour) == neighbourSet);
+        CHECK(fixture.runtime.scripts_of(entity).size() == 1);
+        CHECK(fixture.runtime.scripts_of(neighbour).size() == 1);
+        CHECK(fixture.runtime.stats().liveInstances == 2);
     }
 
     TEST_CASE("script_runtime - set JSON without \"created\" runs OnCreate, and an edit-mode set writes none") {

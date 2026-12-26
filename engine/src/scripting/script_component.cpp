@@ -355,12 +355,16 @@ namespace {
             return core::error(core::error_code::INVALID_STATE, "script_component read without a live script_runtime");
         }
         // Workers check presence only. On a failed startup the runtime can be destroyed during this read.
+        const u32 before = value->setHandle;
         CONJURE_TRY_ASSIGN(
           const u32 handle,
-          core::jobs::is_main_thread() ? runtime->read_set_json(value->setHandle, in)
-                                      : detail::read_parsed_set(value->setHandle, in)
+          core::jobs::is_main_thread() ? runtime->read_set_json(before, in) : detail::read_parsed_set(before, in)
         );
-        value->setHandle = handle;
+        // Replacing a set keeps its handle and may run OnDisable, OnEnable or OnDestroy, which can move this entity
+        // to another row: 'component' is then another entity's. Only a set just made, which runs nothing, is stored.
+        if (handle != before) {
+            value->setHandle = handle;
+        }
         return core::result<void>::success();
     }
 

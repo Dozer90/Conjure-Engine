@@ -218,6 +218,15 @@ new set of the ordinary store on the main thread, so neither the archive nor an 
 that the main thread runs itself while it waits uses the ordinary store. Reading into a fresh set never delivers
 activity; only replacing a set with live instances does.
 
+Replacing the set of a playing object, as every edit of a script in the Inspector does, keeps its instances (amended
+2026-12-27, #473; until then all of them were destroyed and made again with `OnReload`, so one changed value started the
+game's scripts over). An instance stays when the JSON has a `"created"` entry of its class for it, or any
+entry of it when its `OnCreate` threw. With the same classes
+in the same places each keeps its place. When scripts were added, removed or moved, the one with the same values is the
+one meant among several of a class, then the first. The fields whose values differ go through `apply_fields`; no
+callback runs. A script whose callbacks were switched off by exceptions stays switched off. An instance without such an
+entry is destroyed with `OnDisable` and `OnDestroy`, and an entry without an instance gets a new one.
+
 The handle keeps its 4 bytes and 12 generation bits. Of the other 20 bits one selects the table, so `MAX_SETS` is
 524,288 (it was 1,048,576), for the live sets and for the parsed ones alike. The copies a Play snapshot makes count as
 live sets. The first set refused at the limit logs one ERROR with the number, and a freed set allows the next one. No

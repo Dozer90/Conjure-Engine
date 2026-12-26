@@ -324,6 +324,58 @@ TEST_SUITE("editor/play_controller") {
     }
 #endif
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    TEST_CASE("regression - #473 component.set on a script while playing starts no script again") {
+        editor_test::headless_editor editor = {};
+        scripting::script_runtime *runtime = editor.context().scripting();
+        REQUIRE(runtime != nullptr);
+        REQUIRE(runtime->host().backend() == scripting::script_backend::NULL_HOST);
+        auto &host = static_cast<scripting::null_script_host &>(runtime->host());
+        scripting::script_field_info speed = {};
+        speed.name = "Speed";
+        speed.hash = scripting::script_name_hash(speed.name);
+        speed.kind = scripting::script_field_kind::FLOAT;
+        speed.defaultValue = core::json::document::parse("6.75").value();
+        scripting::script_class_info courier = {};
+        courier.fullName = "Game.Courier";
+        courier.hash = scripting::script_name_hash(courier.fullName);
+        courier.fields.push_back(std::move(speed));
+        courier.sort_fields();
+        host.add_fake_class(courier);
+        CONJURE_REQUIRE_OK(runtime->load_game_assembly({}));
+        const std::string pip = editor.create_entity("Pip");
+        (void) editor.ok("script.attach", core::json::object({{"entity", pip}, {"className", "Game.Courier"}}));
+        (void) editor.ok("play.start");
+        editor.pump(2);
+        host.reset_recorder();
+
+        for (const f32 value : {7.0f, 8.0f, 9.5f}) {
+            (void) editor.ok("component.set", core::json::object({
+              {"entity", pip},
+              {"path", "script.scripts[0].fields.Speed"},
+              {"value", value},
+            }));
+            editor.pump(1);
+        }
+        CHECK(host.recorder().destroys().empty());
+        CHECK(host.recorder().creates().empty());
+        CHECK(host.recorder().applies().size() == 3);
+        const core::json::document got = editor.ok("component.get", core::json::object({
+          {"entity", pip},
+          {"path", "script.scripts[0].fields.Speed"},
+        }));
+        CHECK(got.root()["value"].as_f32() == doctest::Approx(9.5f));
+
+        // Stop puts the value from before Play back, as for every other component.
+        (void) editor.ok("play.stop");
+        const core::json::document edited = editor.ok("component.get", core::json::object({
+          {"entity", pip},
+          {"path", "script"},
+        }));
+        CHECK_FALSE(edited.root()["value"]["scripts"][0]["fields"]["Speed"].as_f32(6.75f) == doctest::Approx(9.5f));
+    }
+#endif
+
     TEST_CASE("play_controller - stop applies the pins only when asked to") {
         editor_test::headless_editor editor = {};
         const std::string guid = editor.create_entity("Thing");

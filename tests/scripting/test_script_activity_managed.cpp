@@ -309,15 +309,54 @@ TEST_SUITE("scripting/script_activity_managed") {
         const core::result<core::json::document> snapshot = fixture.runtime.serialize_entity_scripts(entity);
         CONJURE_REQUIRE_OK(snapshot);
 
-        CONJURE_REQUIRE_OK(fixture.runtime.deserialize_entity_scripts(entity, snapshot.value().root()));
+        const ecs::entity restored = fixture.create_entity();
+        CONJURE_REQUIRE_OK(fixture.runtime.deserialize_entity_scripts(restored, snapshot.value().root()));
         fixture.runtime.flush_pending();
         fixture.run_frame();
-        const std::vector<script_entry_id> scripts = fixture.runtime.scripts_of(entity);
+        const std::vector<script_entry_id> scripts = fixture.runtime.scripts_of(restored);
         REQUIRE(scripts.size() == 1);
         // The fields came back from the snapshot; the restored instance adds Reload, no Enable and no Start.
         CHECK(fixture.field_string(scripts[0], "Log") == "Create,Enable,Start,Update,Reload,Update,");
         // No probe was destroyed with callbacks: no OnDisable, no OnDestroy.
         CHECK(fixture.field_string(witness, "LastDestroyedLog").empty());
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("regression - #473 a value changed while the script runs keeps its private state [dotnet]"
+              * doctest::timeout(60)) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        log_capture logs = {};
+        dotnet_fixture fixture = {};
+        const ecs::entity entity = fixture.create_entity();
+        const script_entry_id probe = fixture.add_script(entity, "Conjure.TestScripts.ReloadProbe");
+        const script_entry_id neighbour = fixture.add_script(entity, "Conjure.TestScripts.ReloadProbe");
+        fixture.run_frame();
+        // OnStart sets a private field to 99, which OnUpdate shows; a new instance would start at 42 again.
+        REQUIRE(fixture.field_i64(probe, "SecretView") == 99);
+
+        for (const i64 health : {11, 12, 13}) {
+            const core::result<core::json::document> live = fixture.runtime.serialize_entity_scripts(entity);
+            CONJURE_REQUIRE_OK(live);
+            const core::json::value scripts = live.value().root()["scripts"];
+            core::json::document fields = core::json::document::from_value(scripts[0]["fields"]);
+            fields.set("Health", health);
+            fields.set("SecretView", 0);
+            core::json::document first = core::json::document::from_value(scripts[0]);
+            first.set("fields", fields);
+            core::json::document edited = core::json::document::object();
+            edited.set("scripts", core::json::array({first, scripts[1]}));
+            CONJURE_REQUIRE_OK(fixture.runtime.deserialize_entity_scripts(entity, edited.root()));
+            fixture.run_frame();
+        }
+        for (const script_entry_id id : {probe, neighbour}) {
+            CHECK(fixture.field_i64(id, "SecretView") == 99);
+            CHECK(fixture.field_i64(id, "Updates") == 4);
+            CHECK(fixture.field_i64(id, "CreateCalls") == 1);
+            CHECK(fixture.field_i64(id, "StartCalls") == 1);
+            CHECK(fixture.field_i64(id, "ReloadCalls") == 0);
+        }
+        CHECK(fixture.field_i64(probe, "Health") == 13);
+        CHECK(fixture.field_i64(neighbour, "Health") == 10);
         CHECK(logs.count(core::log_level::ERR) == 0);
     }
 }

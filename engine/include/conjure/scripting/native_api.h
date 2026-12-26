@@ -698,7 +698,7 @@ namespace conjure::scripting {
     /// <summary>
     /// conjure_create_request::flags bit: the entry's OnCreate already returned in this entity's lifetime, so the
     /// recreated instance runs OnReload instead of OnCreate, after its fields were applied (hot reload, and a
-    /// snapshot restore or set replace from JSON whose entry says "created").
+    /// set read from JSON whose entry says "created" while no instance of it runs, such as a snapshot restore).
     /// </summary>
     inline constexpr uint8_t CREATE_FLAG_ALREADY_CREATED = 2;
 

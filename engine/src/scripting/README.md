@@ -104,7 +104,9 @@ if (!id.is_valid()) {
 `add_script` queues the managed instance; `flush_pending()` (run by the frame_begin system and by every
 `run_phase`) creates it, so the entry has a slot from the next phase on. Fields travel as the blob of
 `script_fields.h` both ways: `set_field` applies one, `collect_entry_fields` refreshes the JSON the entry
-keeps, which is also what `serialize_entity_scripts` writes. `blob_to_json` and `json_to_blob` spell non-finite
+keeps, which is also what `serialize_entity_scripts` writes. Reading such JSON back into a playing object
+(`replace_set_entries`, what each edit in the Inspector does) keeps the instances the JSON still names and applies only
+the fields whose values differ, so no callback runs and private state goes on (#473). `blob_to_json` and `json_to_blob` spell non-finite
 FLOAT, DOUBLE and vector components as reflection does (F250): "inf", "-inf" and null for NaN.
 The blob reader, staged defaults and saved script sets use the same short decimals for single-precision
 fields, including lists of vectors. Saving an old archive uses the registered schema and leaves unknown
@@ -190,8 +192,8 @@ A mutex protects the slots and free list. A reader keeps the data alive after un
 keeps its 12 generation bits. Bit 19 selects the table and the low 19 bits address up to 524,288 sets per
 table. Releasing a slot advances its generation.
 
-A main-thread read uses the ordinary store, even when `wait()` or `parallel_for` takes a queued load. Only replacement
-of live instances needs to dispatch pending activity. Parsing a fresh set leaves that work for the normal flush. Play
+A main-thread read uses the ordinary store, even when `wait()` or `parallel_for` takes a queued load. Only a set with
+live instances needs to dispatch pending activity. Parsing a fresh set leaves that work for the normal flush. Play
 snapshots and other main-thread copies count towards the 524,288 sets. The first failed allocation at capacity logs the
 limit. Freeing a set allows a later limit error to be reported. Clearing the ordinary store, reloading an assembly and
 shutting down the host leave worker archives alone. Writing one uses the current class names, and the name an entry

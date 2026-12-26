@@ -8,6 +8,7 @@
 #include "conjure/scripting/native_api.h"
 #include "conjure/scripting/null_script_host.h"
 #include "conjure/scripting/script_component.h"
+#include "conjure/scripting/script_fields.h"
 #include "conjure/scripting/script_runtime.h"
 
 #include <algorithm>
@@ -423,15 +424,63 @@ TEST_SUITE("scripting/script_activity") {
         REQUIRE(fixture.recorder().activities().size() == 1);
         CHECK(fixture.recorder().activities()[0].slot == slot);
         CHECK_FALSE(fixture.recorder().activities()[0].active);
-        // The instance is then recreated without callbacks, in the state OnDisable left it.
-        REQUIRE(fixture.recorder().destroys().size() == 1);
-        CHECK_FALSE(fixture.recorder().destroys()[0].callOnDestroy);
+        // The instance stays (#473), in the state OnDisable left it.
         fixture.runtime.flush_pending();
-        CHECK(first_call(fixture.recorder(), "set_active") < first_call(fixture.recorder(), "create_instances"));
-        REQUIRE(fixture.recorder().creates().size() == 1);
-        CHECK((fixture.recorder().creates()[0].flags & CREATE_FLAG_ALREADY_CREATED) != 0);
-        CHECK((fixture.recorder().creates()[0].flags & CREATE_FLAG_INACTIVE) != 0);
+        CHECK(fixture.recorder().destroys().empty());
+        CHECK(fixture.recorder().creates().empty());
         CHECK(fixture.recorder().count("set_active") == 1);
+        const std::vector<script_entry_id> scripts = fixture.runtime.scripts_of(entity);
+        REQUIRE(scripts.size() == 1);
+        CHECK(fixture.slot_of(scripts[0]) == slot);
+        CHECK(fixture.entry_has(scripts[0], script_entry_flags::INACTIVE));
+    }
+
+    TEST_CASE("regression - #473 a value OnDisable changes during an edit stays") {
+        // In one frame an entity is disabled and one of its script's values edited. The edit takes the pending
+        // OnDisable along, which changes another value: the edit's JSON, read before, must not put it back.
+        constexpr std::string_view GUARD = "Game.Guard";
+        activity_fixture fixture = {};
+        const script_class_info guard = make_class(GUARD, {script_callback::DISABLE}, {
+          make_field("Alarm", script_field_kind::BOOL, "false"),
+          make_field("Speed", script_field_kind::FLOAT, "1"),
+        });
+        fixture.load_fake_classes({guard});
+        fixture.runtime.set_mode(script_mode::PLAY);
+        const ecs::entity entity = fixture.create_entity();
+        const script_entry_id id = fixture.runtime.add_script(
+          entity,
+          hash_of(GUARD),
+          json(R"({"Alarm": true, "Speed": 1.0})").root()
+        );
+        REQUIRE(id.is_valid());
+        fixture.runtime.flush_pending();
+        const i32 slot = fixture.slot_of(id);
+        const core::json::document saved = json(fixture.saved_json(entity));
+        core::json::document script = core::json::document::from_value(saved.root()["scripts"][0]);
+        script.set("fields", json(R"({"Alarm": true, "Speed": 2.0})"));
+        const core::json::document edited = core::json::object({{"scripts", core::json::array({script})}});
+
+        fixture.add_tag(entity, fixture.disabledTag);
+        REQUIRE(fixture.pending_changes() == 1);
+        fixture.null_host().set_activity_hook([&](i32 changed, bool active) {
+            REQUIRE(changed == slot);
+            CHECK_FALSE(active);
+            std::vector<u8> live(128);
+            const core::json::document fields = json(R"({"Alarm": false, "Speed": 1.0})");
+            const core::result<usize> written = json_to_blob(guard, fields.root(), live);
+            CONJURE_REQUIRE_OK(written);
+            live.resize(written.value());
+            fixture.null_host().set_collect_override(slot, live);
+        });
+        fixture.null_host().reset_recorder();
+        CONJURE_REQUIRE_OK(fixture.runtime.deserialize_entity_scripts(entity, edited.root()));
+        fixture.null_host().set_activity_hook({});
+        REQUIRE(fixture.recorder().applies().size() == 1);
+        const core::result<core::json::document> applied = blob_to_json(guard, fixture.recorder().applies()[0].blob);
+        CONJURE_REQUIRE_OK(applied);
+        CHECK(applied.value().root().size() == 1);
+        CHECK(applied.value().root()["Speed"].as_f64() == doctest::Approx(2.0));
+        CHECK(fixture.recorder().destroys().empty());
     }
 
     TEST_CASE("script_runtime - an inactive entry is not marked started until its first activation") {
@@ -640,8 +689,8 @@ TEST_SUITE("scripting/script_activity") {
     }
 
     TEST_CASE("regression - code sweep W3-CS-L4 a snapshot restore gives a script it brings back no OnDisable") {
-        // The ordering table: a snapshot restore is OnReload only, like a hot reload. A live instance the JSON brings
-        // back as created is destroyed without callbacks; one the JSON does not bring back is really removed.
+        // A live instance the JSON brings back as created stays (#473); one the JSON does not bring back is really
+        // removed.
         activity_fixture fixture = {};
         fixture.runtime.set_mode(script_mode::PLAY);
         const ecs::entity entity = fixture.create_entity();
@@ -656,9 +705,7 @@ TEST_SUITE("scripting/script_activity") {
             const script_component *component = std::as_const(fixture.world).get<script_component>(entity);
             REQUIRE(component != nullptr);
             CONJURE_REQUIRE_OK(fixture.runtime.read_set_json(component->setHandle, snapshot.root()));
-            REQUIRE(fixture.recorder().destroys().size() == 1);
-            CHECK(fixture.recorder().destroys()[0].slot == slot);
-            CHECK_FALSE(fixture.recorder().destroys()[0].callOnDestroy);
+            CHECK(fixture.recorder().destroys().empty());
         }
         SUBCASE("an entry without \"created\" replaces the script") {
             CONJURE_REQUIRE_OK(
@@ -673,11 +720,12 @@ TEST_SUITE("scripting/script_activity") {
             CONJURE_REQUIRE_OK(
               fixture.runtime.deserialize_entity_scripts(entity, json("{\"scripts\":[" + created + "]}").root())
             );
-            REQUIRE(fixture.recorder().destroys().size() == 2);
-            CHECK(fixture.recorder().destroys()[0].slot == slot);
-            CHECK_FALSE(fixture.recorder().destroys()[0].callOnDestroy);
-            CHECK(fixture.recorder().destroys()[1].slot == secondSlot);
-            CHECK(fixture.recorder().destroys()[1].callOnDestroy);
+            REQUIRE(fixture.recorder().destroys().size() == 1);
+            CHECK(fixture.recorder().destroys()[0].slot == secondSlot);
+            CHECK(fixture.recorder().destroys()[0].callOnDestroy);
+            const std::vector<script_entry_id> scripts = fixture.runtime.scripts_of(entity);
+            REQUIRE(scripts.size() == 1);
+            CHECK(fixture.slot_of(scripts[0]) == slot);
         }
         fixture.runtime.flush_pending();
         CHECK(fixture.recorder().count("set_active") == 0);

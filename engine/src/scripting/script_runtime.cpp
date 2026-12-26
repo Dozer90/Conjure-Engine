@@ -2444,8 +2444,8 @@ void script_runtime::write_set_entries_json(const script_set &set, core::json::w
             out.key("started");
             out.value(true);
         }
-        // OnCreate runs once per entity lifetime: a snapshot restore or a replace of the set from this JSON must
-        // recreate the instance with OnReload, not replay OnCreate (the blue coin's chime, OWN-RELOAD).
+        // OnCreate runs once per entity lifetime: a snapshot restore or a set made anew from this JSON must
+        // give a new instance OnReload, not replay OnCreate (the blue coin's chime, OWN-RELOAD).
         if (entryValue.has_flag(script_entry_flags::CREATED)) {
             out.key("created");
             out.value(true);
@@ -2557,6 +2557,110 @@ namespace {
         }
         return core::result<void>::success();
     }
+
+    /// <summary>
+    /// A live instance that stays when its set is replaced, and the entry of the new list it belongs to.
+    /// </summary>
+    struct kept_instance {
+        i32 slot = INVALID_SLOT;
+        usize parsedIndex = 0;
+    };
+
+    /// <summary>
+    /// The fields a replacement changes on a kept instance: a schema with those fields alone, and their values.
+    /// </summary>
+    struct live_field_change {
+        i32 slot = INVALID_SLOT;
+        script_class_info fields = {};
+        core::json::document values = core::json::document::object();
+    };
+
+    /// <summary>
+    /// True when the parsed entry continues the live one. JSON without "created" for a script whose OnCreate ran asks
+    /// for a new script: it was written before that key existed, or by hand. An instance whose OnCreate threw has no
+    /// such key either and stays as it is.
+    /// </summary>
+    [[nodiscard]] bool continues_live_entry(const script_entry &live, const script_entry &parsed) noexcept {
+        return live.is_live() && live.classHash == parsed.classHash
+          && (parsed.has_flag(script_entry_flags::CREATED) || !live.has_flag(script_entry_flags::CREATED));
+    }
+
+    /// <summary>
+    /// The live instances of 'current' that go on in 'parsed'. The same classes in the same places, as after a changed
+    /// value: each stays in its place. Otherwise scripts were added, removed or moved: of several scripts of one class
+    /// the one with the same values is the one meant, and what is left goes by order.
+    /// </summary>
+    [[nodiscard]] std::vector<kept_instance> kept_instances(
+      std::span<const script_entry> current,
+      std::span<const script_entry> parsed
+    ) {
+        std::vector<kept_instance> kept = {};
+        const bool samePlaces = std::ranges::equal(
+          current,
+          parsed,
+          {},
+          &script_entry::classHash,
+          &script_entry::classHash
+        );
+        if (samePlaces) {
+            for (usize index = 0; index < parsed.size(); ++index) {
+                if (continues_live_entry(current[index], parsed[index])) {
+                    kept.push_back({.slot = current[index].managedSlot, .parsedIndex = index});
+                }
+            }
+            return kept;
+        }
+
+        std::vector<bool> matched(current.size(), false);
+        std::vector<bool> taken(parsed.size(), false);
+        for (const bool sameValues : {true, false}) {
+            for (usize liveIndex = 0; liveIndex < current.size(); ++liveIndex) {
+                const script_entry &live = current[liveIndex];
+                for (usize index = 0; index < parsed.size() && !matched[liveIndex]; ++index) {
+                    if (taken[index] || !continues_live_entry(live, parsed[index])) {
+                        continue;
+                    }
+                    if (sameValues && !(live.fields == parsed[index].fields)) {
+                        continue;
+                    }
+                    matched[liveIndex] = true;
+                    taken[index] = true;
+                    kept.push_back({.slot = live.managedSlot, .parsedIndex = index});
+                }
+            }
+        }
+        return kept;
+    }
+
+    /// <summary>
+    /// What 'parsed' changes on the live entry: each field of the class whose value, as a script would read it, is
+    /// another one. A field the JSON leaves out has the class default, and so has one with a value of a wrong type,
+    /// which is always written so that the warning about it is logged.
+    /// </summary>
+    [[nodiscard]] live_field_change changed_fields(
+      const script_class_info &info,
+      const script_entry &live,
+      const script_entry &parsed
+    ) {
+        live_field_change change = {};
+        change.slot = live.managedSlot;
+        change.fields.hash = info.hash;
+        change.fields.fullName = info.fullName;
+        for (const script_field_info &field : info.fields) {
+            const core::json::value given = parsed.fields.root()[field.name];
+            const core::json::value before = field_value(field, live.fields.root()[field.name]);
+            const core::json::value after = field_value(field, given);
+            const bool fits = !given.is_valid() || is_value_compatible(field.kind, field.elementKind, given);
+            if (fits && field_numbers(field, before) == field_numbers(field, after)) {
+                continue;
+            }
+            change.fields.fields.push_back(field);
+            if (given.is_valid()) {
+                change.values.set(field.name, given);
+            }
+        }
+        return change;
+    }
 }
 
 std::shared_ptr<const script_set> conjure::scripting::detail::find_parsed_set(u32 handle) {
@@ -2580,13 +2684,28 @@ core::result<void> script_runtime::replace_set_entries(u32 handle, const core::j
     core::small_vector<script_entry, 2> parsed = {};
     CONJURE_TRY(parse_script_entries(in, parsed));
 
-    // A replacement must deliver pending activity before recreating live instances from the current tags.
+    // A live entry the JSON brings back keeps its instance: only the fields whose values differ are written to it, so
+    // changing one value of a running script runs no callback and keeps its private state (#473). Every other live
+    // entry is really removed (OnDisable when active, then OnDestroy). What differs is settled here, before any
+    // callback: a value OnDisable, OnEnable or OnDestroy changes below is the game's own and stays.
+    auto &entries = mStore.find(handle)->entries;
+    for (script_entry &entryValue : entries) {
+        refresh_live_fields(entryValue);
+    }
+    const std::vector<kept_instance> kept = kept_instances(entries, parsed);
+    std::vector<live_field_change> changes = {};
+    for (const kept_instance &instance : kept) {
+        const script_entry &live = *std::ranges::find(entries, instance.slot, &script_entry::managedSlot);
+        const script_class_info *info = mClasses.find(live.classHash);
+        if (info != nullptr) {
+            changes.push_back(changed_fields(*info, live, parsed[instance.parsedIndex]));
+        }
+    }
+
+    // A replacement must deliver pending activity before instances are made from the current tags.
     // A new archive has no instances. The main thread may parse it while helping in a parallel pass, where
     // running an unrelated OnDisable or OnEnable could edit the very components workers are reading.
-    const auto &entries = mStore.find(handle)->entries;
-    if (std::any_of(entries.begin(), entries.end(), [](const script_entry &entryValue) {
-            return entryValue.is_live();
-        })) {
+    if (std::ranges::any_of(entries, &script_entry::is_live)) {
         process_activity_changes();
         if (mStore.find(handle) == nullptr) {
             return core::make_error(
@@ -2596,48 +2715,61 @@ core::result<void> script_runtime::replace_set_entries(u32 handle, const core::j
         }
     }
 
-    // A live entry the JSON brings back as already created (a play-mode snapshot restore, or a replace from the
-    // set's own JSON) is recreated with OnReload, like a hot reload: its instance goes without OnDisable and
-    // OnDestroy, so neither a one-shot effect nor an unpaired OnDisable runs. Each parsed entry stands in for one
-    // live entry of its class; every other live entry is really removed (OnDisable when active, then OnDestroy).
-    std::vector<i32> recreatedSlots = {};
     std::vector<i32> removedSlots = {};
-    std::vector<bool> parsedTaken(parsed.size(), false);
     for (const script_entry &entryValue : mStore.find(handle)->entries) {
-        if (!entryValue.is_live()) {
-            continue;
-        }
-        bool recreated = false;
-        for (usize index = 0; index < parsed.size(); ++index) {
-            const bool match = !parsedTaken[index] && parsed[index].classHash == entryValue.classHash
-              && parsed[index].has_flag(script_entry_flags::CREATED);
-            if (match) {
-                parsedTaken[index] = true;
-                recreated = true;
-                break;
-            }
-        }
-        if (recreated) {
-            recreatedSlots.push_back(entryValue.managedSlot);
-        } else {
+        const bool stays = std::ranges::any_of(kept, [&entryValue](const kept_instance &instance) {
+            return instance.slot == entryValue.managedSlot;
+        });
+        if (entryValue.is_live() && !stays) {
             removedSlots.push_back(entryValue.managedSlot);
         }
     }
-    destroy_slots(recreatedSlots, false);
     destroy_slots(removedSlots, true);
     std::erase_if(mPendingCreates, [handle](const pending_create &pending) {
         return pending.id.setHandle == handle;
     });
 
-    // OnDisable and OnDestroy ran managed code: they may have added scripts (the store reallocated) or freed this
-    // very set, so the set is resolved again rather than held across the call.
+    // The callbacks may have added scripts (the store reallocated), removed a script of this set or freed the set
+    // itself, so everything is resolved again rather than held across the calls.
     script_set *set = mStore.find(handle);
     if (set == nullptr) {
         return core::make_error(scripting_error::INSTANCE_NOT_FOUND, "the script set was freed by OnDestroy");
     }
+    for (const kept_instance &instance : kept) {
+        const std::optional<script_entry_id> id = mStore.resolve_slot(instance.slot);
+        if (!id.has_value() || id->setHandle != handle) {
+            continue;
+        }
+        const script_entry &live = set->entries[id->entryIndex];
+        script_entry &target = parsed[instance.parsedIndex];
+        if (live.classHash != target.classHash) {
+            continue;       // the slot was given to another script meanwhile
+        }
+        target.managedSlot = live.managedSlot;
+        target.flags = live.flags;
+        if (target.className.empty()) {
+            target.className = live.className;
+        }
+    }
     set->entries = std::move(parsed);
+    for (usize index = 0; index < set->entries.size(); ++index) {
+        if (set->entries[index].is_live()) {
+            script_entry_id id = {};
+            id.setHandle = handle;
+            id.entryIndex = static_cast<u8>(index);
+            mStore.map_slot(set->entries[index].managedSlot, id);
+        }
+    }
     if (mMode == script_mode::PLAY) {
         queue_creates_of_set(handle);
+    }
+    for (const live_field_change &change : changes) {
+        const std::optional<script_entry_id> id = mStore.resolve_slot(change.slot);
+        const bool stillHere = id.has_value() && id->setHandle == handle;
+        if (!stillHere || change.fields.fields.empty()) {
+            continue;
+        }
+        CONJURE_TRY(apply_entry_fields_with(*mStore.find_entry(*id), change.fields, change.values.root()));
     }
     return core::result<void>::success();
 }

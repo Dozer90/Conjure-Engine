@@ -67,7 +67,7 @@ public abstract class ScriptBehaviour
     /// True while the script runs: its entity is alive and neither it nor an ancestor is disabled, as of the last
     /// point where activity changes take effect (every flush of the pending creates and destroys, which runs at the
     /// end of each phase and at the frame's begin and end, the start of each phase and collision dispatch, and
-    /// before a hot reload or snapshot restore recreates the instance), so it stays true for the rest of the phase
+    /// before a hot reload or an edit of the entity's scripts), so it stays true for the rest of the phase
     /// in which the entity was disabled. It reads false inside OnDisable and OnDestroy and after the instance was
     /// destroyed. While it is false the script gets no update or collision callbacks.
     /// </summary>
@@ -136,13 +136,12 @@ public abstract class ScriptBehaviour
 
     /// <summary>
     /// Runs on each instance a hot reload of the game assembly recreated, in place of OnCreate, when its OnCreate
-    /// completed (one whose OnCreate threw runs OnCreate again instead): after the serialised fields were
-    /// restored and before the next phase. A play-mode snapshot restore, or a replace of the entity's scripts
-    /// from JSON saved after OnCreate returned, recreates the instance the same way. The reload runs no script
-    /// phase, so a
-    /// ComponentQuery begun here is refused. Private and [NonSerialized] state starts from its initialisers, so
-    /// this is the place to rebuild caches; the entity kept its components. An exception here disables every
-    /// callback of the instance until the next reload, like one in OnCreate.
+    /// completed (one whose OnCreate threw runs OnCreate again instead): after the serialised fields were restored and
+    /// before the next phase. Scripts read into an entity from JSON saved after OnCreate returned, such as a play-mode
+    /// snapshot, start the same way. Changing a value of a running script does not recreate it. The reload runs no
+    /// script phase, so a ComponentQuery begun here is refused. Private and [NonSerialized] state starts from its
+    /// initialisers, so this is the place to rebuild caches; the entity kept its components. An exception here
+    /// disables every callback of the instance until the next reload, like one in OnCreate.
     /// </summary>
     protected virtual void OnReload()
     {
@@ -161,8 +160,8 @@ public abstract class ScriptBehaviour
     /// entity becomes active again (it, or the ancestor that disabled it, is enabled), before OnStart when that never
     /// ran. The change takes effect at the end of the phase that made it; one made outside a phase takes effect at
     /// whichever comes first of the frame's begin or end flush, the start of the next phase or collision dispatch,
-    /// and the point before a hot reload or snapshot restore recreates the instance, where it runs on the old
-    /// instance (in those flushes no phase runs, so a ComponentQuery opened here is refused). Not after OnReload: a
+    /// and the point before a hot reload, where it runs on the old instance, or before an edit of the entity's scripts
+    /// (in those flushes no phase runs, so a ComponentQuery opened here is refused). Not after OnReload: a
     /// recreated instance keeps its state. Three consecutive exceptions disable only this callback.
     /// </summary>
     protected virtual void OnEnable()
@@ -174,8 +173,8 @@ public abstract class ScriptBehaviour
     /// disabled it, the point where a Destroy takes effect, not inside the setter: the rest of that phase still runs
     /// the entity's scripts. A change made outside a phase takes effect at the same points as for OnEnable. Until
     /// OnEnable the script gets no OnFixedUpdate, OnUpdate, OnLateUpdate or collision callback. It also runs before
-    /// OnDestroy when an active script is destroyed (not on a hot reload, and not when a snapshot restore recreates
-    /// the same script with OnReload). Three consecutive exceptions disable only this callback.
+    /// OnDestroy when an active script is destroyed (not on a hot reload). Three consecutive exceptions disable only
+    /// this callback.
     /// </summary>
     protected virtual void OnDisable()
     {
@@ -196,8 +195,7 @@ public abstract class ScriptBehaviour
     /// <summary>
     /// Runs once when the script is destroyed (its entity destroyed, the script removed, Play stopped, the scene
     /// unloaded), after OnDisable when the script was active. Entity.Destroy() keeps the entity alive for it; an
-    /// entity native code destroyed directly is already gone. A hot reload recreates the instance without it, and
-    /// so does a snapshot restore or script replacement that brings back the same script as already created.
+    /// entity native code destroyed directly is already gone. A hot reload recreates the instance without it.
     /// </summary>
     protected virtual void OnDestroy()
     {
