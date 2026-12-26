@@ -990,11 +990,13 @@ TEST_SUITE("editor/script_build") {
         // database keeps no hash of either script and says nothing when one is edited.
         std::vector<std::string_view> edited = {};
         SUBCASE("the .meta is damaged") {
-            edited = {"Broken.cs"};
+            // Not assigned from a list: GCC 15 at -O2 reports a write past the end (array-bounds) that cannot happen.
+            edited.emplace_back("Broken.cs");
         }
         SUBCASE("the .meta is a copy") {
             // Either of the two may be the one that keeps the uuid.
-            edited = {"Swing.cs", "Swing copy.cs"};
+            edited.emplace_back("Swing.cs");
+            edited.emplace_back("Swing copy.cs");
         }
         script_editor session(window_options([](const std::filesystem::path &project) {
             constexpr std::string_view META = R"({"importer":"","importerVersion":1,"schema":1,"settings":{},)"
