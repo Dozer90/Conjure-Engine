@@ -299,6 +299,13 @@ discarded; a message then says why nothing happened. **Cancel** leaves no trace.
 up is only logged. "Don't show this again" sets `warnUnrecorded` false once the person continues, and such changes then
 run at once; the commands flagged `deletes` always ask, so their question has no such box.
 
+Before Undo cleans up, expires a copy or rescues a file, it checks every directory below the project. If a link
+or junction redirects the route, Undo leaves the files there and warns once per store. Recovery moves to a free
+name in a checked directory. On systems without exclusive rename, a private store slot or real directory can
+move by ordinary rename after a second vacancy check. Cleanup removes links inside a kept tree as links.
+On POSIX each removal uses the same open parent directory as the check. Windows rechecks the directory chain
+just before each removal. A concurrent switch during a name-based call is still possible.
+
 Files undo keeps on disk (F756). `undo_payload_store` holds them in `<project>/.conjure/undo/s<process>-<random>/`, one
 folder per editor session, made when the first file comes, marked by a lock file and removed with the store; the folder
 of an editor that crashed goes when the project is opened next, with a line in the log. `computer.txt` says whose folder
