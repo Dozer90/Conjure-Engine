@@ -3621,6 +3621,41 @@ TEST_SUITE("editor/commands_asset_prefab") {
         CHECK(editor_test::read_text_file(root / "outside/sub/private") == "safe");
     }
 
+    TEST_CASE("asset.delete_folder - pending edits in Properties block preview, confirmation and redo") {
+        editor_test::headless_editor editor = {};
+        const auto file = editor_test::write_tiny_png(editor.project_directory() / "assets/box/A, File.png");
+        (void) editor.ok("asset.import", core::json::object({{"source", "box/A, File.png"}}));
+        std::string pending = "assets://boxes/other.png";
+        const auto query = std::make_shared<editor_context::pending_import_query>(
+            [&](editor_context &) { return pending; }
+        );
+        editor.context().set_pending_import_query(query);
+        const auto dry = core::json::object({{"path", "box"}, {"dryRun", true}});
+        const auto preview = editor.ok("asset.delete_folder", dry);
+        const auto args = core::json::object({
+            {"path", "box"}, {"force", true}, {"expected", preview.root()["expected"]}
+        });
+        SUBCASE("one of several files when the user answers") {
+            pending += ", assets://box/A, File.png";
+            const auto refused = editor.send("asset.delete_folder", args);
+            REQUIRE_FALSE(refused.ok);
+            CHECK(refused.errorMessage.find("assets://box/A, File.png") != std::string::npos);
+            CHECK_FALSE(editor.send("asset.delete_folder", dry).ok);
+        }
+        SUBCASE("the first file, on redo") {
+            (void) editor.ok("asset.delete_folder", args);
+            (void) editor.ok("history.undo");
+            pending = "assets://box/A, File.png";
+            CHECK_FALSE(editor.send("history.redo").ok);
+            REQUIRE(std::filesystem::exists(file));
+            pending.clear();
+            (void) editor.ok("history.redo");
+            CHECK_FALSE(std::filesystem::exists(file));
+            (void) editor.ok("history.undo");
+        }
+        CHECK(std::filesystem::exists(file));
+    }
+
     TEST_CASE("asset.delete_folder - roots, files, an open scene and batches are refused even with force") {
         editor_test::headless_editor editor = {};
         (void) editor.ok("scene.save");
