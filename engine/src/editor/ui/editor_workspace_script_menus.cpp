@@ -758,11 +758,13 @@ namespace conjure::editor::ui {
             }
             // The running scripts become that build's. Without a scripting runtime (a build without the module, an
             // editor that started none) there is nothing to reload.
+            // Not inside the log line: its arguments are evaluated only while INFO is logged.
+            const std::string loaded = context.can_run_scripts() ? load_compiled_scripts(context) : std::string();
             CONJURE_LOG_INFO(
               LOG_EDITOR,
               "Scripts compiled in {:.1f} s{}.",
               answer.result.root()["durationMs"].as_f64() / 1000.0,
-              context.can_run_scripts() ? load_compiled_scripts(context) : std::string()
+              loaded
             );
             return;
         }
