@@ -3,9 +3,12 @@
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
 
 #include "editor/core/commands/material_edit.h"
+#include "editor/core/commands/command_support.h"
 #include "editor/core/undo_payload_store.h"
 #include "editor/ui/cooked_files.h"
 #include "editor/ui/copy_name_menu.h"
+#include "editor/ui/panels/asset_tile.h"
+#include "editor/ui/panels/import_changes.h"
 #include "editor/ui/ui_common.h"
 
 #include "conjure/assets/asset_cache.h"
@@ -16,6 +19,7 @@
 #include "conjure/core/jobs/main_thread.h"
 #include "conjure/core/json/value.h"
 #include "conjure/core/result.h"
+#include "conjure/core/uuid.h"
 #include "conjure/core/vfs/native_file_system.h"
 #include "conjure/editor/kit/kit.h"
 #include "conjure/editor/play_controller.h"
@@ -24,6 +28,7 @@
 #include "conjure/engine/project.h"
 #include "conjure/renderer/material_asset.h"
 #include "conjure/renderer/renderer.h"
+#include "conjure/renderer/texture_asset.h"
 
 #include <algorithm>
 #include <array>
@@ -46,6 +51,13 @@ namespace conjure::editor::ui {
         std::string path = {};
         std::string problem = {};
         bool writable = false;
+    };
+
+    struct material_map {
+        assets::asset_id id = {};
+        u64 payload = 0;
+        std::atomic<bool> ready = false;
+        bool srgb = false;
     };
 
     namespace {
@@ -222,6 +234,7 @@ namespace conjure::editor::ui {
             mRead.reset();
             mPending.reset();
             mFile = {};
+            mMaps = {};
             mProblem.clear();
         } else if (context.play().is_editing() != mEditing) {
             cancel(context);
@@ -288,7 +301,12 @@ namespace conjure::editor::ui {
         mProblem.clear();
         mField.clear();
         data.source = std::move(*updated);
-        data.fields.set(key, value);
+        if (key.starts_with("textures.")) {
+            const auto pointer = std::format("/textures/{}", key.substr(9));
+            (void) data.fields.set_pointer(pointer, value.root());
+        } else {
+            data.fields.set(key, value);
+        }
         mAttempt = database.last_import(mFile.id).attempt;
         mFile = database.find(mFile.id).value_or(mFile);
         // A running reload still draws the previous asset. Keep the final sample until it publishes.
@@ -371,11 +389,215 @@ namespace conjure::editor::ui {
         }
     }
 
+    void material_properties::texture(
+      editor_context &context,
+      kit::property_section &section,
+      std::string_view key,
+      std::string_view title,
+      std::string_view help,
+      bool editable
+    ) {
+        if (!mRead) {
+            return;
+        }
+        const auto &database = *context.asset_database();
+        const auto lookup = [&](std::string_view reference) -> std::optional<assets::asset_record> {
+            auto id = core::uuid::parse(reference);
+            if (!id && !reference.empty()) {
+                id = database.find_by_path(editor::support::normalise_asset_path(reference));
+            }
+            const auto file = id ? database.find(*id) : std::nullopt;
+            if (file && file->type == assets::asset_type_traits<renderer::texture_asset>::id() &&
+              file->status == assets::asset_record_status::OK) {
+                return file;
+            }
+            return std::nullopt;
+        };
+        const auto current = mRead->fields.root()["textures"][key];
+        const auto held = lookup(current.as_string());
+        const auto name = held ? (held->is_sub_asset() ? held->displayName : held->relativePath) : std::string();
+        std::string reference(current.as_string());
+        const kit::disabled_scope disabled(!editable);
+        const kit::property_row line(section, key, {
+          .label = title, .hint = help, .marks = {.differs = !current.is_null()}, .valueClicks = editable
+        });
+        const auto dragged = kit::dragged_tile();
+        const kit::asset_slot_props props = {
+          .icon = TEXTURE_TILE_ICON,
+          .display = name,
+          .placeholder = "None",
+          .missing = !current.is_null() && !held,
+          .takesDrop = dragged && lookup(*dragged).has_value(),
+          .refusal = "This slot takes a texture."
+        };
+        bool changed = kit::asset_slot(std::format("{}_slot", key), reference, props, line.line(0)).committed;
+        if (!editable) {
+            return;
+        }
+        const auto clicks = clicks_of(line);
+        if (clicks.menu) {
+            kit::open_popup("slot_menu");
+        }
+        const auto copy = [&] {
+            kit::set_clipboard_text(core::json::document::from_value(current).to_string());
+        };
+        if (clicks.copy) {
+            copy();
+        }
+        const kit::context_menu menu("slot_menu", {.target = kit::context_target::NONE});
+        if (menu.open() || clicks.paste) {
+            const auto paste = core::json::document::parse(kit::clipboard_text());
+            const bool fits = paste.has_value() &&
+              (paste->root().is_null() || lookup(paste->root().as_string()).has_value());
+            if (menu.open()) {
+                const bool assigned = !current.is_null();
+                const bool clear = kit::menu_item("clear_texture", {.label = "Clear", .enabled = assigned});
+                if (kit::menu_item("reset_texture", {.label = "Reset to Default", .enabled = assigned}) || clear) {
+                    reference.clear();
+                    changed = true;
+                }
+                if (kit::menu_item("copy_texture", {.label = "Copy Value"})) {
+                    copy();
+                }
+            }
+            if ((clicks.paste || kit::menu_item("paste_texture", {.label = "Paste Value", .enabled = fits})) && fits) {
+                reference = paste->root().as_string();
+                changed = true;
+            }
+        }
+        if (!changed) {
+            return;
+        }
+        const auto next = lookup(reference);
+        if (!reference.empty() && !next) {
+            mProblem = "Choose a texture in Assets or enter its path.";
+            return;
+        }
+        core::json::document value = {};
+        if (next) {
+            value = core::json::init_value(next->id.to_string()).to_document();
+        }
+        if (value.root() != current) {
+            commit(context, std::format("textures.{}", key), title, value);
+        }
+    }
+
+    void material_properties::map_warning(
+      editor_context &context,
+      kit::property_section &section,
+      usize index,
+      const import_changes &changes,
+      bool editable
+    ) {
+        constexpr std::array<std::string_view, 3> MAPS = {"metallicRoughness", "normal", "occlusion"};
+        if (!mRead) {
+            return;
+        }
+        const auto key = MAPS[index];
+        const auto id = core::uuid::parse(mRead->fields.root()["textures"][key].as_string());
+        const auto &database = *context.asset_database();
+        const auto file = id ? database.find(*id) : std::nullopt;
+        auto &info = mMaps[index];
+        if (!file || file->status != assets::asset_record_status::OK ||
+          file->type != assets::asset_type_traits<renderer::texture_asset>::id()) {
+            info.reset();
+            return;
+        }
+        if (!info || info->id != *id || info->payload != file->payloadHash) {
+            const auto *cache = database.cache();
+            const auto place = cache ? cooked_place_of(*cache) : std::nullopt;
+            auto *jobs = context.engine_context().jobs;
+            if (!place || !jobs) {
+                return;
+            }
+            info = std::make_shared<material_map>();
+            info->id = *id;
+            info->payload = file->payloadHash;
+            const auto *native = dynamic_cast<const core::vfs::native_file_system *>(
+              database.mounts()[file->mountIndex].fileSystem
+            );
+            const auto source = database.file_path_of(*id);
+            const auto root = native ? std::optional(native->root()) : std::nullopt;
+            const bool primary = !file->is_sub_asset() && file->importerId == renderer::TEXTURE_IMPORTER_ID;
+            auto task = [answer = info, place = *place, root, source, primary] {
+                if (!core::jobs::is_main_thread()) {
+                    if (primary && root && source) {
+                        // A texture without mips may be huge. Read its import setting, never its pixels.
+                        core::vfs::native_file_system files(*root, true);
+                        const auto meta = assets::read_asset_meta(files, assets::meta_path_of(*source));
+                        if (meta.has_value() && meta->id == answer->id &&
+                          meta->importerId == renderer::TEXTURE_IMPORTER_ID) {
+                            const auto settings = renderer::texture_import_settings::from_json(meta->settings.root());
+                            answer->srgb = settings.has_value() &&
+                              settings->colourSpace == renderer::texture_colour_space::SRGB;
+                        }
+                        answer->ready.store(true, std::memory_order_release);
+                        return;
+                    }
+                    auto cooked = open_cooked_file(place, answer->id, answer->payload);
+                    if (cooked.has_value()) {
+                        // The smallest mip carries the cooked colour space, even for a model part.
+                        const auto map = renderer::texture_asset::read_preview(*cooked->file, cooked->payloadOffset, 1);
+                        answer->srgb = map.has_value() && map->colour_space() == renderer::texture_colour_space::SRGB;
+                    }
+                }
+                answer->ready.store(true, std::memory_order_release);
+            };
+            (void) jobs->schedule(std::move(task), core::jobs::job_priority::LOW);
+        }
+        if (!info->ready.load(std::memory_order_acquire) || !info->srgb) {
+            return;
+        }
+        const bool waiting = changes.options(*id).root().size() != 0;
+        const auto &mount = database.mounts()[file->mountIndex];
+        const bool local = !mount.readOnly && mount.fileSystem == &database.vfs() && !file->is_sub_asset() &&
+          file->importerId == renderer::TEXTURE_IMPORTER_ID;
+        const auto hint = waiting ? "Resolve the waiting import settings first." :
+          local ? "This texture uses sRGB. Switching to linear data affects every use of this texture." :
+          "This texture uses sRGB. Its source cannot be changed here.";
+        {
+            const kit::property_row line(section, std::format("warning_{}", key), {
+              .label = "sRGB Data Map", .hint = hint, .lines = 1
+            });
+            const kit::disabled_scope disabled(!editable || waiting || !local);
+            if (kit::button(std::format("fix_{}", key), {.label = "Use Linear"}, line.line(0))) {
+                mFix = *id;
+                mFixPath = database.asset_path_of(*id).value_or("");
+            }
+        }
+        const auto text = waiting || !local ? hint : "This texture uses sRGB. This map needs linear data.";
+        section.note(text, kit::colour_token::WARNING);
+    }
+
+    assets::asset_id material_properties::take_fix() {
+        return std::exchange(mFix, assets::asset_id{});
+    }
+
+    void material_properties::fix(editor_context &context, const import_changes &changes, assets::asset_id texture) {
+        const auto *database = context.asset_database();
+        if (database == nullptr || !mRead || mFile.id.is_null() || changes.options(texture).root().size() != 0 ||
+          database->asset_path_of(texture) != mFixPath || database->last_import(mFile.id).attempt != mAttempt) {
+            return;
+        }
+        const auto path = database->file_path_of(texture);
+        if (!path || is_read_only_file(database->vfs(), assets::meta_path_of(*path))) {
+            mProblem = "The texture import settings are read-only.";
+            return;
+        }
+        const auto result = support::run_status(context, "asset.import", core::json::object({
+          {"source", mFixPath}, {"expectedUuid", texture.to_string()},
+          {"expectedImporter", renderer::TEXTURE_IMPORTER_ID},
+          {"options", core::json::object({{"colourSpace", "linear"}})}
+        }));
+        mProblem = result.has_value() ? "" : result.get_error().message();
+    }
+
     void material_properties::draw(
       editor_context &context,
       kit::property_grid &grid,
       const assets::asset_record &file,
       u64 attempt,
+      const import_changes &changes,
       bool editable
     ) {
         update(context, file.id);
@@ -421,9 +643,18 @@ namespace conjure::editor::ui {
             if (surface.open()) {
                 const kit::id_scope source(std::format("{}-{}", file.id.to_string(), mSession));
                 row(context, surface, "baseColourFactor", "Colour", "Tint the surface and its texture.", editable);
+                texture(context, surface, "baseColour", "Colour Texture", "Tint the surface with a picture.", editable);
                 row(context, surface, "metallicFactor", "Metal", "Set how much the surface acts like metal.", editable);
                 row(context, surface, "roughnessFactor", "Roughness", "Soften reflections as this rises.", editable);
+                texture(context, surface, "metallicRoughness", "Metal and Roughness Texture",
+                  "Green sets roughness and blue sets metal.", editable);
+                map_warning(context, surface, 0, changes, editable);
+                texture(context, surface, "normal", "Normal Texture", "Add fine surface detail to lighting.", editable);
+                map_warning(context, surface, 1, changes, editable);
                 row(context, surface, "normalScale", "Strength", "Set the strength of the normal map.", editable);
+                texture(context, surface, "occlusion", "Occlusion Texture",
+                  "The red channel darkens indirect light.", editable);
+                map_warning(context, surface, 2, changes, editable);
                 row(context, surface, "occlusionStrength", "Strength", "Darken crevices in indirect light.", editable);
             }
         }
@@ -433,6 +664,7 @@ namespace conjure::editor::ui {
                 const kit::id_scope source(std::format("{}-{}", file.id.to_string(), mSession));
                 row(context, glow, "emissiveFactor", "Colour", "Choose the light the surface gives off.", editable);
                 row(context, glow, "emissiveStrength", "Strength", "Multiply the brightness of the glow.", editable);
+                texture(context, glow, "emissive", "Texture", "Use a picture to vary the glow.", editable);
             }
         }
         {

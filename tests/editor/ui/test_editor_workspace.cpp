@@ -22,6 +22,7 @@
 #include "conjure/core/image.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/log.h"
+#include "conjure/core/math.h"
 #include "conjure/core/platform_detect.h"
 #include "conjure/core/string_id.h"
 #include "conjure/core/uuid.h"
@@ -1195,6 +1196,68 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK(workspace.open_panel("console"));
         CHECK(workspace.find_panel("console")->is_open());
     }
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("editor_workspace - a texture dragged from Assets reaches the unlocked material in Properties") {
+        editor_test::headless_editor editor(editor_test::one_worker_options());
+        const auto path = editor.project_directory() / "assets";
+        (void) editor_test::write_tiny_png(path / "brick.png");
+        const auto brick = editor.ok("asset.import", core::json::object({{"source", "brick.png"}}));
+        const auto made = editor.ok("asset.create_material", core::json::object({{"path", "paint"}}));
+        const auto material = core::uuid::parse(made.root()["uuid"].as_string());
+        REQUIRE(material.has_value());
+        imgui_frame_scope scope(math::vec2(1920.0f, 1500.0f));
+        editor_test::ui_kit uiKit;
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        const auto frame = [&] { draw_frame(editor, workspace, scope); };
+        frame();
+        frame();
+        REQUIRE(workspace.show_panel("asset_properties"));
+        auto &panel = CONJURE_REQUIRE_NOT_NULL(
+          dynamic_cast<asset_properties_panel *>(workspace.find_panel("asset_properties"))
+        );
+        panel.show(*material, true);
+        REQUIRE_FALSE(panel.locked());
+        auto kind = kit::widget_kind::TABLE_ROW;
+        SUBCASE("list") {
+            editor.context().user_settings().assetsView = assets_view::LIST;
+        }
+        SUBCASE("tiles") {
+            editor.context().user_settings().assetsView = assets_view::TILES;
+            kind = kit::widget_kind::GRID_TILE;
+        }
+        const auto &record = uiKit.kit().record();
+        std::optional<math::vec2> point = {};
+        REQUIRE(editor_test::step_until(frame, [&] {
+            point.reset();
+            bool settled = false;
+            for (const auto &item : record.items()) {
+                if (item.kind == kind && record.text_of(item).starts_with("brick")) {
+                    point = item.bounds.centre();
+                }
+                settled = settled || (item.kind == kind && record.text_of(item).starts_with("prefabs"));
+            }
+            return settled && point && record.find("baseColour_slot") != nullptr;
+        }));
+        const auto target = CONJURE_REQUIRE_NOT_NULL(record.find("baseColour_slot")).bounds.centre();
+        const auto move = [&](math::vec2 position, bool down) {
+            scope.set_mouse(position, down);
+            frame();
+            CHECK(panel.shown() == *material);
+        };
+        move(*point, false);
+        move(*point, true);
+        move(*point + math::vec2(12.0f, 0.0f), true);
+        move(target, true);
+        move(target, true);
+        move(target, false);
+        move(target, false);
+        const auto result = core::json::document::parse(editor_test::read_text_file(path / "paint.cmat"));
+        CONJURE_REQUIRE_OK(result);
+        CHECK(result->root()["textures"]["baseColour"] == brick.root()["uuid"]);
+    }
+#endif
 
     TEST_CASE("editor_workspace - Window Properties starts with the file selected while the panel was closed") {
         editor_test::headless_editor editor = {};

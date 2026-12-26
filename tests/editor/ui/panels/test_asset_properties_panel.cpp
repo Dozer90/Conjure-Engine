@@ -378,6 +378,100 @@ TEST_SUITE("editor/ui/panels/asset_properties_panel") {
         CHECK(view.paint_file() == before);
     }
 
+    TEST_CASE("asset_properties_panel - a texture drop sets one slot, Clear is undoable and a sound is refused") {
+        properties_view view = {};
+        const auto texture = view.add("brick.png");
+        const auto sound = view.add("sound.wav");
+        view.paint();
+        const auto before = view.paint_file();
+        const auto &record = view.uiKit.kit().record();
+        const auto point = CONJURE_REQUIRE_NOT_NULL(record.find("baseColour_slot")).bounds.centre();
+        constexpr auto size = editor_ui_test::PANEL_SIZE;
+        const auto drop = [&](assets::asset_id id) {
+            editor_ui_test::drop_asset(view.editor, view.panel, view.scope, id.to_string(), point, {size.x, size.y});
+        };
+        drop(sound);
+        CHECK(view.paint_file() == before);
+        CHECK(view.editor.context().undo().size() == 0);
+        drop(texture);
+        const auto painted = view.paint_file();
+        const auto material = core::json::document::parse(painted);
+        CONJURE_REQUIRE_OK(material);
+        CHECK(material->root()["textures"]["baseColour"].as_string() == texture.to_string());
+        CHECK(view.editor.context().undo().size() == 1);
+        CHECK_FALSE(view.shows("Use Linear"));
+        const auto row = CONJURE_REQUIRE_NOT_NULL(record.find("baseColour")).bounds;
+        editor_ui_test::right_click_row(row.centre(), [&view] { view.frame(); });
+        view.activate("clear_texture");
+        view.frame();
+        CHECK(view.paint_file() == before);
+        (void) view.editor.ok("history.undo");
+        CHECK(view.paint_file() == painted);
+    }
+
+    TEST_CASE("asset_properties_panel - sRGB data maps offer a single guarded import unless settings are waiting") {
+        properties_view view = {};
+        const auto texture = view.add("brick.png");
+        bool waiting = false;
+        std::string slot = "normal";
+        SUBCASE("normal with waiting settings") {
+            view.panel.show(texture, true);
+            view.wait_for("2 x 2");
+            view.change("generateMips", false);
+            waiting = true;
+        }
+        SUBCASE("metal and roughness") {
+            slot = "metallicRoughness";
+        }
+        SUBCASE("occlusion") {
+            slot = "occlusion";
+        }
+        SUBCASE("normal") {
+            slot = "normal";
+        }
+        view.paint();
+        const auto guard = view.meta();
+        const auto &record = view.uiKit.kit().record();
+        const auto point = CONJURE_REQUIRE_NOT_NULL(record.find(slot + "_slot")).bounds.centre();
+        for (const bool down : {false, false, true, false}) {
+            view.scope.set_mouse(point, down);
+            view.frame();
+        }
+        kit_test::type_text("brick.png");
+        view.frame();
+        kit_test::key(ImGuiKey_Enter, true);
+        view.frame();
+        kit_test::key(ImGuiKey_Enter, false);
+        view.wait_for("Use Linear");
+        if (!waiting) {
+            CHECK(view.shows("This texture uses sRGB. This map needs linear data."));
+        }
+        const auto paint = view.paint_file();
+        const auto document = core::json::document::parse(paint);
+        CONJURE_REQUIRE_OK(document);
+        CHECK(document->root()["textures"][slot].as_string() == texture.to_string());
+        const auto steps = view.editor.context().undo().size();
+        view.activate("fix_" + slot);
+        view.frame();
+        CHECK(view.meta() == guard);
+        if (waiting) {
+            CHECK(view.shows("Resolve the waiting import settings first."));
+            view.frame();
+            CHECK(view.meta() == guard);
+            CHECK(view.editor.context().undo().size() == steps);
+            return;
+        }
+        CHECK(view.shows("Importing brick.png..."));
+        view.frame();
+        const auto updated = assets::parse_asset_meta(view.meta());
+        CONJURE_REQUIRE_OK(updated);
+        CHECK(updated->settings.root()["colourSpace"].as_string() == "linear");
+        CHECK(view.paint_file() == paint);
+        CHECK(view.editor.context().undo().size() == steps + 1);
+        (void) view.editor.ok("history.undo");
+        CHECK(view.meta() == guard);
+    }
+
     TEST_CASE("asset_properties_panel - a failed material shows its last good fields disabled") {
         properties_view view = {};
         view.paint();

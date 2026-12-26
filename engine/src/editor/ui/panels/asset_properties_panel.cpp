@@ -456,6 +456,7 @@ namespace conjure::editor::ui {
         assets::asset_id queued = {};
         bool reimport = false;
         bool announced = false;
+        bool linear = false;
 
         void keep_picture(editor_context &context, assets::asset_id source) {
             if (source != pictureSource || source.is_null()) {
@@ -634,6 +635,7 @@ namespace conjure::editor::ui {
 
         void clear_queue() {
             queued = {};
+            linear = false;
             reimport = false;
             announced = false;
         }
@@ -965,6 +967,13 @@ namespace conjure::editor::ui {
         if (!data.announced) {
             return;
         }
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        if (data.linear) {
+            data.clear_queue();
+            data.paint.fix(context, data.changes, source);
+            return;
+        }
+#endif
         const bool retry = data.reimport;
         data.clear_queue();
         if (retry) {
@@ -1075,7 +1084,12 @@ namespace conjure::editor::ui {
         if (material && context.project() != nullptr) {
             const bool editable = !failed && property_editable(*database, *file) && data.queued.is_null() &&
               !database->is_import_deferred(file->id);
-            data.paint.draw(context, grid, *file, messages.attempt, editable);
+            data.paint.draw(context, grid, *file, messages.attempt, data.changes, editable);
+            if (const auto texture = data.paint.take_fix(); !texture.is_null()) {
+                data.queued = texture;
+                data.linear = true;
+                data.announced = false;
+            }
             if (!data.paint.problem().empty()) {
                 property_notice(data.paint.problem(), kit::colour_token::WARNING);
             }

@@ -225,6 +225,9 @@ ui/panels/             one file per panel; toolbar_panel is the fixed strip unde
    The Properties panel reads a material in a job. A number or colour gesture previews its current
    factors in Scene and Game, leaving the source alone until commit. With a failed import it shows
    the last good values read-only. Its reset values are the editor creation preset.
+   A material texture slot accepts a texture UUID or asset path. The three data maps offer a
+   guarded linear import of a standalone sRGB texture after a progress frame. Pending settings
+   on the texture block it. A texture in a model stays read-only.
    Missing-source deletion also checks script fields in saved scenes, prefabs and the dirty edit scene.
    When a class is unavailable, a field holding a possible asset UUID is kept conservatively.
    With Play stopped and no import in progress, `asset.unload_unused` releases unheld payloads.

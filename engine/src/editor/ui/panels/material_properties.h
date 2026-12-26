@@ -8,6 +8,7 @@
 #include "conjure/editor/editor_context.h"
 #include "conjure/editor/kit/containers.h"
 
+#include <array>
 #include <filesystem>
 #include <memory>
 #include <string>
@@ -16,6 +17,8 @@
 namespace conjure::editor::ui {
 
     struct material_read;
+    struct material_map;
+    class import_changes;
 
     // One Properties panel has one active material gesture. All drawing uses the same UUID.
     class material_properties {
@@ -33,6 +36,9 @@ namespace conjure::editor::ui {
             core::json::document mHeld = {};
             std::string mField = {};
             std::string mProblem = {};
+            std::array<std::shared_ptr<material_map>, 3> mMaps = {};
+            assets::asset_id mFix = {};
+            std::string mFixPath = {};
 
         public:
             material_properties();
@@ -47,8 +53,11 @@ namespace conjure::editor::ui {
               kit::property_grid &grid,
               const assets::asset_record &file,
               u64 attempt,
+              const import_changes &changes,
               bool editable
             );
+            [[nodiscard]] assets::asset_id take_fix();
+            void fix(editor_context &context, const import_changes &changes, assets::asset_id texture);
             [[nodiscard]] const std::string &problem() const noexcept {
                 return mProblem;
             }
@@ -69,6 +78,21 @@ namespace conjure::editor::ui {
               std::string_view key,
               std::string_view title,
               const core::json::document &value
+            );
+            void texture(
+              editor_context &context,
+              kit::property_section &section,
+              std::string_view key,
+              std::string_view title,
+              std::string_view help,
+              bool editable
+            );
+            void map_warning(
+              editor_context &context,
+              kit::property_section &section,
+              usize index,
+              const import_changes &changes,
+              bool editable
             );
     };
 }

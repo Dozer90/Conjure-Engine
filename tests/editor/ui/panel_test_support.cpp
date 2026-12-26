@@ -106,7 +106,7 @@ namespace editor_ui_test {
             scope.begin_frame();
             {
                 const editor_test::kit_frame frame(editor.context());
-                ImGui::SetNextWindowPos(ImVec2(820.0f, 0.0f), ImGuiCond_Always);
+                ImGui::SetNextWindowPos(ImVec2(size.x + 20.0f, 0.0f), ImGuiCond_Always);
                 ImGui::SetNextWindowSize(ImVec2(260.0f, 280.0f), ImGuiCond_Always);
                 if (ImGui::Begin("Assets source")) {
                     kit::grid_view grid("source", {.tiles = 1, .dragSource = true});
