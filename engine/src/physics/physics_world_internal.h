@@ -26,6 +26,8 @@
 #include <Jolt/Math/Quat.h>
 #include <Jolt/Math/Real.h>
 #include <Jolt/Physics/Body/BodyID.h>
+#include <Jolt/Physics/Collision/CollisionGroup.h>
+#include <Jolt/Physics/Collision/GroupFilter.h>
 #include <Jolt/Physics/Collision/Shape/Shape.h>
 #include <Jolt/Physics/Constraints/TwoBodyConstraint.h>
 #include <Jolt/Physics/PhysicsSystem.h>
@@ -36,9 +38,11 @@
 #include <limits>
 #include <optional>
 #include <memory>
+#include <set>
 #include <span>
 #include <string_view>
 #include <thread>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -286,9 +290,24 @@ namespace conjure::physics {
         JPH::BodyID changed = {};   // the body that changed
     };
 
+    // Owned by this world and referenced only by bodies in suppressed pairs. Membership
+    // changes on the owner thread outside Update. Solver jobs only read the pair table.
+    class joint_filter final : public JPH::GroupFilter {
+        private:
+            std::unordered_map<u64, u32> mPairs = {};
+            std::unordered_map<u32, u32> mUses = {};
+
+        public:
+            std::set<std::pair<u64, u64>> holders = {};    // endpoint -> live joint holders in id order
+
+            [[nodiscard]] bool CanCollide(const JPH::CollisionGroup &a, const JPH::CollisionGroup &b) const override;
+            void exclude(JPH::BodyInterface &bodies, JPH::Body &a, JPH::Body &b, bool add);
+    };
+
     struct joint_record {
         ecs::entity holder = {};
         joint authored = {};
+        ecs::entity first = {};
         JPH::Ref<JPH::TwoBodyConstraint> constraint = {};
         math::vec3 pivot = math::vec3(0.0f);
         math::vec3 axis = math::vec3(0.0f);
@@ -375,6 +394,7 @@ namespace conjure::physics {
         physics_component_ids ids = {};
         std::vector<ecs::observer_id> observers = {};
         std::vector<joint_record> joints = {};  // ordered by full holder id, empty until the first joint
+        JPH::Ref<joint_filter> connections = {};
         // interpolated_transform edits made outside a system
         std::unique_ptr<ecs::command_buffer> ownDeferred = nullptr;
         // Persistent queries (P15): a query caches its archetype matches, so building one per step would
@@ -601,8 +621,9 @@ namespace conjure::physics {
         void install_observers();
 
         void track_joint(ecs::entity holder);
-        void disconnect_joint(joint_record &link, bool wake);
-        void release_joints(ecs::entity target, bool remove);
+        void disconnect_joint(joint_record &link, bool wake, ecs::entity leaving = {});
+        void suspend_joints(ecs::entity target);
+        void release_joints(ecs::entity target, bool remove, bool resetFrame = false);
         void push_joints();
         void remove_observers();
         void on_component_added(ecs::entity target, ecs::component_id id, ecs::command_buffer &deferred);

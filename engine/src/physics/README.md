@@ -48,6 +48,10 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
   leaves Jolt before either its body or its old centre of mass disappears.
   Angular stops bracket zero. Spring returns to the original orientation even when
   tuned in motion. The Inspector converts radians to degrees. Zero torque cap is unlimited.
+  A child joint can use the parent body's frame. Other accepts a pasted guid. Clearing it
+  sets To world. An unresolved object reference waits instead. The reverse index disconnects
+  both ends before body removal, waking the surviving dynamic body. Connected bodies ignore
+  each other until the last joint suppressing the pair releases it. Queries are unaffected.
 
 - **Jolt stays inside.** `physics_world` owns a `JPH::PhysicsSystem`, a `jolt_temp_allocator`, the layer
   tables and the job adapter through a pimpl `state`. Every public call translates entities to

@@ -527,6 +527,7 @@ void physics_world::detach() {
         mState->disconnect_joint(link, false);
     }
     mState->joints.clear();
+    mState->connections = nullptr;
     mState->destroy_all_bodies();
     if (!mState->ownDeferred->empty()) {
         if (mState->world->is_locked()) {

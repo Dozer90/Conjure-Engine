@@ -17,12 +17,27 @@ public enum JointDrive : byte
 }
 
 /// <summary>
-/// The pivot in local metres and the local direction of a hinge.
+/// Which body supplies the pivot and axis of a joint.
+/// </summary>
+public enum JointBody : byte
+{
+    Self,
+    Parent,
+}
+
+/// <summary>
+/// A local hinge. Set ToWorld to false when choosing another body.
+/// A missing partner leaves the hinge inactive.
 /// </summary>
 [NativeComponent("conjure.physics.joint")]
 [StructLayout(LayoutKind.Sequential)]
 public struct JointData : IComponent
 {
+    public EntityHandle Other;
+    public JointBody Body;
+    public NativeBool ToWorld;
+    public NativeBool CollideConnected;
+    public byte Pad2;
     public Vector3 Anchor;
     public Vector3 Axis;
 
@@ -38,6 +53,7 @@ public struct JointData : IComponent
 
     public static JointData Default => new()
     {
+        ToWorld = true,
         Axis = Vector3.UnitY,
         MinimumAngle = -1.57079633f,
         MaximumAngle = 1.57079633f,

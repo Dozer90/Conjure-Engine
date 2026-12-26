@@ -87,6 +87,46 @@ namespace {
 TEST_SUITE("editor/commands_component") {
 
 #if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+    TEST_CASE("component.set - the joint's Other field and world intent travel together through Undo") {
+        editor_test::headless_editor editor = {};
+        const auto door = editor.create_entity("Door");
+        const auto frame = editor.create_entity("Frame");
+        const auto get = core::json::object({{"entity", door}, {"path", "joint"}});
+        const auto check = [&](bool world, bool linked) {
+            const auto result = editor.ok("component.get", get);
+            const auto joint = result.root()["value"];
+            CHECK(joint["toWorld"].as_bool(!world) == world);
+            CHECK(joint["other"].is_null() == !linked);
+            if (linked) {
+                CHECK(joint["other"].as_string() == frame);
+            }
+        };
+        const auto set = core::json::object({{"entity", door}, {"path", "joint.other"}, {"value", frame}});
+        (void) editor.ok("component.add", core::json::object({
+          {"entity", door}, {"type", "joint"}, {"value", core::json::object({{"toWorld", false}})},
+        }));
+        check(false, false);
+        SUBCASE("single") {
+            (void) editor.ok("component.set", set);
+        }
+        SUBCASE("batch") {
+            (void) editor.ok("component.set_many", core::json::object({{"sets", core::json::array({set})}}));
+        }
+        check(false, true);
+        (void) editor.ok("history.undo");
+        check(false, false);
+        (void) editor.ok("history.redo");
+        check(false, true);
+        const auto bad = core::json::object({{"entity", door}, {"path", "joint.toWorld"}, {"value", true}});
+        CHECK(editor.fail("component.set", bad) == protocol_error_code::INVALID_ARGS);
+        (void) editor.ok("component.set", core::json::object({
+          {"entity", door}, {"path", "joint.other"}, {"value", nullptr},
+        }));
+        check(true, false);
+        (void) editor.ok("history.undo");
+        check(false, true);
+    }
+
     TEST_CASE("component.set - joints reject bad axes and stops without undoing a good edit") {
         editor_test::headless_editor editor = {};
         const auto door = editor.create_entity("Door");

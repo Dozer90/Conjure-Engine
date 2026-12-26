@@ -9,6 +9,7 @@
 #include "conjure/core/string_id.h"
 #include "conjure/core/uuid.h"
 #include "conjure/ecs/component_registry.h"
+#include "conjure/ecs/component_type_desc.h"
 #include "conjure/ecs/entity.h"
 #include "conjure/ecs/serialization.h"
 #include "conjure/ecs/world.h"
@@ -31,6 +32,10 @@
 #include "conjure/scripting/native_api.h"
 #include "conjure/scripting/script_class_registry.h"
 #include "conjure/scripting/script_runtime.h"
+
+#if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+    #include "conjure/physics/components.h"
+#endif
 
 #include <algorithm>
 #include <array>
@@ -565,6 +570,74 @@ TEST_SUITE("editor/persist_list") {
             CHECK(value_of(editor, child, "test.follow.target").root().as_string() == a);
         }
     }
+
+#if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+    TEST_CASE("joint - history restores the door's actual frame without changing the world setting") {
+        editor_test::headless_editor editor = {};
+        const auto frame = editor.create_entity("Frame");
+        const auto door = editor.create_entity("Door");
+        const auto &world = std::as_const(editor.scene().world());
+        const auto check = [&](const std::string &holder, ecs::entity partner) {
+            const auto &link = CONJURE_REQUIRE_NOT_NULL(world.get<physics::joint>(entity_of(editor, holder)));
+            CHECK(link.other == partner);
+            CHECK_FALSE(link.toWorld);
+        };
+        (void) editor.ok("component.add", args({
+          {"entity", door}, {"type", "joint"}, {"value", args({{"other", frame}})},
+        }));
+        const auto first = entity_of(editor, frame);
+        check(door, first);
+        SUBCASE("the frame is rebuilt before the copy is redone") {
+            const auto result = editor.ok("entity.duplicate", args({{"entity", door}}));
+            const std::string copy(result.root()["guids"][0].as_string());
+            const auto oldCopy = entity_of(editor, copy);
+            check(copy, first);
+            (void) editor.ok("entity.destroy", args({{"entity", frame}}));
+            REQUIRE_FALSE(world.is_alive(first));
+            (void) editor.ok("history.undo");
+            const auto current = entity_of(editor, frame);
+            REQUIRE(world.is_alive(current));
+            REQUIRE(current != first);
+            check(copy, current);
+            (void) editor.ok("history.undo");
+            REQUIRE_FALSE(exists(editor, copy));
+            (void) editor.ok("history.redo");
+            REQUIRE(entity_of(editor, copy) != oldCopy);
+            check(copy, current);
+            check(door, current);
+        }
+        SUBCASE("only the holder leaves") {
+            const auto oldDoor = entity_of(editor, door);
+            (void) editor.ok("entity.destroy", args({{"entity", door}}));
+            (void) editor.ok("history.undo");
+            REQUIRE(entity_of(editor, door) != oldDoor);
+            check(door, first);
+        }
+        SUBCASE("a replacement serializer with the same name cannot claim the built-in exception") {
+            auto &registry = CONJURE_REQUIRE_NOT_NULL(editor.context().engine_context().components);
+            const auto id = registry.find(core::string_id("conjure.physics.joint"));
+            auto desc = ecs::describe_component<physics::joint>(ecs::component_flags::SWITCHABLE);
+            desc.serializer = ecs::make_default_serializer<physics::joint>();
+            desc.serializer.remapEntities = nullptr;
+            CONJURE_REQUIRE_OK(registry.rebind_ops(id, desc));
+            (void) editor.ok("entity.destroy", args({{"entity", door}}));
+            (void) editor.ok("history.undo");
+            check(door, ecs::NULL_ENTITY);
+        }
+        SUBCASE("a file cannot acquire the private link or a spurious override") {
+            const auto prefab = editor.ok("prefab.create", args({{"entity", door}, {"path", "missing-frame"}}));
+            const auto placed = editor.ok("prefab.instantiate", args({{"prefab", prefab.root()["uuid"]}}));
+            const std::string copy(placed.root()["guids"][0].as_string());
+            check(copy, ecs::NULL_ENTITY);
+            const auto target = args({{"entity", copy}});
+            (void) editor.ok("entity.destroy", target);
+            (void) editor.ok("history.undo");
+            check(copy, ecs::NULL_ENTITY);
+            CHECK(editor.ok("prefab.revert", target).root()["overrides"].as_i64(-1) == 0);
+            check(door, first);
+        }
+    }
+#endif
 
     TEST_CASE("entity.duplicate - Redo keeps an outside link and remaps a local one in the same copy") {
         editor_test::headless_editor editor = {};

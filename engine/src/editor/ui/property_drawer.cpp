@@ -1609,6 +1609,9 @@ namespace conjure::editor::ui {
 
     namespace {
         [[nodiscard]] bool joint_row(std::string_view name, const core::json::value &value) {
+            if (name == "toWorld") {
+                return value["other"].is_null() && !value["toWorld"].as_bool();
+            }
             const auto drive = value["drive"].as_string("OFF");
             if (name == "minimumAngle" || name == "maximumAngle") {
                 return value["limits"].as_bool();
@@ -1635,6 +1638,10 @@ namespace conjure::editor::ui {
             property_draw_context context = {};
             context.field = &field;
             context.label = display::field_title(field.name);
+            const bool partner = type.name == "conjure.physics.joint" && field.name == "other";
+            if (partner && object.root()["other"].is_null()) {
+                context.label = object.root()["toWorld"].as_bool() ? "Other (World)" : "Other (Missing)";
+            }
             context.help = help::field_text(type, field);
             context.assetType = field.assetType;
             context.readOnly = readOnly || field.attributes.readOnly;
@@ -1689,6 +1696,9 @@ namespace conjure::editor::ui {
             walk.leave(mark);
             if (fieldChanged) {
                 object.set(field.name, value);
+                if (partner) {
+                    object.set("toWorld", value.root().is_null());
+                }
                 changed = true;
             }
         }

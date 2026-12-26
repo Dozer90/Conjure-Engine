@@ -14,6 +14,7 @@
 
 #include "conjure/core/json/writer.h"
 #include "conjure/core/log.h"
+#include "conjure/core/reflect/type_registry.h"
 #include "conjure/core/string_id.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/ecs/archetype.h"
@@ -24,6 +25,10 @@
 #include "conjure/scene/scene.h"
 #include "conjure/scene/scene_serializer.h"
 #include "conjure/scene/scene_snapshot.h"
+
+#if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+    #include "conjure/physics/components.h"
+#endif
 
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     #include "conjure/scripting/script_class_registry.h"
@@ -1305,8 +1310,21 @@ namespace conjure::editor {
             return value;
         }
 
-        // Only a plain reflected type keeps its JSON layout through module unload. A serializer
-        // owned by a module may instead disappear, leaving its archive as unresolved file data.
+        // A module's serializer can disappear or write an unrelated layout. Trust the built-in
+        // joint's reflection hooks only while both its description and its code are the originals.
+        [[nodiscard]] bool keeps_link_layout(const ecs::component_info &info) {
+            const auto &hooks = info.serializer;
+#if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+            if (info.name == core::string_id("conjure.physics.joint")) {
+                const auto standard = ecs::make_default_serializer<physics::joint>();
+                return info.reflection == core::reflect::type_info_of<physics::joint>() &&
+                  hooks.writeJson == standard.writeJson && hooks.readJson == standard.readJson &&
+                  hooks.remapEntities == standard.remapEntities;
+            }
+#endif
+            return hooks.writeJson == nullptr && hooks.readJson == nullptr && hooks.remapEntities == nullptr;
+        }
+
         void keep_archive_links(
           const scene::scene &scene,
           ecs::entity member,
@@ -1318,12 +1336,10 @@ namespace conjure::editor {
             world.mask_of(member).for_each_set([&](ecs::component_id id) {
                 const auto &info = world.registry().info(id);
                 const auto &ops = info.ops;
-                const auto &hooks = info.serializer;
                 if (info.entityFieldOffsets.empty() || info.is_transient() || id == scene.ids().parent ||
                     info.name == core::string_id("conjure.physics.character_controller") ||
                     ops.constructDefault != nullptr || ops.destruct != nullptr || ops.relocate != nullptr ||
-                    ops.copy != nullptr || hooks.writeJson != nullptr || hooks.readJson != nullptr ||
-                    hooks.remapEntities != nullptr || !world.registry().is_available(id)) {
+                    ops.copy != nullptr || !world.registry().is_available(id) || !keeps_link_layout(info)) {
                     return;
                 }
                 const auto paths = access::entity_field_pointers(info.reflection);

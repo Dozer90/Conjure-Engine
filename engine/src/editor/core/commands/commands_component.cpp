@@ -337,6 +337,12 @@ namespace conjure::editor::support {
             return core::status::success();
         }
 
+        // Other is a reference and an intent. An explicit clear attaches to the world but
+        // an archived missing object must remain Missing when an edit is undone.
+        [[nodiscard]] bool joint_partner(const resolved_path &path) {
+            return path.typeName == "conjure.physics.joint" && path.reference.pointer == "/other";
+        }
+
         core::result<command_outcome> component_set(command_invocation &invocation) {
             CONJURE_TRY_ASSIGN(const ecs::entity entity, resolve_entity(invocation, invocation.args["entity"]));
             CONJURE_TRY_ASSIGN(const std::string_view pathText, require_string(invocation.args, "path"));
@@ -349,6 +355,7 @@ namespace conjure::editor::support {
             const scene::scene &scene = invocation.context.scene();
             const bool pose = resolved.component == scene.ids().localTransform;
             const bool rotation = pose && resolved.reference.pointer.starts_with("/rotation");
+            const bool partner = joint_partner(resolved);
             core::json::document prior = {};
             CONJURE_TRY_ASSIGN(const core::json::document written, with_entity_refs(invocation, value));
             if (!invocation.context.dispatcher().replaying()) {
@@ -357,12 +364,21 @@ namespace conjure::editor::support {
             // A newly marked leaf changed its entry's metadata too. Undo both together, keeping
             // the command's reported previous value and the replay relative to the original path.
             std::optional<core::json::document> previousScript = {};
-            CONJURE_TRY_ASSIGN(
-              const core::json::document previous,
-              apply_set(
-                invocation, entity, resolved, written.root(), false, rotation ? &prior : nullptr, &previousScript
-              )
-            );
+            core::json::document previous = {};
+            if (partner) {
+                CONJURE_TRY_ASSIGN(const auto whole, resolve_path(invocation, resolved.typeName));
+                const auto patch = core::json::object({{"other", written}});
+                CONJURE_TRY_ASSIGN(const auto before, apply_set(invocation, entity, whole, patch.root(), false));
+                previous = core::json::document::from_value(before.root()["other"]);
+                prior = core::json::object({{"other", previous}, {"toWorld", before.root()["toWorld"]}});
+            } else {
+                CONJURE_TRY_ASSIGN(
+                  previous,
+                  apply_set(
+                    invocation, entity, resolved, written.root(), false, rotation ? &prior : nullptr, &previousScript
+                  )
+                );
+            }
             CONJURE_TRY_ASSIGN(const std::string guid, guid_string(invocation.context.scene(), entity));
             const std::string path = resolved.path.to_string();
             command_outcome outcome = {};
@@ -370,7 +386,8 @@ namespace conjure::editor::support {
             outcome.result = core::json::object({{"guid", guid}, {"path", path}, {"previous", previous}});
             const std::string savedPath = rotation ? std::format("{}.rotation", resolved.path.component()) : path;
             outcome.inverse = command_inverse{"component.set", core::json::object({
-              {"entity", guid}, {"path", savedPath}, {"value", rotation ? prior : previous},
+              {"entity", guid}, {"path", partner ? resolved.typeName : savedPath},
+              {"value", partner || rotation ? prior : previous},
             })};
             if (previousScript.has_value()) {
                 outcome.inverse->args.set("path", std::string_view(resolved.typeName));
@@ -578,7 +595,12 @@ namespace conjure::editor::support {
                 if (!value.is_valid()) {
                     return invalid_args(std::format("args.sets[{}].value: a value is required", index));
                 }
-                item.value = core::json::document::from_value(value);
+                if (joint_partner(item.resolved)) {
+                    CONJURE_TRY_ASSIGN(item.resolved, resolve_path(invocation, item.resolved.typeName));
+                    item.value = core::json::object({{"other", value}});
+                } else {
+                    item.value = core::json::document::from_value(value);
+                }
                 plan.push_back(std::move(item));
                 ++index;
             }

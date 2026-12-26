@@ -575,6 +575,10 @@ namespace conjure::editor::access {
                 return core::result<void>::success();
             }
             core::json::document internal = core::json::document::from_value(external);
+            if (info.name == core::string_id("conjure.physics.joint") && external.contains("other") &&
+              !external.contains("toWorld")) {
+                internal.set("toWorld", external["other"].is_null());
+            }
             CONJURE_TRY(internalise_entity_refs(internal, info.reflection, scene));
             CONJURE_TRY(refuse_scene_managed(scene, id, change));
             if (id == scene.ids().localTransform) {

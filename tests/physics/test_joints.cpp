@@ -6,6 +6,8 @@
 #include "conjure/core/math.h"
 #include "conjure/ecs/serialization.h"
 #include "conjure/physics/components.h"
+#include "conjure/physics/contact_events.h"
+#include "conjure/scene/components.h"
 
 #include <algorithm>
 #include <cmath>
@@ -82,6 +84,136 @@ TEST_SUITE("physics/joints") {
             f.run_steps(120);
             CHECK(glm::length(f.position_of(door)) < 0.02f);
         });
+    }
+
+    TEST_CASE("joint - another hinge on a child follows the moving base and releases on losing the holder") {
+        for_each_job_mode([](core::jobs::job_system &jobs) {
+            physics_fixture f(jobs);
+            const auto base = f.spawn_box(math::vec3(3.0f, 0.0f, 0.0f), physics::motion_type::KINEMATIC);
+            const auto leaf = f.spawn_box(math::vec3(0.0f));
+            const auto pin = f.create_at(math::vec3(19.0f, 0.0f, 0.0f));
+            CONJURE_REQUIRE_OK(f.world.add<scene::parent>(pin, scene::parent{leaf}));
+            physics::joint hinge = {};
+            hinge.body = physics::joint_body::PARENT;
+            hinge.other = base;
+            hinge.toWorld = false;
+            CONJURE_REQUIRE_OK(f.world.add<physics::joint>(pin, hinge));
+            f.run_steps(5);
+            math::transform pose = {};
+            pose.position.x = 4.0f;
+            CONJURE_REQUIRE_OK(f.physics.teleport(base, pose));
+            f.run_steps(60);
+            CHECK(glm::length(f.position_of(leaf) - math::vec3(1.0f, 0.0f, 0.0f)) < 0.025f);
+            CONJURE_REQUIRE_OK(f.world.add<scene::inactive>(pin));
+            f.run_steps(30);
+            CHECK(f.position_of(leaf).y < -0.8f);
+        });
+    }
+
+    TEST_CASE("joint - switching a sleeping body's partner off wakes it and a missing partner is never world") {
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs);
+        const auto base = f.spawn_box(math::vec3(3.0f), physics::motion_type::STATIC);
+        const auto load = f.spawn_box(math::vec3(0.0f));
+        auto &body = CONJURE_REQUIRE_NOT_NULL(f.world.get<physics::rigid_body>(load));
+        body.flags |= physics::rigid_body_flags::START_ASLEEP;
+        physics::joint hinge = {};
+        hinge.toWorld = false;
+        hinge.other = base;
+        CONJURE_REQUIRE_OK(f.world.add<physics::joint>(load, hinge));
+        f.run_step();
+        REQUIRE(f.physics.is_sleeping(load));
+        SUBCASE("disabled object") {
+            CONJURE_REQUIRE_OK(f.world.add<scene::disabled>(base));
+            f.run_steps(24);
+            CHECK_FALSE(f.physics.has_body(base));
+            REQUIRE(f.position_of(load).y < -0.5f);
+            CONJURE_REQUIRE_OK(f.world.remove<scene::disabled>(base));
+            const f32 height = f.position_of(load).y;
+            f.run_steps(30);
+            CHECK(std::abs(f.position_of(load).y - height) < 0.02f);
+        }
+        SUBCASE("disabled rigid body leaves a collider but no joint") {
+            CONJURE_REQUIRE_OK(f.world.set_component_enabled(base, f.registry.id_of<physics::rigid_body>(), false));
+            f.run_steps(24);
+            CHECK(f.physics.has_body(base));
+            CHECK(f.position_of(load).y < -0.5f);
+        }
+        SUBCASE("destroyed and reused") {
+            CONJURE_REQUIRE_OK(f.world.destroy_entity(base));
+            const auto next = f.spawn_box(math::vec3(3.0f), physics::motion_type::STATIC);
+            REQUIRE(next.index == base.index);
+            REQUIRE(next != base);
+            f.run_steps(24);
+            CHECK(f.position_of(load).y < -0.5f);
+        }
+        SUBCASE("file dropped the other object") {
+            hinge.other = ecs::NULL_ENTITY;
+            CONJURE_REQUIRE_OK(f.world.set<physics::joint>(load, hinge));
+            f.run_steps(24);
+            CHECK(f.position_of(load).y < -0.5f);
+        }
+    }
+
+    TEST_CASE("joint - only the last colliding pair switch restores contact after a cached exit") {
+        for_each_job_mode([](core::jobs::job_system &jobs) {
+            physics_fixture f(jobs);
+            const auto ground = f.spawn_ground();
+            const auto load = f.spawn_box(math::vec3(0.0f, 0.49f, 0.0f));
+            const auto neighbour = f.spawn_box(math::vec3(3.0f, 0.49f, 0.0f));
+            const auto contact = [&](ecs::entity box, physics::contact_kind kind) {
+                const auto events = f.physics.contact_events();
+                return std::ranges::any_of(events, [&](const auto &event) {
+                    return involves(event, ground, box) && event.kind == kind;
+                });
+            };
+            f.run_step();
+            REQUIRE(contact(load, physics::contact_kind::ENTER));
+            const auto pin = f.create_at(math::vec3(0.0f));
+            CONJURE_REQUIRE_OK(f.world.add<scene::parent>(pin, scene::parent{load}));
+            physics::joint link = {};
+            link.other = ground;
+            link.toWorld = false;
+            CHECK_FALSE(link.collideConnected);
+            CONJURE_REQUIRE_OK(f.world.add<physics::joint>(load, link));
+            link.body = physics::joint_body::PARENT;
+            CONJURE_REQUIRE_OK(f.world.add<physics::joint>(pin, link));
+            f.run_step();
+            CHECK(contact(load, physics::contact_kind::EXIT));
+            CHECK(contact(neighbour, physics::contact_kind::STAY));
+            math::ray ray = {};
+            ray.origin.y = 4.0f;
+            ray.direction = math::vec3(0.0f, -1.0f, 0.0f);
+            const auto hit = f.physics.raycast(ray, 6.0f);
+            REQUIRE(hit.has_value());
+            CHECK(hit->entity == load);
+            CONJURE_REQUIRE_OK(f.world.remove<physics::joint>(load));
+            f.run_step();
+            CHECK_FALSE(contact(load, physics::contact_kind::ENTER));
+            link.collideConnected = true;
+            CONJURE_REQUIRE_OK(f.world.set<physics::joint>(pin, link));
+            f.run_step();
+            CHECK(contact(load, physics::contact_kind::ENTER));
+        });
+    }
+
+    TEST_CASE("joint - an inactive child stops holding its parent even between push and step") {
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs);
+        const auto load = f.spawn_box(math::vec3(0.0f));
+        const auto pin = f.create_at(math::vec3(0.0f));
+        CONJURE_REQUIRE_OK(f.world.add<scene::parent>(pin, scene::parent{load}));
+        physics::joint link = {};
+        link.body = physics::joint_body::PARENT;
+        CONJURE_REQUIRE_OK(f.world.add<physics::joint>(pin, link));
+        f.run_steps(10);
+        CHECK(glm::length(f.position_of(load)) < 0.001f);
+        f.physics.push_transforms(STEP);
+        CONJURE_REQUIRE_OK(f.world.add<scene::inactive>(pin));
+        f.physics.step(STEP);
+        f.physics.pull_transforms();
+        f.physics.collect_contact_events();
+        CHECK(f.position_of(load).y < -0.001f);
     }
 
     TEST_CASE("joint - world hinge holds its scaled pivot and releases on switch off") {

@@ -368,6 +368,9 @@ void physics_world::state::forget_told_entity_off(ecs::entity target) noexcept {
 }
 
 void physics_world::state::on_entity_switched_off(ecs::entity target, ecs::command_buffer &deferred) {
+    if (!joints.empty()) {
+        suspend_joints(target);
+    }
     // A pending prefab child can already have warned about its disabled parent. The delayed inactive
     // tag continues the same switch, so it must not rearm that warning.
     if (!toldOff.empty() && (!is_pending(target) || !has_disabled_parent(target))) {

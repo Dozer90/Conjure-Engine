@@ -9,6 +9,7 @@
 #include "conjure/core/reflect/reflect.h"
 #include "conjure/core/types.h"
 #include "conjure/ecs/component.h"
+#include "conjure/ecs/entity.h"
 
 #include <cstddef>
 #include <type_traits>
@@ -82,9 +83,22 @@ namespace conjure::physics {
     };
 
     /// <summary>
-    /// Hinge about a local axis through a point in the body's unscaled local space.
+    /// The body that carries the pivot. A child can hold an extra joint for its parent.
+    /// </summary>
+    enum class joint_body : u8 {
+        SELF,
+        PARENT
+    };
+
+    /// <summary>
+    /// Connect a body's local pivot to the world or a second body. If toWorld is false
+    /// an empty Other means the chosen partner is missing and the joint waits.
     /// </summary>
     struct CONJURE_API joint {
+        ecs::entity other = ecs::NULL_ENTITY;
+        joint_body body = joint_body::SELF;
+        bool toWorld = true;
+        bool collideConnected = false;
         math::vec3 anchor = math::vec3(0.0f);
         math::vec3 axis = math::vec3(0.0f, 1.0f, 0.0f);
 
@@ -303,7 +317,12 @@ CONJURE_COMPONENT(conjure::physics::mesh_collider, "conjure.physics.mesh_collide
 CONJURE_COMPONENT(conjure::physics::physics_material, "conjure.physics.physics_material");
 
 CONJURE_REFLECT_ENUM(conjure::physics::joint_drive, "conjure.physics.joint_drive", OFF, SPRING);
+CONJURE_REFLECT_ENUM(conjure::physics::joint_body, "conjure.physics.joint_body", SELF, PARENT);
 CONJURE_REFLECT_STRUCT(conjure::physics::joint, "conjure.physics.joint",
+    CONJURE_FIELD(other, .tooltip = "Paste a partner's guid, or clear to attach to the world."),
+    CONJURE_FIELD(body, .tooltip = "Use Parent to put a second joint on the body's child."),
+    CONJURE_FIELD(toWorld, .tooltip = "The partner is missing. Turn this on to attach to the world."),
+    CONJURE_FIELD(collideConnected, .tooltip = "Allow these two bodies to touch while connected."),
     CONJURE_FIELD(anchor, .tooltip = "Pivot in local metres, before scaling."),
     CONJURE_FIELD(axis, .tooltip = "Direction of the hinge in local space. Use a nonzero vector."),
     CONJURE_FIELD(limits, .tooltip = "Stop at the minimum and maximum angles."),

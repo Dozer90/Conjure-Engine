@@ -7,17 +7,24 @@
 #include "conjure/core/log.h"
 #include "conjure/core/math.h"
 #include "conjure/ecs/world.h"
+#include "conjure/scene/components.h"
 
 #include <Jolt/Physics/Body/Body.h>
+#include <Jolt/Physics/Body/BodyInterface.h>
 #include <Jolt/Physics/Collision/Shape/ScaledShape.h>
 #include <Jolt/Physics/Constraints/HingeConstraint.h>
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace conjure::physics {
 
 namespace {
+
+    [[nodiscard]] u64 joint_pair(u32 a, u32 b) {
+        return (u64{std::min(a, b)} << 32) | std::max(a, b);
+    }
 
     [[nodiscard]] bool joint_precedes(const joint_record &link, ecs::entity holder) {
         return link.holder.to_u64() < holder.to_u64();
@@ -51,31 +58,51 @@ namespace {
         }
     }
 
-    [[nodiscard]] JPH::TwoBodyConstraint *make_hinge(joint_record &link, JPH::Body &body) {
-        const auto pivot = joint_scale(body) * link.authored.anchor;
-        const auto axis = glm::normalize(link.authored.axis);
-        const auto normal = joint_normal(axis);
+    struct joint_frame {
+        math::vec3 pivot = {};
+        math::vec3 axis = {};
+        math::vec3 normal = {};
+    };
+
+    // Keep B's original local frame across a rebuild. Recompute the two scaled points
+    // relative to the replacement centres of mass, without resetting angular zero.
+    [[nodiscard]] joint_frame frame_of(joint_record &link, const JPH::Body &a, const JPH::Body &b) {
+        joint_frame frame = {};
+        frame.pivot = joint_scale(a) * link.authored.anchor;
+        frame.axis = glm::normalize(link.authored.axis);
+        frame.normal = joint_normal(frame.axis);
         if (!link.framed) {
-            const auto rotation = jolt::from_jolt(body.GetRotation());
-            link.pivot = jolt::from_jolt(body.GetPosition()) + rotation * pivot;
-            link.axis = rotation * axis;
-            link.normal = rotation * normal;
+            const auto rotation = jolt::from_jolt(a.GetRotation());
+            const auto undo = glm::conjugate(jolt::from_jolt(b.GetRotation()));
+            const auto separation = jolt::from_jolt(a.GetPosition() - b.GetPosition());
+            link.pivot = (undo * (separation + rotation * frame.pivot)) / joint_scale(b);
+            link.axis = undo * (rotation * frame.axis);
+            link.normal = undo * (rotation * frame.normal);
             link.framed = true;
         }
+        return frame;
+    }
+
+    [[nodiscard]] JPH::Vec3 joint_point(const JPH::Body &body, const math::vec3 &point) {
+        return jolt::to_jolt(point) - body.GetShape()->GetCenterOfMass();
+    }
+
+    [[nodiscard]] JPH::TwoBodyConstraint *make_hinge(joint_record &link, JPH::Body &a, JPH::Body &b) {
+        const auto frame = frame_of(link, a, b);
         JPH::HingeConstraintSettings hinge = {};
         hinge.mSpace = JPH::EConstraintSpace::LocalToBodyCOM;
-        hinge.mPoint1 = jolt::to_jolt(link.pivot);
+        hinge.mPoint1 = joint_point(b, joint_scale(b) * link.pivot);
         hinge.mHingeAxis1 = jolt::to_jolt(link.axis);
         hinge.mNormalAxis1 = jolt::to_jolt(link.normal);
-        hinge.mPoint2 = jolt::to_jolt(pivot) - body.GetShape()->GetCenterOfMass();
-        hinge.mHingeAxis2 = jolt::to_jolt(axis);
-        hinge.mNormalAxis2 = jolt::to_jolt(normal);
+        hinge.mPoint2 = joint_point(a, frame.pivot);
+        hinge.mHingeAxis2 = jolt::to_jolt(frame.axis);
+        hinge.mNormalAxis2 = jolt::to_jolt(frame.normal);
         if (link.authored.limits) {
             hinge.mLimitsMin = link.authored.minimumAngle;
             hinge.mLimitsMax = link.authored.maximumAngle;
         }
         tune_drive(hinge.mMotorSettings, link.authored);
-        auto *result = static_cast<JPH::HingeConstraint *>(hinge.Create(JPH::Body::sFixedToWorld, body));
+        auto *result = static_cast<JPH::HingeConstraint *>(hinge.Create(b, a));
         if (link.authored.drive == joint_drive::SPRING) {
             result->SetTargetAngle(0.0f);
             result->SetMotorState(JPH::EMotorState::Position);
@@ -84,9 +111,40 @@ namespace {
     }
 }
 
+bool joint_filter::CanCollide(const JPH::CollisionGroup &a, const JPH::CollisionGroup &b) const {
+    return b.GetGroupFilter() != this || !mPairs.contains(joint_pair(a.GetGroupID(), b.GetGroupID()));
+}
+
+void joint_filter::exclude(JPH::BodyInterface &bodies, JPH::Body &a, JPH::Body &b, bool add) {
+    const auto key = joint_pair(a.GetID().GetIndexAndSequenceNumber(), b.GetID().GetIndexAndSequenceNumber());
+    if (add) {
+        if (++mPairs[key] != 1) {
+            return;
+        }
+    } else {
+        if (--mPairs.find(key)->second != 0) {
+            return;
+        }
+        mPairs.erase(key);
+    }
+    for (auto *body : {&a, &b}) {
+        const auto id = body->GetID().GetIndexAndSequenceNumber();
+        if (add) {
+            if (++mUses[id] == 1) {
+                body->SetCollisionGroup(JPH::CollisionGroup(this, id, 0));
+            }
+        } else if (--mUses.find(id)->second == 0) {
+            mUses.erase(id);
+            body->SetCollisionGroup(JPH::CollisionGroup());
+        }
+        bodies.InvalidateContactCache(body->GetID());
+    }
+}
+
 bool joint::valid() const noexcept {
     const auto squared = glm::dot(axis, axis);
-    return squared >= 1.0e-10f && squared <= 1.0e10f && glm::length(anchor) <= 1.0e5f &&
+    return (!toWorld || other.is_null()) && body <= joint_body::PARENT &&
+      squared >= 1.0e-10f && squared <= 1.0e10f && glm::length(anchor) <= 1.0e5f &&
       minimumAngle >= -3.14159265f && minimumAngle <= 0.0f && maximumAngle >= 0.0f &&
       maximumAngle <= 3.14159265f && minimumAngle < maximumAngle &&
       frequency >= 0.01f && frequency <= 1000.0f && damping >= 0.0f && damping <= 100.0f &&
@@ -100,57 +158,126 @@ void physics_world::state::track_joint(ecs::entity holder) {
     }
 }
 
-void physics_world::state::disconnect_joint(joint_record &link, bool wake) {
+void physics_world::state::disconnect_joint(joint_record &link, bool wake, ecs::entity leaving) {
     if (link.constraint == nullptr) {
         return;
     }
+    auto &a = *link.constraint->GetBody2();
+    auto &b = *link.constraint->GetBody1();
     physicsSystem->RemoveConstraint(link.constraint.GetPtr());
     link.constraint = nullptr;
-    const auto *row = find_row(link.holder);
-    if (wake && row != nullptr && row->motion == motion_type::DYNAMIC) {
-        wake_body(row->bodyId);
+    connections->holders.erase({link.first.to_u64(), link.holder.to_u64()});
+    if (!link.authored.toWorld) {
+        connections->holders.erase({link.authored.other.to_u64(), link.holder.to_u64()});
+        if (!link.authored.collideConnected) {
+            connections->exclude(physicsSystem->GetBodyInterface(), a, b, false);
+        }
     }
+    const auto resume = [&](JPH::Body &body, ecs::entity entity) {
+        if (wake && entity != leaving && body.IsDynamic()) {
+            body.ResetSleepTimer();
+            wake_body(body.GetID());
+        }
+    };
+    resume(a, link.first);
+    resume(b, link.authored.other);
 }
 
-void physics_world::state::release_joints(ecs::entity target, bool remove) {
+void physics_world::state::suspend_joints(ecs::entity target) {
+    // Snapshot the switch now, even if the holder has no body or is back on by the next push.
     const auto it = std::lower_bound(joints.begin(), joints.end(), target, joint_precedes);
     if (it != joints.end() && it->holder == target) {
-        disconnect_joint(*it, remove);
-        if (remove) {
+        disconnect_joint(*it, true, target);
+        it->framed = false;
+    }
+    release_joints(target, false, true);
+}
+
+void physics_world::state::release_joints(ecs::entity target, bool remove, bool resetFrame) {
+    if (remove) {
+        const auto it = std::lower_bound(joints.begin(), joints.end(), target, joint_precedes);
+        if (it != joints.end() && it->holder == target) {
+            disconnect_joint(*it, true);
             joints.erase(it);
+        }
+        return;
+    }
+    if (connections == nullptr) {
+        return;
+    }
+    // The endpoint is leaving or about to change shape. Only wake the other end.
+    auto &index = connections->holders;
+    auto it = index.lower_bound({target.to_u64(), 0});
+    while (it != index.end() && it->first == target.to_u64()) {
+        const auto holder = ecs::entity::from_u64(it->second);
+        ++it;
+        const auto link = std::lower_bound(joints.begin(), joints.end(), holder, joint_precedes);
+        disconnect_joint(*link, true, target);
+        if (resetFrame) {
+            link->framed = false;
         }
     }
 }
 
 void physics_world::state::push_joints() {
+    const auto endpoint = [&](ecs::entity entity) -> JPH::Body * {
+        const auto *row = find_row(entity);
+        if (row == nullptr || row->kind != record_kind::BODY || row->isTrigger ||
+          (world->has_raw(entity, ids.rigidBody) && !world->is_component_enabled(entity, ids.rigidBody))) {
+            return nullptr;
+        }
+        return physicsSystem->GetBodyLockInterfaceNoLock().TryGetBody(row->bodyId);
+    };
     for (auto &link : joints) {
         const auto *value = read_counting<joint>(link.holder);
-        const auto *row = find_row(link.holder);
-        if (value == nullptr || row == nullptr || row->kind != record_kind::BODY || row->isTrigger ||
-          row->motion != motion_type::DYNAMIC || !value->valid()) {
+        if (value == nullptr) {
             disconnect_joint(link, true);
             link.framed = false;
-            if (value != nullptr && !link.warned) {
-                CONJURE_LOG_WARN(LOG_PHYSICS, "joint on {} needs a dynamic solid and a valid axis", link.holder);
+            link.warned = false;
+            continue;
+        }
+        auto first = link.holder;
+        if (value->body == joint_body::PARENT) {
+            const auto *parent = read<scene::parent>(link.holder);
+            first = parent != nullptr ? parent->value : ecs::NULL_ENTITY;
+        }
+        auto *a = endpoint(first);
+        auto *b = value->toWorld ? &JPH::Body::sFixedToWorld : endpoint(value->other);
+        if (a == nullptr || b == nullptr || a == b || (!a->IsDynamic() && !b->IsDynamic()) || !value->valid()) {
+            disconnect_joint(link, true);
+            link.framed = false;
+            if (!link.warned) {
+                CONJURE_LOG_WARN(LOG_PHYSICS, "joint on {} waiting for valid settings and solid bodies", link.holder);
                 link.warned = true;
             }
             continue;
         }
         link.warned = false;
-        if (link.authored != *value) {
+        const auto &old = link.authored;
+        if (first != link.first || old != *value) {
             disconnect_joint(link, true);
-            if (link.authored.anchor != value->anchor || link.authored.axis != value->axis) {
+            if (first != link.first || old.other != value->other || old.toWorld != value->toWorld ||
+              old.anchor != value->anchor || old.axis != value->axis) {
                 link.framed = false;
             }
+            link.first = first;
             link.authored = *value;
         }
-        if (link.constraint == nullptr) {
-            auto *body = physicsSystem->GetBodyLockInterfaceNoLock().TryGetBody(row->bodyId);
-            if (body != nullptr) {
-                link.constraint = make_hinge(link, *body);
-                physicsSystem->AddConstraint(link.constraint.GetPtr());
+        if (link.constraint != nullptr) {
+            continue;
+        }
+        if (connections == nullptr) {
+            connections = new joint_filter();
+        }
+        connections->holders.emplace(first.to_u64(), link.holder.to_u64());
+        if (!value->toWorld) {
+            connections->holders.emplace(value->other.to_u64(), link.holder.to_u64());
+            if (!value->collideConnected) {
+                connections->exclude(physicsSystem->GetBodyInterface(), *a, *b, true);
             }
         }
+        link.constraint = make_hinge(link, *a, *b);
+        physicsSystem->AddConstraint(link.constraint.GetPtr());
     }
 }
 }
