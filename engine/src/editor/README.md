@@ -124,7 +124,8 @@ ui/panels/             one file per panel; toolbar_panel is the fixed strip unde
    An `assets` array selects distinct primary assets for one database removal. The group shares one
    history entry and one preflight of all destinations. Its restores run as an atomic batch.
    `asset.delete_folder` moves an entire project asset folder to one F756 slot. Preview counts ordinary
-   files separately from sidecars and names the files in use, including scripts. Confirmation and Redo
+   files separately from sidecars. References to a missing source, a part or a linked asset still count
+   even when no source bytes travel. A registered file link has only its asset row. Confirmation and Redo
    compare the sorted entry metadata and uses. Links move without their targets. An open scene or
    pending import settings in Properties block removal of their parent folders. The tree, List and
    Tiles send the same preview on Del or Delete. An empty folder goes immediately. The one question
