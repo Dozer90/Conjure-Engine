@@ -721,6 +721,13 @@ namespace conjure::assets {
             [[nodiscard]] core::result<folder_records> capture_folder(std::string_view assetPath) const;
 
             /// <summary>
+            /// Checks whether another live source holds the folder or one of its saved ids.
+            /// Returns ALREADY_EXISTS with that source's path. A missing record does not occupy a place.
+            /// Main thread only. The caller checks unregistered files separately.
+            /// </summary>
+            [[nodiscard]] core::result<void> check_folder_restore(const folder_records &folder) const;
+
+            /// <summary>
             /// Checks ownership before calling 'move' once on the main thread. The callback must only
             /// move the tree, leaving it in place on failure. On success detaches the records, or puts
             /// them back for a restore. The move does not import. A watcher may subsequently reimport a model
