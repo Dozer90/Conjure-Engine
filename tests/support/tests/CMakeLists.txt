@@ -34,6 +34,7 @@ conjure_add_test_module(support
         test_test_environment.cpp
         test_tracked_global_new.cpp
         test_truetype_builder.cpp
+        test_uninspectable_file.cpp
     DEPS
         conjure::core
     LABELS

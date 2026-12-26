@@ -4,6 +4,7 @@
 #include "conjure/testing/log_capture.h"
 #include "conjure/testing/temp_directory.h"
 #include "conjure/testing/test_assets.h"
+#include "conjure/testing/uninspectable_file.h"
 
 #include "editor_test_support.h"
 
@@ -853,8 +854,8 @@ TEST_SUITE("editor/commands_scene_project") {
         testing::temp_directory parent = {};
         editor_test::headless_editor editor = {};
         const auto project = parent.path() / "Other";
-        const auto failure = testing::link_folder(project, project);
-        REQUIRE_MESSAGE(failure.empty(), failure);
+        const testing::uninspectable_file hidden(project / "project.json");
+        REQUIRE_MESSAGE(hidden.failure().empty(), hidden.failure());
         CONJURE_CHECK_ERROR(core::vfs::native_kind_of(project / "project.json"), core::error_code::IO_FAILURE);
         auto args = core::json::object({{"path", project.generic_string()}, {"name", "Other"}});
         SUBCASE("omitted") {}
@@ -962,9 +963,8 @@ TEST_SUITE("editor/commands_scene_project") {
         const auto scenes = project / "assets/scenes";
         std::error_code error = {};
         REQUIRE(std::filesystem::create_directories(scenes.parent_path(), error));
-        // The link leads back to itself. Inspecting the entry below it fails even with elevated rights.
-        const auto failure = testing::link_folder(scenes, scenes);
-        REQUIRE_MESSAGE(failure.empty(), failure);
+        const testing::uninspectable_file hidden(scenes / "main.scene.json");
+        REQUIRE_MESSAGE(hidden.failure().empty(), hidden.failure());
         CONJURE_CHECK_ERROR(core::vfs::native_kind_of(scenes / "main.scene.json"), core::error_code::IO_FAILURE);
         const auto args = core::json::object({
           {"path", project.generic_string()}, {"name", "Other"}, {"scene", "empty"},

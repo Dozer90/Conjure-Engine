@@ -25,6 +25,7 @@ set(CONJURE_TEST_SUPPORT_HEADERS
     include/conjure/testing/test_assets.h
     include/conjure/testing/test_environment.h
     include/conjure/testing/truetype_builder.h
+    include/conjure/testing/uninspectable_file.h
 )
 
 set(CONJURE_TEST_SUPPORT_SOURCES
@@ -39,6 +40,7 @@ set(CONJURE_TEST_SUPPORT_SOURCES
     src/test_assets.cpp
     src/test_environment.cpp
     src/truetype_builder.cpp
+    src/uninspectable_file.cpp
 )
 
 # conjure_add_test_support_library(<target> <alias> <engine library>)

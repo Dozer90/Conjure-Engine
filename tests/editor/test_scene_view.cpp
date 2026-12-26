@@ -813,7 +813,9 @@ TEST_SUITE("editor/scene_view") {
         };
         constexpr auto INHERIT = renderer::view_settings_override_flags::NONE;
         CHECK(picture().settingsOverride == INHERIT);
-        const auto side = add_camera(editor, "Side", core::json::object({{"priority", 12}}), math::vec3(1.0f));
+        const auto side = add_camera(
+          editor, "Side", core::json::object({{"isMain", false}, {"priority", 12}}), math::vec3(1.0f)
+        );
         add_overrides(editor, side);
         const auto main = add_camera(editor, "Main", core::json::object({{"isMain", true}}), math::vec3(0.0f));
         editor.pump(2);
