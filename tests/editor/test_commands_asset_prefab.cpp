@@ -3601,6 +3601,179 @@ TEST_SUITE("editor/commands_asset_prefab") {
         CHECK(std::filesystem::exists(test_scene_file(editor)));
     }
 
+    TEST_CASE("asset.delete_folder - a missing startup scene still needs consent to forget its record") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        (void) editor.ok("project.set_settings", core::json::object({
+          {"settings", core::json::object({{"startup_scene", TEST_SCENE}})}
+        }));
+        auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        const auto id = database.find_by_path(TEST_SCENE);
+        REQUIRE(id.has_value());
+        const auto file = test_scene_file(editor);
+        (void) editor.ok("scene.close", core::json::object({{"discard", true}}));
+        REQUIRE(std::filesystem::remove(file));
+        CONJURE_REQUIRE_OK(database.mark_source_missing(*id));
+        const auto refused = editor.send("asset.delete_folder", core::json::object({{"path", "scenes"}}));
+        REQUIRE_FALSE(refused.ok);
+        CHECK(refused.errorDetails.root()["startupScene"].as_bool());
+        CHECK(refused.errorDetails.root()["used"][0].as_string() == TEST_SCENE);
+        CHECK(refused.errorDetails.root()["references"][0].as_string() == "project.json");
+        CHECK(database.contains(*id));
+        CHECK(std::filesystem::is_directory(file.parent_path()));
+    }
+
+    TEST_CASE("asset.delete_folder - missing sources and parts keep their users through confirmation and redo") {
+        editor_test::headless_editor_options options = {};
+        options.scripting = false;
+        editor_test::headless_editor editor(options);
+        auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        const auto box = editor.project_directory() / "assets/box";
+        const auto image = editor_test::write_tiny_png(box / "gone.png");
+        (void) editor.ok("asset.import", core::json::object({{"source", "box/gone.png"}}));
+        const auto id = database.find_by_path("assets://box/gone.png");
+        REQUIRE(id.has_value());
+        REQUIRE(std::filesystem::remove(image));
+        REQUIRE(std::filesystem::remove(box / "gone.png.meta"));
+        CONJURE_REQUIRE_OK(database.mark_source_missing(*id));
+        std::optional<assets::asset_id> mesh = {};
+        std::optional<assets::asset_id> live = {};
+        SUBCASE("empty on disk") {}
+        SUBCASE("a missing model with its sidecar beside a live texture") {
+            write_file(box / "lost.gltf", TRIANGLE_GLTF);
+            (void) editor.ok("asset.import", core::json::object({{"source", "box/lost.gltf"}}));
+            const auto model = database.find_by_path("assets://box/lost.gltf");
+            mesh = database.find_by_path("assets://box/lost.gltf#mesh/0");
+            REQUIRE(model.has_value());
+            REQUIRE(mesh.has_value());
+            REQUIRE(std::filesystem::remove(box / "lost.gltf"));
+            CONJURE_REQUIRE_OK(database.mark_source_missing(*model));
+            (void) editor_test::write_tiny_png(box / "live.png");
+            (void) editor.ok("asset.import", core::json::object({{"source", "box/live.png"}}));
+            live = database.find_by_path("assets://box/live.png");
+            REQUIRE(live.has_value());
+        }
+        (void) editor.create_entity("Outside");
+        (void) editor.ok("scene.save");
+        const auto file = test_scene_file(editor);
+        (void) editor.ok("scene.close", core::json::object({{"discard", true}}));
+        const auto original = editor_test::read_text_file(file);
+        auto saved = core::json::document::parse(original);
+        CONJURE_REQUIRE_OK(saved);
+        auto fields = core::json::object({{"image", id->to_string()}});
+        if (mesh) {
+            fields.set("part", mesh->to_string());
+            fields.set("live", live->to_string());
+        }
+        const auto script = core::json::object({{"class", "Game.Keep"}, {"fields", fields}});
+        REQUIRE(saved.value().set_pointer(
+          "/archive/entities/0/components/conjure.scripting.script_component",
+          core::json::object({{"scripts", core::json::array({script})}})
+        ));
+        auto args = core::json::object({{"path", "box"}, {"dryRun", true}});
+        const auto before = editor.ok("asset.delete_folder", args);
+        CONJURE_REQUIRE_OK(saved.value().write_file(file, true));
+        const auto preview = editor.ok("asset.delete_folder", args);
+        CHECK(preview.root()["fileCount"].as_u64(9) == (mesh ? 1u : 0u));
+        CHECK(preview.root()["usedCount"].as_u64() == (mesh ? 3u : 1u));
+        CHECK(preview.root()["used"][0].as_string() == "assets://box/gone.png");
+        CHECK(preview.root()["references"][0].as_string() == TEST_SCENE);
+        if (mesh) {
+            CHECK(preview.root()["used"][2].as_string() == "assets://box/lost.gltf");
+        }
+        CHECK(preview.root()["expected"] != before.root()["expected"]);
+        args.set("dryRun", false);
+        REQUIRE_FALSE(editor.send("asset.delete_folder", args).ok);
+        CHECK(database.contains(*id));
+        CHECK(std::filesystem::is_directory(box));
+        args.set("force", true);
+        args.set("expected", before.root()["expected"]);
+        CHECK(editor.fail("asset.delete_folder", args) == protocol_error_code::STALE_STATE);
+        args.set("expected", preview.root()["expected"]);
+        (void) editor.ok("asset.delete_folder", args);
+        CHECK_FALSE(database.contains(*id));
+        if (mesh) {
+            CHECK_FALSE(database.contains(*mesh));
+        }
+        (void) editor.ok("history.undo");
+        CHECK(database.status_of(*id) == assets::asset_record_status::MISSING_SOURCE);
+        CHECK_FALSE(std::filesystem::exists(image));
+        if (mesh) {
+            CHECK(database.find_by_path("assets://box/lost.gltf#mesh/0") == mesh);
+            CHECK(database.find_by_path("assets://box/live.png") == live);
+            CHECK(std::filesystem::exists(box / "lost.gltf.meta"));
+        }
+        write_file(file, original);
+        CHECK_FALSE(editor.send("history.redo").ok);
+        CHECK(std::filesystem::is_directory(box));
+        CHECK(database.contains(*id));
+        CONJURE_REQUIRE_OK(saved.value().write_file(file, true));
+        (void) editor.ok("history.redo");
+        CHECK_FALSE(database.contains(*id));
+        CHECK_FALSE(std::filesystem::exists(box));
+    }
+
+    TEST_CASE("asset.delete_folder - a registered file link travels with its sidecar only within its folder") {
+        editor_test::headless_editor editor = {};
+        const auto root = editor.project_directory();
+        const auto target = editor_test::write_tiny_png(root / "outside/original.png");
+        const auto link = root / "assets/box/image.png";
+        const auto meta = root / "assets/box/image.png.meta";
+        std::error_code error = {};
+        std::filesystem::create_directories(link.parent_path(), error);
+        REQUIRE_FALSE(error);
+        std::filesystem::create_symlink(target, link, error);
+        if (error && CONJURE_PLATFORM_WINDOWS != 0) {
+            MESSAGE("A file symlink requires Windows developer mode or privilege.");
+            return;
+        }
+        REQUIRE_FALSE(error);
+        const auto image = editor.ok("asset.import", core::json::object({{"source", "box/image.png"}}));
+        const auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        const auto id = database.find_by_path("assets://box/image.png");
+        REQUIRE(id.has_value());
+        const auto metadata = editor_test::read_text_file(meta);
+        REQUIRE_FALSE(metadata.empty());
+        (void) editor.ok("scene.save");
+        const auto sprite = core::json::object({{"texture", image.root()["uuid"]}});
+        const auto components = core::json::object({{"conjure.renderer.sprite", sprite}});
+        (void) editor.ok("entity.create", core::json::object({{"name", "Sky"}, {"components", components}}));
+        // No target to read between preview and confirmation.
+        std::filesystem::rename(target, root / "outside/held.png", error);
+        REQUIRE_FALSE(error);
+        for (const bool dry : {true, false}) {
+            const auto exact = core::json::object({{"path", "box/image.png"}, {"force", true}, {"dryRun", dry}});
+            CHECK(editor.fail("asset.delete_folder", exact) == protocol_error_code::INVALID_ARGS);
+            CHECK(std::filesystem::is_symlink(link));
+            CHECK(editor_test::read_text_file(meta) == metadata);
+            CHECK(database.contains(*id));
+        }
+        auto args = core::json::object({{"path", "box"}, {"dryRun", true}});
+        const auto preview = editor.ok("asset.delete_folder", args);
+        CHECK(preview.root()["fileCount"].as_u64(9) == 0);
+        CHECK(preview.root()["fileCountWithMeta"].as_u64() == 1);
+        CHECK(preview.root()["links"].as_u64() == 1);
+        CHECK(preview.root()["used"][0].as_string() == "assets://box/image.png");
+        CHECK(preview.root()["references"][0].as_string() == TEST_SCENE);
+        args.set("dryRun", false);
+        CHECK_FALSE(editor.send("asset.delete_folder", args).ok);
+        args.set("expected", preview.root()["expected"]);
+        args.set("force", true);
+        std::filesystem::rename(root / "outside/held.png", target, error);
+        REQUIRE_FALSE(error);
+        (void) editor.ok("asset.delete_folder", args);
+        CHECK_FALSE(database.contains(*id));
+        CHECK_FALSE(std::filesystem::exists(meta));
+        CHECK(std::filesystem::is_regular_file(target));
+        (void) editor.ok("history.undo");
+        CHECK(database.find_by_path("assets://box/image.png") == id);
+        CHECK(std::filesystem::is_symlink(link));
+        CHECK(editor_test::read_text_file(meta) == metadata);
+        (void) editor.ok("history.redo");
+        CHECK(std::filesystem::is_regular_file(target));
+        CHECK_FALSE(std::filesystem::exists(link.parent_path()));
+    }
+
     TEST_CASE("asset.delete_folder - redirect ancestors are refused and only the link moves") {
         editor_test::headless_editor editor = {};
         const auto root = editor.project_directory();
