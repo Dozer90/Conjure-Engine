@@ -205,6 +205,20 @@ namespace conjure::audio {
             [[nodiscard]] core::json::document default_settings() const override;
 
             /// <summary>
+            /// Clip options in display order, including the optional music or sound distinction.
+            /// </summary>
+            [[nodiscard]] core::json::document describe_settings() const override;
+
+            /// <summary>
+            /// Format, length, memory and storage from the cooked clip header alone.
+            /// </summary>
+            [[nodiscard]] core::result<std::vector<assets::import_fact>> describe_cooked(
+              core::vfs::file *file,
+              u64 offset,
+              u64 size
+            ) const override;
+
+            /// <summary>
             /// Reads the settings, cooks the source bytes and returns the primary asset. Decode or
             /// settings failures come back as IMPORT_FAILED with the audio error's message. A clip
             /// cooked as STREAMED while forceMono, sampleRate or normalize is set adds an import

@@ -12,6 +12,7 @@
 #include <cstring>
 #include <format>
 #include <memory>
+#include <string>
 #include <utility>
 
 using namespace conjure;
@@ -409,6 +410,86 @@ std::span<const std::string_view> audio_clip_importer::extensions() const noexce
 
 core::json::document audio_clip_importer::default_settings() const {
     return clip_import_settings{}.to_document();
+}
+
+core::json::document audio_clip_importer::describe_settings() const {
+    using core::json::array;
+    using core::json::object;
+    const auto inMemory = object({
+        {"key", KEY_STORAGE}, {"values", array({"pcm"})}, {"automatic", "auto"}, {"fact", KEY_STORAGE}
+    });
+    return array({
+        object({
+            {"key", KEY_KIND}, {"label", "Shown as"}, {"kind", "choice"},
+            {"choices", array({
+                object({{"value", nullptr}, {"title", "Automatic"}}),
+                object({{"value", "music"}, {"title", "Music"}}),
+                object({{"value", "sound"}, {"title", "Sound"}})
+            })}
+        }),
+        object({
+            {"key", KEY_STORAGE}, {"label", "Storage"}, {"kind", "choice"},
+            {"choices", array({
+                object({{"value", "auto"}, {"title", "Automatic"}}),
+                object({{"value", "pcm"}, {"title", "In memory"}}),
+                object({{"value", "streamed"}, {"title", "Streamed"}})
+            })}
+        }),
+        object({
+            {"key", KEY_THRESHOLD}, {"label", "Stream over"}, {"kind", "number"},
+            {"min", 0}, {"step", 1}, {"unit", "s"},
+            {"onlyWhile", object({{"key", KEY_STORAGE}, {"values", array({"auto"})}})}
+        }),
+        object({
+            {"key", KEY_FORCE_MONO}, {"label", "Force mono"}, {"kind", "switch"}, {"onlyWhile", inMemory}
+        }),
+        object({
+            {"key", KEY_SAMPLE_RATE}, {"label", "Sample rate"}, {"kind", "integer"},
+            {"min", MIN_SAMPLE_RATE}, {"max", MAX_SAMPLE_RATE}, {"step", 1}, {"unit", "Hz"},
+            {"choices", array({
+                object({{"value", 0}, {"title", "As in the file"}}),
+                object({{"value", 48000}, {"title", "48,000 Hz"}}),
+                object({{"value", 44100}, {"title", "44,100 Hz"}}),
+                object({{"value", 22050}, {"title", "22,050 Hz"}}),
+                object({{"value", 11025}, {"title", "11,025 Hz"}})
+            })},
+            {"onlyWhile", inMemory}
+        }),
+        object({
+            {"key", KEY_NORMALIZE}, {"label", "Normalize"}, {"kind", "switch"}, {"onlyWhile", inMemory}
+        })
+    });
+}
+
+core::result<std::vector<assets::import_fact>> audio_clip_importer::describe_cooked(
+  core::vfs::file *file,
+  u64 offset,
+  u64 size
+) const {
+    std::vector<assets::import_fact> facts = {
+        {"length", "Length"}, {"channels", "Channels"}, {"sampleRate", "Sample rate"},
+        {"format", "Format"}, {"memory", "Memory"}, {"storage", ""}
+    };
+    if (file == nullptr) {
+        return facts;
+    }
+    if (offset > file->size() || size > file->size() - offset) {
+        return core::make_error(audio_error::INVALID_CLIP, "clip blob extends past the end of the file");
+    }
+    CONJURE_TRY_ASSIGN(const clip_blob_header header, read_clip_blob_header(*file, offset, size));
+    const bool streamed = header.storage == static_cast<u8>(clip_storage::STREAMED);
+    const clip_encoding encoding = static_cast<clip_encoding>(header.encoding);
+    const std::string_view format = encoding == clip_encoding::OGG_VORBIS ? "Ogg Vorbis" : to_string(encoding);
+    // Round to tenths before splitting minutes and seconds, without multiplying a file's frame count by ten.
+    const u32 rate = header.sampleRate;
+    const u64 tenths = header.frameCount / rate * 10 + (header.frameCount % rate * 10 + rate / 2) / rate;
+    facts[0].text = std::format("{}:{:02}.{}", tenths / 600, tenths / 10 % 60, tenths % 10);
+    facts[1].text = header.channels == 1 ? "1 (mono)" : "2 (stereo)";
+    facts[2].text = std::format("{},{:03} Hz", rate / 1000, rate % 1000);
+    facts[3].text = streamed ? format : "PCM, 32 bit float";
+    facts[4].text = core::str::format_bytes(header.dataBytes);
+    facts[5].text = streamed ? "streamed" : "pcm";
+    return facts;
 }
 
 core::result<assets::import_output> audio_clip_importer::import(assets::import_context &context) const {

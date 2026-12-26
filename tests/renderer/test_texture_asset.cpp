@@ -165,6 +165,59 @@ namespace {
 
 TEST_SUITE("renderer/texture_asset") {
 
+    TEST_CASE("texture_importer - setting descriptions cover the defaults in display order") {
+        const texture_importer importer = {};
+        const core::json::document defaults = importer.default_settings();
+        const core::json::document descriptions = importer.describe_settings();
+        const core::json::value rows = descriptions.root();
+        constexpr std::array<std::string_view, 4> KEYS = {"colourSpace", "filter", "wrap", "generateMips"};
+        REQUIRE(rows.size() == KEYS.size());
+        CHECK(defaults.root().size() == KEYS.size());
+        for (usize index = 0; index < KEYS.size(); ++index) {
+            CAPTURE(index);
+            CHECK(rows[index]["key"].as_string() == KEYS[index]);
+            CHECK_FALSE(rows[index]["label"].as_string().empty());
+            CHECK(defaults.root().contains(KEYS[index]));
+            CHECK_FALSE(rows[index].contains("tooltip"));
+        }
+        CHECK(rows[0]["choices"][0]["value"].as_string() == "srgb");
+        CHECK(rows[1]["choices"][1]["value"].as_string() == "point");
+        CHECK(rows[2]["choices"][2]["value"].as_string() == "mirror");
+        CHECK(rows[3]["kind"].as_string() == "switch");
+    }
+
+    TEST_CASE("texture_importer - facts read only the header and level records within the payload") {
+        const texture_importer importer = {};
+        const auto awaiting = importer.describe_cooked(nullptr, 0, 0);
+        CONJURE_REQUIRE_OK(awaiting);
+        REQUIRE(awaiting.value().size() == 4);
+        const texture_asset texture = texture_asset::solid_colour({}, texture_colour_space::SRGB, 64, 32);
+        const std::vector<std::byte> blob = texture.write_blob();
+        constexpr usize OFFSET = 77;
+        std::vector<std::byte> bytes(OFFSET);
+        bytes.insert(bytes.end(), blob.begin(), blob.end());
+        bytes.push_back(std::byte{0});
+        counting_file file(bytes);
+        const auto facts = importer.describe_cooked(&file, OFFSET, blob.size());
+        CONJURE_REQUIRE_OK(facts);
+        const auto &rows = facts.value();
+        REQUIRE(rows.size() == awaiting.value().size());
+        for (usize index = 0; index < rows.size(); ++index) {
+            CAPTURE(index);
+            CHECK(rows[index].key == awaiting.value()[index].key);
+            CHECK(rows[index].label == awaiting.value()[index].label);
+            CHECK(awaiting.value()[index].text.empty());
+        }
+        CHECK(rows[0].text == "64 x 32");
+        CHECK(rows[1].text == "RGBA, 8 bit, sRGB");
+        CHECK(rows[2].text == "7");
+        CHECK(rows[3].text == "10.7 KiB");
+        CHECK(file.bytes_read() == 20 + 16 * texture.mip_count());
+        CONJURE_CHECK_ERROR(importer.describe_cooked(&file, OFFSET, blob.size() - 1), renderer_error::INVALID_ASSET);
+        CONJURE_CHECK_ERROR(importer.describe_cooked(&file, OFFSET, blob.size() + 1), renderer_error::INVALID_ASSET);
+        CONJURE_CHECK_ERROR(importer.describe_cooked(&file, file.size(), 1), renderer_error::INVALID_ASSET);
+    }
+
     TEST_CASE("mip_count_for - counts the chain down to 1x1") {
         CHECK(mip_count_for(1, 1) == 1);
         CHECK(mip_count_for(2, 1) == 2);

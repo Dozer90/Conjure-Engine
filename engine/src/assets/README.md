@@ -50,6 +50,11 @@ it. An importer may read formats it does not claim (the collision-mesh importer 
 only `.obj`); `asset_database::set_importer(id, importerId)` is the "import as" that pins such an importer
 in a file's `.meta` with its default settings (code sweep F137).
 
+An importer can describe its settings as an ordered JSON array and its cooked output as rows of facts for
+Properties. A null file asks for the rows without I/O. Jobs use `importer_registry::fact_reader` to read a
+payload. Removing an importer waits for active reads before its module can unload. Queued readers then
+return `NOT_FOUND`, even if another importer takes the same id.
+
 Deviations from `05_assets.md` worth knowing: `asset_type_registry::types()` returns
 `std::span<const asset_type_desc *const>` (descriptions live in their own heap blocks so a `find()`
 pointer survives the removal of any other type, as the header promises); `hot_reload_controller`

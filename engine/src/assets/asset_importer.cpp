@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <format>
 #include <mutex>
+#include <shared_mutex>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -170,13 +171,37 @@ core::json::document asset_importer::default_settings() const {
     return core::json::document::object();
 }
 
+core::json::document asset_importer::describe_settings() const {
+    return core::json::document::array();
+}
+
+core::result<std::vector<import_fact>> asset_importer::describe_cooked(core::vfs::file *, u64, u64) const {
+    return std::vector<import_fact>{};
+}
+
 /*===========================================================================*/
 /*===========================================================================*/
 // importer_registry
 
+// Jobs may still be queued when a game module unloads. A reader retains the gate, never the module's
+// importer. Only an active virtual call delays removal. A later registration gets its own gate.
+struct importer_registry::registration {
+    std::shared_mutex mutex = {};
+    std::unique_ptr<asset_importer> importer = {};
+
+    void retire() {
+        const std::unique_lock lock(mutex);
+        importer.reset();
+    }
+};
+
 importer_registry::importer_registry() {}
 
-importer_registry::~importer_registry() {}
+importer_registry::~importer_registry() {
+    for (const auto &entry : mImporters) {
+        entry->retire();
+    }
+}
 
 core::result<void> importer_registry::register_importer(std::unique_ptr<asset_importer> importer) {
     CONJURE_ASSERT(core::jobs::is_main_thread(), "importer_registry::register_importer is main-thread only");
@@ -214,7 +239,9 @@ core::result<void> importer_registry::register_importer(std::unique_ptr<asset_im
 
     CONJURE_LOG_DEBUG(LOG_ASSETS, "registered importer '{}' (version {})", id, importer->version());
     mView.push_back(importer.get());
-    mImporters.push_back(std::move(importer));
+    auto entry = std::make_shared<registration>();
+    entry->importer = std::move(importer);
+    mImporters.push_back(std::move(entry));
     return core::status::success();
 }
 
@@ -222,7 +249,7 @@ core::result<void> importer_registry::unregister_importer(std::string_view id) {
     CONJURE_ASSERT(core::jobs::is_main_thread(), "importer_registry::unregister_importer is main-thread only");
 
     const auto found = std::find_if(mImporters.begin(), mImporters.end(), [id](const auto &candidate) {
-        return candidate->id() == id;
+        return candidate->importer->id() == id;
     });
     if (found == mImporters.end()) {
         return core::error(core::error_code::NOT_FOUND, std::format("importer '{}' is not registered", id));
@@ -232,8 +259,25 @@ core::result<void> importer_registry::unregister_importer(std::string_view id) {
     }
 
     mView.erase(mView.begin() + (found - mImporters.begin()));
+    (*found)->retire();
     mImporters.erase(found);
     return core::status::success();
+}
+
+cooked_fact_reader importer_registry::fact_reader(std::string_view id) const {
+    CONJURE_ASSERT(core::jobs::is_main_thread(), "importer_registry::fact_reader is main-thread only");
+    for (const auto &entry : mImporters) {
+        if (entry->importer->id() == id) {
+            return [entry](core::vfs::file &file, u64 offset, u64 size) -> core::result<std::vector<import_fact>> {
+                const std::shared_lock lock(entry->mutex);
+                if (entry->importer == nullptr) {
+                    return core::error(core::error_code::NOT_FOUND, "the importer is no longer registered");
+                }
+                return entry->importer->describe_cooked(&file, offset, size);
+            };
+        }
+    }
+    return {};
 }
 
 const asset_importer *importer_registry::find(std::string_view id) const noexcept {

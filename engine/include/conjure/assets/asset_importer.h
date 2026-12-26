@@ -204,6 +204,20 @@ namespace conjure::assets {
     };
 
     /// <summary>
+    /// One fact about the cooked result. A row without a label supplies a value to other rows only.
+    /// </summary>
+    struct import_fact {
+        std::string key = {};
+        std::string label = {};
+        std::string text = {};
+    };
+
+    /// <summary>
+    /// Reads facts from a bounded payload on a worker. An expired registration returns NOT_FOUND.
+    /// </summary>
+    using cooked_fact_reader = std::function<core::result<std::vector<import_fact>>(core::vfs::file &, u64, u64)>;
+
+    /// <summary>
     /// Converts source bytes into cooked payloads. Called on worker threads; must be deterministic
     /// (no clocks, no hash-map iteration order in the output) and touch no state beyond the context.
     /// </summary>
@@ -240,6 +254,24 @@ namespace conjure::assets {
             [[nodiscard]] virtual core::json::document default_settings() const;
 
             /// <summary>
+            /// Ordered array of settings with key, label and kind (switch, integer, number or choice).
+            /// Numbers can give min, max, step and unit. Choices pair a JSON value with a title and can also
+            /// supply presets for a number. An onlyWhile condition accepts values of another key, optionally
+            /// substituting a named fact for its automatic value. The default describes no settings.
+            /// </summary>
+            [[nodiscard]] virtual core::json::document describe_settings() const;
+
+            /// <summary>
+            /// Facts from the header of a cooked payload, read on a worker. With a null file, return the
+            /// same keys and labels with empty text immediately, without I/O. The default gives no facts.
+            /// </summary>
+            [[nodiscard]] virtual core::result<std::vector<import_fact>> describe_cooked(
+              core::vfs::file *file,
+              u64 offset,
+              u64 size
+            ) const;
+
+            /// <summary>
             /// True when every asset this importer makes is of an EXCLUDE_FROM_PACK type. A cook then leaves its files
             /// out unless the settings name them, whatever their records say: a broken one (a .meta copied with its
             /// file, a merge conflict in it) fails no export, and one whose file is gone is no warning in it. The
@@ -259,7 +291,8 @@ namespace conjure::assets {
     /// </summary>
     class CONJURE_API importer_registry {
         private:
-            std::vector<std::unique_ptr<asset_importer>> mImporters = {};
+            struct registration;
+            std::vector<std::shared_ptr<registration>> mImporters = {};
             std::vector<const asset_importer *> mView = {};
             std::atomic<u32> mImportsInFlight = 0;
 
@@ -285,6 +318,12 @@ namespace conjure::assets {
             [[nodiscard]] core::result<void> unregister_importer(std::string_view id);
 
             [[nodiscard]] const asset_importer *find(std::string_view id) const noexcept;
+
+            /// <summary>
+            /// Main thread. A reader safe to copy into a job, or empty for an unknown importer. Removing
+            /// the importer or destroying the registry waits only for calls already inside the importer.
+            /// </summary>
+            [[nodiscard]] cooked_fact_reader fact_reader(std::string_view id) const;
 
             /// <summary>
             /// The importer handling an extension, matched ignoring case; the dot is optional.
