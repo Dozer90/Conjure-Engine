@@ -25,6 +25,7 @@
 #endif
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     #include "engine/subsystems/scripting_subsystem.h"
+    #include "conjure/scripting/script_runtime.h"
 #else
     #include "engine/scripting_request.h"
 #endif
@@ -646,6 +647,11 @@ core::result<core::image> application::read_back_offscreen() {
 
 void application::set_time_scale(f32 timeScale) noexcept {
     const f32 sanitised = std::isfinite(timeScale) && timeScale > 0.0f ? timeScale : 0.0f;
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    if (sanitised == 0.0f && mContext.scripting != nullptr) {
+        mContext.scripting->clear_fixed_input();
+    }
+#endif
     mTime.timeScale = sanitised;
     mDesc.config.time.timeScale = sanitised;
     // The call wins (exit sweep ES3): a request or restore still pending would replace this scale at frame step 1.
@@ -673,6 +679,12 @@ void application::restore_configured_time_scale() noexcept {
 }
 
 void application::set_simulation_mode(simulation_mode mode) noexcept {
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    // Pause can be followed by Step or Resume before another frame runs.
+    if (mode == simulation_mode::PAUSED && mContext.scripting != nullptr) {
+        mContext.scripting->clear_fixed_input();
+    }
+#endif
     mSimulationMode = mode;
 }
 

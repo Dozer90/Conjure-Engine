@@ -162,7 +162,15 @@ core::result<void> frame_loop::run_frame(std::optional<f64> deltaOverride) {
     run_phase(ecs::system_phase::FRAME_BEGIN);
 
     // 7. Simulation.
-    if (app.mSimulationMode != simulation_mode::PAUSED || fixedStepsForced) {
+    const bool simulate = app.mSimulationMode != simulation_mode::PAUSED || fixedStepsForced;
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    // A slow running frame keeps its edges, even if it runs no step. Paused frames discard theirs
+    // and anything still pending. An explicit Step counts as simulation even while the editor is paused.
+    if (mServices->scripting != nullptr && (!simulate || app.mTime.timeScale == 0.0f || mLostFocusThisFrame)) {
+        mServices->scripting->clear_fixed_input();
+    }
+#endif
+    if (simulate) {
         app.mTime.simulatedThisFrame = true;
         u32 steps = 0;
         if (fixedStepsForced) {
@@ -323,6 +331,7 @@ f64 frame_loop::measure_raw_delta(std::optional<f64> deltaOverride) {
 
 void frame_loop::pump_events() {
     application &app = *mApp;
+    mLostFocusThisFrame = false;
     if (mServices->window == nullptr) {
         return;
     }
@@ -404,6 +413,10 @@ bool frame_loop::handle_close_request() {
 void frame_loop::handle_window_event(const platform::event &event) {
     application &app = *mApp;
     if (const platform::focus_event *focus = platform::event_as<platform::focus_event>(event); focus != nullptr) {
+        // Even an immediate regain cannot make the previous gameplay input current again.
+        if (!focus->focused) {
+            mLostFocusThisFrame = true;
+        }
         if (app.mPacer != nullptr) {
             app.mPacer->set_unfocused(!focus->focused);
         }

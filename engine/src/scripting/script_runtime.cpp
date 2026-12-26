@@ -379,6 +379,7 @@ core::result<void> script_runtime::initialise(const script_runtime_config &confi
         on_core_entries_filled(mNativeApi);
     }
     mMode = config.initialMode;
+    clear_fixed_input();
     mStopRequested = false;
     mFrameBlock->in_play_mode = mMode == script_mode::PLAY ? 1 : 0;
 
@@ -600,6 +601,7 @@ void script_runtime::set_mode(script_mode mode) {
         return;
     }
     mMode = mode;
+    clear_fixed_input();
     mStopRequested = false;
     mFrameBlock->in_play_mode = mode == script_mode::PLAY ? 1 : 0;
     // Nothing is recorded in EDIT mode, and PLAY creates every instance from its entity's current tags.
@@ -613,6 +615,36 @@ void script_runtime::set_mode(script_mode mode) {
     notify_game_event(script_game_event::BEGIN_PLAY);
     adopt_world_sets(true);
     flush_pending();
+}
+
+void script_runtime::collect_fixed_input() noexcept {
+    if (mMode != script_mode::PLAY) {
+        return;
+    }
+    const conjure_input_block &input = mFrameBlock->input;
+    for (usize i = 0; i < fixed_input_edges::KEY_WORDS; ++i) {
+        mFixedInput.keysPressed[i] |= input.keys_pressed[i];
+        mFixedInput.keysReleased[i] |= input.keys_released[i];
+    }
+    mFixedInput.mousePressed |= input.mouse_buttons_pressed;
+    mFixedInput.mouseReleased |= input.mouse_buttons_released;
+    for (usize i = 0; i < fixed_input_edges::PADS; ++i) {
+        mFixedInput.padPressed[i] |= input.gamepads[i].buttons_pressed;
+        mFixedInput.padReleased[i] |= input.gamepads[i].buttons_released;
+    }
+}
+
+void script_runtime::fixed_input_edges::swap_with(conjure_input_block &input) noexcept {
+    for (usize i = 0; i < KEY_WORDS; ++i) {
+        std::swap(keysPressed[i], input.keys_pressed[i]);
+        std::swap(keysReleased[i], input.keys_released[i]);
+    }
+    std::swap(mousePressed, input.mouse_buttons_pressed);
+    std::swap(mouseReleased, input.mouse_buttons_released);
+    for (usize i = 0; i < PADS; ++i) {
+        std::swap(padPressed[i], input.gamepads[i].buttons_pressed);
+        std::swap(padReleased[i], input.gamepads[i].buttons_released);
+    }
 }
 
 void script_runtime::run_phase(script_phase phase, f32 deltaTime) {
@@ -631,7 +663,18 @@ void script_runtime::run_phase(script_phase phase, f32 deltaTime) {
         mark_started_entries();
     }
 
-    const i32 result = mHost->managed_api().run_phase(static_cast<uint8_t>(phase), deltaTime);
+    // One managed call covers every script. Only that call sees the accumulated edges. Later steps in
+    // this frame see none, and the frame's Update gets its own edges back even if a script failed.
+    const auto dispatch = [&]() { return mHost->managed_api().run_phase(static_cast<uint8_t>(phase), deltaTime); };
+    i32 result = 0;
+    if (phase == script_phase::FIXED_UPDATE) {
+        fixed_input_edges edges = std::exchange(mFixedInput, fixed_input_edges{});
+        edges.swap_with(mFrameBlock->input);
+        result = dispatch();
+        edges.swap_with(mFrameBlock->input);
+    } else {
+        result = dispatch();
+    }
     if (result < 0) {
         CONJURE_LOG_WARN(LOG_SCRIPTING, "run_phase({}) returned {}", to_string(phase), result);
     }

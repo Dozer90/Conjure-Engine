@@ -156,6 +156,11 @@ across a run of forced frames; PAUSED frames still advance `time` and not `fixed
 delta into the frame block before each script phase, so `Time.FixedStepIndex` and `Time.DeltaTime` describe the
 running fixed step inside `OnFixedUpdate` (code sweep F459). EXTRACT runs only when a renderer exists.
 
+The scripting subsystem collects button transitions from the published gameplay snapshot after routing and
+injection. A running frame with no step keeps them for the next fixed script phase. Pause, zero time scale,
+focus loss, and Play transitions clear waiting edges. An explicit Step can receive fresh input. A capped frame
+delivers pending edges on its first actual step and never repeats them for dropped time.
+
 A game's time scale (`docs/design/19_ui_system.md` 4.6, D37) goes through `application::request_time_scale`, which
 `time_set_scale` and so C#'s `Time.TimeScale` call: the request waits until frame step 1 of the next frame, which
 applies it before `begin_frame` reads the scale, so `engine_time` changes only between frames and the configured

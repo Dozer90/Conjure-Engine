@@ -285,6 +285,7 @@ void scripting_subsystem::begin_frame(engine_context &context) {
     const game_screen screen = context.app != nullptr ? context.app->current_game_screen()
       : game_screen_of(mServices->window.get());
     write_frame_block(block, *context.time, input, screen);
+    mServices->scripting->collect_fixed_input();
     // Settled at frame step 3, before this step 5 (19_ui_system.md 4.2); NONE without a router.
     const ui_capture_flags capture = context.app != nullptr ? context.app->ui_capture() : ui_capture_flags::NONE;
     block.ui_capture = static_cast<uint8_t>(capture);

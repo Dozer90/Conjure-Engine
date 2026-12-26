@@ -1,5 +1,6 @@
 #include "conjure/testing/doctest.h"
 
+#include "conjure/testing/fake_ui_router.h"
 #include "conjure/testing/log_capture.h"
 #include "conjure/testing/temp_directory.h"
 #include "engine_test_support.h"
@@ -20,8 +21,13 @@
 #include "conjure/engine/engine_error.h"
 #include "conjure/engine/engine_time.h"
 #include "conjure/engine/project.h"
+#include "conjure/platform/button_action.h"
+#include "conjure/platform/event.h"
+#include "conjure/platform/input.h"
 #include "conjure/platform/input_state.h"
 #include "conjure/platform/key.h"
+#include "conjure/platform/null_backend.h"
+#include "conjure/platform/window.h"
 #include "conjure/scene/components.h"
 #include "conjure/scene/scene.h"
 #include "conjure/scene/scene_manager.h"
@@ -347,6 +353,137 @@ TEST_SUITE("engine/scripting_subsystem") {
         CHECK(seen[3].fixedStepIndex == first + 2);
         CHECK(seen[3].deltaTime == app.time().deltaTime);
         app.shutdown();
+    }
+
+    TEST_CASE("scripting_subsystem - fixed input waits for a real step and respects the gameplay boundary") {
+        std::vector<conjure_input_block> steps = {};
+        fake_ui_router router = {};
+        engine_config config = null_host_config();
+        config.time.fixedDeltaSeconds = 0.03125f;
+        config.time.maxFixedStepsPerFrame = 2;
+        application app(engine_test::make_desc(config));
+        app.set_ui_event_router(&router);
+        CONJURE_REQUIRE_OK(app.initialise());
+        REQUIRE(app.current_ui_event_router() == &router);
+        scripting::script_runtime &runtime = CONJURE_REQUIRE_NOT_NULL(app.context().scripting);
+        scripting::null_script_host &host = null_host_of(runtime);
+        host.add_fake_class(sleeper_class());
+        CONJURE_REQUIRE_OK(runtime.load_game_assembly({}));
+        const auto entity = app.context().scenes->active().create_entity(core::string_id("player"));
+        CONJURE_REQUIRE_OK(entity);
+        static_cast<void>(add_fake_script(runtime, entity.value(), SLEEPER));
+        CONJURE_REQUIRE_OK(app.step_frame());
+        router.clear();
+        host.set_phase_hook([&](scripting::script_phase phase, f32) {
+            if (phase == scripting::script_phase::FIXED_UPDATE) {
+                steps.push_back(runtime.frame_block().input);
+            }
+        });
+        platform::window &window = CONJURE_REQUIRE_NOT_NULL(app.context().window);
+        platform::null_backend &events = CONJURE_REQUIRE_NOT_NULL(window.as_null());
+        const auto tap = [&](platform::key code) {
+            for (const auto action : {platform::button_action::PRESS, platform::button_action::RELEASE}) {
+                events.push_event(platform::event(platform::key_event{.keyCode = code, .action = action}));
+            }
+        };
+        constexpr u64 SPACE = u64{1} << static_cast<u32>(platform::key::SPACE);
+        const auto queue = [&]() {
+            tap(platform::key::SPACE);
+            CONJURE_REQUIRE_OK(app.step_frame(0.0));
+            REQUIRE(steps.empty());
+            REQUIRE(runtime.frame_block().input.keys_pressed[0] == SPACE);
+            REQUIRE(runtime.frame_block().input.keys_released[0] == SPACE);
+        };
+        const auto expectCleared = [&]() {
+            app.step_fixed(1);
+            CONJURE_REQUIRE_OK(app.step_frame());
+            REQUIRE(steps.size() == 1);
+            CHECK(steps[0].keys_pressed[0] == 0);
+            CHECK(steps[0].keys_released[0] == 0);
+        };
+
+        SUBCASE("Pause discards a waiting tap and a tap while paused") {
+            queue();
+            app.set_simulation_mode(simulation_mode::PAUSED);
+            tap(platform::key::SPACE);
+            CONJURE_REQUIRE_OK(app.step_frame());
+            app.set_simulation_mode(simulation_mode::RUNNING);
+            expectCleared();
+        }
+        SUBCASE("zero scale discards a waiting tap and a tap at zero scale") {
+            queue();
+            CONJURE_REQUIRE_OK(app.request_time_scale(0.0f));
+            tap(platform::key::SPACE);
+            CONJURE_REQUIRE_OK(app.step_frame(0.03125));
+            CHECK(runtime.frame_block().input.keys_pressed[0] == SPACE);
+            CONJURE_REQUIRE_OK(app.request_time_scale(1.0f));
+            expectCleared();
+        }
+        SUBCASE("Step immediately after Pause sees only fresh input") {
+            queue();
+            app.set_simulation_mode(simulation_mode::PAUSED);
+            tap(platform::key::A);
+            expectCleared();
+            CHECK(steps[0].keys_pressed[1] != 0);
+            CHECK(steps[0].keys_released[1] != 0);
+        }
+        SUBCASE("restoring the scale before another frame cannot revive old input") {
+            queue();
+            app.set_time_scale(0.0f);
+            app.set_time_scale(1.0f);
+            expectCleared();
+        }
+        SUBCASE("focus loss clears pending presses even when focus returns in the same pump") {
+            queue();
+            tap(platform::key::SPACE);
+            events.simulate_focus(false);
+            events.simulate_focus(true);
+            expectCleared();
+        }
+        SUBCASE("Play does not inherit edges from a previous Play or Edit") {
+            queue();
+            runtime.set_mode(scripting::script_mode::EDIT);
+            tap(platform::key::SPACE);
+            CONJURE_REQUIRE_OK(app.step_frame(0.0));
+            runtime.set_mode(scripting::script_mode::PLAY);
+            expectCleared();
+        }
+        SUBCASE("a game UI press is excluded while an earlier gameplay tap survives") {
+            queue();
+            router.mConsumeAll = true;
+            tap(platform::key::A);
+            CONJURE_REQUIRE_OK(app.step_frame(0.0));
+            router.mConsumeAll = false;
+            app.step_fixed(1);
+            CONJURE_REQUIRE_OK(app.step_frame());
+            REQUIRE(steps.size() == 1);
+            CHECK(steps[0].keys_pressed[0] == SPACE);
+            CHECK(steps[0].keys_released[0] == SPACE);
+            CHECK(steps[0].keys_pressed[1] == 0);
+            CHECK(steps[0].keys_released[1] == 0);
+        }
+        SUBCASE("a capped frame consumes once and leaves movement and wheel on the frame clock") {
+            platform::input &input = CONJURE_REQUIRE_NOT_NULL(app.context().input);
+            input.inject(platform::mouse_move_event{.position = math::vec2(10.0f, 10.0f)});
+            input.inject(platform::mouse_scroll_event{.offset = math::vec2(0.0f, 7.0f)});
+            queue();
+            input.inject(platform::mouse_move_event{.position = math::vec2(14.0f, 8.0f)});
+            input.inject(platform::mouse_scroll_event{.offset = math::vec2(0.0f, 2.0f)});
+            CONJURE_REQUIRE_OK(app.step_frame(0.125));
+            REQUIRE(app.time().droppedFixedTime);
+            REQUIRE(steps.size() == 2);
+            CHECK(steps[0].keys_pressed[0] == SPACE);
+            CHECK(steps[0].keys_released[0] == SPACE);
+            CHECK(steps[1].keys_pressed[0] == 0);
+            CHECK(steps[1].keys_released[0] == 0);
+            for (const auto &step : steps) {
+                CHECK(step.mouse_dx == 4.0f);
+                CHECK(step.mouse_dy == -2.0f);
+                CHECK(step.scroll_y == 2.0f);
+            }
+            steps.clear();
+            expectCleared();
+        }
     }
 
     TEST_CASE("scripting_subsystem - the editor starts the runtime in EDIT mode") {

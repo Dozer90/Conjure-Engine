@@ -4,9 +4,11 @@ using Conjure.Interop;
 namespace Conjure;
 
 /// <summary>
-/// The input snapshot of the frame, read straight from the shared frame block: no native call per query. Key codes
-/// follow GLFW numbering (Key). Pressed and Released are true for exactly the frame the transition happened
-/// in; Down stays true from the press frame on and Held from the frame after it.
+/// Key codes follow GLFW numbering. Input reads the shared frame block without a native call per query.
+/// For keys, mouse buttons, and gamepads, Pressed and Released report this frame's changes in OnUpdate.
+/// In OnFixedUpdate they report changes since the last fixed step, once for all scripts. A quick tap can
+/// make both true while Down is false. Pause, zero time scale, focus loss, and leaving Play clear waiting
+/// changes. Mouse movement and scrolling always describe the current frame.
 /// </summary>
 public static unsafe partial class Input
 {
@@ -20,22 +22,22 @@ public static unsafe partial class Input
     private static FrameBlock* Frame => NativeBridge.Frame;
 
     /// <summary>
-    /// True while the key is down, including the frame it was pressed in (IsKeyHeld leaves that frame out).
+    /// True while the key is down, even on the first press.
     /// </summary>
     public static bool IsKeyDown(Key key) => Test(Frame == null ? null : Frame->Input.KeysDown, (int)key);
 
     /// <summary>
-    /// True in the frame the key went down.
+    /// True if the key went down this frame, or since the previous fixed step in OnFixedUpdate.
     /// </summary>
     public static bool IsKeyPressed(Key key) => Test(Frame == null ? null : Frame->Input.KeysPressed, (int)key);
 
     /// <summary>
-    /// True in the frame the key came up.
+    /// True if the key came up this frame, or since the previous fixed step in OnFixedUpdate.
     /// </summary>
     public static bool IsKeyReleased(Key key) => Test(Frame == null ? null : Frame->Input.KeysReleased, (int)key);
 
     /// <summary>
-    /// True while the key is down and this is not the frame it was pressed in.
+    /// True while the key is down and IsKeyPressed is false.
     /// </summary>
     public static bool IsKeyHeld(Key key) => IsKeyDown(key) && !IsKeyPressed(key);
 
@@ -56,27 +58,27 @@ public static unsafe partial class Input
     public static Vector2 ScrollDelta => Frame == null ? Vector2.Zero : new Vector2(Frame->Input.ScrollX, Frame->Input.ScrollY);
 
     /// <summary>
-    /// True while the mouse button is down, including the frame it was pressed in (IsMouseButtonHeld leaves
-    /// that frame out); false for a value that names no button.
+    /// True while the mouse button is down, even on the first press. False for an invalid button.
     /// </summary>
     public static bool IsMouseButtonDown(MouseButton button) =>
         Frame != null && TestButton(Frame->Input.MouseButtonsDown, (int)button, MouseButtonCount);
 
     /// <summary>
-    /// True in the frame the mouse button went down; false for a value that names no button.
+    /// True if the mouse button went down this frame, or since the previous fixed step in OnFixedUpdate.
+    /// False for an invalid button.
     /// </summary>
     public static bool IsMouseButtonPressed(MouseButton button) =>
         Frame != null && TestButton(Frame->Input.MouseButtonsPressed, (int)button, MouseButtonCount);
 
     /// <summary>
-    /// True in the frame the mouse button came up; false for a value that names no button.
+    /// True if the mouse button came up this frame, or since the previous fixed step in OnFixedUpdate.
+    /// False for an invalid button.
     /// </summary>
     public static bool IsMouseButtonReleased(MouseButton button) =>
         Frame != null && TestButton(Frame->Input.MouseButtonsReleased, (int)button, MouseButtonCount);
 
     /// <summary>
-    /// True while the mouse button is down and this is not the frame it was pressed in; false for a value that
-    /// names no button.
+    /// True while the mouse button is down and IsMouseButtonPressed is false. False for an invalid button.
     /// </summary>
     public static bool IsMouseButtonHeld(MouseButton button) =>
         IsMouseButtonDown(button) && !IsMouseButtonPressed(button);
@@ -88,31 +90,30 @@ public static unsafe partial class Input
         ValidGamepad(index) && Frame->Input.Gamepads[index].Connected != 0;
 
     /// <summary>
-    /// True while the button of gamepad 'index' is down, including the frame it was pressed in
-    /// (IsGamepadButtonHeld leaves that frame out); false for an index outside 0..3 or a value that names no
-    /// button.
+    /// True while the gamepad button is down, even on the first press.
+    /// False for an index outside 0..3 or an invalid button.
     /// </summary>
     public static bool IsGamepadButtonDown(int index, GamepadButton button) =>
         ValidGamepad(index) && TestButton(Frame->Input.Gamepads[index].ButtonsDown, (int)button, GamepadButtonCount);
 
     /// <summary>
-    /// True in the frame the button of gamepad 'index' went down; false for an index outside 0..3 or a value
-    /// that names no button.
+    /// True if the gamepad button went down this frame, or since the previous fixed step in OnFixedUpdate.
+    /// False for an index outside 0..3 or an invalid button.
     /// </summary>
     public static bool IsGamepadButtonPressed(int index, GamepadButton button) =>
         ValidGamepad(index) && TestButton(Frame->Input.Gamepads[index].ButtonsPressed, (int)button, GamepadButtonCount);
 
     /// <summary>
-    /// True in the frame the button of gamepad 'index' came up; false for an index outside 0..3 or a value
-    /// that names no button.
+    /// True if the gamepad button came up this frame, or since the previous fixed step in OnFixedUpdate.
+    /// False for an index outside 0..3 or an invalid button.
     /// </summary>
     public static bool IsGamepadButtonReleased(int index, GamepadButton button) =>
         ValidGamepad(index)
         && TestButton(Frame->Input.Gamepads[index].ButtonsReleased, (int)button, GamepadButtonCount);
 
     /// <summary>
-    /// True while the button of gamepad 'index' is down and this is not the frame it was pressed in; false for
-    /// an index outside 0..3 or a value that names no button.
+    /// True while the gamepad button is down and IsGamepadButtonPressed is false.
+    /// False for an index outside 0..3 or an invalid button.
     /// </summary>
     public static bool IsGamepadButtonHeld(int index, GamepadButton button) =>
         IsGamepadButtonDown(index, button) && !IsGamepadButtonPressed(index, button);

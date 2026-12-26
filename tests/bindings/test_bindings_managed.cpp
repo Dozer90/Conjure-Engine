@@ -34,6 +34,12 @@
 #include "conjure/engine/engine_config.h"
 #include "conjure/engine/engine_context.h"
 #include "conjure/engine/engine_time.h"
+#include "conjure/platform/button_action.h"
+#include "conjure/platform/event.h"
+#include "conjure/platform/gamepad.h"
+#include "conjure/platform/input.h"
+#include "conjure/platform/key.h"
+#include "conjure/platform/mouse_button.h"
 #include "conjure/scene/components.h"
 #include "conjure/scene/prefab.h"
 #include "conjure/scene/scene.h"
@@ -65,6 +71,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <format>
+#include <initializer_list>
 #include <memory>
 #include <span>
 #include <string>
@@ -1403,6 +1410,52 @@ TEST_SUITE("bindings/bindings_managed") {
         CHECK(fixture.field_i64(probe, "EntryCount") == static_cast<i64>(NATIVE_FUNCTION_COUNT));
         CHECK(fixture.field_i64(probe, "LastFunction") == static_cast<i64>(NATIVE_FUNCTION_COUNT) - 1);
         CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("bindings_managed - two scripts see each injected tap in one fixed step [dotnet]" *
+              doctest::timeout(120)) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        managed_app fixture = {};
+        fixture.step(1);     // frame zero always has a step
+        constexpr std::string_view PROBE = "Conjure.TestScripts.FixedInputProbe";
+        const auto first = fixture.attach(fixture.create("first"), PROBE, 0);
+        const auto second = fixture.attach(fixture.create("second"), PROBE, 0);
+        engine::application &app = fixture.app();
+        platform::input &input = CONJURE_REQUIRE_NOT_NULL(app.context().input);
+        const auto inject = [&input](platform::button_action action) {
+            input.inject(platform::key_event{.keyCode = platform::key::SPACE, .action = action});
+            input.inject(platform::mouse_button_event{.button = platform::mouse_button::RIGHT, .action = action});
+            input.inject(platform::gamepad_button_event{
+              .gamepadIndex = 3,
+              .button = platform::gamepad_button::Y,
+              .action = action
+            });
+        };
+        inject(platform::button_action::PRESS);
+        CONJURE_REQUIRE_OK(app.step_frame(0.0));
+        REQUIRE(app.time().fixedStepsThisFrame == 0);
+        inject(platform::button_action::RELEASE);
+        CONJURE_REQUIRE_OK(app.step_frame(0.0));
+        REQUIRE(app.time().fixedStepsThisFrame == 0);
+        app.step_fixed(2);
+        CONJURE_REQUIRE_OK(app.step_frame());
+        REQUIRE(app.time().fixedStepsThisFrame == 2);
+        // A tap has both edges, but is already up. The second step never sees the same tap twice.
+        for (const auto &id : {first, second}) {
+            CHECK(fixture.field_string(id, "Steps") == "333 000 ");
+            CHECK(fixture.field_string(id, "Frames") == "555 222 000 ");
+        }
+
+        inject(platform::button_action::PRESS);
+        app.step_fixed(2);
+        CONJURE_REQUIRE_OK(app.step_frame());
+        inject(platform::button_action::RELEASE);
+        app.step_fixed(2);
+        CONJURE_REQUIRE_OK(app.step_frame());
+        for (const auto &id : {first, second}) {
+            CHECK(fixture.field_string(id, "Steps") == "333 000 555 444 222 000 ");
+            CHECK(fixture.field_string(id, "Frames") == "555 222 000 555 222 ");
+        }
     }
 
     TEST_CASE("bindings_managed - an injected key is seen in the next frame [dotnet]" * doctest::timeout(120)) {
