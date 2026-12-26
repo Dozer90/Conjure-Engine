@@ -347,6 +347,13 @@ class CONJURE_API asset_database
 
 <p>True when the asset&#x27;s source needs an import (a sub-asset answers for its source). Any thread.</p>
 
+#### `last_import` {#function-last-import}
+
+<div class="function-declaration" id="function-last-import-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="import-diagnostics.html">import_diagnostics</a> last_import(
+    <span class="k">const</span> <a href="../asset-types.html#symbol-asset-id">asset_id</a> &amp;id) <span class="k">const</span>;</code></pre></div>
+
+<p>A copy of the last import messages for this source or a sub-asset&#x27;s source. Empty for an unknown asset or until the first import in this database session. A scan preserves them by source uuid.</p>
+
 #### `mark_source_missing` {#function-mark-source-missing}
 
 <div class="function-declaration" id="function-mark-source-missing-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; mark_source_missing(

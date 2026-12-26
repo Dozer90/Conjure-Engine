@@ -3,16 +3,21 @@
 #include "conjure/testing/log_capture.h"
 #include "editor_test_support.h"
 
+#include "kit/support/kit_test_support.h"
 #include "ui/draw_test_support.h"
 #include "ui/panel_test_support.h"
 
 #include "conjure/assets/asset_database.h"
+#include "conjure/assets/asset_meta.h"
 #include "conjure/core/json/document.h"
+#include "conjure/core/vfs/file_system.h"
 #include "conjure/editor/kit/kit_context.h"
 #include "conjure/editor/kit/record.h"
 #include "conjure/editor/ui/imgui_frame_scope.h"
 #include "conjure/editor/ui/panels/asset_properties_panel.h"
+#include "conjure/editor/undo_stack.h"
 
+#include <algorithm>
 #include <array>
 #include <string>
 #include <string_view>
@@ -56,7 +61,21 @@ namespace {
             return false;
         }
 
+        void activate(std::string_view key) {
+            const auto &item = CONJURE_REQUIRE_NOT_NULL(uiKit.kit().record().find(key));
+            editor_ui_test::draw_kit_panel(editor, panel, scope, item.id);
+        }
+
+        void change(std::string_view key, const core::json::init_value &value) {
+            REQUIRE(panel.stage(editor.context(), key, value.to_document()));
+        }
+
+        std::string meta() {
+            return editor_test::read_text_file(editor.project_directory() / "assets/brick.png.meta");
+        }
+
         void wait_for(std::string_view text) {
+            frame();
             REQUIRE(editor_test::step_until([&] { frame(); }, [&] { return shows(text); }));
         }
     };
@@ -89,7 +108,40 @@ TEST_SUITE("editor/ui/panels/asset_properties_panel") {
     }
 
 #if defined(CONJURE_WITH_AUDIO) && CONJURE_WITH_AUDIO
-    TEST_CASE("asset_properties_panel - cooked facts come from the selected file and settings are passive text") {
+    TEST_CASE("asset_properties_panel - Stream over keeps its finite edit when given infinity") {
+        properties_view view = {};
+        view.panel.show(view.add("clip.wav"), true);
+        view.wait_for("8,000 Hz");
+        const auto enter = [&view](const char *text) {
+            const auto &record = view.uiKit.kit().record();
+            const auto item = std::ranges::find(
+              record.items(), kit::widget_kind::NUMBER_FIELD, &kit::record_item::kind
+            );
+            REQUIRE(item != record.items().end());
+            const auto point = item->bounds.centre();
+            for (const bool down : {false, false, true, false}) {
+                view.scope.set_mouse(point, down);
+                view.frame();
+            }
+            kit_test::type_text(text);
+            view.frame();
+            kit_test::key(ImGuiKey_Enter, true);
+            view.frame();
+            kit_test::key(ImGuiKey_Enter, false);
+            view.frame();
+        };
+        enter("3.5");
+        CHECK(view.shows("1 change"));
+        enter("inf");
+        REQUIRE(view.shows("1 change"));
+        REQUIRE(view.panel.apply_all(view.editor.context()));
+        const auto file = view.editor.project_directory() / "assets/clip.wav.meta";
+        const auto meta = assets::parse_asset_meta(editor_test::read_text_file(file));
+        CONJURE_REQUIRE_OK(meta);
+        CHECK(meta.value().settings.root()["streamThresholdSeconds"].as_f64() == doctest::Approx(3.5));
+    }
+
+    TEST_CASE("asset_properties_panel - cooked facts and automatic sound settings follow the selected file") {
         properties_view view = {};
         const auto sound = view.add("bell.wav");
         const auto picture = view.add("brick.png");
@@ -103,17 +155,203 @@ TEST_SUITE("editor/ui/panels/asset_properties_panel") {
         CHECK(view.shows("Automatic (in memory)"));
         CHECK_FALSE(view.shows("2 x 2"));
         CHECK(view.shows(sound.to_string()));
-        const auto &record = view.uiKit.kit().record();
-        for (const auto &item : record.items()) {
-            if (item.kind == kit::widget_kind::LABEL || item.kind == kit::widget_kind::PROPERTY_ROW) {
-                CHECK_FALSE(item.has(kit::item_state_flags::INTERACTIVE));
-                CHECK_FALSE(item.has(kit::item_state_flags::FOCUSED));
-            }
-            CHECK(item.kind != kit::widget_kind::CHECKBOX);
-        }
+        const auto disabled = [&view](kit::widget_kind kind) {
+            const auto &record = view.uiKit.kit().record();
+            return std::ranges::count_if(record.items(), [kind](const kit::record_item &item) {
+                return item.kind == kind && item.has(kit::item_state_flags::DISABLED);
+            });
+        };
+        CHECK(disabled(kit::widget_kind::CHECKBOX) == 0);
+        CHECK(disabled(kit::widget_kind::NUMBER_FIELD) == 0);
+        view.change("storage", "streamed");
+        view.frame();
+        CHECK(disabled(kit::widget_kind::CHECKBOX) == 2);
+        CHECK(disabled(kit::widget_kind::PROPERTY_ROW) == 4);
+        CHECK(disabled(kit::widget_kind::DROPDOWN) == 1);
+        CHECK(disabled(kit::widget_kind::NUMBER_FIELD) == 1);
+        view.change("storage", "pcm");
+        view.frame();
+        CHECK(disabled(kit::widget_kind::CHECKBOX) == 0);
+        CHECK(disabled(kit::widget_kind::DROPDOWN) == 0);
+        CHECK(disabled(kit::widget_kind::NUMBER_FIELD) == 1);
     }
 
 #endif
+
+    TEST_CASE("asset_properties_panel - Apply imports two waiting rows once and undo restores the sidecar") {
+        properties_view view = {};
+        const auto id = view.add("brick.png");
+        view.panel.show(id, true);
+        view.wait_for("2 x 2");
+        REQUIRE_FALSE(view.shows("Apply"));
+        const auto before = view.meta();
+        auto &context = view.editor.context();
+        (void) view.editor.ok("history.clear");
+        view.editor.clear_events();
+        view.activate("generateMips_value");
+        view.frame();
+        CHECK(view.shows("1 change"));
+        view.change("filter", "point");
+        view.frame();
+        CHECK(view.shows("2 changes"));
+        const auto &record = view.uiKit.kit().record();
+        CHECK(std::ranges::count_if(record.items(), [](const auto &item) {
+            return item.kind == kit::widget_kind::DOT && item.fill == kit::colour_token::ACCENT;
+        }) == 2);
+        CHECK(view.meta() == before);
+        CHECK(context.undo().size() == 0);
+        CHECK_FALSE(view.editor.saw_event("asset.imported"));
+        view.activate("apply_import");
+        CHECK(view.panel.undo_focused(context));
+        view.frame();
+        REQUIRE(view.shows("Importing brick.png..."));
+        CHECK(view.meta() == before);
+        view.frame();
+        auto meta = assets::parse_asset_meta(view.meta());
+        CONJURE_REQUIRE_OK(meta);
+        CHECK_FALSE(meta.value().settings.root()["generateMips"].as_bool(true));
+        CHECK(meta.value().settings.root()["filter"].as_string() == "point");
+        CHECK(view.panel.close_question(context).empty());
+        CHECK(std::ranges::count_if(view.editor.events(), [](const auto &event) {
+            return event.name == "asset.imported";
+        }) == 1);
+        REQUIRE(context.undo().size() == 1);
+        CHECK(context.undo().entries().back()->label == "Change import settings of 'brick.png'");
+        (void) view.editor.ok("history.undo");
+        CHECK(view.meta() == before);
+    }
+
+    TEST_CASE("asset_properties_panel - Use default removes the member only when applied") {
+        properties_view view = {};
+        const auto id = view.add("brick.png");
+        const auto patch = core::json::object({{"generateMips", false}});
+        (void) view.editor.ok("asset.import", core::json::object({{"source", "brick.png"}, {"options", patch}}));
+        const auto before = view.meta();
+        view.panel.show(id, true);
+        view.wait_for("2 x 2");
+        const auto &record = view.uiKit.kit().record();
+        const auto at = CONJURE_REQUIRE_NOT_NULL(record.find("generateMips_value")).bounds.centre();
+        editor_ui_test::right_click_row(at, [&view] { view.frame(); });
+        CHECK(view.shows("Copy setting name"));
+        REQUIRE(view.shows("Use default"));
+        view.activate("default");
+        view.wait_for("1 change");
+        CHECK(view.meta() == before);
+        REQUIRE(view.panel.apply_all(view.editor.context()));
+        const auto meta = assets::parse_asset_meta(view.meta());
+        CONJURE_REQUIRE_OK(meta);
+        CHECK_FALSE(meta.value().settings.root().contains("generateMips"));
+        (void) view.editor.ok("history.undo");
+        CHECK(view.meta() == before);
+    }
+
+    TEST_CASE("asset_properties_panel - hiding before the progress frame leaves the change for a fresh Apply") {
+        properties_view view = {};
+        view.panel.show(view.add("brick.png"), true);
+        view.change("generateMips", false);
+        view.wait_for("1 change");
+        const auto before = view.meta();
+        view.activate("apply_import");
+        view.panel.set_open(false);
+        view.frame();
+        view.panel.set_open(true);
+        view.frame();
+        view.frame();
+        CHECK(view.meta() == before);
+        CHECK(view.shows("1 change"));
+        view.change("generateMips", true);
+        CHECK(view.panel.close_question(view.editor.context()).empty());
+    }
+
+    TEST_CASE("asset_properties_panel - only Revert or matching outside changes clear a file's waiting rows") {
+        properties_view view = {};
+        const auto id = view.add("brick.png");
+        const auto second = view.add("slate.png");
+        auto &context = view.editor.context();
+        view.panel.show(id, true);
+        view.change("wrap", "mirror");
+        view.change("generateMips", false);
+        view.panel.show(second, true);
+        view.change("filter", "point");
+        CHECK(view.panel.close_question(context) == "Import settings of brick.png and 1 more file are not applied");
+        view.panel.show(id, true);
+        view.wait_for("2 changes");
+        const auto options = core::json::object({{"wrap", "mirror"}, {"filter", "point"}});
+        (void) view.editor.ok("asset.import", core::json::object({{"source", "brick.png"}, {"options", options}}));
+        view.wait_for("1 change");
+        CHECK(view.shows("Point"));
+        const auto before = view.meta();
+        view.activate("revert_import");
+        view.frame();
+        CHECK_FALSE(view.shows("Revert"));
+        CHECK(view.meta() == before);
+        CHECK(view.panel.close_question(context) == "Import settings of slate.png are not applied");
+        view.panel.show(second, true);
+        view.wait_for("1 change");
+        view.change("filter", "linear");
+        CHECK(view.panel.close_question(context).empty());
+    }
+
+    TEST_CASE("asset_properties_panel - a failed Apply keeps the current file's pending changes and exact bytes") {
+        properties_view view = {};
+        const auto id = view.add("brick.png");
+        view.panel.show(id, true);
+        view.change("filter", "point");
+        auto &context = view.editor.context();
+        const auto before = view.meta();
+        view.editor.log().allow_errors();
+        CONJURE_REQUIRE_OK(context.filesystem().write_text_file("assets://brick.png", "bad image"));
+        CHECK_FALSE(view.panel.apply_all(context));
+        CHECK(view.meta() == before);
+        CHECK_FALSE(view.panel.close_question(context).empty());
+        view.wait_for("The last import failed");
+        const auto &database = CONJURE_REQUIRE_NOT_NULL(context.asset_database());
+        const auto error = database.last_import(id).failure;
+        REQUIRE_FALSE(error.empty());
+        const auto &record = view.uiKit.kit().record();
+        std::string words = {};
+        for (const auto &item : record.items()) {
+            if (item.kind == kit::widget_kind::LABEL) {
+                words += std::string(record.text_of(item)) + " ";
+            }
+        }
+        CHECK(words.find(error) != std::string::npos);
+        CHECK(view.shows("1 change"));
+        (void) editor_test::write_tiny_png(view.editor.project_directory() / "assets/brick.png");
+        SUBCASE("the next import succeeds outside the panel") {
+            (void) view.editor.ok("asset.reimport", core::json::object({{"asset", id.to_string()}}));
+            view.frame();
+            CHECK_FALSE(view.shows("The last import failed"));
+            CHECK_FALSE(view.panel.close_question(context).empty());
+        }
+        SUBCASE("the next import is Apply") {}
+        REQUIRE(view.panel.apply_all(context));
+        view.wait_for("Point");
+        CHECK_FALSE(view.shows("The last import failed"));
+        CHECK(view.panel.close_question(context).empty());
+    }
+
+    TEST_CASE("asset_properties_panel - Play leaves changes waiting and an Apply survives Stop as one entry") {
+        properties_view view = {};
+        const auto id = view.add("brick.png");
+        view.panel.show(id, true);
+        view.change("generateMips", false);
+        auto &context = view.editor.context();
+        const auto before = view.meta();
+        (void) view.editor.ok("history.clear");
+        (void) view.editor.ok("play.start");
+        CHECK(view.meta() == before);
+        REQUIRE_FALSE(view.panel.close_question(context).empty());
+        REQUIRE(view.panel.apply_all(context));
+        const auto applied = view.meta();
+        CHECK(applied != before);
+        CHECK(context.undo().size() == 0);
+        CHECK(view.editor.ok("play.stop").root()["fileChanges"].as_u64() == 1);
+        CHECK(view.meta() == applied);
+        REQUIRE(context.undo().size() == 1);
+        (void) view.editor.ok("history.undo");
+        CHECK(view.meta() == before);
+    }
 
     TEST_CASE("asset_properties_panel - a failed import explains itself until the next successful import") {
         properties_view view = {};

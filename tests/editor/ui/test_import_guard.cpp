@@ -1,0 +1,278 @@
+#include "conjure/testing/doctest.h"
+
+#include "conjure/testing/log_capture.h"
+#include "editor_test_support.h"
+
+#include "ui/draw_test_support.h"
+#include "ui/panel_test_support.h"
+
+#include "conjure/assets/asset_database.h"
+#include "conjure/core/json/document.h"
+#include "conjure/core/vfs/file_system.h"
+#include "conjure/editor/editor_error.h"
+#include "conjure/editor/kit/kit_context.h"
+#include "conjure/editor/kit/record.h"
+#include "conjure/editor/ui/editor_workspace.h"
+#include "conjure/editor/ui/imgui_frame_scope.h"
+#include "conjure/editor/ui/panels/asset_properties_panel.h"
+#include "conjure/editor/undo_stack.h"
+#include "conjure/engine/application.h"
+
+#include <memory>
+#include <string>
+#include <string_view>
+
+using namespace conjure;
+using namespace conjure::editor;
+using namespace conjure::editor::ui;
+
+namespace {
+    struct import_guard_view {
+        editor_test::headless_editor editor{editor_test::one_worker_options()};
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit{};
+        editor_workspace workspace{};
+
+        void frame() {
+            workspace.update(editor.context());
+            scope.begin_frame();
+            {
+                const editor_test::kit_frame kitFrame(editor.context());
+                workspace.draw(editor.context());
+            }
+            scope.end_frame();
+        }
+
+        asset_properties_panel &stage() {
+            (void) editor_test::write_tiny_png(editor.project_directory() / "assets/brick.png");
+            (void) editor.ok("asset.import", core::json::object({{"source", "brick.png"}}));
+            (void) editor.ok("scene.save");
+            const auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+            const auto id = database.find_by_path("assets://brick.png");
+            REQUIRE(id.has_value());
+            workspace.create_default_panels(editor.context());
+            frame();
+            frame();
+            constexpr std::string_view NAME = asset_properties_panel::REGISTRY_NAME;
+            REQUIRE(workspace.show_panel(NAME));
+            auto &panel = CONJURE_REQUIRE_NOT_NULL(dynamic_cast<asset_properties_panel *>(workspace.find_panel(NAME)));
+            panel.show(*id, true);
+            REQUIRE(panel.stage(editor.context(), "generateMips", core::json::init_value(false).to_document()));
+            return panel;
+        }
+
+        bool shows(std::string_view text) {
+            const auto &record = uiKit.kit().record();
+            for (const auto &item : record.items()) {
+                if (record.text_of(item) == text) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        void press(std::string_view key) {
+            const auto centre = CONJURE_REQUIRE_NOT_NULL(uiKit.kit().record().find(key)).bounds.centre();
+            scope.set_mouse(centre, false);
+            frame();
+            frame();
+            scope.set_mouse(centre, true);
+            frame();
+            scope.set_mouse(centre, false);
+            frame();
+        }
+
+        void answer(std::string_view key) {
+            REQUIRE(workspace.import_question_pending());
+            frame();
+            frame();
+            REQUIRE(shows("Import settings of brick.png are not applied"));
+            press(key);
+        }
+
+        void undo() {
+            editor_ui_test::undo_shortcut([this] { frame(); });
+        }
+    };
+}
+
+TEST_SUITE("editor/ui/import_guard") {
+    TEST_CASE("editor_workspace - closing the window with Properties hidden asks about waiting imports once") {
+        import_guard_view view = {};
+        auto &panel = view.stage();
+        auto &context = view.editor.context();
+        panel.set_open(false);
+        REQUIRE(view.workspace.request_close(context));
+        CHECK_FALSE(view.workspace.unsaved_prompt_pending());
+        CHECK(view.workspace.request_close(context));
+        view.answer("cancel");
+        CHECK_FALSE(view.workspace.import_question_pending());
+        CHECK_FALSE(view.editor.application().is_quit_requested());
+        CHECK_FALSE(panel.close_question(context).empty());
+
+        REQUIRE(view.workspace.request_close(context));
+        view.answer("alternative");
+        CHECK(view.editor.application().is_quit_requested());
+        CHECK(panel.close_question(context).empty());
+    }
+
+    TEST_CASE("editor_workspace - opening another project asks about imports but changing scenes keeps them") {
+        import_guard_view view = {};
+        auto &panel = view.stage();
+        auto &context = view.editor.context();
+        const auto other = view.editor.project_directory() / "other";
+        editor_test::write_project(other, "Other");
+        SUBCASE("already trusted") {
+            view.editor.trust_project(other);
+            CONJURE_REQUIRE_OK(view.workspace.request_open_project(context, other.generic_string()));
+        }
+        SUBCASE("Trust and open asks about imports after trust") {
+            context.set_trust_prompt_enabled(true);
+            CONJURE_REQUIRE_OK(view.workspace.request_open_project(context, other.generic_string()));
+            view.frame();
+            view.frame();
+            REQUIRE(view.shows("Do you trust the authors of this project?"));
+            view.press("confirm");
+            CHECK_FALSE(context.trust_prompt().has_value());
+        }
+        view.answer("cancel");
+        CHECK_FALSE(view.editor.application().has_pending_project_open());
+        view.workspace.request_new_scene(context);
+        CHECK_FALSE(view.workspace.import_question_pending());
+        CHECK(context.scene_path().empty());
+        CHECK_FALSE(panel.close_question(context).empty());
+    }
+
+    TEST_CASE("editor_workspace - a client trust request waits for the whole import close question") {
+        import_guard_view view = {};
+        auto &panel = view.stage();
+        auto &context = view.editor.context();
+        const auto other = view.editor.project_directory() / "downloaded";
+        editor_test::write_project(other, "Downloaded");
+        context.set_trust_prompt_enabled(true);
+        const auto raiseTrust = [&] {
+            const auto args = core::json::object({{"path", other.generic_string()}});
+            REQUIRE(view.editor.fail("project.open", args) == protocol_error_code::PROJECT_NOT_TRUSTED);
+            REQUIRE(context.trust_prompt().has_value());
+        };
+        constexpr std::string_view TRUST = "Do you trust the authors of this project?";
+        SUBCASE("during the import question") {
+            view.workspace.request_quit(context);
+            view.frame();
+            view.frame();
+            raiseTrust();
+            view.frame();
+            view.frame();
+            REQUIRE_FALSE(view.shows(TRUST));
+            view.answer("cancel");
+        }
+        SUBCASE("during Apply before an import that fails") {
+            view.editor.log().allow_errors();
+            CONJURE_REQUIRE_OK(context.filesystem().write_text_file("assets://brick.png", "broken image"));
+            view.workspace.request_quit(context);
+            view.answer("confirm");
+            raiseTrust();
+            view.frame();
+            REQUIRE(view.shows(panel.apply_progress(context)));
+            REQUIRE_FALSE(view.shows(TRUST));
+            view.frame();
+            CHECK_FALSE(view.workspace.import_question_pending());
+        }
+        SUBCASE("after Discard while the scene question or Save scene as holds the quit") {
+            (void) view.editor.ok("scene.new", core::json::object({{"name", "fresh"}}));
+            (void) view.editor.create_entity("Keep this");
+            view.workspace.request_quit(context);
+            view.answer("alternative");
+            REQUIRE(view.workspace.unsaved_prompt_pending());
+            view.frame();
+            view.frame();
+            SUBCASE("scene question") {}
+            SUBCASE("Save scene as") {
+                view.press("confirm");
+                REQUIRE(view.workspace.save_as_pending());
+                view.frame();
+                view.frame();
+            }
+            raiseTrust();
+            view.frame();
+            view.frame();
+            REQUIRE_FALSE(view.shows(TRUST));
+            REQUIRE(view.workspace.unsaved_prompt_pending());
+            view.press("cancel");
+            CHECK(context.scene_dirty());
+        }
+        view.frame();
+        view.frame();
+        REQUIRE(view.shows(TRUST));
+        view.press("cancel");
+        CHECK_FALSE(context.trust_prompt().has_value());
+        CHECK_FALSE(view.editor.application().has_pending_project_open());
+        CHECK_FALSE(view.editor.application().is_quit_requested());
+        CHECK_FALSE(panel.close_question(context).empty());
+    }
+
+    TEST_CASE("editor_workspace - cancelling the scene question keeps the export and the waiting import") {
+        import_guard_view view = {};
+        auto &panel = view.stage();
+        auto &context = view.editor.context();
+        (void) view.editor.create_entity("Unsaved");
+        const auto running = std::make_shared<bool>(false);
+        context.set_export_cancel_flag(running);
+        view.workspace.request_quit(context);
+        REQUIRE(view.workspace.export_question_pending());
+        CONJURE_REQUIRE_OK(view.workspace.resolve_export_question(context, true));
+        view.answer("alternative");
+        REQUIRE(view.workspace.unsaved_prompt_pending());
+        CONJURE_REQUIRE_OK(view.workspace.resolve_unsaved_prompt(context, unsaved_choice::CANCEL));
+        CHECK_FALSE(view.editor.application().is_quit_requested());
+        CHECK_FALSE(*running);
+        CHECK(context.scene_dirty());
+        CHECK_FALSE(panel.close_question(context).empty());
+    }
+
+    TEST_CASE("editor_workspace - Apply names the file before import and quits only on success") {
+        import_guard_view view = {};
+        auto &panel = view.stage();
+        auto &context = view.editor.context();
+        const auto meta = view.editor.project_directory() / "assets/brick.png.meta";
+        const auto original = editor_test::read_text_file(meta);
+        const std::string progress = panel.apply_progress(context);
+        REQUIRE(progress.find("brick.png") != std::string::npos);
+        bool broken = false;
+        SUBCASE("the file imports") {}
+        SUBCASE("the file fails") {
+            broken = true;
+            view.editor.log().allow_errors();
+            CONJURE_REQUIRE_OK(context.filesystem().write_text_file("assets://brick.png", "broken image"));
+        }
+        view.workspace.request_quit(context);
+        view.answer("confirm");
+        view.frame();
+        REQUIRE(view.shows(progress));
+        CHECK_FALSE(view.editor.application().is_quit_requested());
+        CHECK(editor_test::read_text_file(meta) == original);
+        view.frame();
+        CHECK_FALSE(view.workspace.import_question_pending());
+        CHECK(view.editor.application().is_quit_requested() == !broken);
+        CHECK(panel.close_question(context).empty() == !broken);
+        CHECK((editor_test::read_text_file(meta) == original) == broken);
+    }
+
+    TEST_CASE("editor_workspace - Ctrl+Z in Properties takes back its waiting change before scene undo") {
+        import_guard_view view = {};
+        auto &panel = view.stage();
+        auto &context = view.editor.context();
+        (void) view.editor.create_entity("Still here");
+        REQUIRE(view.workspace.show_panel(asset_properties_panel::REGISTRY_NAME));
+        for (int frame = 0; frame < 5; ++frame) {
+            view.frame();
+        }
+        REQUIRE_FALSE(panel.close_question(context).empty());
+        REQUIRE(context.undo().can_undo());
+        view.undo();
+        CHECK(panel.close_question(context).empty());
+        CHECK_FALSE(context.undo().can_redo());
+        view.undo();
+        CHECK(context.undo().can_redo());
+    }
+}

@@ -55,17 +55,18 @@
 // editor.layout.reset rebuild that default.
 //
 // The global shortcuts (Ctrl+Z, Ctrl+Y, Ctrl+S, Ctrl+D, F, F5, Shift+F5) wait while any modal dialog is up.
-// Duplicate and Focus also wait during text input. What stops a running project.export (opening or creating a
-// project, Quit, closing the window) asks about that first: "An export is running. Stop it?". Opening a project,
-// opening a scene, New scene, Quit and closing the window (request_close) ask first while the scene has unsaved changes
+// Duplicate and Focus also wait during text input. Ctrl+Z in Properties undoes the displayed file's waiting
+// edits first. What stops a running project.export (opening or creating a project, Quit, closing the window) asks
+// about that first: "An export is running. Stop it?", then about unapplied import settings. Those actions, opening
+// a scene and New scene ask about unsaved scene changes before going on
 // (Save, Discard, Cancel): "The scene '<path>' has unsaved changes. Do you wish to save before <action>?", where
 // <action> names what asked ("quitting", "loading the new scene", "creating a new scene", "opening another project",
 // "creating a new project"). Every action goes through the command dispatcher as the UI client (client 0); only UI
 // state (which panels are open, the layout, the gizmo tools) is written directly. Main thread only.
 //
 // The project trust question (decision D27: "Do you trust the authors of this project?") is a kit dialog shown while
-// the context's trust_prompt() names a project, over the start screen or the panels; it closes when the person
-// answers it or when somebody else does (a protocol client trusts the project, or it is opened).
+// the context's trust_prompt() names a project, over the start screen or the panels. It waits for an action held
+// by another question or Save scene as, and closes when the person answers it or a client trusts the project.
 //
 // A change of the UI that is too large to undo asks "Continue without undo?" while the context's unrecorded_prompt()
 // names it; nothing was changed when the dialog comes. It opens after the trust question and after a drop's import, and
@@ -166,7 +167,7 @@ namespace conjure::editor::ui {
 
             /// <summary>
             /// What raises the unsaved-changes prompt: an action that replaces the open scene or ends the session, held
-            /// while the prompt asks, and before that while the question about a running export does (ends_engine).
+            /// while the prompt asks, and before that while questions about an export or imports do (ends_engine).
             /// Its question ends with the trigger's own phrase (unsaved_prompt_action, the owner's ruling of
             /// 2026-12-10), whose switch has no default: a trigger added without a phrase does not compile (-Wswitch,
             /// an error with warnings as errors).
@@ -179,6 +180,13 @@ namespace conjure::editor::ui {
                 QUIT                // File > Quit, closing the window (request_close)
             };
 
+            enum class import_step : u8 {
+                ASK = 0,
+                SHOW_PROGRESS,  // one frame naming the file before the synchronous import
+                APPLY,
+                DISCARD         // only once the action succeeds, in case the next question is cancelled
+            };
+
             struct CONJURE_API pending_action {
                 explicit pending_action(pending_kind trigger);
 
@@ -188,6 +196,7 @@ namespace conjure::editor::ui {
                 std::string name = "";                  // CREATE_PROJECT: the project's name
                 bool emptyScene = false;                // retained across the unsaved scene and export prompts
                 bool mayStopExport = false;             // the person chose Stop export
+                import_step imports = import_step::ASK;
                 bool sceneSettled = false;              // the person saved the open scene or chose Discard
             };
 
@@ -212,6 +221,7 @@ namespace conjure::editor::ui {
                 CREATE_PREFAB,
                 UNSAVED_CHANGES,
                 STOP_EXPORT,
+                IMPORT_SETTINGS,
                 ABOUT,
                 UNDO_HISTORY,
                 MESSAGE
@@ -254,7 +264,7 @@ namespace conjure::editor::ui {
             toolbar_panel mToolbar = {};
             status_bar mStatusBar = {};
             start_screen mStartScreen = {};
-            std::optional<pending_action> mPending = std::nullopt;  // what the unsaved or export question holds
+            std::optional<pending_action> mPending = std::nullopt;  // what a scene, export or import question holds
             std::vector<std::string> mSceneList = {};   // project.list_scenes, read when Open scene opens
             std::vector<std::string> mPanelsToHide = {};    // the Window menu's hides, done once the panels drew
             std::vector<std::string> mDroppedFiles = {};    // drop_files(), for the Assets panel at the next draw
@@ -596,17 +606,16 @@ namespace conjure::editor::ui {
 
             /// <summary>
             /// File > Open project and Recent projects: checks the folder (project_flow: a project's folder or its
-            /// project.json), then sends project.open, or first asks while the scene has unsaved changes. An untrusted
-            /// project is then asked about (trust_prompt), and its Trust and open goes through the unsaved-changes
-            /// prompt again (answer_trust_prompt). The check's error (INVALID_ARGUMENT, NOT_FOUND, with a sentence for
-            /// the user), INVALID_STATE while playing or paused, or the command's error.
+            /// project.json). After any trust question it asks about a running export, unapplied import settings and
+            /// unsaved scene changes before sending project.open. The check's error (INVALID_ARGUMENT, NOT_FOUND,
+            /// with a sentence for the user), INVALID_STATE while playing or paused, or the command's error.
             /// </summary>
             [[nodiscard]] core::result<void> request_open_project(editor_context &context, std::string_view folder);
 
             /// <summary>
             /// File > New project: checks the name and the folder to create the project in, then sends project.create
-            /// for <parentFolder>/<name> and project.open, or first asks while the scene has unsaved changes. Fails
-            /// like request_open_project (ALREADY_EXISTS for a folder in the way).
+            /// for <parentFolder>/<name> and project.open after the same questions as request_open_project. Fails like
+            /// request_open_project (ALREADY_EXISTS for a folder in the way).
             /// </summary>
             [[nodiscard]] core::result<void> request_create_project(
               editor_context &context,
@@ -663,16 +672,15 @@ namespace conjure::editor::ui {
             [[nodiscard]] std::string open_assets_folder(editor_context &context);
 
             /// <summary>
-            /// File > Quit: editor.quit, or first the question about a running export and the unsaved-changes prompt
-            /// (also while playing or paused).
+            /// File > Quit: editor.quit, asking first about a running export, unapplied import settings and unsaved
+            /// scene changes (also while playing or paused).
             /// </summary>
             void request_quit(editor_context &context);
 
             /// <summary>
             /// The window was asked to close (its close button, Alt+F4; the UI layer's layer::on_close_request).
-            /// True when the window stays open: an export runs or the scene has unsaved changes, so a question now
-            /// holds a quit, or one of the two or Save scene as is up already and the user answers it first. False when
-            /// nothing needs asking: nothing is done and the caller quits as it would.
+            /// True when a question about an export, import settings or scene changes holds a quit, or a question or
+            /// Save scene as is up already. False when nothing needs asking and the caller can quit as it would.
             /// </summary>
             [[nodiscard]] bool request_close(editor_context &context);
 
@@ -680,7 +688,14 @@ namespace conjure::editor::ui {
             /// True while the unsaved-changes prompt holds an action.
             /// </summary>
             [[nodiscard]] bool unsaved_prompt_pending() const noexcept {
-                return mPending.has_value() && mDialog != dialog_kind::STOP_EXPORT;
+                return mPending.has_value() && !export_question_pending() && !import_question_pending();
+            }
+
+            /// <summary>
+            /// True while a quit or project switch waits for Apply, Discard or Cancel on unapplied import settings.
+            /// </summary>
+            [[nodiscard]] bool import_question_pending() const noexcept {
+                return mPending.has_value() && mDialog == dialog_kind::IMPORT_SETTINGS;
             }
 
             /// <summary>
@@ -691,10 +706,9 @@ namespace conjure::editor::ui {
             }
 
             /// <summary>
-            /// Answers the question about the running export. True goes on with the held action, through the
-            /// unsaved-changes prompt when the scene has unsaved changes; the export ends only when the quit or the
-            /// project switch happens, so Cancel in that prompt leaves it alone. False drops the action. INVALID_STATE
-            /// without the question, else the action's error.
+            /// Answers the question about the running export. True goes on to the import and scene questions if needed.
+            /// The export ends only when the quit or the project switch happens, so Cancel in either question leaves
+            /// it alone. False drops the action. INVALID_STATE without the question, else the action's error.
             /// </summary>
             [[nodiscard]] core::result<void> resolve_export_question(editor_context &context, bool stop);
 
@@ -735,17 +749,17 @@ namespace conjure::editor::ui {
             /// and then opened through project.open, the same two requests a protocol client sends: true when
             /// both were accepted. A project.trust that fails leaves the question open and its error in
             /// trust_prompt_error(); a project.open that fails afterwards (playing, say) is logged like any
-            /// menu command, and the project stays trusted. While editing, the open goes through the
-            /// unsaved-changes prompt as File > Open project does (code sweep F103). With 'trust' while the
-            /// unsaved-changes prompt or Save scene as holds an action (a Quit, say), nothing is recorded, the
-            /// question stays up and trust_prompt_error() asks for that answer first: false. Without 'trust'
+            /// menu command, and the project stays trusted. While editing, the open goes through the same questions
+            /// as File > Open project (code sweep F103). With 'trust' while another question or Save scene as holds
+            /// an action (a Quit, say), nothing is recorded, the question stays up and trust_prompt_error() asks for
+            /// that answer first: false. Without 'trust'
             /// ("Don't open") the question is closed, nothing is recorded and the editor stays as it is: true.
             /// </summary>
             bool answer_trust_prompt(editor_context &context, bool trust);
 
             /// <summary>
             /// The error of the last "Trust and open" whose project.trust failed, or that was refused while the
-            /// unsaved-changes prompt or Save scene as held an action ("" otherwise).
+            /// workspace held an action for a question or Save scene as ("" otherwise).
             /// </summary>
             [[nodiscard]] const std::string &trust_prompt_error() const noexcept {
                 return mTrustPromptError;
@@ -836,6 +850,7 @@ namespace conjure::editor::ui {
             void show_message(std::string message);
             void draw_dialogs(editor_context &context);
             [[nodiscard]] bool draw_dialog_body(editor_context &context, dialog_kind kind);
+            void draw_import_question(editor_context &context, kit::modal_dialog &dialog);
             [[nodiscard]] core::result<void> guard_action(editor_context &context, pending_action action);
             [[nodiscard]] static bool ends_engine(pending_kind trigger) noexcept;
             [[nodiscard]] core::result<void> perform(editor_context &context, const pending_action &action);

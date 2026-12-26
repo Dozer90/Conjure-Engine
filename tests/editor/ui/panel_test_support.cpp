@@ -29,6 +29,29 @@ namespace editor_ui_test {
         scope.end_frame();
     }
 
+    void right_click_row(const conjure::math::vec2 &point, const std::function<void()> &frame) {
+        ImGuiIO &io = ImGui::GetIO();
+        io.AddMousePosEvent(point.x, point.y);
+        frame();
+        io.AddMouseButtonEvent(ImGuiMouseButton_Right, true);
+        frame();
+        io.AddMouseButtonEvent(ImGuiMouseButton_Right, false);
+        frame();
+        frame();
+        io.AddMousePosEvent(-1000.0f, -1000.0f);
+    }
+
+    void undo_shortcut(const std::function<void()> &frame) {
+        ImGuiIO &io = ImGui::GetIO();
+        const auto modifier = io.ConfigMacOSXBehaviors ? ImGuiMod_Super : ImGuiMod_Ctrl;
+        io.AddKeyEvent(modifier, true);
+        io.AddKeyEvent(ImGuiKey_Z, true);
+        frame();
+        io.AddKeyEvent(ImGuiKey_Z, false);
+        io.AddKeyEvent(modifier, false);
+        frame();
+    }
+
     void draw_kit_panel(
       editor_test::headless_editor &editor,
       conjure::editor::ui::editor_panel &panel,

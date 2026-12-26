@@ -55,6 +55,21 @@ class CONJURE_API audio_clip_importer final : public assets::asset_importer
 
 <p><code><a href="clip-import-settings.html">clip_import_settings</a></code>{} as JSON.</p>
 
+#### `describe_cooked` {#function-describe-cooked}
+
+<div class="function-declaration" id="function-describe-cooked-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;std::vector&lt;<a href="../../assets/asset-importer/import-fact.html">assets::import_fact</a>&gt;&gt; describe_cooked(
+    <a href="../../core/vfs/file-system/vfs-file.html">core::vfs::file</a> *file,
+    <a href="../../core/types.html#symbol-u64">u64</a> offset,
+    <a href="../../core/types.html#symbol-u64">u64</a> size) <span class="k">const</span> <span class="k">override</span>;</code></pre></div>
+
+<p>Format, length, memory and storage from the cooked clip header alone.</p>
+
+#### `describe_settings` {#function-describe-settings}
+
+<div class="function-declaration" id="function-describe-settings-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/json/document/json-document.html">core::json::document</a> describe_settings() <span class="k">const</span> <span class="k">override</span>;</code></pre></div>
+
+<p>Clip options in display order, including the optional music or sound distinction.</p>
+
 #### `extensions` {#function-extensions}
 
 <div class="function-declaration" id="function-extensions-1"><pre><code>[[<span class="na">nodiscard</span>]] std::span&lt;<span class="k">const</span> std::string_view&gt; extensions() <span class="k">const</span> <span class="k">noexcept</span> <span class="k">override</span>;</code></pre></div>

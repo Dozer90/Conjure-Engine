@@ -49,6 +49,16 @@ namespace editor_ui_test {
     );
 
     /// <summary>
+    /// Right-click a row and settle its context menu.
+    /// </summary>
+    void right_click_row(const conjure::math::vec2 &point, const std::function<void()> &frame);
+
+    /// <summary>
+    /// Press and release the platform undo shortcut across two frames.
+    /// </summary>
+    void undo_shortcut(const std::function<void()> &frame);
+
+    /// <summary>
     /// The same pinned window inside a kit frame, optionally activating a recorded item by id before the frame.
     /// </summary>
     void draw_kit_panel(

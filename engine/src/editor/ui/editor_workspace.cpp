@@ -426,11 +426,15 @@ namespace conjure::editor::ui {
             return true;
         }
         if (mPending.has_value() || mSaveAsPending) {
-            // The unsaved-changes prompt (or Save scene as) holds another action, such as a Quit: the open would
+            // A question (or Save scene as) holds another action, such as a Quit: the open would
             // take its place and drop it without a word. Nothing is recorded; the trust question stays up.
-            mTrustPromptError = export_question_pending()
-              ? "Answer the question about the export first, or choose Don't open."
-              : "Answer the question about the open scene first, or choose Don't open.";
+            if (export_question_pending()) {
+                mTrustPromptError = "Answer the question about the export first, or choose Don't open.";
+            } else if (import_question_pending()) {
+                mTrustPromptError = "Answer the question about import settings first, or choose Don't open.";
+            } else {
+                mTrustPromptError = "Answer the question about the open scene first, or choose Don't open.";
+            }
             return false;
         }
         const std::string path = support::utf8_from_path(*context.trust_prompt());
@@ -521,9 +525,10 @@ namespace conjure::editor::ui {
     void editor_workspace::draw_trust_prompt(editor_context &context) {
         // A stock ImGui widget in the dialog would show the canary (3.16.7): it is drawn with the kit alone.
         const kit::stock_canary_scope canary;
-        const bool asked = context.trust_prompt().has_value();
-        // Opened at the workspace's own id stack level, the question goes over a dialog that is up (ImGui closes that
-        // one): it is answered first.
+        // Trust and open cannot replace an action already held for an answer (answer_trust_prompt). Opening its
+        // popup at this level would dismiss that action's own question, including Save scene as. A project switch
+        // asks for trust before holding an action, or after releasing it to perform().
+        const bool asked = context.trust_prompt().has_value() && !mPending.has_value() && !mSaveAsPending;
         if (asked && !kit::is_popup_open(TRUST_DIALOG_KEY)) {
             kit::open_popup(TRUST_DIALOG_KEY);
         }
@@ -535,7 +540,7 @@ namespace conjure::editor::ui {
             return;
         }
         if (!asked) {
-            // Answered from elsewhere: a protocol client sent project.trust, or the project was opened.
+            // Answered from elsewhere, or deferred until the held action has its answer.
             dialog.close();
             return;
         }

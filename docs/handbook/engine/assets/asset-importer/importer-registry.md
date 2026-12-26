@@ -47,7 +47,7 @@ class CONJURE_API importer_registry
 <table class="variable-table">
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
-<tr><td>private</td><td><code class="signature">mImporters</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr>std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="asset-importer.html">asset_<wbr>importer</a>&gt;&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mImporters</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr>std::<wbr>shared_<wbr>ptr&lt;<wbr><a href="../../ui/context/ui-context-registration.html">registration</a>&gt;&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Imports<wbr>In<wbr>Flight</code></td><td><code class="signature">std::atomic&lt;<a href="../../core/types.html#symbol-u32">u32</a>&gt;</code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mView</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><span class="k">const</span> <a href="asset-importer.html">asset_<wbr>importer</a> *&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 </tbody>
@@ -66,6 +66,13 @@ class CONJURE_API importer_registry
 #### `end_imports` {#function-end-imports}
 
 <div class="function-declaration" id="function-end-imports-1"><pre><code><span class="k">void</span> end_imports() <span class="k">noexcept</span>;</code></pre></div>
+
+#### `fact_reader` {#function-fact-reader}
+
+<div class="function-declaration" id="function-fact-reader-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../asset-importer.html#symbol-cooked-fact-reader">cooked_fact_reader</a> fact_reader(
+    std::string_view id) <span class="k">const</span>;</code></pre></div>
+
+<p>Main thread. A reader safe to copy into a job, or empty for an unknown importer. Removing the importer or destroying the registry waits only for calls already inside the importer.</p>
 
 #### `find` {#function-find}
 

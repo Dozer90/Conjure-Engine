@@ -1242,6 +1242,7 @@ TEST_SUITE("assets/asset_database") {
         CONJURE_REQUIRE_OK(failed);
         CHECK(failed.value().sourcesFailed == 1);
         const import_diagnostics problem = fixture.database->last_import(body);
+        CHECK(problem.attempt != 0);
         CHECK(problem.failure == "source asked to fail");
         CHECK(problem.warnings.empty());
 
@@ -1249,6 +1250,7 @@ TEST_SUITE("assets/asset_database") {
         CONJURE_REQUIRE_OK(fixture.database->scan());
         CONJURE_REQUIRE_OK(fixture.database->import(std::array{other}, fixture.jobs));
         CHECK(fixture.database->last_import(robot).failure == "source asked to fail");
+        CHECK(fixture.database->last_import(robot).attempt == problem.attempt);
         CHECK(fixture.database->last_import(other).failure.empty());
 
         fixture.write_source("robot.ta", "sub Body\nwarn repaired\nrobot");
@@ -1267,6 +1269,7 @@ TEST_SUITE("assets/asset_database") {
         fixture.write_source("robot.ta", "sub Body\nrobot");
         CONJURE_REQUIRE_OK(fixture.database->import(std::array{robot}, fixture.jobs));
         CHECK(fixture.database->last_import(body).warnings.empty());
+        CHECK(fixture.database->last_import(body).attempt > problem.attempt);
     }
 
     TEST_CASE("asset_database - a cache failure keeps the reason alongside the importer's warnings") {

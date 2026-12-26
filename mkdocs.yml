@@ -321,6 +321,7 @@ nav:
                   - "deferred_import_limits": handbook/engine/assets/asset-database/deferred-import-limits.md
                   - "deferred_import_progress": handbook/engine/assets/asset-database/deferred-import-progress.md
                   - "deleted_source_keeper": handbook/engine/assets/asset-database/deleted-source-keeper.md
+                  - "import_diagnostics": handbook/engine/assets/asset-database/import-diagnostics.md
                   - "import_failure": handbook/engine/assets/asset-database/import-failure.md
                   - "import_report": handbook/engine/assets/asset-database/import-report.md
                   - "scan_report": handbook/engine/assets/asset-database/scan-report.md
@@ -332,6 +333,7 @@ nav:
                   - handbook/engine/assets/asset-importer.md
                   - "asset_importer": handbook/engine/assets/asset-importer/asset-importer.md
                   - "import_context": handbook/engine/assets/asset-importer/import-context.md
+                  - "import_fact": handbook/engine/assets/asset-importer/import-fact.md
                   - "import_output": handbook/engine/assets/asset-importer/import-output.md
                   - "imported_asset": handbook/engine/assets/asset-importer/imported-asset.md
                   - "importer_registry": handbook/engine/assets/asset-importer/importer-registry.md
@@ -1963,6 +1965,10 @@ nav:
                   - "ui::asset_browser_panel::listed_asset": handbook/editor/editor/ui/panels/asset-browser-panel/ui-asset-browser-panel-listed-asset.md
                   - "ui::asset_browser_panel::missing_delete": handbook/editor/editor/ui/panels/asset-browser-panel/ui-asset-browser-panel-missing-delete.md
                   - "ui::asset_browser_panel::worded_title": handbook/editor/editor/ui/panels/asset-browser-panel/ui-asset-browser-panel-worded-title.md
+                  - "ui::properties_request": handbook/editor/editor/ui/panels/asset-browser-panel/ui-properties-request.md
+              - "asset_properties_panel.h":
+                  - handbook/editor/editor/ui/panels/asset-properties-panel.md
+                  - "ui::asset_properties_panel": handbook/editor/editor/ui/panels/asset-properties-panel/ui-asset-properties-panel.md
               - "console_buffer.h":
                   - handbook/editor/editor/console-buffer.md
                   - "console_buffer": handbook/editor/editor/console-buffer/console-buffer.md

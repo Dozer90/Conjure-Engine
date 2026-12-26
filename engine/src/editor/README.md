@@ -722,6 +722,15 @@ retry after one second. The preview uses a separate GPU identity from the Assets
 describes the rows. Help is joined to them in editor core for the panel and `asset.importers`. `asset.info`
 also returns source stamps, last import messages and cooked facts when a worker is available.
 
+Properties keeps one merge patch and local undo history per source uuid, in first-edit order. The sidecar and
+the importer's defaults form the base. Matching outside changes retire waiting rows. Apply names the file for
+a frame, then issues one guarded `asset.import` with the current path, expected uuid and importer. A failure
+keeps the patch and its error through rollback until the next import attempt. The shell reserves the height
+of the Apply and Revert bar below its scrolling child only while it has work. Hiding the tab before progress
+is shown leaves the edits waiting. A project switch or quit asks once before the unsaved-scene question.
+Discard is deferred until departure, so cancelling a subsequent question leaves the waiting edits intact.
+Focused undo takes a local edit first. Applied changes use the usual on-disk undo and Play/Stop path.
+
 The shell after editor UX round 2 (2026-12-09):
 - Title area (the kit menu bar, `editor_workspace_menus.cpp`): the project name, "/", the scene file name and, only
   while that scene has unsaved changes, a 7 px dot in the play tone with the tooltip "Unsaved changes"

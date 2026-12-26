@@ -1,0 +1,156 @@
+---
+kind: class
+---
+
+[Editor](../../../../../editor.md) → [User Interface](../../../../user-interface.md) → [asset_properties_panel.h](../asset-properties-panel.md)
+
+# ui::asset_properties_panel
+<!-- doc-template:type -->
+
+|---|---|
+| Type | Class |
+| Namespace | `conjure::editor::ui` |
+| Include File Path | `engine/include/conjure/editor/ui/panels/asset_properties_panel.h` |
+| Source File Path | `engine/src/editor/ui/panels/asset_properties_panel.cpp` |
+| C++ guides | N/A |
+
+## Syntax
+
+```cpp
+class CONJURE_API asset_properties_panel final : public editor_panel
+```
+
+## Inheritance Hierarchy
+
+
+[`ui::editor_panel`](../../editor-panel/ui-editor-panel.md) → `ui::asset_properties_panel`
+
+## Constructors
+
+<table class="member-table">
+<thead><tr><th>Access</th><th>Signature</th><th>Description</th></tr></thead>
+<tbody>
+<tr><td>public</td><td><code class="signature">asset_properties_panel();</code></td><td></td></tr>
+</tbody>
+</table>
+
+## Destructors
+
+<table class="member-table">
+<thead><tr><th>Access</th><th>Signature</th><th>Description</th></tr></thead>
+<tbody>
+<tr><td>public</td><td><code class="signature">~asset_properties_panel() <span class="k">override</span>;</code></td><td></td></tr>
+</tbody>
+</table>
+
+## Variables
+
+<table class="variable-table">
+<thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
+<tbody>
+<tr><td>private</td><td><code class="signature">mState</code></td><td><code class="signature">std::unique_ptr&lt;<a href="../../../../../engine/core/event/event-state.html">state</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">REGISTRY_<wbr>NAME</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> <span class="k">const</span> <span class="k">char</span> *</code></td><td><code class="signature"><span class="s">"asset_<wbr>properties"</span></code></td><td></td></tr>
+</tbody>
+</table>
+
+## Functions
+
+### Public
+
+#### `apply_all` {#function-apply-all}
+
+<div class="function-declaration" id="function-apply-all-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> apply_all(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
+<p>Apply each waiting file through <code>asset.import</code>. Stop on the first failure and show that source.</p>
+
+#### `apply_progress` {#function-apply-progress}
+
+<div class="function-declaration" id="function-apply-progress-1"><pre><code>[[<span class="na">nodiscard</span>]] std::string apply_progress(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context) <span class="k">const</span>;</code></pre></div>
+
+<p>Name the sources before Apply in the close dialog can hold the main thread.</p>
+
+#### `close_question` {#function-close-question}
+
+<div class="function-declaration" id="function-close-question-1"><pre><code>[[<span class="na">nodiscard</span>]] std::string close_question(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
+<p>The project close question, empty if nothing is waiting after reconciling external edits.</p>
+
+#### `decorate` {#function-decorate}
+
+<div class="function-declaration" id="function-decorate-1"><pre><code><span class="k">void</span> decorate(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <a href="../../../kit/containers/kit-panel-shell.html">kit::panel_shell</a> &amp;shell) <span class="k">override</span>;</code></pre></div>
+
+<p>Fills the body to the edges with the property grid.</p>
+
+#### `discard_all` {#function-discard-all}
+
+<div class="function-declaration" id="function-discard-all-1"><pre><code><span class="k">void</span> discard_all();</code></pre></div>
+
+<p>Drop every waiting edit after the user confirms Discard and the project can close.</p>
+
+#### `draw_contents` {#function-draw-contents}
+
+<div class="function-declaration" id="function-draw-contents-1"><pre><code><span class="k">void</span> draw_contents(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <a href="../../../kit/containers/kit-panel-shell.html">kit::panel_shell</a> &amp;shell) <span class="k">override</span>;</code></pre></div>
+
+<p>Draws the file&#x27;s head, import problems, settings, cooked facts and source details.</p>
+
+#### `locked` {#function-locked}
+
+<div class="function-declaration" id="function-locked-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> locked() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Whether a single click in Assets leaves the shown file alone.</p>
+
+#### `show` {#function-show}
+
+<div class="function-declaration" id="function-show-1"><pre><code><span class="k">void</span> show(
+    <span class="k">const</span> <a href="../../../../../engine/assets/asset-types.html#symbol-asset-id">assets::asset_id</a> &amp;id,
+    <span class="k">bool</span> explicitOpen);</code></pre></div>
+
+<p>Follows a selection while open and unlocked. An explicit request replaces even a locked selection.</p>
+
+#### `shown` {#function-shown}
+
+<div class="function-declaration" id="function-shown-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../../../engine/assets/asset-types.html#symbol-asset-id">assets::asset_id</a> shown() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The displayed file&#x27;s stable identity or the <code>null</code> uuid before a file has been chosen.</p>
+
+#### `skip_contents` {#function-skip-contents}
+
+<div class="function-declaration" id="function-skip-contents-1"><pre><code><span class="k">void</span> skip_contents(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <span class="k">const</span> <a href="../../../kit/containers/kit-panel-shell.html">kit::panel_shell</a> &amp;shell) <span class="k">override</span>;</code></pre></div>
+
+<p>A covered tab relinquishes the undo shortcut.</p>
+
+#### `stage` {#function-stage}
+
+<div class="function-declaration" id="function-stage-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> stage(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    std::string_view key,
+    <span class="k">const</span> <a href="../../../../../engine/core/json/document/json-document.html">core::json::document</a> &amp;value);</code></pre></div>
+
+<p>Stage a setting on the displayed file. A <code>null</code> value requests the importer&#x27;s default. Returns <code>false</code> if the setting or its editable source no longer exists.</p>
+
+#### `undo_focused` {#function-undo-focused}
+
+<div class="function-declaration" id="function-undo-focused-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> undo_focused(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
+<p>Consume the undo shortcut for the focused file&#x27;s last waiting edit, if any.</p>
+
+#### `update` {#function-update}
+
+<div class="function-declaration" id="function-update-1"><pre><code><span class="k">void</span> update(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context) <span class="k">override</span>;</code></pre></div>
+
+<p>Dispatch a requested import after its progress frame, even if the tab has since been covered.</p>
+
+<!-- doc-content:notes:start -->
+
+<!-- doc-content:notes:end -->

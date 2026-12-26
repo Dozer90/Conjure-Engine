@@ -146,6 +146,7 @@ namespace conjure::assets {
     /// Messages from one source's most recent import, without log prefixes. A success has an empty failure.
     /// </summary>
     struct import_diagnostics {
+        u64 attempt = 0;   // changes on every completed import of this source, even with an identical payload
         std::string failure = {};
         std::vector<std::string> warnings = {};
     };
@@ -237,6 +238,7 @@ namespace conjure::assets {
                 asset_record record = {};
                 std::vector<asset_id> dependencies = {};   // sorted, unique
                 std::vector<std::string> sideFiles = {};   // asset paths, primaries only
+                u64 importAttempt = 0;
                 std::shared_ptr<const import_diagnostics> lastImport = {};   // shared with a scan's copy, never saved
                 bool importerSwitched = false;             // meta names another importer; stale until imported
                 bool lostSubAsset = false;                 // a scan or a move found it owed an import; stale until then
