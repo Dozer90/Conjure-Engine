@@ -4509,6 +4509,12 @@ namespace conjure::editor::support {
         return files.edit == nullptr || files.edit->restoreProject;
     }
 
+    void note_script_project_removal(const std::shared_ptr<asset_edit> &edit, bool removed) {
+        if (edit && edit->command == "script.delete") {
+            edit->restoreProject = removed;
+        }
+    }
+
     bool lacks_redo_files(const undo_entry &entry) {
         return std::ranges::any_of(entry.redo, [](const command_request &replay) {
             const auto isEmpty = [](const std::shared_ptr<undo_payload> &payload) {

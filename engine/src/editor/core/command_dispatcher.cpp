@@ -753,6 +753,13 @@ namespace conjure::editor {
                   unchanged,
                 };
             }
+            // Successful history commands discard their fresh inverses. Keep the retained deletion's
+            // ownership current if an IDE kept or moved the project file before this redo.
+            if (!backwards && wrapped.command == "script.delete" && wrapped.args.root()["project"].as_bool() &&
+              response.has_value()) {
+                const bool removed = response->result.root()["projectRemoved"].as_bool();
+                support::note_script_project_removal(request.fileEdit, removed);
+            }
             step.complete(*mContext, request.fileEdit, backwards);
             outRan = true;
             return step_failure{};

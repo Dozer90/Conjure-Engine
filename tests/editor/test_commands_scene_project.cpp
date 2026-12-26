@@ -2762,6 +2762,114 @@ TEST_SUITE("editor/commands_scene_project") {
         CHECK(editor.context().project()->to_json() == before);
     }
 
+    TEST_CASE("regression - #394 a settings edit keeps raw values through saves and history") {
+        std::string_view action = "project.set_settings";
+        SUBCASE("before saving a change") {}
+        SUBCASE("before undo") {
+            action = "history.undo";
+        }
+        SUBCASE("before redo") {
+            action = "history.redo";
+        }
+        for (const f64 frequency : {60.0004, 72.0004}) {
+            CAPTURE(frequency);
+            editor_test::headless_editor editor = {};
+            const auto root = editor.project_directory();
+            const auto file = root / "project.json";
+            const auto width = editor.context().project()->description().window.width;
+            if (action != "project.set_settings") {
+                (void) editor.ok("project.set_settings", window_width_patch(1000));
+            }
+            if (action == "history.redo") {
+                (void) editor.ok("history.undo");
+            }
+            auto outside = editor.context().project()->to_json();
+            REQUIRE(outside.set_pointer("/time/fixed_hz", frequency));
+            REQUIRE(outside.set_pointer("/ui/extra", core::json::object({{"untouched", 73}})));
+            CONJURE_REQUIRE_OK(outside.write_file(file, true));
+            const auto check = [&](u32 expected) {
+                const auto saved = core::json::document::parse_file(file);
+                CONJURE_REQUIRE_OK(saved);
+                CHECK(saved.value().root()["time"]["fixed_hz"].as_f64() == frequency);
+                CHECK(saved.value().root()["ui"]["extra"]["untouched"].as_u64() == 73u);
+                CHECK(saved.value().root()["window"]["width"].as_u64() == expected);
+                const auto disk = engine::project::load(root);
+                CONJURE_REQUIRE_OK(disk);
+                CHECK(disk.value().description().time == editor.context().project()->description().time);
+            };
+            if (action == "project.set_settings") {
+                (void) editor.ok(action, window_width_patch(1000));
+            } else {
+                (void) editor.ok(action);
+            }
+            check(action == "history.undo" ? width : 1000u);
+            (void) editor.ok("project.save");
+            check(action == "history.undo" ? width : 1000u);
+            (void) editor.ok(action == "history.undo" ? "history.redo" : "history.undo");
+            check(action == "history.undo" ? 1000u : width);
+        }
+    }
+
+    TEST_CASE("regression - #394 a refused complete save or history write identifies the setting") {
+        editor_test::headless_editor editor = {};
+        const auto file = editor.project_directory() / "project.json";
+        protocol_response response = {};
+        std::string_view setting = "Name";
+        SUBCASE("the name changed before a complete save") {
+            auto disk = editor.context().project()->to_json();
+            disk.set("name", "Outside");
+            CONJURE_REQUIRE_OK(disk.write_file(file, true));
+            response = editor.send("project.save");
+        }
+        SUBCASE("a width undo cannot replace the file") {
+            (void) editor.ok("project.set_settings", window_width_patch(1000));
+            const editor_test::replace_blocker blocker(file);
+            if (!blocker.active()) {
+                return;
+            }
+            response = editor.send("history.undo");
+            setting = "width";
+        }
+        REQUIRE_FALSE(response.ok);
+        CHECK(response.errorMessage.find("project.json") != std::string::npos);
+        CHECK(response.errorMessage.find(setting) != std::string::npos);
+        CHECK(response.errorMessage.find('\n') == std::string::npos);
+    }
+
+    TEST_CASE("regression - #394 a raw setting cannot be silently replaced or rounded") {
+        editor_test::headless_editor editor = {};
+        const auto file = editor.project_directory() / "project.json";
+        const auto opened = editor.context().project()->to_json();
+        auto disk = opened;
+        SUBCASE("a full replacement would drop an unrecognized field") {
+            REQUIRE(disk.set_pointer("/ui/extra", 41));
+            CONJURE_REQUIRE_OK(disk.write_file(file, true));
+            const auto refused = editor.send("project.set_settings", core::json::object({
+              {"settings", opened}, {"replace", true}
+            }));
+            REQUIRE_FALSE(refused.ok);
+            CHECK(refused.errorMessage.find("extra") != std::string::npos);
+        }
+        SUBCASE("a patch asks to overwrite an unrecognized field") {
+            REQUIRE(disk.set_pointer("/ui/extra", 41));
+            CONJURE_REQUIRE_OK(disk.write_file(file, true));
+            const auto patch = core::json::object({{"ui", core::json::object({{"extra", 42}})}});
+            const auto refused = editor.send("project.set_settings", core::json::object({{"settings", patch}}));
+            REQUIRE_FALSE(refused.ok);
+            CHECK(refused.errorMessage.find("extra") != std::string::npos);
+        }
+        SUBCASE("a rounded value masks an outside change to the same field") {
+            REQUIRE(disk.set_pointer("/time/fixed_hz", 60.0004));
+            CONJURE_REQUIRE_OK(disk.write_file(file, true));
+            const auto patch = core::json::object({{"time", core::json::object({{"fixed_hz", 70}})}});
+            const auto refused = editor.send("project.set_settings", core::json::object({{"settings", patch}}));
+            REQUIRE_FALSE(refused.ok);
+            CHECK(refused.errorMessage.find("project.json") != std::string::npos);
+        }
+        CHECK(editor_test::read_text_file(file) == disk.to_string(true));
+        CHECK(editor.context().project()->to_json() == opened);
+    }
+
     TEST_CASE("project.set_settings - undo restores the original fixed timestep in memory and on disk") {
         editor_test::headless_editor_options options = {};
         options.extraProjectJson = R"("time": {"fixed_hz": 60.0004})";
