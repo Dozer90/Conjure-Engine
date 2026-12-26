@@ -16,6 +16,7 @@
 #include "conjure/assets/asset_ref.h"
 #include "conjure/assets/asset_type_registry.h"
 #include "conjure/assets/assets_error.h"
+#include "conjure/core/error.h"
 #include "conjure/core/hash.h"
 #include "conjure/core/jobs/job_system.h"
 #include "conjure/core/json/value.h"
@@ -1556,7 +1557,7 @@ namespace conjure::editor::support {
             }
             const std::uintmax_t size = std::filesystem::file_size(core::native_path(source), error);
             if (error) {
-                return unusable_path(source, error.message());
+                return unusable_path(source, core::system_error_message(error));
             }
             std::ifstream input(core::native_path(source), std::ios::binary);
             if (!input.is_open()) {

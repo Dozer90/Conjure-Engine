@@ -97,6 +97,7 @@ ui/panels/             one file per panel; toolbar_panel is the fixed strip unde
    read is `IO_ERROR` (`support::unusable_path` for a path on disk, `support::read_failure` for a read through
    the virtual file system; engine `PROJECT_NOT_FOUND` classifies as `PATH_NOT_FOUND`). `ASSET_NOT_FOUND` is an
    asset reference that names no asset (code sweep F656, 04_editor.md D20).
+   Use `core::system_error_message` for native file errors so localised Windows diagnostics reach clients in UTF-8.
 3. The handler returns a `command_outcome`: result, inverse (mandatory for `MUTATES` without `NO_UNDO`;
    `skipRecording` for a run that changed nothing undoable, such as a reimport with unchanged settings),
    an optional normalised replay and a label. The dispatcher records undo, bumps the revision,
@@ -598,10 +599,11 @@ Handbook: `docs/handbook/editor/widget-kit.md` ("Typography", "Icons").
 Scripts lie in the project's assets (`conjure/engine/project_scripts.h`). Earlier editors kept them, `Game.csproj` and
 the build in `<project>/scripts`. `editor_context::look_for_old_scripts` runs when a project has opened: the window asks
 (`script_move_prompt`, drawn by the workspace), and a run without a person logs one warning. `project.move_scripts` is
-the only code that moves them. `src/editor/core/script_move.{h,cpp}` first plans the whole move and refuses it before the
-first write; a file that fails later takes the earlier ones back. `Game.csproj` goes last, so a move that was cut off is
-offered again and goes on. The undo step carries a hash of every file and leaves one that changed since where it is. The
-redo step carries them as well: it repeats the same move or refuses, since its undo knows no other files.
+the only code that moves them. The first move checks the script assembly in project.json against the opened value,
+so an outside edit cannot redirect the migration. `src/editor/core/script_move.{h,cpp}` plans the whole move and can
+refuse it before the first write. A file that fails later takes the earlier ones back. `Game.csproj` goes last, so a
+move that was cut off is offered again. Undo checks each hash and leaves an externally changed file in place.
+Redo repeats the same move or refuses, since its undo knows no other files.
 
 ## Imports the start puts off
 

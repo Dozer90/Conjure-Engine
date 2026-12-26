@@ -8,6 +8,7 @@
 #include "conjure/assets/asset_meta.h"
 #include "conjure/core/assert.h"
 #include "conjure/core/dynamic_library.h"
+#include "conjure/core/error.h"
 #include "conjure/core/json/writer.h"
 #include "conjure/core/native_path.h"
 #include "conjure/core/string_utils.h"
@@ -72,7 +73,9 @@ namespace conjure::editor::support {
         // file_type::none: status() itself failed for a reason other than "not found", and that reason says more
         // than the caller's.
         if (status.type() == std::filesystem::file_type::none && error) {
-            return io_error(std::format("cannot read '{}': {}", path.generic_string(), error.message()));
+            return io_error(std::format(
+              "cannot read '{}': {}", path.generic_string(), core::system_error_message(error)
+            ));
         }
         if (reason.empty()) {
             return io_error(std::format("cannot read '{}'", path.generic_string()));

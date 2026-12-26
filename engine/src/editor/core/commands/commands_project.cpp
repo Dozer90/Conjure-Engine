@@ -878,17 +878,40 @@ namespace conjure::editor::support {
         /// names none there. Edited as a document, so the keys this editor does not know stay.
         /// </summary>
         [[nodiscard]] core::result<std::optional<script_move_file>> move_assembly_setting(
-          const script_project &project
+          const script_project &project,
+          bool replay
         ) {
             constexpr std::string_view OLD_OUTPUT = "scripts/bin/";
-            const std::string assembly = shown_path(
-              project.project->description().scripting.gameAssembly.lexically_normal()
-            );
-            if (!assembly.starts_with(OLD_OUTPUT)) {
+            const auto &opened = project.project->description().scripting.gameAssembly;
+            const std::string assembly = shown_path(opened.lexically_normal());
+            if (replay && !assembly.starts_with(OLD_OUTPUT)) {
                 return std::optional<script_move_file>();
             }
-            CONJURE_TRY_ASSIGN(const std::optional<std::string> text, read_file_if_there(project.project->file_path()));
-            core::result<core::json::document> settings = core::json::document::parse(text.value_or(""));
+            const auto kind = core::vfs::native_kind_of(project.project->file_path());
+            if (!kind.has_value() || kind.value() != core::vfs::native_entry_kind::REGULAR_FILE) {
+                return io_error("Nothing was moved. Cannot read project.json to check the script assembly.");
+            }
+            const auto read = read_file_if_there(project.project->file_path());
+            if (!read.has_value() || !read.value().has_value()) {
+                return io_error("Nothing was moved. Cannot read project.json to check the script assembly.");
+            }
+            const std::string &text = *read.value();
+            if (!replay) {
+                // Redo checks the recorded files and hashes. The first move has only the opened assembly.
+                const auto disk = engine::project::parse(text, project.root, engine::project_parse_warnings::QUIET);
+                if (!disk.has_value()) {
+                    return io_error("Nothing was moved. Cannot read project.json to check the script assembly.");
+                }
+                if (disk.value().description().scripting.gameAssembly != opened) {
+                    return invalid_args(
+                      "Nothing was moved. The script assembly in project.json changed outside Conjure."
+                    );
+                }
+                if (!assembly.starts_with(OLD_OUTPUT)) {
+                    return std::optional<script_move_file>();
+                }
+            }
+            core::result<core::json::document> settings = core::json::document::parse(text);
             if (!settings.has_value()) {
                 return io_error(std::format("cannot read project.json: {}", settings.get_error().message()));
             }
@@ -1163,7 +1186,8 @@ namespace conjure::editor::support {
                 }
                 return core::make_error(protocol_error_code::PATH_NOT_FOUND, std::move(message));
             }
-            core::result<std::optional<script_move_file>> settings = move_assembly_setting(project);
+            core::result<std::optional<script_move_file>> settings =
+              move_assembly_setting(project, invocation.takingBack);
             if (!settings.has_value()) {
                 tell_history(invocation, true);
                 return settings.get_error();
