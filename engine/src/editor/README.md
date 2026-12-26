@@ -127,7 +127,8 @@ ui/panels/             one file per panel; toolbar_panel is the fixed strip unde
    files separately from sidecars. References to a missing source, a part or a linked asset still count
    even when no source bytes travel. A registered file link has only its asset row. Confirmation and Redo
    compare sorted names, kinds, sizes and uses. Only confirmation compares file write times.
-   A missing source in use sets `missingInUse`. Links move without their targets. An open scene or
+   A missing source in use sets `missingInUse`. Links move without their targets. Preview refuses
+   a detectable mount below the trusted root, above or inside the selected folder. An open scene or
    pending import settings in Properties block removal of their parent folders. The tree, List and
    Tiles send the same preview on Del or Delete. The dry command writes nothing. Before offering Undo
    and again on first execution, the editor checks that it can create and remove an empty directory
