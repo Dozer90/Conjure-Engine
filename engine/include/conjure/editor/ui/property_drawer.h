@@ -57,7 +57,8 @@
 // A row or group with a name in its component also has a menu for its value (property_values): Reset to default, Copy
 // value and Paste value (Shift + right click and Shift + click on the row do the last two), and the forms its type has
 // besides the one shown: a rotation as its angles or as its quaternion, X Y Z W. A paste is an edit like a typed one,
-// of JSON the field takes; one that does not fit changes nothing.
+// of JSON the field takes; one that does not fit changes nothing. The label of a row or group whose value Reset to
+// default would change takes the text colour (kit::row_marks::differs).
 //
 // A module's drawer (kit_drawer_desc, 04b 3.16.9) draws the values of one reflected type: given the module consumer
 // (set_module_drawers), the path-aware draw shows a struct member or a list's struct element of a type an attached

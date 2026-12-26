@@ -1431,6 +1431,7 @@ namespace conjure::editor::ui {
             props.valuesHint = held.has_value() && held->missing ? MISSING_ASSET_HINT : std::string_view();
         }
         props.marks = marks.marks;
+        props.marks.differs = marks.marks.differs || (walk != nullptr && walk->resets(value.root(), context.readOnly));
         props.pinLabel = marks.pinLabel;
         props.changeLabel = marks.changeLabel;
         props.lines = value_lines(kind, context.field);
@@ -1733,6 +1734,7 @@ namespace conjure::editor::ui {
     ) const {
         const property_field_marks marks = walk.marks_of(field, true);
         props.marks = marks.marks;
+        props.marks.differs = marks.marks.differs || walk.resets(value.root(), readOnly);
         props.pinLabel = marks.pinLabel;
         props.changeLabel = marks.changeLabel;
         props.valueClicks = true;

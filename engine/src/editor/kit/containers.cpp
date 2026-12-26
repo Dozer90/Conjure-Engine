@@ -2144,8 +2144,9 @@ namespace conjure::editor::kit {
 
         /// <summary>
         /// The ink of a row's or group row's label (3.16.12, editor UX round 2 item 14b): persist while its status
-        /// column shows a pin, muted otherwise; on a reveal's band ('lit') text, and a pinned label keeps persist there
-        /// only where persist reads on persistSoft at MIN_TEXT_CONTRAST; disabled text in a disabled scope.
+        /// column shows a pin, else text where the value is not its default, muted otherwise; on a reveal's band
+        /// ('lit') text, and a pinned label keeps persist there only where persist reads on persistSoft at
+        /// MIN_TEXT_CONTRAST; disabled text in a disabled scope.
         /// </summary>
         [[nodiscard]] colour_token row_label_ink(
           const row_marks &marks,
@@ -2163,7 +2164,7 @@ namespace conjure::editor::kit {
                 );
                 return lit && onBand < MIN_TEXT_CONTRAST ? colour_token::BODY_TEXT : colour_token::PERSIST;
             }
-            return lit ? colour_token::BODY_TEXT : colour_token::MUTED;
+            return lit || marks.differs ? colour_token::BODY_TEXT : colour_token::MUTED;
         }
 
         /// <summary>

@@ -2456,11 +2456,14 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         capture_clipboard();
         const kit::widget_kind row = kit::widget_kind::PROPERTY_ROW;
         constexpr std::string_view STEPS = "/scripts/0/fields/Steps";
+        REQUIRE(row_in(SCRIPT_SECTION, STEPS) != nullptr);
+        CHECK(row_in(SCRIPT_SECTION, STEPS)->text == kit::colour_token::BODY_TEXT);
         open_field_menu(editor, panel, scope, SCRIPT_SECTION, row, STEPS);
         REQUIRE(can_choose(RESET_VALUE_ITEM));
         click_menu_item(editor, panel, scope, RESET_VALUE_ITEM);
         CHECK_FALSE(own_fields(editor, guid).root().contains("Steps"));
         CHECK(own_fields(editor, guid).root()["Title"].as_string() == "Mine");
+        CHECK(row_in(SCRIPT_SECTION, STEPS)->text == kit::colour_token::MUTED);
         open_field_menu(editor, panel, scope, SCRIPT_SECTION, row, STEPS);
         CHECK_FALSE(can_choose(RESET_VALUE_ITEM));
         close_menu(editor, panel, scope);
@@ -5679,6 +5682,72 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
             draw(editor, panel, scope);
             draw(editor, panel, scope);
         }
+    }
+
+    TEST_CASE("inspector_panel - #430 a label lights up while its value is not the default, a group's with one inside "
+      "it, a pinned one stays in its own colour") {
+        editor_test::headless_editor editor = {};
+        register_mixer(editor);
+        const std::string guid = editor.create_entity("Mixer");
+        (void) editor.ok("component.add", core::json::object({{"entity", guid}, {"type", std::string(MIXER)}}));
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        panel.set_advanced(true);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        activate(editor, panel, scope, in_section(MIXER, kit::widget_kind::PROPERTY_GROUP, "/stages")->id);
+        const kit::widget_kind row = kit::widget_kind::PROPERTY_ROW;
+        const kit::widget_kind group = kit::widget_kind::PROPERTY_GROUP;
+        const auto ink = [](std::string_view section, kit::widget_kind kind, std::string_view key) {
+            const kit::record_item *item = in_section(section, kind, key);
+            REQUIRE_MESSAGE(item != nullptr, key);
+            return item->text;
+        };
+        const auto set = [&](std::string_view path, const core::json::document &value) {
+            (void) editor.ok("component.set", core::json::object({{"entity", guid}, {"path", path}, {"value", value}}));
+            draw(editor, panel, scope);
+            draw(editor, panel, scope);
+        };
+        for (const std::string_view key : {"/volume", "/stages/1/high", "/stages/0/high"}) {
+            CAPTURE(key);
+            CHECK(ink(MIXER, row, key) == kit::colour_token::MUTED);
+        }
+        CHECK(ink(MIXER, group, "/stages") == kit::colour_token::MUTED);
+        CHECK(ink(TRANSFORM, row, "/scale") == kit::colour_token::MUTED);
+        CHECK(ink(ENTITY_SECTION, row, inspector_panel::LAYER_KEY) == kit::colour_token::MUTED);
+        set(std::string(MIXER) + ".stages[1].high", core::json::document::parse("8").value());
+        CHECK(ink(MIXER, row, "/stages/1/high") == kit::colour_token::BODY_TEXT);
+        CHECK(ink(MIXER, group, "/stages/1") == kit::colour_token::BODY_TEXT);
+        CHECK(ink(MIXER, group, "/stages") == kit::colour_token::BODY_TEXT);
+        CHECK(ink(MIXER, group, "/stages/0") == kit::colour_token::MUTED);
+        CHECK(ink(MIXER, row, "/volume") == kit::colour_token::MUTED);
+        set("transform.scale", core::json::array({2.0f, 1.0f, 1.0f}));
+        CHECK(ink(TRANSFORM, row, "/scale") == kit::colour_token::BODY_TEXT);
+        (void) editor.ok("component.add", core::json::object({
+          {"entity", guid},
+          {"type", "layer"},
+          {"value", core::json::object({{"index", 2}})},
+        }));
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        CHECK(ink(ENTITY_SECTION, row, inspector_panel::LAYER_KEY) == kit::colour_token::BODY_TEXT);
+        // No default is known for the guid, which nobody edits.
+        CHECK(ink(ENTITY_SECTION, row, inspector_panel::GUID_KEY) == kit::colour_token::MUTED);
+        // The value back at its default by hand: grey again.
+        set("transform.scale", core::json::array({1.0f, 1.0f, 1.0f}));
+        CHECK(ink(TRANSFORM, row, "/scale") == kit::colour_token::MUTED);
+        set("transform.scale", core::json::array({2.0f, 1.0f, 1.0f}));
+        (void) editor.ok("play.start");
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        CHECK(ink(TRANSFORM, row, "/scale") == kit::colour_token::BODY_TEXT);
+        alt_click_row(editor, panel, scope, TRANSFORM, "/scale");
+        draw(editor, panel, scope);
+        CHECK(ink(TRANSFORM, row, "/scale") == kit::colour_token::PERSIST);
+        (void) editor.ok("play.stop");
     }
 
     TEST_CASE("inspector_panel - #430 a paste that does not fit changes nothing, and the clipboard is read only for a "
