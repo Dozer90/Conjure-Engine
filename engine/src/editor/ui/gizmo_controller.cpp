@@ -4,7 +4,9 @@
 #include "editor/ui/ui_common.h"
 
 #include "conjure/editor/editor_camera.h"
+#include "conjure/editor/kit/input.h"
 #include "conjure/editor/kit/kit_context.h"
+#include "conjure/editor/kit/popups.h"
 #include "conjure/editor/kit/tokens.h"
 #include "conjure/editor/log_category.h"
 #include "conjure/editor/persist_list.h"
@@ -293,6 +295,12 @@ namespace conjure::editor::ui {
         } else if (operation == gizmo_operation::SCALE) {
             snap = {mSnapScale, mSnapScale, mSnapScale};
         }
+        // ImGuizmo starts a drag on the press. Paint through a popup as usual but withhold its
+        // dismissing press, without disabling a drag that already owns the pointer.
+        const bool dismissing = !mDragging && kit::any_popup_open() && kit::mouse_clicked(kit::mouse_button::LEFT);
+        if (dismissing) {
+            ImGuizmo::Enable(false);
+        }
         const bool manipulated = ImGuizmo::Manipulate(
           &view[0][0],
           &projection[0][0],
@@ -302,6 +310,9 @@ namespace conjure::editor::ui {
           &delta[0][0],
           mUseSnap ? snap.data() : nullptr
         );
+        if (dismissing) {
+            ImGuizmo::Enable(true);
+        }
         mOverHandle = ImGuizmo::IsOver();
         const bool inUse = ImGuizmo::IsUsing();
         if (inUse && !mDragging) {

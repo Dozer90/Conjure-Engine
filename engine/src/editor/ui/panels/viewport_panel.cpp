@@ -856,7 +856,7 @@ namespace conjure::editor::ui {
         // input surface below leaves the mouse to it while the cursor is over a handle.
         // A click that dismisses the menu cannot also start a drag or a pick behind it.
         const bool menuWasOpen = mMenuOpen;
-        const bool gizmoUsed = !menuWasOpen && draw_gizmo(context);
+        const bool gizmoUsed = draw_gizmo(context);
         // A camera drag keeps the surface: a handle it passes over cannot take the left button meanwhile.
         const bool cameraDragging = mCameraDrag != camera_drag::NONE;
         const bool gizmoOwnsCursor = mGizmo.is_over() && !mGizmo.is_dragging() && !mSurfaceActive && !cameraDragging;
@@ -1699,9 +1699,15 @@ namespace conjure::editor::ui {
             mRightPress.reset();
             return std::nullopt;
         }
-        if (!mMenuOpen && mCameraDrag == camera_drag::RIGHT_BUTTON && kit::mouse_clicked(RIGHT)) {
+        // A non-modal popup can block the surface for the press frame. Remember the point, but
+        // require the picture to take the pointer after dismissal before picking or looking around.
+        const bool behindPopup = kit::any_popup_open() && (!mMenuOpen || context.moment() == mMenuMoment) &&
+          kit::rect::at(mRectMin, mRectSize).contains(*mouse);
+        if (kit::mouse_clicked(RIGHT) && (mCameraDrag == camera_drag::RIGHT_BUTTON || behindPopup)) {
             mRightPress = mouse;
             mMenuMoment = context.moment();
+        } else if (kit::any_popup_open()) {
+            mRightPress.reset();
         }
         if (!mRightPress.has_value()) {
             return std::nullopt;
@@ -1791,7 +1797,10 @@ namespace conjure::editor::ui {
             mCameraDrag = camera_drag::NONE;
         }
         if (mCameraDrag == camera_drag::NONE && hovered) {
-            if (kit::mouse_clicked(kit::mouse_button::RIGHT)) {
+            const bool afterMenu = mRightPress.has_value() && context.moment() == mMenuMoment &&
+              kit::mouse_down(kit::mouse_button::RIGHT) && !kit::any_popup_open() &&
+              !kit::application_focus_lost() && !kit::key_pressed(platform::key::ESCAPE) && mBox == nullptr;
+            if (kit::mouse_clicked(kit::mouse_button::RIGHT) || afterMenu) {
                 mCameraDrag = camera_drag::RIGHT_BUTTON;
             } else if (kit::mouse_clicked(kit::mouse_button::MIDDLE)) {
                 mCameraDrag = camera_drag::MIDDLE_BUTTON;
