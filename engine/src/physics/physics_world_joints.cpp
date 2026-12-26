@@ -307,19 +307,81 @@ std::optional<joint_placement> physics_world::joint_pose(ecs::entity holder) con
 }
 
 bool joint::valid() const noexcept {
+    return validation_error() == nullptr;
+}
+
+const char *joint::validation_error() const noexcept {
+    if (toWorld && !other.is_null()) {
+        return "Clear Other before turning on To World.";
+    }
+    if (body > joint_body::PARENT) {
+        return "Choose Self or Parent for Body.";
+    }
+    if (kind > joint_kind::DISTANCE) {
+        return "Choose Hinge, Slider, Fixed, or Distance for Kind.";
+    }
+    if (drive > joint_drive::SPEED) {
+        return "Choose Off, Spring, or Speed for Drive.";
+    }
     const auto squared = glm::dot(axis, axis);
-    return (!toWorld || other.is_null()) && body <= joint_body::PARENT &&
-      squared >= 1.0e-10f && squared <= 1.0e10f && glm::length(anchor) <= 1.0e5f &&
-      minimumAngle >= -3.14159265f && minimumAngle <= 0.0f && maximumAngle >= 0.0f &&
-      maximumAngle <= 3.14159265f && minimumAngle < maximumAngle &&
-      frequency >= 0.01f && frequency <= 1000.0f && damping >= 0.0f && damping <= 100.0f &&
-      minimumTravel >= -1.0e5f && minimumTravel <= 0.0f && maximumTravel >= 0.0f &&
-      maximumTravel <= 1.0e5f && minimumTravel < maximumTravel &&
-      std::abs(speed) <= 1.0e4f && std::abs(angularSpeed) <= 1.0e4f &&
-      maxForce >= 0.0f && maxForce <= 1.0e10f && drive <= joint_drive::SPEED && kind <= joint_kind::DISTANCE &&
-      minimumLength >= 0.0f && maximumLength > 0.0f && maximumLength <= 1.0e5f && minimumLength <= maximumLength &&
-      (!spring || minimumLength == maximumLength) &&
-      glm::length(otherAnchor) <= 1.0e5f && glm::length(worldOffset) <= 1.0e5f;
+    if (!(squared >= 1.0e-10f && squared <= 1.0e10f)) {
+        return "Give Axis a vector with a length between 0.00001 and 100000.";
+    }
+    if (!(glm::length(anchor) <= 1.0e5f)) {
+        return "Keep Anchor within 100000 metres of the local origin.";
+    }
+    if (!(minimumAngle >= -3.14159265f && minimumAngle <= 0.0f)) {
+        return "Minimum Angle must be between -180 and 0 degrees.";
+    }
+    if (!(maximumAngle >= 0.0f && maximumAngle <= 3.14159265f)) {
+        return "Maximum Angle must be between 0 and 180 degrees.";
+    }
+    if (minimumAngle >= maximumAngle) {
+        return "Minimum Angle must be below Maximum Angle.";
+    }
+    if (!(frequency >= 0.01f && frequency <= 1000.0f)) {
+        return "Frequency must be between 0.01 and 1000 hertz.";
+    }
+    if (!(damping >= 0.0f && damping <= 100.0f)) {
+        return "Damping must be between 0 and 100.";
+    }
+    if (!(minimumTravel >= -1.0e5f && minimumTravel <= 0.0f)) {
+        return "Minimum Travel must be between -100000 and 0 metres.";
+    }
+    if (!(maximumTravel >= 0.0f && maximumTravel <= 1.0e5f)) {
+        return "Maximum Travel must be between 0 and 100000 metres.";
+    }
+    if (minimumTravel >= maximumTravel) {
+        return "Minimum Travel must be below Maximum Travel.";
+    }
+    if (!(std::abs(speed) <= 1.0e4f)) {
+        return "Keep Speed within 10000 metres per second in either direction.";
+    }
+    if (!(std::abs(angularSpeed) <= 1.0e4f)) {
+        return "Keep Angular Speed within 572957 degrees per second in either direction.";
+    }
+    if (!(maxForce >= 0.0f && maxForce <= 1.0e10f)) {
+        return "Max Force must be between 0 and 10000000000.";
+    }
+    if (!(minimumLength >= 0.0f)) {
+        return "Minimum Length must be zero or greater.";
+    }
+    if (!(maximumLength > 0.0f && maximumLength <= 1.0e5f)) {
+        return "Maximum Length must be positive and at most 100000 metres.";
+    }
+    if (minimumLength > maximumLength) {
+        return "Minimum Length must not be above Maximum Length.";
+    }
+    if (spring && minimumLength != maximumLength) {
+        return "Spring needs equal values for Minimum Length and Maximum Length.";
+    }
+    if (!(glm::length(otherAnchor) <= 1.0e5f)) {
+        return "Keep Other Anchor within 100000 metres of the other body's origin.";
+    }
+    if (!(glm::length(worldOffset) <= 1.0e5f)) {
+        return "Keep World Offset within 100000 metres of the starting pivot.";
+    }
+    return nullptr;
 }
 
 void physics_world::state::track_joint(ecs::entity holder, bool switchedOff) {

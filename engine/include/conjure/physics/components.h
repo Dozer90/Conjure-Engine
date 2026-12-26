@@ -137,6 +137,11 @@ namespace conjure::physics {
         [[nodiscard]] bool valid() const noexcept;
 
         /// <summary>
+        /// The first rule the settings break, or null when the joint is valid.
+        /// </summary>
+        [[nodiscard]] const char *validation_error() const noexcept;
+
+        /// <summary>
         /// Local unit vector perpendicular to a valid axis, shared by preview and simulation.
         /// </summary>
         [[nodiscard]] math::vec3 local_normal() const noexcept;

@@ -183,6 +183,29 @@ TEST_SUITE("editor/commands_component") {
         check(false, true);
     }
 
+    TEST_CASE("component.set - joint refusals explain the rule that the edit broke") {
+        editor_test::headless_editor editor = {};
+        const auto door = editor.create_entity("Door");
+        const auto frame = editor.create_entity("Frame");
+        (void) editor.ok("component.add", core::json::object({
+          {"entity", door}, {"type", "joint"}, {"value", core::json::object({{"other", frame}})},
+        }));
+        const auto refuse = [&](std::string_view path, const auto &value, std::string_view rule) {
+            const auto result = editor.send("component.set", core::json::object({
+              {"entity", door}, {"path", path}, {"value", value},
+            }));
+            REQUIRE(result.errorCode == protocol_error_code::INVALID_ARGS);
+            CAPTURE(result.errorMessage);
+            CHECK(result.errorMessage.find(rule) != std::string::npos);
+        };
+        refuse("joint.toWorld", true, "Other");
+        refuse("joint.minimumLength", 3.0, "Minimum Length");
+        refuse("joint.spring", true, "Spring");
+        refuse("joint.axis", core::json::array({0, 0, 0}), "Axis");
+        refuse("joint.minimumAngle", 0.25, "Minimum Angle");
+        refuse("joint.frequency", 0.0, "Frequency");
+    }
+
     TEST_CASE("component.set - joints reject bad axes and stops without undoing a good edit") {
         editor_test::headless_editor editor = {};
         const auto door = editor.create_entity("Door");

@@ -601,11 +601,12 @@ namespace conjure::editor::access {
 #if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
             if (source != write_source::SNAPSHOT && info.name == core::string_id("conjure.physics.joint")) {
                 auto candidate = *std::as_const(world).get<physics::joint>(entity);
-                if (!ecs::read_component_json(info, &candidate, internal.root()).has_value() || !candidate.valid()) {
-                    return core::make_error(
-                      protocol_error_code::INVALID_ARGS,
-                      "Invalid joint. Use a nonzero axis, stops around zero, and valid drive settings."
-                    );
+                const auto read = ecs::read_component_json(info, &candidate, internal.root());
+                if (!read.has_value()) {
+                    return core::make_error(protocol_error_code::INVALID_ARGS, read.get_error().message());
+                }
+                if (const char *rule = candidate.validation_error()) {
+                    return core::make_error(protocol_error_code::INVALID_ARGS, rule);
                 }
             }
 #endif
