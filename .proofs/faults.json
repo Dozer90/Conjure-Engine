@@ -1,0 +1,1754 @@
+[
+[
+"46a.435.default",
+"engine/include/conjure/editor/user_settings.h",
+"bool matchGameExposure = true;",
+"bool matchGameExposure = false;"
+],
+[
+"55.1.ordinary",
+"engine/src/assets/asset_cooker.cpp",
+"!startingAsset(record)) {",
+"!record.relativePath.empty()) {"
+],
+[
+"55.1.all",
+"engine/src/assets/asset_cooker.cpp",
+"if (!named && !underRoot && (startingAsset(record) || is_under_any(path, settings.skipPrefixes))) {",
+"if (!named && !underRoot && (is_under_any(path, settings.skipPrefixes))) {"
+],
+[
+"55.1.sky-prefix",
+"engine/src/assets/asset_cooker.cpp",
+"record.relativePath.starts_with(\"skies/\")",
+"record.relativePath.starts_with(\"sky/\")"
+],
+[
+"55.1.shape-prefix",
+"engine/src/assets/asset_cooker.cpp",
+"record.relativePath.starts_with(\"shapes/\")",
+"record.relativePath.starts_with(\"shape/\")"
+],
+[
+"55.1.root-prefix",
+"engine/src/assets/asset_cooker.cpp",
+"if (is_named(settings, record.id) || !is_under_any(path_of(record), settings.rootPrefixes)) {",
+"if (startingAsset(record) || is_named(settings, record.id) || !is_under_any(path_of(record), settings.rootPrefixes)) {"
+],
+[
+"55.1.always-include",
+"engine/src/assets/asset_cooker.cpp",
+"const bool named = is_named(settings, record.id);",
+"const bool named = std::ranges::find(settings.roots, record.id) != settings.roots.end();"
+],
+[
+"55.1.explicit",
+"engine/src/assets/asset_cooker.cpp",
+"roots.insert(roots.end(), settings.roots.begin(), settings.roots.end());",
+"roots.reserve(settings.roots.size());"
+],
+[
+"55.2.plain-position",
+"engine/src/editor/core/commands/commands_entity.cpp",
+"} else if (args.contains(\"position\")) {",
+"} else if (args.contains(\"unusedPosition\")) {"
+],
+[
+"55.2.expanded",
+"engine/src/editor/core/commands/commands_entity.cpp",
+"replay.args = args.is_valid() ? core::json::document::from_value(\n              args",
+"replay.args = args.is_valid() ? core::json::document::from_value(\n              invocation.args"
+],
+[
+"55.2.history",
+"engine/src/editor/core/commands/commands_entity.cpp",
+"outcome.inverse = command_inverse{\"entity.destroy\", core::json::object({{\"entity\", guid}})};\n            command_request replay = {};\n            replay.name = \"entity.create\";",
+"outcome.inverse = command_inverse{\"entity.rename\", core::json::object({{\"entity\", guid}, {\"name\", \"Kept\"}})};\n            command_request replay = {};\n            replay.name = \"entity.create\";"
+],
+[
+"55.2.replay-id",
+"engine/src/editor/core/commands/commands_entity.cpp",
+"replay.args.set(\"guid\", guid);\n            // The redo applies the values given, never a new seed.",
+"if (!invocation.args.contains(\"kind\")) {\n                replay.args.set(\"guid\", guid);\n            }\n            // The redo applies the values given, never a new seed."
+],
+[
+"55.3.omission",
+"engine/src/editor/core/commands/commands_project.cpp",
+"const auto choice = invocation.args[\"scene\"];",
+"const auto choice = invocation.args.contains(\"scene\") ? invocation.args[\"scene\"] : invocation.args[\"name\"];"
+],
+[
+"55.3.empty",
+"engine/src/editor/core/commands/commands_project.cpp",
+"const bool simple = choice.as_string() == \"simple\";",
+"const bool simple = choice.is_valid();"
+],
+[
+"55.3.occupied",
+"engine/src/editor/core/commands/commands_project.cpp",
+"const auto mainEntry = core::vfs::native_kind_of(mainFile);",
+"const auto mainEntry = core::vfs::native_kind_of(mainFile.parent_path() / \"other.scene.json\");"
+],
+[
+"55.3.main-link",
+"engine/src/editor/core/commands/commands_project.cpp",
+"// A dangling link still owns the name that the atomic scene write would replace.\n                const auto mainEntry = core::vfs::native_kind_of(mainFile);\n                if (mainEntry.has_value()) {\n                    return invalid_args(std::format(\"'{}' already exists\", mainFile.generic_string()));\n                }\n                if (mainEntry.get_error().generic_code() != core::error_code::NOT_FOUND) {\n                    return io_error(std::string(mainEntry.get_error().message()));\n                }",
+"std::error_code linkFailure = {};\n                if (std::filesystem::exists(core::native_path(mainFile), linkFailure)) {\n                    return invalid_args(std::format(\"'{}' already exists\", mainFile.generic_string()));\n                }"
+],
+[
+"55.3.main-inspect",
+"engine/src/editor/core/commands/commands_project.cpp",
+"mainEntry.get_error().generic_code() != core::error_code::NOT_FOUND",
+"mainEntry.get_error().generic_code() != core::error_code::NOT_FOUND && mainFile.empty()"
+],
+[
+"55.3.startup",
+"engine/src/editor/core/commands/commands_project.cpp",
+"description.set(\"startup_scene\", MAIN_SCENE);",
+"description.set(\"startup_scene\", \"scenes/other.scene.json\");"
+],
+[
+"55.3.publish",
+"engine/src/editor/core/commands/commands_project.cpp",
+"if (!written.has_value()) {\n                    return io_error(std::format(\n                      \"cannot write assets/{}: {}\"",
+"if (!written.has_value() && name.empty()) {\n                    return io_error(std::format(\n                      \"cannot write assets/{}: {}\""
+],
+[
+"55.3.ground",
+"engine/src/editor/core/commands/commands_project.cpp",
+"shape_components(context, \"plane\")",
+"shape_components(context, \"cube\")"
+],
+[
+"55.3.environment",
+"engine/src/editor/core/commands/commands_project.cpp",
+"{\"environment\", sky.to_string()}",
+"{\"environment\", sky.is_null() ? sky.to_string() : core::uuid().to_string()}"
+],
+[
+"55.3.camera",
+"engine/src/editor/core/commands/commands_project.cpp",
+"const auto mainCamera = core::json::object({{\"isMain\", true}});",
+"const auto mainCamera = core::json::object({{\"isMain\", false}});"
+],
+[
+"55.3.look",
+"engine/src/editor/core/commands/commands_project.cpp",
+"math::vec3(0.0f, 3.0f, 6.0f), math::vec3(0.0f)",
+"math::vec3(0.0f, 3.0f, 6.0f), math::vec3(1.0f)"
+],
+[
+"55.3.isolated",
+"engine/src/editor/core/commands/commands_project.cpp",
+"scene.set_name(\"Main\");",
+"scene.set_name(\"Main\");\n            if (context.has_scene()) {\n                context.set_scene_path(\"assets://scenes/main.scene.json\");\n            }"
+],
+[
+"55.4.keep",
+"engine/src/editor/core/commands/commands_project.cpp",
+"if (project == nullptr || !project->description().startupScene.empty()) {",
+"if (nullptr == project) {"
+],
+[
+"55.4.outside",
+"engine/src/editor/core/commands/commands_project.cpp",
+"if (relative.empty() || relative == \".\" || *relative.begin() == \"..\") {",
+"if (relative.empty() || relative == \".\") {"
+],
+[
+"55.4.project-path",
+"engine/src/editor/core/commands/commands_project.cpp",
+"path.starts_with(PROJECT)",
+"path.starts_with(\"project-disabled://\")"
+],
+[
+"55.4.warn",
+"engine/src/editor/core/commands/commands_project.cpp",
+"Scene saved. Could not set startup_scene in project.json",
+"Scene saved. Could not set a project setting"
+],
+[
+"55.4.retry",
+"engine/src/editor/core/commands/commands_project.cpp",
+"const auto saved = write_project_settings(*project, std::move(edited));\n        if (!saved.has_value()) {",
+"const auto saved = write_project_settings(*project, std::move(edited));\n        if (!saved.has_value()) {\n            project->description().startupScene = relative;"
+],
+[
+"55.4.info",
+"engine/src/editor/core/commands/commands_project.cpp",
+"Set '{}' as the project's startup scene.",
+"Remembered '{}'."
+],
+[
+"55.5.project-occupied",
+"engine/src/editor/core/commands/commands_project.cpp",
+"const auto projectEntry = core::vfs::native_kind_of(root / \"project.json\");",
+"const auto projectEntry = core::vfs::native_kind_of(root / \"other.json\");"
+],
+[
+"55.5.project-link",
+"engine/src/editor/core/commands/commands_project.cpp",
+"const auto projectEntry = core::vfs::native_kind_of(root / \"project.json\");\n            if (projectEntry.has_value()) {\n                return invalid_args(std::format(\"'{}' already holds a project.json\", root.generic_string()));\n            }\n            if (projectEntry.get_error().generic_code() != core::error_code::NOT_FOUND) {\n                return io_error(std::string(projectEntry.get_error().message()));\n            }",
+"std::error_code linkFailure = {};\n            if (std::filesystem::exists(core::native_path(root / \"project.json\"), linkFailure)) {\n                return invalid_args(std::format(\"'{}' already holds a project.json\", root.generic_string()));\n            }"
+],
+[
+"55.5.project-inspect",
+"engine/src/editor/core/commands/commands_project.cpp",
+"projectEntry.get_error().generic_code() != core::error_code::NOT_FOUND",
+"projectEntry.get_error().generic_code() != core::error_code::NOT_FOUND && root.empty()"
+],
+[
+"55.5.project-bare",
+"engine/src/editor/core/commands/commands_project.cpp",
+"const auto projectEntry = core::vfs::native_kind_of(root / \"project.json\");",
+"const auto projectEntry = core::vfs::native_kind_of(root / \"assets/scenes/main.scene.json\");"
+],
+[
+"55.8.early-folder",
+"engine/src/editor/core/commands/commands_project.cpp",
+"auto built = build_starting_scene(invocation.context, simple);",
+"std::error_code early = {};\n                std::filesystem::create_directories(core::native_path(assetsRoot), early);\n                auto built = build_starting_scene(invocation.context, simple);"
+],
+[
+"55.4.first-save",
+"engine/src/editor/core/commands/commands_scene.cpp",
+"set_first_startup_scene(context, path);",
+"(void) context.project();"
+],
+[
+"55.4.failed-save",
+"engine/src/editor/core/commands/commands_scene.cpp",
+"return io_error(std::format(\"cannot save '{}': {}\", path, saved.get_error().message()));",
+"set_first_startup_scene(context, path);\n                return io_error(std::format(\"cannot save '{}': {}\", path, saved.get_error().message()));"
+],
+[
+"54.range.box",
+"engine/src/editor/core/commands/commands_selection.cpp",
+"fit_editor_view(context);",
+"context.camera().fit_far(0.0);"
+],
+[
+"54.flight.default-plane",
+"engine/src/editor/core/commands/commands_view.cpp",
+"const math::vec3 target = context.camera().target_2d();",
+"const math::vec3 target = context.camera().target();"
+],
+[
+"54.flight.report-auto",
+"engine/src/editor/core/commands/commands_view.cpp",
+"outcome.result.set(\"autoFar\", invocation.context.camera().automatic_far());",
+"outcome.result.set(\"autoFar\", !invocation.context.camera().automatic_far());"
+],
+[
+"55.2.ambiguous",
+"engine/src/editor/core/commands/starting_objects.cpp",
+"if (args.contains(\"components\")) {",
+"if (args.contains(\"unusedComponents\")) {"
+],
+[
+"55.2.camera-main",
+"engine/src/editor/core/commands/starting_objects.cpp",
+"camera == nullptr || !camera->isMain;",
+"camera == nullptr || camera->isMain;"
+],
+[
+"55.2.camera-fallback",
+"engine/src/editor/core/commands/starting_objects.cpp",
+"const bool main = camera == nullptr || !camera->isMain;",
+"const bool main = camera == nullptr;"
+],
+[
+"55.2.part",
+"engine/src/editor/core/commands/starting_objects.cpp",
+"return entry->id;",
+"return meta->id;"
+],
+[
+"55.2.material",
+"engine/src/editor/core/commands/starting_objects.cpp",
+"assets::asset_ref<renderer::material_asset>(material)",
+"assets::asset_ref<renderer::material_asset>(mesh == material ? mesh : core::uuid())"
+],
+[
+"55.2.collider",
+"engine/src/editor/core/commands/starting_objects.cpp",
+"\"sphere_collider\" : \"box_collider\"",
+"\"box_collider\" : \"sphere_collider\""
+],
+[
+"55.2.plane",
+"engine/src/editor/core/commands/starting_objects.cpp",
+"{5.0f, 0.1f, 5.0f}",
+"{5.0f, 0.05f, 5.0f}"
+],
+[
+"55.2.plane-top",
+"engine/src/editor/core/commands/starting_objects.cpp",
+"{0.0f, -0.1f, 0.0f}",
+"{0.0f, 0.0f, 0.0f}"
+],
+[
+"55.2.capsule",
+"engine/src/editor/core/commands/starting_objects.cpp",
+"{\"halfHeight\", 0.25f}",
+"{\"halfHeight\", 0.5f}"
+],
+[
+"55.2.cylinder",
+"engine/src/editor/core/commands/starting_objects.cpp",
+"{\"mesh\", hull.to_string()}",
+"{\"mesh\", (hull == mesh ? mesh : core::uuid()).to_string()}"
+],
+[
+"55.2.light",
+"engine/src/editor/core/commands/starting_objects.cpp",
+"kind == \"point\" ? \"POINT\"",
+"kind == \"point\" ? \"DIRECTIONAL\""
+],
+[
+"55.2.sound",
+"engine/src/editor/core/commands/starting_objects.cpp",
+"\"sprite\" : \"conjure.audio.audio_source\"",
+"\"sprite\" : \"conjure.audio.audio_listener\""
+],
+[
+"55.2.local",
+"engine/src/editor/core/commands/starting_objects.cpp",
+"{\"position\", vec3_json(position)}",
+"{\"position\", vec3_json(-position)}"
+],
+[
+"55.2.kind-name",
+"engine/src/editor/core/commands/starting_objects.cpp",
+"expanded.set(\"name\", object->name);",
+"expanded.set(\"name\", object->kind);"
+],
+[
+"55.7.bare-kind",
+"engine/src/editor/core/commands/starting_objects.cpp",
+"expanded.erase(\"kind\");",
+"expanded.erase(\"kind\");\n        components.set(\"transform\", core::json::object({{\"position\", vec3_json(math::vec3(0.0f, object->lift, 0.0f))}}));"
+],
+[
+"55.7.point-lift",
+"engine/src/editor/core/commands/starting_objects.h",
+"\"Point\", \"Light\", 2.0f",
+"\"Point\", \"Light\", 0.0f"
+],
+[
+"55.7.spot-lift",
+"engine/src/editor/core/commands/starting_objects.h",
+"\"Spot\", \"Light\", 2.0f",
+"\"Spot\", \"Light\", 0.0f"
+],
+[
+"54.motion.pivot",
+"engine/src/editor/core/editor_camera.cpp",
+"mFlightAim = -orbit_offset(offset, -motion.look.x, -motion.look.y);",
+"mFlightAim = -orbit_offset(offset, -motion.look.x, -motion.look.y);\n            mPosition -= mFlightAim;"
+],
+[
+"54.motion.pole",
+"engine/src/editor/core/editor_camera.cpp",
+"-motion.look.x, -motion.look.y",
+"-motion.look.x, -std::clamp(motion.look.y, -0.3f, 0.3f)"
+],
+[
+"54.motion.direction",
+"engine/src/editor/core/editor_camera.cpp",
+"ahead * motion.axes.z",
+"ahead * -motion.axes.z"
+],
+[
+"54.motion.world-up",
+"engine/src/editor/core/editor_camera.cpp",
+"up * motion.axes.y",
+"glm::cross(right, ahead) * motion.axes.y"
+],
+[
+"54.motion.normalize",
+"engine/src/editor/core/editor_camera.cpp",
+"(travel / length) *",
+"travel *"
+],
+[
+"54.motion.hitch",
+"engine/src/editor/core/editor_camera.cpp",
+"std::min(motion.seconds, 0.1f)",
+"motion.seconds"
+],
+[
+"54.motion.boost",
+"engine/src/editor/core/editor_camera.cpp",
+"motion.boost ? 3.0f",
+"motion.boost ? 1.5f"
+],
+[
+"54.motion.coupled",
+"engine/src/editor/core/editor_camera.cpp",
+"mPosition = position;\n        update_flight_target();",
+"mPosition = position;"
+],
+[
+"54.motion.wheel",
+"engine/src/editor/core/editor_camera.cpp",
+"std::pow(1.2f, steps)",
+"std::pow(1.1f, steps)"
+],
+[
+"54.motion.fraction",
+"engine/src/editor/core/editor_camera.cpp",
+"std::pow(1.2f, steps)",
+"std::pow(1.2f, std::round(steps))"
+],
+[
+"54.motion.limits",
+"engine/src/editor/core/editor_camera.cpp",
+"std::pow(1.2f, steps), MIN_SPEED, MAX_SPEED",
+"std::pow(1.2f, steps), 0.1f, 1000.0f"
+],
+[
+"54.motion.rounded-view",
+"engine/src/editor/core/editor_camera.cpp",
+"glm::lookAtRH(math::vec3(0.0f), heading, up)",
+"glm::lookAtRH(math::vec3(0.0f), mTarget - mPosition, up)"
+],
+[
+"54.motion.rounded-yaw",
+"engine/src/editor/core/editor_camera.cpp",
+"const auto offset = mFlightAim == math::vec3(0.0f) ? mPosition - mTarget : -mFlightAim;",
+"const auto offset = mPosition - mTarget;"
+],
+[
+"54.motion.zoom-up",
+"engine/src/editor/core/editor_camera.cpp",
+"glm::dot(side, side) < 1.0e-12f",
+"glm::dot(side, side) < 0.0f"
+],
+[
+"54.motion.accumulate",
+"engine/src/editor/core/editor_camera.cpp",
+"requested = step + mFlightRemainder;",
+"requested = step;"
+],
+[
+"54.motion.reposition",
+"engine/src/editor/core/editor_camera.cpp",
+"mFlightAim = math::vec3(0.0f);\n        mFlightRemainder = math::vec3(0.0f);",
+"mFlightAim = math::vec3(0.0f);"
+],
+[
+"54.motion.rounded-pivot",
+"engine/src/editor/core/editor_camera.cpp",
+"std::nextafter(mPosition[axis], limit)",
+"std::nextafter(mPosition[axis], -limit)"
+],
+[
+"54.range.floor",
+"engine/src/editor/core/editor_camera.cpp",
+"reach * 1.01, 1000.0, 65504.0",
+"reach * 1.01, 500.0, 65504.0"
+],
+[
+"54.range.ceiling",
+"engine/src/editor/core/editor_camera.cpp",
+"reach * 1.01, 1000.0, 65504.0",
+"reach * 1.01, 1000.0, 10000.0"
+],
+[
+"54.range.fixed",
+"engine/src/editor/core/editor_camera.cpp",
+"mExplicitFar = true;",
+"mExplicitFar = false;"
+],
+[
+"54.range.stored",
+"engine/src/editor/core/editor_camera.cpp",
+"document.set(\"far\", mFarPlane);",
+"document.set(\"far\", far_plane());"
+],
+[
+"54.range.projection",
+"engine/src/editor/core/editor_camera.cpp",
+"glm::perspectiveRH_ZO(mVerticalFovRadians, aspect, far_plane(), mNearPlane)",
+"glm::perspectiveRH_ZO(mVerticalFovRadians, aspect, mFarPlane, mNearPlane)"
+],
+[
+"54.flight.client-plane",
+"engine/src/editor/core/editor_camera.cpp",
+"mPlaneDepth = target.z;",
+"mPlaneDepth = position.z;"
+],
+[
+"54.flight.focus-plane",
+"engine/src/editor/core/editor_camera.cpp",
+"mPlaneDepth = center.z;",
+"mPlaneDepth = position.z;"
+],
+[
+"54.flight.projection-only",
+"engine/src/editor/core/editor_camera.cpp",
+"if (value.contains(\"target\") || value.contains(\"position\")) {",
+"if (value.contains(\"orthographic\") || value.contains(\"position\") || value.contains(\"target\")) {"
+],
+[
+"54.flight.strafe",
+"engine/src/editor/core/editor_camera.cpp",
+"const math::vec3 right = math::vec3(glm::transpose(view_matrix())[0]);",
+"const auto right = math::safe_normalize(glm::cross(ahead, up), math::vec3(1.0f, 0.0f, 0.0f));"
+],
+[
+"54.flight.explicit",
+"engine/src/editor/core/editor_camera.cpp",
+"mExplicitFar = !automatic;",
+"mExplicitFar = automatic;"
+],
+[
+"54.flight.null-reset",
+"engine/src/editor/core/editor_camera.cpp",
+"farPlane = automatic ? 1000.0f : value[\"far\"].as_f32(0.0f);",
+"farPlane = automatic ? mFarPlane : value[\"far\"].as_f32(0.0f);"
+],
+[
+"54.flight.retain-fixed",
+"engine/src/editor/core/editor_camera.cpp",
+"mFarPlane = farPlane;\n        if (value.contains(\"far\")) {",
+"mFarPlane = farPlane;\n        if (value.contains(\"fov\")) {\n            mExplicitFar = false;\n        }\n        if (value.contains(\"far\")) {"
+],
+[
+"54.flight.null-fixed",
+"engine/src/editor/core/editor_camera.cpp",
+"mExplicitFar = !automatic;",
+"mExplicitFar = true;"
+],
+[
+"54.flight.reset-near",
+"engine/src/editor/core/editor_camera.cpp",
+"if (!(nearPlane > 0.0f) || !(farPlane > nearPlane)) {",
+"if (!(nearPlane > 0.0f) || (!automatic && !(farPlane > nearPlane))) {"
+],
+[
+"54.range.prepared-matrix",
+"engine/src/editor/core/picker.cpp",
+"prepared != nullptr ? *prepared : computed->to_matrix()",
+"prepared != nullptr ? math::mat4(1.0f) : computed->to_matrix()"
+],
+[
+"46a.435.omit-exposure",
+"engine/src/editor/core/scene_view.cpp",
+"matched.exposure = source.exposure;",
+"matched.exposure = base.exposure;"
+],
+[
+"46a.435.omit-manualEv100",
+"engine/src/editor/core/scene_view.cpp",
+"matched.manualEv100 = source.manualEv100;",
+"matched.manualEv100 = base.manualEv100;"
+],
+[
+"46a.435.omit-exposureCompensation",
+"engine/src/editor/core/scene_view.cpp",
+"matched.exposureCompensation = source.exposureCompensation;",
+"matched.exposureCompensation = base.exposureCompensation;"
+],
+[
+"46a.435.omit-minEv100",
+"engine/src/editor/core/scene_view.cpp",
+"matched.minEv100 = source.minEv100;",
+"matched.minEv100 = base.minEv100;"
+],
+[
+"46a.435.omit-maxEv100",
+"engine/src/editor/core/scene_view.cpp",
+"matched.maxEv100 = source.maxEv100;",
+"matched.maxEv100 = base.maxEv100;"
+],
+[
+"46a.435.omit-adaptationSpeedUp",
+"engine/src/editor/core/scene_view.cpp",
+"matched.adaptationSpeedUp = source.adaptationSpeedUp;",
+"matched.adaptationSpeedUp = base.adaptationSpeedUp;"
+],
+[
+"46a.435.omit-adaptationSpeedDown",
+"engine/src/editor/core/scene_view.cpp",
+"matched.adaptationSpeedDown = source.adaptationSpeedDown;",
+"matched.adaptationSpeedDown = base.adaptationSpeedDown;"
+],
+[
+"46a.435.preference",
+"engine/src/editor/core/scene_view.cpp",
+" || !context.user_settings().matchGameExposure",
+""
+],
+[
+"46a.435.camera-off",
+"engine/src/editor/core/scene_view.cpp",
+"has_flag(game->view.flags, renderer::view_flags::NO_POST_PROCESS) ||",
+""
+],
+[
+"46a.435.2d",
+"engine/src/editor/core/scene_view.cpp",
+"if (twoD || mode != editor_context::shading_mode::LIT ||",
+"if (mode != editor_context::shading_mode::LIT ||"
+],
+[
+"46a.435.ao",
+"engine/src/editor/core/scene_view.cpp",
+"if (twoD || mode != editor_context::shading_mode::LIT ||",
+"if (twoD ||"
+],
+[
+"46a.435.automatic",
+"engine/src/editor/core/scene_view.cpp",
+"if (matched != base) {",
+"if (matched != base && matched.exposure == renderer::exposure_mode::MANUAL) {"
+],
+[
+"46a.435.scene-layer",
+"engine/src/editor/core/scene_view.cpp",
+"const auto base = support::scene_post_process(context, defaults->get());",
+"const auto base = defaults->get().postProcess;"
+],
+[
+"46a.435.unrelated",
+"engine/src/editor/core/scene_view.cpp",
+"auto matched = base;",
+"auto matched = game->view.postProcess;"
+],
+[
+"46a.435.capture",
+"engine/src/editor/core/scene_view.cpp",
+"return scene_panel_view(context, target, mode);",
+"return make_editor_camera_view(context.camera(), target, true);"
+],
+[
+"54.range.shot",
+"engine/src/editor/core/scene_view.cpp",
+"fit_editor_view(context);\n            return scene_panel_view",
+"context.camera().fit_far(0.0);\n            return scene_panel_view"
+],
+[
+"54.range.resolve",
+"engine/src/editor/core/scene_view.cpp",
+"fit_editor_view(context);\n            const bool twoD",
+"context.camera().fit_far(0.0);\n            const bool twoD"
+],
+[
+"54.range.world",
+"engine/src/editor/core/scene_view_items.cpp",
+"node.pose = path[level - 1].pose * node.pose;",
+"node.pose = path[level - 1].pose;"
+],
+[
+"54.range.extent",
+"engine/src/editor/core/scene_view_items.cpp",
+"farthest_of(local, pose, toward), eye",
+"math::vec3(pose[3]), eye"
+],
+[
+"54.range.points",
+"engine/src/editor/core/scene_view_items.cpp",
+"depth = std::max(depth, depth_of(math::vec3(pose[3]), eye, forward));",
+"depth = std::max(depth, 0.0);"
+],
+[
+"54.range.flat",
+"engine/src/editor/core/scene_view_items.cpp",
+"context.current_view_mode() != editor_context::view_mode::TWO_D",
+"context.has_scene()"
+],
+[
+"54.range.bounds",
+"engine/src/editor/core/scene_view_items.cpp",
+"if (bounds && box && scene.is_active(entity))",
+"if (bounds && box && !scene.is_active(entity))"
+],
+[
+"54.range.selected",
+"engine/src/editor/core/scene_view_items.cpp",
+"selection.contains(item.guid) ? overlay_mark::SELECTED_BOUNDS",
+"!selection.contains(item.guid) ? overlay_mark::SELECTED_BOUNDS"
+],
+[
+"54.range.nested",
+"engine/src/editor/core/scene_view_items.cpp",
+"node.pose = path[level - 1].pose * node.pose;",
+"node.pose = node.pose * path[level - 1].pose;"
+],
+[
+"54.range.authored-matrix",
+"engine/src/editor/core/scene_view_items.cpp",
+"farthest_of(local, pose, toward), eye",
+"farthest_of(local, math::mat4(1.0f), toward), eye"
+],
+[
+"54.flight.loose-fit",
+"engine/src/editor/core/scene_view_items.cpp",
+"include(entity, group->mask(), local->to_transform().to_matrix());",
+"include(entity, group->mask(), local->to_transform().to_matrix());\n                            depth = 0.0;"
+],
+[
+"54.flight.loose-bounds",
+"engine/src/editor/core/scene_view_items.cpp",
+"if (bounds && box && scene.is_active(entity)) {",
+"if (bounds && box && scene.is_active(entity) && scene.guid_of(entity)) {"
+],
+[
+"54.flight.loose-sprite",
+"engine/src/editor/core/scene_view_items.cpp",
+"if (!mesh && !sprite) {",
+"if (!mesh || !sprite) {"
+],
+[
+"46a.435.read",
+"engine/src/editor/core/user_settings.cpp",
+"root[\"matchGameExposure\"].as_bool(true)",
+"root[\"otherExposure\"].as_bool(true)"
+],
+[
+"46a.435.write",
+"engine/src/editor/core/user_settings.cpp",
+"document.set(\"matchGameExposure\", settings.matchGameExposure);",
+"document.set(\"matchGameExposure\", true);"
+],
+[
+"46b.edge.popup",
+"engine/src/editor/kit/input.cpp",
+"return ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByPopup);",
+"return ImGui::IsWindowHovered();"
+],
+[
+"46b.edge.active",
+"engine/src/editor/kit/input.cpp",
+"return ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByPopup);",
+"return ImGui::IsWindowHovered(\n          ImGuiHoveredFlags_AllowWhenBlockedByPopup | ImGuiHoveredFlags_AllowWhenBlockedByActiveItem\n        );"
+],
+[
+"46b.edge.child",
+"engine/src/editor/kit/input.cpp",
+"return ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByPopup);",
+"return ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByPopup | ImGuiHoveredFlags_ChildWindows);"
+],
+[
+"46b.edge.cover",
+"engine/src/editor/kit/input.cpp",
+"return ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByPopup);",
+"return ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByPopup | ImGuiHoveredFlags_AnyWindow);"
+],
+[
+"46b.edge.modal",
+"engine/src/editor/kit/input.cpp",
+"ImGui::GetCurrentWindowRead() == nullptr || any_modal_open()",
+"ImGui::GetCurrentWindowRead() == nullptr"
+],
+[
+"54.input.held",
+"engine/src/editor/kit/input.cpp",
+"ImGui::IsKeyDown(code)",
+"ImGui::IsKeyPressed(code, false)"
+],
+[
+"54.input.clock",
+"engine/src/editor/kit/input.cpp",
+"0.0f : ImGui::GetIO().DeltaTime",
+"0.0f : ImGui::GetIO().DeltaTime * 2.0f"
+],
+[
+"54.flight.wheel-x",
+"engine/src/editor/kit/input.cpp",
+"ImGui::SetKeyOwner(ImGuiKey_MouseWheelX, owner);",
+"(void) owner;"
+],
+[
+"54.flight.wheel-y",
+"engine/src/editor/kit/input.cpp",
+"ImGui::SetKeyOwner(ImGuiKey_MouseWheelY, owner);",
+"(void) owner;"
+],
+[
+"46a.437.rename",
+"engine/src/editor/ui/editor_workspace.cpp",
+"viewport->mMenuMoment == context.moment() && show_panel(\"hierarchy\")",
+"viewport->mMenuMoment == context.moment() && find_panel(\"hierarchy\") != nullptr"
+],
+[
+"46b.tree.confirm",
+"engine/src/editor/ui/editor_workspace.cpp",
+"mUnrecordedDuplicate = request->command == \"entity.duplicate\";",
+"mUnrecordedDuplicate = false;"
+],
+[
+"46a.436.duplicate-key",
+"engine/src/editor/ui/editor_workspace_menus.cpp",
+"const bool duplicatePressed = kit::shortcut(key::D,",
+"const bool duplicatePressed = kit::shortcut(key::J,"
+],
+[
+"46a.436.focus-key",
+"engine/src/editor/ui/editor_workspace_menus.cpp",
+"const bool focusPressed = kit::shortcut(key::F,",
+"const bool focusPressed = kit::shortcut(key::J,"
+],
+[
+"46a.436.typing",
+"engine/src/editor/ui/editor_workspace_menus.cpp",
+"if (hasScene && !gameKeys && !kit::text_input_active()) {",
+"if (hasScene && !gameKeys) {"
+],
+[
+"46a.436.dialog",
+"engine/src/editor/ui/editor_workspace_menus.cpp",
+"if (modalAtStart || kit::any_modal_open()) {",
+"if (modalAtStart && !kit::any_modal_open()) {"
+],
+[
+"46b.keys.game-copy",
+"engine/src/editor/ui/editor_workspace_menus.cpp",
+"hasScene && !gameKeys && !kit::text_input_active()",
+"hasScene && (!gameKeys || duplicatePressed) && !kit::text_input_active()"
+],
+[
+"46b.keys.game-focus",
+"engine/src/editor/ui/editor_workspace_menus.cpp",
+"hasScene && !gameKeys && !kit::text_input_active()",
+"hasScene && (!gameKeys || focusPressed) && !kit::text_input_active()"
+],
+[
+"46b.keys.pause",
+"engine/src/editor/ui/editor_workspace_menus.cpp",
+"game->is_open() && game->routes_keyboard_to_game()",
+"game->is_open() && (game->routes_keyboard_to_game() || state == play_state::PAUSED)"
+],
+[
+"46b.keys.scene-rename",
+"engine/src/editor/ui/editor_workspace_menus.cpp",
+"view->mRequestRename = true;",
+"view->mRequestRename = false;"
+],
+[
+"46b.keys.scene-delete",
+"engine/src/editor/ui/editor_workspace_menus.cpp",
+"kit::key_chord_pressed(key::DEL)",
+"kit::key_chord_pressed(key::DEL, key_modifier_flags::SHIFT)"
+],
+[
+"46b.keys.scene-focus",
+"engine/src/editor/ui/editor_workspace_menus.cpp",
+"view != nullptr && view->mSceneKeys && !context.selection().empty()",
+"view != nullptr && !context.selection().empty()"
+],
+[
+"46b.keys.question",
+"engine/src/editor/ui/editor_workspace_menus.cpp",
+"if (modalAtStart || kit::any_modal_open()) {",
+"if (modalAtStart) {"
+],
+[
+"46b.tree.warning-off",
+"engine/src/editor/ui/editor_workspace_menus.cpp",
+"if (duplicatePressed && entity_menu::duplicate(context)) {",
+"if (duplicatePressed && entity_menu::duplicate(context) && context.user_settings().warnUnrecorded) {"
+],
+[
+"46b.last.empty",
+"engine/src/editor/ui/editor_workspace_menus.cpp",
+"if (item(\"Create empty\", {}, hasScene) && entity_menu::create(context)) {\n            reveal_created(context);",
+"if (item(\"Create empty\", {}, hasScene)) {\n            fire_menu_item(context, CREATE_ENTITY_ITEM);"
+],
+[
+"46b.last.child",
+"engine/src/editor/ui/editor_workspace_menus.cpp",
+"if (item(\"Create child\", {}, hasScene && !primary.is_null()) && entity_menu::create(context, primary)) {\n            reveal_created(context);",
+"if (item(\"Create child\", {}, hasScene && !primary.is_null())) {\n            auto args = core::json::object({{\"name\", \"Entity\"}, {\"parent\", primary.to_string()}});\n            support::fire_command(context, \"entity.create\", std::move(args));"
+],
+[
+"46b.last.edit",
+"engine/src/editor/ui/editor_workspace_menus.cpp",
+"if (item(\"Create entity\", {}, hasScene) && entity_menu::create(context)) {\n            reveal_created(context);",
+"if (item(\"Create entity\", {}, hasScene)) {\n            fire_menu_item(context, CREATE_ENTITY_ITEM);"
+],
+[
+"46b.last.reveal",
+"engine/src/editor/ui/editor_workspace_menus.cpp",
+"if (item(\"Create empty\", {}, hasScene) && entity_menu::create(context)) {\n            reveal_created(context);",
+"if (item(\"Create empty\", {}, hasScene)) {\n            (void) entity_menu::create(context);"
+],
+[
+"54.input.global",
+"engine/src/editor/ui/editor_workspace_menus.cpp",
+"view != nullptr && view->mNavigationKeys",
+"view != nullptr && !view->is_open() && view->mNavigationKeys"
+],
+[
+"55.2.entity-menu",
+"engine/src/editor/ui/editor_workspace_menus.cpp",
+"if (hasScene && entity_menu::draw_kinds(context)) {",
+"if (!hasScene && entity_menu::draw_kinds(context)) {"
+],
+[
+"55.2.reveal",
+"engine/src/editor/ui/editor_workspace_menus.cpp",
+"if (hasScene && entity_menu::draw_kinds(context)) {\n            reveal_created(context);",
+"if (hasScene && entity_menu::draw_kinds(context)) {\n            return;"
+],
+[
+"55.3.prompt",
+"engine/src/editor/ui/editor_workspace_menus.cpp",
+"action.emptyScene = mEmptyScene;",
+"action.emptyScene = false;"
+],
+[
+"46b.menu.dismiss",
+"engine/src/editor/ui/gizmo_controller.cpp",
+"kit::any_popup_open() && kit::mouse_clicked(kit::mouse_button::LEFT)",
+"kit::any_popup_open() && kit::mouse_clicked(kit::mouse_button::MIDDLE)"
+],
+[
+"46b.last.colours",
+"engine/src/editor/ui/gizmo_controller.cpp",
+"io.MouseClicked[ImGuiMouseButton_Left] = false;\n        }\n        const bool manipulated = ImGuizmo::Manipulate(\n          &view[0][0],\n          &projection[0][0],\n          to_imguizmo(operation),\n          mSpace == gizmo_space::LOCAL ? ImGuizmo::LOCAL : ImGuizmo::WORLD,\n          &pivot[0][0],\n          &delta[0][0],\n          mUseSnap ? snap.data() : nullptr\n        );\n        if (dismissing) {\n            io.MouseDown[ImGuiMouseButton_Left] = down;",
+"io.MouseClicked[ImGuiMouseButton_Left] = false;\n            ImGuizmo::Enable(false);\n        }\n        const bool manipulated = ImGuizmo::Manipulate(\n          &view[0][0],\n          &projection[0][0],\n          to_imguizmo(operation),\n          mSpace == gizmo_space::LOCAL ? ImGuizmo::LOCAL : ImGuizmo::WORLD,\n          &pivot[0][0],\n          &delta[0][0],\n          mUseSnap ? snap.data() : nullptr\n        );\n        if (dismissing) {\n            ImGuizmo::Enable(true);\n            io.MouseDown[ImGuiMouseButton_Left] = down;"
+],
+[
+"46b.last.restore",
+"engine/src/editor/ui/gizmo_controller.cpp",
+"io.MouseDown[ImGuiMouseButton_Left] = down;",
+"io.MouseDown[ImGuiMouseButton_Left] = !down;"
+],
+[
+"46a.436.create-menu",
+"engine/src/editor/ui/panels/entity_menu.cpp",
+"menu(\"create\", {.label = \"Create\"})",
+"menu(\"create\", {.label = \"Create child\"})"
+],
+[
+"46a.436.removed-enable",
+"engine/src/editor/ui/panels/entity_menu.cpp",
+"result.rename = kit::menu_item(\"rename\",",
+"(void) kit::menu_item(\"enabled\", {.label = \"Disable\"});\n        result.rename = kit::menu_item(\"rename\","
+],
+[
+"46a.436.descendant",
+"engine/src/editor/ui/panels/entity_menu.cpp",
+"if (parent.is_null()) {\n                    result.push_back(entity);",
+"if (parent.is_null() || selection.contains(entity)) {\n                    result.push_back(entity);"
+],
+[
+"46a.436.reverse",
+"engine/src/editor/ui/panels/entity_menu.cpp",
+"scene::scene_serializer::collect_hierarchy_order(scene, order);",
+"scene::scene_serializer::collect_hierarchy_order(scene, order);\n            std::reverse(order.begin(), order.end());"
+],
+[
+"46a.436.position",
+"engine/src/editor/ui/panels/entity_menu.cpp",
+"args.set(\"index\", editor::support::tree_position(scene, first));",
+"args.set(\"index\", scene::APPEND_CHILD);"
+],
+[
+"46a.436.centre",
+"engine/src/editor/ui/panels/entity_menu.cpp",
+"/ static_cast<f32>(children.size());",
+"/ 1.0f;"
+],
+[
+"46a.436.local",
+"engine/src/editor/ui/panels/entity_menu.cpp",
+"child.local.position -= centre;",
+"child.local.position += centre;"
+],
+[
+"46a.436.matrix",
+"engine/src/editor/ui/panels/entity_menu.cpp",
+"math::transform::from_matrix(glm::inverse(*basis) * *world)",
+"math::transform::from_matrix(*world)"
+],
+[
+"46a.436.shear",
+"engine/src/editor/ui/panels/entity_menu.cpp",
+"if (!same_pose(grouped, child.local.to_matrix(), child.world)) {",
+"if (!same_pose(grouped, child.local.to_matrix(), child.world) && children.empty()) {"
+],
+[
+"46a.436.normalization",
+"engine/src/editor/ui/panels/entity_menu.cpp",
+"child.local.rotation = *stored;",
+"(void) stored;"
+],
+[
+"46a.436.history",
+"engine/src/editor/ui/panels/entity_menu.cpp",
+"context.dispatcher().commit_steps(std::move(batch));",
+"if (created.empty()) {\n                context.dispatcher().commit_steps(std::move(batch));\n            }"
+],
+[
+"46a.436.copy-selection",
+"engine/src/editor/ui/panels/entity_menu.cpp",
+"finish(context, batch, before, copies);",
+"finish(context, batch, before, context.selection().guids());"
+],
+[
+"46a.436.propagation",
+"engine/src/editor/ui/panels/entity_menu.cpp",
+"const auto local = scene.local_transform_of(chain[count - 1 - index]);\n                if (!local.has_value()) {\n                    return std::nullopt;\n                }\n                result = result * local->to_matrix();",
+"const auto local = scene.local_transform_of(chain[index]);\n                if (!local.has_value()) {\n                    return std::nullopt;\n                }\n                result = local->to_matrix() * result;"
+],
+[
+"46a.436.aggregate-budget",
+"engine/src/editor/ui/panels/entity_menu.cpp",
+"if (!context.undo().frozen() && !context.undo().fits(undo_stack::size_of(batch.entry))) {",
+"if (batch.entry.undo.size() == 1 && !context.undo().frozen() &&\n              !context.undo().fits(undo_stack::size_of(batch.entry))) {"
+],
+[
+"46a.436.late-child",
+"engine/src/editor/ui/panels/entity_menu.cpp",
+"roll_back(context, batch.entry, before);\n                if (result",
+"if (result"
+],
+[
+"46a.436.reverse-steps",
+"engine/src/editor/ui/panels/entity_menu.cpp",
+"dispatch_inverses(entry.undo, entry.clientId);",
+"dispatch_inverses(std::span<const command_inverse>(entry.undo).subspan(1), entry.clientId);"
+],
+[
+"46a.436.saved",
+"engine/src/editor/ui/panels/entity_menu.cpp",
+"context.set_scene_dirty(before.note.dirty);",
+"context.set_scene_dirty(true);"
+],
+[
+"46a.436.dirty",
+"engine/src/editor/ui/panels/entity_menu.cpp",
+"if (context.scene_dirty() != before.note.dirty) {\n                    context.set_scene_dirty(before.note.dirty);\n                }",
+"context.set_scene_dirty(false);"
+],
+[
+"46a.436.recovery-failed",
+"engine/src/editor/ui/panels/entity_menu.cpp",
+"context.set_scene_dirty(true);",
+"context.set_scene_dirty(before.note.dirty);"
+],
+[
+"46a.436.unrecorded",
+"engine/src/editor/ui/panels/entity_menu.cpp",
+"if (context.revision() != before.revision + entry.undo.size()) {",
+"if (context.revision() < before.revision) {"
+],
+[
+"46a.436.observer",
+"engine/src/editor/ui/panels/entity_menu.cpp",
+"{\"revision\", revision}, {\"label\", label}, {\"cmd\", \"editor.batch\"}",
+"{\"revision\", revision - 1}, {\"label\", label}, {\"cmd\", \"editor.batch\"}"
+],
+[
+"46a.436.restore-selection",
+"engine/src/editor/ui/panels/entity_menu.cpp",
+"context.selection().set(*before.note.selection);",
+"context.selection().set(std::span<const core::uuid>(*before.note.selection).first(1));"
+],
+[
+"46a.436.redo-tail",
+"engine/src/editor/ui/panels/entity_menu.cpp",
+"context.selection().set(*before.note.selection);",
+"context.selection().set(*before.note.selection);\n                context.undo().clear();"
+],
+[
+"46b.tree.child",
+"engine/src/editor/ui/panels/entity_menu.cpp",
+"result.created = create(context, target);",
+"(void) create(context, target);"
+],
+[
+"46b.tree.parent",
+"engine/src/editor/ui/panels/entity_menu.cpp",
+"result.created = create_parent(context);",
+"(void) create_parent(context);"
+],
+[
+"46b.tree.scene-copy",
+"engine/src/editor/ui/panels/entity_menu.cpp",
+"result.created = duplicate(context);",
+"(void) duplicate(context);"
+],
+[
+"46b.tree.axis",
+"engine/src/editor/ui/panels/entity_menu.cpp",
+"f32 magnitude = length;",
+"f32 magnitude = column < 3 ? std::abs(world[column][row]) : length;"
+],
+[
+"46b.tree.offset",
+"engine/src/editor/ui/panels/entity_menu.cpp",
+"magnitude += std::abs(basis[term][row] * local[3][term]);",
+"magnitude += basis[term][row] * local[3][term];"
+],
+[
+"46b.tree.shear",
+"engine/src/editor/ui/panels/entity_menu.cpp",
+"error > 1.0e-5f * std::max(1.0f, magnitude)",
+"error > 2.0f * std::max(1.0f, magnitude)"
+],
+[
+"46b.tree.single",
+"engine/src/editor/ui/panels/entity_menu.cpp",
+"if (selected.size() == 1) {",
+"if (selected.size() == 1 && context.undo().frozen()) {"
+],
+[
+"46b.tree.plural",
+"engine/src/editor/ui/panels/entity_menu.cpp",
+"if (result.get_error().is(protocol_error_code::UNDO_TOO_LARGE)) {",
+"if (result.get_error().is(protocol_error_code::INVALID_ARGS)) {"
+],
+[
+"55.2.row",
+"engine/src/editor/ui/panels/entity_menu.cpp",
+"draw_kinds(context, target, position, lift)",
+"draw_kinds(context, {}, position, lift)"
+],
+[
+"55.2.lift",
+"engine/src/editor/ui/panels/entity_menu.cpp",
+"point.y += object.lift;",
+"point.y -= object.lift;"
+],
+[
+"55.2.select",
+"engine/src/editor/ui/panels/entity_menu.cpp",
+"select_created(context, std::array{*guid});",
+"context.selection().clear();"
+],
+[
+"55.7.origin",
+"engine/src/editor/ui/panels/entity_menu.cpp",
+"if (lift) {",
+"if (lift && position.has_value()) {"
+],
+[
+"55.7.local-child",
+"engine/src/editor/ui/panels/entity_menu.cpp",
+"args.set(\"parent\", parent.to_string());\n                }\n                created",
+"args.set(\"parent\", parent.to_string());\n                    args.set(\"position\", editor::support::vec3_json(math::vec3(0.0f, object.lift, 0.0f)));\n                }\n                created"
+],
+[
+"46a.436.child-selection",
+"engine/src/editor/ui/panels/entity_menu.cpp",
+"            const auto made = support::run_command(context, \"entity.create\", std::move(args));\n            if (made.has_value()) {\n                const auto guid = core::uuid::parse(made.value().root()[\"guid\"].as_string());\n                if (guid.has_value()) {\n                    select_created",
+"            const bool child = args.root().contains(\"parent\");\n            const auto made = support::run_command(context, \"entity.create\", std::move(args));\n            if (made.has_value()) {\n                const auto guid = core::uuid::parse(made.value().root()[\"guid\"].as_string());\n                if (guid.has_value()) {\n                    if (!child) select_created"
+],
+[
+"46a.436.root-selection",
+"engine/src/editor/ui/panels/entity_menu.cpp",
+"            const auto made = support::run_command(context, \"entity.create\", std::move(args));\n            if (made.has_value()) {\n                const auto guid = core::uuid::parse(made.value().root()[\"guid\"].as_string());\n                if (guid.has_value()) {\n                    select_created",
+"            const bool child = args.root().contains(\"parent\");\n            const auto made = support::run_command(context, \"entity.create\", std::move(args));\n            if (made.has_value()) {\n                const auto guid = core::uuid::parse(made.value().root()[\"guid\"].as_string());\n                if (guid.has_value()) {\n                    if (child) select_created"
+],
+[
+"46b.keys.background",
+"engine/src/editor/ui/panels/game_panel.cpp",
+"mKeyboardToGame = false;\n        const kit::rect area = picture_area(context, shell.body());",
+"const kit::rect area = picture_area(context, shell.body());"
+],
+[
+"54.input.transfer",
+"engine/src/editor/ui/panels/game_panel.cpp",
+"!context.scene_flying() && ((mGameHadInput",
+"((mGameHadInput"
+],
+[
+"54.input.routes",
+"engine/src/editor/ui/panels/game_panel.cpp",
+"play_state::PLAYING && !context.scene_flying()",
+"play_state::PLAYING"
+],
+[
+"46b.tree.add",
+"engine/src/editor/ui/panels/hierarchy_panel.cpp",
+"if (entity_menu::create(context, hasParent ? primary : core::uuid{})) {\n            reveal_created(context);",
+"if (entity_menu::create(context, hasParent ? primary : core::uuid{})) {\n            mSelectedHere = false;"
+],
+[
+"46b.tree.empty",
+"engine/src/editor/ui/panels/hierarchy_panel.cpp",
+"&& entity_menu::create(context)) {\n                reveal_created(context);",
+"&& entity_menu::create(context)) {\n                mSceneExpanded = true;"
+],
+[
+"46b.tree.keep",
+"engine/src/editor/ui/panels/hierarchy_panel.cpp",
+"if (visible != selection.size()) {",
+"if (visible <= selection.size()) {"
+],
+[
+"46b.tree.all-copies",
+"engine/src/editor/ui/panels/hierarchy_panel.cpp",
+"if (visible != selection.size()) {",
+"if (visible == 0) {"
+],
+[
+"46b.tree.rename",
+"engine/src/editor/ui/panels/hierarchy_panel.cpp",
+"} else if (!mCache.find_row(rename).has_value()) {",
+"} else if (mCache.find_row(rename).has_value()) {"
+],
+[
+"46b.tree.anchor",
+"engine/src/editor/ui/panels/hierarchy_panel.cpp",
+"        mAnchor = context.selection().primary();\n        reveal_rows(context);",
+"        reveal_rows(context);"
+],
+[
+"55.2.scene-menu",
+"engine/src/editor/ui/panels/hierarchy_panel.cpp",
+"if (entity_menu::draw_kinds(context)) {",
+"if (!context.has_scene() && entity_menu::draw_kinds(context)) {"
+],
+[
+"46a.437.rename-empty",
+"engine/src/editor/ui/panels/hierarchy_panel.cpp",
+"} else if (!mCache.find_row(rename).has_value()) {",
+"} else if (!mCache.rows().empty() && !mCache.find_row(rename).has_value()) {"
+],
+[
+"46a.437.rename-other",
+"engine/src/editor/ui/panels/hierarchy_panel.cpp",
+"} else if (!mCache.find_row(rename).has_value()) {",
+"} else if (mCache.rows().empty()) {"
+],
+[
+"46a.437.rename-keep",
+"engine/src/editor/ui/panels/hierarchy_panel.cpp",
+"} else if (!mCache.find_row(rename).has_value()) {",
+"} else {"
+],
+[
+"46a.435.session",
+"engine/src/editor/ui/panels/viewport_panel.cpp",
+"context.user_settings().matchGameExposure = !match;",
+"context.user_settings().matchGameExposure = match;"
+],
+[
+"46a.435.saved",
+"engine/src/editor/ui/panels/viewport_panel.cpp",
+"state.matchGameExposure = !match;",
+"state.matchGameExposure = match;"
+],
+[
+"46a.435.warn-once",
+"engine/src/editor/ui/panels/viewport_panel.cpp",
+"!std::exchange(mExposureSaveWarned, true)",
+"!std::exchange(mExposureSaveWarned, false)"
+],
+[
+"46a.435.no-save",
+"engine/src/editor/ui/panels/viewport_panel.cpp",
+"if (!context.keeps_column_widths()) {",
+"if (context.user_config_directory().empty()) {"
+],
+[
+"46a.435.submission",
+"engine/src/editor/ui/panels/viewport_panel.cpp",
+"auto view = scene_panel_view(context, {}, context.current_shading_mode());",
+"auto view = make_editor_camera_view(context.camera(), {}, true);"
+],
+[
+"46a.437.right-menu",
+"engine/src/editor/ui/panels/viewport_panel.cpp",
+"update_context_menu(context, hovered);",
+"update_context_menu(context, false);"
+],
+[
+"46a.437.pick",
+"engine/src/editor/ui/panels/viewport_panel.cpp",
+"const auto hit = pick_target(context, uv);",
+"const auto hit = pick_target(context, math::vec2(0.01f));"
+],
+[
+"46a.437.selection",
+"engine/src/editor/ui/panels/viewport_panel.cpp",
+"context.selection().set(std::array{*hit});",
+"(void) hit;"
+],
+[
+"46a.437.multi",
+"engine/src/editor/ui/panels/viewport_panel.cpp",
+"if (!hit->is_null() && !context.selection().contains(*hit)) {",
+"if (!hit->is_null()) {"
+],
+[
+"46a.437.dismiss",
+"engine/src/editor/ui/panels/viewport_panel.cpp",
+"mMenuOpen = menu.open();",
+"if (mMenuOpen && !menu.open()) {\n            context.selection().clear();\n        }\n        mMenuOpen = menu.open();"
+],
+[
+"46a.437.drop",
+"engine/src/editor/ui/panels/viewport_panel.cpp",
+"placement_position(context, uv, twoD, mGizmo);",
+"placement_position(context, math::vec2(0.5f), twoD, mGizmo);"
+],
+[
+"46a.437.release",
+"engine/src/editor/ui/panels/viewport_panel.cpp",
+"context.moment() != mMenuMoment || kit::mouse_dragging(RIGHT) ||\n          glm::distance(*mouse, mRightPress->point) >= kit::mouse_drag_threshold()",
+"context.moment() != mMenuMoment || kit::mouse_dragging(RIGHT)"
+],
+[
+"46a.437.return",
+"engine/src/editor/ui/panels/viewport_panel.cpp",
+"context.moment() != mMenuMoment || kit::mouse_dragging(RIGHT) ||\n          glm::distance(*mouse, mRightPress->point) >= kit::mouse_drag_threshold()",
+"context.moment() != mMenuMoment ||\n          (!kit::mouse_down(RIGHT) && glm::distance(*mouse, mRightPress->point) >= kit::mouse_drag_threshold())"
+],
+[
+"46a.437.stationary",
+"engine/src/editor/ui/panels/viewport_panel.cpp",
+"glm::distance(*mouse, mRightPress->point) >= kit::mouse_drag_threshold()",
+"glm::distance(*mouse, mRightPress->point) > 0.0f"
+],
+[
+"46a.437.moment",
+"engine/src/editor/ui/panels/viewport_panel.cpp",
+"context.moment() != mMenuMoment || kit::mouse_dragging(RIGHT)",
+"kit::mouse_dragging(RIGHT)"
+],
+[
+"46a.437.escape",
+"engine/src/editor/ui/panels/viewport_panel.cpp",
+"kit::key_pressed(platform::key::ESCAPE) || mBox != nullptr || mGizmo.is_dragging()",
+"mBox != nullptr || mGizmo.is_dragging()"
+],
+[
+"46a.437.hidden",
+"engine/src/editor/ui/panels/viewport_panel.cpp",
+"mRightPress.reset();\n            mMenuOpen = false;",
+"mMenuOpen = false;"
+],
+[
+"46a.437.orbit",
+"engine/src/editor/ui/panels/viewport_panel.cpp",
+"if (twoD && mCameraDrag == camera_drag::RIGHT_BUTTON && kit::mouse_dragging(mouse_button::RIGHT)) {",
+"if (twoD && mCameraDrag == camera_drag::MIDDLE_BUTTON && kit::mouse_dragging(mouse_button::RIGHT)) {"
+],
+[
+"46a.437.snap-time",
+"engine/src/editor/ui/panels/viewport_panel.cpp",
+"entity_menu::create(context, {}, mMenuPosition);",
+"const bool twoD = context.current_view_mode() == editor_context::view_mode::TWO_D;\n                const auto uv = (mMenuAnchor.min - mRectMin) / mRectSize;\n                entity_menu::create(context, {}, placement_position(context, uv, twoD, mGizmo));"
+],
+[
+"46b.keys.handle-focus",
+"engine/src/editor/ui/panels/viewport_panel.cpp",
+"kit::focus_window();\n                kit::open_popup(MENU);",
+"kit::open_popup(MENU);"
+],
+[
+"46b.keys.handle-drag",
+"engine/src/editor/ui/panels/viewport_panel.cpp",
+"!dragging && !mGizmo.is_dragging() &&\n          mBox == nullptr",
+"(!dragging || mGizmo.is_dragging()) &&\n          mBox == nullptr"
+],
+[
+"46b.keys.box-drag",
+"engine/src/editor/ui/panels/viewport_panel.cpp",
+"!dragging && !mGizmo.is_dragging() &&\n          mBox == nullptr &&",
+"(!dragging || mBox != nullptr) && !mGizmo.is_dragging() &&\n          "
+],
+[
+"46b.menu.paint",
+"engine/src/editor/ui/panels/viewport_panel.cpp",
+"const bool gizmoUsed = draw_gizmo(context);",
+"const bool gizmoUsed = !menuWasOpen && draw_gizmo(context);"
+],
+[
+"46b.menu.object",
+"engine/src/editor/ui/panels/viewport_panel.cpp",
+"kit::any_popup_open() && (!mMenuOpen || context.moment() == mMenuMoment)",
+"kit::any_popup_open() && !mMenuOpen"
+],
+[
+"46b.menu.shading",
+"engine/src/editor/ui/panels/viewport_panel.cpp",
+"kit::any_popup_open() && (!mMenuOpen || context.moment() == mMenuMoment)",
+"kit::any_popup_open() && mMenuOpen && context.moment() == mMenuMoment"
+],
+[
+"46b.menu.drag",
+"engine/src/editor/ui/panels/viewport_panel.cpp",
+"mRightPress && context.moment() == mMenuMoment && held;",
+"mRightPress && context.moment() != mMenuMoment && held;"
+],
+[
+"46b.tree.scene-empty",
+"engine/src/editor/ui/panels/viewport_panel.cpp",
+"mRequestReveal = entity_menu::create(context, {}, mMenuPosition);",
+"(void) entity_menu::create(context, {}, mMenuPosition);"
+],
+[
+"46b.tree.scene-object",
+"engine/src/editor/ui/panels/viewport_panel.cpp",
+"mRequestReveal = result.created;",
+"mRequestReveal = false;"
+],
+[
+"46b.edge.first",
+"engine/src/editor/ui/panels/viewport_panel.cpp",
+"if ((rightPress || afterMenu) && !dragged_asset()",
+"if ((rightPress || (hovered && afterMenu)) && !dragged_asset()"
+],
+[
+"46b.edge.covered",
+"engine/src/editor/ui/panels/viewport_panel.cpp",
+"kit::rect::at(mRectMin, mRectSize).contains(*mouse) && kit::window_hovered_for_context_press();",
+"kit::rect::at(mRectMin, mRectSize).contains(*mouse);"
+],
+[
+"46b.edge.scene",
+"engine/src/editor/ui/panels/viewport_panel.cpp",
+"mRightPress && context.moment() == mMenuMoment && held;",
+"mRightPress && held;"
+],
+[
+"46b.edge.release",
+"engine/src/editor/ui/panels/viewport_panel.cpp",
+"if (hovered && released) {",
+"if (released) {"
+],
+[
+"54.input.turn",
+"engine/src/editor/ui/panels/viewport_panel.cpp",
+"math::vec2(delta.x, -delta.y) * ORBIT_RADIANS_PER_PIXEL",
+"math::vec2(-delta.x, delta.y) * ORBIT_RADIANS_PER_PIXEL"
+],
+[
+"54.input.orbit",
+"engine/src/editor/ui/panels/viewport_panel.cpp",
+"mCameraDrag = camera_drag::ORBIT;",
+"mCameraDrag = camera_drag::MIDDLE_BUTTON;"
+],
+[
+"54.input.fresh",
+"engine/src/editor/ui/panels/viewport_panel.cpp",
+"nav.blocked[i] = kit::key_down(nav.KEYS[i]) && !kit::key_pressed(nav.KEYS[i]);",
+"nav.blocked[i] = false;"
+],
+[
+"54.input.axes",
+"engine/src/editor/ui/panels/viewport_panel.cpp",
+"axes[2] - axes[3], axes[4] - axes[5]",
+"axes[3] - axes[2], axes[4] - axes[5]"
+],
+[
+"54.input.wasd",
+"engine/src/editor/ui/panels/viewport_panel.cpp",
+"axes[4] - axes[5]",
+"axes[5] - axes[4]"
+],
+[
+"54.input.shift",
+"engine/src/editor/ui/panels/viewport_panel.cpp",
+"motion.boost = has_flag(modifiers, key_modifier_flags::SHIFT);",
+"motion.boost = false;"
+],
+[
+"54.input.ctrl",
+"engine/src/editor/ui/panels/viewport_panel.cpp",
+"has_flag(modifiers, key_modifier_flags::CONTROL) || has_flag(modifiers, key_modifier_flags::ALT)",
+"has_flag(modifiers, key_modifier_flags::ALT)"
+],
+[
+"54.input.alt",
+"engine/src/editor/ui/panels/viewport_panel.cpp",
+"has_flag(modifiers, key_modifier_flags::CONTROL) || has_flag(modifiers, key_modifier_flags::ALT)",
+"has_flag(modifiers, key_modifier_flags::CONTROL)"
+],
+[
+"54.input.tools",
+"engine/src/editor/ui/panels/viewport_panel.cpp",
+"if (!mNavigationKeys) {\n            handle_tool_shortcuts();",
+"if (mNavigationKeys) {\n            handle_tool_shortcuts();"
+],
+[
+"54.input.menu",
+"engine/src/editor/ui/panels/viewport_panel.cpp",
+"(mNavigation->moved || mNavigation->consumed)",
+"mNavigation->moved"
+],
+[
+"54.input.lock",
+"engine/src/editor/ui/panels/viewport_panel.cpp",
+"nav.capture(context);",
+"nav.moved = true;"
+],
+[
+"54.input.return",
+"engine/src/editor/ui/panels/viewport_panel.cpp",
+"engine.window->set_cursor_position(press);",
+"engine.window->set_cursor_position(math::vec2(0.0f));"
+],
+[
+"54.input.release",
+"engine/src/editor/ui/panels/viewport_panel.cpp",
+"engine.window->set_cursor_mode(platform::cursor_mode::NORMAL);",
+"engine.window->set_cursor_mode(platform::cursor_mode::DISABLED);"
+],
+[
+"54.input.unfocused",
+"engine/src/editor/ui/panels/viewport_panel.cpp",
+"engine.window->is_focused() && !kit::application_focus_lost()",
+"engine.window != nullptr"
+],
+[
+"54.input.escape",
+"engine/src/editor/ui/panels/viewport_panel.cpp",
+"kit::application_focus_lost() || kit::key_pressed(platform::key::ESCAPE) ||",
+"kit::application_focus_lost() ||"
+],
+[
+"54.input.hidden",
+"engine/src/editor/ui/panels/viewport_panel.cpp",
+"mBox.reset();       // nobody sees the box either, nor where it is let go\n            end_navigation(context);",
+"mBox.reset();"
+],
+[
+"54.input.scene",
+"engine/src/editor/ui/panels/viewport_panel.cpp",
+"context.moment() != mNavigation->moment",
+"context.moment().playStateChanges != mNavigation->moment.playStateChanges"
+],
+[
+"54.input.play",
+"engine/src/editor/ui/panels/viewport_panel.cpp",
+"context.moment() != mNavigation->moment",
+"context.moment().generation != mNavigation->moment.generation"
+],
+[
+"54.input.game",
+"engine/src/editor/ui/panels/viewport_panel.cpp",
+"window == nullptr || window->current_cursor_mode() == platform::cursor_mode::NORMAL",
+"window == nullptr || window->is_focused()"
+],
+[
+"54.input.zoom",
+"engine/src/editor/ui/panels/viewport_panel.cpp",
+"nav.speed = speed;",
+"camera.zoom(0.9f);\n                nav.speed = speed;"
+],
+[
+"54.input.chip",
+"engine/src/editor/ui/panels/viewport_panel.cpp",
+"nav.chipSeconds = 1.0f;",
+"nav.chipSeconds = 2.0f;"
+],
+[
+"54.input.write",
+"engine/src/editor/ui/panels/viewport_panel.cpp",
+"mNavigation->save(context);",
+"mNavigation->changed = false;"
+],
+[
+"54.input.load",
+"engine/src/editor/ui/panels/viewport_panel.cpp",
+"speed = loaded;",
+"speed = editor_camera::DEFAULT_SPEED;"
+],
+[
+"54.input.mount",
+"engine/src/editor/ui/panels/viewport_panel.cpp",
+"|| project.empty() || !same_project(context)",
+"|| project.empty()"
+],
+[
+"54.input.reset",
+"engine/src/editor/ui/panels/viewport_panel.cpp",
+"speed = editor_camera::DEFAULT_SPEED;\n            chipSeconds",
+"speed = std::max(speed, editor_camera::DEFAULT_SPEED);\n            chipSeconds"
+],
+[
+"54.input.before-lock",
+"engine/src/editor/ui/panels/viewport_panel.cpp",
+"nav.flying && window != nullptr && window->current_cursor_mode() != expected",
+"nav.captured && window != nullptr && window->current_cursor_mode() != expected"
+],
+[
+"54.input.after-lock",
+"engine/src/editor/ui/panels/viewport_panel.cpp",
+"nav.flying && window != nullptr && window->current_cursor_mode() != expected",
+"!nav.captured && nav.flying && window != nullptr && window->current_cursor_mode() != expected"
+],
+[
+"54.input.foreign-release",
+"engine/src/editor/ui/panels/viewport_panel.cpp",
+"if (held || cancel) {\n                mRightPress.reset();",
+"if (held) {\n                mRightPress.reset();"
+],
+[
+"54.input.foreign-warp",
+"engine/src/editor/ui/panels/viewport_panel.cpp",
+"engine.window->current_cursor_mode() != platform::cursor_mode::DISABLED) {",
+"engine.window->current_cursor_mode() == platform::cursor_mode::HIDDEN) {"
+],
+[
+"54.range.panel",
+"engine/src/editor/ui/panels/viewport_panel.cpp",
+"mItems->collect(context);",
+"context.camera().fit_far(0.0);"
+],
+[
+"54.flight.text-press",
+"engine/src/editor/ui/panels/viewport_panel.cpp",
+"(context.play().is_editing() || kit::window_focused())) {",
+"(context.play().is_editing() || kit::window_focused()) && !text) {"
+],
+[
+"54.flight.text-field",
+"engine/src/editor/ui/panels/viewport_panel.cpp",
+"kit::finish_text_input();",
+"(void) kit::text_input_active();"
+],
+[
+"54.flight.text-lag",
+"engine/src/editor/ui/panels/viewport_panel.cpp",
+"nav.leavingText = text;",
+"nav.leavingText = false;"
+],
+[
+"54.flight.surface",
+"engine/src/editor/ui/panels/viewport_panel.cpp",
+"if (gizmoOwnsCursor && !rightPress) {",
+"if (gizmoOwnsCursor) {"
+],
+[
+"54.flight.alt-release",
+"engine/src/editor/ui/panels/viewport_panel.cpp",
+"kit::claim_alt_drag();",
+"(void) kit::window_focused();"
+],
+[
+"54.flight.pointer",
+"engine/src/editor/ui/panels/viewport_panel.cpp",
+"kit::restore_pointer(canWarp ? press : lockPosition);",
+"kit::restore_pointer(lockPosition);"
+],
+[
+"55.2.ground-menu",
+"engine/src/editor/ui/panels/viewport_panel.cpp",
+"draw_kinds(context, {}, mMenuPosition, mMenuSupported)",
+"draw_kinds(context)"
+],
+[
+"55.2.hit-menu",
+"engine/src/editor/ui/panels/viewport_panel.cpp",
+"entity_menu::draw(context, mMenuTarget, mMenuPosition, mMenuSupported)",
+"entity_menu::draw(context, mMenuTarget)"
+],
+[
+"55.7.flat-view",
+"engine/src/editor/ui/panels/viewport_panel.cpp",
+"if (twoD || !context.has_scene()) {\n                return {orbit, false};",
+"if (twoD || !context.has_scene()) {\n                return {orbit, twoD};"
+],
+[
+"55.7.sky-click",
+"engine/src/editor/ui/panels/viewport_panel.cpp",
+"            return {orbit, false};\n        }",
+"            return {orbit, true};\n        }"
+],
+[
+"55.7.hit-support",
+"engine/src/editor/ui/panels/viewport_panel.cpp",
+"return {surface.point, true};",
+"return {surface.point, false};"
+],
+[
+"55.7.ground-support",
+"engine/src/editor/ui/panels/viewport_panel.cpp",
+"return {*ground, true};",
+"return {*ground, false};"
+],
+[
+"46a.437.snap-2d",
+"engine/src/editor/ui/panels/viewport_panel.cpp",
+"if (gizmo.snap_enabled() && step",
+"if (!twoD && gizmo.snap_enabled() && step"
+],
+[
+"46a.437.snap-3d",
+"engine/src/editor/ui/panels/viewport_panel.cpp",
+"if (gizmo.snap_enabled() && step",
+"if (twoD && gizmo.snap_enabled() && step"
+],
+[
+"55.2.snap",
+"engine/src/editor/ui/panels/viewport_panel.cpp",
+"if (gizmo.snap_enabled() && step",
+"if (gizmo.snap_enabled() && step > 1e9f && step"
+],
+[
+"55.3.default",
+"engine/src/editor/ui/project_flow.cpp",
+"const bool simple = !empty && editor::support::NEEDS_SHAPES.empty();",
+"const bool simple = empty && editor::support::NEEDS_SHAPES.empty();"
+],
+[
+"54.flight.grid-step",
+"engine/src/editor/ui/scene_overlays.cpp",
+"unitsPerPixel = 2.0f * eyeDistance * std::tan(camera.vertical_fov() * 0.5f) /",
+"unitsPerPixel = 2.0f * 10.0f * std::tan(camera.vertical_fov() * 0.5f) /"
+],
+[
+"54.flight.grid-fade",
+"engine/src/editor/ui/scene_overlays.cpp",
+"layout.major.fadeEnd = GRID_FADE_END * distance;",
+"layout.major.fadeEnd = GRID_FADE_END * glm::length(camera.position() - camera.target());"
+],
+[
+"54.flight.flat-grid",
+"engine/src/editor/ui/scene_overlays.cpp",
+"if (steepest * layout.major.fadeEnd <= height) {",
+"if (steepest * layout.major.fadeEnd <= 0.0f) {"
+],
+[
+"55.3.start-screen",
+"engine/src/editor/ui/start_screen.cpp",
+"resolved.value(), name, mEmptyScene",
+"resolved.value(), name, false"
+],
+[
+"r.popup.release-kept",
+"engine/src/editor/ui/panels/viewport_panel.cpp",
+"mRightPress->released = true;",
+"mRightPress.reset();"
+],
+[
+"r.popup.only-after-popup",
+"engine/src/editor/ui/panels/viewport_panel.cpp",
+"released && !hovered && mRightPress->closesPopup && !mRightPress->released",
+"released && !hovered && !mRightPress->released"
+],
+[
+"r.fit.toward",
+"engine/src/editor/core/scene_view_items.cpp",
+"math::vec3(pose * math::vec4(box.center(), 1.0f)) + reach * toward",
+"math::vec3(pose * math::vec4(box.center(), 1.0f))"
+],
+[
+"r.fit.shown-without-box",
+"engine/src/editor/core/scene_view_items.cpp",
+"(!shown && has(scene.ids().localBounds))",
+"false"
+],
+[
+"r.fit.camera-light",
+"engine/src/editor/core/scene_view_items.cpp",
+"depth = std::max(depth, depth_of(box->center() + box->extents() * toward, eye, forward));",
+";"
+],
+[
+"r.fit.children-mask",
+"engine/src/editor/core/scene_view_items.cpp",
+"node.remaining = mask.test(scene.ids().children) ?",
+"node.remaining = level == 0 && mask.test(scene.ids().children) ?"
+]
+]

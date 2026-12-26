@@ -1,0 +1,74 @@
+{
+ "default": {
+  "targets": [
+   "conjure_editor_tests"
+  ],
+  "parts": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-suite=editor/ui/panels/viewport_panel"
+    ],
+    123,
+    3
+   ],
+   [
+    "conjure_editor_tests",
+    [
+     "--test-suite=editor/ui/panels/hierarchy_panel,editor/ui/panels/game_panel,editor/ui/scene_overlays,editor/ui/start_screen,editor/kit/input"
+    ],
+    200,
+    3
+   ],
+   [
+    "conjure_editor_tests",
+    [
+     "--test-suite=editor/ui/editor_workspace"
+    ],
+    195,
+    6
+   ],
+   [
+    "conjure_editor_tests",
+    [
+     "--test-suite=editor/commands_entity,editor/commands_view,editor/editor_camera,editor/scene_view,editor/user_settings,editor/box_select"
+    ],
+    150,
+    2
+   ],
+   [
+    "conjure_editor_tests",
+    [
+     "--test-suite=editor/commands_scene_project"
+    ],
+    103,
+    3
+   ]
+  ]
+ },
+ "engine/src/assets/": {
+  "targets": [
+   "conjure_editor_tests",
+   "conjure_assets_tests",
+   "conjure_engine_tests"
+  ],
+  "parts": [
+   [
+    "conjure_assets_tests",
+    []
+   ],
+   [
+    "conjure_engine_tests",
+    [
+     "--test-case=*headless*,*content*,*export*"
+    ]
+   ],
+   [
+    "conjure_editor_tests",
+    [
+     "--test-suite=editor/commands_scene_project"
+    ]
+   ]
+  ]
+ }
+}
