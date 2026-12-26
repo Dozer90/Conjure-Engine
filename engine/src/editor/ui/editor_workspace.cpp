@@ -15,6 +15,7 @@
 #include "conjure/editor/selection_set.h"
 #include "conjure/editor/ui/panels/ai_session_panel.h"
 #include "conjure/editor/ui/panels/asset_browser_panel.h"
+#include "conjure/editor/ui/panels/asset_properties_panel.h"
 #include "conjure/editor/ui/panels/console_panel.h"
 #include "conjure/editor/ui/panels/export_dialog.h"
 #include "conjure/editor/ui/panels/game_panel.h"
@@ -72,6 +73,7 @@ namespace conjure::editor::ui {
             {"game", "Game", true, &make_panel<game_panel>},
             {"hierarchy", "Hierarchy", true, &make_panel<hierarchy_panel>},
             {"inspector", "Inspector", true, &make_panel<inspector_panel>},
+            {asset_properties_panel::REGISTRY_NAME, "Properties", false, &make_panel<asset_properties_panel>},
             {"project_settings", "Project settings", true, &make_panel<project_settings_panel>},
             {asset_browser_panel::REGISTRY_NAME, "Assets", true, &make_panel<asset_browser_panel>},
             {"persist", "Persist", true, &make_panel<persist_panel>},

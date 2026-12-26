@@ -1156,7 +1156,7 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         editor_test::ui_kit uiKit;
         frames(scope, panel, editor, 2);
         right_click(editor, panel, scope, row_of(editor, panel, scope, "b.png"));
-        REQUIRE(menu_labels().size() == 3);
+        REQUIRE(menu_labels().size() == 4);
         CHECK(panel.selected_path() == "assets://b.png");
         const kit::record_item *item = record().find(asset_browser_panel::DELETE_ITEM);
         REQUIRE(item != nullptr);
@@ -1176,7 +1176,7 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         CHECK(std::filesystem::is_regular_file(assets / "a.png"));
         // Opened again, it is b.png's.
         right_click(editor, panel, scope, row_of(editor, panel, scope, "b.png"));
-        CHECK(menu_labels().size() == 3);
+        CHECK(menu_labels().size() == 4);
         ImGui::ActivateItemByID(record().find(asset_browser_panel::DELETE_ITEM)->id);
         frames(scope, panel, editor, 3);
         CHECK_FALSE(std::filesystem::exists(assets / "b.png"));
@@ -2223,14 +2223,14 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         for (const std::string_view key : {"open_script", "show_in_folder"}) {
             right_click_at(editor, panel, scope, point);
             CHECK(menu_labels() == std::vector<std::string>{
-              "Open script", "Show in folder", "Reimport", "Copy UUID", "Delete Del",
+              "Properties", "Open script", "Show in folder", "Reimport", "Copy UUID", "Delete Del",
             });
             const auto items = items_of(kit::widget_kind::MENU_ITEM);
-            REQUIRE(items.size() == 5);
+            REQUIRE(items.size() == 6);
             const auto separators = items_of(kit::widget_kind::SEPARATOR);
             CHECK(std::any_of(separators.begin(), separators.end(), [&](const kit::record_item &item) {
-                return item.bounds.centre().y > items[1].bounds.max.y &&
-                  item.bounds.centre().y < items[2].bounds.min.y;
+                return item.bounds.centre().y > items[2].bounds.max.y &&
+                  item.bounds.centre().y < items[3].bounds.min.y;
             }));
             ImGui::ActivateItemByID(CONJURE_REQUIRE_NOT_NULL(record().find(key)).id);
             frames(scope, panel, editor, 2);
@@ -2278,7 +2278,7 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         const usize row = row_of(editor, panel, scope, "scripts/Mover.cs");
         double_click(editor, panel, scope, row);
         right_click(editor, panel, scope, row);
-        CHECK(menu_labels() == std::vector<std::string>{"Reimport", "Copy UUID", "Delete Del"});
+        CHECK(menu_labels() == std::vector<std::string>{"Properties", "Reimport", "Copy UUID", "Delete Del"});
         CHECK(attempts == 1);
     }
 
@@ -2751,6 +2751,41 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         CHECK(editor.context().undo().size() == undoSteps + 1);
     }
 
+#if defined(CONJURE_WITH_AUDIO) && CONJURE_WITH_AUDIO
+    TEST_CASE("asset_browser_panel - sound selection follows once and activation or its menu opens Properties") {
+        editor_test::headless_editor editor = {};
+        (void) editor_test::write_silent_wav(editor.project_directory() / "assets" / "bell.wav", 0.1);
+        (void) editor.ok("asset.import", core::json::object({{"source", "bell.wav"}}));
+        const std::string uuid = uuid_of(editor, "bell.wav");
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        frames(scope, panel, editor, 2);
+        const auto bell = [&] { return row_of(editor, panel, scope, "bell.wav"); };
+        click(editor, panel, scope, bell());
+        const auto follow = panel.take_properties_request();
+        REQUIRE(follow.has_value());
+        CHECK(follow->uuid == uuid);
+        CHECK_FALSE(follow->open);
+        CHECK_FALSE(panel.take_properties_request().has_value());
+        double_click(editor, panel, scope, bell());
+        const auto opened = panel.take_properties_request();
+        REQUIRE(opened.has_value());
+        CHECK(opened->open);
+        CHECK(opened->uuid == uuid);
+        click_asset_menu(editor, panel, scope, bell(), asset_browser_panel::PROPERTIES_ITEM);
+        const auto menu = panel.take_properties_request();
+        REQUIRE(menu.has_value());
+        CHECK(menu->open);
+        CHECK(menu->uuid == uuid);
+        const auto scenes = listed_row("scenes");
+        REQUIRE(scenes.has_value());
+        double_click(editor, panel, scope, *scenes);
+        CHECK(panel.import_folder(editor.context()) == "scenes");
+        CHECK_FALSE(panel.take_properties_request().has_value());
+    }
+#endif
+
     TEST_CASE("asset_browser_panel - Enter on the row the keyboard is on asks to open its asset") {
         editor_test::headless_editor editor = {};
         (void) editor.ok("scene.save");
@@ -2770,7 +2805,7 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         CHECK(editor.context().scene_path() == "assets://scenes/other.scene.json");
     }
 
-    TEST_CASE("asset_browser_panel - open_asset asks for scenes and instantiates prefabs, nothing else") {
+    TEST_CASE("asset_browser_panel - open_asset keeps dedicated actions and otherwise requests Properties") {
         editor_test::headless_editor editor = {};
         make_prefab(editor);
         const std::string prefab = uuid_of(editor, "prefabs/cell.prefab.json");
@@ -2780,11 +2815,17 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         const usize undoSteps = editor.context().undo().size();
         CHECK(panel.open_asset(editor.context(), "assets://prefabs/cell.prefab.json", prefab));
         CHECK(editor.context().undo().size() == undoSteps + 1);
-        CHECK_FALSE(panel.open_asset(editor.context(), "assets://one.png", prefab));
-        // Without a scene a prefab has nowhere to go: nothing is sent, so nothing is refused.
+        CHECK_FALSE(panel.take_properties_request().has_value());
+        CHECK(panel.open_asset(editor.context(), "assets://one.png", prefab));
+        REQUIRE(panel.take_properties_request().has_value());
+        // Without a scene a prefab opens Properties too, without a refused instantiation.
         (void) editor.ok("scene.close", core::json::object({{"discard", true}}));
         const testing::log_capture logs;
-        CHECK_FALSE(panel.open_asset(editor.context(), "assets://prefabs/cell.prefab.json", prefab));
+        CHECK(panel.open_asset(editor.context(), "assets://prefabs/cell.prefab.json", prefab));
+        const auto request = panel.take_properties_request();
+        REQUIRE(request.has_value());
+        CHECK(request->open);
+        CHECK(request->uuid == prefab);
         CHECK(logs.count(core::log_level::WARN) == 0);
     }
 
@@ -2801,7 +2842,9 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         // On a scene: Open scene, and the right click selected the row.
         right_click(editor, panel, scope, row_of(editor, panel, scope, "scenes/test.scene.json"));
         CHECK(panel.selected_path() == TEST_SCENE);
-        CHECK(menu_labels() == std::vector<std::string>{"Reimport", "Open scene", "Copy UUID", "Delete Del"});
+        CHECK(menu_labels() == std::vector<std::string>{
+          "Properties", "Reimport", "Open scene", "Copy UUID", "Delete Del",
+        });
         // Delete is the error tone's: a destructive action.
         const kit::record_item *remove = record().find(asset_browser_panel::DELETE_ITEM);
         REQUIRE(remove != nullptr);
@@ -2813,7 +2856,9 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
 
         // On a prefab: Instantiate instead.
         right_click(editor, panel, scope, row_of(editor, panel, scope, "prefabs/cell.prefab.json"));
-        CHECK(menu_labels() == std::vector<std::string>{"Reimport", "Instantiate", "Copy UUID", "Delete Del"});
+        CHECK(menu_labels() == std::vector<std::string>{
+          "Properties", "Reimport", "Instantiate", "Copy UUID", "Delete Del",
+        });
         frames(scope, panel, editor, 1);
 
         // Escape closes the menu.
@@ -3374,7 +3419,9 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
                 const std::vector<std::string> labels = menu_labels();
                 return std::find(labels.begin(), labels.end(), item) != labels.end();
             }));
-            CHECK(menu_labels() == std::vector<std::string>{"Reimport", std::string(item), "Copy UUID", "Delete Del"});
+            CHECK(menu_labels() == std::vector<std::string>{
+              "Properties", "Reimport", std::string(item), "Copy UUID", "Delete Del",
+            });
         };
         frames(scope, panel, editor, 3);
         open_menu_with("Change to music");
@@ -3475,7 +3522,9 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         // The menu is the list's, and it is the clicked asset's.
         right_click_at(editor, panel, scope, tile_at("two").bounds.centre());
         CHECK(panel.selected_path() == "assets://two.png");
-        CHECK(menu_labels() == std::vector<std::string>{"Reimport", "Copy UUID", "Delete Del"});
+        CHECK(menu_labels() == std::vector<std::string>{
+          "Properties", "Reimport", "Copy UUID", "Delete Del",
+        });
         ImGui::ActivateItemByID(record().find(asset_browser_panel::COPY_UUID_ITEM)->id);
         frames(scope, panel, editor, 2);
         CHECK(std::string_view(ImGui::GetClipboardText()) == uuid_of(editor, "two.png"));
@@ -3960,7 +4009,9 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         }
         const usize before = editor.context().undo().size();
         right_click_at(editor, panel, scope, point);
-        REQUIRE(menu_labels() == std::vector<std::string>{"Reimport", "Create prefab", "Copy UUID", "Delete Del"});
+        REQUIRE(menu_labels() == std::vector<std::string>{
+          "Properties", "Reimport", "Create prefab", "Copy UUID", "Delete Del",
+        });
         ImGui::ActivateItemByID(CONJURE_REQUIRE_NOT_NULL(record().find("create_prefab")).id);
         frames(scope, panel, editor, 2);
         CHECK(editor.scene().roots().empty());

@@ -48,6 +48,16 @@ namespace editor_ui_test {
       conjure::editor::ui::imgui_frame_scope &scope
     );
 
+    /// <summary>
+    /// The same pinned window inside a kit frame, optionally activating a recorded item by id before the frame.
+    /// </summary>
+    void draw_kit_panel(
+      editor_test::headless_editor &editor,
+      conjure::editor::ui::editor_panel &panel,
+      conjure::editor::ui::imgui_frame_scope &scope,
+      conjure::u32 activateId = 0
+    );
+
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
     /// <summary>
     /// Register an existing model so the first drag must create the missing prefab.

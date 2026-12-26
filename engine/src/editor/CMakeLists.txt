@@ -599,6 +599,7 @@ set(CONJURE_EDITOR_UI_PUBLIC_HEADERS
     ${CONJURE_EDITOR_INCLUDE}/ui/theme_applier.h
     ${CONJURE_EDITOR_INCLUDE}/ui/panels/ai_session_panel.h
     ${CONJURE_EDITOR_INCLUDE}/ui/panels/asset_browser_panel.h
+    ${CONJURE_EDITOR_INCLUDE}/ui/panels/asset_properties_panel.h
     ${CONJURE_EDITOR_INCLUDE}/ui/panels/console_panel.h
     ${CONJURE_EDITOR_INCLUDE}/ui/panels/export_dialog.h
     ${CONJURE_EDITOR_INCLUDE}/ui/panels/game_panel.h
@@ -654,6 +655,7 @@ set(CONJURE_EDITOR_UI_SOURCES
     ui/ui_forms.h
     ui/panels/ai_session_panel.cpp
     ui/panels/asset_browser_panel.cpp
+    ui/panels/asset_properties_panel.cpp
     ui/panels/asset_drop.cpp
     ui/panels/asset_folders.cpp
     ui/panels/asset_placement.cpp

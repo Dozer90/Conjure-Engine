@@ -55,9 +55,10 @@
 // - The pointer resting on a row shows its whole path and, for an asset, its uuid. A double click on a row, or Enter on
 //   the row the keyboard is on (kit::table_row::activated), opens its asset: a scene is asked of the workspace
 //   (take_open_scene_request), which opens it as File > Open scene does, asking first while the open scene has unsaved
-//   changes; a prefab is instantiated into the open scene (prefab.instantiate); a script opens by path (script.open).
-//   A script's menu begins with Open script and Show in folder, then a separator before the usual items.
-// - A row's context menu (the right button released over it, which also selects it), in sentence case: Reimport, Change
+//   changes. A prefab is instantiated into the open scene (prefab.instantiate). A script opens by path (script.open).
+//   Other files request Properties. A selection follows in that tab only while it is open and unlocked.
+// - A row's context menu (the right button released over it, which also selects it) starts with Properties.
+//   Scripts then have Open script and Show in folder, followed by a separator. The usual items are Reimport, Change
 //   to music or Change to sound (an audio clip, the kind it is not; one undo step), Open scene (a scene, as a double
 //   click opens it), Instantiate (a prefab; disabled without an open scene), Copy UUID, then Delete. It closes when
 //   rows that come or go would put another asset in its place.
@@ -94,6 +95,14 @@
 
 namespace conjure::editor::ui {
 
+    /// <summary>
+    /// A file selection for Properties. Explicit opens bring the tab forward even while it is locked.
+    /// </summary>
+    struct properties_request {
+        std::string uuid = {};
+        bool open = false;
+    };
+
     class asset_folder_list;
     class asset_pictures;
     class clip_kinds;
@@ -122,6 +131,7 @@ namespace conjure::editor::ui {
             static constexpr std::string_view TILES_KEY = "asset_tiles";
             static constexpr std::string_view MENU_KEY = "asset_menu";
             static constexpr std::string_view TILE_MENU_KEY = "tile_menu";
+            static constexpr std::string_view PROPERTIES_ITEM = "properties";
             static constexpr std::string_view OPEN_SCRIPT_ITEM = "open_script";
             static constexpr std::string_view SHOW_IN_FOLDER_ITEM = "show_in_folder";
             static constexpr std::string_view REIMPORT_ITEM = "reimport";
@@ -274,6 +284,7 @@ namespace conjure::editor::ui {
             // The records a waiting question was last checked against: the disk is read again when they change.
             const assets::asset_database *mAskedDatabase = nullptr;
             u64 mAskedRevision = 0;
+            std::optional<properties_request> mPropertiesRequest = std::nullopt;
             std::optional<std::string> mOpenSceneRequest = std::nullopt;   // a scene to open, for the workspace
             std::vector<std::string> mDropOffer = {};   // the paths dropped on the window, for the next draw
             std::unique_ptr<drop_plan> mPendingPlan{};      // a drop that asks first, kept for its answer
@@ -366,8 +377,8 @@ namespace conjure::editor::ui {
             /// <summary>
             /// Opens an asset as a double click on its row does: a scene (".scene.json") becomes the request the
             /// workspace takes (take_open_scene_request), a prefab (".prefab.json") is instantiated into the open scene
-            /// through prefab.instantiate, and a script opens by path through script.open. Returns whether the asset
-            /// was asked to open, false for another asset or a prefab without an open scene.
+            /// through prefab.instantiate, and a script opens by path through script.open. Other files and prefabs
+            /// without an open scene ask for Properties. Returns whether the asset was asked to open.
             /// </summary>
             bool open_asset(editor_context &context, std::string_view path, std::string_view uuid);
 
@@ -377,6 +388,11 @@ namespace conjure::editor::ui {
             /// clears the undo stack). nullopt when none is waiting.
             /// </summary>
             [[nodiscard]] std::optional<std::string> take_open_scene_request() noexcept;
+
+            /// <summary>
+            /// Takes this frame's file selection or explicit Properties request once. Folders send neither.
+            /// </summary>
+            [[nodiscard]] std::optional<properties_request> take_properties_request() noexcept;
 
             /// <summary>
             /// Paths dropped on the editor window (UTF-8, files or folders), copied in place of any offered before. The

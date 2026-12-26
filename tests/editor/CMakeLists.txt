@@ -154,6 +154,7 @@ if(TARGET conjure::editor_ui)
         ui/test_theme_applier.cpp
         ui/panels/test_ai_session_panel.cpp
         ui/panels/test_asset_browser_panel.cpp
+        ui/panels/test_asset_properties_panel.cpp
         ui/panels/test_asset_drop.cpp
         ui/panels/test_console_panel.cpp
         ui/panels/test_export_dialog.cpp

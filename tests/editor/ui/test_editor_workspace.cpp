@@ -44,6 +44,7 @@
 #include "conjure/editor/ui/gizmo_controller.h"
 #include "conjure/editor/ui/imgui_frame_scope.h"
 #include "conjure/editor/ui/panels/asset_browser_panel.h"
+#include "conjure/editor/ui/panels/asset_properties_panel.h"
 #include "conjure/editor/ui/panels/game_panel.h"
 #include "conjure/editor/ui/panels/hierarchy_panel.h"
 #include "conjure/editor/ui/panels/inspector_panel.h"
@@ -1146,8 +1147,8 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK(workspace.open_panel_count() == 0);
         workspace.create_default_panels(editor.context());
         for (const char *name : {
-          "viewport", "game", "hierarchy", "inspector", "project_settings", "assets", "persist", "console",
-          "history", "profiler", "ai_session", "export", "theme_editor", "widget_gallery",
+          "viewport", "game", "hierarchy", "inspector", "asset_properties", "project_settings", "assets", "persist",
+          "console", "history", "profiler", "ai_session", "export", "theme_editor", "widget_gallery",
         }) {
             CHECK_MESSAGE(workspace.panels().find(name) != nullptr, name);
         }
@@ -1193,6 +1194,73 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK(workspace.find_panel("console")->is_open());
     }
 
+    TEST_CASE("editor_workspace - Properties opens beside the Inspector only on an explicit file request") {
+        editor_test::headless_editor editor = {};
+        const auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        for (const char *name : {"apple.png", "brick.png"}) {
+            (void) editor_test::write_tiny_png(editor.project_directory() / "assets" / name);
+            (void) editor.ok("asset.import", core::json::object({{"source", name}}));
+        }
+        const auto brick = database.find_by_path("assets://brick.png");
+        const auto apple = database.find_by_path("assets://apple.png");
+        REQUIRE(brick.has_value());
+        REQUIRE(apple.has_value());
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        draw_frame(editor, workspace, scope);
+        draw_frame(editor, workspace, scope);
+        CHECK(workspace.find_panel("asset_properties") == nullptr);
+        CHECK(panel_window("asset_properties") == nullptr);
+        auto &browser = CONJURE_REQUIRE_NOT_NULL(dynamic_cast<asset_browser_panel *>(workspace.find_panel("assets")));
+        REQUIRE(browser.open_asset(editor.context(), "assets://brick.png", brick->to_string()));
+        for (int frame = 0; frame < 5; ++frame) {
+            draw_frame(editor, workspace, scope);
+        }
+        auto &properties = CONJURE_REQUIRE_NOT_NULL(
+          dynamic_cast<asset_properties_panel *>(workspace.find_panel("asset_properties"))
+        );
+        CHECK(properties.shown() == *brick);
+        CHECK(shown_in_node("asset_properties"));
+        CHECK(CONJURE_REQUIRE_NOT_NULL(panel_window("asset_properties")).DockNode ==
+          CONJURE_REQUIRE_NOT_NULL(panel_window("inspector")).DockNode);
+
+        // A single click updates even a covered tab, leaving the Inspector in front. Wait for the disk folders
+        // above the files to settle before taking the coordinates of the click.
+        REQUIRE(workspace.show_panel("inspector"));
+        REQUIRE(editor_test::step_until([&] {
+            draw_frame(editor, workspace, scope);
+        }, [&] {
+            const auto &record = uiKit.kit().record();
+            for (const auto &item : record.items()) {
+                if (item.kind == kit::widget_kind::TABLE_ROW && record.text_of(item).starts_with("prefabs")) {
+                    return shown_in_node("inspector");
+                }
+            }
+            return false;
+        }));
+        std::optional<math::vec2> point = std::nullopt;
+        const auto &record = uiKit.kit().record();
+        for (const auto &item : record.items()) {
+            if (item.kind == kit::widget_kind::TABLE_ROW && record.text_of(item).starts_with("apple.png")) {
+                point = item.bounds.centre();
+            }
+        }
+        REQUIRE(point.has_value());
+        for (const bool down : {false, true, false}) {
+            scope.set_mouse(*point, down);
+            draw_frame(editor, workspace, scope);
+        }
+        for (int frame = 0; frame < 3; ++frame) {
+            draw_frame(editor, workspace, scope);
+        }
+        CHECK(browser.selected_path() == "assets://apple.png");
+        CHECK(properties.shown() == *apple);
+        CHECK(shown_in_node("inspector"));
+        CHECK_FALSE(shown_in_node("asset_properties"));
+    }
+
     TEST_CASE("editor_workspace - draws the dockspace, the bars and the default panels for several frames") {
         editor_test::headless_editor editor = {};
         (void) editor.create_entity("Drawn");
@@ -1221,7 +1289,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
     TEST_CASE("editor_workspace - every optional panel draws inside the workspace for several frames") {
         editor_test::headless_editor editor = {};
         (void) editor.create_entity("Drawn");
-        for (const char *name : {"history", "profiler", "ai_session", "export"}) {
+        for (const char *name : {"history", "profiler", "ai_session", "export", "asset_properties"}) {
             SUBCASE(name) {
                 editor_workspace workspace = {};
                 workspace.create_default_panels(editor.context());

@@ -714,6 +714,14 @@ When an older layout has no window placement for a built-in panel, its first ope
 tab of its default region, including one moved by the user. A closed neighbour can still name a saved dock column.
 Without either, the window floats. A saved floating placement is always kept.
 
+Properties (`asset_properties`, closed initially) shares the Inspector's region. The Assets list and tiles send
+a selection once. An explicit Properties action brings the tab forward even when locked. Its source is a uuid
+and its lock is session state. It reads the file record on the main thread and requests the settings and cooked
+facts through a LOW job. A change of source, path, importer or either hash drops the old answer. Failed reads
+retry after one second. The preview uses a separate GPU identity from the Assets thumbnails. The importer
+describes the rows. Help is joined to them in editor core for the panel and `asset.importers`. `asset.info`
+also returns source stamps, last import messages and cooked facts when a worker is available.
+
 The shell after editor UX round 2 (2026-12-09):
 - Title area (the kit menu bar, `editor_workspace_menus.cpp`): the project name, "/", the scene file name and, only
   while that scene has unsaved changes, a 7 px dot in the play tone with the tooltip "Unsaved changes"
