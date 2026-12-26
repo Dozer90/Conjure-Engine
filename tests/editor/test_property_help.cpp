@@ -244,6 +244,18 @@ namespace {
 TEST_SUITE("editor/property_help") {
 
 #if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+    TEST_CASE("property_help - the lift departure help names the choice shown in the Inspector") {
+        editor_test::headless_editor editor = {};
+        bool found = false;
+        for (const auto &[name, text] : component_texts(editor)) {
+            if (name == "conjure.physics.character_controller.whenLeavingAPlatform") {
+                found = true;
+                CHECK(text.find("Keep All But Downward Speed") != std::string::npos);
+            }
+        }
+        CHECK(found);
+    }
+
     TEST_CASE("property_help - joint fields explain both angle stops in Inspector units") {
         editor_test::headless_editor editor = {};
         const std::vector<named_text> texts = component_texts(editor);

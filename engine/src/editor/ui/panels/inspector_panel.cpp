@@ -31,6 +31,11 @@
 #include "conjure/scene/scene_manager.h"
 #include "conjure/scene/scene_snapshot.h"
 
+#if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+    #include "conjure/physics/character_controller.h"
+    #include "conjure/physics/components.h"
+#endif
+
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     #include "editor/core/script_build.h"
     #include "conjure/engine/script_source.h"
@@ -197,10 +202,13 @@ namespace conjure::editor::ui {
         }
 
         /// <summary>
-        /// The kit icon of a component's section: the transform's, the sprite's, a script's and the camera's; none for
+        /// The kit icon of a component's section: transform, sprite, script, camera, or Moving Platform. None for
         /// the others (no glyph exists for them yet, 3.16.6).
         /// </summary>
         [[nodiscard]] std::string_view icon_of(std::string_view registered) noexcept {
+            if (registered == "conjure.physics.moving_platform") {
+                return "view.physics";
+            }
             const std::string_view name = display::component_name(registered);
             if (name == "local_transform") {
                 return "component.transform";
@@ -2017,6 +2025,9 @@ namespace conjure::editor::ui {
         const std::string title = display::component_title(typeName);
         props.title = title;
         props.icon = icon_of(typeName);
+        if (typeName == "conjure.physics.moving_platform") {
+            props.hint = "Help loose objects ride along when this surface starts, turns, or stops.";
+        }
         props.marks.changedByPlay = marker != nullptr && marker->changed;
         std::string hint = {};
         if (context.components().info(id.value()).is_switchable()) {
@@ -2066,6 +2077,18 @@ namespace conjure::editor::ui {
             section.note(support::error_text(value.get_error()), kit::colour_token::ERR);
             return;
         }
+
+#if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+        if (typeName == "conjure.physics.moving_platform") {
+            const auto &world = scene.world();
+            const auto *body = world.get_enabled<physics::rigid_body>(entity);
+            if (world.get_enabled<physics::character_controller>(entity) == nullptr
+              && (body == nullptr || body->motionType == physics::motion_type::STATIC)) {
+                section.note("Needs a moving rigid body", kit::colour_token::WARNING);
+                section.note("or a character controller.", kit::colour_token::WARNING);
+            }
+        }
+#endif
 
         // The rows' marks during play: the pin of each value a FIELD pin can keep, its persisted mark, and its change
         // dot against the snapshot of play.start.
@@ -2624,8 +2647,9 @@ namespace conjure::editor::ui {
             if (!entity.is_null() && scene.world().has_raw(entity, info.id)) {
                 continue;
             }
-            // Matched against what the row shows: its title.
-            if (wanted.empty() || lowered(title).find(wanted) != std::string::npos) {
+            // Keep one sorted list. Physics also finds the group without requiring a registered name.
+            const bool physicsGroup = wanted == "physics" && registered.starts_with("conjure.physics.");
+            if (wanted.empty() || physicsGroup || lowered(title).find(wanted) != std::string::npos) {
                 rows.emplace_back(std::move(title), std::move(registered));
             }
         }

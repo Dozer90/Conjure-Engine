@@ -63,7 +63,7 @@ namespace conjure::editor::help {
     }};
 
     // Component fields and the fields of the structs inside them, by registered type name.
-    inline constexpr std::array<help_entry, 174> FIELD_TEXTS = {{
+    inline constexpr std::array<help_entry, 176> FIELD_TEXTS = {{
         // Scene
         {"conjure.scene.local_transform", "position",
           "Where the entity is, in metres, measured from its parent, or from the centre of the world without one."},
@@ -280,6 +280,11 @@ namespace conjure::editor::help {
           "Stick to floor keeps the character on the ground when it walks downhill, Walk stairs lets it climb steps, "
           "and Apply gravity makes it fall. With Walk under objects, an object on its head that weighs no more than "
           "the character doesn't hold it in place."},
+        {"conjure.physics.character_controller", "rideMovingGround",
+          "Move with the ground underfoot, even on a turntable. Switch off to let the character move on its own."},
+        {"conjure.physics.character_controller", "whenLeavingAPlatform",
+          "Choose how much speed to keep on a jump or a step off the edge. Keep All But Downward Speed gives a "
+          "full jump even when the lift goes down."},
         {"conjure.physics.character_controller", "velocity",
           "How fast the character tries to move along X, Y and Z, in metres per second. It keeps this speed until a "
           "script sets another, and running into a wall doesn't lower the number. Gravity changes Y."},

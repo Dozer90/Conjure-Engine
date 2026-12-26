@@ -293,6 +293,9 @@ namespace conjure::editor::ui::display {
     /// transform, the transform people edit, "Transform".
     /// </summary>
     [[nodiscard]] inline std::string component_title(std::string_view registered) {
+        if (registered == "conjure.physics.moving_platform") {
+            return "Moving Platform";
+        }
         std::string_view name = component_name(registered);
         if (name == "local_transform") {
             return "Transform";

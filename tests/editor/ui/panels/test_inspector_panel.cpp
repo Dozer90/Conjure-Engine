@@ -6029,6 +6029,101 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         CHECK(shown().find("Frame") != std::string::npos);
     }
 
+    TEST_CASE("inspector_panel - Physics offers Moving Platform and explains a missing support") {
+        constexpr std::string_view PLATFORM = "conjure.physics.moving_platform";
+        editor_test::headless_editor editor = {};
+        const auto guid = editor.create_entity("Deck");
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        activate(editor, panel, scope, record().find(inspector_panel::ADD_COMPONENT_KEY)->id);
+        kit_test::type_text("Physics");
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        REQUIRE(menu_item(PLATFORM) != nullptr);
+        CHECK(text_of(*menu_item(PLATFORM)) == "Moving Platform");
+        CHECK(menu_item("conjure.physics.rigid_body") != nullptr);
+        CHECK(menu_item(SPRITE) == nullptr);
+        activate(editor, panel, scope, menu_item(PLATFORM)->id);
+        REQUIRE(has_component(editor, guid, PLATFORM));
+        const auto warned = [&]() {
+            draw(editor, panel, scope);
+            REQUIRE(section_of(PLATFORM) != nullptr);
+            CHECK(text_of(*section_of(PLATFORM)) == "Moving Platform");
+            CHECK(row_in(PLATFORM, "/reserved") == nullptr);
+            return std::ranges::any_of(record().items(), [](const kit::record_item &item) {
+                return item.kind == kit::widget_kind::LABEL && text_of(item) == "Needs a moving rigid body";
+            });
+        };
+        CHECK(warned());
+        (void) editor.ok("history.undo");
+        CHECK_FALSE(has_component(editor, guid, PLATFORM));
+        (void) editor.ok("history.redo");
+        CHECK(warned());
+        SUBCASE("a static body does not carry loads") {
+            (void) editor.ok("component.add", core::json::object({
+              {"entity", guid}, {"type", "rigid_body"}, {"value", core::json::object({{"motionType", "STATIC"}})},
+            }));
+            CHECK(warned());
+            (void) editor.ok("component.set", core::json::object({
+              {"entity", guid}, {"path", "rigid_body.motionType"}, {"value", "KINEMATIC"},
+            }));
+        }
+        SUBCASE("a controller can be the platform") {
+            (void) editor.ok("component.add", core::json::object({{"entity", guid}, {"type", "character_controller"}}));
+        }
+        CHECK_FALSE(warned());
+    }
+
+    TEST_CASE("inspector_panel - a character shows its ride and departure settings") {
+        constexpr std::string_view CONTROLLER = "conjure.physics.character_controller";
+        editor_test::headless_editor editor = {};
+        const auto guid = editor.create_entity("Rider");
+        (void) editor.ok("component.add", core::json::object({{"entity", guid}, {"type", CONTROLLER}}));
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        const auto *ride = row_in(CONTROLLER, "/rideMovingGround");
+        REQUIRE(ride != nullptr);
+        CHECK(text_of(*ride) == "Ride Moving Ground");
+        const auto *leaving = row_in(CONTROLLER, "/whenLeavingAPlatform");
+        REQUIRE(leaving != nullptr);
+        CHECK(text_of(*leaving) == "When Leaving a Platform");
+        const auto *choice = inside(kit::widget_kind::DROPDOWN, leaving->bounds);
+        REQUIRE(choice != nullptr);
+        CHECK(text_of(*choice) == "Keep Sideways Speed");
+    }
+
+    TEST_CASE("inspector_panel - a rider can keep all but the downward speed") {
+        constexpr std::string_view CONTROLLER = "conjure.physics.character_controller";
+        editor_test::headless_editor editor = {};
+        const auto guid = editor.create_entity("Rider");
+        (void) editor.ok("component.add", core::json::object({
+          {"entity", guid}, {"type", CONTROLLER},
+          {"value", core::json::object({{"whenLeavingAPlatform", "KEEP_ALL_BUT_DOWNWARD_SPEED"}})},
+        }));
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        const auto *leaving = row_in(CONTROLLER, "/whenLeavingAPlatform");
+        REQUIRE(leaving != nullptr);
+        const auto *choice = inside(kit::widget_kind::DROPDOWN, leaving->bounds);
+        REQUIRE(choice != nullptr);
+        CHECK(text_of(*choice) == "Keep All But Downward Speed");
+    }
+
     TEST_CASE("inspector_panel - To World shows and removes the partner pin") {
         editor_test::headless_editor editor = {};
         const auto door = editor.create_entity("Door");

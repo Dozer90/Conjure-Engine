@@ -1196,6 +1196,24 @@ namespace conjure::editor::ui {
             return true;
         }
 
+        [[nodiscard]] std::string choice_label(const core::reflect::enum_info &info, std::string_view name) {
+            if (info.name == "conjure.physics.platform_leave") {
+                if (name == "KEEP_SIDEWAYS_SPEED") {
+                    return "Keep Sideways Speed";
+                }
+                if (name == "KEEP_ALL_SPEED") {
+                    return "Keep All Speed";
+                }
+                if (name == "KEEP_ALL_BUT_DOWNWARD_SPEED") {
+                    return "Keep All But Downward Speed";
+                }
+                if (name == "DROP_SPEED") {
+                    return "Drop Speed";
+                }
+            }
+            return display::sentence_words(name);
+        }
+
         bool draw_enum(const property_draw_context &context, core::json::document &value) {
             const auto *info = context.field != nullptr ? context.field->enumType : context.choices;
             if (info == nullptr || info->values.empty()) {
@@ -1219,7 +1237,7 @@ namespace conjure::editor::ui {
             usize selected = info->values.size();
             for (usize index = 0; index < info->values.size(); ++index) {
                 const auto &name = info->values[index].first;
-                shown.push_back(context.choices != nullptr ? name : display::sentence_words(name));
+                shown.push_back(context.choices != nullptr ? name : choice_label(*info, name));
                 if (info->values[index].first == current) {
                     selected = index;
                 }
@@ -1803,6 +1821,13 @@ namespace conjure::editor::ui {
             context.label = display::field_title(field.name);
             if (light && field.name == "innerRange") {
                 context.label = "Inner Range";
+            }
+            if (type.name == "conjure.physics.character_controller") {
+                if (field.name == "rideMovingGround") {
+                    context.label = "Ride Moving Ground";
+                } else if (field.name == "whenLeavingAPlatform") {
+                    context.label = "When Leaving a Platform";
+                }
             }
             if (joint) {
                 // Each multiword joint label has two words, such as Max Force and World Offset.
