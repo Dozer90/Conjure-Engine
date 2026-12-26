@@ -18,6 +18,8 @@ cache miss). --verify and --locked treat an unpinned asset as a failure; --verif
 tests/.assets_ready is written whenever every required asset is present and verified, and removed otherwise.
 The exit code is 0 only when every required asset is present and nothing failed: an optional asset that failed
 (--include-optional) exits 1 but keeps the stamp. A failed or interrupted transfer leaves no partial file behind.
+A host that is busy or briefly out of reach is asked again after each wait in RETRY_WAITS; a refusal such as 404 is
+final at once.
 """
 
 from __future__ import annotations
@@ -27,6 +29,7 @@ import hashlib
 import json
 import pathlib
 import sys
+import time
 import urllib.error
 import urllib.request
 
@@ -36,6 +39,7 @@ LOCK = ROOT / "tools" / "test_assets.lock"       # committed: asset name -> sha2
 TARGET = ROOT / "tests" / ".downloaded"
 STAMP = TARGET.parent / ".assets_ready"   # tests/.assets_ready: where conjure::testing looks (precondition::DOWNLOADED_ASSETS)
 USER_AGENT = "conjure-test-assets/1.0"
+RETRY_WAITS = (2, 5, 15, 30)              # seconds before each further try
 
 
 def sha256_of(path: pathlib.Path) -> str:
@@ -56,8 +60,27 @@ def save_lock(lock: dict[str, str]) -> None:
     LOCK.write_text(json.dumps(dict(sorted(lock.items())), indent=2) + "\n", encoding="utf-8", newline="\n")
 
 
+def worth_retrying(error: OSError) -> bool:
+    """Whether asking again can help: a busy host (429 or 5xx) or a broken connection, not a refusal like 404."""
+    return not isinstance(error, urllib.error.HTTPError) or error.code == 429 or error.code >= 500
+
+
 def download(url: str, destination: pathlib.Path) -> None:
-    """Fetches 'url' into 'destination' through a .part file, which a failed or interrupted transfer removes."""
+    """Fetches 'url' into 'destination', asking again after each of RETRY_WAITS while that can help."""
+    for wait in RETRY_WAITS:
+        try:
+            transfer(url, destination)
+            return
+        except OSError as error:
+            if not worth_retrying(error):
+                raise
+            print(f"retry     {destination.name} in {wait} s: {error}", flush=True)
+        time.sleep(wait)
+    transfer(url, destination)
+
+
+def transfer(url: str, destination: pathlib.Path) -> None:
+    """Fetches 'url' once, through a .part file, which a failed or interrupted transfer removes."""
     destination.parent.mkdir(parents=True, exist_ok=True)
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     temporary = destination.with_suffix(destination.suffix + ".part")

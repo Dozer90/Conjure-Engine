@@ -18,6 +18,7 @@ import pathlib
 import re
 import sys
 import tempfile
+import urllib.error
 import urllib.parse
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -157,18 +158,82 @@ class failing_response:
         return b"partial"
 
 
+class whole_response(failing_response):
+    """A urlopen() result that hands over REQUIRED_BYTES."""
+
+    def read(self, size: int) -> bytes:
+        self.reads += 1
+        return REQUIRED_BYTES if self.reads == 1 else b""
+
+
+def tries_of(downloader, real_download, root: pathlib.Path, answers: list) -> tuple[list[int], OSError | None]:
+    """Downloads while the host gives 'answers' in turn (the last one for good), without waiting. Returns the waits
+    and the final failure."""
+    waits: list[int] = []
+    given = list(answers)
+
+    def answer(request, timeout: int):
+        reply = given.pop(0) if len(given) > 1 else given[0]
+        if isinstance(reply, OSError):
+            raise reply
+        return reply
+
+    original_urlopen, original_sleep = downloader.urllib.request.urlopen, downloader.time.sleep
+    downloader.urllib.request.urlopen, downloader.time.sleep = answer, waits.append
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            real_download("https://assets.invalid/asset.glb", root / "asset.glb")
+    except OSError as error:
+        return waits, error
+    finally:
+        downloader.urllib.request.urlopen, downloader.time.sleep = original_urlopen, original_sleep
+    return waits, None
+
+
+def http_error(code: int) -> urllib.error.HTTPError:
+    return urllib.error.HTTPError("https://assets.invalid/asset.glb", code, "refused", None, None)
+
+
+def busy_host_is_asked_again(downloader, real_download, root: pathlib.Path) -> None:
+    for number, first in enumerate((http_error(503), http_error(429), urllib.error.URLError("no route"),
+                                    TimeoutError("timed out"), failing_response())):
+        folder = root / str(number)
+        waits, error = tries_of(downloader, real_download, folder, [first, whole_response()])
+        assert error is None, f"{first!r} was final: {error}"
+        assert waits == [downloader.RETRY_WAITS[0]], f"waits {waits} after one {first!r}"
+        assert (folder / "asset.glb").read_bytes() == REQUIRED_BYTES
+        assert [path.name for path in folder.iterdir()] == ["asset.glb"], "a partial file was left behind"
+
+
+def host_that_stays_busy_fails(downloader, real_download, root: pathlib.Path) -> None:
+    waits, error = tries_of(downloader, real_download, root, [http_error(503)])
+    assert waits == list(downloader.RETRY_WAITS), f"waits {waits}"
+    assert getattr(error, "code", None) == 503, f"ended with {error!r}"
+    assert list(root.iterdir()) == [], "a partial file was left behind"
+
+
+def refused_download_is_final(downloader, real_download, root: pathlib.Path) -> None:
+    for code in (403, 404):
+        waits, error = tries_of(downloader, real_download, root / str(code), [http_error(code), whole_response()])
+        assert waits == [] and getattr(error, "code", None) == code, f"{code}: waits {waits}, ended with {error!r}"
+
+
 def failed_transfer_leaves_no_part_file(downloader, real_download, root: pathlib.Path) -> None:
     destination = root / "transfer" / "asset.glb"
     original_urlopen = downloader.urllib.request.urlopen
+    original_sleep = downloader.time.sleep
     downloader.urllib.request.urlopen = lambda request, timeout: failing_response()
+    downloader.time.sleep = lambda seconds: None
     try:
-        real_download("https://assets.invalid/asset.glb", destination)
+        with contextlib.redirect_stdout(io.StringIO()):
+            real_download("https://assets.invalid/asset.glb", destination)
     except OSError:
         pass
     else:
         raise AssertionError("the failed transfer did not raise")
     finally:
         downloader.urllib.request.urlopen = original_urlopen
+        downloader.time.sleep = original_sleep
     leftovers = sorted(path.name for path in destination.parent.iterdir())
     assert leftovers == [], f"files left behind: {leftovers}"
 
@@ -219,6 +284,12 @@ def main() -> int:
              lambda: force_with_verify_is_usage_error(downloader)),
             ("download_test_assets - a failed transfer leaves no .part file",
              lambda: failed_transfer_leaves_no_part_file(downloader, real_download, temporary)),
+            ("download_test_assets - a busy or unreachable host is asked again",
+             lambda: busy_host_is_asked_again(downloader, real_download, temporary / "busy")),
+            ("download_test_assets - a host that stays busy fails after the last wait",
+             lambda: host_that_stays_busy_fails(downloader, real_download, temporary / "down")),
+            ("download_test_assets - a refused download is not asked for again",
+             lambda: refused_download_is_final(downloader, real_download, temporary / "refused")),
             ("test_assets - every enabled entry is saved under the extension of its URL", manifest_names_match_urls),
             ("test_assets - no entry is a disabled placeholder", manifest_has_no_placeholder),
             ("test_assets - the committed lock pins every enabled manifest asset", committed_lock_pins_every_asset),
