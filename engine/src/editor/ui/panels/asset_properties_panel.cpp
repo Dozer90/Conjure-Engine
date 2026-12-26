@@ -623,6 +623,12 @@ namespace conjure::editor::ui {
             (void) jobs->schedule(std::move(task), core::jobs::job_priority::LOW);
         }
 
+        void clear_queue() {
+            queued = {};
+            reimport = false;
+            announced = false;
+        }
+
         void queue(bool retry) {
             queued = id;
             reimport = retry;
@@ -634,7 +640,7 @@ namespace conjure::editor::ui {
             const auto source = queued.is_null() ? id : queued;
             if ((count == 0 && queued.is_null()) || body.width() <= 0.0f || body.height() <= 0.0f ||
               !property_source_available(context, source)) {
-                queued = {};
+                clear_queue();
                 return 0.0f;
             }
             const kit::layout_guard keepCursor;
@@ -871,7 +877,7 @@ namespace conjure::editor::ui {
     }
 
     bool asset_properties_panel::apply_all(editor_context &context) {
-        mState->queued = {};
+        mState->clear_queue();
         for (const auto &id : mState->pending_files(context)) {
             if (!mState->apply(context, id)) {
                 show(id, true);
@@ -884,7 +890,7 @@ namespace conjure::editor::ui {
     void asset_properties_panel::discard_all() {
         mState->changes.clear();
         mState->sources.clear();
-        mState->queued = {};
+        mState->clear_queue();
         mState->number.editing.clear();
     }
 
@@ -921,19 +927,24 @@ namespace conjure::editor::ui {
         auto &data = *mState;
         data.keep_picture(context, is_open() ? shown() : assets::asset_id{});
         if (!is_open() && !data.announced) {
-            data.queued = {};
+            data.clear_queue();
             data.focused = false;
         }
-        if (!data.announced || data.queued.is_null()) {
+        const auto source = data.queued;
+        if (source.is_null()) {
             return;
         }
-        data.announced = false;
-        const auto source = std::exchange(data.queued, assets::asset_id{});
-        // The source may have disappeared after the progress frame. A return needs a fresh Apply.
+        // Undo can restore a deleted file between update and draw. Cancel even before progress is shown.
         if (!property_source_available(context, source)) {
+            data.clear_queue();
             return;
         }
-        if (data.reimport) {
+        if (!data.announced) {
+            return;
+        }
+        const bool retry = data.reimport;
+        data.clear_queue();
+        if (retry) {
             const auto result = support::run_status(context, "asset.reimport",
               core::json::object({{"asset", source.to_string()}}));
             if (auto pending = data.sources.find(source); result.has_value() && pending != data.sources.end()) {
@@ -948,7 +959,7 @@ namespace conjure::editor::ui {
         mState->focused = false;
         mState->number.editing.clear();
         if (!mState->announced) {
-            mState->queued = {};
+            mState->clear_queue();
         }
     }
 
