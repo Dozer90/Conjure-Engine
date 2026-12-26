@@ -74,6 +74,16 @@ namespace conjure::physics {
     };
 
     /// <summary>
+    /// Hinge about a local axis through a point in the body's unscaled local space.
+    /// </summary>
+    struct joint {
+        math::vec3 anchor = math::vec3(0.0f);
+        math::vec3 axis = math::vec3(0.0f, 1.0f, 0.0f);
+
+        [[nodiscard]] bool operator==(const joint &) const = default;
+    };
+
+    /// <summary>
     /// Axis-aligned box in entity space. "conjure.physics.box_collider".
     /// </summary>
     struct box_collider {
@@ -270,3 +280,8 @@ CONJURE_COMPONENT(conjure::physics::capsule_collider, "conjure.physics.capsule_c
 CONJURE_COMPONENT(conjure::physics::convex_collider, "conjure.physics.convex_collider");
 CONJURE_COMPONENT(conjure::physics::mesh_collider, "conjure.physics.mesh_collider");
 CONJURE_COMPONENT(conjure::physics::physics_material, "conjure.physics.physics_material");
+
+CONJURE_REFLECT_STRUCT(conjure::physics::joint, "conjure.physics.joint",
+    CONJURE_FIELD(anchor, .tooltip = "Pivot in local metres, before scaling."),
+    CONJURE_FIELD(axis, .tooltip = "Direction of the hinge in local space. Use a nonzero vector."));
+CONJURE_COMPONENT(conjure::physics::joint, "conjure.physics.joint");

@@ -44,6 +44,7 @@ core::result<void> register_components(ecs::component_registry &registry) {
     CONJURE_TRY(registry.register_component<mesh_collider>(SWITCHABLE));
     CONJURE_TRY(registry.register_component<physics_material>(SWITCHABLE));
     CONJURE_TRY(registry.register_component<character_controller>(SWITCHABLE));
+    CONJURE_TRY(registry.register_component<joint>(SWITCHABLE));
     return core::result<void>::success();
 }
 
@@ -76,6 +77,7 @@ core::result<void> register_systems(ecs::scheduler &scheduler, physics_world &wo
         declare<convex_collider>(registry, reads);
         declare<mesh_collider>(registry, reads);
         declare<physics_material>(registry, reads);
+        declare<joint>(registry, reads);
         declare<character_controller>(registry, reads);
         declare<scene::local_transform>(registry, reads);
         declare<scene::parent>(registry, reads);

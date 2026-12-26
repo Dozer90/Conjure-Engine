@@ -7,6 +7,19 @@ namespace Conjure.Components;
 // The physics component mirrors (docs/design/15_bindings.md 2.6, 14_physics.md 2.3, R48). Fields named Pad*
 // only make the managed layout agree with the C++ one and take no part in the layout hash (R61).
 
+/// <summary>
+/// The pivot in local metres and the local direction of a hinge.
+/// </summary>
+[NativeComponent("conjure.physics.joint")]
+[StructLayout(LayoutKind.Sequential)]
+public struct JointData : IComponent
+{
+    public Vector3 Anchor;
+    public Vector3 Axis;
+
+    public static JointData Default => new() { Axis = Vector3.UnitY };
+}
+
 // Mirrors physics::motion_type.
 /// <summary>
 /// How a rigid body moves: Static never moves, Kinematic follows its transform or velocity and pushes dynamic

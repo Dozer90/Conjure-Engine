@@ -209,6 +209,9 @@ void physics_world::push_transforms(f32 fixedDeltaTime, ecs::command_buffer *def
     s.push_hierarchy_rows(fixedDeltaTime);
     s.apply_commands(fixedDeltaTime);
     s.settle_ended_moves();
+    if (!s.joints.empty()) {
+        s.push_joints();
+    }
 
     if (deferred == nullptr && !s.ownDeferred->empty() && !s.world->is_locked()) {
         const ecs::flush_report report = s.world->flush(*s.ownDeferred);

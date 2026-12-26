@@ -181,7 +181,8 @@ void physics_world::state::install_observers() {
         on_component_removed(target, id, deferred);
     };
     const ecs::component_id watched[] = {
-        ids.rigidBody, ids.box, ids.sphere, ids.capsule, ids.convex, ids.mesh, ids.material, ids.character, ids.parent
+        ids.rigidBody, ids.box, ids.sphere, ids.capsule, ids.convex, ids.mesh, ids.material,
+        ids.character, ids.parent, ids.jointId
     };
     for (const ecs::component_id id : watched) {
         observers.push_back(world->observe(id, ecs::component_event::ADDED, added));
@@ -219,6 +220,10 @@ void physics_world::state::remove_observers() {
 }
 
 void physics_world::state::on_component_added(ecs::entity target, ecs::component_id id, ecs::command_buffer &deferred) {
+    if (id == ids.jointId) {
+        track_joint(target);
+        return;
+    }
     body_record *row = find_row(target);
     if (id == ids.parent) {
         if (row != nullptr) {
@@ -278,6 +283,10 @@ void physics_world::state::on_component_removed(
   ecs::component_id id,
   ecs::command_buffer &deferred
 ) {
+    if (id == ids.jointId) {
+        release_joints(target, true);
+        return;
+    }
     // Only what is on can go, or be switched off.
     if (id == ids.rigidBody) {
         if (!suspended.empty()) {
@@ -931,6 +940,9 @@ void physics_world::state::destroy_body(u32 rowIndex, ecs::command_buffer *defer
     if (row.is_free()) {
         return;
     }
+    if (!joints.empty()) {
+        release_joints(row.entity, false);
+    }
     if (worldLivesOn) {
         // What sleeps on this body has to fall (#348). Read here, while Jolt still has the body.
         note_support_gone(support_state_of(row));
@@ -1572,6 +1584,9 @@ void physics_world::state::apply_rebuilds(ecs::command_buffer &deferred) {
                 JPH::BodyInterface &bodies = physicsSystem->GetBodyInterface();
                 // Mass properties follow separately: SetShape alone would either keep the stale inertia
                 // (false) or discard the authored mass (true).
+                if (!joints.empty()) {
+                    release_joints(row->entity, false);
+                }
                 bodies.SetShape(row->bodyId, built.shape.GetPtr(), false, JPH::EActivation::Activate);
                 if (triggerChanged && row->motion != motion_type::STATIC) {
                     // SetShape does nothing, waking included, when it is handed the shape the body has, and a

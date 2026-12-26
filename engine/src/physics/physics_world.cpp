@@ -94,7 +94,8 @@ namespace {
 bool physics_component_ids::is_complete() const noexcept {
     return rigidBody.is_valid() && box.is_valid() && sphere.is_valid() && capsule.is_valid() && convex.is_valid()
       && mesh.is_valid() && material.is_valid() && character.is_valid() && parent.is_valid()
-      && localTransform.is_valid() && interpolatedTransform.is_valid() && disabled.is_valid() && inactive.is_valid();
+      && localTransform.is_valid() && interpolatedTransform.is_valid() && disabled.is_valid() && inactive.is_valid()
+      && jointId.is_valid();
 }
 
 bool physics_component_ids::is_collider(ecs::component_id id) const noexcept {
@@ -437,6 +438,7 @@ core::result<void> physics_world::attach(ecs::world &target) {
     ids.interpolatedTransform = registry.id_of<scene::interpolated_transform>();
     ids.disabled = registry.id_of<scene::disabled>();
     ids.inactive = registry.id_of<scene::inactive>();
+    ids.jointId = registry.id_of<joint>();
     if (!ids.is_complete()) {
         return core::error(
           core::error_code::INVALID_STATE,
@@ -489,6 +491,13 @@ core::result<void> physics_world::attach(ecs::world &target) {
     // the next push like everything else.
     for (ecs::archetype *archetype : target.archetypes()) {
         const ecs::component_mask &mask = archetype->active_mask();
+        if (mask.test(ids.jointId)) {
+            for (u32 chunk = 0; chunk < archetype->chunk_count(); ++chunk) {
+                for (const auto holder : archetype->chunk_entities(chunk)) {
+                    mState->track_joint(holder);
+                }
+            }
+        }
         const bool defining = mask.test(ids.rigidBody) || mask.test(ids.character) || mask.test(ids.box)
           || mask.test(ids.sphere) || mask.test(ids.capsule) || mask.test(ids.convex) || mask.test(ids.mesh);
         if (!defining || mask.test(ids.disabled) || mask.test(ids.inactive)) {
@@ -514,6 +523,10 @@ void physics_world::detach() {
     // entity that does not hold it yet).
     mState->ownDeferred->clear();
     mState->queue_interpolated_removals(*mState->ownDeferred);
+    for (auto &link : mState->joints) {
+        mState->disconnect_joint(link, false);
+    }
+    mState->joints.clear();
     mState->destroy_all_bodies();
     if (!mState->ownDeferred->empty()) {
         if (mState->world->is_locked()) {

@@ -27,6 +27,7 @@
 #include <Jolt/Math/Real.h>
 #include <Jolt/Physics/Body/BodyID.h>
 #include <Jolt/Physics/Collision/Shape/Shape.h>
+#include <Jolt/Physics/Constraints/TwoBodyConstraint.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 
 #include <array>
@@ -228,6 +229,7 @@ namespace conjure::physics {
         ecs::component_id interpolatedTransform = {};
         ecs::component_id disabled = {};
         ecs::component_id inactive = {};
+        ecs::component_id jointId = {};
 
         [[nodiscard]] bool is_complete() const noexcept;
         [[nodiscard]] bool is_collider(ecs::component_id id) const noexcept;
@@ -282,6 +284,17 @@ namespace conjure::physics {
         JPH::AABox bounds = {};
         u8 layer = 0;               // of the body that changed: only what collides with it is woken
         JPH::BodyID changed = {};   // the body that changed
+    };
+
+    struct joint_record {
+        ecs::entity holder = {};
+        joint authored = {};
+        JPH::Ref<JPH::TwoBodyConstraint> constraint = {};
+        math::vec3 pivot = math::vec3(0.0f);
+        math::vec3 axis = math::vec3(0.0f);
+        math::vec3 normal = math::vec3(0.0f);
+        bool framed = false;
+        bool warned = false;
     };
 
     struct physics_world::state {
@@ -361,6 +374,7 @@ namespace conjure::physics {
         ecs::world *world = nullptr;
         physics_component_ids ids = {};
         std::vector<ecs::observer_id> observers = {};
+        std::vector<joint_record> joints = {};  // ordered by full holder id, empty until the first joint
         // interpolated_transform edits made outside a system
         std::unique_ptr<ecs::command_buffer> ownDeferred = nullptr;
         // Persistent queries (P15): a query caches its archetype matches, so building one per step would
@@ -585,6 +599,11 @@ namespace conjure::physics {
         // Bodies (physics_world_bodies.cpp)
 
         void install_observers();
+
+        void track_joint(ecs::entity holder);
+        void disconnect_joint(joint_record &link, bool wake);
+        void release_joints(ecs::entity target, bool remove);
+        void push_joints();
         void remove_observers();
         void on_component_added(ecs::entity target, ecs::component_id id, ecs::command_buffer &deferred);
         void on_component_removed(ecs::entity target, ecs::component_id id, ecs::command_buffer &deferred);
