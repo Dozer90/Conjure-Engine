@@ -168,11 +168,13 @@ namespace conjure::editor::game_ui {
     /// file system that ignores case. Other files and subfolders are left alone. Returns the earlier state of every
     /// file it changed, in the order it changed them: an empty list when nothing changed, and what
     /// apply_generated_files takes to undo the write. All or nothing: IO_FAILURE naming the file when a write or a
-    /// removal fails, after the files changed before it are put back (the message says whether that worked).
+    /// removal fails, after the files changed before it are put back. On failure outUnchanged tells
+    /// the enclosing batch whether the original contents were preserved.
     /// </summary>
     [[nodiscard]] core::result<std::vector<generated_file_state>> write_generated_files(
       const std::filesystem::path &folder,
-      std::span<const generated_file> files
+      std::span<const generated_file> files,
+      bool *outUnchanged = nullptr
     );
 
     /// <summary>

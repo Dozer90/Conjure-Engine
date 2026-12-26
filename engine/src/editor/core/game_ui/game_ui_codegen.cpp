@@ -977,8 +977,13 @@ namespace conjure::editor::game_ui {
 
     core::result<std::vector<generated_file_state>> write_generated_files(
       const std::filesystem::path &folder,
-      std::span<const generated_file> files
+      std::span<const generated_file> files,
+      bool *outUnchanged
     ) {
+        // Listing and reading the prior generation cannot leave a partial write.
+        if (outUnchanged != nullptr) {
+            *outUnchanged = true;
+        }
         std::vector<std::string> stale = {};
         const core::result<std::vector<core::vfs::native_entry>> entries = core::vfs::list_native_directory(folder);
         if (!entries.has_value() && !entries.get_error().is(core::error_code::NOT_FOUND)) {
@@ -1013,7 +1018,10 @@ namespace conjure::editor::game_ui {
         for (const generated_file &file : files) {
             target.push_back(generated_file_state{file.name, file.text});
         }
-        return change_states(folder, target);
+        if (outUnchanged != nullptr) {
+            *outUnchanged = false;
+        }
+        return change_states(folder, target, outUnchanged);
     }
 
     core::result<std::vector<generated_file_state>> apply_generated_files(

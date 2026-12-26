@@ -331,9 +331,11 @@ a step to undo. So does every undo that left files alone, or skipped one it coul
 bring back (`asset_edit::blockedRestore`). A model and the prefab generated beside it are one such step.
 
 On the failure of an atomic batch, `details.batchUnchanged` covers the failed child and every inverse. The child's
-own details, including `unchanged` when present, still describe that child. A complete rollback of a scene change
-restores the previous unsaved mark and emits `scene.changed`. A file-only rollback leaves the revision alone during
-history. This lets Undo and Redo retry a first `ui.create` after a held file becomes writable again.
+own details, including `unchanged` when present, still describe that child. A file command reports partial writes
+during a batch as it does during history. A complete rollback of a scene change restores the previous unsaved
+mark and emits `scene.changed`. A file-only rollback leaves the revision alone during history. Undo and Redo can
+retry a first `ui.create` after a held file becomes writable again. Each child checks its destination again in
+case an earlier child triggered a change through an event listener.
 
 
 `support::matches_file` knows a file the editor has written or moved by its size, write time and file id

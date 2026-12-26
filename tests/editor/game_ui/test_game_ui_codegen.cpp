@@ -558,6 +558,20 @@ TEST_SUITE("editor/game_ui/game_ui_codegen") {
         CHECK(folder_files(folder) == std::vector<game_ui::generated_file>{{"HUD.g.cs", own_text("// old\n")}});
     }
 
+    TEST_CASE("regression - #410 a generation failure reports restoring the earlier files") {
+        testing::temp_directory directory = {};
+        const auto folder = directory.path() / "UI";
+        CONJURE_REQUIRE_OK(directory.write_text("UI/Zed.g.cs/inside.txt", "occupied"));
+        const std::vector<game_ui::generated_file> files = {{"Hud.g.cs", "// hud\n"}, {"Zed.g.cs", "// zed\n"}};
+        const auto before = folder_files(folder);
+        bool unchanged = false;
+        const auto written = game_ui::write_generated_files(folder, files, &unchanged);
+        REQUIRE_FALSE(written.has_value());
+        CHECK(contains(written.get_error().message(), "Zed.g.cs"));
+        CHECK(unchanged);
+        CHECK(folder_files(folder) == before);
+    }
+
     TEST_CASE("game_ui_codegen - a write or an undo that fails part way leaves the folder as it was") {
         testing::temp_directory directory = {};
         const std::filesystem::path folder = directory.path() / "UI";
