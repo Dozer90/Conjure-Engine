@@ -429,7 +429,11 @@ result<void> internal::move_entry(
     if (moved != 0 && (errno == EINVAL || errno == ENOSYS || errno == ENOTSUP)) {
         const int unsupported = errno;
         struct stat entry = {};
-        const bool directory = ::lstat(source.c_str(), &entry) == 0 && S_ISDIR(entry.st_mode);
+        const bool known = ::lstat(source.c_str(), &entry) == 0;
+        const bool directory = known && S_ISDIR(entry.st_mode);
+        if (known && S_ISLNK(entry.st_mode) && policy == move_policy::EXCLUSIVE) {
+            return make_error(error_code::UNSUPPORTED, "This drive cannot move links safely");
+        }
         if (may_rename_after_check(policy, directory)) {
             // NFS and older kernels: check again just before rename. A real directory cannot replace a
             // file or nonempty directory. A private store target may still race an outside writer.

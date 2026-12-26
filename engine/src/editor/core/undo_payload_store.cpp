@@ -1041,7 +1041,8 @@ namespace conjure::editor {
         const auto moved = restore ? core::vfs::move_native_entry_below(mProject, slot, source) :
           core::vfs::move_native_entry_below(mProject, source, slot);
         if (!moved.has_value()) {
-            if (restore && moved.get_error().generic_code() == core::error_code::ALREADY_EXISTS) {
+            const auto code = moved.get_error().generic_code();
+            if ((restore && code == core::error_code::ALREADY_EXISTS) || code == core::error_code::UNSUPPORTED) {
                 return moved.get_error();
             }
             return undo_io_error(std::format("cannot move '{}': {}", path, moved.get_error().message()));
