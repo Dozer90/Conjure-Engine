@@ -1,6 +1,6 @@
 # scripting
 
-C# scripting on the .NET 8 runtime: one CLR per process started through hostfxr, a versioned native API
+C# scripting on the .NET 10 runtime: one CLR per process started through hostfxr, a versioned native API
 table the managed SDK calls through function pointers, `script_component` entries that own managed
 instances by slot, the seven exclusive script systems, hot reload through a collectible load context with
 field preservation, `[EcsComponent]` mirrors registered into the component registry, DOD `Span<T>` query
@@ -39,7 +39,7 @@ locate hostfxr, initialise for the runtime config or the self-contained command 
 `detail::utf8_to_path`: paths cross the managed ABI, the logs and the dotnet command line as UTF-8, never
 through `path::string()`), `native_api_core.cpp` (the 20 core entries:
 log, class registration, faults, entities, components, queries), `native_api.cpp`, `script_runtime.cpp`,
-`script_component.cpp`, `script_fields.cpp`, `script_class_registry.cpp`, `script_host.cpp`,
+`script_component.cpp`, `script_assets.cpp`, `script_fields.cpp`, `script_class_registry.cpp`, `script_host.cpp`,
 `dotnet_script_host.cpp`, `null_script_host.cpp`, `script_system.cpp`, `hot_reload.cpp`,
 `managed_build.cpp`, `scripting_error.cpp`, `log_category.cpp`.
 
@@ -47,17 +47,20 @@ The managed side lives in `managed/`: `Conjure.Managed` (the SDK: `ScriptBehavio
 `Transform`, `Input`, `Time`, `Log`, `Physics`, `Audio`, `Prefab`, `Scene`, `Dod.ComponentQuery<T>`,
 `[EcsComponent]`, the interop layer and the guard), `Conjure.Bootstrap` (the assembly hostfxr loads;
 owns the runtime config), `Conjure.TestScripts` (the scripts the `[dotnet]` tests drive, built as
-variants V1/V2/V3 for the reload tests) and `Conjure.Templates/Game` (the project a new game starts
-from). `cmake/ConjureManaged.cmake` builds them with `dotnet build` behind stamp files; a project's stamp
-depends on the stamps of its managed `DEPENDS`, so an SDK change rebuilds the test scripts.
+variants V1/V2/V3 for the reload tests). `cmake/ConjureManaged.cmake` builds these projects behind stamp
+files. A project's stamp depends on its managed dependencies' stamps, so an SDK change rebuilds the test
+scripts. `managed/CMakeLists.txt` checks the source list of `Conjure.Templates/Game` separately.
 
-The game template is also the one copy of the `Game.csproj` the editor's `script.create` and
-`script.write` write when a project has none, and `Conjure.Templates/Scripts` holds the `Behaviour` and
-`Empty` texts `script.create` fills in. `engine/src/editor/CMakeLists.txt` embeds the three files into the
-generated header `editor/script_templates.h` at configure time. The template compiles every `.cs` file
-in the project's assets but those below a folder named `bin` or `obj`
-(`Include="assets/**/*.cs" Exclude="assets/**/bin/**;assets/**/obj/**"`), the one wildcard item the
-`conjure_managed_sources_match` check expands; every other project lists its files.
+The engine embeds `Conjure.Templates/Game/Game.csproj` in `engine/game_project_template.h` and writes it
+beside `project.json` when needed. The editor embeds `Behaviour` and `Empty` in `editor/script_templates.h`.
+`script.create` fills in the namespace and name and writes `assets://scripts/<name>.cs`. The template takes
+`assets/**/*.cs` except `assets/**/bin/**` and `assets/**/obj/**`. The engine substitutes the project's
+assets folder. `conjure_managed_sources_match` recognises this template wildcard alongside explicit source paths.
+
+`script_entry::className` keeps the readable name when the class is unloaded. The hash still decides identity.
+An editor with no .NET runtime can use the null host to preserve and remap the component's entity references.
+The editor's `set_load_check` callback guards both initial load and reload. See `docs/design/03_scripting.md`
+for the source list and build inputs.
 
 Mirror and `[EcsComponent]` layouts (`LayoutHash.cs`) are the managed layouts `sizeof(T)` and `Span<T>`
 use: fields at their natural alignment in declaration order (or their `[FieldOffset]`), checked against
@@ -315,7 +318,7 @@ The null-host tests always run; `null_script_host` hooks (`set_create_hook`, `se
 paths of `native_api_core.cpp` are covered without .NET (`test_native_entries.cpp`). Cases tagged
 `[dotnet]` start the real runtime from `bin/managed` (`bin/<Config>/managed` in a multi-config tree such as
 Visual Studio's; built by `conjure_managed_sdk`) and are skipped
-through `precondition::DOTNET_RUNTIME` when no .NET 8+ runtime is installed. The cases that spawn
+through `precondition::DOTNET_RUNTIME` when the runtime is unavailable. The cases that spawn
 `dotnet` themselves (the self-contained publish, the test-scripts build) live in
 `conjure_scripting_slow_tests` (`tests/scripting/slow/`, labels `scripting;dotnet;slow`, 900 s timeout),
 which the default test presets exclude. `conjure_scripting_api_generated_up_to_date` checks that

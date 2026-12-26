@@ -10,17 +10,18 @@
 | Overview | [Bindings](../../bindings.md) |
 
 <!-- doc-content:purpose:start -->
-What a script sees, by topic. The types live in `Conjure.Managed` (namespace `Conjure`), and the few that game code
-and UI code share (`Color`, `BindingStatus`, `ConjureNativeException`, `UiReadOnlyException`) in `Conjure.Ui`, the
-same namespace; the native entries behind them are declared by `conjure/bindings/native_api_entries.h` and counted by
-`conjure/bindings/call_counters.h`. Your game project references `Conjure.Managed.dll` and `Conjure.Ui.dll`. The
-editor's `script.create` writes `scripts/Game.csproj` from the engine's template,
-`managed/Conjure.Templates/Game/Game.csproj`, when your project has none. `ConjureManagedDir` names the folder that
-holds both DLLs, and a build fails at once when either is missing there: the `managed` folder beside
-`conjure_editor` (`bin/managed` in an engine build, `bin/<Config>/managed` in a multi-config one such as Visual
-Studio's). `Conjure.Managed.xml` and `Conjure.Ui.xml` beside the DLLs give your IDE the API's summaries, and the
-`.pdb` files beside them the debugger's symbols. An exported game's `managed` folder holds the same assemblies,
-leaves the XML files out, and keeps the `.pdb` files only when the project's `scripting.debug_symbols` is true.
+The C# API spans `Conjure.Managed` and `Conjure.Ui`. The native entries are declared by
+`conjure/bindings/native_api_entries.h` and counted by `conjure/bindings/call_counters.h`.
+
+The game template puts `Game.csproj` beside `project.json`. Its `Compile` item takes `assets/**/*.cs`,
+excluding `bin` and `obj` at every depth. The engine substitutes the configured assets folder when writing
+the template. `script.create` defaults to `assets://scripts`. The class's full name identifies it on an entity,
+so you can move its file within the assets without changing the component.
+
+`ConjureManagedDir` names the directory containing `Conjure.Managed.dll` and `Conjure.Ui.dll`. An editor
+compile writes this setting to `.conjure/scripts/Conjure.props` for the IDE. On a fresh checkout, build the
+scripts in the editor once or pass `-p:ConjureManagedDir=<dir>` to dotnet. The XML files beside the SDK
+assemblies supply IDE documentation. An export omits them and keeps symbols only with `scripting.debug_symbols`.
 <!-- doc-content:purpose:end -->
 
 ## Syntax
@@ -474,17 +475,20 @@ of that property.
 
 ## Hot reload
 
-The editor compiles the scripts you save and loads the result by itself; `script.compile` and `script.reload` do the
-same for an agent. It doesn't load a DLL you made with `dotnet build`.
+In a normal window the editor builds changed scripts at opening and after a quiet second while editing.
+During Play use Compile scripts to request a reload. For automation, [compile and reload the project
+scripts](../../../editor/editor/guides/ai-protocol.md#working-with-script-assets). The editor checks its own
+build and ignores an IDE's output.
 
-A reload collects every serialised field, destroys the instances, unloads the old assembly, loads the new one and
-recreates the instances with the saved fields. The old instances get neither `OnDisable` nor `OnDestroy`; each new one runs
-`OnReload` in place of `OnCreate`, and neither `OnEnable` nor `OnStart` runs again, because the instance keeps its
-place in the game. An instance whose `OnCreate` threw runs `OnCreate` again instead, then `OnStart`, and one whose
-creation was still queued at the reload runs `OnCreate` on the new assembly. A class that vanished keeps its
-field JSON and is disabled with one warning; it comes back when a later build restores it. Private state resets to
-its initialisers, and every [game UI subscription](#the-game-ui) is dropped. Plugin assemblies share the game load
-context, so a leaky plugin assembly prevents unloading.
+The runtime loads the replacement assembly and stages its classes first. If loading fails, the old game keeps
+running. Otherwise the runtime saves the serialised fields, destroys the old instances without `OnDisable` or
+`OnDestroy`, unloads the old assembly and recreates the instances with their saved fields.
+
+An instance whose `OnCreate` completed gets `OnReload` and skips `OnEnable`. One whose creation was queued or
+whose `OnCreate` threw gets `OnCreate`. An attempted `OnStart` never repeats. A class that vanished keeps its
+field JSON for a later build. Private, non-serialised fields start at their initial values and the old
+[game UI subscriptions](#the-game-ui) are dropped. Plugin assemblies share the game load context, so a plugin
+that keeps a reference alive can prevent unloading.
 <!-- doc-content:body:end -->
 
 ## Functions

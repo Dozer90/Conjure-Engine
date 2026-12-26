@@ -68,8 +68,8 @@ skipped. The editor's `project.export` answers with the `steps` list alone: its 
 | Step | What happens | Skipped when |
 |---|---|---|
 | `build_game_module` | builds the project's native module in Distribution through CMake | it builds no module: `buildNativeModule` is false, the project has no `module.json` with a binary, or `project.json` names no `extensions.build` preset (a warning says so) |
-| `cook_assets` | runs `asset_cooker::cook` from the startup scene, the project's `assets.always_include` and `alwaysInclude` into `<out>/cooked/content.cpak` + `manifest.json`; a project without a startup scene, or whose startup scene is not a known asset, cooks every asset (`includeAll`): stray files no importer handles and deleted sources are skipped with an export warning (`'<path>' skipped: record is NO_IMPORTER`) unless a cooked asset depends on them or one of the two lists names a file no importer handles, and any other unloadable asset still fails the step. The assets that script fields name join the cook ([What scripts name](#what-scripts-name)). The game's UI registry is always cooked, and its fonts only when text uses them ([The game UI in an export](#the-game-ui-in-an-export)); the licences the cooked content asks to credit go into `<out>/CONTENT_NOTICES.txt` | never |
-| `publish_managed` | `dotnet publish` of the bootstrap and `dotnet build` of the game scripts into `<out>/managed`. Before it probes for `dotnet`, `add_ui_reference_to_game_project` gives a `scriptsProject` that references `Conjure.Managed.dll` and not `Conjure.Ui.dll` (one written before Conjure.Ui existed) the `Conjure.Ui` reference, as `script.compile` does, with a note in the report; a project file it cannot update is built as it is, with a warning, and a link or a file with nowhere to put the reference is left for the build to report; the `.pdb` symbols are left out unless the project's `scripting.debug_symbols` is true, the assemblies' XML documentation files (such as `Conjure.Managed.xml` and `Conjure.Ui.xml`, which only code editors read) are never shipped, and a framework-dependent export does not publish the bootstrap's apphost (a self-contained one must). Every `dotnet` command builds as a CI build (`ContinuousIntegrationBuild=true`, which maps the source paths the compiler records to `/_/`, `/_1/`, ...) without Source Link (`EnableSourceLink=false`), so a kept `.pdb` carries no SourceLink map. A script file saved, added or deleted since `cook_assets` began is a warning: the packed scenes and the built scripts may not match | it publishes nothing: `publishManaged` is false, scripting is disabled in the engine's configuration, or the settings name neither `bootstrapProject` nor `prebuiltManagedDirectory` (a warning says so) |
+| `cook_assets` | runs `asset_cooker::cook` from the startup scene, the project's `assets.always_include` and `alwaysInclude` into `<out>/cooked/content.cpak` + `manifest.json`; a project without a startup scene, or whose startup scene is not a known asset, cooks every asset (`includeAll`): stray files no importer handles and deleted sources are skipped with an export warning (`'<path>' skipped: record is NO_IMPORTER`) unless a cooked asset depends on them or one of the two lists names a file no importer handles. The cook skips `never_packed()` types in this sweep. Other unloadable assets still fail the step. The assets that script fields name join the cook ([What scripts name](#what-scripts-name)). The game's UI registry is always cooked, and its fonts only when text uses them ([The game UI in an export](#the-game-ui-in-an-export)); the licences the cooked content asks to credit go into `<out>/CONTENT_NOTICES.txt` | never |
+| `publish_managed` | publishes the bootstrap or stages the prebuilt SDK, then builds the [game assembly](#the-game-assembly) against it in Release if a scripts project was selected. The export omits assembly XML documentation and keeps symbols only when `scripting.debug_symbols` is true. | `publishManaged` is false, scripting is off, or neither `bootstrapProject` nor `prebuiltManagedDirectory` is supplied (a warning in the last case) |
 | `export_modules` | `module_manager::export_layout(<out>, DISTRIBUTION)` ships the loaded modules. Before the first step the pipeline refuses to start, naming each module, when one failed to load, did not come back from a reload or is faulted, when its manifest was rejected (`module_manager::rejected_manifests()`), when one the project requires is not loaded, or when one that ships requires an editor-only module; an unloaded module that is not required is a warning | the context has no module manager; with one, the step runs even when the project ships no module |
 | `copy_runtime` | copies `conjure_runtime` and `conjure_shared` from `distributionDirectory`, with them what an MSVC build placed there (`nethost.dll` and the Visual C++ runtime DLLs: every `vcruntime140*.dll` and `msvcp140*.dll` except the debug runtime) and the licence notices `THIRD_PARTY_NOTICES.txt`, plus `shaders/` unless `copyShaders` is false (every `index.json` and `.dxil` / `.spv` blob, subfolders included; the build's `.d` depfiles are left out; a `distributionDirectory` without `shaders/index.json` refuses the export before it writes anything), and the library of each runtime component the cooked content needs, with its notices ([Runtime components in an export](#runtime-components-in-an-export)) | `copyRuntime` is false, or `distributionDirectory` is empty (a warning says so) |
 | `write_project` | writes `<out>/project.json` with `"cooked": true`, `cooked_root = "cooked"` and `runtime_components` ([project.json](running-the-engine.md#projectjson)): each module binary shipped, with its file identity, the C# runtime when managed code was published, the system's Vulkan loader when the project renders with `AUTO` or `VULKAN`, the window system, the audio backends when audio is on, and each runtime component `copy_runtime` copied; once `publish_managed` published managed code, `scripting.assembly` names the game assembly in `managed/` ([The game assembly](#the-game-assembly)); `ui.default_font` is kept only when the pack holds that family; `modules.search_paths` is `["modules"]`, and `modules.required` loses the editor-only modules, with a warning for each | never |
@@ -242,15 +242,30 @@ space is a warning.
 
 ### The game assembly
 
-Once `publish_managed` published managed code, `write_project` points the exported `project.json`'s
-`scripting.assembly` at the game assembly in `managed/`, where that step put it. The project's own value can name a
-build output such as `scripts/bin/Release/Game.dll`, which lies outside the export, and an exported runtime would
-look for it there.
+With managed publication requested and scripting enabled in the engine or project, the pipeline checks for
+old sources before creating the output directory. Files left under the former `<project>/scripts` can stop
+the export. Move them with `project.move_scripts`. A stray C# file directly in the project root produces
+a warning. If no `scriptsProject` is set, eligible sources in the assets select the root `Game.csproj`.
+
+For that project, export rejects scripts in linked folders, sources that resolve outside the assets, and paths
+the Assets panel cannot list. It creates a missing project file and builds into `<out>/managed` with separate
+intermediates. For a project that already references `Conjure.Managed`, export can add a missing `Conjure.Ui`
+reference. It reports the edit, or warns and tries the build anyway if it could not update the file. The
+managed commands set `ContinuousIntegrationBuild=true` and `EnableSourceLink=false` and map build paths.
+A framework-dependent publish omits the apphost.
+
+The injected targets reject outside sources (`CONJURE001`) and project references (`CONJURE002`). Export checks
+the compiler's list against the asset database. A missing or unreadable list fails the export. If a source
+is still unknown after a rescan, export fails if the file still exists. An omitted script or a change in
+script paths, sizes or write times since cooking began draws a warning. Export again after the files settle.
+An explicit `scriptsProject` other than the root game project uses its own source rules.
+
+After managed publication, `write_project` selects the runtime assembly as follows.
 
 | The project's `scripting.assembly` | The exported `scripting.assembly` | Warning in the report |
 |---|---|---|
 | names a file | `managed/<the file name it ends in>`, published or not: the project's own path lies outside the export, so this one is never worse | when `publish_managed` did not publish that file. It says that `scripting.assembly` must name the assembly the scripts project builds, and ends with what the exported game then does. With scripting on, it stops at start-up with `SCRIPT_ASSEMBLY_LOAD_FAILED` while `scripting.required` is true, its default, and starts without its scripts while it is false. With `scripting.enabled` false, it starts without its scripts; a run with `--scripting` stops with `SCRIPT_ASSEMBLY_LOAD_FAILED` while `scripting.required` is true and starts without them while it is false |
-| empty (as in every project the editor creates), with a `scriptsProject` | `managed/<stem of scriptsProject>.dll` (`managed/Game.dll` for `scripts/Game.csproj`), only when `publish_managed` published that file | when it did not: the key stays empty and the game runs without its scripts |
+| empty, with a `scriptsProject` | `managed/<stem of scriptsProject>.dll` (`managed/Game.dll` for `Game.csproj`), only when `publish_managed` published that file | when it did not: the key stays empty and the game runs without its scripts |
 | empty, without a `scriptsProject` | empty | none |
 
 A game whose `scripting.assembly` is empty starts without scripts, while a named assembly that is missing stops a
@@ -343,7 +358,7 @@ script field names a root, and so on for the prefabs that come in this way.
 - Fields marked as entity references are left out.
 - An id that no asset has, or whose file is gone, is an export warning: `field 'Sound' of script 'Game.Spawner' on
   'Spawn point' in 'assets://scenes/start.scene.json' holds the id <id>, which is no asset of this project`. It says
-  `of a script` when the class was not loaded as the scene was imported. So is a path below a mount of the asset
+  `of a script` when the entry has no stored class name. So is a path below a mount of the asset
   database that names nothing (`holds the path '...'`); other text with a scheme, such as a web address, is not. Each
   document has one warning for each such id or path.
 - An asset that is there but cannot cook, such as one whose import failed, fails the step, as it does when a component
@@ -359,14 +374,16 @@ whose type is never packed (`EXCLUDE_FROM_PACK`) is a warning: for a font file o
 to list, for a script it says that scripts are compiled into `Game.dll`, and for the UI's contracts manifest that the
 entry can go.
 
-**The content folder of a module** that step 4 ships is cooked by step 2: every asset below `modules://<name>/` is a root
-(`cook_settings::rootPrefixes`), and no other module's is (`skipPrefixes`). The report warns about:
+**Module content.** Step 2 includes the folders of the modules that step 4 ships. It searches below
+`modules://<name>/` (`cook_settings::rootPrefixes`) and skips other modules (`skipPrefixes`). Unless
+explicitly named, files whose importer returns `never_packed()`, including scripts and UI contracts
+manifests, are skipped before the cook checks their metadata. The report warns about
 
 - each folder after the first that `module.json` lists, and a first one that does not exist;
 - a file no importer reads, also one without a `.meta` in a plugin outside the project, where the scan writes none;
 - a font or UI document that nothing references.
 
-A file an importer reads and that has no usable `.meta` fails the cook. A folder that is the project's assets folder,
+A file needed by the cook that has no usable `.meta` fails the step. A folder that is the project's assets folder,
 lies in it or holds it is not indexed as `modules://<name>/` assets: the files of the assets folder follow the rules for
 `assets://`, and the report says nothing about such a folder. In the editor the module can still open its files through
 `modules://<name>/`.

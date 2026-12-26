@@ -7,11 +7,10 @@ managed SDK.
 
 ## Staging: never open it in place
 
-Opening a project writes into it: `.meta` sidecars and a `.conjure/` folder, which also takes what
-`script.compile` builds. Tests and editor sessions therefore stage a copy into a scratch folder and never open this one
-in place. `conjure::testing::stage_sample_project` (`tests/support/engine/include/conjure/testing/sample_project.h`)
-makes the copy: it leaves out `.conjure/`, `bin/`, `obj/` and the top-level `commands/`, and adds the downloaded
-assets below, the built `Game.dll` (into `managed/`) and the built `sample_plugin` (into `modules/sample_plugin/`).
+Opening a project can write `.meta` sidecars and `.conjure/`, including the editor's script build in
+`.conjure/scripts/`. Stage a copy with `conjure::testing::stage_sample_project`
+(`tests/support/engine/include/conjure/testing/sample_project.h`). It omits `.conjure/`, `bin/`, `obj/`, and
+the top-level `commands/`. Options add downloaded assets, `managed/Game.dll`, and `modules/sample_plugin/`.
 
 ## Downloaded assets
 
@@ -42,10 +41,12 @@ Each file under `assets/` has its committed `.meta` beside it.
 
 ## Scripts
 
-`assets/scripts/` holds one C# file per script, and `CMakeLists.txt` lists every file. `Game.csproj`, which compiles
-them, is a byte copy of the game template. Each reporting script derives from `FeatureScript`, which counts its updates, and reports each check once,
-on a fixed update, through `FeatureCheck`. Among them:
+The root `Game.csproj` matches `managed/Conjure.Templates/Game/Game.csproj`. Keep `assets/scripts/` and
+the explicit source list in `CMakeLists.txt` in sync, including helper classes. The project glob includes
+C# elsewhere in the assets too, except under `bin` and `obj`.
 
+- `FeatureScript.cs` serialises its update count and calls `Tick` on each update. The sample reports named
+  checks through `FeatureCheck` and `Diagnostics.Check`.
 - `EventBus.cs`, `EventSender.cs` and `EventReceiver.cs`: the managed API has no custom-event API, so the sample keeps
   its own. `EventBus<TEvent>` is a static typed bus that delivers a payload synchronously, in subscription order, to
   the handlers subscribed when `Send` starts, and subscribes a handler at most once. A hot reload loads the game
@@ -99,8 +100,8 @@ line of JSON with no trailing newline). Never edit one by hand: edit the command
 A path may appear in only one of the two lists.
 
 `tests/downloaded/test_feature_test_replay.cpp` checks the result. It stages the sample without the `compare` files,
-replays the command file through a headless editor (the null script host, so `script.attach` writes script classes
-by hash and no `Game.dll` is needed; the sample plugin is staged) and fails when:
+replays the commands through a headless editor with the sample plugin. The null host lets `script.attach`
+keep the full class name and hash without loading `Game.dll`. The case fails when
 
 - `compare` and `pinned` share an entry;
 - a `compare` file is not byte-equal to the committed one;

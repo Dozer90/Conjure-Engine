@@ -252,16 +252,16 @@ TEST_CASE("soft_raster - a SOLID triangle draws its vertex colour") {
 
 ### Staging a sample project
 
-Opening a project writes into it: `.meta` sidecars, a `.conjure/` folder and, through `script.compile`, a
-`scripts/obj/` folder. Tests and editor sessions therefore stage `samples/feature_test` into a scratch folder and never
-open it in place. `conjure/testing/sample_project.h` does the copying:
+Stage `samples/feature_test` in a scratch folder. Opening the project can write metadata and cache files.
+The editor builds the root `Game.csproj` from `assets/scripts/` into `.conjure/scripts/`. The runtime can
+instead use a staged `managed/Game.dll`. The helpers in `conjure/testing/sample_project.h` prepare the copy.
 
 - `stage_sample_project(options)` copies `options.sampleDirectory` into `options.destination`, which must be missing or
   an empty folder outside the sample, and returns the staged root. It leaves out every `.conjure`, `bin` and `obj`
   folder, the top-level `commands/` folder and the paths of `excludeRelative`. With `withDownloaded` it adds each
   asset `downloaded_assets.json` lists, from `environment().downloadedAssetRoot` to `<assets root>/<destination>`,
-  with the sample's meta file for it. `gameAssembly` is copied into `managed/` with its `.pdb` and `.deps.json`, and
-  `pluginDirectory` into `modules/sample_plugin/`.
+  with its metadata. Supply `gameAssembly` to copy the DLL and any adjacent `.pdb` and `.deps.json` into
+  `managed/`. Supply `pluginDirectory` to populate `modules/sample_plugin/`.
 - `stage_downloaded_asset_project(options)` writes the smallest project one downloaded asset imports in: a
   `project.json` with the assets root `assets` and the one file, so every record of the startup scan belongs to it.
   The [downloaded-asset tests](#downloaded-asset-tests) use it.
@@ -844,8 +844,8 @@ describes every file and how to change it; in short:
   `MaxScore`, a label that `select`s `Paused` or `Playing`, and a button whose click `emit`s `PauseRequested`.
 - `assets/ui/hud.uiregistry.json` creates the screen twice at startup, as `Hud` and `SecondHud`.
 - The startup scene holds one entity and no camera, `ScoreProbe`, with the script `Game.ScoreProbe`.
-- `scripts/ScoreProbe.cs` holds the hand-written `ScoreHud` facade and the script, which writes `Score = 120` and shows
-  the HUD in `OnCreate`, and writes `Paused` when `PauseRequested` is raised. `scripts/Game.csproj` is a byte copy of
+- `assets/scripts/ScoreProbe.cs` holds the hand-written `ScoreHud` facade and the script, which writes `Score = 120` and shows
+  the HUD in `OnCreate`, and writes `Paused` when `PauseRequested` is raised. The root `Game.csproj` is a byte copy of
   the game template.
 
 The document's contract hash, `0x4D3EF2EDB0EBCF21`, is written in two places: `ScoreHud.ContractHash` in
@@ -906,7 +906,7 @@ script host. Each case is named after the criterion it checks:
 | `04` | the two instances keep their own values, pictures and subscriptions |
 | `08` | three writes staged between two frames publish as one group in the next frame, and one reaction pass evaluates each binding they touch once |
 | `19` | a click whose handler writes a property shows the new value in the draw data of the same frame, matched vertex for vertex against the second instance holding that value; the handler is the null script host's hook |
-| `19 a C# handler's write ... [dotnet][slow]` | the same with the fixture's own C# handler: the case builds `scripts/` with the real dotnet against the managed SDK this tree built into the copy's `managed/Game.dll`, from the source root so that the SDK `global.json` pins builds it, and boots with the scripting bindings subsystem |
+| `19 a C# handler's write ... [dotnet][slow]` | builds the fixture copy's root `Game.csproj` with dotnet in the source root against the tree's managed SDK, writes `managed/Game.dll` in the copy, and boots with scripting bindings to check the frame of the click |
 
 The file reads the interpreter's capability table, a private header of the module, so `conjure_integration_tests`
 adds `engine/src` to its include directories. Both `19` cases are compiled only where the build has scripting. The

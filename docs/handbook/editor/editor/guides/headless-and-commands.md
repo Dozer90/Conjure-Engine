@@ -101,13 +101,15 @@ text `--help` prints: the editor's options followed by the engine's (`engine::co
 engine's note that unknown options are passed on). `stdout_carries_protocol()` is true for `--ai-stdio`, `--exec`
 without `--out` and `--export`; `conjure_editor` then sends every log line to standard error.
 
-`editor_application::initialise(options, uiFactory)` builds the engine (headless: null platform, rhi and audio, the
-script runtime on the null host so `script.*` works without .NET), adds `bindings::scripting_bindings_subsystem` before
-`initialise()` so every native API slot the C# facades call is filled ([The native
-table](../../../engine/bindings/guides/native-table.md)), creates the context, pushes the frame layer and, with a
-factory, the UI layer, and starts the protocol server. `startup_scene_warning()` is the `{code: "STARTUP_SCENE_FAILED",
-message}` of a startup scene the engine could not load (`engine::application::startup_scene_failure()`), which an
-`--exec` output opens with ([The AI control protocol](ai-protocol.md#the-headless-runner)). Such a scene never becomes
+In a headless run the editor uses null platform, RHI, and audio backends. Scripting defaults to an explicit
+null host. Use `--dotnet` to run the project's scripts or `--no-scripting` to disable scripting.
+`editor_application` installs the [native bindings](../../../engine/bindings/guides/native-table.md) when built
+and pushes the tick layer before engine initialisation. That layer attaches the script build before the startup
+scene opens. The application then binds the editor context and adds the UI layer if supplied.
+
+If the engine cannot load the startup scene, `startup_scene_warning()` reports `{code: "STARTUP_SCENE_FAILED", message}`
+from `engine::application::startup_scene_failure()`. The [headless runner](ai-protocol.md#the-headless-runner)
+puts that warning at the start of the `--exec` output. Such a scene never becomes
 the save target: no scene is open, so `scene.save` answers `SCENE_NOT_OPEN`, and after `scene.new` it answers
 `INVALID_ARGS` and asks for `scene.save_as`. `run()` exports (`--export`), executes (`--exec`) or loops frames;
 `pump_frame()` runs one engine frame and applies a pending `project.open`; `request_open_project(dir)` restarts the
@@ -193,10 +195,9 @@ A `--headless`, `--exec` or `--export` run has neither: it exits with 2.
 
 ## Project trust
 
-Opening a project runs code from its folder with your rights: the engine loads the project's native modules and
-its game assembly while it starts, and `script.compile`, `module.build` and `play.start` run more of it. The
-editor therefore opens a project only after somebody answered for it. There is one gate, at the opening, and an
-untrusted project is not opened at all; there is no mode that opens it without its code.
+Opening a project can run native modules, a current game assembly, and build instructions with your rights.
+The editor checks trust before starting the project. Commands such as `script.compile`, `module.build`, and
+`play.start` can run further code. There is no mode for opening an untrusted project with its code suppressed.
 
 | Where | A project nobody answered for | The explicit answer |
 |---|---|---|
@@ -264,21 +265,25 @@ then, and headless): `view.pick` builds its ray with it when the request names n
 the compile calls when it succeeds, records the build: `last_script_configuration()` names its configuration ("Debug"
 until a build succeeded, and again after a `project.open`), and `script.reload` loads that configuration's output.
 
-`scripts()` is the state of that output (`script_build`, `engine/src/editor/core/script_build.h`): whether it belongs to
-the scripts, the project files and the DLLs as they are on disk. Only a build that does is loaded, by whichever way:
+`scripts()` points to the editor's `script_build`. The editor ignores `project.json`'s `scripting.assembly`
+when selecting a DLL. That setting selects the assembly for the standalone runtime. With scripts to compile,
+the editor checks `.conjure/scripts/bin/<configuration>/Game.dll` against the adjacent `build.json`.
 
-| The build | What happens |
+| Operation | Behaviour with the .NET host |
 |---|---|
-| is current | loaded when the project opens, before the startup scene; `script.reload` loads it again |
-| is outdated or missing | not loaded; `script.reload` and `play.start` answer `STALE_STATE` with the files that changed, or `PATH_NOT_FOUND` for `script.reload` when there is none |
-| was replaced by hand, or is another file | refused with `STALE_STATE`, also when a native module's reload asks for it |
+| Open a project | Load a current Debug build before the startup scene. Otherwise open the scene without that assembly. |
+| `script.reload {}` | Check the selected build even if its bytes are already loaded. A missing DLL gives `PATH_NOT_FOUND` and a stale build gives `STALE_STATE`. |
+| Reload after a native module changes | The runtime's load check also admits the bytes already running, so a rebuild in progress need not prevent this reload. |
+| `play.start` | Return `BUSY` during compilation or `STALE_STATE` if the build needs compiling or loading. Drop the previous assembly if no eligible sources remain. |
 
-`project.json`'s `scripting.assembly` plays no part in the editor: `conjure_runtime` and an exported game read it.
+In a normal window the editor builds when needed at opening and after about a second without another script
+change. Automatic builds wait during Play. A request to play from the window waits for compilation and reload.
+Once a build has found no usable SDK, Play can proceed with a warning if no classes are loaded. It cannot use
+outdated classes instead.
 
-A window that a person runs compiles changed scripts by itself, a second after the last save, and Play waits for that
-build. A headless session compiles nothing by itself: a script runs `script.compile`, then `script.reload`, and with
-`--dotnet` `play.start` refuses to start on an outdated build. The null host starts Play whatever the scripts are. A
-`script.compile` that arrives during a build the window started waits for it; a second one answers `BUSY`.
+Headless, `--exec`, and `--export` sessions do not start automatic builds by default. For automation on .NET,
+[compile and reload explicitly](ai-protocol.md#working-with-script-assets). The default headless null host
+doesn't hold up Play for a build. It lets commands attach a class by name without executing its code.
 
 ## The command model
 

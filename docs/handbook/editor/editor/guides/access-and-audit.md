@@ -92,7 +92,7 @@ selection, the camera, the play state, the console or the history. It starts no 
 
 | An inspect-only client may run | It is refused (`UNAUTHORISED`, `details {"required":"full_control","granted":"inspect"}`) |
 |---|---|
-| `session.*`, `editor.schema`, `editor.state`, `editor.wait_frames`, `project.info`, `project.list_scenes`, `project.trust_state`, `scene.info`, `scene.get_hierarchy`, `scene.query`, `entity.get`, `entity.find`, `entity.bounds`, `component.get`, `component.list`, `selection.get`, `asset.info`, `asset.list`, `script.list`, `script.read`, `reflection.*`, `physics.raycast`, `physics.overlap_sphere`, `view.get_camera`, `view.mode`, `view.pick`, `play.state`, `history.list`, `module.list`, `console.read`, `profiler.frame_stats`, `ui.get` | everything else: every `mutates` command, and the commands that change no scene but are not harmless, such as `editor.quit`, `editor.exec_file`, `editor.batch` (also a batch of reads), `play.start`, `selection.set`, `view.set_camera`, `view.screenshot` (it writes a file), `script.compile`, `module.build`, `project.open`, `project.trust`, `project.revoke_trust`, `history.undo` |
+| `session.*`, `editor.schema`, `editor.state`, `editor.wait_frames`, `project.info`, `project.list_scenes`, `project.trust_state`, `scene.info`, `scene.get_hierarchy`, `scene.query`, `entity.get`, `entity.find`, `entity.bounds`, `component.get`, `component.list`, `selection.get`, `asset.info`, `asset.list`, `script.list`, `script.read`, `reflection.*`, `physics.raycast`, `physics.overlap_sphere`, `view.get_camera`, `view.mode`, `view.debug_view`, `view.pick`, `play.state`, `history.list`, `module.list`, `console.read`, `profiler.frame_stats`, `ui.get` | everything else: every `mutates` command, and the commands that change no scene but are not harmless, such as `editor.quit`, `editor.exec_file`, `editor.batch` (also a batch of reads), `play.start`, `selection.set`, `view.set_camera`, `view.screenshot` (it writes a file), `script.compile`, `module.build`, `project.open`, `project.trust`, `project.revoke_trust`, `history.undo` |
 
 - The refusal comes before the arguments are checked, and the client stays connected. An inspect-only client
   receives events like any other client.
@@ -104,10 +104,10 @@ selection, the camera, the play state, the console or the history. It starts no 
   token is generated, and nobody was told it unless a TCP server wrote it to `ai_token`.
 
 > [!WARNING]
-> Inspect-only limits what a client can change, not what it can learn: it reads the scene, the scripts under
-> `scripts/`, the asset list, the console and every event. It cannot read the token files (`script.read` ends
-> inside `scripts/`). The editor cannot check a module's `read_only` flag: a module that flags a command which
-> changes something hands that change to every inspect-only client.
+> An inspect-only client can read the scene, C# sources anywhere in the project's assets, the asset list, the
+> Console, and events. `script.read` checks the resolved path and file extension. `script.open` needs full control
+> because it asks the desktop to open a file. The editor relies on a module's `read_only` flag, so a mislabelled
+> command gives every inspect-only client access to its side effects.
 
 ## The audit log
 

@@ -628,12 +628,14 @@ after that.
 
 ## The build of the scripts
 
-`script_build` (`core/script_build.h`, `editor_context::scripts()`) knows whether the build of the project's scripts
-still belongs to the files on disk, and loads no other: `editor_application` attaches it before the startup scene, and
-its check on `script_runtime::set_load_check()` holds for every load. In a window that a person runs
-(`editor_application::compiles_scripts()`) it also compiles changed scripts by itself. Play asks it first:
-`request_play()` waits for the build, `play.start` answers `BUSY` or `STALE_STATE` through `allow_play()`. The rules are
-in `docs/design/04_editor.md` 3.2; `tests/editor/test_script_build.cpp` has a case for each.
+`editor_application` attaches `script_build` before the startup scene. It checks the editor's own
+`.conjure/scripts/bin/<configuration>/Game.dll` against `build.json`. The standalone runtime uses the project's
+`scripting.assembly` setting. `script.reload` requires a current build. The runtime load check also permits
+a native module reload to reuse the bytes already loaded.
+
+A normal window builds on opening if needed and after a second without another script change while editing.
+`request_play()` waits for a usable build. The protocol's `play.start` calls `allow_play()` instead and can return
+`BUSY` or `STALE_STATE`. See `docs/design/04_editor.md` 3.2 and `tests/editor/test_script_build.cpp`.
 
 The Inspector and Console use `script_build::section()`. It caches the section by class hash, using the current
 declarations, the last loaded fields and paths from `classes.json` and the build diagnostics. The shared

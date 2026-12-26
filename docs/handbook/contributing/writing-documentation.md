@@ -234,6 +234,16 @@ takes it in `docs/api/images/<page>/commands.json`, and shows the lossless JPEG 
 python tools/docs_screenshots.py --markers
 ```
 
+When a staged copy contains a `.cs` file, both the screenshot and soak drivers ask the editor to run
+`script.compile` and `script.reload` before proceeding. The pair has a 20-minute deadline and must load at
+least one class. Use the .NET SDK and keep sources under the project's assets. A staged `managed/Game.dll`
+alone cannot satisfy the editor's build check.
+
+If a step changes a script under `assets/`, wait for the build before taking the next picture. Use
+`"until": "script.reloaded"` for a successful menu build or `"until": "script.compiled"` for a deliberate
+compile error. The per-picture check compares file times and sizes under the literal `assets/` folder with
+the state at the last observed compile. It does not follow a custom `assets_root`.
+
 Taking pictures runs on Windows only and moves the real pointer, so nobody may use the mouse or keyboard while a run
 goes. A run starts only when `python -I tools/desktop_idle.py` exits 0, checked just before each run: both of the
 repository's self-hosted runners idle and five minutes with no mouse or keyboard input. Exit 1 means wait and 2 that

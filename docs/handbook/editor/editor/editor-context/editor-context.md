@@ -987,8 +987,12 @@ class CONJURE_API editor_context
 
 <p><code><a href="#function-push-undo-step-1">push_undo_step</a>()</code> and <code><a href="#function-end-transaction-1">end_transaction</a>()</code>: the notice about a step of <code>commands</code> commands, when one is due.</p>
 
-<!-- doc-content:notes:start -->
+## Implementation Notes
 
+<!-- doc-content:notes:start -->
+Use `can_run_scripts()` before offering an action that runs code. A non-null `scripting()` also serves an editor
+that can retain a scene's script entries but has no working .NET runtime. An explicitly requested null host
+supports headless commands. `scripts()` tracks the project's build independently of the host.
 <!-- doc-content:notes:end -->
 
 <!-- doc-legacy-anchors:start -->

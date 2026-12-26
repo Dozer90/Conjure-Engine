@@ -159,12 +159,16 @@ the runtime through `script_runtime::active()`. Without a live runtime, the copy
 
 ### Hot reload
 
-`reload_game_assembly`: load new -> collect fields -> destroy -> unload -> swap registries -> recreate
-(`OnReload` in place of `OnCreate`; no `OnDisable`/`OnDestroy` on the old instances and no `OnEnable`/`OnStart` on
-the new ones). A failed load leaves the running game untouched; a leaked load context is a
-WARN (`ASSEMBLY_LEAKED` is logged and counted, not returned). `hot_reload_controller` debounces requests and
-optionally polls the write time of the assembly and its `.pdb` (the load context reads both); a watched reload
-that fails with `ASSEMBLY_LOAD_FAILED` is retried up to three times, one debounce window apart, because the build
+`reload_game_assembly` stages a new assembly first. On a failed load the running game keeps its instances.
+On success the runtime collects fields, destroys the old instances without `OnDisable` or `OnDestroy`,
+unloads the old context, commits the new classes and recreates instances in Play. A surviving context
+produces a warning and increments `zombieAssemblies`.
+
+An entry whose `OnCreate` returned gets `OnReload` and skips `OnEnable`. An entry still waiting for
+creation or whose `OnCreate` threw gets `OnCreate`. A previous attempt at `OnStart` prevents a second call.
+
+`hot_reload_controller` debounces requests and can watch the newer write time of the assembly and its `.pdb`.
+A watched reload that fails with `ASSEMBLY_LOAD_FAILED` gets up to three retries a debounce window apart. The build
 may still be writing or locking the files. `scripting.frame_begin` ticks it. Plugin assemblies share the game
 load context, so a leaky plugin prevents unloading the game assembly. Paths cross the ABI, the logs and the
 `dotnet` command line as UTF-8 through the private `scripting_internal.h` (`detail::path_to_utf8`,
@@ -179,14 +183,16 @@ guard), `managed/Conjure.Ui` the restricted SDK it references (the types game co
 keeps type forwarders for the types that moved there), `Conjure.Bootstrap` the assembly `hostfxr` loads (it owns the
 runtime config), `Conjure.TestScripts` the
 scripts the `[dotnet]` tests drive (built as variants V1 / V2 / V3 for the reload tests) and
-`Conjure.Templates/Game` the project a new game starts from. That template is also the one copy of the `Game.csproj`
-the editor's `script.create` and `script.write` write when a project has none, and `Conjure.Templates/Scripts` holds
-the `Behaviour` and `Empty` script texts `script.create` fills in. `engine/src/editor/CMakeLists.txt` embeds these
-three files at configure time into the generated header `editor/script_templates.h`, so the editor reads nothing at
-run time and writes exactly the files the tests compile. Every other project lists its compile items explicitly;
-the game template compiles every `.cs` file below its folder except those in its top-level `bin/` and `obj/`
-(`Include="**/*.cs" Exclude="bin/**;obj/**"`). The `conjure_managed_sources_match.*` CTest entries check that the
-csproj and the CMake lists agree; they expand that one wildcard item and fail on any other.
+`Conjure.Templates/Game` the game project template. The engine embeds `Game.csproj` in
+`engine/game_project_template.h`. The editor embeds the `Behaviour` and `Empty` source templates in
+`editor/script_templates.h`. A new source goes under `assets://scripts` and the project file goes beside
+`project.json`. The game template includes `assets/**/*.cs` except files under `bin` or `obj` at any depth.
+
+The scripting subsystem registers `.cs` as a source asset even when scripting is disabled at run time.
+An import keeps a hash and line count. The [editor](../editor/editor/guides/headless-and-commands.md#the-service-table)
+checks its build before loading a new assembly. The [export pipeline](engine/guides/export-and-diagnostics.md#the-game-assembly)
+builds the sources separately for the standalone runtime.
+
 `ComponentType<T>.Id` is cached per handshake generation so a new runtime with other component ids re-resolves;
 `ScriptRuntime.Shutdown` forgets the native table.
 
@@ -237,7 +243,7 @@ files) and `conjure_scripting_slow_tests` (the self-contained publish and the
 test-scripts build, labels `scripting;dotnet;slow`, excluded by the default presets). The null-host cases run
 everywhere; the `[dotnet]` cases start the real runtime from `bin/managed` (`bin/<Config>/managed` in a multi-config
 tree such as Visual Studio's) and skip through
-`precondition::DOTNET_RUNTIME` when no .NET 8+ runtime is installed. `scripting_test_support.h` provides
+`precondition::DOTNET_RUNTIME` when the runtime is unavailable. `scripting_test_support.h` provides
 `scripting_fixture` (null host) and `dotnet_fixture` (the CLR with `Conjure.TestScripts` loaded).
 
 ```

@@ -41,9 +41,9 @@ Third-party facts verified against the .NET hosting docs (`native-hosting.md`, `
 | D3 | **All traffic after the handshake goes through two C-ABI structs of function pointers**: `conjure_native_api` (native provides) and `conjure_managed_api` (managed provides). The native table is declared once in `native_api.inl` (X-macro); `tools/generate_native_api.py` generates `NativeApi.g.cs` and a 64-bit layout hash baked into both sides. Generated files are committed; a CTest check regenerates and diffs. | `delegate* unmanaged` calls are cheap and allocation-free. One source of truth plus size + version + hash validation turns drift into a clean `ABI_MISMATCH` at startup instead of a crash later. No Python needed to build. |
 | D4 | **Per-frame hot data is shared memory, not calls**: a native-owned, 64-byte-aligned `conjure_frame_block` (time, frame index, full input snapshot) is written once per frame and read directly by `Time`/`Input` in C#. | `Input.IsKeyDown` in 10k scripts would otherwise cost 10k transitions per key per frame. |
 | D5 | **One native->managed call per phase.** Native calls `run_phase(phase, dt)`; managed iterates dense per-class arrays of live instances. Creates, destroys and collision records are each one batched call per phase. | Transition count is O(phases), not O(entities). Per-class loops keep the virtual call site monomorphic and the instruction cache warm. |
-| D6 | **`script_component` is 4 bytes and trivially copyable**: a handle into `script_store` (a `core::slot_map<script_set>`) owned by `script_runtime`. A set holds up to `MAX_SCRIPTS_PER_ENTITY = 8` entries (class hash, managed slot, serialised JSON fields, flags). Amended 2026-12-23 (#362): a set parsed by a loader on a worker lives in a table of its own, and one bit of the handle says which table it names, so each holds at most 524,288 sets (2.2). | Archetype moves stay `memcpy`; chunk layout is not polluted by strings; multiple scripts per entity as in Unity. |
+| D6 | **`script_component` is a four-byte, trivially copyable handle into `script_store`.** A generation guards each slot. One bit distinguishes the loader's table from the runtime's, leaving room for 524,288 sets in each (2.2). Each set holds up to eight entries with a class hash, a name when known, a managed slot, JSON fields, marked entity fields and flags. | Archetype moves copy the handle. The strings stay in the store. |
 | D7 | **Native owns serialised state (JSON in `script_entry`); managed owns the live object.** In **edit mode** JSON is authoritative and no instances exist; in **play mode** the live instance is authoritative and JSON is a snapshot refreshed on reload and on request. A binary `field_blob` is the single wire format for `apply_fields`/`collect_fields`. Amended 2026-12-10 (doc 19 binding): UI-script objects may exist in edit mode for PREVIEW contexts; they hold no serialised state and cannot reach the edit world (`19_ui_system.md` 9.11, D50). | One representation for scene files, prefabs, inspector, undo and reload. The blob is allocation-free and avoids `System.Text.Json` metadata caches, which root game-assembly types and silently defeat ALC unloading. |
-| D8 | **Hot reload = load new ALC first, then collect -> destroy -> unload -> recreate.** If the new assembly fails to load, nothing changes. `OnCreate` runs again, `OnStart` does not (started flag preserved), `OnDestroy` is not called. Unload is bounded (10 GC passes); a leak is logged and tolerated. | A reload must never kill a play session or hang the editor; survivors are exactly the serialised fields. |
+| D8 | **Stage the replacement before unloading the running assembly.** A failed load leaves the session intact. Save the fields, destroy the old instances without `OnDestroy` and bound the unload to ten GC passes. In Play, entries whose `OnCreate` returned get `OnReload`. An attempted `OnStart` never repeats (3.8). | A build error must leave the game playable. A surviving load context warrants a warning without blocking reload. |
 | D9 | **`[UnmanagedCallersOnly]` entry points exist only in `Conjure.Managed`** (default ALC). Native never stores a pointer, `GCHandle` or function pointer that targets the game assembly; it refers to instances only by integer slot. | Confines every native-visible pointer to the non-collectible SDK so unloadability is enforceable by review. |
 | D10 | **All managed execution is on the main thread** inside exclusive scheduler systems. Wrong-thread calls are rejected on both sides (`WRONG_THREAD` natively, `InvalidOperationException` in C#). No `Parallel.For` in the SDK. | User scripts are not thread-safe; the 10k budget is met by batching and the DOD span path, not by threads. |
 | D11 | **Exceptions never cross the boundary.** Every `[UnmanagedCallersOnly]` entry is wrapped; the exception is logged through `native.log_write`; three *consecutive* faults of one callback on one instance disable that callback (fault badge in the inspector) until reload. | Engine code never throws or catches; a 60 Hz exception storm is useless to the user. |
@@ -194,27 +194,14 @@ the call that carries them.
 
 ### 2.2 Native scripting state
 
-```cpp
-struct script_component {
-    uint32_t set_handle = INVALID_SET_HANDLE;    // index+generation into script_store; 4 bytes, trivially copyable
-};
+`script_component` is a trivially copyable four-byte `setHandle`. A `script_set` holds its owner and a small
+vector of entries. Each `script_entry` has a `classHash`, a `className` when known, a `managedSlot`
+(`INVALID_SLOT` without a live instance), a JSON document of `fields`, a list of `entityFields`, and flags.
+The hash identifies the full C# type name. Moving a source file does not change that identity. The readable
+name survives a save without the class, subject to the hash check in the serialisation rules below.
 
-struct script_entry {
-    uint64_t class_hash = 0;                     // FNV-1a 64 of the full C# type name (core::hash::fnv1a64)
-    int32_t managed_slot = INVALID_SLOT;         // -1 in edit mode, when the class is missing, or when disabled
-    core::json::value fields = {};               // serialised state (scene format); snapshot while playing
-    uint8_t flags = 0;                           // ENTRY_STARTED, ENTRY_FAULTED, ENTRY_CLASS_MISSING
-};
-
-struct script_set {
-    ecs::entity owner = {};
-    core::small_vector<script_entry, 2> entries = {};
-};
-```
-
-`script_store` wraps `core::slot_map<script_set>` plus `std::vector<slot_ref> mSlotToEntry` (managed slot ->
-`{set_handle, entry_index}`) so collision dispatch, inspector edits and `mark_faulted` resolve in O(1).
-`script_entry_id { uint32_t set_handle; uint8_t entry_index; }` is the public handle to one script.
+`script_entry_id` pairs `setHandle` with `entryIndex`. The store's `mSlotToEntry` maps a managed slot back
+to this pair.
 
 `register_script_component` registers the type with `ops.relocate = nullptr` (plain memcpy when a row moves
 between archetypes, so D6 holds) but a custom `ops.copy` (duplicates the `script_set` into a new store entry with
@@ -537,34 +524,31 @@ registry. The catalog is owned by the ALC and dropped at unload (D9).
 
 ### 3.8 Hot reload (`hot_reload_controller`, main thread, frame boundary)
 
-Trigger: an explicit `request()`, or the controller's own watch on the output `.dll` once a program gives it an
-interval; no program in this repository does, and `scripting.hot_reload` of `project.json` is not read yet (#407).
-Requests are debounced 200 ms and executed by `tick()` before the first script phase of the next frame. The editor does
-not use the controller: it compiles changed scripts and calls `reload_game_assembly` itself
-(04_editor.md 3.2), as `script.reload` does. `set_load_check` lets it refuse an assembly that is not the current
-build before anything changes, and `unload_game_assembly` runs the steps below with no classes when every script
-was deleted. The steps:
+The controller coalesces `request()` calls for 200 ms by default. An immediate request bypasses the delay.
+`scripting.frame_begin` ticks the controller. Its optional output DLL watch is off by default. The editor
+tracks source changes itself (04_editor.md 3.2). Its `script_build` installs `script_runtime::set_load_check`.
+Both initial load and reload pass through `reload_internal` before replacing any classes. The editor
+requires the current build from 3.10. A native module reload may reuse the bytes already running after
+a source edit. The explicit `script.reload` command checks freshness first. When no eligible source remains,
+the editor can call `unload_game_assembly` before Play to retire the previous classes.
 
-1. `managed.load_game_assembly(path)` -> new collectible ALC B; catalog built; classes reported into the
-   **staging** registry. Non-zero return -> log, discard staging, abort: the running game is untouched.
-2. For every live entry: `collect_fields(slot)` -> `blob_to_json` with the **active** schema -> merged into
-   `script_entry.fields` (unknown JSON keys preserved).
-3. `destroy_instances(allSlots, callOnDestroy = 0)`; phase lists cleared; reverse map cleared.
-4. `unload_game_assembly()`: drop catalog A and every reference, `WeakReference ref = new(alc)`,
-   `alc.Unload()`, then `for (i < 10 && ref.IsAlive) { GC.Collect(); GC.WaitForPendingFinalizers(); }`.
-   Returns 1 if still alive -> `CONJURE_LOG_WARN` naming the usual culprits (statics, timers, threads) and
-   the zombie count is exposed to the editor. `Unloading` event lets game code stop its threads.
-5. Swap registries. For every entry: `json_to_blob` with the **new** schema (missing fields -> defaults,
-   removed fields dropped with a Debug log, class missing -> `ENTRY_CLASS_MISSING`, JSON preserved), then
-   one `create_instances` with `ALREADY_STARTED` where `ENTRY_STARTED`. `OnCreate` runs; `OnStart` does not.
-6. `on_reloaded` delegate fires (editor refreshes inspectors). Target for 10k instances: < 250 ms.
+The reload sequence follows.
 
-Guarantees: fields passing 3.7 survive; everything else (private non-serialised state, statics, event
-subscriptions) is reset. Entities and native components are untouched. Neither the field blob nor the scene JSON
-can represent null, so serialised `string`, `List<E>` and `E[]` fields are never null after creation or reload: a
-null string is saved as `""` and a null collection as an empty one, and the instance gets `""` or a new empty
-collection back (the Unity rule; sweep F436). Scripts initialise collections in the field initialiser and test
-`Count` / `Length`, not null. Reload in edit mode is steps 1, 4, 5 (registry only) since no instances exist.
+1. Load the new assembly into a collectible context and stage its classes. On failure discard the staged
+   registry and leave the running assembly and its instances alone.
+2. Refresh each live entry's JSON with the active schema. Keep unknown keys and record which fields hold
+   entity references so they survive a change to the schema.
+3. Clear pending creates and destroy the old slots without `OnDisable` or `OnDestroy`.
+4. Unload the previous context. After at most ten GC passes, a surviving context increments
+   `zombieAssemblies` and produces a warning. Look for statics, timers and threads holding references.
+5. Commit the new registry. In Play, recreate instances with the new schema and the saved fields. An entry
+   whose `OnCreate` returned gets `OnReload` and skips `OnEnable`. If creation was queued or `OnCreate`
+   threw, it gets `OnCreate`. An entry with `STARTED` skips `OnStart`. A missing class keeps its JSON.
+6. Notify listeners through `on_reloaded`. In edit mode the registry changes without creating instances.
+
+The serialised fields of 3.7 carry over. Private, non-serialised instance fields start at their initial
+values. The field format represents a null string as `""` and a null list or array as an empty collection.
+Test `Count` or `Length` after reload.
 
 A Distribution game has no hot reload. Its scripting subsystem creates no controller, and `script_runtime` asks
 the runtime-loading gate (`conjure/core/runtime_loading.h`, CONVENTIONS.md section 9) before it loads any game
@@ -662,11 +646,11 @@ F257).
   file an earlier build left there that the project no longer produces does not survive (amended 2026-12-15). The target
   runs behind a stamp file depending on the listed sources, the csproj and every project file it reaches through
   `<ProjectReference>` (each also a configure dependency; a missing referenced project is a configure error) (no
-  globbing; csproj uses `EnableDefaultCompileItems=false` with explicit `<Compile>` items, and the CTest check
-  `conjure_managed_sources_match` compares both lists; the game template's one item, `Include="**/*.cs"
-  Exclude="bin/**;obj/**"`, is the only wildcard the check expands, and any other fails it). `-o` redirects the
-  assemblies only: restore and compile intermediates follow `--artifacts-path`, one directory per managed target of the
-  build tree, so concurrent build trees and the `ScriptVariant` builds never share an `obj/` and nothing is written
+  globbing in CMake). `conjure_managed_sources_match` compares the listed sources with the project's `Compile`
+  items. The one wildcard it expands is `Include="assets/**/*.cs" Exclude="assets/**/bin/**;assets/**/obj/**"`.
+  `-o` redirects the assemblies. Restore and compile intermediates follow `--artifacts-path`, one directory
+  per managed target of the build tree. Concurrent trees and `ScriptVariant` builds have separate `obj/`
+  directories, and nothing is written
   beside the projects (`managed/Directory.Build.props` defaults `ArtifactsPath` to `build/managed_artifacts` for builds
   run by hand; the CTest check `conjure_managed_source_tree_clean` fails when an `obj/` or `bin/` appears in
   `managed/`). On multi-config generators the stamp carries `$<CONFIG>` and the shared output holds the configuration
@@ -680,16 +664,48 @@ F257).
   function is visible everywhere: a call from a directory that `include(ConjureManaged)` does not enclose reads them
   empty and stops the configure with a `FATAL_ERROR`, instead of a build step that only touches its stamp and CTest
   checks that run `cmake -P ""` and pass without checking anything.
-- `CONJURE_SCRIPTING_HAS_DOTNET` is defined for test targets when the SDK was built; CLR tests use
-  `doctest::skip(!HAS_DOTNET)` and the CTest label `dotnet`.
-- Runtime build runner: `managed_build_runner::build(build_request, onComplete)` spawns `dotnet build` through
-  `core::process` on a dedicated thread named "dotnet-build" (`core::jobs::dedicated_thread`), never on a job worker,
-  because dotnet runs for seconds and would hold the worker that long; without a running job system the build runs
-  inline, and `wait()` and the destructor join the thread. It parses MSBuild `path(line,col): error|warning CSxxxx:
-  message` lines into `build_diagnostic`, and posts `build_report` to the main thread via
-  `core::jobs::post_to_main_thread`. The editor console shows diagnostics; success calls
-  `hot_reload_controller::request()`. Lives in `conjure_scripting` so `conjure_editor --headless` can rebuild too
-  (amended 2026-12-11, code sweep F134).
+- CLR cases such as `test_dotnet_script_host.cpp` require `precondition::DOTNET_RUNTIME`.
+- `managed_build_runner::build(request, onComplete)` runs `dotnet build` through `core::process` on the
+  `dotnet-build` dedicated thread, or inline without a running job system. It posts the build report to the
+  main thread in either case. Compiling and loading are separate operations.
+
+**The game project (amended 2026-12-26).** `Game.csproj` lives beside `project.json`. The engine writes a
+missing file from the template for `script.create`, `script.write`, a compile with eligible sources, or the
+standard game build in an export. The template disables default items and uses the glob above, substituting
+the configured `assets_root`, which must be a subfolder of the project. New scripts default to
+`assets://scripts`. Any folder in the project's assets can hold sources, including generated UI code.
+
+`engine::find_project_scripts` lists present, unshadowed primary records in the `assets` mount, matching
+`.cs` without regard to case. It uses the source hash or hashes the file if the record has none. For the
+default glob, `bin` and `obj` at any depth are excluded and the ending must be lower-case outside Windows.
+The list keeps excluded sources so callers can explain omissions.
+
+The editor runs the build in the project root with `--artifacts-path .conjure/scripts` and a relative
+`OutDir` of `.conjure/scripts/bin/<configuration>/`. It supplies `ConjureManagedDir` for the SDK assemblies
+and writes `.conjure/scripts/Conjure.props` for an IDE. A manual build can also pass the property explicitly.
+
+1. Before starting dotnet, check script locations. Refuse paths the asset database cannot represent, scripts
+   reached through linked folders, and file links escaping the assets.
+2. The editor and the standard export inject `managed_build.targets`. With `ConjureAssetsDir` set it
+   rejects `ProjectReference` (`CONJURE002`) and checks `Compile` items before and after `CoreCompile`
+   (`CONJURE001`). SDK sources in the intermediate directory are allowed, except package inputs under
+   `NuGet`. DLL references and library packages are allowed. The check deletes the intermediate assembly
+   before compilation so a previous rejected output cannot be reused.
+3. Read the fresh `ConjureBuildList`. Compare actual sources with the asset list and warn about omissions.
+   The editor tries to register newly seen files. A missing list or an unresolvable source prevents use
+   of the build.
+4. For the editor, `build.json` beside `Game.dll` records content hashes for the assembly, scripts,
+   `Game.csproj` and its `.user` file, build settings, and references. Settings include `Directory.Build.props`,
+   `Directory.Build.targets`, `Directory.Build.rsp`, `Directory.Packages.props`, NuGet configuration,
+   `packages.lock.json`, and `global.json` in the project and its ancestors. The list includes resolved DLLs
+   and in-project resources, additional files, and analysers, excluding framework and package entries.
+   A custom import or a newly matching DLL wildcard can escape this check. It is a freshness check for
+   a trusted project. A save during compilation can invalidate the result even if the old bytes return.
+   The editor handles retries as described in 04_editor.md 3.2.
+
+**Planned UI builds.** The separate UI and shared projects below belong to the UI design. Their sources must
+remain under the assets root and outside the game glob (19_ui_system.md D48).
+
 - Amended 2026-12-10 (doc 19 binding): the `GameUi` build (`Conjure.Ui` in U1, the rest in U3b;
   `19_ui_system.md` 9.5, 9.6, 9.8, 9.17). `Conjure.Ui` is built like `Conjure.Managed` and ships beside it (4.1); the
   verifier tool `Conjure.UiVerifier.dll` and `Conjure.UiVerifier.targets` ship with the SDK. A project's UI scripts
@@ -704,16 +720,14 @@ F257).
 
 ### 3.11 Export
 
-`project.json` -> `"scripting": { "assembly": "bin/Game.dll", "hot_reload": true, "export_mode":
-"framework-dependent" | "self-contained", "debug_symbols": false }` (schema owned by area F, R39). The engine's
-`export_pipeline` (`06_engine_loop.md` 3.6, R21) runs `dotnet publish managed/Conjure.Bootstrap
--c Release -r <rid> --self-contained <true|false> -o <export>/managed` and `dotnet build <project>/Scripts -c
-Release -o <export>/managed` (both with `--artifacts-path` below the export directory, so the intermediates never
-land beside the projects). On MSVC the export layout also carries `nethost.dll` beside `conjure_shared`, which
-imports it (`06_engine_loop.md` 3.6 step 5). Framework-dependent exports show a platform message box with the .NET 10
-download URL and exit with code 3 when `get_hostfxr_path` fails. Self-contained exports are validated by the
-CI test `self_contained_publish_hosts`; a platform where it fails has `host_capabilities::self_contained ==
-false` and the export dialog greys the option out.
+The standalone runtime reads `scripting.assembly` from `project.json`. The editor builds its own copy (3.10).
+For an export, `export_pipeline` publishes the bootstrap or stages a prebuilt SDK, then builds the game's
+`Game.csproj` in Release against that SDK when there are scripts. It writes the managed output under
+`<export>/managed` with separate intermediates. The standard game project uses the same source checks as
+the editor. See `06_engine_loop.md` 3.6 for discovery, refusals, warnings, and the exported assembly path.
+
+For a framework-dependent run without an available .NET runtime, required scripting fails startup with
+`SCRIPT_RUNTIME_NOT_FOUND`. With optional scripting the standalone engine warns and continues without scripts.
 
 Amended 2026-12-10 (doc 19 binding): the `GameUi` export (`19_ui_system.md` 9.5, 9.6, 9.17, 9.18). `scripting` gains
 `ui_assembly`, which the exported `project.json` sets to `managed/ui/GameUi.dll`. When the project has
@@ -978,7 +992,7 @@ Conjure.Ui/                           net10.0 class library (U1, 19_ui_system.md
 Conjure.TestScripts/                  probe scripts the [dotnet] native cases load (no xunit project, 08 5.3)
 Conjure.Ui/                           the restricted SDK UI scripts build against (amended 2026-12-10, below)
 Conjure.Bootstrap/                    OutputType Exe hosting anchor; runtimeconfig.template.json
-Conjure.Templates/Game/               Game.csproj (references Conjure.Managed via $(ConjureManagedDir)), Player.cs
+Conjure.Templates/Game/               Game.csproj and assets/scripts/Player.cs
 Conjure.Templates/Scripts/            Behaviour.cs.template, Empty.cs.template ({NAMESPACE}, {NAME})
 ```
 
@@ -990,20 +1004,17 @@ still binds), the UI-script surface (`UiScript`, the element views) and the gene
 `ui` group; it holds no `[UnmanagedCallersOnly]` entry (D9). The `Game.csproj` template gains a reference to
 `Conjure.Ui.dll`.
 
-`Conjure.Templates` is the one source of what the editor writes into `<project>/scripts`: `script.create` and
-`script.write` write `Game/Game.csproj` when the project has none, and `script.create` writes a `Scripts/*.cs.template`
-with `{NAMESPACE}` and `{NAME}` replaced. `engine/src/editor/CMakeLists.txt` embeds the three files at configure time
-into the generated header `editor/script_templates.h` (`detail::GAME_PROJECT_TEMPLATE`, `BEHAVIOUR_SCRIPT_TEMPLATE`,
-`EMPTY_SCRIPT_TEMPLATE`), so nothing is read at run time. The `.template` extension keeps the script texts out of
-every `**/*.cs` glob.
+The engine embeds `Conjure.Templates/Game/Game.csproj` in `engine/game_project_template.h`.
+The editor embeds `Scripts/Behaviour.cs.template` and `Scripts/Empty.cs.template` in
+`editor/script_templates.h`. `script.create` substitutes `{NAMESPACE}` and `{NAME}` in the chosen source
+template and writes `assets://scripts/<name>.cs`. The project template is shared with export (3.10).
 
-`ScriptBehaviour` surface: `Entity Entity`, `Transform Transform`, `T GetComponent<T>() where T : unmanaged,
-IComponent`, `bool HasComponent<T>()`, `void AddComponent<T>(in T)`, `void SetComponent<T>(in T)`,
-`T? GetScript<T>() where T : ScriptBehaviour`, `void Destroy()`, and `protected virtual` `OnCreate, OnStart,
-OnUpdate(float), OnFixedUpdate(float), OnLateUpdate(float), OnDestroy, OnCollisionEnter(in Collision),
-OnCollisionExit(in Collision), OnTriggerEnter(Entity), OnTriggerExit(Entity)`. `Entity`, `Transform`,
-`Rigidbody` (spelt as in `15_bindings.md` 2.5, R61), `AudioSource` etc. are `readonly struct`s holding only the 64-bit id; the SDK allocates nothing
-per frame. Vectors and quaternions are `System.Numerics`.
+`ScriptBehaviour` gives a script its `Entity`, `Transform`, `HasStarted`, `IsActive` and `DisabledCallbacks`.
+The component helpers `GetComponent<T>`, `HasComponent<T>`, `AddComponent<T>`, `SetComponent<T>` and
+`RemoveComponent<T>` take an unmanaged type. `GetScript<T>` looks up a `ScriptBehaviour` and `Destroy`
+destroys the entity. The protected virtual callbacks cover creation and reload (`OnCreate` and `OnReload`),
+`OnStart`, `OnEnable`, `OnDisable`, fixed, regular and late updates, destruction, collision enter, stay
+and exit, and trigger enter and exit.
 
 ---
 
@@ -1039,12 +1050,12 @@ per frame. Vectors and quaternions are `System.Numerics`.
 | .NET runtime not installed / hostfxr missing | The editor puts the null host in its place: the runtime is `READY`, runs nothing, and every entry keeps its JSON with slot -1. One WARN says that scripts can't run, again in the Console once a project is open; no class is reported as missing. `script.reload` and `script.gc` answer `NOT_AVAILABLE`. With `scripting.required`, as an exported game has it, the start fails with `SCRIPT_RUNTIME_NOT_FOUND`. |
 | .NET runtime found, but it does not start | `initialise` fails; the editor keeps the `script_runtime`, which stays `DISABLED`, and entries keep their JSON with slot -1. One WARN with the error, again in the Console without it. With `scripting.required` the start fails with `SCRIPT_RUNTIME_INIT_FAILED`. |
 | ABI size/version/hash mismatch (stale `Conjure.Managed.dll`) | `ABI_MISMATCH` logged with both hashes; runtime `DISABLED`. |
-| Game assembly missing or fails to load | `ASSEMBLY_LOAD_FAILED`; previous assembly (if any) keeps running; scenes load; inspector lists the entry's own fields under "Not in the loaded build." |
-| Class in scene not in assembly | `ENTRY_CLASS_MISSING`, warning once per class (none while the null host stands in for a missing .NET), JSON preserved; restored when the class returns. |
+| Managed load fails | `ASSEMBLY_LOAD_FAILED` leaves the previous assembly running. The editor checks for the file and a current build before `script.reload` (04_editor.md 3.2). |
+| Class absent from the active registry at creation | The runtime sets `script_entry_flags::CLASS_MISSING` and keeps the JSON. It warns once per class unless a null host has no assembly. A later load can restore the class. |
 | Field JSON unknown / type mismatch / blob corrupt | Default value, WARN naming entity, class, field; `FIELD_BLOB_INVALID` creates the instance with defaults. |
 | Exception in a callback | Logged with stack via `log_write(ERROR)`; third consecutive fault of that callback disables it (`script_mark_faulted` -> `ENTRY_FAULTED`, inspector badge). A success resets the counter. |
 | Exception in `OnCreate` | Instance kept (so `OnDestroy` symmetry holds) and all callbacks disabled. |
-| ALC unload leaks | `ASSEMBLY_LEAKED` WARN, reload proceeds; zombie count in the editor status bar. |
+| Previous load context survives collection | Reload proceeds with a warning. `script.gc` reports the cumulative count as `zombies`. |
 | Null native entry (module disabled) | C# API throws `NotSupportedException` naming the entry (caught by the guard). |
 | Mirror layout mismatch | `component_lookup_type` returns 0; `ComponentQuery.Begin` throws `InvalidOperationException`; logged once. |
 | Wrong thread | `WRONG_THREAD` natively, `InvalidOperationException` in C#. |
@@ -1108,10 +1119,10 @@ Needs:
   `on_core_entries_filled` to its counting wrap, which `initialise()` runs once after the core fill and before
   validation, the handshake and the game assembly load (never on a load or reload; `15_bindings.md` 3.1), and
   installs the active scene's `entity_name_source` (3.3).
-- **editor** (area D): inspector from `script_class_registry` + `set_field`; commands `script.compile`,
-  `script.reload`, `script.gc`, `script.attach`, `component.remove`, `component.set` on `script.fields.*`
-  (names follow the area D catalogue, R15); console shows managed exceptions, fault badges and build
-  diagnostics; file watcher wiring to `managed_build_runner`.
+- **editor** (area D) tracks the game build through `script_build` (04_editor.md 3.2). The Inspector
+  reads the class registry and the entry's JSON. Initial values go in `script.attach`. Use `component.set`
+  with a path such as `script.scripts[0].fields.speed` to edit a stored field. For the script commands,
+  including `script.open`, `script.compile` and `script.reload`, see 04_editor.md 4.4.
 - **modules** (area G): plugins may ship C# assemblies; they are loaded into the same game ALC (listed in the
   module manifest; a module reload of scope MANAGED_ONLY is `reload_game_assembly`, R36). The native table
   layout is fixed at engine build time: a plugin's `scripting::native_binding_desc { static constexpr
@@ -1141,8 +1152,8 @@ Offers: `script_runtime`, `register_script_systems`, `script_class_registry` sch
 7. `managed_build.h/.cpp` (parser first, then `core::process` spawn); tests.
 8. `cmake/ConjureManaged.cmake` (`conjure_add_managed_project`, `conjure_managed_sources_match`), `managed/`
    projects: `Conjure.Managed` (Interop, Runtime, Api), `Conjure.Bootstrap`, `Conjure.TestScripts` (v1/v2/v3 variants
-   built from one project with `-p:ScriptVariant=`), `Conjure.Templates/Game` (also the `Game.csproj` the editor's
-   `script.create` writes, embedded with `Conjure.Templates/Scripts` through the generated `script_templates.h`).
+   built from one project with `-p:ScriptVariant=`), and the source check for `Conjure.Templates/Game`.
+   The project and script templates have separate generated headers (4.1).
 9. `hostfxr_api.h`, `hostfxr_runtime.{h,cpp}`, `dotnet_script_host.cpp` (3.1, both modes); tests
    `test_dotnet_script_host.cpp` `[dotnet]`.
 10. End-to-end `[dotnet]` tests: lifecycle, fields round trip through reflection, exceptions, reload v1->v2->v3,
@@ -1188,9 +1199,9 @@ Offers: `script_runtime`, `register_script_systems`, `script_class_registry` sch
 - `test_script_lifecycle.cpp` `[dotnet]`: `create_start_update_counters_match`, `fixed_update_per_step`,
   `late_update_after_update`, `destroy_from_script_entity_alive_in_on_destroy`, `prefab_instantiate_scripts_same_frame`,
   `10k_instances_update_under_2ms` (loose), `shutdown_calls_on_destroy`.
-- `test_script_hot_reload.cpp` `[dotnet]`: `reload_v1_to_v2_preserves_serialized_resets_private`,
-  `reload_reruns_on_create_not_on_start`, `class_removed_in_v2_restored_in_v3`, `leaky_static_timer_warns_but_loads`,
-  `reload_twice_alc_collected`.
+- `test_script_hot_reload.cpp` `[dotnet]` covers serialised and private state, `OnReload` in place of
+  a completed `OnCreate`, class removal and recovery, unload, leaking and collected contexts, pending
+  creates and destroys, and a failed replacement load.
 - `test_script_exceptions.cpp` `[dotnet]`: `throwing_update_logged_and_disabled_after_three_consecutive`,
   `success_resets_fault_counter`, `throwing_on_create_marks_faulted`, `wrong_thread_call_throws`,
   `null_entry_throws_not_supported`.

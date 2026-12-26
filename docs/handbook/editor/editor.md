@@ -275,13 +275,11 @@ lookup, so batch children pass the same check and a refused request never reache
 handler. The granted level is `protocol_server::access_of_client(id)`: `client_state::access` for a transport
 client, `FULL_CONTROL` for an id no transport knows (the UI, `--exec`, an `editor.exec_file` task).
 
-Adding a command: leave `READ_ONLY` off unless the handler changes nothing clients share and neither starts a
-program nor loads code. Not being a mutation is not enough (`editor.quit`, `play.start`, `selection.set`,
-`view.screenshot` are all non-mutating). A command that reads a file must confine the path before it may carry
-the flag, or it reads `.conjure/ai_token` for an inspect-only client; `script.read` is the one such command and
-ends inside `scripts/`. Then add the name to the pinned list in `tests/editor/test_command_catalogue.cpp`,
-whose fixture runner also checks that every `READ_ONLY` command leaves the snapshot, the selection, the camera,
-the play state, the revision and the history as they were.
+Reserve `READ_ONLY` for handlers that leave shared state alone and neither start a program nor load code.
+For example, `script.read` resolves links and requires a C# file inside the project's assets. Inspect clients can
+therefore read game source. `script.open` needs full control because it can start another program, even though it
+doesn't edit the project. Add each new read-only command to the list in `tests/editor/test_command_catalogue.cpp`.
+Its fixtures check the snapshot, selection, camera, play state, revision, and history.
 
 **Audit.** `command_dispatcher::audit` hands every top-level request, and every child of a batch, to
 `protocol_server::record_command`, which drops the editor's own clients, adds the transport and the access and

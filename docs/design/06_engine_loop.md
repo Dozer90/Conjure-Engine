@@ -1065,6 +1065,13 @@ the modules that came or went, when they are no longer the same: step 2 asks bef
 the modules. Only a host that advances over several frames can cause that, because inside `run()` no module request is
 applied (amended 2026-12-22, code sweep F490; amended 2026-12-23, #360).
 
+**Script checks before writing (amended 2026-12-26).** When `publishManaged` is requested and either
+the project or engine enables scripting, `find_game_scripts` checks for sources left in the old
+`<project>/scripts/`. It refuses the export and names `project.move_scripts`. A stray source directly beside
+`project.json` gives a warning. For the standard game project, the export also checks for unrepresentable
+asset paths, scripts reached through directory links, and source links that leave the assets. If no
+`scriptsProject` was supplied and the assets contain eligible sources, it selects `<project>/Game.csproj`.
+
 1. If the project has a native game module (`<project>/module.json` with a `binary`), build it in Distribution
    through `core::process` (CMake preset named in `project.json` `extensions.build`), else skip.
 2. `assets::asset_cooker::cook` with roots = startup scene + `always_include` -> `<dir>/cooked/content.cpak`
@@ -1074,11 +1081,16 @@ applied (amended 2026-12-22, code sweep F490; amended 2026-12-23, #360).
    `.font.json` brings (`19_ui_system.md` 12.8; amended 2026-12-24, #242). The database is scanned before the lookups.
    The content of every module step 4 ships is a root too, as `modules://<name>/` (`05_assets.md` 3.8); a module that
    lists several content folders, or one that does not exist, is a warning (amended 2026-12-24, code sweep F034).
-3. When scripting is enabled: `dotnet publish managed/Conjure.Bootstrap -c Release -r <rid>
-   --self-contained <export_mode == self-contained>` and `dotnet build <project>/Scripts -c Release` into
-   `<dir>/managed` (`03_scripting.md` 3.11). A script file that was saved, added or deleted since step 2 began is a
-   warning that asks for another export: the pack may name what the scripts no longer have (amended 2026-12-24, code
-   sweep F490).
+   With `publishManaged` set, step 2 records script paths, sizes and write times before the scan. It collects
+   the script records after the scan. A script or UI contracts manifest in `always_include` gets a warning.
+   Neither belongs in the pack.
+3. With scripting enabled and `publishManaged` set, publish the bootstrap or copy the prebuilt SDK into
+   `<dir>/managed`. Without either input, warn and skip publication. If a scripts project was selected, build
+   it in Release against the staged or installed SDK. For the root `Game.csproj`, write it if missing and use
+   the same `managed_build.targets` checks as the editor (03_scripting.md 3.10). Reject an unreadable or
+   missing compiler list, a source outside the assets, or a file still present but unlisted after a rescan.
+   An explicitly selected different project has its own source rules. Warn about omitted scripts and about
+   changes since step 2, including a file deleted during the build. The pack and assembly may then disagree.
 4. `modules::module_manager::export_layout(<dir>, build_config::DISTRIBUTION)` (`07_modules.md` 3.7), which ships
    the loaded modules. Before step 1, with nothing written, the pipeline compares the project's modules with them.
    `EXPORT_FAILED` names each module that failed to load, whose manifest was rejected

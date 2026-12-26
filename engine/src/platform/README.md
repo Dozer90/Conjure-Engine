@@ -118,6 +118,10 @@ test harness - consumes three types: `window`, `event` and `input_state`.
   drops presses, text and scrolls, and every pointer move but the newest. On X11 the dialog is attached to the
   window (`--attach`); on Wayland the desktop places it, maybe behind. `pick()` opens a relative start folder
   against the working folder, and a path given back that does not exist is a WARN and no pick.
+- **Opening a file.** The editor resolves a script inside the project's assets before handing its absolute
+  path to `file_opener.h` on the main thread. The default program receives the file without a line number.
+  Show in folder selects the file on Windows and macOS and opens its containing folder on Linux. Windows uses
+  the shell. The other backends start `open` or `xdg-open` detached, so success reports the launch only.
 - `CONJURE_PLATFORM_GLFW=OFF` builds a null-only library: `create_window(GLFW)` returns `BACKEND_NOT_COMPILED`,
   `is_backend_compiled(GLFW)` is false and `default_backend_kind()` is `NULL_BACKEND`. The editor requires the
   option ON (checked in the root `CMakeLists.txt`).

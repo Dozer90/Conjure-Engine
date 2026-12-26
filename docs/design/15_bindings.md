@@ -422,7 +422,7 @@ post-processing and SSAO. Shadows and anti-aliasing apply across views.
 **Keeping the mirrors in sync.** Update the component table and the mirror in the same change as the native
 struct (R48, R50, R55). The other field definitions are in `13_scene.md` 2.1, `14_physics.md` 2.3, and
 `12_audio.md` 2.6. For each new mirror, add `Check<T>()` to `BindingMirrorProbe` in
-`managed/Conjure.TestScripts/BindingProbes.cs` and a round trip to `samples/feature_test/scripts/ComponentApi.cs`.
+`managed/Conjure.TestScripts/BindingProbes.cs` and a round trip to `samples/feature_test/assets/scripts/ComponentApi.cs`.
 The managed bindings test checks each component lookup, including the unresolved renderer types in a build
 without the renderer.
 
@@ -981,7 +981,7 @@ call `application.add_subsystem(std::make_unique<scripting_bindings_subsystem>()
 
 **Offers:** a complete `conjure_native_api` to `scripting` before `initialise`; `call_counters()` to `08_testing` 7.2
 and `samples/feature_test`; `Conjure.Diagnostics.Check` to every sample script; the facades of 2.5 to game code and
-`Conjure.Templates/Game/Player.cs`; `fill_native_table` + `binding_context` to other modules' tests;
+`Conjure.Templates/Game/assets/scripts/Player.cs`; `fill_native_table` + `binding_context` to other modules' tests;
 `docs/generated/native_api_manifest.json` to the tests that hold the table to the generated C# (3.6, 10). The manifest
 is not an input of the `editor-ai-control` skill generator (`tools/generate_agent_skills.py` reads only the editor's
 protocol dump and help text): a reference of the native scripting API belongs to the documentation's C# generator.
@@ -1045,7 +1045,7 @@ One file per public header plus the topic files of `08_testing.md` 5.2 (`test_bi
 | Planned as `Conjure.Managed.Tests/Bindings/`; covered by the `[dotnet]` cases and CTest checks 08 5.3 names (amended 2026-12-23, code sweep F196, F669) | `BindingRecordSizesMatchDocumented`, `Utf8MarshalRoundTripAndRetry`, `NativeCheckMapsEveryStatus`, `LayoutHashMatchesNativeVectors`, `FieldNameMappingPascalToCamel`, `SpanCannotEscapeQueryScope` (CS8352 compile fixture), `AssetIdCanonicalString`, `NativeFunctionEnumMatchesManifest` |
 | `tests/benchmarks/bench_bindings.cpp` | `10k_transform_set_via_facade` (< 1.5 ms, two calls each), `10k_transform_set_via_span` (< 0.1 ms), `1k_raycasts` (< 1 ms), `counter_thunk_overhead` (< 2 ns/call against the unwrapped pointer) |
 
-The `feature_test` scripts that exercise the bindings (`samples/feature_test/scripts/`, 08 7.2 table; API areas in
+The `feature_test` scripts that exercise the bindings (`samples/feature_test/assets/scripts/`, 08 7.2 table; API areas in
 brackets, as each script's summary names them):
 
 - transforms and hierarchy: `CameraOrbit` (`camera_*`, the transform's local, world and world-matrix entries,

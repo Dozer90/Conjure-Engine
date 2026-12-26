@@ -331,15 +331,18 @@ directory, the prebuilt SDK, the project, the running program's folder), only fi
 the report warns. `begin` asks `find_file_in_use` about the earlier export (a running game on Windows) and the move
 about every file that would go; it waits when the caller polls, and otherwise for two seconds. `check_space_for`
 compares what steps 3 to 5 copy with the free space, in `begin` and after the cook. `export_report::steps` lists the
-steps that did work and `skippedSteps` the rest (code sweep F080 (e)), and step 6 points `scripting.assembly` at
-`managed/` once step 3 published the game's assembly (F080 (d)). Before it builds, step 3 adds the `Conjure.Ui`
-reference to a scripts project written before Conjure.Ui existed (`add_ui_reference_to_game_project` in
-`dotnet_sdk.cpp`, which the editor's `script.compile` and `ui.generate` share), with a report note; one it cannot update
-is built as it is, with a warning. The export finds the scripts itself (`project_scripts.h`): every `.cs` in the
-project's assets, built with `<project>/Game.csproj`, which it writes when it is missing. C# files left in the old
-`<project>/scripts` refuse the export in `begin`, a script the build took from outside the assets refuses it after the
-build, and one the project file leaves out is a warning. `export_pipeline::runtime_component_files()` names what step 5 takes from a
-distribution directory for each runtime component, which the editor's check of its player folder uses.
+steps that did work and `skippedSteps` the rest. After managed publication, step 6 rebases a named
+`scripting.assembly` to `managed/` or fills an empty setting when the expected DLL was published.
+
+For a managed export with scripting, `find_game_scripts` refuses scripts stranded in the former
+`<project>/scripts` and warns about loose sources beside `project.json`. It selects the root `Game.csproj`
+for eligible sources in the assets unless the caller supplied another project. Step 3 can create that file.
+The standard game build and the editor share `managed_build.targets`. It checks sources before and after
+`CoreCompile` and rejects project references. Step 3 compares the resulting list with the asset database,
+rescans for unknown paths and refuses a file that still exists but remains unknown. Omitted sources
+and changes to the script files during export produce warnings.
+`export_pipeline::runtime_component_files()` names the files step 5 takes from a distribution directory
+for each runtime component. The editor uses it to check its player folder.
 
 What scripts name (05 3.8, #267): a script's fields are no dependencies of its scene, so step 2 reads them in every
 cooked scene and prefab (`script_asset_use`, asked by the cook's `extendRoots` until nothing new comes) and makes each

@@ -182,8 +182,11 @@ The files undo keeps on disk (editor/core/undo_payload_store.h).
 
 <p>The wire name of a shading mode, as <code>view.set_debug_view</code> and <code>view.screenshot</code>&#x27;s debugView spell it: &quot;lit&quot; or &quot;<code>ambient_occlusion</code>&quot; (&quot;lit&quot; for a value outside the enum).</p>
 
-<!-- doc-content:notes:start -->
+## Implementation Notes
 
+<!-- doc-content:notes:start -->
+For the distinction between the running host, a pending compile, and the build on disk, see
+[The service table](guides/headless-and-commands.md#the-service-table).
 <!-- doc-content:notes:end -->
 
 <!-- doc-content:threading:start -->

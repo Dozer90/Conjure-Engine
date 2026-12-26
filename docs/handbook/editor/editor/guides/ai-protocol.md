@@ -137,7 +137,7 @@ path in one) reaches the client with U+FFFD in place of each bad byte, so every 
 | `PATH_NOT_FOUND` | a reflection path does not resolve, or a file or folder a command needs does not exist: the `asset.import` source, the `scene.open` file, the `project.open` directory or its `project.json`, the `editor.exec_file` file, a script, the `module.discover` directory, the `distributionDirectory` of a `project.export` that copies the runtime, or the editor's own `player/` folder when it lacks a file and no `distributionDirectory` is given, the source file of a registered asset (`asset.set`, `asset.delete`, `asset.reimport`, `prefab.apply`, and `asset.restore` with `metaBase64` alone, the undo of an importer change) |
 | `PROJECT_NOT_OPEN`, `SCENE_NOT_OPEN`, `WRONG_PLAY_STATE` (`details.state`), `PROJECT_NOT_TRUSTED` (`details {path, state, prompt}`) | a precondition; the last one is `project.open` of a project nobody answered for on this machine: send `project.trust` first (`prompt` says whether the editor window asks its user as well) |
 | `NOT_AVAILABLE`, `IO_ERROR`, `COMPILE_FAILED` (`details.diagnostics`) | the environment: a null backend, a file, a build, or a request that waits for a project reopen (`project.export` after an `assets_root` or `modules` change). `IO_ERROR` is a file or folder that exists but cannot be read (a directory where a file is expected or a file where a folder is, a denied access, a scene file that does not load) or a write that failed, never a missing one (`script.reload` answers `PATH_NOT_FOUND` when no assembly was built yet, `STALE_STATE` when a script changed since the build, and `IO_ERROR` when the runtime cannot load the one that exists) |
-| `BUSY`, `TIMEOUT`, `CANCELLED` | the asynchronous queue (also `BUSY`: a second `script.compile` or `project.export` while one runs, and `play.start` while a `project.open` waits for its restart; also `CANCELLED`: an export that `project.cancel_export` stopped, and a request that waited for the imports of a project that was replaced) |
+| `BUSY`, `TIMEOUT`, `CANCELLED` | the asynchronous queue, a concurrent export, or a [script build](#working-with-script-assets). `play.start` also answers `BUSY` during a pending project restart. Cancelling an export or replacing a project while a request waits for imports can return `CANCELLED`. |
 | `STALE_STATE` | an asynchronous command found that the scene, the play state or its target changed between its dispatch and its completion; it changed nothing (the [prefab commands](#prefabs), `view.screenshot`); also a `ui.edit` whose `expectedRevision` is not the document's (`details.revision`), and a request that [waited for the imports](#requests-while-a-project-is-imported) while another scene was opened or the play state changed |
 | `READ_ONLY_MOUNT` | the command would write into the engine's content (`engine://`) or a module's (`modules://`); it changed nothing ([Importing and editing assets](#importing-and-editing-assets)) |
 | `UI_CONTRACT_NAME_TAKEN` | a UI contract name another document of the project, the generated code or the UI library takes; the message names both files, and `ui.edit` and `ui.generate` list every problem in `details.diagnostics` ([Game UI documents](#game-ui-documents)) |
@@ -228,8 +228,8 @@ old file whole, and the answer is `IO_ERROR` naming the file and the cause. The 
 - `asset.restore` decodes `contentBase64` and `metaBase64` before it writes anything. When the `.meta` cannot be
   replaced after the asset was, the asset gets its old bytes back, or is removed when it is new, so both files
   stay as they were. Should that fail as well, the answer says so.
-- `script.create` and `script.write` also write `scripts/Game.csproj` when the project has none. When the script
-  write then fails, that new `Game.csproj` is removed again.
+- `script.create` and `script.write` also create `Game.csproj` beside `project.json` when missing. If writing
+  the script fails, the command tries to remove the new project file.
 
 ## The catalogue
 
@@ -517,6 +517,38 @@ so the prefab's entry guids stay the same through any number of undos and redos.
 the scene's entities back, found by their guids, which marks the scene changed. A `prefab.apply` made while playing
 keeps only its file for history: its links belonged to the running scene.
 
+### Working with script assets
+
+Use `assets://enemies/Slime.cs` for a file anywhere in the project's assets. A relative `Slime.cs` means
+`assets://scripts/Slime.cs`, the folder `script.create` uses. A path like `assets/enemies/Slime.cs` is refused
+with the asset path to use instead. New files need a portable name, a lower-case `.cs` extension, and a folder
+outside `bin` and `obj`. `script.read` returns `{path, source}`. `script.delete` takes the sidecar too, and its
+inverse uses `script.write` to restore the source and the saved metadata.
+
+`script.list` returns `scripts`, `loadedClasses`, and `project`. Read each file's `classes` array. Each entry gives
+`className`, `line`, `partial`, `script`, and the `fields` known to the runtime. The source reader follows base
+classes across files and reads all branches of conditional compilation. A loaded class can also qualify through
+a base in a library. A file can declare several classes or none. Check `error` for a read failure and `notCompiled`
+for a folder or extension the default build skips. The compiler decides which sources the project actually uses.
+
+1. Send `script.compile` and wait for its answer. One request can queue behind an automatic build. A second
+   waiter, a competing manual compile, or another editor holding the build lock gives `BUSY`.
+2. On success, send `script.reload {}`. The editor chooses the output. There is no `assembly` argument.
+3. On the .NET host, `play.start` returns `BUSY` during compilation and `STALE_STATE` for an outdated or
+   unloaded build. Follow the error message to rebuild or reload. See
+   [The service table](headless-and-commands.md#the-service-table) for the exceptions.
+
+In an interactive session, `script.open` takes one of `path`, `class` (the full name), or `hash` (the saved
+class hash). Set `showInFolder` to reveal the file. The source reader prefers the part that declares the
+script base for a partial class. Competing whole declarations give `INVALID_ARGS` with the paths. Without a
+desktop opener the command returns `NOT_AVAILABLE`.
+
+For an older project, send `project.move_scripts {}` before building. It moves sources to `assets://scripts`
+and the game project and accompanying build files to the project root. Read `moved` for the `from` and `to` paths,
+`scripts` for the count, and `notes` for paths to check. A conflicting destination or a custom `Compile` item
+can block the move. Identical target content permits a restart after interruption. Undo keeps and names files
+changed since the move. Redo checks the move again. Compilation can hold up either direction with `BUSY`.
+
 ### Attaching scripts
 
 `script.attach {entity, className, fields?, entityRefs?}` attaches a script class to an entity, with optional
@@ -619,7 +651,7 @@ decides how many fixed steps that frame runs, rounded down: at a time scale of 0
 | Edit made while playing or paused | After `play.stop` |
 |---|---|
 | Scene edits: `entity.*`, `component.*`, `prefab.instantiate`, `prefab.revert`, `prefab.unpack`, `script.attach`, `scene.set_settings` | gone with the snapshot restore, and never recorded for undo, unless a pin keeps the value ([Keeping values from play](#keeping-values-from-play)) |
-| File edits, the commands flagged `on_disk`: `asset.import`, `asset.reimport`, `asset.create_folder`, `asset.delete`, `asset.create_material`, `asset.set`, `asset.restore`, `prefab.apply`, `project.set_settings`, `script.create`, `script.write`, `script.delete`, `ui.create`, `ui.edit`, `ui.generate` | still on disk; all of them together are one undo entry, `File changes during play` |
+| File edits, the commands flagged `on_disk`: `asset.import`, `asset.reimport`, `asset.create_folder`, `asset.delete`, `asset.create_material`, `asset.set`, `asset.restore`, `prefab.apply`, `project.set_settings`, `project.move_scripts`, `script.create`, `script.write`, `script.delete`, `ui.create`, `ui.edit`, `ui.generate` | still on disk; all of them together are one undo entry, `File changes during play` |
 | `prefab.create`, `scene.save`, `scene.save_as` | refused with `WRONG_PLAY_STATE`: they would tie a file to scene state that the restore removes |
 
 `play.stop` answers `fileChanges`, the number of file edits in that entry, and pushes no entry when it is 0.
@@ -735,7 +767,7 @@ The scene has unsaved changes while it differs from its file. `editor.state` rep
 
 - A `mutates` command that succeeds marks the scene dirty, unless it is `no_undo` or `on_disk`. An `on_disk`
   command changes the project's files, not the scene, so the `asset.*` commands that write, `prefab.apply`,
-  `project.set_settings`, `script.create`, `script.write`, `script.delete`, `ui.create`, `ui.edit` and `ui.generate`
+  `project.set_settings`, `project.move_scripts`, `script.create`, `script.write`, `script.delete`, `ui.create`, `ui.edit` and `ui.generate`
   leave the flag as it was. The
   `no_undo` scene commands set it themselves: `scene.new` and the two saves clear it.
 - `history.undo` and `history.redo` follow the same rule for each command they run: undoing an `asset.set` leaves
@@ -976,8 +1008,8 @@ reach.
 - **A prefab made from a model** is compared by its content, so other line endings are not a change.
 - **`prefab.create`** of an entity also has a half in the scene: undo takes the markers off the entity even when the
   file stays, and redo links it again if the prefab is still there.
-- **`script.create` and `script.write`** make `scripts/Game.csproj` when the project has none. Undo removes it with
-  the last script, and only while it still holds the template's text.
+- **`script.create` and `script.write`** can create the root `Game.csproj`. Their inverse requests removal
+  only when they created it. Removal requires the original template text and no remaining buildable source.
 - **A folder** that is not empty stays, with a warning.
 - **A file that cannot be read,** such as one another program holds, stops the undo with `IO_ERROR`. While nothing of
   the step was applied, the step stays for another try, as [Undoing an importer change](#undoing-an-importer-change)
@@ -990,7 +1022,7 @@ reach.
 
 Three commands do not compare. The undo of an importer change writes the saved settings over the current ones, the undo
 of `project.set_settings` writes the whole of `project.json`, and the undo and redo of `ui.generate` write the files
-that generation changed, `scripts/Game.csproj` among them when it added the reference.
+that generation changed, including the root `Game.csproj` when generation added the reference.
 
 Changes that one `coalesceKey` joins become one step only when they come from the same command on the same file, and,
 for `asset.set`, on the same `path`. A change made outside in between starts a new step.
@@ -1063,9 +1095,8 @@ Four commands author the game's UI documents (`.ui.json`) and the C# scripts rea
   existing document asks for a reload of it, so a loaded document shows the edit a few frames after the answer, and a
   document that had failed to load is tried again; the undo and redo of `ui.edit` do the same. After several quick
   edits, the document ends on the last one that loads. A new document loads nothing.
-- `ui.generate` writes the C# facades into `scripts/Generated/UI`, removes the generated files no document makes any
-  more, and adds a `Conjure.Ui` reference to an existing `scripts/Game.csproj` that lacks one. It answers
-  `{written, removed, referenceAdded}`; any problem writes nothing and lists every problem in `details.diagnostics`.
+- `ui.generate` writes the C# facades beside `ui.contracts.json`, initially in `assets://scripts/Generated/UI`.
+  It reports `{written, removed, referenceAdded}`. Generation diagnostics appear in `details.diagnostics`.
 
 The rules behind each command, and the generator, are in
 [Game UI authoring and generated C#](game-ui-authoring.md).

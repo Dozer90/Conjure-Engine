@@ -173,20 +173,24 @@ system's file or folder picker and fills the field with the path chosen. Open pr
 becomes the project's own folder, and the folder to create it in; a folder of that name may exist only when it is empty.
 Import's Into names a folder under `assets://` that the file is copied into under its own name.
 
-Create > Script takes a class name and a template (`Behaviour` or `Empty`) and saves `scripts/<name>.cs` in the `Game`
-namespace. The dialog refuses a name that is not a C# class name before anything is sent. Compile scripts is enabled
-once `scripts/Game.csproj` exists (the first script makes it) and no build is running. Its answer comes frames later:
+Create > Script takes a class name and a template (`Behaviour` or `Empty`). It creates
+`assets://scripts/<name>.cs` in the `Game` namespace. The dialog checks the spelling of the identifier.
+The compiler can still reject a reserved word.
 
-- A build that succeeded is loaded at once with `script.reload` ([The service table](headless-and-commands.md#the-service-table)),
-  and the log says "Scripts compiled in 2.4 s: 3 classes loaded." A reload that fails is a message, unless a script was
-  saved during the build: while editing, the editor then compiles again by itself; while playing, the message names the
-  script, the game keeps the scripts it runs, and the person chooses Compile scripts again.
-- A build that failed with at least one error opens Script errors: the error and warning counts over a list of code,
-  location (relative to `scripts/` for a file in that folder), and message, ten rows high before it scrolls. A click on
-  a line that names a script opens it with `script.open`; a refusal is a message once the dialog is closed.
-- Any other failure, a build with only warnings included, is a message with the command's text.
-- A build cancelled because the engine went away (a project switch, closing the editor) shows nothing.
-- What an answer opens waits while another dialog, Save scene as, or the trust question is up.
+With scripting built, Compile scripts needs an open project with at least one script asset and no compile
+pending. It can create a missing `Game.csproj` in the project root. The reply arrives on a later frame.
+
+- Success logs the duration and compiler warnings. When the host can run scripts, the workspace requests
+  `script.reload` unless a waiting Play has already loaded that build.
+- Script errors shows the error and warning counts and up to ten rows before scrolling. Each row gives the
+  code, location, and message. Files in the project are relative to its root. Click a script diagnostic to
+  open the source in its default program. The command passes the file without a line number.
+- A save during the build can make the result stale. An automatic build can retry while editing. During
+  Play the game keeps its running code until another successful compile and reload.
+
+For an older project, the window offers to move the scripts into the assets folder or just move a misplaced
+`Game.csproj`. **Not now** leaves the files in place. Accepting a move with scripts starts compilation when
+scripting is built. The [move command](ai-protocol.md#working-with-script-assets) itself does not start a compile.
 
 Undo history has two number fields, Steps and Size in MiB, with their ranges under them. Apply sends only the field that
 changed, since another editor may have written the other. When a field refuses what was typed
@@ -582,6 +586,10 @@ it, and a number typed or dragged over it replaces it. The inspector never adds 
 writes nothing, so set an infinity with `component.set` and the string `"inf"`. A colour with such a channel is edited
 as numbers instead of a swatch until every channel is a number again, and a rotation with such a component shows `nan`
 for its three angles; typing one angle repairs it, with the angles that are still not numbers taken as 0.
+
+Double-click a script section's title or choose **Open script** from its menu to open the source.
+**Show in folder** reveals the file. Both actions send [`script.open`](ai-protocol.md#working-with-script-assets)
+with the stored class name, falling back to its hash when the name is empty.
 
 A script's section lists the fields of its class from the script class registry, sorted by name. While editing, a field
 shows the value its entry holds, or the class default when the entry holds none or one that does not fit the field

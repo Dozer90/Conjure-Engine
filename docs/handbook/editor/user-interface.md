@@ -200,19 +200,18 @@ question is up. `play_action(state, hasScene)` in `editor_workspace_menus.cpp` i
 menu's Play follow it. The toolbar's Play/Pause toggle does the same while editing or paused, and while playing it is
 Pause (`play.pause`).
 
-**Script and prefab items.** Script... is in the Assets menu's Create menu (every build, with a project). After a
-separator, Assets ends with Compile scripts (a build with the scripting module, with a project, `scripts/Game.csproj`
-present, and no compile pending, the editor's or a protocol client's). Entity has a group of its own between Delete and
-Focus: Attach script... (a build with the scripting module, with a primary selection and a running scripting runtime,
-also while playing) and Create prefab... (a primary selection, editing, an asset database, so not a cooked project, and
-no prefab request waiting). Their four dialogs:
+**Script and prefab items.** Assets > Create > Script needs a project. In a build with scripting, the Assets
+menu also offers Compile scripts. It requires a script asset and no pending compile or outstanding menu request.
+The command can create `Game.csproj`. Entity > Attach script requires a primary selection and
+`editor_context::can_run_scripts()`, including during Play. Create prefab requires a primary selection, the
+editing state, an asset database, and no pending prefab request.
 
-- *New script* has a Name field and a Template dropdown (`Behaviour`, the default, or `Empty`). An empty name, or
-  one that is not a C# identifier, is refused in the dialog before `script.create {name, template}` is sent; the
-  hint says the file is `scripts/<name>.cs` in the `Game` namespace.
-- *Script errors* says "The build found N error(s) and M warning(s)." over a console-look `kit::list_view` of code,
-  location (relative to `scripts/` when inside it), and message. It shows up to `MAX_ERROR_ROWS` (10) rows before
-  it scrolls, and has a Close button. A line that names a script opens it at a click (`script.open`).
+- *New script* checks the name with `is_valid_identifier` before sending `script.create {name, template}`.
+  The template defaults to `Behaviour`. The other choice is `Empty`. The new class belongs to `Game` and its
+  file is `assets://scripts/<name>.cs`.
+- *Script errors* shows error and warning counts above a `kit::list_view` of codes, locations, and messages.
+  Locations inside the project are relative to its root. After `MAX_ERROR_ROWS` (10) the list scrolls.
+  Clicking a diagnostic for a C# file within the assets calls `script.open`.
 - *Attach script* lists the sorted, de-duplicated union of the scripts among `script.list`'s
   `scripts[].classes[]` and its `loadedClasses`, read once as the dialog opens, and sends
   `script.attach {entity, className}`. With no class, Attach is disabled and a hint says that no script was found,
@@ -227,14 +226,11 @@ Attach script and Create prefab act on the entity that was primary as they opene
 they say "The entity is gone: select another one." Compile scripts and Create prefab wait for their answers through
 two `support::tracked_command`s, which `poll_script_requests` takes once per frame, before the dialogs draw:
 
-- Compile scripts: success sends `script.reload` when a scripting runtime exists, so the running scripts become the
-  build just made; a Play that waited for this build has loaded it already, and then nothing is sent. A failed reload is
-  a message, except `STALE_STATE`: a script was saved during the build. While editing, the editor compiles again by
-  itself. While playing it doesn't, so a message names the file: "Mover.cs was saved while the scripts were compiled, so
-  the game keeps its scripts. Choose Compile scripts again." A `COMPILE_FAILED` whose diagnostics hold at least one error
-  opens Script errors, as it does for a Play that waited for the build (`script_build::take_play_failure`); a Play that
-  waited for the menu's own build shows them once. Any other failure, warnings alone or no diagnostics included, is a
-  message with the command's text, and `CANCELLED` (the engine went away) shows nothing.
+- On success, Compile scripts logs warnings and the duration. When `can_run_scripts()` is true, the workspace
+  requests `script.reload` unless a waiting Play has already loaded that build. If the build went stale during
+  Play, a message explains why the running game kept its scripts. While editing, automatic compilation can retry.
+  A `COMPILE_FAILED` reply with an error opens Script errors. A failed Play request can supply the same dialog
+  through `script_build::take_play_failure`. Other failures show the command's message, except `CANCELLED`.
 - Create prefab: Create is disabled while the request waits. While the dialog is up, a refusal (at dispatch, or
   `STALE_STATE` at completion) stays in it and a success closes it. Cancel only closes the dialog, and the request
   still completes: a refusal after that becomes a message, and `CANCELLED` is silent.

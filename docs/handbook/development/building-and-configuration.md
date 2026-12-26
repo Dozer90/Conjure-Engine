@@ -50,8 +50,8 @@ configure with a `FATAL_ERROR` naming the list and the path, as do a missing `te
 `CONJURE_BUILD_BENCHMARKS`, a missing `tests/benchmarks/`: a skip could only hide a typo or a lost file that later
 shows up as unrelated link errors. A subsystem still turns off, because each module's `CMakeLists.txt` honours its
 `CONJURE_WITH_*` option (the editor, `CONJURE_BUILD_EDITOR`) and returns early, and the test directory of an optional
-module checks for its module's target (`tests/core` for `conjure::core_<area>`). Only `samples/CMakeLists.txt`
-skips `samples/feature_test/` when that directory is absent. When `CONJURE_WITH_RENDERER` is on,
+module checks for its module's target (`tests/core` for `conjure::core_<area>`). With samples enabled, a listed
+sample such as `feature_test` must have its `CMakeLists.txt`. When `CONJURE_WITH_RENDERER` is on,
 `engine/CMakeLists.txt` also includes `ConjureShaders` and adds `engine/shaders/`.
 
 <a id="2-configurations"></a>
@@ -119,7 +119,7 @@ The option table is in [Build Options](building-and-configuration.md#7-build-opt
 | `CONJURE_WITH_RENDERER=OFF` requires `CONJURE_BUILD_RUNTIME` and `CONJURE_BUILD_EDITOR` off | without the renderer the `rhi` module is skipped, and `conjure_engine`, the runtime, the editor and the bindings go with it, so a configure that still asks for the runtime or the editor would build no executable. It stops with a `FATAL_ERROR` that names the options to turn off (`-DCONJURE_BUILD_RUNTIME=OFF`, `-DCONJURE_BUILD_EDITOR=OFF`, whichever of the two is on), before `third_party/`, so nothing is fetched. A renderer-off build is a modules-only tree: the modules that do not need the renderer and their tests, as the nightly `renderer-off-linux` job builds it ([Continuous Integration](continuous-integration.md#6-the-nightly-workflow)); CTest `build.renderer_off_configure` holds the rule ([Testing and Benchmarks](testing-and-benchmarks.md#9-header-style-export-and-documentation-checks)) |
 | `CONJURE_RHI_D3D12` is `OFF` (cache `INTERNAL`) off Windows | D3D12 is Windows only |
 | `CONJURE_ENABLE_TSAN` excludes `CONJURE_ENABLE_ASAN` and MSVC | `cmake/ConjureSanitizers.cmake` |
-| `CONJURE_WITH_SCRIPTING` needs the .NET host pack | `cmake/FindNetHost.cmake` fails with the install hint or `-DCONJURE_WITH_SCRIPTING=OFF` |
+| `CONJURE_WITH_SCRIPTING` needs the .NET host pack | When `find_package(NetHost QUIET)` fails, the root CMake file warns and disables scripting and the managed build for this tree. |
 
 <a id="4-module-helpers"></a>
 
@@ -401,7 +401,7 @@ re-fetching on every configure.
 | `conjure::thirdparty::editor_fonts` | rsms/inter, tonsky/FiraCode, JetBrains/JetBrainsMono | release archives `v4.1`, `6.2`, `v2.304`, each by URL and SHA-256 | `CONJURE_BUILD_EDITOR`; Inter's archive is fetched in every tree | data, no code: an `INTERFACE` target whose dependency `conjure_thirdparty_editor_font_files` copies the fonts and their licences into `bin/fonts` (below) |
 | `conjure::thirdparty::engine_content` | rsms/inter and `engine/content/` | Inter's release archive `v4.1` | always | data, no code: an `INTERFACE` target whose dependency `conjure_thirdparty_engine_content_files` fills `bin/engine`, the folder behind `engine://`; `conjure_text` links it ([The engine content](#the-engine-content)) |
 | `conjure::thirdparty::freetype` | FreeType (`download.savannah.gnu.org`) | `2.15.0` release archive, by URL and SHA-256 | always | static, from a fixed module list; FreeType's own CMake never runs; only the `conjure_freetype` component links it ([FreeType](#freetype)) |
-| `conjure::thirdparty::nethost` | .NET SDK host pack | found, not fetched | `CONJURE_WITH_SCRIPTING` | `cmake/FindNetHost.cmake` picks the newest pack of the lowest major >= 8 and defines `NETHOST_USE_AS_STATIC` |
+| `conjure::thirdparty::nethost` | .NET SDK host pack | found, not fetched | `CONJURE_WITH_SCRIPTING` | `cmake/FindNetHost.cmake` picks the newest pack of the lowest eligible major (default minimum 10) and defines `NETHOST_USE_AS_STATIC` |
 
 ### ImGui and the widget kit's hooks
 
@@ -602,6 +602,13 @@ source sends nothing whatever the builder's own environment says. The editor and
 commands they start the same two variables (`engine/src/engine/dotnet_sdk.cpp`, `export_commands.cpp` and
 `engine/src/scripting/managed_build.cpp`).
 
+For `samples/feature_test`, list each source under `assets/scripts/` explicitly in the sample's
+`CMakeLists.txt`. Its root `Game.csproj` uses the template's `assets/**/*.cs` glob. The source check expands
+only that wildcard with `assets/**/bin/**;assets/**/obj/**` excluded and compares it with the CMake list.
+The CMake target builds `Game.dll` for staging with the sample. A window on the staged project compiles
+its own assembly into `.conjure/scripts/bin/<configuration>/`. See
+[Testing and Benchmarks](testing-and-benchmarks.md) for staging.
+
 > [!IMPORTANT]
 > A new dotnet command in a CMake file must start with `${CONJURE_DOTNET_COMMAND}` (or be a `cmake -E env` that sets
 > `DOTNET_CLI_TELEMETRY_OPTOUT=1` itself). Both workflows set the two variables at workflow level for every step, and
@@ -743,8 +750,8 @@ Options are declared in the root `CMakeLists.txt` (`CONJURE_ENABLE_TSAN` in `cma
 
 | Option | Default | Effect |
 |---|---|---|
-| `CONJURE_WITH_RENDERER` / `_PHYSICS` / `_AUDIO` / `_SCRIPTING` | ON | build the subsystem and fetch its dependency (NVRHI, Jolt, miniaudio, nethost); a disabled subsystem also disables its tests |
-| `CONJURE_BUILD_EDITOR` / `_RUNTIME` / `_TESTS` / `_BENCHMARKS` / `_SAMPLES` / `_MANAGED` | ON | build the executables, tests, benchmarks, samples and C# assemblies (the `samples/` directory skips optional sources that are absent) |
+| `CONJURE_WITH_RENDERER` / `_PHYSICS` / `_AUDIO` / `_SCRIPTING` | ON | build the subsystem and fetch NVRHI, Jolt or miniaudio as needed. Scripting uses the installed .NET host pack. Disabling a subsystem disables its tests. |
+| `CONJURE_BUILD_EDITOR` / `_RUNTIME` / `_TESTS` / `_BENCHMARKS` / `_SAMPLES` / `_MANAGED` | ON | build the executables, tests, benchmarks, samples and C# assemblies (each listed sample needs its own `CMakeLists.txt`) |
 | `CONJURE_RHI_D3D12` | ON on Windows, forced OFF elsewhere | D3D12 backend; the renderer needs at least one of D3D12 / Vulkan |
 | `CONJURE_RHI_VULKAN` | OFF on Windows, ON elsewhere | Vulkan backend, fetches glslang |
 | `CONJURE_PLATFORM_GLFW` | ON | GLFW window backend; required by `CONJURE_BUILD_EDITOR` |
