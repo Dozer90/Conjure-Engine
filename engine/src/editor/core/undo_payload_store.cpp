@@ -586,9 +586,31 @@ namespace conjure::editor {
         /// so does the folder, with a note. With 'logs' a line says what went.
         /// </summary>
         void remove_session(undo_session &session, core::file_lock &lock, bool logs) {
-            if (!safe_session(session, session.folder) ||
-              (!session.stuck.empty() && !safe_route(session, session.recovered))) {
+            const auto leaveStuck = [&]() {
+                for (const auto &moved : session.stuck) {
+                    CONJURE_LOG_WARN(
+                      LOG_EDITOR,
+                      "Closing leaves '{}' at '{}'. Copy it to a safe place before you open the project again.",
+                      moved.name,
+                      utf8_of(session.folder / path_of(moved.file))
+                    );
+                }
                 lock.release();
+            };
+            if (!safe_session(session, session.folder)) {
+                leaveStuck();
+                return;
+            }
+            if (!session.stuck.empty() && !safe_route(session, session.recovered)) {
+                // A dead session's entries were just read from existing notes and marks.
+                // A live session may have had no way to protect these files until now.
+                if (!logs) {
+                    for (moved_file &moved : session.stuck) {
+                        static_cast<void>(mark_stuck(session, moved));
+                    }
+                    static_cast<void>(rewrite_note(session));
+                }
+                leaveStuck();
                 return;
             }
             rescue_stuck(session);
@@ -598,14 +620,16 @@ namespace conjure::editor {
                     static_cast<void>(mark_stuck(session, moved));
                 }
                 const bool isMarked = rewrite_note(session);
-                CONJURE_LOG_WARN(
-                  LOG_EDITOR,
-                  "The file of '{}' cannot be moved out of '{}'. {}",
-                  session.stuck.front().name,
-                  utf8_of(session.folder),
-                  isMarked ? "The project's next start tries again." :
-                    "Copy it to a safe place before you open the project again: that may delete it."
-                );
+                for (const auto &moved : session.stuck) {
+                    CONJURE_LOG_WARN(
+                      LOG_EDITOR,
+                      "The file of '{}' cannot be moved out of '{}'. {}",
+                      moved.name,
+                      utf8_of(session.folder / path_of(moved.file)),
+                      isMarked ? "The project's next start tries again." :
+                        "Copy it to a safe place before you open the project again: that may delete it."
+                    );
+                }
                 lock.release();
                 return;
             }
@@ -808,8 +832,16 @@ namespace conjure::editor {
         }
         const std::string name = rescue_name(mAsset, mName);
         if (!safe_session(*mSession, file.parent_path())) {
-            // The route can come back before close. Keep the name even when we cannot write a note.
+            // Retry the note at the next command even if the project cannot be reached until then.
             mSession->stuck.push_back({mName, name});
+            mSession->noted = true;
+            CONJURE_LOG_WARN(
+              LOG_EDITOR,
+              "Undo cannot bring back '{}'. It stays at '{}'. Copy it to a safe place before you close the "
+              "editor. A later start may delete it.",
+              mAsset,
+              utf8_of(file)
+            );
             return;
         }
         const core::result<std::filesystem::path> moved = move_to_recovered(*mSession, file, name);
