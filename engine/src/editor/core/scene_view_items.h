@@ -6,6 +6,7 @@
 
 #include "conjure/core/math.h"
 #include "conjure/core/uuid.h"
+#include "conjure/ecs/component.h"
 
 #include <optional>
 #include <vector>
@@ -13,6 +14,15 @@
 namespace conjure::editor {
 
     class editor_context;
+
+    // What 'entity', whose component set is 'mask', draws in its own space: the authored local_bounds, else the mesh
+    // asset's or the sprite quad's own bounds. An invalid box when neither is known.
+    [[nodiscard]] math::aabb drawn_box(
+      const ecs::world &world,
+      const pick_components &ids,
+      const ecs::component_mask &mask,
+      ecs::entity entity
+    );
 
     // The picker's bounds with the pose already composed by the Scene view, including for inactive objects.
     [[nodiscard]] std::optional<math::aabb> prepared_bounds(

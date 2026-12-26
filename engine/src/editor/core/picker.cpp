@@ -181,10 +181,6 @@ namespace conjure::editor {
               (spriteId.is_valid() && world.has_raw(candidate.entity, spriteId));
         }
 
-        [[nodiscard]] bool has_component(const ecs::world &world, ecs::entity entity, ecs::component_id id) {
-            return id.is_valid() && world.has_raw(entity, id);
-        }
-
         /// <summary>
         /// One entity's pick_box: its local_bounds for a mesh renderer or a sprite, else the mesh asset's or the sprite
         /// quad's own bounds, both placed by the world transform, else (a camera, a light, or a renderable whose
@@ -206,36 +202,16 @@ namespace conjure::editor {
                 return std::nullopt;
             }
             const ecs::world &world = scene.world();
-            const bool renderable = has_component(world, entity, ids.mesh) || has_component(world, entity, ids.sprite);
-            const bool framed = has_component(world, entity, ids.camera) || has_component(world, entity, ids.light);
+            const ecs::component_mask mask = world.mask_of(entity);
+            const auto has = [&mask](ecs::component_id id) {
+                return id.is_valid() && mask.test(id);
+            };
+            const bool renderable = has(ids.mesh) || has(ids.sprite);
+            const bool framed = has(ids.camera) || has(ids.light);
             if (!renderable && !framed) {
                 return std::nullopt;
             }
-            math::aabb local = {};
-            const scene::local_bounds *bounds = renderable ? world.get<scene::local_bounds>(entity) : nullptr;
-            if (bounds != nullptr) {
-                local = bounds->box;
-            }
-#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
-            if (!local.is_valid() && has_component(world, entity, ids.mesh)) {
-                const void *raw = world.get_raw(entity, ids.mesh);
-                const renderer::mesh_renderer_component *component =
-                  static_cast<const renderer::mesh_renderer_component *>(raw);
-                const renderer::mesh_asset *mesh = component == nullptr ? nullptr : component->mesh.get();
-                if (mesh != nullptr) {
-                    local = mesh->bounds();
-                }
-            } else if (!local.is_valid() && has_component(world, entity, ids.sprite)) {
-                const void *raw = world.get_raw(entity, ids.sprite);
-                if (raw != nullptr) {
-                    const renderer::sprite_component &sprite = *static_cast<const renderer::sprite_component *>(raw);
-                    local = math::aabb::from_center_extents(
-                      math::vec3(0.0f),
-                      math::vec3(sprite.size.x * 0.5f, sprite.size.y * 0.5f, 0.001f)
-                    );
-                }
-            }
-#endif
+            const math::aabb local = renderable ? drawn_box(world, ids, mask, entity) : math::aabb{};
             const auto origin = prepared != nullptr ? math::vec3((*prepared)[3]) : computed->position;
             if (!local.is_valid()) {
                 return pick_box{.local = fixed_box(origin), .origin = origin, .drawn = renderable};
@@ -257,6 +233,40 @@ namespace conjure::editor {
             const math::aabb bounds = box->local.transformed(box->worldFromLocal);
             return bounds.is_valid() ? bounds : fixed_box(box->origin);
         }
+    }
+
+    math::aabb drawn_box(
+      const ecs::world &world,
+      const pick_components &ids,
+      const ecs::component_mask &mask,
+      ecs::entity entity
+    ) {
+        math::aabb local = {};
+        if (const auto *bounds = world.get<scene::local_bounds>(entity); bounds != nullptr) {
+            local = bounds->box;
+        }
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        if (!local.is_valid() && ids.mesh.is_valid() && mask.test(ids.mesh)) {
+            const auto *component =
+              static_cast<const renderer::mesh_renderer_component *>(world.get_raw(entity, ids.mesh));
+            const renderer::mesh_asset *mesh = component == nullptr ? nullptr : component->mesh.get();
+            if (mesh != nullptr) {
+                local = mesh->bounds();
+            }
+        } else if (!local.is_valid() && ids.sprite.is_valid() && mask.test(ids.sprite)) {
+            const auto *sprite = static_cast<const renderer::sprite_component *>(world.get_raw(entity, ids.sprite));
+            if (sprite != nullptr) {
+                local = math::aabb::from_center_extents(
+                  math::vec3(0.0f),
+                  math::vec3(sprite->size.x * 0.5f, sprite->size.y * 0.5f, 0.001f)
+                );
+            }
+        }
+#else
+        (void) ids;
+        (void) mask;
+#endif
+        return local;
     }
 
     std::optional<math::aabb> prepared_bounds(

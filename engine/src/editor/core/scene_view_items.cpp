@@ -26,6 +26,14 @@ namespace conjure::editor {
             const f64 depth = glm::dot(glm::dvec3(point) - glm::dvec3(eye), glm::dvec3(forward));
             return std::isfinite(depth) ? depth : 0.0;
         }
+
+        // The farthest point of the upright box around 'box' as 'pose' places it, without its eight corners.
+        [[nodiscard]] math::vec3 farthest_of(const math::aabb &box, const math::mat4 &pose, const math::vec3 &toward) {
+            const math::vec3 half = box.extents();
+            const math::vec3 reach = glm::abs(math::vec3(pose[0])) * half.x + glm::abs(math::vec3(pose[1])) * half.y +
+              glm::abs(math::vec3(pose[2])) * half.z;
+            return math::vec3(pose * math::vec4(box.center(), 1.0f)) + reach * toward;
+        }
     }
 
     void scene_view_items::collect(editor_context &context, bool overlays) {
@@ -44,20 +52,31 @@ namespace conjure::editor {
         const pick_components ids = overlay_pick_components(scene);
         const math::vec3 forward = camera.forward();
         const math::vec3 eye = camera.position();
-        const auto positive = glm::greaterThanEqual(forward, math::vec3(0.0f));
+        const math::vec3 toward =
+          glm::mix(math::vec3(-1.0f), math::vec3(1.0f), glm::greaterThanEqual(forward, math::vec3(0.0f)));
         f64 depth = 0.0;
-        const auto include = [&](ecs::entity entity, const math::mat4 &pose) {
-            const auto box = prepared_bounds(scene, ids, entity, pose);
+        // Every frame asks this of every object, so an object's component set is looked up once.
+        const auto include = [&](ecs::entity entity, const ecs::component_mask &mask, const math::mat4 &pose) {
+            const auto has = [&mask](ecs::component_id id) {
+                return id.is_valid() && mask.test(id);
+            };
+            const bool renderable = has(ids.mesh) || has(ids.sprite);
+            const bool shown = renderable || has(ids.camera) || has(ids.light);
+            math::aabb local = {};
             if (fit) {
                 depth = std::max(depth, depth_of(math::vec3(pose[3]), eye, forward));
-                const auto *authored =
-                  static_cast<const scene::local_bounds *>(world.get_raw(entity, scene.ids().localBounds));
-                if (authored != nullptr && authored->box.is_valid()) {
-                    const auto placed = authored->box.transformed(pose);
-                    depth = std::max(depth, depth_of(glm::mix(placed.min, placed.max, positive), eye, forward));
-                } else if (box && box->is_valid()) {
-                    depth = std::max(depth, depth_of(glm::mix(box->min, box->max, positive), eye, forward));
+                // The Bounds overlay works the box out itself, so only an object it leaves out is asked here.
+                if ((renderable && !bounds) || (!shown && has(scene.ids().localBounds))) {
+                    local = drawn_box(world, ids, mask, entity);
                 }
+                if (local.is_valid()) {
+                    depth = std::max(depth, depth_of(farthest_of(local, pose, toward), eye, forward));
+                }
+            }
+            const auto box = shown && (bounds || (fit && !local.is_valid())) ?
+              prepared_bounds(scene, ids, entity, pose) : std::optional<math::aabb>{};
+            if (fit && box) {
+                depth = std::max(depth, depth_of(box->center() + box->extents() * toward, eye, forward));
             }
             if (bounds && box && scene.is_active(entity)) {
                 if (mWalk.visited >= MAX_OVERLAY_ENTITIES) {
@@ -74,6 +93,7 @@ namespace conjure::editor {
             usize level = 0;
             ecs::entity entity = root.entity;
             for (;;) {
+                const ecs::component_mask mask = world.mask_of(entity);
                 const auto *local =
                   static_cast<const scene::local_transform *>(world.get_raw(entity, scene.ids().localTransform));
                 auto &node = path[level];
@@ -84,9 +104,10 @@ namespace conjure::editor {
                 }
                 ++visited;
                 if (local != nullptr) {
-                    include(entity, node.pose);
+                    include(entity, mask, node.pose);
                 }
-                node.remaining = scene.tree().children_of(entity);
+                node.remaining = mask.test(scene.ids().children) ? scene.tree().children_of(entity) :
+                                                                   std::span<const ecs::entity>{};
                 if (!node.remaining.empty() && level + 1 < path.size()) {
                     ++level;
                 } else {
@@ -120,7 +141,7 @@ namespace conjure::editor {
                             const auto *local = static_cast<const scene::local_transform *>(
                               world.get_raw(entity, scene.ids().localTransform)
                             );
-                            include(entity, local->to_transform().to_matrix());
+                            include(entity, group->mask(), local->to_transform().to_matrix());
                         }
                     }
                 }
