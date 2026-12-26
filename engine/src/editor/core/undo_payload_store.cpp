@@ -1023,9 +1023,23 @@ namespace conjure::editor {
         const auto location = restore ? payload.mFile : file_of(payload);
         const auto slot = location.lexically_relative(mProject);
         const auto source = path_of(path);
+        if (restore) {
+            // CHECK walks existing parents without following a link. COMMIT checks the completed route again.
+            CONJURE_TRY(core::vfs::move_native_entry_below(mProject, slot, source, core::vfs::native_move::CHECK));
+            std::error_code error = {};
+            std::filesystem::create_directories(core::native_path((mProject / source).parent_path()), error);
+            if (error) {
+                return undo_io_error(std::format(
+                  "cannot create the parent of '{}': {}", path, core::system_error_message(error)
+                ));
+            }
+        }
         const auto moved = restore ? core::vfs::move_native_entry_below(mProject, slot, source) :
           core::vfs::move_native_entry_below(mProject, source, slot);
         if (!moved.has_value()) {
+            if (restore && moved.get_error().generic_code() == core::error_code::ALREADY_EXISTS) {
+                return moved.get_error();
+            }
             return undo_io_error(std::format("cannot move '{}': {}", path, moved.get_error().message()));
         }
         payload.mFile = restore ? std::filesystem::path{} : location;
