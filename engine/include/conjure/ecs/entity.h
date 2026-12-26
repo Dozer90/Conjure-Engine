@@ -92,12 +92,31 @@ namespace conjure::ecs {
     inline constexpr entity NULL_ENTITY = {};
 
     /// <summary>
+    /// A session archive can refer to other live entities. A persisted one can name only its own entries.
+    /// </summary>
+    enum class archive_source : u8 {
+        SESSION,
+        PERSISTED
+    };
+
+    /// <summary>
     /// Maps archive-local references to real entities: entry i of the table is the entity created for
     /// archive entry i. Built once per instantiated copy of an archive and applied to every entity
     /// field of the copy.
     /// </summary>
     class entity_remap {
+        public:
+            /// <summary>
+            /// Which references a serializer may keep. Independent of remap(), used for custom mappings too.
+            /// </summary>
+            enum class policy : u8 {
+                PRESERVE,
+                SAVE_LOCAL,
+                LOAD_LOCAL
+            };
+
         private:
+            policy mPolicy = policy::PRESERVE;
             std::vector<entity> mTargets = {};
             std::vector<std::pair<u64, u32>> mIndex = {};      // (target.to_u64(), local index), sorted by key
 
@@ -107,7 +126,8 @@ namespace conjure::ecs {
             /// <summary>
             /// Takes ownership of a local -> real table.
             /// </summary>
-            explicit entity_remap(std::vector<entity> targets) :
+            explicit entity_remap(std::vector<entity> targets, policy references = policy::PRESERVE) :
+                mPolicy(references),
                 mTargets(std::move(targets)) {}
 
             ~entity_remap() = default;
@@ -228,6 +248,19 @@ namespace conjure::ecs {
                     }
                 }
                 return value;
+            }
+
+            /// <summary>
+            /// Rewrites an entity reference owned by a serializer. A session keeps outside references. A file
+            /// stores only local indices, and only a local index can resolve to an entity when loaded. A stale
+            /// real id might even match a newly created target, so never reverse-map it on a file load.
+            /// </summary>
+            [[nodiscard]] entity remap_reference(entity value) const noexcept {
+                if (mPolicy == policy::LOAD_LOCAL) {
+                    return value.is_archive_local() ? target(value.index) : NULL_ENTITY;
+                }
+                const entity mapped = remap(value);
+                return mPolicy == policy::SAVE_LOCAL && !mapped.is_archive_local() ? NULL_ENTITY : mapped;
             }
 
             /// <summary>
