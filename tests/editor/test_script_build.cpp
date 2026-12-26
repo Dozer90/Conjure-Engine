@@ -3,6 +3,7 @@
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     #include "editor_test_support.h"
 
+    #include "conjure/testing/allocation_scope.h"
     #include "conjure/testing/folder_link.h"
     #include "conjure/testing/log_capture.h"
     #include "conjure/testing/temp_directory.h"
@@ -374,6 +375,153 @@ TEST_SUITE("editor/script_build") {
         CHECK(known.fields[0].kind == scripting::script_field_kind::FLOAT);
         CHECK(known.fields[0].defaultValue.root().as_f64() == doctest::Approx(2.5));
         CHECK(session.scripts.class_info(scripting::script_name_hash("Game.Nothing")) == nullptr);
+    }
+
+    TEST_CASE("script_build - a lost class warns once for its objects until it returns") {
+        const testing::temp_directory project("lost_script");
+        editor_test::headless_editor_options options = window_options();
+        options.projectFolder = [&project](const testing::temp_directory &) { return project.path(); };
+        const u64 swing = scripting::script_name_hash("Game.Swing");
+        {
+            const script_editor session(options);
+            REQUIRE(session.scripts.class_info(swing) != nullptr);
+        }
+        const std::filesystem::path file = script_file(project.path(), "Swing.cs");
+        std::filesystem::rename(file, project.path() / "Swing.cs");
+        options.beforeStart = {};
+        script_editor session(options);
+        const script_section &lost = session.scripts.section(swing, {});
+        CHECK(lost.state == engine::script_section_state::MISSING);
+        CHECK(lost.name == "Game.Swing");
+        CHECK(lost.lastFile == file);
+        CHECK(lost.tooltip == "No script in assets/ declares Game.Swing.");
+        for (const std::string_view name : {"Cube", "Ball", "Door", "Cabin"}) {
+            const std::string guid = session.editor.create_entity(std::string(name));
+            for (int entry = 0; entry < 2; ++entry) {
+                (void) session.editor.ok("script.attach", core::json::object({
+                  {"entity", guid}, {"className", "Game.Swing"},
+                }));
+            }
+        }
+        session.editor.pump(3);
+        constexpr std::string_view WARNING = "Missing Script: Game.Swing on '";
+        CHECK(session.count_lines(core::log_level::WARN, WARNING) == 1);
+        CHECK(session.count_lines(core::log_level::WARN, "and 3 more objects.") == 1);
+        (void) session.editor.create_entity("Unrelated");
+        session.editor.pump(2);
+        CHECK(session.count_lines(core::log_level::WARN, WARNING) == 1);
+
+        session.save("Swing.cs", SWING_SOURCE);
+        session.wait_a_second();
+        session.finish_build();
+        REQUIRE(session.scripts.section(swing, {}).state == engine::script_section_state::LOADED);
+        REQUIRE(std::filesystem::remove(file));
+        CONJURE_REQUIRE_OK(CONJURE_REQUIRE_NOT_NULL(session.editor.context().asset_database()).scan());
+        session.clock.advance(1.0);
+        session.wait_a_second();
+        session.editor.pump(2);
+        CHECK(session.count_lines(core::log_level::WARN, WARNING) == 2);
+    }
+
+    TEST_CASE("script_build - a move within assets keeps the class and its new path") {
+        script_editor session{};
+        const u64 swing = scripting::script_name_hash("Game.Swing");
+        const std::filesystem::path moved = script_file(session.project(), "Pendulum.cs");
+        std::filesystem::rename(script_file(session.project(), "Swing.cs"), moved);
+        CONJURE_REQUIRE_OK(CONJURE_REQUIRE_NOT_NULL(session.editor.context().asset_database()).scan());
+        CHECK_FALSE(session.scripts.require_current().has_value());
+        const script_section &section = session.scripts.section(swing, {});
+        CHECK(section.state != engine::script_section_state::MISSING);
+        CHECK(section.lastFile == moved);
+        CHECK(section.name == "Game.Swing");
+    }
+
+    TEST_CASE("script_build - changed and excluded declarations keep their names and reasons") {
+        script_editor session{};
+        session.save("bin/Left.cs", "namespace Game; class Left : Conjure.ScriptBehaviour {}");
+        session.save("Swing.cs", std::string(SWING_SOURCE) + "// saved");
+        CHECK_FALSE(session.scripts.require_current().has_value());
+        const auto &changed = session.scripts.section(scripting::script_name_hash("Game.Swing"), {});
+        CHECK(changed.state == engine::script_section_state::CHANGED);
+        CHECK(changed.tooltip == "Swing.cs changed.");
+        const auto &excluded = session.scripts.section(scripting::script_name_hash("Game.Left"), {});
+        CHECK(excluded.name == "Game.Left");
+        CHECK(excluded.state == engine::script_section_state::LEFT_OUT);
+        CHECK(excluded.lines[0] == "In a bin or obj folder:");
+        CHECK(excluded.lines[1] == "not compiled");
+        CHECK(excluded.tooltip.find("Left.cs") != std::string::npos);
+    }
+
+    TEST_CASE("script_build - twenty unchanged script sections reuse their text") {
+        script_editor session{};
+        std::vector<std::string> names = {};
+        for (usize index = 0; index < 20; ++index) {
+            names.push_back(std::format("Game.ALongMissingScriptName{}", index));
+        }
+        const auto visit = [&]() {
+            for (const std::string &name : names) {
+                (void) session.scripts.section(scripting::script_name_hash(name), name);
+            }
+        };
+        visit();
+        CONJURE_CHECK_NO_ALLOCATIONS(visit());
+    }
+
+    TEST_CASE("script_build - a half written script and a failed build never offer Remove") {
+        script_editor session(window_options(), BUILD_FAILS);
+        const u64 swing = scripting::script_name_hash("Game.Swing");
+        std::string_view source = "/* namespace Game; class Swing";
+        SUBCASE("the comment is still open") {}
+        SUBCASE("the class is being renamed") {
+            source = "namespace Game; class Swinging : Conjure.ScriptBehaviour { }";
+        }
+        session.save("Swing.cs", source);
+        CHECK_FALSE(session.scripts.require_current().has_value());
+        CHECK(session.scripts.section(swing, {}).state == engine::script_section_state::NOT_COMPILED);
+        session.editor.log().allow_errors();
+        session.wait_a_second();
+        REQUIRE(session.compiling());
+        CHECK(session.scripts.section(swing, {}).state == engine::script_section_state::COMPILING);
+        session.finish_build();
+        const script_section &failed = session.scripts.section(swing, {});
+        CHECK(failed.state == engine::script_section_state::FILE_ERROR);
+        CHECK(failed.lines[0] == "Swing.cs has an error");
+        CHECK(failed.tooltip.find("expected") != std::string::npos);
+        const script_section &other = session.scripts.section(scripting::script_name_hash("Other"), "Other");
+        CHECK(other.state == engine::script_section_state::BUILD_ERROR);
+    }
+
+    TEST_CASE("script_build - a compiler only class stays known while another file changes") {
+        script_editor session(window_options([](const std::filesystem::path &root) {
+            editor_test::write_file_with_folders(script_file(root, "Door.cs"), "class Door { }");
+            editor_test::write_script_build(root, SWING_CLASS);
+        }));
+        const u64 swing = scripting::script_name_hash("Game.Swing");
+        session.save("Door.cs", "class OtherDoor { }");
+        CHECK_FALSE(session.scripts.require_current().has_value());
+        CHECK(session.scripts.section(swing, {}).state == engine::script_section_state::LOADED);
+        CHECK(session.scripts.section(swing, {}).name == "Game.Swing");
+    }
+
+    TEST_CASE("script_build - a good build distinguishes an unusable class from a lost one") {
+        script_editor session(window_options([](const std::filesystem::path &root) {
+            editor_test::write_file_with_folders(
+              script_file(root, "Swing.cs"),
+              "namespace Game; public abstract class Swing : Conjure.ScriptBehaviour { }"
+            );
+            editor_test::write_script_build(root, R"({"classes":[]})");
+        }));
+        const u64 swing = scripting::script_name_hash("Game.Swing");
+        const script_section &section = session.scripts.section(swing, {});
+        CHECK(section.name == "Game.Swing");
+        CHECK(section.state == engine::script_section_state::UNUSABLE);
+        CHECK(section.lines[0] == "Can't be used as a script");
+        CHECK(section.tooltip.find("abstract") != std::string::npos);
+        session.save("Swing.cs", "namespace Game; public class Door { }");
+        session.wait_a_second();
+        session.finish_build();
+        REQUIRE(session.scripts.is_loaded());
+        CHECK(session.scripts.section(swing, "Game.Swing").state == engine::script_section_state::MISSING);
     }
 
     TEST_CASE("script_build - a project opens on .NET with its classes loaded before the scene and its "

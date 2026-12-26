@@ -8,11 +8,14 @@
     #include "conjure/core/result.h"
     #include "conjure/core/types.h"
     #include "conjure/engine/project_scripts.h"
+    #include "conjure/engine/script_source.h"
     #include "conjure/scripting/managed_build.h"
     #include "conjure/scripting/script_class_registry.h"
 
+    #include <array>
     #include <filesystem>
     #include <functional>
+    #include <map>
     #include <memory>
     #include <optional>
     #include <set>
@@ -58,6 +61,19 @@ namespace conjure::editor {
     /// report as its details.
     /// </summary>
     [[nodiscard]] protocol_response answer_of_build(const scripting::build_report &report);
+
+    /// <summary>
+    /// One cached Inspector section. A legacy entry may still have no name after looking in the sources and the
+    /// class note. lastFile is the current declaration or the last place Locate knew to look.
+    /// </summary>
+    struct script_section {
+        engine::script_section_state state = engine::script_section_state::NOT_COMPILED;
+        std::string name = "";
+        std::string widthKey = "";
+        std::array<std::string, 2> lines = {};
+        std::string tooltip = "";
+        std::filesystem::path lastFile = {};
+    };
 
     class script_build {
         public:
@@ -153,6 +169,31 @@ namespace conjure::editor {
             std::optional<protocol_response> mPlayFailure = std::nullopt;
             std::weak_ptr<void> mNextBuild = {};
             scripting::script_class_registry mNotedClasses = {};
+
+            struct declaration {
+                std::string name = "";
+                usize file = 0;                  // in mScripts
+                bool namesBase = false;
+            };
+
+            struct cached_section {
+                script_section display = {};
+                bool loaded = false;
+            };
+
+            std::map<u64, declaration> mDeclarations = {};
+            std::map<u64, std::filesystem::path> mLastFiles = {};
+            std::set<u64> mWithoutFile = {};     // classes the compiler alone found
+            std::set<std::filesystem::path> mLeftOut = {};
+            bool mListComplete = false;
+            bool mHasUnverifiedSources = false;
+            std::optional<u64> mIndexedInputs = std::nullopt;
+            std::map<u64, cached_section> mSections = {};
+            bool mShowsCompile = false;
+            bool mShowsRuntime = false;
+            std::set<u64> mToldMissing = {};     // until a declaration returns, even across a failed build
+            std::optional<u64> mWarnedRevision = std::nullopt;
+            u64 mWarnedScene = 0;
             const core::clock *mClock = nullptr;
 
         public:
@@ -224,6 +265,11 @@ namespace conjure::editor {
             /// build of the project had it. Null when neither knows it.
             /// </summary>
             [[nodiscard]] const scripting::script_class_info *class_info(u64 classHash) const;
+
+            /// <summary>
+            /// The section for a component entry. The reference lasts until the build or list changes.
+            /// </summary>
+            [[nodiscard]] const script_section &section(u64 hash, std::string_view storedName);
 
             /// <summary>
             /// The assets folder relative to the project's, for a sentence.
@@ -387,6 +433,11 @@ namespace conjure::editor {
             /// 'isShown': the menu tells the person, so nothing else does.
             /// </summary>
             void end_play_wait(protocol_response answer, bool isShown);
+
+            void index_sources();
+            void refresh_sections();
+            [[nodiscard]] script_section describe_section(u64 hash, std::string_view storedName, bool loaded) const;
+            void warn_missing_scripts();
 
             void note_classes();
             void read_noted_classes();

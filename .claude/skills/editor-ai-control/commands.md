@@ -13,8 +13,8 @@ map's values `parent.<key>.child`; Required is relative to the parent. A note le
 about each element or value; `Notes:` before a table or list is about the arguments or the result as a whole.
 
 - protocolVersion: `1`
-- schemaHash: `1b8f5eea9a347c11`
-- commands: 132
+- schemaHash: `375b5c40393a0fd3`
+- commands: 133
 
 ## `asset.create_folder`
 
@@ -2380,6 +2380,27 @@ Result:
 
 - `path`: `string`
 - `source`: `string`
+
+## `script.relink`
+
+Flags: `mutates`, `requires_scene`, `editing_only`
+
+Replaces every entry of script class from with to in the open scene, keeping its values. Editing only. changed
+counts entries and entities counts objects. Identical names change nothing.
+
+Arguments:
+
+| Argument | Type | Required | Notes |
+|---|---|---|---|
+| `from` | `string` | yes | |
+| `to` | `string` | yes | |
+
+Result:
+
+- `changed`: `integer`
+- `entities`: `integer`
+- `message`: `string`
+- `revision`: `integer`
 
 ## `script.reload`
 

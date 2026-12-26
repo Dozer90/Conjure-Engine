@@ -2039,6 +2039,35 @@ TEST_SUITE("editor/kit/containers") {
         CHECK(lastAsked == 1);
     }
 
+    TEST_CASE("property_section - #424 a long tag leaves the title legible and both explain the problem") {
+        kit_test::kit_test_frame frame(math::vec2(INSPECTOR, 400.0f));
+        const fixed_text_metrics metrics;
+        frame.kit().set_metrics(&metrics);
+        constexpr std::string_view TITLE = "Missing Script";
+        constexpr std::string_view CLASS = "Game.Enemies.Reinforcements.HeavilyArmouredTrooper";
+        constexpr std::string_view HINT = "No script in assets/ declares this class.";
+        const std::function<void()> body = [&] {
+            property_grid grid("inspector");
+            property_section section(grid, "missing", {
+              .title = TITLE, .icon = "asset.problem", .tag = CLASS, .hint = HINT, .keepTitle = true,
+            });
+        };
+        (void) frame.frame(body);
+        (void) frame.frame(body);
+        const record_item &tag = CONJURE_REQUIRE_NOT_NULL(with_text(frame, CLASS));
+        CHECK(tag.bounds.min.x >= 50.0f + metrics.measure(type_role::HEADING, TITLE).x);
+        CHECK(tag.bounds.width() < metrics.measure(type_role::MONO, CLASS).x);
+        const math::vec2 onTitle(55.0f, tag.bounds.centre().y);
+        for (const math::vec2 at : {onTitle, tag.bounds.centre()}) {
+            frame.set_mouse(at, false);
+            for (i32 index = 0; index < 40; ++index) {
+                (void) frame.frame(body);
+            }
+            CHECK(with_text(frame, HINT) != nullptr);
+        }
+        frame.kit().set_metrics(nullptr);
+    }
+
     TEST_CASE("property_section - the trailing checkbox, tag and change dot, each only when given, report presses") {
         kit_test::kit_test_frame frame(math::vec2(INSPECTOR, 400.0f));
         const fixed_text_metrics metrics;

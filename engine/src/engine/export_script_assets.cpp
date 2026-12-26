@@ -1,13 +1,16 @@
 #include "engine/export_script_assets.h"
 
 #include "conjure/engine/engine_error.h"
+#include "conjure/engine/script_source.h"
 
 #include "conjure/assets/asset_cache.h"
 #include "conjure/assets/asset_database.h"
 #include "conjure/assets/cooked_blob.h"
 #include "conjure/core/error.h"
+#include "conjure/core/hash.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/json/value.h"
+#include "conjure/core/string_utils.h"
 #include "conjure/core/types.h"
 #include "conjure/core/uuid.h"
 #include "conjure/core/vfs/mount_table.h"
@@ -15,7 +18,9 @@
 #include "conjure/scripting/script_component.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <format>
+#include <map>
 #include <optional>
 #include <span>
 #include <string_view>
@@ -107,34 +112,87 @@ namespace {
         };
         return parts.has_value() && std::any_of(mounts.begin(), mounts.end(), isItsMount);
     }
-}
 
-/*===========================================================================*/
-/*===========================================================================*/
-// Free functions
-
-core::result<std::vector<engine::detail::script_asset_value>> conjure::engine::detail::read_script_asset_values(
-  std::span<const std::byte> payload
-) {
-    const std::string_view text(reinterpret_cast<const char *>(payload.data()), payload.size());
-    CONJURE_TRY_ASSIGN(const core::json::document document, core::json::document::parse(text));
-    std::vector<script_asset_value> found = {};
-    for (const value entity : document.root()["archive"]["entities"]) {
-        const value components = entity["components"];
-        for (const value script : components[scripting::SCRIPT_COMPONENT_NAME]["scripts"]) {
-            script_asset_value where = {};
-            where.entity = std::string(components[NAME_COMPONENT]["value"].as_string());
-            where.script = std::string(script["class"].as_string());
-            for (const auto field : script["fields"].members()) {
-                if (names_entities(script, field.key)) {
-                    continue;
+    /// <summary>
+    /// All script entries and the id- or path-shaped values of their fields, read together from the cooked archive.
+    /// The hash is authoritative, as it is when loading an entry in the runtime.
+    /// </summary>
+    [[nodiscard]] core::result<engine::detail::script_document> read_script_document(
+      std::span<const std::byte> payload
+    ) {
+        const std::string_view text(reinterpret_cast<const char *>(payload.data()), payload.size());
+        CONJURE_TRY_ASSIGN(const core::json::document document, core::json::document::parse(text));
+        engine::detail::script_document found = {};
+        for (const value entity : document.root()["archive"]["entities"]) {
+            const value components = entity["components"];
+            for (const value script : components[scripting::SCRIPT_COMPONENT_NAME]["scripts"]) {
+                engine::detail::script_asset_value where = {
+                    .entity = std::string(components[NAME_COMPONENT]["value"].as_string()),
+                    .script = std::string(script["class"].as_string()),
+                };
+                const u64 named = where.script.empty() ? 0 : core::hash::fnv1a64(where.script);
+                const u64 hash = script["hash"].is_number() ? script["hash"].as_u64() : named;
+                if (hash != 0) {
+                    found.entries.push_back({where.entity, named == hash ? where.script : "", hash});
                 }
-                where.field = std::string(field.key);
-                collect_values(field.item, where, found);
+                for (const auto field : script["fields"].members()) {
+                    if (names_entities(script, field.key)) {
+                        continue;
+                    }
+                    where.field = std::string(field.key);
+                    collect_values(field.item, where, found.values);
+                }
             }
         }
+        return found;
     }
-    return found;
+
+    struct export_script_class {
+        std::string name = {};
+        script_section_facts facts = {.mayBeMissing = true};
+    };
+
+    /// <summary>
+    /// An export never loads project code. A name the compiler alone saw, or a file that has changed since it saw
+    /// the name, is not proof of a missing script. Keep the noted names too, for older scenes that stored only hashes.
+    /// </summary>
+    [[nodiscard]] bool read_export_classes(
+      const std::filesystem::path &projectRoot,
+      std::span<const project_script> scripts,
+      std::map<u64, export_script_class> &classes
+    ) {
+        std::map<std::string_view, u64> hashes = {};
+        for (const project_script &script : scripts) {
+            const csharp::source_file file = csharp::read_project_source(script);
+            if (!file.isComplete) {
+                return false;
+            }
+            hashes.emplace(script.assetPath, script.hash);
+            for (const csharp::class_declaration &declaration : file.classes) {
+                if (!declaration.isFileLocal) {
+                    classes[core::hash::fnv1a64(declaration.fullName)].facts.isDeclared = true;
+                }
+            }
+        }
+        const core::result<core::json::document> noted =
+          core::json::document::parse_file(script_artifacts_folder(projectRoot) / "classes.json");
+        if (!noted.has_value() || noted.value().root()["schema_version"].as_u64() != 1) {
+            return true;
+        }
+        for (const value entry : noted.value().root()["classes"]) {
+            const std::string_view name = entry["name"].as_string();
+            if (name.empty()) {
+                continue;
+            }
+            export_script_class &known = classes[core::hash::fnv1a64(name)];
+            known.name = name;
+            const std::string_view path = entry["file"].as_string();
+            const auto current = hashes.find(path);
+            const std::optional<u64> hash = core::str::parse_integer<u64>(entry["hash"].as_string(), 16);
+            known.facts.mayBeMissing = !path.empty() && (current == hashes.end() || hash == current->second);
+        }
+        return true;
+    }
 }
 
 
@@ -156,6 +214,7 @@ core::result<std::vector<assets::asset_id>> engine::detail::script_asset_use::ex
     constexpr assets::asset_type_id PREFAB_TYPE = assets::make_asset_type_id(scene::PREFAB_ASSET_TYPE_NAME);
     mWarnings.clear();
     mUsers.clear();
+    mScriptDocuments.clear();
     std::vector<assets::asset_id> named = {};
     for (const assets::asset_id &id : closure) {
         const std::optional<assets::asset_record> record = mDatabase->find(id);
@@ -172,7 +231,7 @@ core::result<std::vector<assets::asset_id>> engine::detail::script_asset_use::ex
                 // A member without a cooked blob fails the cook itself.
                 continue;
             }
-            core::result<std::vector<script_asset_value>> values = read_script_asset_values(blob.value().payload);
+            core::result<script_document> values = read_script_document(blob.value().payload);
             if (!values.has_value()) {
                 return core::make_error(
                   engine_error::EXPORT_FAILED,
@@ -181,8 +240,11 @@ core::result<std::vector<assets::asset_id>> engine::detail::script_asset_use::ex
             }
             read = mRead.emplace(id, std::move(values).value()).first;
         }
+        if (!read->second.entries.empty()) {
+            mScriptDocuments.push_back(id);
+        }
         std::vector<const script_asset_value *> missing = {};
-        for (const script_asset_value &where : read->second) {
+        for (const script_asset_value &where : read->second.values) {
             const std::optional<assets::asset_id> asked =
               where.path.empty() ? std::optional(where.id) : mDatabase->find_by_path(where.path);
             const std::optional<assets::asset_record> target =
@@ -204,4 +266,37 @@ core::result<std::vector<assets::asset_id>> engine::detail::script_asset_use::ex
     std::sort(named.begin(), named.end());
     named.erase(std::unique(named.begin(), named.end()), named.end());
     return named;
+}
+
+void engine::detail::script_asset_use::warn_missing_scripts(
+  const std::filesystem::path &projectRoot,
+  std::span<const project_script> scripts,
+  std::span<const u64> loadedClasses,
+  std::vector<std::string> &warnings
+) const {
+    if (mScriptDocuments.empty()) {
+        return;
+    }
+    // A module can supply a loaded class absent from the project's note. For a noted class, its own file decides.
+    std::map<u64, export_script_class> classes = {};
+    for (const u64 hash : loadedClasses) {
+        classes[hash].facts.mayBeMissing = false;
+    }
+    if (!read_export_classes(projectRoot, scripts, classes)) {
+        return;
+    }
+    for (const assets::asset_id &id : mScriptDocuments) {
+        const std::string path = mDatabase->asset_path_of(id).value_or(std::string());
+        for (const script_reference &entry : mRead.find(id)->second.entries) {
+            const export_script_class &known = classes[entry.hash];
+            if (script_section_status(known.facts) != script_section_state::MISSING) {
+                continue;
+            }
+            const std::string &name = entry.name.empty() ? known.name : entry.name;
+            const std::string object = entry.entity.empty() ? "an unnamed object" : std::format("'{}'", entry.entity);
+            warnings.push_back(std::format(
+              "Missing Script: {} on {} in '{}'.", name.empty() ? "unknown class" : name, object, path
+            ));
+        }
+    }
 }

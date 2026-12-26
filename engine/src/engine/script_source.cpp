@@ -1,14 +1,54 @@
-#include "editor/core/script_source.h"
+#include "conjure/engine/script_source.h"
 
+#include "conjure/engine/project_scripts.h"
+
+#include "conjure/core/hash.h"
 #include "conjure/core/string_utils.h"
+#include "conjure/core/vfs/native_file_system.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <format>
 #include <map>
 #include <optional>
 #include <utility>
 
-namespace conjure::editor::csharp {
+namespace conjure::engine {
+
+    script_section_state script_section_status(const script_section_facts &facts) noexcept {
+        if (!facts.isDeclared && facts.mayBeMissing && !facts.isCompiling && !facts.hasFileError &&
+            !facts.hasBuildError) {
+            return script_section_state::MISSING;
+        }
+        if (!facts.hasRuntime) {
+            return script_section_state::NO_RUNTIME;
+        }
+        if (facts.isCompiling) {
+            return script_section_state::COMPILING;
+        }
+        if (facts.hasFileError) {
+            return script_section_state::FILE_ERROR;
+        }
+        if (facts.hasBuildError && !facts.isLoaded) {
+            return script_section_state::BUILD_ERROR;
+        }
+        if (facts.isLeftOut) {
+            return script_section_state::LEFT_OUT;
+        }
+        if (facts.isDeclared && facts.isCompiled && !facts.isUsable) {
+            return script_section_state::UNUSABLE;
+        }
+        if (!facts.isLoaded) {
+            return script_section_state::NOT_COMPILED;
+        }
+        if (facts.isChanged) {
+            return script_section_state::CHANGED;
+        }
+        return facts.isNotRunning ? script_section_state::NOT_RUNNING : script_section_state::LOADED;
+    }
+}
+
+namespace conjure::engine::csharp {
 
     namespace {
         /*-------------------------------------------------------------------*/
@@ -66,6 +106,7 @@ namespace conjure::editor::csharp {
                 usize mLine = 1;
                 usize mStringDepth = 0;
                 bool mOnlySpaceBefore = true;    // on this line
+                bool mIsComplete = true;
 
                 [[nodiscard]] char peek(usize ahead = 0) const noexcept {
                     return mAt + ahead < mText.size() ? mText[mAt + ahead] : '\0';
@@ -104,6 +145,10 @@ namespace conjure::editor::csharp {
                     while (!done() && !(peek() == '*' && peek(1) == '/')) {
                         advance();
                     }
+                    if (done()) {
+                        mIsComplete = false;
+                        return;
+                    }
                     advance(2);
                 }
 
@@ -116,6 +161,7 @@ namespace conjure::editor::csharp {
                             return;
                         }
                     }
+                    mIsComplete = false;
                 }
 
                 /// <summary>
@@ -152,16 +198,20 @@ namespace conjure::editor::csharp {
                             advance();
                         } else if (next.is_symbol(':')) {
                             if (!skip_format()) {
+                                mIsComplete = false;
                                 return;
                             }
                         } else if (next.is_symbol(';')) {
+                            mIsComplete = false;
                             return;    // no expression holds one: the closing brace is missing
                         }
                     }
+                    mIsComplete = false;
                 }
 
                 void enter_hole(usize braces) {
                     if (mStringDepth >= MAX_STRING_DEPTH) {
+                        mIsComplete = false;
                         return;
                     }
                     ++mStringDepth;
@@ -176,6 +226,7 @@ namespace conjure::editor::csharp {
                     while (!done()) {
                         const char character = peek();
                         if (character == '\n' && !isVerbatim) {
+                            mIsComplete = false;
                             return;
                         }
                         if (character == '"' && !(isVerbatim && peek(1) == '"')) {
@@ -196,6 +247,7 @@ namespace conjure::editor::csharp {
                         }
                         advance();
                     }
+                    mIsComplete = false;
                 }
 
                 /// <summary>
@@ -211,6 +263,7 @@ namespace conjure::editor::csharp {
                     while (!done()) {
                         const char character = peek();
                         if (character == '\n' && !hasLines) {
+                            mIsComplete = false;
                             return;
                         }
                         if (character == '"') {
@@ -231,6 +284,7 @@ namespace conjure::editor::csharp {
                         }
                         advance();
                     }
+                    mIsComplete = false;
                 }
 
                 [[nodiscard]] bool skip_string() {
@@ -287,6 +341,10 @@ namespace conjure::editor::csharp {
             public:
                 explicit tokenizer(std::string_view text) noexcept : mText(text) {}
 
+                [[nodiscard]] bool is_complete() const noexcept {
+                    return mIsComplete;
+                }
+
                 [[nodiscard]] token read() {
                     while (!done()) {
                         const char character = peek();
@@ -328,6 +386,10 @@ namespace conjure::editor::csharp {
                         }
                         if (is_word_start(character)) {
                             return {token_kind::WORD, read_word(), line};
+                        }
+                        // An escaped letter can name a class that the compiler sees but this reader cannot spell.
+                        if (character == '\\' && (peek(1) == 'u' || peek(1) == 'U')) {
+                            mIsComplete = false;
                         }
                         advance();
                         return {token_kind::SYMBOL, mText.substr(mAt - 1, 1), line};
@@ -586,6 +648,7 @@ namespace conjure::editor::csharp {
                         return;
                     }
                     if (next.is_symbol('}') || next.is_word("namespace") || ends_header(next)) {
+                        mFile.isComplete = false;
                         end_type(false);
                         if (mState.previous.is_symbol(':') || mState.previous.is_symbol(',')) {
                             mState.previous = {};       // else read_body() takes 'next' for a constraint
@@ -655,6 +718,8 @@ namespace conjure::editor::csharp {
                     } else if (next.is_symbol('}')) {
                         if (!mState.scopes.empty()) {
                             mState.scopes.pop_back();
+                        } else {
+                            mFile.isComplete = false;
                         }
                         forget_modifiers();
                     } else if (next.is_symbol(';')) {
@@ -703,6 +768,7 @@ namespace conjure::editor::csharp {
                         return;
                     }
                     if (mBranches.empty()) {
+                        mFile.isComplete = false;
                         return;
                     }
                     leave_branch(mBranches.back());
@@ -736,6 +802,8 @@ namespace conjure::editor::csharp {
                     if (mState.mode == reading::TYPE) {
                         record(mState);
                     }
+                    mFile.isComplete = mFile.isComplete && source.is_complete() && mState.mode == reading::BODY &&
+                      mState.scopes.empty() && mBranches.empty();
                     std::stable_sort(
                       mFile.classes.begin(),
                       mFile.classes.end(),
@@ -941,6 +1009,20 @@ namespace conjure::editor::csharp {
     source_file read_source(std::string_view text) {
         const std::string source = with_plain_spaces(to_utf8(text));
         return source_reader().read(source);
+    }
+
+    source_file read_project_source(const project_script &script) {
+        core::vfs::native_file_system folder(script.file.parent_path(), true);
+        const std::u8string name = script.file.filename().generic_u8string();
+        const core::result<std::vector<std::byte>> bytes = folder.read_file(std::string(name.begin(), name.end()));
+        if (!bytes.has_value()) {
+            return {.isComplete = false};
+        }
+        const std::string_view text = bytes.value().empty() ? std::string_view() :
+          std::string_view(reinterpret_cast<const char *>(bytes.value().data()), bytes.value().size());
+        source_file file = read_source(text);
+        file.isComplete = file.isComplete && script.hash != 0 && core::hash::fnv1a64(text) == script.hash;
+        return file;
     }
 
     void find_script_classes(std::span<source_file> files) {

@@ -30,6 +30,8 @@
 #include "conjure/scene/scene_snapshot.h"
 
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    #include "editor/core/script_build.h"
+    #include "conjure/engine/script_source.h"
     #include "conjure/scripting/script_class_registry.h"
     #include "conjure/scripting/script_component.h"
     #include "conjure/scripting/script_fields.h"
@@ -218,16 +220,55 @@ namespace conjure::editor::ui {
             return dot == std::string_view::npos ? std::string_view() : className.substr(0, dot);
         }
 
-        // Why a script's section does not list what its class has, a line each: a note is one line, cut at the width.
+        // One or two short lines, each a label with the full explanation on hover.
         using script_note = std::array<std::string_view, 2>;
-        constexpr script_note SCRIPTING_UNAVAILABLE_NOTE = {"Scripting is unavailable.", "The Console says why."};
-        constexpr script_note CLASS_NOT_LOADED_NOTE = {"Not in the loaded build.", "Choose Assets > Compile scripts."};
+        constexpr script_note SCRIPTING_UNAVAILABLE_NOTE = {"Scripts can't run:", "no .NET found"};
+        constexpr std::string_view SCRIPTING_UNAVAILABLE_HINT = "Install the .NET 10 SDK and start Conjure again.";
         constexpr script_note SCRIPT_NOT_RUNNING_NOTE = {"Not running.", "Only its own values are listed."};
 
-        void note_lines(kit::property_section &section, const script_note &lines) {
+        void note_lines(
+          kit::property_section &section,
+          const script_note &lines,
+          std::string_view hint,
+          kit::colour_token colour = kit::colour_token::FAINT
+        ) {
             for (const std::string_view line : lines) {
-                section.note(line);
+                if (!line.empty()) {
+                    section.note(line, colour);
+                    (void) kit::tooltip(hint);
+                }
             }
+        }
+
+        /// <summary>
+        /// The two actions directly below the warning. A file picker belongs to the workspace and is opened after
+        /// the panels draw. Remove is handled here, just as if the person had used the menu.
+        /// </summary>
+        enum class missing_action : u8 { NONE, LOCATE, REMOVE };
+
+        [[nodiscard]] missing_action missing_script_actions(
+          kit::property_section &section,
+          bool playing,
+          bool prefab
+        ) {
+            const kit::token_set &tokens = kit::require_kit().tokens();
+            const f32 height = kit::height_of(kit::control_height::SMALL, tokens);
+            const kit::rect row = section.place(math::vec2(0.0f, height));
+            const f32 half = std::max(0.0f, (row.width() - tokens.px(kit::metric::GAP_ROW)) * 0.5f);
+            const kit::rect left{row.min, math::vec2(row.min.x + half, row.max.y)};
+            const kit::rect right{math::vec2(row.max.x - half, row.min.y), row.max};
+            const std::string_view hint = playing ? "Stop the game first" :
+              prefab ? "Changes this scene. Use Apply to change the prefab." : "";
+            const kit::disabled_scope stopped(playing);
+            const kit::button_props locate = {.label = "Locate", .height = kit::control_height::SMALL, .fill = true};
+            const kit::button_props remove = {
+              .label = "Remove", .emphasis = kit::tone::ERR, .height = kit::control_height::SMALL, .fill = true,
+            };
+            const bool found = kit::button(inspector_panel::LOCATE_SCRIPT_KEY, locate, left);
+            (void) kit::tooltip(hint);
+            const bool removed = kit::button(inspector_panel::REMOVE_SCRIPT_KEY, remove, right);
+            (void) kit::tooltip(hint);
+            return found ? missing_action::LOCATE : removed ? missing_action::REMOVE : missing_action::NONE;
         }
 
         /// <summary>
@@ -236,7 +277,6 @@ namespace conjure::editor::ui {
         struct script_rows {
             core::json::document shown = core::json::document::object();    // the values by field name, in its order
             std::vector<std::string> readOnly = {};                         // the names of those that take no edit
-            bool missing = false;               // the class has fields to list that 'shown' does not hold
         };
 
         /// <summary>
@@ -262,8 +302,6 @@ namespace conjure::editor::ui {
                         std::erase(names, field.name);
                     } else if (defaults) {
                         names.push_back(field.name);
-                    } else if (!own.contains(field.name)) {
-                        rows.missing = true;
                     }
                 }
             }
@@ -322,6 +360,41 @@ namespace conjure::editor::ui {
             return known;
         }
 #endif
+
+        /// <summary>
+        /// One script of several is an edit of the component. Its slot identifies it even when every entry has the
+        /// same class. The last script and every other kind of component use the registered name for removal.
+        /// </summary>
+        void remove_inspected_entry(
+          editor_context &context,
+          const core::uuid &guid,
+          std::string_view typeName,
+          const core::json::document *value,
+          std::optional<usize> scriptEntry
+        ) {
+            if (scriptEntry.has_value() && value != nullptr && value->root()["scripts"].size() > 1) {
+                const core::json::value scripts = value->root()["scripts"];
+                core::json::document kept = core::json::document::array();
+                for (usize index = 0; index < scripts.size(); ++index) {
+                    if (index != *scriptEntry) {
+                        kept.push_back(scripts[index]);
+                    }
+                }
+                core::json::document edited = *value;
+                edited.set("scripts", kept);
+                support::fire_command(
+                  context,
+                  "component.set",
+                  core::json::object({{"entity", guid.to_string()}, {"path", std::string(typeName)}, {"value", edited}})
+                );
+                return;
+            }
+            support::fire_command(
+              context,
+              "component.remove",
+              core::json::object({{"entity", guid.to_string()}, {"type", std::string(typeName)}})
+            );
+        }
 
         /// <summary>
         /// Lines stacked down a block at explicit rectangles (take), and the kit's layout host for a widget measured
@@ -897,6 +970,10 @@ namespace conjure::editor::ui {
         mClipKinds(std::make_unique<clip_kinds>()) {}
 
     inspector_panel::~inspector_panel() = default;
+
+    u64 inspector_panel::take_locate_request() noexcept {
+        return std::exchange(mLocateRequest, 0);
+    }
 
     void inspector_panel::decorate(editor_context &context, kit::panel_shell &shell) {
         (void) context;
@@ -1698,7 +1775,7 @@ namespace conjure::editor::ui {
         if (section.pin_pressed()) {
             toggle_pin(context, guid, componentState, typeName, {});
         }
-        draw_component_menu(
+        const bool removed = draw_component_menu(
           context,
           section,
           guid,
@@ -1706,12 +1783,12 @@ namespace conjure::editor::ui {
           predictedOpen && value.has_value() ? &value.value() : nullptr,
           std::nullopt
         );
-        if (!section.open()) {
+        if (removed || !section.open()) {
             return;
         }
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
         if (typeName == scripting::SCRIPT_COMPONENT_NAME && context.scripting() == nullptr) {
-            note_lines(section, SCRIPTING_UNAVAILABLE_NOTE);
+            note_lines(section, SCRIPTING_UNAVAILABLE_NOTE, SCRIPTING_UNAVAILABLE_HINT);
             return;
         }
 #endif
@@ -1824,18 +1901,25 @@ namespace conjure::editor::ui {
         const asset_name_fn assetName = asset_names(context);
         const asset_kind_fn assetKind = asset_kinds(context, *mClipKinds);
         const scripting::script_runtime *runtime = context.scripting();
-        const bool canRunScripts = context.can_run_scripts();
+        script_build *scripts = context.scripts();
+        const scripting::script_component *component = playing ?
+          std::as_const(scene.world()).get<scripting::script_component>(entity) : nullptr;
 
         bool changed = false;
         const usize count = live.root()["scripts"].size();
         for (usize index = 0; index < count; ++index) {
             const core::json::value entry = live.root()["scripts"][index];
-            // The entry keeps its class's name while the class is not loaded. The section says "Script" then.
-            const scripting::script_class_info *type =
-              runtime != nullptr ? runtime->classes().find(entry["hash"].as_u64(0)) : nullptr;
-            const std::string className = type != nullptr ? std::string(entry["class"].as_string("")) : std::string();
-            const std::string title = className.empty() ? display::component_title(typeName) :
-              display::script_title(className);
+            const u64 hash = entry["hash"].as_u64(0);
+            const std::string_view stored = entry["class"].as_string("");
+            const script_section *status = scripts != nullptr ? &scripts->section(hash, stored) : nullptr;
+            const bool missing = status != nullptr && status->state == engine::script_section_state::MISSING;
+            // The last loaded build still knows the fields while the next one is being compiled.
+            const scripting::script_class_info *type = scripts != nullptr ? scripts->class_info(hash) :
+              runtime != nullptr ? runtime->classes().find(hash) : nullptr;
+            const std::string_view className = status != nullptr ? std::string_view(status->name) : stored;
+            const std::string_view nameSpace = class_namespace(className);
+            const std::string_view shortName = nameSpace.empty() ? className : className.substr(nameSpace.size() + 1);
+            const std::string_view title = missing ? "Missing Script" : shortName.empty() ? "Script" : shortName;
             const std::string key = section_key(typeName, std::format("/scripts/{}", index));
             const std::string fieldsPointer = std::format("/scripts/{}/fields", index);
             const std::string fieldsPath = std::format("{}.scripts[{}].fields", typeName, index);
@@ -1857,8 +1941,12 @@ namespace conjure::editor::ui {
 
             kit::property_section_props props = {};
             props.title = title;
-            props.icon = icon_of(typeName);
-            props.tag = class_namespace(className);
+            props.icon = missing ? "asset.problem" : icon_of(typeName);
+            props.tag = missing ? (className.empty() ? "unknown class" : className) : nameSpace;
+            props.keepTitle = true;
+            if (missing) {
+                props.hint = status->tooltip;
+            }
             props.marks.changedByPlay = entryChanged;
             props.marks.pinnable = pinnable;
             props.marks.pin = state;
@@ -1867,27 +1955,51 @@ namespace conjure::editor::ui {
             props.changeLabel = CHANGED_TEXT;
             // A script's label width is its class's, whichever entity or slot shows it (the owner's round 5 look: "I
             // think width should be per component"); a script with no class shares its component type's.
-            const std::string widthKey =
-              className.empty() ? std::string(typeName) : std::format("script:{}", className);
-            props.widthKey = widthKey;
+            props.widthKey = status != nullptr && !status->widthKey.empty() ?
+              std::string_view(status->widthKey) : typeName;
+            // A fold made before a script vanished must not hide the repair buttons. The section's key still
+            // identifies its slot to a reveal from the Persist panel.
+            std::optional<kit::id_scope> lostClass = std::nullopt;
+            if (missing) {
+                lostClass.emplace(hash);
+            }
             kit::property_section section(grid, key, props);
             if (section.pin_pressed()) {
                 toggle_pin(context, guid, state, typeName, fieldsPath);
             }
-            if (section.open_requested()) {
+            if (!missing && section.open_requested()) {
                 support::fire_command(context, "script.open", open_script_args(entry, false));
             }
-            draw_component_menu(context, section, guid, typeName, &live, index);
+            if (draw_component_menu(context, section, guid, typeName, &live, index, missing)) {
+                return;
+            }
             if (!section.open()) {
                 continue;
             }
-            const script_rows rows = script_rows_of(type, entry["fields"], !playing);
-            if (!canRunScripts) {
-                note_lines(section, SCRIPTING_UNAVAILABLE_NOTE);
-            } else if (type == nullptr) {
-                note_lines(section, CLASS_NOT_LOADED_NOTE);
-            } else if (rows.missing) {
-                note_lines(section, SCRIPT_NOT_RUNNING_NOTE);
+            const script_rows rows = script_rows_of(type, entry["fields"], !playing && !missing);
+            const scripting::script_entry *instance = component != nullptr && runtime != nullptr ?
+              runtime->entry({component->setHandle, static_cast<u8>(index)}) : nullptr;
+            if (missing) {
+                const bool prefab = scene.world().has_raw(entity, scene.ids().prefabInstance) ||
+                  scene.world().has_raw(entity, scene.ids().prefabLink);
+                const missing_action action = missing_script_actions(section, playing, prefab);
+                if (action == missing_action::LOCATE) {
+                    mLocateRequest = hash;
+                } else if (action == missing_action::REMOVE) {
+                    remove_inspected_entry(context, guid, typeName, &live, index);
+                    return;
+                }
+            } else if (status != nullptr && !status->lines[0].empty()) {
+                const bool error = status->state == engine::script_section_state::FILE_ERROR ||
+                  status->state == engine::script_section_state::BUILD_ERROR;
+                const kit::colour_token ink = error ? kit::colour_token::ERR : kit::colour_token::FAINT;
+                note_lines(section, {status->lines[0], status->lines[1]}, status->tooltip, ink);
+            } else if (status == nullptr && !context.can_run_scripts()) {
+                note_lines(section, SCRIPTING_UNAVAILABLE_NOTE, SCRIPTING_UNAVAILABLE_HINT);
+            } else if (status == nullptr && type == nullptr) {
+                note_lines(section, {"Not compiled yet", ""}, "Use Assets > Compile scripts.");
+            } else if (playing && (instance == nullptr || !instance->is_live())) {
+                note_lines(section, SCRIPT_NOT_RUNNING_NOTE, "Not running. Only its own values are listed.");
             } else if (rows.shown.root().size() == 0) {
                 section.note("No fields.");
             }
@@ -1938,7 +2050,8 @@ namespace conjure::editor::ui {
             walk.assetKind = &assetKind;
             walk.valueScope = valueScope;
             walk.member = &member;
-            if (mDrawers->draw_json(title, fields, false, section, walk)) {
+            const kit::disabled_scope disabled(missing);
+            if (mDrawers->draw_json(title, fields, missing, section, walk) && !missing) {
                 // Only what was edited becomes the entity's own: a default written with it would no longer follow the
                 // script's code.
                 core::json::document own = entry["fields"].is_object() ?
@@ -1974,13 +2087,14 @@ namespace conjure::editor::ui {
 #endif
     }
 
-    void inspector_panel::draw_component_menu(
+    bool inspector_panel::draw_component_menu(
       editor_context &context,
       const kit::property_section &section,
       const core::uuid &guid,
       std::string_view typeName,
       const core::json::document *value,
-      std::optional<usize> scriptEntry
+      std::optional<usize> scriptEntry,
+      bool missingScript
     ) {
         // A right click released over the header opens the menu there, at the section's id level, where it is drawn.
         if (section.menu_requested()) {
@@ -1989,14 +2103,16 @@ namespace conjure::editor::ui {
         }
         const kit::popup_menu menu(COMPONENT_MENU_KEY, {.anchor = mMenuAnchor});
         if (!menu.open()) {
-            return;
+            return false;
         }
         if (value != nullptr && scriptEntry.has_value()) {
             const core::json::value entry = value->root()["scripts"][*scriptEntry];
-            if (kit::menu_item(OPEN_SCRIPT_ITEM, {.label = OPEN_SCRIPT_ITEM})) {
+            const kit::menu_item_props open = {.label = OPEN_SCRIPT_ITEM, .enabled = !missingScript};
+            const kit::menu_item_props show = {.label = SHOW_IN_FOLDER_ITEM, .enabled = !missingScript};
+            if (kit::menu_item(OPEN_SCRIPT_ITEM, open)) {
                 support::fire_command(context, "script.open", open_script_args(entry, false));
             }
-            if (kit::menu_item(SHOW_IN_FOLDER_ITEM, {.label = SHOW_IN_FOLDER_ITEM})) {
+            if (kit::menu_item(SHOW_IN_FOLDER_ITEM, show)) {
                 support::fire_command(context, "script.open", open_script_args(entry, true));
             }
             kit::menu_separator();
@@ -2004,34 +2120,12 @@ namespace conjure::editor::ui {
         scene::scene &scene = context.scene();
         const ecs::entity entity = scene.find_guid(guid);
         const core::result<ecs::component_id> id = access::resolve_component_type(context.components(), typeName);
-        const bool removable = id.has_value() && id.value() != scene.ids().localTransform;
+        const bool removable = id.has_value() && id.value() != scene.ids().localTransform &&
+          (!missingScript || context.play().is_editing());
         const kit::menu_item_props remove = {.label = REMOVE_ITEM, .emphasis = kit::tone::ERR, .enabled = removable};
         if (kit::menu_item(REMOVE_ITEM, remove)) {
-            const usize scripts = value != nullptr ? value->root()["scripts"].size() : 0;
-            if (scriptEntry.has_value() && scripts > 1) {
-                // One script of several: the component without that entry, as an edit of it.
-                core::json::document kept = core::json::document::array();
-                for (usize index = 0; index < scripts; ++index) {
-                    if (index != *scriptEntry) {
-                        kept.push_back(value->root()["scripts"][index]);
-                    }
-                }
-                core::json::document edited = *value;
-                edited.set("scripts", kept);
-                support::fire_command(
-                  context,
-                  "component.set",
-                  core::json::object({{"entity", guid.to_string()}, {"path", std::string(typeName)}, {"value", edited}})
-                );
-            } else {
-                // The registered name, never the short one: "camera" of a module's mygame.camera is an alias of
-                // another type.
-                support::fire_command(
-                  context,
-                  "component.remove",
-                  core::json::object({{"entity", guid.to_string()}, {"type", std::string(typeName)}})
-                );
-            }
+            remove_inspected_entry(context, guid, typeName, value, scriptEntry);
+            return true;
         }
         if (kit::menu_item(COPY_JSON_ITEM, {.label = COPY_JSON_ITEM})) {
             if (value != nullptr && scriptEntry.has_value()) {
@@ -2053,6 +2147,7 @@ namespace conjure::editor::ui {
                 }
             }
         }
+        return false;
     }
 
     void inspector_panel::draw_add_component(

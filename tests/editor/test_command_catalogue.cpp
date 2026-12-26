@@ -343,13 +343,13 @@ namespace {
         const std::vector<editor_test::command_fixture> fixtures = editor_test::load_command_fixtures();
         REQUIRE_FALSE(fixtures.empty());
 #if !defined(CONJURE_WITH_SCRIPTING) || !CONJURE_WITH_SCRIPTING
-        // Without the scripting module, script.attach, script.compile, script.reload and script.gc answer
+        // Without scripting, script.attach, script.relink, script.compile, script.reload and script.gc answer
         // NOT_AVAILABLE before they look at anything (docs/design/08_testing.md D13): the fixtures that expect
         // another answer from them, or attach a script in their setup, run only in a build with the module.
         // script_compile_no_dotnet expects NOT_AVAILABLE, which holds in both builds.
         const std::set<std::string> scriptingOnly = {
             "script_attach", "script_attach_empty_class", "script_attach_second", "script_compile_no_project_file",
-            "script_gc", "script_reload",
+            "script_gc", "script_reload", "script_relink",
         };
         usize withheld = 0;
 #endif

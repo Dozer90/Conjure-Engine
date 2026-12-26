@@ -40,6 +40,7 @@ set(CONJURE_ENGINE_PUBLIC_HEADERS
     ${PROJECT_SOURCE_DIR}/engine/include/conjure/engine/model_prefab.h
     ${PROJECT_SOURCE_DIR}/engine/include/conjure/engine/project.h
     ${PROJECT_SOURCE_DIR}/engine/include/conjure/engine/project_scripts.h
+    ${PROJECT_SOURCE_DIR}/engine/include/conjure/engine/script_source.h
     ${PROJECT_SOURCE_DIR}/engine/include/conjure/engine/ui_event_router.h
 )
 
@@ -86,6 +87,7 @@ set(CONJURE_ENGINE_SOURCES
     project.cpp
     project_scripts.cpp
     runtime_components.h
+    script_source.cpp
     scripting_request.cpp
     scripting_request.h
     ui_event_router.cpp

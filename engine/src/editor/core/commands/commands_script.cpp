@@ -1468,7 +1468,176 @@ namespace conjure::editor::support {
             }
             return result;
         }
+
+        struct script_replacements {
+            core::json::document sets = core::json::document::array();
+            usize changed = 0;
+            usize matches = 0;
+            std::string message = "";
+        };
+
+        /// <summary>
+        /// Plan the whole change before writing anything. An inverse that just swaps the names would also change
+        /// entries that already had the new name. Keep each object's own set, including its entity field marks.
+        /// </summary>
+        [[nodiscard]] core::result<script_replacements> plan_relink(
+          editor_context &context,
+          u64 fromHash,
+          std::string_view from,
+          std::string_view to
+        ) {
+            const scripting::script_runtime *runtime = context.scripting();
+            if (runtime == nullptr || !runtime->script_component_id().is_valid()) {
+                return not_available("the script component is not registered");
+            }
+            if (to.empty() || fromHash == 0) {
+                return invalid_args("Two script class names are required.");
+            }
+            const u64 toHash = scripting::script_name_hash(to);
+            const ecs::component_id id = runtime->script_component_id();
+            scene::scene &scene = context.scene();
+            std::vector<ecs::entity> holders = {};
+            // Follow the open scene only. The script store also holds copies for snapshots and prefab assets.
+            for (const scene::root_entry &root : scene.roots()) {
+                scene.tree().for_each_in_subtree(root.entity, [&](ecs::entity entity) {
+                    if (scene.world().has_raw(entity, id)) {
+                        holders.push_back(entity);
+                    }
+                });
+            }
+            script_replacements plan = {};
+            for (const ecs::entity entity : holders) {
+                CONJURE_TRY_ASSIGN(const auto current, access::read_component(scene, entity, id));
+                const core::json::value entries = current.root()["scripts"];
+                core::json::document next = current;
+                bool changed = false;
+                for (usize index = 0; index < entries.size(); ++index) {
+                    if (entries[index]["hash"].as_u64() != fromHash) {
+                        continue;
+                    }
+                    ++plan.matches;
+                    if (fromHash == toHash) {
+                        continue;
+                    }
+                    if (!next.set_pointer(std::format("/scripts/{}/class", index), to) ||
+                        !next.set_pointer(std::format("/scripts/{}/hash", index), toHash)) {
+                        return internal("Could not replace the class of a script entry.");
+                    }
+                    changed = true;
+                    ++plan.changed;
+                }
+                if (changed) {
+                    CONJURE_TRY_ASSIGN(const std::string guid, guid_string(scene, entity));
+                    plan.sets.push_back(core::json::object({
+                      {"entity", guid}, {"path", scripting::SCRIPT_COMPONENT_NAME}, {"value", next},
+                    }));
+                }
+            }
+            const std::string_view oldName = from.empty() ? "unknown class" : from;
+            if (fromHash == toHash) {
+                plan.message = std::format("Both names are {}. Nothing changed.", to);
+            } else if (plan.changed == 0) {
+                plan.message = std::format("No object in this scene uses {}. Nothing changed.", oldName);
+            } else {
+                const usize count = plan.sets.root().size();
+                plan.message = std::format(
+                  "{} is now {} on {} {}.", oldName, to, count, count == 1 ? "object" : "objects"
+                );
+            }
+            return plan;
+        }
+
+        /// <summary>
+        /// The choice may have waited in a dialog. Check the actual files again, including a new script the asset
+        /// watcher has not seen yet. For a copy return the text to compare with what the import put in the project.
+        /// </summary>
+        [[nodiscard]] core::result<std::string> check_locate_choice(
+          editor_context &context,
+          const script_project &project,
+          const std::filesystem::path &source,
+          u64 fromHash,
+          std::string_view to
+        ) {
+            CONJURE_TRY_ASSIGN(const auto files, engine::find_scripts(project.assets));
+            std::vector<csharp::source_file> declarations = {};
+            for (const auto &file : files) {
+                CONJURE_TRY_ASSIGN(const auto text, read_text(file));
+                declarations.push_back(csharp::read_source(text));
+            }
+            if (fromHash != scripting::script_name_hash(to)) {
+                const std::string restored = class_of_hash(declarations, fromHash);
+                if (!restored.empty()) {
+                    return core::make_error(
+                      protocol_error_code::STALE_STATE,
+                      std::format("{} is back in the project. Nothing changed.", restored)
+                    );
+                }
+            }
+            if (source.empty()) {
+                return std::string();
+            }
+            CONJURE_TRY_ASSIGN(std::string text, read_text(source));
+            declarations.push_back(csharp::read_source(text));
+            // Import brings along every class in the file, including helpers that were never in the picker.
+            for (const auto &incoming : declarations.back().classes) {
+                if (incoming.isFileLocal) {
+                    continue;
+                }
+                const auto conflicts = [&incoming](const csharp::class_declaration &existing) {
+                    return !existing.isFileLocal && existing.fullName == incoming.fullName &&
+                      !(existing.isPartial && incoming.isPartial);
+                };
+                for (usize index = 0; index < files.size(); ++index) {
+                    if (std::ranges::any_of(declarations[index].classes, conflicts)) {
+                        return invalid_args(std::format(
+                          "{} already declares {}. Nothing was copied.",
+                          shown_path(files[index].lexically_relative(project.root)),
+                          incoming.fullName
+                        ));
+                    }
+                }
+            }
+            csharp::find_script_classes(declarations);
+            const script_build *build = context.scripts();
+            const bool known = build != nullptr ? build->class_info(scripting::script_name_hash(to)) != nullptr :
+              is_loaded_script(context, to);
+            for (const auto &candidate : declarations.back().classes) {
+                if (candidate.fullName == to && !candidate.isAbstract && !candidate.isGeneric &&
+                    !candidate.isFileLocal && (candidate.isScript || (known && !candidate.baseNames.empty()))) {
+                    return text;
+                }
+            }
+            return invalid_args(std::format("{} no longer declares the script {}.", shown_path(source), to));
+        }
 #endif
+
+        core::result<command_outcome> script_relink(command_invocation &invocation) {
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+            CONJURE_TRY_ASSIGN(const auto from, require_string(invocation.args, "from"));
+            CONJURE_TRY_ASSIGN(const auto to, require_string(invocation.args, "to"));
+            if (from.empty()) {
+                return invalid_args("args.from: a class name is required");
+            }
+            CONJURE_TRY_ASSIGN(
+              const auto plan,
+              plan_relink(invocation.context, scripting::script_name_hash(from), from, to)
+            );
+            command_outcome outcome = {};
+            if (plan.changed == 0) {
+                outcome.skipRecording = true;
+            } else {
+                CONJURE_TRY_ASSIGN(outcome, set_component_values(invocation, plan.sets.root()));
+            }
+            outcome.label = std::format("Relink {} to {}", from, to);
+            outcome.result = core::json::object({
+              {"changed", plan.changed}, {"entities", plan.sets.root().size()}, {"message", plan.message},
+            });
+            return outcome;
+#else
+            (void) invocation;
+            return not_available("script.relink needs the scripting module, which this build lacks");
+#endif
+        }
 
         core::result<command_outcome> script_attach(command_invocation &invocation) {
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
@@ -1534,6 +1703,77 @@ namespace conjure::editor::support {
 #endif
         }
     }
+
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    core::result<void> locate_script(
+      editor_context &context,
+      u64 fromHash,
+      std::string_view from,
+      std::string_view to,
+      const std::filesystem::path &source,
+      const std::filesystem::path &target
+    ) {
+        if (!context.play().is_editing()) {
+            return core::make_error(protocol_error_code::WRONG_PLAY_STATE, "Stop the game first.");
+        }
+        if (!context.has_scene()) {
+            return core::make_error(protocol_error_code::SCENE_NOT_OPEN, "Open a scene first.");
+        }
+        CONJURE_TRY_ASSIGN(const auto plan, plan_relink(context, fromHash, from, to));
+        if (plan.matches == 0) {
+            return core::make_error(protocol_error_code::STALE_STATE, "The script is no longer in this scene.");
+        }
+        if (plan.changed == 0 && source.empty()) {
+            return core::result<void>::success();
+        }
+        CONJURE_TRY_ASSIGN(const auto project, require_script_project(context));
+        CONJURE_TRY_ASSIGN(const auto text, check_locate_choice(context, project, source, fromHash, to));
+        // A batch, like placing a dropped asset, lets a refused edit take back the import as well.
+        command_dispatcher &dispatcher = context.dispatcher();
+        command_dispatcher::batch_state batch = {};
+        batch.entry.label = std::format("Locate {}", to);
+        if (!source.empty()) {
+            CONJURE_TRY_ASSIGN(const auto place, find_script_place(project, shown_path(target)));
+            if (place.exists) {
+                return invalid_args(std::format("{} already exists. Nothing was copied.", place.assetPath));
+            }
+            const auto args = core::json::object({{"source", shown_path(source)}, {"destination", place.assetPath}});
+            const scene_moment before = context.moment();
+            const u64 edits = context.scene_edits();
+            CONJURE_TRY(dispatcher.run_step({"asset.import", args}, batch));
+            // A listener to asset.imported may have changed the scene while the file was being registered.
+            if (before != context.moment() || edits != context.scene_edits()) {
+                dispatcher.rollback_steps(batch.entry, 0);
+                return core::make_error(protocol_error_code::STALE_STATE, "The scene changed. Try Locate again.");
+            }
+            const auto copied = read_text(place.file);
+            if (!copied.has_value() || copied.value() != text) {
+                dispatcher.rollback_steps(batch.entry, 0);
+                return io_error(std::format("{} changed while it was copied. Try Locate again.", shown_path(source)));
+            }
+        }
+        const bool wasDirty = context.scene_dirty();
+        if (plan.changed != 0) {
+            const auto args = core::json::object({{"sets", plan.sets}});
+            const auto changed = dispatcher.run_step({"component.set_many", args}, batch);
+            if (!changed.has_value()) {
+                dispatcher.rollback_steps(batch.entry, 0);
+                return changed.get_error();
+            }
+        }
+        // The stack splits an oversized group. A Locate must always be reversible with one Undo.
+        if (!context.undo().fits(undo_stack::size_of(batch.entry))) {
+            dispatcher.rollback_steps(batch.entry, 0);
+            context.set_scene_dirty(wasDirty);
+            return core::make_error(protocol_error_code::UNDO_TOO_LARGE, "Locating this script needs more undo space.");
+        }
+        dispatcher.commit_steps(std::move(batch));
+        if (plan.changed != 0) {
+            CONJURE_LOG_INFO(LOG_EDITOR, "{}", plan.message);
+        }
+        return core::result<void>::success();
+    }
+#endif
 
     void register_script_commands(command_registry &registry) {
         const std::string entityRef = std::string(ENTITY_REF_SCHEMA);
@@ -1674,6 +1914,20 @@ namespace conjure::editor::support {
             R"({"type":"object","properties":{"status":{"type":"integer"},"zombies":{"type":"integer"}}})",
             command_flags::REQUIRES_PROJECT,
             &script_gc
+          )
+        );
+        add_command(
+          registry,
+          make_command(
+            "script.relink",
+            "Replaces every entry of script class from with to in the open scene, keeping its values. Editing only. "
+            "changed counts entries and entities counts objects. Identical names change nothing.",
+            R"({"type":"object","properties":{"from":{"type":"string"},"to":{"type":"string"}},)"
+            R"("required":["from","to"]})",
+            R"({"type":"object","properties":{"changed":{"type":"integer"},"entities":{"type":"integer"},)"
+            R"("message":{"type":"string"},"revision":{"type":"integer"}}})",
+            command_flags::MUTATES | command_flags::REQUIRES_SCENE | command_flags::EDITING_ONLY,
+            &script_relink
           )
         );
         add_command(

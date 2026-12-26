@@ -16,6 +16,7 @@
 #include "conjure/assets/binary_asset.h"
 #include "conjure/core/dynamic_library.h"
 #include "conjure/core/executable_path.h"
+#include "conjure/core/hash.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/json/value.h"
 #include "conjure/core/log.h"
@@ -7625,6 +7626,131 @@ namespace {
 }
 
 TEST_SUITE("engine/export_script_assets") {
+
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    TEST_CASE("export_pipeline - a loaded class outside the project sources is not a missing script") {
+        log_capture logs = {};
+        const temp_directory directory("engine_export_external_script");
+        CONJURE_REQUIRE_OK(directory.write_text("project/Plugin.dll", "plugin"));
+        CONJURE_REQUIRE_OK(directory.write_text(
+          "project/Plugin.classes.json", R"({"classes":[{"name":"Game.Spawner","fields":[]}]})"
+        ));
+        const std::string archive = core::str::replace_all(
+          script_archive("Nest", R"("fields": {})"),
+          R"("hash": 7)",
+          std::format(R"("hash": {})", core::hash::fnv1a64("Game.Spawner"))
+        );
+        CONJURE_REQUIRE_OK(directory.write_text(
+          "project/assets/start.scene.json",
+          std::format(
+            R"({{"format": "conjure.scene", "version": 1, "name": "start", "settings": {{}},
+            "roots": ["22222222-0000-4000-8000-000000000001"], {}}})",
+            archive
+          )
+        ));
+        const project loaded = engine_test::write_project(directory.path() / "project", "external", "start.scene.json");
+        application_desc desc = project_desc(loaded, 0);
+        desc.config.scripting.enabled = true;
+        desc.config.scripting.required = true;
+        desc.config.scripting.useNullHost = true;
+        desc.config.scripting.gameAssembly = "Plugin.dll";
+        application app(std::move(desc));
+        CONJURE_REQUIRE_OK(app.initialise());
+        export_pipeline pipeline(app.context());
+        export_settings settings = {};
+        settings.outputDirectory = directory.path() / "out";
+        settings.buildNativeModule = false;
+        settings.publishManaged = false;
+        settings.copyRuntime = false;
+        const core::result<export_report> ran = pipeline.run(settings);
+        CONJURE_REQUIRE_OK(ran);
+        CHECK(count_warnings(ran.value(), "Missing Script:") == 0);
+        app.shutdown();
+    }
+#endif
+
+    TEST_CASE("regression - #424 an export names each missing script with its object and shipped file") {
+        log_capture logs = {};
+        const temp_directory directory("engine_export_missing_script");
+        const auto archive = [](std::string_view entity, std::string_view scripts) {
+            return std::format(
+              R"("archive": {{"entities": [{{"components": {{
+                "conjure.scene.guid": {{"value": "22222222-0000-4000-8000-000000000001"}},
+                "conjure.scene.name": {{"value": "{}"}},
+                "conjure.scripting.script_component": {{"scripts": [{}]}}}}}}]}})",
+              entity,
+              scripts
+            );
+        };
+        const std::string entries = std::format(
+          R"({{"class": "Game.Swing", "fields": {{"Chest": "{}"}}}}, {{"hash": {}}})",
+          SCRIPT_ASSET_PREFAB,
+          core::hash::fnv1a64("Game.Door")
+        );
+        CONJURE_REQUIRE_OK(directory.write_text(
+          "project/assets/scenes/start.scene.json",
+          std::format(
+            R"({{"format": "conjure.scene", "version": 1, "name": "start", "settings": {{}},
+            "roots": ["22222222-0000-4000-8000-000000000001"], {}}})",
+            archive("Lever", entries)
+          )
+        ));
+        write_script_asset(
+          directory,
+          "prefabs/chest.prefab.json",
+          "conjure.scene.prefab_importer",
+          SCRIPT_ASSET_PREFAB,
+          std::format(
+            R"({{"format": "conjure.prefab", "version": 1, "name": "Chest", {}}})",
+            archive("Chest", R"({"class": "Game.Swing"})")
+          )
+        );
+        const project loaded = engine_test::write_project(
+          directory.path() / "project", "missing_script", "scenes/start.scene.json"
+        );
+        bool isMissing = true;
+        SUBCASE("both files refer to the lost class and the hash of a present one still resolves") {
+            CONJURE_REQUIRE_OK(directory.write_text("project/assets/Door.cs", "namespace Game; class Door {}"));
+        }
+        SUBCASE("the class moved into another file and has no usable script base") {
+            CONJURE_REQUIRE_OK(directory.write_text(
+              "project/assets/new/Other.cs", "namespace Game; class Door {} abstract class Swing {}"
+            ));
+            isMissing = false;
+        }
+        SUBCASE("the source ends inside a comment") {
+            CONJURE_REQUIRE_OK(directory.write_text("project/assets/Door.cs", "namespace Game; class Door {} /*"));
+            isMissing = false;
+        }
+        SUBCASE("the previously known file changed and the new build has not been loaded") {
+            CONJURE_REQUIRE_OK(directory.write_text("project/assets/Door.cs", "namespace Game; class Door {}"));
+            CONJURE_REQUIRE_OK(directory.write_text(
+              "project/.conjure/scripts/classes.json",
+              R"({"schema_version":1,"classes":[{"name":"Game.Swing","file":"assets://Door.cs",
+                "hash":"0000000000000001","fields":[]}]})"
+            ));
+            isMissing = false;
+        }
+        SUBCASE("only the compiler saw the declaration in the last loaded build") {
+            CONJURE_REQUIRE_OK(directory.write_text("project/assets/Door.cs", "namespace Game; class Door {}"));
+            CONJURE_REQUIRE_OK(directory.write_text(
+              "project/.conjure/scripts/classes.json",
+              R"({"schema_version":1,"classes":[{"name":"Game.Swing","fields":[]}]})"
+            ));
+            isMissing = false;
+        }
+        const core::result<export_report> ran = export_content(loaded, directory.path() / "out");
+        CONJURE_REQUIRE_OK(ran);
+        CHECK(count_warnings(ran.value(), "Missing Script:") == (isMissing ? 2U : 0U));
+        if (isMissing) {
+            CHECK(count_warnings(
+              ran.value(), "Missing Script: Game.Swing on 'Lever' in 'assets://scenes/start.scene.json'"
+            ) == 1);
+            CHECK(count_warnings(
+              ran.value(), "Missing Script: Game.Swing on 'Chest' in 'assets://prefabs/chest.prefab.json'"
+            ) == 1);
+        }
+    }
 
     TEST_CASE("regression - #267 an export holds the assets that script fields name") {
         // The scene's importer lists the assets of components only, so an asset that nothing but a script field named

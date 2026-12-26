@@ -2620,7 +2620,19 @@ namespace conjure::editor::kit {
             check = take_trailing(tokens.px(metric::CHECKBOX));
         }
         if (!props.tag.empty()) {
-            tag = take_trailing(metrics.measure(type_role::MONO, props.tag).x);
+            f32 width = metrics.measure(type_role::MONO, props.tag).x;
+            if (props.keepTitle) {
+                // A fully qualified class name can be wider than the whole panel. Keep a short title whole,
+                // sharing the space equally when both are long. The label and the title each draw one line.
+                const f32 icon = props.icon.empty() ? 0.0f : tokens.px(metric::ICON) + gap;
+                const f32 start = left + padding + tokens.px(metric::ICON_TINY) + gap + icon;
+                const f32 room = std::max(0.0f, trailing - gap - start);
+                const f32 title = std::min(metrics.measure(type_role::HEADING, props.title).x, room * 0.5f);
+                width = std::min(width, room - title);
+            }
+            if (width > 0.0f) {
+                tag = take_trailing(width);
+            }
         }
 
         // The line above, structural.
@@ -2680,6 +2692,14 @@ namespace conjure::editor::kit {
                 }
                 const rect title{math::vec2(x, mHeader.min.y), math::vec2(std::max(x, trailing), mHeader.max.y)};
                 paint.text_in(type_role::HEADING, title, ink, props.title);
+            }
+        }
+        if (!props.hint.empty()) {
+            // Only the title and tag share this hint. The controls on their right have their own.
+            const ImVec2 mouse = ImGui::GetIO().MousePos;
+            const math::vec2 at(mouse.x, mouse.y);
+            if (!pin.contains(at) && !change.contains(at) && !check.contains(at)) {
+                (void) tooltip(props.hint);
             }
         }
 

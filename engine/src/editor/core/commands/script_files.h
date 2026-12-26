@@ -51,6 +51,22 @@ namespace conjure::editor::support {
     /// </summary>
     [[nodiscard]] core::result<script_project> require_script_project(editor_context &context);
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    /// <summary>
+    /// Connects every entry of the lost class in the open scene to the chosen script. 'from' may be empty for
+    /// an old, hash-only entry. After a confirmed copy, pass the absolute source and target too. Importing
+    /// the file and changing the entries then share an undo step.
+    /// </summary>
+    [[nodiscard]] core::result<void> locate_script(
+      editor_context &context,
+      u64 fromHash,
+      std::string_view from,
+      std::string_view to,
+      const std::filesystem::path &source = {},
+      const std::filesystem::path &target = {}
+    );
+#endif
+
     /// <summary>
     /// A C# file in the project's assets; it need not exist.
     /// </summary>

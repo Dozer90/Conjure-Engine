@@ -1403,6 +1403,8 @@ namespace conjure::editor::kit {
                                                 // its key): sections of one width key share one width, so an
                                                 // Inspector's component keeps its width by its type and a script by
                                                 // its class whichever entity shows it
+        std::string_view hint = {};             // the header's tooltip, including over the tag
+        bool keepTitle = false;                 // cut the tag first so the title can use at least half of their space
     };
 
     /// <summary>

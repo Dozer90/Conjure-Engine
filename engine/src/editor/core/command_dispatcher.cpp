@@ -1138,6 +1138,14 @@ namespace conjure::editor {
         if (!outcome.result.root().is_object()) {
             outcome.result = core::json::document::object();
         }
+        // An undoable scene edit can explicitly report no change (script.relink with identical names). Keep
+        // both the saved mark and the revision. A file operation without a record can still change the database.
+        if (outcome.skipRecording && !outcome.inverse.has_value() && !outcome.unrecorded &&
+            has_flag(flags, command_flags::REQUIRES_SCENE) && !has_flag(flags, command_flags::NO_UNDO) &&
+            !has_flag(flags, command_flags::ON_DISK)) {
+            outcome.result.set("revision", mContext->revision());
+            return make_ok_response(request.id.root(), std::move(outcome.result));
+        }
         const bool recorded = !has_flag(flags, command_flags::NO_UNDO) && !outcome.skipRecording &&
           mSuppressRecording == 0 && (!mUndo->frozen() || has_flag(flags, command_flags::ON_DISK));
         if (recorded && !outcome.unrecorded && outcome.inverse.has_value()) {

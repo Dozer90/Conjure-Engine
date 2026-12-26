@@ -348,6 +348,12 @@ the report. Step 2 scans the database before it looks anything up, and warns abo
 packed (`unpacked_type_warning`). The content of every module step 4 ships is a root of the cook (`add_module_content`, `cook_settings::rootPrefixes`),
 since a module loads its files by paths the cook cannot see; the content of any other module is not.
 
+Missing scripts (#424). The source reader and `script_section_status` in `script_source.h` serve both the editor and
+the export. Once the cook has its final closure, `script_asset_use` checks every script entry in the shipped scenes
+and prefabs, including those with no fields. It warns with the file, object and class for each lost script. It reads
+the sources once and uses the last loaded build's `classes.json` for old hashes and declarations seen only by the
+compiler. An unreadable, unfinished or concurrently changed source leaves the list inconclusive.
+
 The game's UI (`docs/design/19_ui_system.md` 12.8, 18.5): step 2 always includes the registry `ui.registry` names
 (`cook_settings::alwaysInclude`, never a root, so a project with no startup scene still cooks every asset) and runs the
 font-use analysis (`export_font_use`) in the same `extendRoots`. A label of a cooked UI document that names no font

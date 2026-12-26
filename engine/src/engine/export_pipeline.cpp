@@ -50,6 +50,10 @@
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
     #include "conjure/renderer/render_settings.h"
 #endif
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    #include "conjure/scripting/script_class_registry.h"
+    #include "conjure/scripting/script_runtime.h"
+#endif
 
 #include <algorithm>
 #include <array>
@@ -2319,6 +2323,7 @@ struct export_run::state {
     // The scripts as step 2 found them, before it packed the assets: step 3 builds them later.
     std::vector<script_stamp> scriptsAtCook = {};
     std::vector<project_script> scripts = {};
+    std::vector<u64> loadedScriptClasses = {};             // at begin(), including ones from a module
     std::string scriptsFolder = {};                         // the folder step 3's build is checked against, or empty
     // Steps 4 and 5 set them: step 6 lists them as runtime components.
     std::vector<std::filesystem::path> moduleBinaries = {};
@@ -2700,6 +2705,13 @@ core::result<std::unique_ptr<export_run>> export_pipeline::begin(
     initial->assetDatabase = mContext->assetDatabase;
     initial->jobs = mContext->jobs;
     initial->moduleManager = mContext->modules;
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    if (mContext->scripting != nullptr) {
+        for (const scripting::script_class_info &info : mContext->scripting->classes().classes()) {
+            initial->loadedScriptClasses.push_back(info.hash);
+        }
+    }
+#endif
     initial->shippingModules = shipped_module_names(mContext->modules);
     initial->report.warnings = std::move(warnings);
     initial->folder = output;
@@ -2979,6 +2991,7 @@ core::result<void> export_run::state::cook() {
         report.warnings.push_back(warning);
     }
     report.warnings.insert(report.warnings.end(), scriptUse.warnings().begin(), scriptUse.warnings().end());
+    scriptUse.warn_missing_scripts(loaded.root_directory(), scripts, loadedScriptClasses, report.warnings);
     for (const auto &[path, id] : listed) {
         std::string warning = unpacked_type_warning(database, path, id);
         if (!warning.empty()) {

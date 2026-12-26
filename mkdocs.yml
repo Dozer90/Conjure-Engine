@@ -1049,6 +1049,12 @@ nav:
                   - "script_build_input": handbook/engine/engine/project-scripts/script-build-input.md
                   - "script_build_inputs": handbook/engine/engine/project-scripts/script-build-inputs.md
                   - "script_build_list": handbook/engine/engine/project-scripts/script-build-list.md
+              - "script_source.h":
+                  - handbook/engine/engine/script-source.md
+                  - "csharp::class_declaration": handbook/engine/engine/script-source/csharp-class-declaration.md
+                  - "csharp::source_file": handbook/engine/engine/script-source/csharp-source-file.md
+                  - "csharp::using_directive": handbook/engine/engine/script-source/csharp-using-directive.md
+                  - "script_section_facts": handbook/engine/engine/script-source/script-section-facts.md
               - "ui_event_router.h":
                   - handbook/engine/engine/ui-event-router.md
                   - "game_ui_surface": handbook/engine/engine/ui-event-router/game-ui-surface.md
@@ -1986,6 +1992,7 @@ nav:
                   - "ui::editor_workspace::pending_action": handbook/editor/editor/ui/editor-workspace/ui-editor-workspace-pending-action.md
                   - "ui::editor_workspace::script_diagnostic": handbook/editor/editor/ui/editor-workspace/ui-editor-workspace-script-diagnostic.md
                   - "ui::editor_workspace::script_errors_width": handbook/editor/editor/ui/editor-workspace/ui-editor-workspace-script-errors-width.md
+                  - "ui::editor_workspace::script_location": handbook/editor/editor/ui/editor-workspace/ui-editor-workspace-script-location.md
                   - "ui::menu_request": handbook/editor/editor/ui/editor-workspace/ui-menu-request.md
               - "export_dialog.h":
                   - handbook/editor/editor/ui/panels/export-dialog.md

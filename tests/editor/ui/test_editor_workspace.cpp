@@ -7160,6 +7160,204 @@ TEST_SUITE("editor/ui/editor_workspace") {
     // Entity > Attach script... and Create prefab... (code sweep W5-EDITOR-MENUS-C)
 
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    TEST_CASE("editor_workspace - Locate follows the file picker and repairs the open scene [scripting]") {
+        editor_test::headless_editor_options options = {};
+        options.beforeStart = [](const std::filesystem::path &root) {
+            editor_test::write_file_with_folders(
+              engine::script_artifacts_folder(root) / "classes.json",
+              R"({"schema_version":1,"classes":[{"name":"Game.Swing","file":"assets://enemies/Swing.cs"}]})"
+            );
+        };
+        editor_test::headless_editor editor(options);
+        const std::filesystem::path root = editor.project_directory();
+        const std::filesystem::path assets = root / "assets";
+        const std::filesystem::path target = assets / "enemies" / "Swing.cs";
+        const std::string guid = editor.create_entity("Pendulum");
+        (void) editor.ok("script.attach", core::json::object({
+          {"entity", guid}, {"className", "Game.Swing"}, {"fields", core::json::object({{"Speed", 2.5}})},
+        }));
+        select_only(editor, guid);
+        std::filesystem::create_directories(target.parent_path());
+        editor.context().set_script_move_prompt_enabled(true);
+        async_reply parked = {};
+        park_script_compile(editor, parked);
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope(math::vec2(1600.0f, 900.0f));
+        kit::kit_context kit;
+        const kit::current_kit_scope current(kit);
+        kit.set_canary_enabled(true);
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        kit_test::show_builtin_theme(editor, kit, "Midnight", 1.0f, editor_test::bundled_font_folder());
+        const auto picture = [&kit](ImGuiWindow *window, std::string_view name) {
+            REQUIRE(window != nullptr);
+            const auto frame = kit_test::capture_frame(kit.tokens().colour(kit::colour_token::PANEL));
+            const ImRect area = window->Rect();
+            const core::image image = kit_test::crop(
+              frame.image,
+              kit::rect{math::vec2(area.Min.x, area.Min.y), math::vec2(area.Max.x, area.Max.y)}
+            );
+            REQUIRE_FALSE(image.is_empty());
+            const std::filesystem::path folder = kit_test::golden_output_root() / "missing_script";
+            std::filesystem::create_directories(folder);
+            CONJURE_CHECK_OK(image.save_png(folder / name));
+        };
+#endif
+        for (int frame = 0; frame < 6; ++frame) {
+            draw_frame(editor, workspace, scope);
+        }
+        const ImGuiID locate = CONJURE_REQUIRE_NOT_NULL(find_text(kit::widget_kind::BUTTON, "Locate")).id;
+        REQUIRE(find_text(kit::widget_kind::BUTTON, "Remove") != nullptr);
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        picture(panel_window("inspector"), "missing.png");
+#endif
+        std::filesystem::path picked = root / "recovered" / "Swing.cs";
+        constexpr std::string_view SOURCE = "namespace Game; public class Swing : Conjure.ScriptBehaviour { }";
+        const auto press = [&]() {
+            ImGui::ActivateItemByID(locate);
+            for (int frame = 0; frame < 5; ++frame) {
+                draw_frame(editor, workspace, scope);
+            }
+        };
+        kit.set_picker({.pick = [&](const kit::path_request &request) -> std::optional<std::string> {
+            CHECK(request.kind == kit::path_kind::OPEN_FILE);
+            CHECK(request.extensions == "cs");
+            CHECK(request.folder == support::utf8_from_path(target.parent_path()));
+            return picked.empty() ? std::nullopt : std::optional(support::utf8_from_path(picked));
+        }});
+        SUBCASE("copy leaves the original, and one undo removes the copy") {
+            editor_test::write_file_with_folders(picked, SOURCE);
+            press();
+            REQUIRE(popup_open(editor, workspace, scope, "copy_script"));
+            CHECK_FALSE(std::filesystem::exists(target));
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+            picture(dialog_window("copy_script"), "copy.png");
+#endif
+            click_dialog_button(editor, workspace, scope, "copy_script", "confirm");
+            REQUIRE(std::filesystem::exists(target));
+            CHECK(std::filesystem::exists(target.parent_path() / "Swing.cs.meta"));
+            REQUIRE(parked.is_valid());
+            parked.fail(protocol_error_code::CANCELLED, "the case is over");
+            pump_answer(editor, workspace, scope);
+            (void) editor.ok("history.undo");
+            CHECK_FALSE(std::filesystem::exists(target));
+            CHECK_FALSE(std::filesystem::exists(target.parent_path() / "Swing.cs.meta"));
+            CHECK(std::filesystem::exists(picked));
+        }
+        SUBCASE("more than one script, with the old name already chosen") {
+            picked = assets / "Both.cs";
+            editor_test::write_file_with_folders(
+              picked, std::string(SOURCE) + " class Door : Conjure.ScriptBehaviour {}"
+            );
+            press();
+            REQUIRE(popup_open(editor, workspace, scope, "which_script"));
+            CHECK(find_text(kit::widget_kind::TREE_ROW, "Game.Door") != nullptr);
+            CHECK(find_text(kit::widget_kind::TREE_ROW, "Game.Swing") != nullptr);
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+            picture(dialog_window("which_script"), "which.png");
+#endif
+            click_dialog_button(editor, workspace, scope, "which_script", "confirm");
+            REQUIRE(parked.is_valid());
+            parked.fail(protocol_error_code::CANCELLED, "the case is over");
+            pump_answer(editor, workspace, scope);
+            const core::json::document component = editor.ok(
+              "component.get", core::json::object({{"entity", guid}, {"path", "script"}})
+            );
+            CHECK(component.root()["value"]["scripts"][0]["class"].as_string() == "Game.Swing");
+        }
+        SUBCASE("a file the compiler ignores is not a repair") {
+            picked = assets / "Swing.txt";
+            editor_test::write_file_with_folders(picked, SOURCE);
+            press();
+            REQUIRE(popup_open(editor, workspace, scope, "message"));
+            CHECK(label_contains("Choose a C# script file ending in .cs."));
+            CHECK_FALSE(parked.is_valid());
+        }
+        SUBCASE("a namesake with no script base is not a repair") {
+            editor_test::write_file_with_folders(picked, "namespace Game; public class Swing {}");
+            press();
+            REQUIRE(popup_open(editor, workspace, scope, "message"));
+            CHECK(label_contains("Swing.cs holds no script."));
+            CHECK_FALSE(std::filesystem::exists(target));
+            CHECK_FALSE(parked.is_valid());
+        }
+        SUBCASE("cancelling Copy keeps the original and creates no history") {
+            editor_test::write_file_with_folders(picked, SOURCE);
+            const usize steps = editor.context().undo().size();
+            press();
+            REQUIRE(popup_open(editor, workspace, scope, "copy_script"));
+            click_dialog_button(editor, workspace, scope, "copy_script", "cancel");
+            CHECK_FALSE(std::filesystem::exists(target));
+            CHECK(editor_test::read_text_file(picked) == SOURCE);
+            CHECK(editor.context().undo().size() == steps);
+            CHECK_FALSE(parked.is_valid());
+        }
+        SUBCASE("the old folder offers the project's move") {
+            picked = root / "scripts" / "Swing.cs";
+            editor_test::write_file_with_folders(picked, SOURCE);
+            press();
+            REQUIRE(popup_open(editor, workspace, scope, SCRIPT_MOVE_DIALOG));
+            click_dialog_button(editor, workspace, scope, SCRIPT_MOVE_DIALOG, "cancel");
+            CHECK_FALSE(std::filesystem::exists(target));
+        }
+        SUBCASE("cancelling the picker does nothing") {
+            picked.clear();
+            press();
+            CHECK_FALSE(popup_open(editor, workspace, scope, "which_script"));
+            CHECK_FALSE(popup_open(editor, workspace, scope, "copy_script"));
+            CHECK_FALSE(parked.is_valid());
+        }
+        SUBCASE("without a picker the list offers project scripts") {
+            kit.set_picker({});
+            (void) editor.ok("script.create", core::json::object({{"name", "Door"}}));
+            press();
+            REQUIRE(popup_open(editor, workspace, scope, "which_script"));
+            CHECK(find_text(kit::widget_kind::TREE_ROW, "Game.Door") != nullptr);
+        }
+    }
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("editor_workspace - Locate gives way to a compiler error in Midnight [scripting]") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("script.create", core::json::object({{"name", "Swing"}}));
+        const std::string guid = editor.create_entity("Pendulum");
+        (void) editor.ok("script.attach", core::json::object({
+          {"entity", guid}, {"className", "Game.Swing"}, {"fields", core::json::object({{"Speed", 2.5}})},
+        }));
+        select_only(editor, guid);
+        const testing::temp_directory tools("workspace_script_error");
+        editor_test::use_fake_dotnet(editor, tools, std::format(
+          "when build echo-exit 1 {0}/assets/scripts/Swing.cs(3,1): error CS1002: ; expected [{0}/Game.csproj]\n",
+          project_text(editor)
+        ));
+        CHECK(editor.fail("script.compile") == protocol_error_code::COMPILE_FAILED);
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope(math::vec2(1600.0f, 900.0f));
+        kit::kit_context kit;
+        const kit::current_kit_scope current(kit);
+        kit_test::show_builtin_theme(editor, kit, "Midnight", 1.0f, editor_test::bundled_font_folder());
+        for (int frame = 0; frame < 6; ++frame) {
+            draw_frame(editor, workspace, scope);
+        }
+        CHECK(find_text(kit::widget_kind::BUTTON, "Locate") == nullptr);
+        script_build &scripts = CONJURE_REQUIRE_NOT_NULL(editor.context().scripts());
+        const script_section &section = scripts.section(scripting::script_name_hash("Game.Swing"), {});
+        CHECK(section.lines[0] == "Swing.cs has an error");
+        CHECK(label_contains("Swing.cs has an error"));
+        const kit_test::frame_capture frame = kit_test::capture_frame(kit.tokens().colour(kit::colour_token::PANEL));
+        const ImRect area = CONJURE_REQUIRE_NOT_NULL(panel_window("inspector")).Rect();
+        const core::image image = kit_test::crop(
+          frame.image,
+          kit::rect{math::vec2(area.Min.x, area.Min.y), math::vec2(area.Max.x, area.Max.y)}
+        );
+        REQUIRE_FALSE(image.is_empty());
+        const std::filesystem::path folder = kit_test::golden_output_root() / "missing_script";
+        std::filesystem::create_directories(folder);
+        CONJURE_CHECK_OK(image.save_png(folder / "error.png"));
+    }
+#endif
+
     TEST_CASE("editor_workspace - Entity > Attach script... lists the project's scripts and attaches the one chosen, "
       "which Undo removes [scripting]") {
         constexpr const char *ATTACH_DIALOG = "attach_script";

@@ -4512,6 +4512,48 @@
             }
         },
         {
+            "name": "script.relink",
+            "summary": "Replaces every entry of script class from with to in the open scene, keeping its values. Editing only. changed counts entries and entities counts objects. Identical names change nothing.",
+            "flags": [
+                "mutates",
+                "requires_scene",
+                "editing_only"
+            ],
+            "owner": "editor",
+            "args": {
+                "type": "object",
+                "properties": {
+                    "from": {
+                        "type": "string"
+                    },
+                    "to": {
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "from",
+                    "to"
+                ]
+            },
+            "result": {
+                "type": "object",
+                "properties": {
+                    "changed": {
+                        "type": "integer"
+                    },
+                    "entities": {
+                        "type": "integer"
+                    },
+                    "message": {
+                        "type": "string"
+                    },
+                    "revision": {
+                        "type": "integer"
+                    }
+                }
+            }
+        },
+        {
             "name": "script.reload",
             "summary": "Loads the output of the last script.compile that succeeded into the script runtime (hot reload), or the Debug output before any. STALE_STATE when a script, the project file or a referenced DLL has changed since: run script.compile first.",
             "flags": [
@@ -5612,5 +5654,5 @@
         "UNDO_TOO_LARGE",
         "INTERNAL"
     ],
-    "schemaHash": "1b8f5eea9a347c11"
+    "schemaHash": "375b5c40393a0fd3"
 }

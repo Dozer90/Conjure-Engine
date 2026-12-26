@@ -1,0 +1,31 @@
+{
+  "setup": [
+    {
+      "cmd": "entity.create",
+      "args": {
+        "name": "Swing",
+        "guid": "09474d6c-1194-5bfd-8b59-6973cf69e781"
+      }
+    },
+    {
+      "cmd": "script.attach",
+      "args": {
+        "entity": "09474d6c-1194-5bfd-8b59-6973cf69e781",
+        "className": "Game.Swing",
+        "fields": {"Angle": 30}
+      }
+    }
+  ],
+  "request": {
+    "cmd": "script.relink",
+    "args": {"from": "Game.Swing", "to": "Game.Swinger"}
+  },
+  "expect": {
+    "ok": true,
+    "result": {
+      "changed": 1,
+      "entities": 1,
+      "message": "Game.Swing is now Game.Swinger on 1 object."
+    }
+  }
+}

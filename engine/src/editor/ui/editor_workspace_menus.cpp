@@ -92,9 +92,10 @@ namespace conjure::editor::ui {
         }
 
         // By dialog_kind: NONE, OPEN_PROJECT, NEW_PROJECT, OPEN_SCENE, IMPORT_ASSET, CREATE_FOLDER, CREATE_MATERIAL,
-        // IMPORT_MUSIC, IMPORT_SOUND, NEW_SCRIPT, SCRIPT_ERRORS, ATTACH_SCRIPT, CREATE_PREFAB, UNSAVED_CHANGES,
+        // IMPORT_MUSIC, IMPORT_SOUND, NEW_SCRIPT, SCRIPT_ERRORS, ATTACH_SCRIPT, WHICH_SCRIPT, COPY_SCRIPT,
+        // CREATE_PREFAB, UNSAVED_CHANGES,
         // STOP_EXPORT, ABOUT, UNDO_HISTORY, MESSAGE (draw_dialogs asserts the count).
-        constexpr std::array<dialog_text, 18> DIALOGS = {{
+        constexpr std::array<dialog_text, 20> DIALOGS = {{
             {},
             {.key = "open_project", .title = "Open project"},
             {.key = "new_project", .title = "New project"},
@@ -107,6 +108,8 @@ namespace conjure::editor::ui {
             {.key = "new_script", .title = "New script"},
             {.key = "script_errors", .title = "Script errors"},
             {.key = "attach_script", .title = "Attach script"},
+            {.key = "which_script", .title = "Which script?"},
+            {.key = "copy_script", .title = "Copy this script into the project?"},
             {.key = "create_prefab", .title = "Create prefab"},
             {.key = "unsaved_changes", .title = "Unsaved changes"},
             {.key = "stop_export", .title = "Export running"},
@@ -1535,6 +1538,10 @@ namespace conjure::editor::ui {
                 break;
             case dialog_kind::ATTACH_SCRIPT:
                 close = draw_attach_script_dialog(context, dialog);
+                break;
+            case dialog_kind::WHICH_SCRIPT:
+            case dialog_kind::COPY_SCRIPT:
+                close = draw_locate_dialog(context, dialog);
                 break;
             case dialog_kind::CREATE_PREFAB:
                 close = draw_create_prefab_dialog(context, dialog, appearing);

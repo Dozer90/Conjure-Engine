@@ -254,6 +254,15 @@ namespace conjure::editor::support {
     [[nodiscard]] core::json::document batch_args(std::span<const command_inverse> children, std::string_view label);
 
     /// <summary>
+    /// Applies the sets of component.set_many as one edit, with its validation, rollback and inverse. A command
+    /// that derives its own sets from the scene can use the same path without dispatching a nested batch.
+    /// </summary>
+    [[nodiscard]] core::result<command_outcome> set_component_values(
+      command_invocation &invocation,
+      const core::json::value &sets
+    );
+
+    /// <summary>
     /// Applies an entity.restore inverse made by restore_inverse() (rollback inside a handler, before any
     /// response leaves).
     /// </summary>

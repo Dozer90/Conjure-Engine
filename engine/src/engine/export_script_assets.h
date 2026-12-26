@@ -1,9 +1,12 @@
 #pragma once
 
+#include "conjure/engine/project_scripts.h"
+
 #include "conjure/assets/asset_types.h"
 #include "conjure/core/result.h"
+#include "conjure/core/types.h"
 
-#include <cstddef>
+#include <filesystem>
 #include <map>
 #include <span>
 #include <string>
@@ -25,7 +28,7 @@ namespace conjure::engine::detail {
     /// </summary>
     struct script_asset_value {
         std::string entity = {};    // the entity's name; empty when it has none
-        std::string script = {};    // the script's class; empty when it was not loaded as the scene was imported
+        std::string script = {};    // the stored class name, empty for an old entry with only a hash
         std::string field = {};     // the script's own field, also for a value inside a list
         assets::asset_id id = {};   // null for a path
         std::string path = {};      // "scheme://path" as it was typed; empty for an id
@@ -33,16 +36,16 @@ namespace conjure::engine::detail {
         [[nodiscard]] bool operator==(const script_asset_value &) const = default;
     };
 
-    /// <summary>
-    /// Every value of a script field in a cooked scene or prefab that reads as an asset id or has the form
-    /// "scheme://path", in file order: single values, list elements and anything nested in either. The declared types
-    /// of the fields are not asked, since the scripts may not be compiled or loaded when a project is exported, so a
-    /// text that is spelled like an id is one, and a web address is among the paths. Fields marked as entity references
-    /// and the null id are left out. Fails when the payload is not JSON.
-    /// </summary>
-    [[nodiscard]] core::result<std::vector<script_asset_value>> read_script_asset_values(
-      std::span<const std::byte> payload
-    );
+    struct script_reference {
+        std::string entity = {};
+        std::string name = {};
+        u64 hash = 0;
+    };
+
+    struct script_document {
+        std::vector<script_asset_value> values = {};
+        std::vector<script_reference> entries = {};    // even those that have no fields
+    };
 
     /// <summary>
     /// The part of the cook's extendRoots that follows script fields: called with each stable closure, it returns the
@@ -55,7 +58,8 @@ namespace conjure::engine::detail {
             const assets::asset_cache *mCache = nullptr;
             // What each document read so far holds. A cook imports a source at most once, and before it asks, so a
             // document's blob does not change between two calls.
-            std::map<assets::asset_id, std::vector<script_asset_value>> mRead = {};
+            std::map<assets::asset_id, script_document> mRead = {};
+            std::vector<assets::asset_id> mScriptDocuments = {};    // only the last closure
             std::vector<std::string> mWarnings = {};
             std::map<assets::asset_id, std::vector<std::string>> mUsers = {};
 
@@ -69,6 +73,16 @@ namespace conjure::engine::detail {
             /// database is no asset path. Fails when a cooked document cannot be read.
             /// </summary>
             [[nodiscard]] core::result<std::vector<assets::asset_id>> extend(std::span<const assets::asset_id> closure);
+
+            /// <summary>
+            /// Adds one warning per missing script entry of the last closure, naming the file, object and class.
+            /// </summary>
+            void warn_missing_scripts(
+              const std::filesystem::path &projectRoot,
+              std::span<const project_script> scripts,
+              std::span<const u64> loadedClasses,
+              std::vector<std::string> &warnings
+            ) const;
 
             /// <summary>
             /// One warning for each document and each id or path in it that names no asset, from the last extend().

@@ -1,6 +1,8 @@
 #include "conjure/editor/ui/editor_workspace.h"
 
+#include "editor/core/commands/script_files.h"
 #include "editor/core/script_build.h"
+#include "editor/core/script_source.h"
 #include "editor/core/script_move.h"
 #include "editor/ui/display_text.h"
 #include "editor/ui/ui_common.h"
@@ -11,10 +13,12 @@
 #include "conjure/editor/log_category.h"
 #include "conjure/editor/play_controller.h"
 #include "conjure/editor/selection_set.h"
+#include "conjure/editor/ui/panels/inspector_panel.h"
 
 #include "conjure/assets/asset_database.h"
 #include "conjure/core/json/value.h"
 #include "conjure/core/log.h"
+#include "conjure/core/native_path.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/core/uuid.h"
 #include "conjure/engine/project.h"
@@ -33,6 +37,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -53,6 +58,8 @@
 // docs/design/04b_editor_widget_kit.md 3.16.7).
 
 namespace conjure::editor::ui {
+
+    namespace script_files = conjure::editor::support;
 
     namespace {
         // Compile scripts is drawn only in a build with the scripting module: without it script.compile can only
@@ -382,6 +389,224 @@ namespace conjure::editor::ui {
         mScriptClasses = listed_classes(listed.value().root());
     }
 
+    /*-----------------------------------------------------------------------*/
+    // Missing Script
+
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    namespace {
+        /// <summary>
+        /// Read the selected file together with its possible base classes. The picker can beat the asset watcher.
+        /// Without a picker offer the scripts in the project, including ones only the loaded build knows about.
+        /// </summary>
+        [[nodiscard]] core::result<std::vector<std::string>> locate_choices(
+          editor_context &context,
+          const std::filesystem::path &picked
+        ) {
+            if (picked.empty()) {
+                CONJURE_TRY_ASSIGN(const auto listed, support::run_command(
+                  context, "script.list", core::json::document::object()
+                ));
+                std::vector<std::string> names = listed_classes(listed.root());
+                // A build from before the loss can still be loaded. It offers no file to repair the entry with.
+                if (script_build *scripts = context.scripts(); scripts != nullptr) {
+                    std::erase_if(names, [scripts](const std::string &name) {
+                        const script_section &section = scripts->section(scripting::script_name_hash(name), name);
+                        return section.state == engine::script_section_state::MISSING;
+                    });
+                }
+                return names;
+            }
+            CONJURE_TRY_ASSIGN(const auto project, script_files::require_script_project(context));
+            CONJURE_TRY_ASSIGN(const auto text, script_files::read_file_if_there(picked));
+            if (!text.has_value()) {
+                return core::error(core::error_code::IO_FAILURE, "The selected file has gone. Try Locate again.");
+            }
+            std::vector<csharp::source_file> files = {};
+            for (const engine::project_script &script : project.scripts()) {
+                std::error_code error = {};
+                if (!std::filesystem::equivalent(core::native_path(script.file), core::native_path(picked), error)) {
+                    files.push_back(csharp::read_project_source(script));
+                }
+            }
+            files.push_back(csharp::read_source(*text));
+            csharp::find_script_classes(files);
+            std::vector<std::string> choices = {};
+            for (const csharp::class_declaration &type : files.back().classes) {
+                const u64 hash = scripting::script_name_hash(type.fullName);
+                const bool known = !type.baseNames.empty() && context.scripts() != nullptr &&
+                  context.scripts()->class_info(hash) != nullptr;
+                if (!type.isFileLocal && !type.isGeneric && !type.isAbstract && (type.isScript || known)) {
+                    choices.push_back(type.fullName);
+                }
+            }
+            std::ranges::sort(choices);
+            choices.erase(std::unique(choices.begin(), choices.end()), choices.end());
+            return choices;
+        }
+
+        [[nodiscard]] bool in_script_folder(const std::filesystem::path &file, const std::filesystem::path &folder) {
+            std::error_code error = {};
+            const std::filesystem::path parent = core::canonical_path(folder, error);
+            if (error) {
+                return false;
+            }
+            const std::filesystem::path relative = file.lexically_relative(parent);
+            return !relative.empty() && !relative.has_root_path() && *relative.begin() != "..";
+        }
+    }
+
+    void editor_workspace::start_locate(editor_context &context, u64 hash) {
+        script_build *scripts = context.scripts();
+        if (scripts == nullptr || context.project() == nullptr) {
+            return;
+        }
+        const script_section &lost = scripts->section(hash, {});
+        if (lost.state != engine::script_section_state::MISSING) {
+            return;
+        }
+        mLocate = {.scene = context.scene_generation(), .hash = hash, .name = lost.name};
+        const engine::project &project = *context.project();
+        const std::filesystem::path assets = project.assets_directory();
+        const kit::path_picker &picker = kit::require_kit().picker();
+        if (picker.pick && picker.unavailable.empty()) {
+            const std::filesystem::path previous = lost.lastFile.parent_path();
+            std::error_code error = {};
+            const bool exists = !previous.empty() && std::filesystem::is_directory(core::native_path(previous), error);
+            const std::string folder = support::utf8_from_path(exists ? previous : assets);
+            const std::optional<std::string> chosen = picker.pick({
+              .kind = kit::path_kind::OPEN_FILE, .filterName = "C# scripts", .extensions = "cs", .folder = folder,
+            });
+            if (!chosen.has_value()) {
+                return;
+            }
+            mLocate.picked = core::canonical_path(support::path_from_utf8(*chosen), error);
+            if (error || !core::str::iends_with(support::utf8_from_path(mLocate.picked), ".cs") ||
+                !std::filesystem::is_regular_file(core::native_path(mLocate.picked), error)) {
+                show_message("Choose a C# script file ending in .cs.");
+                return;
+            }
+            if (!in_script_folder(mLocate.picked, assets)) {
+                if (in_script_folder(mLocate.picked, engine::old_scripts_folder(project.root_directory()))) {
+                    context.look_for_old_scripts();
+                    return;
+                }
+                const std::filesystem::path destination = previous.empty() ? engine::default_scripts_folder(assets) :
+                  previous;
+                mLocate.target = destination / mLocate.picked.filename();
+                const std::string relative = support::utf8_from_path(
+                  mLocate.target.lexically_relative(project.root_directory())
+                );
+                mLocate.question = std::format(
+                  "{} isn't in the assets folder. Conjure copies it to {} and leaves the original where it is.",
+                  support::utf8_from_path(mLocate.picked.filename()),
+                  relative
+                );
+            }
+        }
+
+        auto choices = locate_choices(context, mLocate.picked);
+        if (!choices.has_value()) {
+            show_message(std::string(choices.get_error().message()));
+            return;
+        }
+        mScriptClasses = std::move(choices).value();
+        if (mScriptClasses.empty() && !mLocate.picked.empty()) {
+            show_message(std::format(
+              "{} holds no script. A script is a class that derives from ScriptBehaviour.",
+              support::utf8_from_path(mLocate.picked.filename())
+            ));
+            return;
+        }
+        const auto same = std::ranges::find(mScriptClasses, mLocate.name);
+        mScriptChoice = same == mScriptClasses.end() ? 0 : static_cast<usize>(same - mScriptClasses.begin());
+        if (mScriptClasses.size() != 1 || mLocate.picked.empty()) {
+            open_dialog(context, dialog_kind::WHICH_SCRIPT);
+        } else {
+            finish_locate(context, false);
+        }
+    }
+
+    void editor_workspace::finish_locate(editor_context &context, bool confirmed) {
+        if (!context.has_scene() || context.scene_generation() != mLocate.scene || !context.play().is_editing()) {
+            show_message("The scene changed or Play started. Stop the game and try Locate again.");
+            return;
+        }
+        const bool copying = !mLocate.target.empty();
+        if (copying && !confirmed) {
+            open_dialog(context, dialog_kind::COPY_SCRIPT);
+            return;
+        }
+        const std::string &chosen = mScriptClasses[mScriptChoice];
+        if (!copying) {
+            const auto current = locate_choices(context, mLocate.picked);
+            if (!current.has_value() || std::ranges::find(current.value(), chosen) == current.value().end()) {
+                show_message(std::format("{} is no longer there. Try Locate again.", chosen));
+                return;
+            }
+        }
+        const core::result<void> linked = script_files::locate_script(
+          context,
+          mLocate.hash,
+          mLocate.name,
+          chosen,
+          copying ? mLocate.picked : std::filesystem::path(),
+          mLocate.target
+        );
+        if (!linked.has_value()) {
+            show_message(std::string(linked.get_error().message()));
+            return;
+        }
+        start_script_compile(context);
+    }
+#endif
+
+    bool editor_workspace::draw_locate_dialog(editor_context &context, kit::modal_dialog &dialog) {
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+        const bool copying = mDialog == dialog_kind::COPY_SCRIPT;
+        if (copying) {
+            support::paragraph(mLocate.question, kit::type_role::BODY, kit::colour_token::BODY_TEXT);
+        } else if (mScriptClasses.empty()) {
+            support::hint_line("There are no scripts in this project.");
+        } else {
+            const kit::token_set &tokens = kit::require_kit().tokens();
+            const usize rows = std::min(mScriptClasses.size(), MAX_MOVE_ROWS);
+            const f32 height = tokens.px(kit::metric::ROW) * static_cast<f32>(rows);
+            const f32 width = kit::dialog_body_span_of(support::DIALOG_WIDTH).least;
+            kit::tree_view list("choices", {.rows = mScriptClasses.size(), .size = math::vec2(width, height)});
+            if (dialog.appearing()) {
+                list.reveal(mScriptChoice);
+            }
+            while (list.step()) {
+                for (usize index = list.first(); index < list.last(); ++index) {
+                    list.row(index, {
+                      .name = mScriptClasses[index],
+                      .drops = kit::tree_drop_flags::NONE,
+                      .selected = index == mScriptChoice,
+                      .draggable = false,
+                    });
+                }
+            }
+            if (list.events().select.has_value() && list.events().select->row < mScriptClasses.size()) {
+                mScriptChoice = list.events().select->row;
+            }
+        }
+        const kit::dialog_choice choice = dialog.buttons({
+          .confirm = copying ? "Copy" : "Locate",
+          .cancel = "Cancel",
+          .confirmEnabled = !mScriptClasses.empty(),
+        });
+        if (choice == kit::dialog_choice::CONFIRM && !mScriptClasses.empty()) {
+            finish_locate(context, copying);
+            return true;
+        }
+        return choice == kit::dialog_choice::CANCEL;
+#else
+        (void) context;
+        (void) dialog;
+        return true;
+#endif
+    }
+
     void editor_workspace::start_script_compile(editor_context &context) {
         if (mCompileRequest == nullptr) {
             mCompileRequest = std::make_unique<support::tracked_command>();
@@ -441,6 +666,15 @@ namespace conjure::editor::ui {
             assets_importing() || kit::any_popup_open()) {
             return;
         }
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+        if (auto *inspector = dynamic_cast<inspector_panel *>(find_panel("inspector")); inspector != nullptr) {
+            const u64 hash = inspector->take_locate_request();
+            if (hash != 0 && context.has_scene() && context.play().is_editing()) {
+                start_locate(context, hash);
+                return;
+            }
+        }
+#endif
         if (!mScriptMessageWaiting.empty()) {
             show_message(std::exchange(mScriptMessageWaiting, std::string()));
             return;

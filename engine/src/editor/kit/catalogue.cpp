@@ -643,7 +643,7 @@ namespace conjure::editor::kit {
             {"persistScope", STRING, "", {}, FIXED, "Keeps dragged widths per user under this scope; empty: none."},
         }};
 
-        constexpr std::array<prop_desc, 10> PROPERTY_SECTION_PROPS = {{
+        constexpr std::array<prop_desc, 12> PROPERTY_SECTION_PROPS = {{
             {"title", STRING, "", {}, BOUND, "The header's title."},
             {"icon", ICON, "", {}, FIXED, "An icon before the title."},
             {"tag", STRING, "", {}, BOUND, "A mono tag at the header's end."},
@@ -655,6 +655,8 @@ namespace conjure::editor::kit {
             {"changeLabel", STRING, "", {}, FIXED, "The change dot's tooltip."},
             {"defaultOpen", BOOL, "true", {}, FIXED, "The open state of a section never toggled."},
             {"widthKey", STRING, "", {}, FIXED, "What keeps its label width in a resizable grid; empty: its key."},
+            {"hint", STRING, "", {}, BOUND, "The header's tooltip, including over the tag."},
+            {"keepTitle", BOOL, "false", {}, FIXED, "Cut the tag first to leave the title at least half the space."},
         }};
 
         constexpr std::array<event_desc, 3> SECTION_EVENTS = {{

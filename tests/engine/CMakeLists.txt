@@ -52,6 +52,7 @@ set(CONJURE_ENGINE_TEST_SOURCES
     test_phase_order.cpp
     test_project.cpp
     test_project_scripts.cpp
+    test_script_source.cpp
     test_render_failure.cpp
     test_render_transform.cpp
     test_rhi_subsystem.cpp

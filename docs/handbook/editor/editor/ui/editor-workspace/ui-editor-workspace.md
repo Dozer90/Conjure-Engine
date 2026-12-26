@@ -73,6 +73,7 @@ class CONJURE_API editor_workspace
 <tr><td>private</td><td><code class="signature">m<wbr>Layout<wbr>Loaded</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Layout<wbr>Reset<wbr>Requested</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Layout<wbr>Save<wbr>Failed</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mLocate</code></td><td><code class="signature"><a href="ui-editor-workspace-script-location.html">script_location</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mMessage</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Module<wbr>Consumer</code></td><td><code class="signature"><span class="k">const</span> <a href="../../editor-module-consumer/editor-module-consumer.html">editor_<wbr>module_<wbr>consumer</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Module<wbr>Panels<wbr>Changed</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
@@ -570,6 +571,12 @@ class CONJURE_API editor_workspace
 
 <p>The dialog of an action that waits for the imports the start put off, with its Cancel.</p>
 
+#### `draw_locate_dialog` {#function-draw-locate-dialog}
+
+<div class="function-declaration" id="function-draw-locate-dialog-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> draw_locate_dialog(
+    <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <a href="../../kit/popups/kit-modal-dialog.html">kit::modal_dialog</a> &amp;dialog);</code></pre></div>
+
 #### `draw_menu_bar` {#function-draw-menu-bar}
 
 <div class="function-declaration" id="function-draw-menu-bar-1"><pre><code><span class="k">void</span> draw_menu_bar(
@@ -661,6 +668,12 @@ class CONJURE_API editor_workspace
 #### `ensure_settings_handler` {#function-ensure-settings-handler}
 
 <div class="function-declaration" id="function-ensure-settings-handler-1"><pre><code><span class="k">void</span> ensure_settings_handler();</code></pre></div>
+
+#### `finish_locate` {#function-finish-locate}
+
+<div class="function-declaration" id="function-finish-locate-1"><pre><code><span class="k">void</span> finish_locate(
+    <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <span class="k">bool</span> confirmed);</code></pre></div>
 
 #### `focus_next_window` {#function-focus-next-window}
 
@@ -786,6 +799,12 @@ class CONJURE_API editor_workspace
 
 <div class="function-declaration" id="function-show-message-1"><pre><code><span class="k">void</span> show_message(
     std::string message);</code></pre></div>
+
+#### `start_locate` {#function-start-locate}
+
+<div class="function-declaration" id="function-start-locate-1"><pre><code><span class="k">void</span> start_locate(
+    <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <a href="../../../../engine/core/types.html#symbol-u64">u64</a> hash);</code></pre></div>
 
 #### `start_script_compile` {#function-start-script-compile}
 

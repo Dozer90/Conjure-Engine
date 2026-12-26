@@ -60,6 +60,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -707,10 +708,12 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         REQUIRE(section_of(SPRITE) != nullptr);
         CHECK(text_of(*section_of(SPRITE)) == "Sprite");
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
-        // A class the runtime does not know gives no title: the component's own.
+        // A lost class has its own warning and names the class on the header.
         REQUIRE(section_of(SCRIPT_SECTION) != nullptr);
-        CHECK(text_of(*section_of(SCRIPT_SECTION)) == "Script");
-        CHECK(inside(kit::widget_kind::LABEL, section_of(SCRIPT_SECTION)->bounds) == nullptr);
+        CHECK(text_of(*section_of(SCRIPT_SECTION)) == "Missing Script");
+        const kit::record_item *lost = inside(kit::widget_kind::LABEL, section_of(SCRIPT_SECTION)->bounds);
+        REQUIRE(lost != nullptr);
+        CHECK(text_of(*lost) == "Game.Thing");
         // A known one is titled by its class's own name, its namespace the tag.
         const kit::record_item *tuned = section_of("conjure.scripting.script_component[1]");
         REQUIRE(tuned != nullptr);
@@ -2302,7 +2305,7 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         const std::vector<std::string> listed = {"Title", "TurnDegreesPerSecond", "Width"};
         CHECK(script_row_names(SCRIPT_SECTION) == listed);
         CHECK_FALSE(label_shown("No fields."));
-        CHECK_FALSE(label_shown("Not in the loaded build."));
+        CHECK_FALSE(label_shown("Not compiled yet"));
         CHECK(text_of(number_in(SCRIPT_SECTION, "/scripts/0/fields/TurnDegreesPerSecond", 0)) == "90");
         CHECK(text_of(number_in(SCRIPT_SECTION, "/scripts/0/fields/Width", 0)) == "2.5");
         // Listing them is not an edit: the entity still holds none of them.
@@ -2397,8 +2400,9 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         draw(editor, panel, scope);
         draw(editor, panel, scope);
         CHECK(script_row_names(SCRIPT_SECTION) == std::vector<std::string>{"speed"});
-        CHECK(label_shown("Not in the loaded build."));
-        CHECK(label_shown("Choose Assets > Compile scripts."));
+        REQUIRE(section_of(SCRIPT_SECTION) != nullptr);
+        CHECK(text_of(*section_of(SCRIPT_SECTION)) == "Missing Script");
+        CHECK(label_shown("Game.Gone"));
         CHECK_FALSE(label_shown("No fields."));
         // Compiled: its fields are there and the note is gone.
         load_script_classes(editor, {declared_class("Game.Gone", {
@@ -2408,19 +2412,30 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         draw(editor, panel, scope);
         draw(editor, panel, scope);
         CHECK(script_row_names(SCRIPT_SECTION) == std::vector<std::string>{"count", "speed"});
-        CHECK_FALSE(label_shown("Not in the loaded build."));
-        // Without a script runtime, compiling would not help.
+        CHECK(text_of(*section_of(SCRIPT_SECTION)) == "Gone");
+        CHECK_FALSE(label_shown("Not compiled yet"));
+        // Shutdown also drops the class. No file ever declared it.
         editor.context().scripting()->shutdown();
         draw(editor, panel, scope);
         draw(editor, panel, scope);
-        CHECK(label_shown("Scripting is unavailable."));
-        CHECK_FALSE(label_shown("Not in the loaded build."));
-        CHECK_FALSE(label_shown("Choose Assets > Compile scripts."));
+        REQUIRE(section_of(SCRIPT_SECTION) != nullptr);
+        CHECK(text_of(*section_of(SCRIPT_SECTION)) == "Missing Script");
+        CHECK_FALSE(label_shown("Not compiled yet"));
     }
 
     TEST_CASE("regression - #424 an editor without .NET says that scripting is unavailable, not to compile") {
         engine::engine_config config = {};
-        editor_test::headless_editor editor = {};
+        editor_test::headless_editor_options options = {};
+        SUBCASE("the class has no file either") {}
+        SUBCASE("the script is in assets") {
+            options.beforeStart = [](const std::filesystem::path &project) {
+                editor_test::write_file_with_folders(
+                  project / "assets" / "Mover.cs",
+                  "namespace Game; public class Mover : Conjure.ScriptBehaviour {}"
+                );
+            };
+        }
+        editor_test::headless_editor editor(options);
         const std::string guid = editor.create_entity("Scripted");
         (void) editor.ok("script.attach", core::json::object({
           {"entity", guid},
@@ -2441,12 +2456,230 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         editor_test::ui_kit uiKit;
         draw(editor, panel, scope);
         draw(editor, panel, scope);
-        CHECK(label_shown("Scripting is unavailable."));
-        CHECK_FALSE(label_shown("Not in the loaded build."));
-        CHECK_FALSE(label_shown("Choose Assets > Compile scripts."));
+        CHECK_FALSE(label_shown("Not compiled yet"));
         CHECK(script_row_names(SCRIPT_SECTION) == std::vector<std::string>{"speed"});
         REQUIRE(section_of(SCRIPT_SECTION) != nullptr);
-        CHECK(text_of(*section_of(SCRIPT_SECTION)) == "Script");
+        if (options.beforeStart) {
+            CHECK(label_shown("Scripts can't run:"));
+            CHECK(label_shown("no .NET found"));
+            CHECK(text_of(*section_of(SCRIPT_SECTION)) == "Mover");
+        } else {
+            CHECK(text_of(*section_of(SCRIPT_SECTION)) == "Missing Script");
+            CHECK(label_shown("Game.Mover"));
+        }
+    }
+
+    TEST_CASE("inspector_panel - #424 a script moved out while closed shows its lost class and disabled values") {
+        const testing::temp_directory project("lost_script");
+        const std::filesystem::path file = project.path() / "assets" / "enemies" / "Swing.cs";
+        editor_test::headless_editor_options options = {};
+        options.projectFolder = [&project](const testing::temp_directory &) { return project.path(); };
+        options.compileScripts = true;
+        options.beforeStart = [&file](const std::filesystem::path &root) {
+            editor_test::write_file_with_folders(
+              file,
+              "namespace Game; public class Swing : Conjure.ScriptBehaviour {}"
+            );
+            editor_test::write_script_build(
+              root,
+              R"({"classes":[{"name":"Game.Swing","fields":[{"name":"Speed","kind":"INT32","default":2},)"
+              R"({"name":"Spin","kind":"INT32","default":7},)"
+              R"({"name":"Secret","kind":"INT32","default":1,"meta":{"hidden":true}}]}]})"
+            );
+        };
+        std::string guid = {};
+        {
+            editor_test::headless_editor first(options);
+            REQUIRE(first.context().scripting()->classes().find("Game.Swing") != nullptr);
+            guid = first.create_entity("Swing");
+            (void) first.ok("script.attach", core::json::object({
+              {"entity", guid},
+              {"className", "Game.Swing"},
+              {"fields", core::json::object({{"Speed", 6}, {"Secret", 3}})},
+            }));
+            (void) first.ok("scene.save");
+        }
+        bool moved = false;
+        SUBCASE("gone") {
+            std::error_code error = {};
+            std::filesystem::rename(file, project.path() / "Swing.cs", error);
+            REQUIRE_FALSE(error);
+            moved = true;
+        }
+        SUBCASE("still there, awaiting a build") {
+            editor_test::write_file_with_folders(
+              file,
+              "namespace Game; public class Swing : Conjure.ScriptBehaviour {"
+            );
+        }
+        options.beforeStart = {};
+        options.withScene = false;
+        options.extraProjectJson = R"("startup_scene": "scenes/test.scene.json")";
+        editor_test::headless_editor editor(options);
+        REQUIRE(editor.context().scripting()->classes().find("Game.Swing") == nullptr);
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        REQUIRE(section_of(SCRIPT_SECTION) != nullptr);
+        CHECK(own_fields(editor, guid).root()["Secret"].as_i64() == 3);
+        if (!moved) {
+            CHECK(text_of(*section_of(SCRIPT_SECTION)) == "Swing");
+            CHECK(script_row_names(SCRIPT_SECTION) == std::vector<std::string>{"Speed", "Spin"});
+            CHECK(text_of(number_in(SCRIPT_SECTION, "/scripts/0/fields/Spin", 0)) == "7");
+            CHECK(label_shown("Not compiled yet"));
+            CHECK(record().find(inspector_panel::LOCATE_SCRIPT_KEY) == nullptr);
+            return;
+        }
+        CHECK(text_of(*section_of(SCRIPT_SECTION)) == "Missing Script");
+        CHECK(label_shown("Game.Swing"));
+        CHECK(script_row_names(SCRIPT_SECTION) == std::vector<std::string>{"Speed"});
+        editor.pump(2);
+        const std::vector<std::string> warnings = editor.log().messages(core::log_level::WARN);
+        CHECK(std::ranges::count_if(warnings, [](const std::string &line) {
+            return line.find("Missing Script: Game.Swing on 'Swing'") != std::string::npos;
+        }) == 1);
+        const kit::record_item &speed = number_in(SCRIPT_SECTION, "/scripts/0/fields/Speed", 0);
+        CHECK(text_of(speed) == "6");
+        CHECK(speed.has(kit::item_state_flags::DISABLED));
+        const kit::record_item &locate = CONJURE_REQUIRE_NOT_NULL(record().find(inspector_panel::LOCATE_SCRIPT_KEY));
+        const kit::record_item &remove = CONJURE_REQUIRE_NOT_NULL(record().find(inspector_panel::REMOVE_SCRIPT_KEY));
+        CHECK(text_of(locate) == "Locate");
+        CHECK(text_of(remove) == "Remove");
+        CHECK(locate.bounds.max.y < speed.bounds.min.y);
+        CHECK_FALSE(remove.has(kit::item_state_flags::DISABLED));
+        activate(editor, panel, scope, locate.id);
+        CHECK(panel.take_locate_request() == scripting::script_name_hash("Game.Swing"));
+        CHECK(panel.take_locate_request() == 0);
+        right_click(editor, panel, scope, centre_of(*section_of(SCRIPT_SECTION)));
+        const kit::record_item &open = CONJURE_REQUIRE_NOT_NULL(menu_item(inspector_panel::OPEN_SCRIPT_ITEM));
+        CHECK(open.has(kit::item_state_flags::DISABLED));
+    }
+
+    TEST_CASE("inspector_panel - #424 a folded script opens when lost and both actions fit at each scale") {
+        const std::array<std::filesystem::path, 1> folders = {editor_test::bundled_font_folder()};
+        editor_test::headless_editor editor = {};
+        register_script_class(editor, "Game.Swing", {"speed"});
+        const std::string guid = editor.create_entity("Scripted");
+        (void) editor.ok("script.attach", core::json::object({{"entity", guid}, {"className", "Game.Swing"}}));
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(math::vec2(900.0f, 2000.0f));
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        const u32 folded = CONJURE_REQUIRE_NOT_NULL(section_of(SCRIPT_SECTION)).id;
+        REQUIRE_FALSE(script_row_names(SCRIPT_SECTION).empty());
+        activate(editor, panel, scope, folded);
+        REQUIRE(script_row_names(SCRIPT_SECTION).empty());
+        load_script_classes(editor, {});
+        REQUIRE(uiKit.kit().applied_theme().has_value());
+        const theme applied = *uiKit.kit().applied_theme();
+        for (const f32 scale : {1.0f, 1.25f, 1.5f, 1.75f, 2.0f}) {
+            CAPTURE(scale);
+            uiKit.kit().apply_theme(applied, scale);
+            CONJURE_REQUIRE_OK(uiKit.kit().type().try_rebuild(applied, scale, folders));
+            uiKit.kit().set_metrics(nullptr);
+            for (int frame = 0; frame < 3; ++frame) {
+                draw(editor, panel, scope, ImVec2(340.0f * scale, PANEL_SIZE.y));
+            }
+            const kit::record_item &header = CONJURE_REQUIRE_NOT_NULL(section_of(SCRIPT_SECTION));
+            CHECK(header.id != folded);
+            const auto &locate = CONJURE_REQUIRE_NOT_NULL(record().find(inspector_panel::LOCATE_SCRIPT_KEY));
+            const auto &remove = CONJURE_REQUIRE_NOT_NULL(record().find(inspector_panel::REMOVE_SCRIPT_KEY));
+            CHECK(locate.bounds.min.y == remove.bounds.min.y);
+            CHECK(locate.bounds.max.x < remove.bounds.min.x);
+            CHECK(locate.bounds.min.x >= header.bounds.min.x);
+            CHECK(remove.bounds.max.x <= header.bounds.max.x);
+            for (const kit::record_item *action : {&locate, &remove}) {
+                const kit::button_props props = {.label = text_of(*action), .height = kit::control_height::SMALL};
+                CHECK(kit::measure(props, uiKit.kit().metrics(), uiKit.kit().tokens()).x <= action->bounds.width());
+            }
+        }
+    }
+
+    TEST_CASE("inspector_panel - #424 Remove takes just the middle of three identical missing classes") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Scripted");
+        for (const i32 speed : {1, 2, 3}) {
+            (void) editor.ok("script.attach", core::json::object({
+              {"entity", guid}, {"className", "Game.Swing"}, {"fields", core::json::object({{"speed", speed}})},
+            }));
+        }
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        constexpr std::string_view SECOND = "conjure.scripting.script_component[1]";
+        const auto &remove = CONJURE_REQUIRE_NOT_NULL(
+          in_section(SECOND, kit::widget_kind::BUTTON, inspector_panel::REMOVE_SCRIPT_KEY)
+        );
+        const usize entries = editor.context().undo().size();
+        activate(editor, panel, scope, remove.id);
+        REQUIRE(editor.context().undo().size() == entries + 1);
+        CHECK(own_fields(editor, guid, 0).root()["speed"].as_i64() == 1);
+        CHECK(own_fields(editor, guid, 1).root()["speed"].as_i64() == 3);
+        CHECK(section_of("conjure.scripting.script_component[2]") == nullptr);
+        (void) editor.ok("history.undo");
+        CHECK(own_fields(editor, guid, 1).root()["speed"].as_i64() == 2);
+        CHECK(own_fields(editor, guid, 2).root()["speed"].as_i64() == 3);
+    }
+
+    TEST_CASE("inspector_panel - #424 removing the last missing script removes its component until Undo") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Scripted");
+        (void) editor.ok("script.attach", core::json::object({
+          {"entity", guid}, {"className", "Game.Swing"}, {"fields", core::json::object({{"speed", 7}})},
+        }));
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        const auto &remove = CONJURE_REQUIRE_NOT_NULL(record().find(inspector_panel::REMOVE_SCRIPT_KEY));
+        activate(editor, panel, scope, remove.id);
+        CHECK_FALSE(has_component(editor, guid, SCRIPT));
+        (void) editor.ok("history.undo");
+        REQUIRE(has_component(editor, guid, SCRIPT));
+        CHECK(own_fields(editor, guid).root()["speed"].as_i64() == 7);
+    }
+
+    TEST_CASE("inspector_panel - #424 Locate and Remove are disabled in Play and pause") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Scripted");
+        (void) editor.ok("script.attach", core::json::object({{"entity", guid}, {"className", "Game.Swing"}}));
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        (void) editor.ok("play.start");
+        SUBCASE("playing") {}
+        SUBCASE("paused") {
+            (void) editor.ok("play.pause");
+        }
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        for (const std::string_view key : {inspector_panel::LOCATE_SCRIPT_KEY, inspector_panel::REMOVE_SCRIPT_KEY}) {
+            const auto &action = CONJURE_REQUIRE_NOT_NULL(record().find(key));
+            CHECK(action.has(kit::item_state_flags::DISABLED));
+            activate(editor, panel, scope, action.id);
+        }
+        CHECK(panel.take_locate_request() == 0);
+        REQUIRE(has_component(editor, guid, SCRIPT));
+        right_click(editor, panel, scope, centre_of(*section_of(SCRIPT_SECTION)));
+        const auto &remove = CONJURE_REQUIRE_NOT_NULL(menu_item(inspector_panel::REMOVE_ITEM));
+        CHECK(remove.has(kit::item_state_flags::DISABLED));
+        (void) editor.ok("play.stop");
     }
 
     TEST_CASE("inspector_panel - No fields. is what a script without a field to list says") {

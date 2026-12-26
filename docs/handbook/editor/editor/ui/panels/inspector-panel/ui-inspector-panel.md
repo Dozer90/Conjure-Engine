@@ -64,6 +64,7 @@ class CONJURE_API inspector_panel final : public editor_panel
 <tr><td>public</td><td><code class="signature">GRID_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"inspector"</span></code></td><td>The kit keys of the panel&#x27;s parts, as the frame record lists them: the grid (its id scope holds every section, keyed by its component&#x27;s registered name, a script entry by <code>section_key()</code>), the entity block and its controls, the settings button and its menu, the Entity section and its Layer and Guid rows (the entity&#x27;s own components in Advanced are groups keyed by their registered names), a section&#x27;s context menu (in the section&#x27;s id scope) and Add component with its menu and filter. A field&#x27;s row is keyed by its JSON pointer in its component (&quot;/position&quot;).</td></tr>
 <tr><td>public</td><td><code class="signature">GUID_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"guid"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">LAYER_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"layer"</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">LOCATE_<wbr>SCRIPT_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"locate_script"</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Add<wbr>Component<wbr>Filter</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mAdvanced</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mApply</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../inspector-panel.html">support::<wbr>tracked_<wbr>command</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
@@ -77,6 +78,7 @@ class CONJURE_API inspector_panel final : public editor_panel
 <tr><td>private</td><td><code class="signature">mDrawers</code></td><td><code class="signature"><span class="k">const</span> <a href="../../property-drawer/ui-property-drawer-registry.html">property_<wbr>drawer_<wbr>registry</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Fields<wbr>Marked</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFilterFocus</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Locate<wbr>Request</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Marker<wbr>Entity</code></td><td><code class="signature"><a href="../../../../../engine/core/uuid/uuid.html">core::uuid</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mMarkerFrame</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mMarkerReads</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
@@ -98,6 +100,7 @@ class CONJURE_API inspector_panel final : public editor_panel
 <tr><td>public</td><td><code class="signature">OVERRIDE_<wbr>RECOUNT_<wbr>FRAMES</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> <a href="../../../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">15</span></code></td><td>While playing, the prefab banner counts its instance&#x27;s overrides at most once per this many simulated frames (about a quarter of a second at 60 fixed updates a second): the game moves values without a command, and the count&#x27;s diff reads every entity of the instance and its asset.</td></tr>
 <tr><td>public</td><td><code class="signature">PIN_<wbr>WITH_<wbr>CHILDREN_<wbr>ITEM</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"Pin with children"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">REMOVE_ITEM</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"Remove"</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">REMOVE_<wbr>SCRIPT_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"remove_script"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">REVERT_<wbr>PREFAB_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"prefab_revert"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">SETTINGS_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"settings"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">SETTINGS_<wbr>MENU_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"settings_menu"</span></code></td><td></td></tr>
@@ -200,6 +203,12 @@ class CONJURE_API inspector_panel final : public editor_panel
 
 <p>Turns Advanced on or off, as the settings menu&#x27;s item does (from the next draw).</p>
 
+#### `take_locate_request` {#function-take-locate-request}
+
+<div class="function-declaration" id="function-take-locate-request-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../../../engine/core/types.html#symbol-u64">u64</a> take_locate_request() <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The class hash of the missing script to locate in the open scene, once after a press, or zero. The workspace takes it after drawing the panels and opens the file picker.</p>
+
 ### Private
 
 #### `apply_prefab` {#function-apply-prefab}
@@ -225,13 +234,14 @@ class CONJURE_API inspector_panel final : public editor_panel
 
 #### `draw_component_menu` {#function-draw-component-menu}
 
-<div class="function-declaration" id="function-draw-component-menu-1"><pre><code><span class="k">void</span> draw_component_menu(
+<div class="function-declaration" id="function-draw-component-menu-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> draw_component_menu(
     <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
     <span class="k">const</span> <a href="../../../kit/containers/kit-property-section.html">kit::property_section</a> &amp;section,
     <span class="k">const</span> <a href="../../../../../engine/core/uuid/uuid.html">core::uuid</a> &amp;guid,
     std::string_view typeName,
     <span class="k">const</span> <a href="../../../../../engine/core/json/document/json-document.html">core::json::document</a> *value,
-    std::optional&lt;<a href="../../../../../engine/core/types.html#symbol-usize">usize</a>&gt; scriptEntry);</code></pre></div>
+    std::optional&lt;<a href="../../../../../engine/core/types.html#symbol-usize">usize</a>&gt; scriptEntry,
+    <span class="k">bool</span> missingScript = false);</code></pre></div>
 
 #### `draw_entity_block` {#function-draw-entity-block}
 

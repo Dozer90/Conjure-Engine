@@ -97,6 +97,8 @@ namespace conjure::editor::ui {
             static constexpr std::string_view LAYER_KEY = "layer";
             static constexpr std::string_view GUID_KEY = "guid";
             static constexpr std::string_view COMPONENT_MENU_KEY = "component_menu";
+            static constexpr std::string_view LOCATE_SCRIPT_KEY = "locate_script";
+            static constexpr std::string_view REMOVE_SCRIPT_KEY = "remove_script";
             static constexpr std::string_view ADD_COMPONENT_KEY = "add_component";
             static constexpr std::string_view ADD_COMPONENT_MENU_KEY = "add_component_menu";
             static constexpr std::string_view ADD_FILTER_KEY = "filter";
@@ -162,6 +164,7 @@ namespace conjure::editor::ui {
             std::string mApplyProblem = "";
             u64 mApplyRevision = 0;
             u64 mApplyScene = 0;                        // editor_context::scene_generation() at the press
+            u64 mLocateRequest = 0;                     // the missing class whose Locate button was pressed
             bool mApplyEditing = true;                  // whether the scene was being edited then, or played
             u32 mComponentsDrawn = 0;
             u32 mFieldsMarked = 0;
@@ -184,6 +187,12 @@ namespace conjure::editor::ui {
             /// selected entity). Nothing without a current kit context.
             /// </summary>
             void draw_contents(editor_context &context, kit::panel_shell &shell) override;
+
+            /// <summary>
+            /// The class hash of the missing script to locate in the open scene, once after a press, or zero.
+            /// The workspace takes it after drawing the panels and opens the file picker.
+            /// </summary>
+            [[nodiscard]] u64 take_locate_request() noexcept;
 
             /// <summary>
             /// Sends the inspector to what a pin keeps (the Persist panel's rows, 04b 3.16.11): an entity pin to
@@ -305,13 +314,14 @@ namespace conjure::editor::ui {
               std::string_view typeName,
               core::json::document &value
             );
-            void draw_component_menu(
+            [[nodiscard]] bool draw_component_menu(
               editor_context &context,
               const kit::property_section &section,
               const core::uuid &guid,
               std::string_view typeName,
               const core::json::document *value,
-              std::optional<usize> scriptEntry
+              std::optional<usize> scriptEntry,
+              bool missingScript = false
             );
             void draw_add_component(editor_context &context, const kit::property_grid &grid, const core::uuid &guid);
             void refresh_marker_key(editor_context &context, const core::uuid &guid);

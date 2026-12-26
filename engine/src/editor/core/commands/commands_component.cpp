@@ -427,8 +427,7 @@ namespace conjure::editor::support {
             return true;
         }
 
-        core::result<command_outcome> component_set_many(command_invocation &invocation) {
-            const core::json::value sets = invocation.args["sets"];
+        core::result<command_outcome> apply_sets(command_invocation &invocation, const core::json::value &sets) {
             if (!sets.is_array() || sets.size() == 0) {
                 return invalid_args("args.sets: expected a non-empty array of {entity, path, value}");
             }
@@ -551,6 +550,10 @@ namespace conjure::editor::support {
         }
     }
 
+    core::result<command_outcome> set_component_values(command_invocation &invocation, const core::json::value &sets) {
+        return apply_sets(invocation, sets);
+    }
+
     void register_component_commands(command_registry &registry) {
         const std::string entityRef = std::string(ENTITY_REF_SCHEMA);
         const std::string entityRefs =
@@ -629,7 +632,7 @@ namespace conjure::editor::support {
             R"({"type":"object","properties":{"applied":{"type":"integer"},"rotations":{"type":"array",)"
             R"("items":{"type":"object"}},"revision":{"type":"integer"}}})",
             command_flags::MUTATES | command_flags::REQUIRES_SCENE,
-            &component_set_many
+            [](command_invocation &invocation) { return set_component_values(invocation, invocation.args["sets"]); }
           )
         );
         add_command(

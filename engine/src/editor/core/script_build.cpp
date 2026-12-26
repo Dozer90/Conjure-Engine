@@ -1,6 +1,7 @@
 #include "editor/core/script_build.h"
 
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    #include "editor/core/commands/script_files.h"
     #include "editor/core/script_source.h"
 
     #include "conjure/editor/command_dispatcher.h"
@@ -27,16 +28,17 @@
     #include "conjure/engine/engine_context.h"
     #include "conjure/engine/export.h"
     #include "conjure/engine/project.h"
+    #include "conjure/scene/scene.h"
+    #include "conjure/scripting/script_component.h"
     #include "conjure/scripting/script_host.h"
     #include "conjure/scripting/script_runtime.h"
 
     #include <algorithm>
     #include <format>
-    #include <fstream>
     #include <iterator>
     #include <map>
     #include <set>
-    #include <sstream>
+    #include <system_error>
     #include <utility>
 
 namespace conjure::editor {
@@ -272,6 +274,7 @@ namespace conjure::editor {
 
     void script_build::bind(editor_context &context) {
         mContext = &context;
+        warn_missing_scripts();
         if (mCanRun && mDatabase != nullptr) {
             tell_about_other_assembly();
         }
@@ -340,15 +343,28 @@ namespace conjure::editor {
         mPlayFailure.reset();
         mNextBuild.reset();
         mNotedClasses.clear();
+        mDeclarations.clear();
+        mLastFiles.clear();
+        mWithoutFile.clear();
+        mLeftOut.clear();
+        mListComplete = false;
+        mIndexedInputs.reset();
+        mSections.clear();
+        mToldMissing.clear();
+        mWarnedRevision.reset();
     }
 
     void script_build::tick() {
         mIsFresh = false;
-        if (mContext == nullptr || !takes_part()) {
+        if (mContext == nullptr || mDatabase == nullptr) {
             return;
         }
         take_answer();
         look_for_changes();
+        if (!takes_part()) {
+            warn_missing_scripts();
+            return;
+        }
         if (mPlay.has_value()) {
             go_on_with_play();
         } else if (must_compile()) {
@@ -356,6 +372,7 @@ namespace conjure::editor {
         } else if (must_load()) {
             load_build();
         }
+        warn_missing_scripts();
     }
 
     bool script_build::takes_part() const noexcept {
@@ -423,10 +440,11 @@ namespace conjure::editor {
         list_scripts();
         mListed = hash_of_list(mList);
         mScripts = mList;
-        // As script.compile: a file that was just deleted may still have its record.
+        // A file that was just deleted may still have its record. An inaccessible file is not evidence of loss.
         std::erase_if(mScripts, [](const engine::project_script &script) {
-            std::error_code ignored = {};
-            return !std::filesystem::is_regular_file(core::native_path(script.file), ignored);
+            std::error_code error = {};
+            const bool regular = std::filesystem::is_regular_file(core::native_path(script.file), error);
+            return !regular && (!error || error == std::errc::no_such_file_or_directory);
         });
         std::vector<std::filesystem::path> files = {};
         for (const engine::project_script &script : mScripts) {
@@ -434,10 +452,15 @@ namespace conjure::editor {
         }
         engine::script_build_inputs inputs = {};
         inputs.scripts = hash_files(files);
+        // A manual check can beat the watcher. Index precisely the bytes whose hash the build check used.
+        for (usize index = 0; index < mScripts.size(); ++index) {
+            mScripts[index].hash = inputs.scripts[index].hash;
+        }
         inputs.projectFiles = hash_files(engine::find_script_project_files(mRoot));
         mInputs = hash_of_inputs(inputs);
         mChanges = engine::compare_script_build(mRoot, assembly(), inputs.scripts, mManaged);
         mOnDisk = hash_of_file(assembly());
+        index_sources();
     }
 
     void script_build::look_for_changes() {
@@ -557,6 +580,13 @@ namespace conjure::editor {
 
     void script_build::loaded() {
         mLoadedAssembly = std::exchange(mCheckedAssembly, std::nullopt);
+        if (is_loaded()) {
+            for (const scripting::script_class_info &info : mRuntime->classes().classes()) {
+                mToldMissing.erase(info.hash);
+            }
+        }
+        mSections.clear();
+        mWarnedRevision.reset();
         if (mLoadedAssembly.has_value() && takes_part()) {
             note_classes();
         }
@@ -567,6 +597,8 @@ namespace conjure::editor {
         // An assembly that did not come through the check belongs to whoever loaded it.
         if (mLoadedAssembly.has_value()) {
             mRuntime->unload_game_assembly();
+            mSections.clear();
+            mWarnedRevision.reset();
         }
     }
 
@@ -911,6 +943,278 @@ namespace conjure::editor {
 
     /*===========================================================================*/
     /*===========================================================================*/
+    // Script sections and the Console
+
+    void script_build::index_sources() {
+        mSections.clear();
+        mWarnedRevision.reset();
+        if (mIndexedInputs != mInputs || !mListComplete) {
+            mIndexedInputs = mInputs;
+            mDeclarations.clear();
+            mListComplete = true;
+            for (usize index = 0; index < mScripts.size(); ++index) {
+                const engine::project_script &script = mScripts[index];
+                const csharp::source_file file = csharp::read_project_source(script);
+                mListComplete = mListComplete && file.isComplete;
+                for (const csharp::class_declaration &type : file.classes) {
+                    if (type.isFileLocal) {
+                        continue;
+                    }
+                    const u64 hash = scripting::script_name_hash(type.fullName);
+                    // For a partial class prefer the part that names its base over a separate file of fields.
+                    const auto found = mDeclarations.find(hash);
+                    if (found == mDeclarations.end() || (!found->second.namesBase && !type.baseNames.empty())) {
+                        mDeclarations[hash] = {type.fullName, index, !type.baseNames.empty()};
+                        mLastFiles[hash] = script.file;
+                    }
+                    mToldMissing.erase(hash);
+                }
+            }
+        }
+
+        // A file can move and be edited at once. Until the resulting build is loaded it might hold the old
+        // class in a form only the compiler recognises. A pure deletion needs no build to show the loss.
+        const auto sourceChanged = [this](const std::filesystem::path &path) {
+            return std::ranges::find(mScripts, path, &engine::project_script::file) != mScripts.end();
+        };
+        mHasUnverifiedSources = std::ranges::any_of(mChanges.added, sourceChanged) ||
+          std::ranges::any_of(mChanges.changed, sourceChanged);
+
+        // The actual Compile list wins even for bin/, obj/ and .CS. A customised Game.csproj can include them.
+        mLeftOut.clear();
+        if (mChanges.is_current()) {
+            const auto list = engine::read_script_build_list(engine::script_artifacts_folder(mRoot) / "compiled.txt");
+            if (list.has_value()) {
+                const auto compared = engine::compare_compiled_scripts(
+                  list.value().scripts, mScripts, mAssets, mAssetsFolder
+                );
+                if (compared.has_value()) {
+                    for (const engine::project_script &left : compared.value().leftOut) {
+                        mLeftOut.insert(left.file);
+                    }
+                    return;
+                }
+            }
+        }
+        for (const engine::project_script &script : mScripts) {
+            if (script.use != engine::script_use::COMPILED) {
+                mLeftOut.insert(script.file);
+            }
+        }
+    }
+
+    void script_build::refresh_sections() {
+        const bool running = mContext != nullptr && mContext->can_run_scripts();
+        const bool compiling = mContext != nullptr && mContext->script_compile_pending();
+        if (compiling != mShowsCompile || running != mShowsRuntime) {
+            mShowsCompile = compiling;
+            mShowsRuntime = running;
+            mSections.clear();
+            mWarnedRevision.reset();
+        }
+    }
+
+    const script_section &script_build::section(u64 hash, std::string_view storedName) {
+        // A headless client can write, attach and inspect a script before any frame turns the watcher.
+        if (!takes_part() && mDatabase != nullptr && mDatabase->revision() != mRevision &&
+            mContext != nullptr && mContext->play().is_editing()) {
+            mRevision = mDatabase->revision();
+            check_inputs();
+            mSeen = mListed;
+        }
+        refresh_sections();
+        const bool active = mRuntime != nullptr && mRuntime->classes().find(hash) != nullptr;
+        const auto found = mSections.find(hash);
+        if (found != mSections.end() && found->second.loaded == active &&
+            (!found->second.display.name.empty() || storedName.empty())) {
+            return found->second.display;
+        }
+        cached_section &cached = mSections[hash];
+        cached = {describe_section(hash, storedName, active), active};
+        return cached.display;
+    }
+
+    script_section script_build::describe_section(u64 hash, std::string_view storedName, bool loaded) const {
+        script_section result = {};
+        const auto declared = mDeclarations.find(hash);
+        const auto last = mLastFiles.find(hash);
+        const scripting::script_class_info *known = class_info(hash);
+        const engine::project_script *source =
+          declared != mDeclarations.end() ? &mScripts[declared->second.file] : nullptr;
+        if (source != nullptr) {
+            result.name = declared->second.name;
+            result.lastFile = source->file;
+        } else {
+            result.name = known != nullptr ? std::string_view(known->fullName) : storedName;
+            if (last != mLastFiles.end()) {
+                result.lastFile = last->second;
+            }
+        }
+        if (!result.name.empty()) {
+            result.widthKey = std::format("script:{}", result.name);
+        }
+
+        const std::filesystem::path &file = result.lastFile;
+        const bool oldFileHere = !file.empty() && std::ranges::find(mScripts, file, &engine::project_script::file)
+          != mScripts.end();
+        const bool current = is_loaded();
+        const bool compilerOnly = (loaded && mNotedClasses.find(hash) == nullptr) || mWithoutFile.contains(hash);
+        const bool uncertain = !current && source == nullptr && !compilerOnly &&
+          (oldFileHere || (mHasUnverifiedSources && mChanges.hasNote));
+        const bool buildFailed = mFailure.has_value() && mFailure->inputs == mInputs;
+        const auto diagnostics = errors();
+        const auto error = std::ranges::find_if(diagnostics, [&file, this](const scripting::build_diagnostic &item) {
+            if (file.empty() || item.file.empty()) {
+                return false;
+            }
+            const std::filesystem::path path = support::path_from(item.file);
+            return path == file || path == file.filename() || (mRoot / path).lexically_normal() == file;
+        });
+        const bool changed = std::ranges::find(mChanges.changed, file) != mChanges.changed.end();
+        const engine::script_section_facts facts = {
+          .isDeclared = source != nullptr,
+          .mayBeMissing = mListComplete && !compilerOnly && !uncertain && !buildFailed,
+          .hasRuntime = mShowsRuntime,
+          .isCompiling = mShowsCompile,
+          .hasFileError = error != diagnostics.end(),
+          .hasBuildError = !diagnostics.empty(),
+          .isLeftOut = source != nullptr && mLeftOut.contains(file),
+          .isCompiled = current,
+          .isUsable = loaded,
+          .isChanged = changed,
+          .isLoaded = loaded && !uncertain,
+        };
+        result.state = engine::script_section_status(facts);
+        const std::string filename = utf8(file.filename());
+        using state_type = engine::script_section_state;
+        switch (result.state) {
+            case state_type::MISSING:
+                result.tooltip = std::format(
+                  "No script in {}/ declares {}.",
+                  mAssetsFolder,
+                  result.name.empty() ? "this class" : result.name
+                );
+                break;
+            case state_type::NO_RUNTIME:
+                result.lines = {"Scripts can't run:", "no .NET found"};
+                result.tooltip = "Install the .NET 10 SDK and start Conjure again.";
+                break;
+            case state_type::COMPILING:
+                result.lines[0] = "Compiling scripts...";
+                break;
+            case state_type::FILE_ERROR:
+                result.lines[0] = std::format("{} has an error", filename);
+                result.tooltip = std::format("{}: {}: {}", result.lines[0], error->code, error->message);
+                break;
+            case state_type::BUILD_ERROR: {
+                const scripting::build_diagnostic &first = diagnostics.front();
+                const std::string other = utf8(support::path_from(first.file).filename());
+                result.lines = {"Not compiled:", other.empty() ? "The build failed." :
+                  std::format("{} has an error", other)};
+                result.tooltip = std::format(
+                  "{} {}. {}: {}", result.lines[0], result.lines[1], first.code, first.message
+                );
+                break;
+            }
+            case state_type::LEFT_OUT:
+                result.tooltip = project_path(file);
+                if (source->use == engine::script_use::IN_BUILD_FOLDER) {
+                    result.lines = {"In a bin or obj folder:", "not compiled"};
+                } else if (source->use == engine::script_use::ENDING_NOT_LOWER_CASE) {
+                    result.lines[0] = "The name must end in .cs";
+                } else {
+                    result.lines[0] = "Left out by Game.csproj";
+                }
+                break;
+            case state_type::UNUSABLE:
+                result.lines[0] = "Can't be used as a script";
+                result.tooltip = std::format(
+                  "{} was compiled, but {} must derive from ScriptBehaviour, not be abstract or generic, "
+                  "and have a public constructor without parameters.",
+                  filename,
+                  result.name
+                );
+                break;
+            case state_type::CHANGED:
+                result.lines = {"Changed since it", "was compiled"};
+                result.tooltip = std::format("{} changed.", filename);
+                break;
+            case state_type::NOT_COMPILED:
+                result.lines[0] = "Not compiled yet";
+                result.tooltip = "Use Assets > Compile scripts.";
+                break;
+            case state_type::NOT_RUNNING:    // per instance, decided in Play by the Inspector
+            case state_type::LOADED:
+                break;
+        }
+        return result;
+    }
+
+    void script_build::warn_missing_scripts() {
+        if (mRuntime == nullptr || !mContext->has_scene() || !mContext->play().is_editing() ||
+            !mRuntime->script_component_id().is_valid()) {
+            return;
+        }
+        refresh_sections();
+        if (mWarnedRevision == mContext->revision() && mWarnedScene == mContext->scene_generation()) {
+            return;
+        }
+        mWarnedRevision = mContext->revision();
+        mWarnedScene = mContext->scene_generation();
+        struct lost_class {
+            ecs::entity first = {};
+            ecs::entity last = {};
+            usize objects = 0;
+        };
+        std::map<u64, lost_class> missing = {};
+        const ecs::component_id id = mRuntime->script_component_id();
+        ecs::query_desc desc = {};
+        desc.with.set(id);
+        mContext->world().create_query(desc).for_each_chunk([&](ecs::chunk_view &view) {
+            const auto *components = static_cast<const scripting::script_component *>(view.column_data(id, false));
+            for (u32 row = 0; row < view.count(); ++row) {
+                const scripting::script_set *set = mRuntime->store().find(components[row].setHandle);
+                if (set == nullptr) {
+                    continue;
+                }
+                for (const scripting::script_entry &entry : set->entries) {
+                    const u64 hash = entry.classHash;
+                    if (mToldMissing.contains(hash) ||
+                        section(hash, entry.className).state != engine::script_section_state::MISSING) {
+                        continue;
+                    }
+                    lost_class &lost = missing[hash];
+                    const ecs::entity object = view.entities()[row];
+                    if (lost.objects == 0) {
+                        lost.first = object;
+                    }
+                    if (lost.objects == 0 || lost.last != object) {
+                        lost.last = object;
+                        ++lost.objects;
+                    }
+                }
+            }
+        });
+        for (const auto &[hash, lost] : missing) {
+            mToldMissing.insert(hash);
+            const std::string &name = section(hash, {}).name;
+            const std::string_view object = mContext->scene().name_of(lost.first).view();
+            const std::string others = lost.objects == 1 ? "" :
+              std::format(" and {} more", counted(lost.objects - 1, "object", "objects"));
+            CONJURE_LOG_WARN(
+              LOG_EDITOR,
+              "Missing Script: {} on '{}'{}. No script in {}/ declares this class. "
+              "Select one of them and use Locate or Remove.",
+              name.empty() ? "unknown class" : name,
+              object.empty() ? "unnamed object" : object,
+              others,
+              mAssetsFolder
+            );
+        }
+    }
+
+    /*===========================================================================*/
+    /*===========================================================================*/
     // The classes of the last build that was loaded
 
     void script_build::note_classes() {
@@ -921,19 +1225,6 @@ namespace conjure::editor {
         if (noted.has_value() && noted.value().root()["assembly"].as_string() == assemblyHash) {
             return;
         }
-        struct declaring_file {
-            std::string assetPath = "";
-            u64 hash = 0;
-        };
-        std::map<std::string, declaring_file> files = {};
-        for (const engine::project_script &script : mScripts) {
-            std::ifstream input(core::native_path(script.file), std::ios::binary);
-            std::stringstream text = {};
-            text << input.rdbuf();
-            for (const csharp::class_declaration &declared : csharp::read_source(text.str()).classes) {
-                files.try_emplace(declared.fullName, declaring_file{script.assetPath, script.hash});
-            }
-        }
         core::json::document classes = core::json::document::array();
         for (const scripting::script_class_info &info : mRuntime->classes().classes()) {
             core::json::document fields = core::json::document::array();
@@ -941,9 +1232,10 @@ namespace conjure::editor {
                 fields.push_back(field_document(field));
             }
             core::json::document entry = core::json::object({{"name", std::string_view(info.fullName)}});
-            if (const auto declared = files.find(info.fullName); declared != files.end()) {
-                entry.set("file", declared->second.assetPath);
-                entry.set("hash", hash_text(declared->second.hash));
+            if (const auto declared = mDeclarations.find(info.hash); declared != mDeclarations.end()) {
+                const engine::project_script &source = mScripts[declared->second.file];
+                entry.set("file", source.assetPath);
+                entry.set("hash", hash_text(source.hash));
             }
             entry.set("fields", fields);
             classes.push_back(entry);
@@ -967,14 +1259,31 @@ namespace conjure::editor {
             return;
         }
         mNotedClasses.begin_staging();
+        std::map<u64, std::filesystem::path> files = {};
+        std::set<u64> withoutFile = {};
         for (const core::json::value described : noted.value().root()["classes"]) {
             std::optional<scripting::script_class_info> info = class_of(described);
             if (!info.has_value() || !mNotedClasses.stage_class(std::move(*info)).has_value()) {
                 mNotedClasses.discard_staging();
                 return;
             }
+            const u64 hash = scripting::script_name_hash(described["name"].as_string());
+            constexpr std::string_view MOUNT = "assets://";
+            const std::string_view path = described["file"].as_string();
+            if (path.starts_with(MOUNT)) {
+                const std::filesystem::path relative = support::path_from(path.substr(MOUNT.size())).lexically_normal();
+                if (!relative.empty() && !relative.has_root_path() && *relative.begin() != "..") {
+                    files.emplace(hash, mAssets / relative);
+                    continue;
+                }
+            }
+            withoutFile.insert(hash);
         }
         mNotedClasses.commit_staging();
+        mWithoutFile = std::move(withoutFile);
+        for (const auto &[hash, path] : files) {
+            mLastFiles[hash] = path;
+        }
     }
 
     /*===========================================================================*/

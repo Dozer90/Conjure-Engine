@@ -17,6 +17,7 @@
 #include "conjure/core/result.h"
 #include "conjure/core/types.h"
 
+#include <filesystem>
 #include <memory>
 #include <optional>
 #include <span>
@@ -205,6 +206,8 @@ namespace conjure::editor::ui {
                 NEW_SCRIPT,
                 SCRIPT_ERRORS,
                 ATTACH_SCRIPT,
+                WHICH_SCRIPT,
+                COPY_SCRIPT,
                 CREATE_PREFAB,
                 UNSAVED_CHANGES,
                 STOP_EXPORT,
@@ -272,6 +275,15 @@ namespace conjure::editor::ui {
             // A scene that waited for its imports while the open one got unsaved changes: its opening is asked for
             // anew once no dialog is up, so that the person decides about them. Shared with the action that waits.
             std::shared_ptr<std::string> mSceneToAskAgain = std::make_shared<std::string>();
+            struct script_location {
+                u64 scene = 0;
+                u64 hash = 0;
+                std::string name = "";
+                std::filesystem::path picked = {};   // empty without a system file picker
+                std::filesystem::path target = {};   // nonempty only for a copy into the project
+                std::string question = "";
+            };
+            script_location mLocate = {};
             std::vector<std::string> mScriptClasses = {};   // Attach script's list, read from script.list as it opens
             std::string mDialogEntity = "";             // Attach script's and Create prefab's entity: its guid
             std::string mDialogEntityName = "";         // and its name as the dialog opened ("" for an unnamed one)
@@ -829,6 +841,9 @@ namespace conjure::editor::ui {
             void draw_script_items(editor_context &context);
             void draw_entity_script_items(editor_context &context);
             void prepare_entity_dialog(editor_context &context, dialog_kind kind);
+            void start_locate(editor_context &context, u64 hash);
+            void finish_locate(editor_context &context, bool confirmed);
+            [[nodiscard]] bool draw_locate_dialog(editor_context &context, kit::modal_dialog &dialog);
             void start_script_compile(editor_context &context);
             void poll_script_requests(editor_context &context);
 

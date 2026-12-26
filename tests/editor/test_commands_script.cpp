@@ -7,6 +7,7 @@
 #include "conjure/testing/temp_directory.h"
 #include "conjure/testing/test_assets.h"
 
+#include "editor/core/commands/script_files.h"
 #include "editor/core/script_move.h"
 
 #include "conjure/assets/asset_database.h"
@@ -1383,6 +1384,319 @@ TEST_SUITE("editor/commands_script") {
 #endif
 
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    TEST_CASE("script.relink - every matching entry on four objects keeps its values and takes one Undo") {
+        editor_test::headless_editor editor = {};
+        std::vector<std::string> objects = {};
+        for (usize index = 0; index < 4; ++index) {
+            const std::string guid = editor.create_entity(
+              std::format("Object {}", index),
+              objects.empty() ? std::string() : objects.front()
+            );
+            objects.push_back(guid);
+            (void) editor.ok("script.attach", core::json::object({
+              {"entity", guid}, {"className", "Game.Swing"},
+              {"fields", core::json::object({{"Angle", 11 + index}, {"Target", 0}})},
+              {"entityRefs", core::json::array({core::json::object({{"pointer", "/Target"}, {"guid", objects[0]}})})},
+            }));
+        }
+        (void) editor.ok("entity.set_enabled", core::json::object({{"entity", objects.back()}, {"enabled", false}}));
+        for (const std::string_view name : {"Game.Swinger", "Game.Swing"}) {
+            (void) editor.ok("script.attach", core::json::object({{"entity", objects.front()}, {"className", name}}));
+        }
+        const auto before = editor_test::capture_snapshot(editor);
+        const usize steps = editor.context().undo().size();
+        const auto answer = editor.ok(
+          "script.relink",
+          core::json::object({{"from", "Game.Swing"}, {"to", "Game.Swinger"}})
+        );
+        CHECK(answer.root()["changed"].as_u64() == 5);
+        CHECK(answer.root()["entities"].as_u64() == 4);
+        CHECK(answer.root()["message"].as_string() == "Game.Swing is now Game.Swinger on 4 objects.");
+        CHECK(editor.context().undo().size() == steps + 1);
+        const u64 target = editor.scene().find_guid(core::uuid::parse(objects.front()).value()).to_u64();
+        for (usize index = 0; index < objects.size(); ++index) {
+            const auto value = editor.ok("component.get", core::json::object({
+              {"entity", objects[index]}, {"path", "script"},
+            }));
+            const core::json::value scripts = value.root()["value"]["scripts"];
+            REQUIRE(scripts.size() == (index == 0 ? 3U : 1U));
+            for (const core::json::value entry : scripts) {
+                CHECK(entry["class"].as_string() == "Game.Swinger");
+                CHECK(entry["hash"].as_u64() == scripting::script_name_hash("Game.Swinger"));
+            }
+            CHECK(scripts[0]["fields"]["Angle"].as_u64() == 11 + index);
+            CHECK(scripts[0]["fields"]["Target"].as_u64() == target);
+            CHECK(scripts[0]["entityFields"][0].as_string() == "Target");
+        }
+        const auto after = editor_test::capture_snapshot(editor);
+        (void) editor.ok("history.undo");
+        CHECK(editor_test::capture_snapshot(editor) == before);
+        (void) editor.ok("history.redo");
+        CHECK(editor_test::capture_snapshot(editor) == after);
+    }
+
+    TEST_CASE("script.relink - identical names and absent classes change nothing and Play refuses the command") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Object");
+        (void) editor.ok("script.attach", core::json::object({{"entity", guid}, {"className", "Game.Swing"}}));
+        (void) editor.ok("scene.save");
+        const usize steps = editor.context().undo().size();
+        const u64 revision = editor.context().revision();
+        for (const std::string_view from : {"Game.Swing", "Game.Absent"}) {
+            const auto answer = editor.ok("script.relink", core::json::object({{"from", from}, {"to", "Game.Swing"}}));
+            CHECK(answer.root()["changed"].as_u64(99) == 0);
+            CHECK(answer.root()["entities"].as_u64(99) == 0);
+            CHECK(answer.root()["message"].as_string().find(from) != std::string_view::npos);
+            CHECK(answer.root()["revision"].as_u64() == revision);
+            CHECK(editor.context().revision() == revision);
+            CHECK(editor.context().undo().size() == steps);
+            CHECK_FALSE(editor.context().scene_dirty());
+        }
+        CHECK(editor.fail("script.relink", core::json::object({{"from", "Game.Swing"}, {"to", ""}})) ==
+          protocol_error_code::INVALID_ARGS);
+        (void) editor.ok("play.start");
+        CHECK(editor.fail("script.relink", core::json::object({{"from", "Game.Swing"}, {"to", "Game.New"}})) ==
+          protocol_error_code::WRONG_PLAY_STATE);
+        (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("script.relink - a prefab instance changes only in this scene") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Object");
+        (void) editor.ok("script.attach", core::json::object({{"entity", guid}, {"className", "Game.Swing"}}));
+        (void) editor.ok("prefab.create", core::json::object({{"entity", guid}, {"path", "swing"}}));
+        const auto instance = editor.scene().find_guid(core::uuid::parse(guid).value());
+        const auto changes = [&]() {
+            const auto diff = scene::prefab::diff(editor.scene(), instance);
+            CONJURE_REQUIRE_OK(diff);
+            return diff->entries.size();
+        };
+        CHECK(changes() == 0);
+        (void) editor.ok("script.relink", core::json::object({{"from", "Game.Swing"}, {"to", "Game.Swinger"}}));
+        CHECK(changes() == 1);
+        (void) editor.ok("history.undo");
+        CHECK(changes() == 0);
+    }
+
+    TEST_CASE("locate_script - importing and relinking are one undoable edit and the original is left alone") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Object");
+        (void) editor.ok("script.attach", core::json::object({
+          {"entity", guid}, {"className", "Game.Swing"}, {"fields", core::json::object({{"Angle", 14}})},
+        }));
+        const auto source = editor.project_directory() / "outside" / "Swing.cs";
+        const auto target = editor.project_directory() / "assets" / "enemies" / "Swing.cs";
+        const auto meta = target.parent_path() / "Swing.cs.meta";
+        constexpr std::string_view SOURCE = "namespace Game; class Swinger : Conjure.ScriptBehaviour {}";
+        write_file(source, SOURCE);
+        const auto script = [&]() {
+            const auto value = editor.ok("component.get", core::json::object({{"entity", guid}, {"path", "script"}}));
+            return core::json::document::from_value(value.root()["value"]["scripts"][0]);
+        };
+        const usize steps = editor.context().undo().size();
+        const editor_test::info_log_scope infoLines = {};
+        const testing::log_capture logs = {};
+        CONJURE_REQUIRE_OK(support::locate_script(
+          editor.context(), scripting::script_name_hash("Game.Swing"), "Game.Swing", "Game.Swinger", source, target
+        ));
+        CHECK(logs.contains(core::log_level::INFO, "Game.Swing is now Game.Swinger on 1 object."));
+        CHECK(editor.context().undo().size() == steps + 1);
+        CHECK(editor_test::read_text_file(source) == SOURCE);
+        CHECK(editor_test::read_text_file(target) == SOURCE);
+        CHECK(script().root()["class"].as_string() == "Game.Swinger");
+        CHECK(script().root()["fields"]["Angle"].as_u64() == 14);
+        REQUIRE(std::filesystem::is_regular_file(meta));
+        assets::asset_database &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        const auto id = database.find_by_path("assets://enemies/Swing.cs");
+        REQUIRE(id.has_value());
+        CHECK(database.status_of(*id) == PRESENT_SCRIPT);
+        SUBCASE("an unchanged copy goes away and redo brings the same asset back") {
+            (void) editor.ok("history.undo");
+            CHECK_FALSE(std::filesystem::exists(target));
+            CHECK_FALSE(std::filesystem::exists(meta));
+            CHECK(editor_test::read_text_file(source) == SOURCE);
+            CHECK(script().root()["class"].as_string() == "Game.Swing");
+            CHECK(script().root()["fields"]["Angle"].as_u64() == 14);
+            write_file(source, "// edited outside");
+            (void) editor.ok("history.redo");
+            CHECK(editor_test::read_text_file(target) == SOURCE);
+            CHECK(editor_test::read_text_file(source) == "// edited outside");
+            CHECK(database.find_by_path("assets://enemies/Swing.cs") == id);
+            CHECK(script().root()["class"].as_string() == "Game.Swinger");
+        }
+        SUBCASE("an IDE edit to the copy is kept") {
+            write_file(target, "// edited copy");
+            (void) editor.ok("history.undo");
+            CHECK(editor_test::read_text_file(target) == "// edited copy");
+            CHECK(logs.contains(core::log_level::WARN, "Swing.cs"));
+        }
+    }
+
+    TEST_CASE("locate_script - the same class uses the old sidecar and Undo gives it back") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Object");
+        (void) editor.ok("script.attach", core::json::object({{"entity", guid}, {"className", "Game.Swing"}}));
+        constexpr std::string_view SOURCE = "namespace Game; class Swing : Conjure.ScriptBehaviour {}";
+        const auto source = editor.project_directory() / "outside" / "Swing.cs";
+        const auto target = scripts_folder(editor) / "Swing.cs";
+        const auto meta = scripts_folder(editor) / "Swing.cs.meta";
+        write_file(source, SOURCE);
+        (void) editor.ok("script.write", editor_test::script_write_args("Swing.cs", SOURCE));
+        const std::string sidecar = editor_test::read_text_file(meta);
+        assets::asset_database &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        const auto id = database.find_by_path("assets://scripts/Swing.cs");
+        REQUIRE(id.has_value());
+        REQUIRE(std::filesystem::remove(target));
+        scan_assets(editor);
+        (void) editor.ok("scene.save");
+        const usize steps = editor.context().undo().size();
+        CONJURE_REQUIRE_OK(support::locate_script(
+          editor.context(), scripting::script_name_hash("Game.Swing"), "Game.Swing", "Game.Swing", source, target
+        ));
+        CHECK(editor.context().undo().size() == steps + 1);
+        CHECK_FALSE(editor.context().scene_dirty());
+        CHECK(database.find_by_path("assets://scripts/Swing.cs") == id);
+        CHECK(database.status_of(*id) == PRESENT_SCRIPT);
+        (void) editor.ok("history.undo");
+        CHECK_FALSE(std::filesystem::exists(target));
+        CHECK(editor_test::read_text_file(meta) == sidecar);
+        CHECK(editor_test::read_text_file(source) == SOURCE);
+    }
+
+    TEST_CASE("locate_script - conflicts and a changed selection refuse the copy before editing the scene") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Object");
+        (void) editor.ok("script.attach", core::json::object({{"entity", guid}, {"className", "Game.Swing"}}));
+        const auto source = editor.project_directory() / "outside" / "Swing.cs";
+        const auto target = scripts_folder(editor) / "Swing.cs";
+        constexpr std::string_view SOURCE = "namespace Game; class Swinger : Conjure.ScriptBehaviour {}";
+        write_file(source, SOURCE);
+        std::string reason = "";
+        SUBCASE("an occupied path") {
+            write_file(target, "// mine");
+            reason = "Swing.cs";
+        }
+        SUBCASE("a class declared elsewhere since the question opened, before the next scan") {
+            write_file(scripts_folder(editor) / "Elsewhere.cs", SOURCE);
+            reason = "Elsewhere.cs";
+        }
+        SUBCASE("another class in the chosen file would collide with a project class") {
+            write_file(source, std::string(SOURCE) + " partial class Helper {}");
+            write_file(scripts_folder(editor) / "Tools.cs", "namespace Game; class Helper {}");
+            reason = "Tools.cs";
+        }
+        SUBCASE("an ordinary class would collide with an existing partial declaration") {
+            write_file(source, std::string(SOURCE) + " class Helper {}");
+            write_file(scripts_folder(editor) / "Tools.cs", "namespace Game; partial class Helper {}");
+            reason = "Game.Helper";
+        }
+        SUBCASE("the class was renamed outside") {
+            write_file(source, "class Different : Conjure.ScriptBehaviour {}");
+            reason = "Game.Swinger";
+        }
+        const bool occupied = std::filesystem::exists(target);
+        const auto before = editor_test::capture_snapshot(editor);
+        const usize steps = editor.context().undo().size();
+        const auto result = support::locate_script(
+          editor.context(), scripting::script_name_hash("Game.Swing"), "Game.Swing", "Game.Swinger", source, target
+        );
+        REQUIRE_FALSE(result.has_value());
+        CHECK(result.get_error().message().find(reason) != std::string::npos);
+        CHECK(editor_test::capture_snapshot(editor) == before);
+        CHECK(editor.context().undo().size() == steps);
+        CHECK(std::filesystem::exists(target) == occupied);
+    }
+
+    TEST_CASE("locate_script - file-local classes and parts of a partial class can share names") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Object");
+        (void) editor.ok("script.attach", core::json::object({{"entity", guid}, {"className", "Game.Swing"}}));
+        const auto source = editor.project_directory() / "outside" / "Swing.cs";
+        const auto target = scripts_folder(editor) / "Swing.cs";
+        constexpr std::string_view SOURCE =
+          "namespace Game; class Swinger : Conjure.ScriptBehaviour {} partial class Shared {} "
+          "file class Helper {} class Other {}";
+        write_file(source, SOURCE);
+        write_file(
+          scripts_folder(editor) / "Tools.cs",
+          "namespace Game; partial class Shared {} class Helper {} file class Other {} file class Swing {}"
+        );
+        CONJURE_REQUIRE_OK(support::locate_script(
+          editor.context(), scripting::script_name_hash("Game.Swing"), "Game.Swing", "Game.Swinger", source, target
+        ));
+        CHECK(editor_test::read_text_file(target) == SOURCE);
+    }
+
+    TEST_CASE("locate_script - a class restored while choosing a replacement keeps its entries") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Object");
+        const u64 hash = scripting::script_name_hash("Game.Swing");
+        (void) editor.ok("script.attach", core::json::object({{"entity", guid}, {"className", "Game.Swing"}}));
+        const auto target = scripts_folder(editor) / "Swinger.cs";
+        constexpr std::string_view SOURCE = "namespace Game; class Swinger : Conjure.ScriptBehaviour {}";
+        std::filesystem::path source = {};
+        SUBCASE("copying from outside") {
+            source = editor.project_directory() / "outside" / "Swinger.cs";
+            write_file(source, SOURCE);
+        }
+        SUBCASE("selecting from the project") {
+            write_file(target, SOURCE);
+        }
+        write_file(scripts_folder(editor) / "Restored.cs", "namespace Game; class Swing : Conjure.ScriptBehaviour {}");
+        const auto before = editor_test::capture_snapshot(editor);
+        const usize steps = editor.context().undo().size();
+        const auto result = support::locate_script(
+          editor.context(), hash, "Game.Swing", "Game.Swinger", source, target
+        );
+        CONJURE_CHECK_ERROR(result, protocol_error_code::STALE_STATE);
+        CHECK(editor_test::capture_snapshot(editor) == before);
+        CHECK(std::filesystem::exists(target) == source.empty());
+        CHECK(editor.context().undo().size() == steps);
+        CONJURE_REQUIRE_OK(support::locate_script(editor.context(), hash, "Game.Swing", "Game.Swing"));
+        CHECK(editor.context().undo().size() == steps);
+    }
+
+    TEST_CASE("locate_script - a hash alone can be repaired and one Undo restores the unknown entry") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Object");
+        constexpr u64 OLD_HASH = 1701;
+        const auto unknown = core::json::object({{"hash", OLD_HASH}, {"fields", core::json::object({{"Angle", 12}})}});
+        (void) editor.ok("component.add", core::json::object({
+          {"entity", guid}, {"type", "script"},
+          {"value", core::json::object({{"scripts", core::json::array({unknown})}})},
+        }));
+        const auto before = editor_test::capture_snapshot(editor);
+        CONJURE_REQUIRE_OK(support::locate_script(editor.context(), OLD_HASH, {}, "Game.Swing"));
+        const auto value = editor.ok("component.get", core::json::object({{"entity", guid}, {"path", "script"}}));
+        CHECK(value.root()["value"]["scripts"][0]["class"].as_string() == "Game.Swing");
+        CHECK(value.root()["value"]["scripts"][0]["fields"]["Angle"].as_u64() == 12);
+        (void) editor.ok("history.undo");
+        CHECK(editor_test::capture_snapshot(editor) == before);
+    }
+
+    TEST_CASE("locate_script - a relink too large for history takes the import back") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Object");
+        (void) editor.ok("script.attach", core::json::object({
+          {"entity", guid}, {"className", "Game.Swing"},
+          {"fields", core::json::object({{"Notes", std::string(32 * KIB, 'x')}})},
+        }));
+        (void) editor.ok("scene.save");
+        const auto source = editor.project_directory() / "outside" / "Swing.cs";
+        const auto target = scripts_folder(editor) / "Swing.cs";
+        write_file(source, "namespace Game; class Swinger : Conjure.ScriptBehaviour {}");
+        const auto before = editor_test::capture_snapshot(editor);
+        editor.context().undo().set_byte_budget(8 * KIB);
+        const usize steps = editor.context().undo().size();
+        const auto result = support::locate_script(
+          editor.context(), scripting::script_name_hash("Game.Swing"), "Game.Swing", "Game.Swinger", source, target
+        );
+        CONJURE_CHECK_ERROR(result, protocol_error_code::UNDO_TOO_LARGE);
+        CHECK(editor_test::capture_snapshot(editor) == before);
+        CHECK(editor.context().undo().size() == steps);
+        CHECK_FALSE(editor.context().scene_dirty());
+    }
+
     TEST_CASE("script.attach - adds the script component with fields, undo removes it or restores the previous set") {
         editor_test::headless_editor editor = {};
         const std::string guid = editor.create_entity("Scripted");
