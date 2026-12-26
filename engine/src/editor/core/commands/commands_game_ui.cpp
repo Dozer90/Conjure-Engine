@@ -235,16 +235,18 @@ namespace conjure::editor::support {
 
         /// <summary>
         /// Saves project.json with its ui.registry and ui.default_font set; answers the arguments of the
-        /// project.set_settings request that undoes it (project_settings_inverse_args: the earlier settings, and the
-        /// file's earlier bytes while they meant the same).
+        /// project.set_settings request that restores the file as it was just before this command.
         /// </summary>
         [[nodiscard]] core::result<core::json::document> save_ui_settings(
           engine::project &project,
           std::string_view registry,
           std::string_view defaultFont
         ) {
-            core::json::document inverseArgs = project_settings_inverse_args(project);
-            core::json::document next = project.to_json();
+            const auto patch = core::json::object({
+              {"ui", core::json::object({{"registry", registry}, {"default_font", defaultFont}})}
+            });
+            CONJURE_TRY_ASSIGN(auto file, read_project_settings(project, patch.root(), false));
+            core::json::document next = std::move(file.settings);
             if (!next.set_pointer("/ui/registry", registry) || !next.set_pointer("/ui/default_font", defaultFont)) {
                 return internal("project.json's \"ui\" is not an object");
             }
@@ -254,10 +256,12 @@ namespace conjure::editor::support {
             }
             const core::result<void> saved = parsed.value().save();
             if (!saved.has_value()) {
-                return io_error(std::format("cannot write project.json: {}", saved.get_error().message()));
+                return io_error(std::format(
+                  "Cannot write project.json. 'UI registry' was not saved. {}", saved.get_error().message()
+                ));
             }
             project = std::move(parsed).value();
-            return inverseArgs;
+            return std::move(file.inverse);
         }
 
         /// <summary>
@@ -1272,6 +1276,9 @@ namespace conjure::editor::support {
             outcome.inverse = restore_form(
               folder, states.value(), previousMetas, updatedProject.has_value() ? projectText : std::nullopt
             );
+            if (updatedProject.has_value()) {
+                guard_native_file(*outcome.inverse, gameProject, *updatedProject, *projectText);
+            }
             const command_inverse replay =
               restore_form(folder, after, read_generated_metas(folder, after), updatedProject);
             outcome.replay = request_of(replay);

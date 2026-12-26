@@ -2647,12 +2647,11 @@ TEST_SUITE("editor/commands_scene_project") {
         CHECK(editor.context().project()->description().window.width != 1000u);
     }
 
-    TEST_CASE("project.set_settings - a project.json edited by hand while the project is open is not written back by "
-      "undo, which writes the editor's settings") {
+    TEST_CASE("project.set_settings - a project.json edited by hand while the project is open keeps the edit through "
+      "undo and redo") {
         editor_test::headless_editor editor = {};
         const std::filesystem::path root = editor.project_directory();
         const std::filesystem::path file = root / "project.json";
-        const std::string opened = editor.context().project()->to_json().to_string();
         const std::string handEdited = R"({"schema_version": 1, "name": "Edited by hand", "assets_root": "assets"})";
         {
             std::ofstream stream(file, std::ios::binary | std::ios::trunc);
@@ -2663,11 +2662,104 @@ TEST_SUITE("editor/commands_scene_project") {
         (void) editor.ok("project.set_settings", window_width_patch(1000));
         (void) editor.ok("history.undo");
         const std::string undone = editor_test::read_text_file(file);
-        CHECK(undone != handEdited);
+        CHECK(undone == handEdited);
         const core::result<engine::project> parsed = engine::project::parse(undone, root);
         CONJURE_REQUIRE_OK(parsed);
-        CHECK(parsed.value().to_json().to_string() == opened);
-        CHECK(editor.context().project()->to_json().to_string() == opened);
+        CHECK(parsed.value().description().name == "Edited by hand");
+        CHECK(editor.context().project()->to_json() == parsed.value().to_json());
+        (void) editor.ok("history.redo");
+        const auto redone = engine::project::load(root);
+        CONJURE_REQUIRE_OK(redone);
+        CHECK(redone.value().description().name == "Edited by hand");
+        CHECK(redone.value().description().window.width == 1000u);
+        CHECK(editor.context().project()->to_json() == redone.value().to_json());
+    }
+
+    TEST_CASE("regression - #394 a conflicting outside setting survives the edit and both history directions") {
+        editor_test::headless_editor editor = {};
+        const auto file = editor.project_directory() / "project.json";
+        std::string_view action = "project.set_settings";
+        SUBCASE("before saving a change") {}
+        SUBCASE("before undo") {
+            (void) editor.ok("project.set_settings", window_width_patch(1000));
+            action = "history.undo";
+        }
+        SUBCASE("before redo") {
+            (void) editor.ok("project.set_settings", window_width_patch(1000));
+            (void) editor.ok("history.undo");
+            action = "history.redo";
+        }
+        const auto before = editor.context().project()->to_json();
+        auto outside = before;
+        REQUIRE(outside.set_pointer("/window/width", 1411));
+        CONJURE_REQUIRE_OK(outside.write_file(file, true));
+        const auto bytes = editor_test::read_text_file(file);
+        const testing::log_capture logs = {};
+        if (action == "project.set_settings") {
+            const auto refused = editor.send(action, window_width_patch(1000));
+            REQUIRE_FALSE(refused.ok);
+            CHECK(refused.errorMessage.find("project.json") != std::string::npos);
+            CHECK(refused.errorMessage.find("width") != std::string::npos);
+            CHECK(refused.errorMessage.find('\n') == std::string::npos);
+            CHECK(editor.context().undo().size() == 0);
+        } else {
+            (void) editor.ok(action);
+            (void) editor.ok(action == "history.undo" ? "history.redo" : "history.undo");
+            CHECK(logs.contains(core::log_level::WARN, "project.json"));
+            CHECK(logs.contains(core::log_level::WARN, "width"));
+            CHECK(logs.count(core::log_level::WARN) == 1);
+        }
+        CHECK(editor_test::read_text_file(file) == bytes);
+        CHECK(editor.context().project()->to_json() == before);
+    }
+
+    TEST_CASE("regression - #394 undo and redo preserve an outside change to a sibling setting") {
+        editor_test::headless_editor editor = {};
+        const auto root = editor.project_directory();
+        const auto original = editor.context().project()->description().window.width;
+        (void) editor.ok("project.set_settings", window_width_patch(1000));
+        auto outside = editor.context().project()->to_json();
+        REQUIRE(outside.set_pointer("/window/height", 851));
+        CONJURE_REQUIRE_OK(outside.write_file(root / "project.json", true));
+        for (std::string_view action : {"history.undo", "history.redo", "history.undo"}) {
+            (void) editor.ok(action);
+            const auto disk = engine::project::load(root);
+            CONJURE_REQUIRE_OK(disk);
+            CHECK(disk.value().description().window.height == 851u);
+            CHECK(disk.value().description().window.width == (action == "history.redo" ? 1000u : original));
+            CHECK(editor.context().project()->to_json() == disk.value().to_json());
+        }
+    }
+
+    TEST_CASE("regression - #394 a moved or damaged project and a stale full save stay untouched") {
+        editor_test::headless_editor editor = {};
+        const auto root = editor.project_directory();
+        const auto file = root / "project.json";
+        const auto before = editor.context().project()->to_json();
+        SUBCASE("moved") {
+            std::error_code error = {};
+            std::filesystem::rename(file, root / "other.json", error);
+            REQUIRE_FALSE(error);
+            CHECK_FALSE(editor.send("project.set_settings", window_width_patch(1000)).ok);
+            CHECK_FALSE(std::filesystem::exists(file));
+        }
+        SUBCASE("damaged") {
+            std::ofstream(file) << "{";
+            CHECK_FALSE(editor.send("project.set_settings", window_width_patch(1000)).ok);
+            CHECK(editor_test::read_text_file(file) == "{");
+        }
+        SUBCASE("the complete project would overwrite an outside name") {
+            auto outside = before;
+            outside.set("name", "Outside");
+            CONJURE_REQUIRE_OK(outside.write_file(file, true));
+            const auto bytes = editor_test::read_text_file(file);
+            CHECK_FALSE(editor.send("project.save").ok);
+            CHECK_FALSE(editor.send("project.set_settings", core::json::object({
+              {"settings", before}, {"replace", true}
+            })).ok);
+            CHECK(editor_test::read_text_file(file) == bytes);
+        }
+        CHECK(editor.context().project()->to_json() == before);
     }
 
     TEST_CASE("project.set_settings - undo restores the original fixed timestep in memory and on disk") {
