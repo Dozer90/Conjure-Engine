@@ -192,8 +192,10 @@ namespace conjure::editor::support {
     [[nodiscard]] std::shared_ptr<entity_links> capture_links(
       editor_context &context,
       std::span<const ecs::entity> roots,
-      std::span<command_inverse> archives
+      std::span<command_inverse> archives,
+      bool reverting = false
     );
+    void remember_revert(editor_context &context, const std::shared_ptr<entity_links> &links, ecs::entity root);
     void remember_creation(editor_context &context, command_inverse &inverse);
     void restore_links(editor_context &context, const std::shared_ptr<entity_links> &links, bool undo);
     void repair_links(editor_context &context);

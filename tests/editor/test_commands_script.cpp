@@ -2422,6 +2422,155 @@ TEST_SUITE("editor/commands_script") {
         CHECK(link() == restored.to_u64());
     }
 
+    TEST_CASE("regression - #439 Revert never transfers a link to another copy of a nested prefab") {
+        editor_test::headless_editor editor = {};
+        const auto source = editor.create_entity("Wheel");
+        (void) editor.create_entity("Rim", source);
+        const auto wheel = editor.ok("prefab.create", core::json::object({{"entity", source}, {"path", "wheel"}}));
+        const auto wheelId = wheel.root()["uuid"].as_string();
+        const auto car = editor.create_entity("Car");
+        u32 count = 2;
+        SUBCASE("only the replacement has two copies") {
+            count = 2;
+        }
+        SUBCASE("only the old instance has two copies") {
+            count = 1;
+        }
+        (void) editor.ok("prefab.instantiate", core::json::object({
+          {"prefab", wheelId}, {"parent", car}, {"count", count},
+        }));
+        const auto asset = editor.ok("prefab.create", core::json::object({{"entity", car}, {"path", "car"}}));
+        const auto placed = editor.ok("prefab.instantiate", core::json::object({{"prefab", asset.root()["uuid"]}}));
+        const std::string root(placed.root()["guids"][0].as_string());
+        const auto child = [&](const std::string &parent, usize index) {
+            const auto info = editor.ok("entity.get", core::json::object({{"entity", parent}}));
+            REQUIRE(info.root()["children"].size() > index);
+            return std::string(info.root()["children"][index].as_string());
+        };
+        if (count == 1) {
+            (void) editor.ok("prefab.instantiate", core::json::object({{"prefab", wheelId}, {"parent", root}}));
+        }
+        const auto first = child(root, 0);
+        const auto rim = child(child(root, count == 2 ? 1 : 0), 0);
+        const auto current = [&]() {
+            return editor.scene().find_guid(core::uuid::parse(rim).value());
+        };
+        const auto old = current();
+        REQUIRE_FALSE(old.is_null());
+        const auto holder = editor.create_entity("Holder");
+        (void) editor.ok("script.attach", core::json::object({
+          {"entity", holder}, {"className", "Game.Missing"}, {"fields", core::json::object({{"Link", 0}})},
+          {"entityRefs", core::json::array({core::json::object({{"pointer", "/Link"}, {"guid", rim}})})},
+        }));
+        const auto link = [&]() {
+            return editor.ok("component.get", core::json::object({
+              {"entity", holder}, {"path", "script.scripts[0].fields.Link"},
+            })).root()["value"].as_u64();
+        };
+        REQUIRE(link() == old.to_u64());
+        if (count == 2) {
+            (void) editor.ok("entity.destroy", core::json::object({{"entity", first}}));
+        }
+        (void) editor.ok("prefab.revert", core::json::object({{"entity", root}}));
+        CHECK(current().is_null());
+        CHECK(link() == old.to_u64());
+        (void) editor.ok("history.undo");
+        const auto back = current();
+        REQUIRE_FALSE(back.is_null());
+        REQUIRE(back != old);
+        CHECK(link() == back.to_u64());
+        (void) editor.ok("history.redo");
+        CHECK(current().is_null());
+        CHECK(link() == back.to_u64());
+    }
+
+    TEST_CASE("regression - #439 Revert reconnects outside script links by prefab identity across Undo and Redo") {
+        editor_test::headless_editor editor = {};
+        const std::string root = editor.create_entity("Root");
+        const std::string first = editor.create_entity("First", root);
+        const std::string second = editor.create_entity("Second", root);
+        (void) editor.ok("prefab.create", core::json::object({{"entity", root}, {"path", "pairs"}}));
+        (void) editor.ok("entity.destroy", core::json::object({{"entity", first}}));
+        const std::string extra = editor.create_entity("Extra", root);
+        const std::string holder = editor.create_entity("Holder");
+        const auto entity = [&](const std::string &guid) {
+            return editor.scene().find_guid(core::uuid::parse(guid).value());
+        };
+        const auto ref = [](const char *pointer, const std::string &guid) {
+            return core::json::object({{"pointer", pointer}, {"guid", guid}});
+        };
+        (void) editor.ok("script.attach", core::json::object({
+          {"entity", holder}, {"className", "Game.Missing"},
+          {"fields", core::json::object({{"Root", 0}, {"Members", core::json::array({0, 0, 0})}})},
+          {"entityRefs", core::json::array({
+            ref("/Root", root), ref("/Members/0", second), ref("/Members/1", extra), ref("/Members/2", holder),
+          })},
+        }));
+        const auto check = [&](const std::string &child, bool reverted, bool cleared) {
+            const auto script =
+              editor.ok("component.get", core::json::object({{"entity", holder}, {"path", "script"}}));
+            const auto fields = script.root()["value"]["scripts"][0]["fields"];
+            CHECK(fields["Root"].as_u64() == (cleared ? ecs::NULL_ENTITY : entity(root)).to_u64());
+            REQUIRE_FALSE(entity(child).is_null());
+            CHECK(fields["Members"][0].as_u64() == entity(child).to_u64());
+            CHECK(fields["Members"][2].as_u64() == entity(holder).to_u64());
+            const auto local = ecs::entity::from_u64(fields["Members"][1].as_u64());
+            if (reverted) {
+                CHECK_FALSE(editor.scene().contains(local));
+                CHECK(entity(extra).is_null());
+                const auto changes = scene::prefab::diff(editor.scene(), entity(root));
+                CONJURE_REQUIRE_OK(changes);
+                CHECK(changes->entries.empty());
+            } else {
+                REQUIRE_FALSE(entity(extra).is_null());
+                CHECK(local == entity(extra));
+            }
+        };
+        check(second, false, false);
+        const auto old = entity(root);
+        auto prior = entity(second);
+        const auto checkChild = [&]() {
+            const auto now = entity(second);
+            REQUIRE_FALSE(now.is_null());
+            REQUIRE(now != prior);
+            prior = now;
+        };
+        (void) editor.ok("editor.begin_transaction", core::json::object({{"label", "Revert pair"}}));
+        const auto reverted = editor.ok("prefab.revert", core::json::object({{"entity", second}}));
+        REQUIRE(reverted.root()["guid"].as_string() == root);
+        REQUIRE(entity(root) != old);
+        const auto info = editor.ok("entity.get", core::json::object({{"entity", root}}));
+        REQUIRE(info.root()["children"].size() == 2);
+        // The linked child was first before Revert. Matching children by order would select First.
+        const std::string fresh(info.root()["children"][1].as_string());
+        REQUIRE(fresh == second);
+        checkChild();
+        check(fresh, true, false);
+        bool cleared = false;
+        SUBCASE("unchanged") {
+            REQUIRE(entity(second) == prior);
+        }
+        SUBCASE("another client explicitly clears the root link") {
+            editor_test::parked_client client(editor);
+            const auto reply = client.dispatch("component.set", core::json::object({
+              {"entity", holder}, {"path", "script.scripts[0].fields.Root"}, {"value", ecs::NULL_ENTITY.to_u64()},
+            }));
+            REQUIRE(reply.has_value());
+            REQUIRE(reply->ok);
+            cleared = true;
+            check(fresh, true, cleared);
+        }
+        (void) editor.ok("editor.end_transaction");
+        for (u32 pass = 0; pass < 2; ++pass) {
+            (void) editor.ok("history.undo");
+            checkChild();
+            check(second, false, cleared);
+            (void) editor.ok("history.redo");
+            checkChild();
+            check(fresh, true, cleared);
+        }
+    }
+
     TEST_CASE("regression - code sweep W5-FEATURE-TEST-I script.attach entityRefs author entity fields that survive a "
               "save and an open under the null host") {
         // The null host has no class metadata: the fields entityRefs mark are the only way the scene writer and reader
