@@ -810,6 +810,18 @@ namespace conjure::editor::support {
                     fromText.value().to_json() != parsed.value().to_json()) {
                     return invalid_args("args.text: says something other than args.settings");
                 }
+                // The exact text is written verbatim. A typed project can silently drop members it
+                // does not recognize, so also check what each document preserves on disk.
+                if (raw.value() != next) {
+                    const auto requested = project_settings_for_write(parsed.value(), next.root());
+                    const auto exact = project_settings_for_write(fromText.value(), raw.value().root());
+                    if (requested != exact) {
+                        return invalid_args(std::format(
+                          "args.text differs from args.settings. '{}' was not saved to project.json.",
+                          project_setting_label(exact.root(), requested.root())
+                        ));
+                    }
+                }
                 // The in-memory copy and the exact file should agree, including any original path spellings.
                 parsed = std::move(fromText);
             }

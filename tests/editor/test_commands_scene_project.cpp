@@ -2918,6 +2918,62 @@ TEST_SUITE("editor/commands_scene_project") {
         CHECK(editing.count(core::log_level::WARN) == 0);
     }
 
+    TEST_CASE("regression - #394 exact project text keeps raw settings or leaves the file and history alone") {
+        editor_test::headless_editor editor = {};
+        const auto file = editor.project_directory() / "project.json";
+        (void) editor.create_entity("Prior edit");
+        (void) editor.ok("history.undo");
+        const auto &history = editor.context().undo();
+        const auto entries = history.size();
+        const auto cursor = history.cursor();
+        REQUIRE(cursor < entries);
+        const auto opened = editor.context().project()->to_json();
+        auto outside = opened;
+        REQUIRE(outside.set_pointer("/ui/extra", 41));
+        CONJURE_REQUIRE_OK(outside.write_file(file, true));
+        const auto before = editor_test::read_text_file(file);
+
+        auto requested = outside;
+        REQUIRE(requested.set_pointer("/window/width", 1023));
+        auto written = requested;
+        SUBCASE("the text omits an outside field") {
+            written = opened;
+            REQUIRE(written.set_pointer("/window/width", 1023));
+        }
+        SUBCASE("the text changes an outside field") {
+            REQUIRE(written.set_pointer("/ui/extra", 42));
+        }
+        SUBCASE("the same document with different formatting is saved exactly") {
+            const auto text = "\n" + requested.to_string(true) + "\n";
+            REQUIRE(text != requested.to_string());
+            (void) editor.ok("project.set_settings", core::json::object({
+              {"settings", requested}, {"replace", true}, {"text", text}
+            }));
+            CHECK(editor_test::read_text_file(file) == text);
+            CHECK(editor.context().project()->description().window.width == 1023u);
+            (void) editor.ok("history.undo");
+            CHECK(editor_test::read_text_file(file) == before);
+            (void) editor.ok("history.redo");
+            CHECK(editor_test::read_text_file(file) == text);
+            return;
+        }
+
+        const auto refused = editor.send("project.set_settings", core::json::object({
+          {"settings", requested}, {"replace", true}, {"text", written.to_string()}
+        }));
+        REQUIRE_FALSE(refused.ok);
+        CHECK(refused.errorCode == protocol_error_code::INVALID_ARGS);
+        CHECK(refused.errorMessage.find("project.json") != std::string::npos);
+        CHECK(refused.errorMessage.find("extra") != std::string::npos);
+        CHECK(refused.errorMessage.find('\n') == std::string::npos);
+        CHECK(editor_test::read_text_file(file) == before);
+        CHECK(editor.context().project()->to_json() == opened);
+        CHECK(history.size() == entries);
+        CHECK(history.cursor() == cursor);
+        (void) editor.ok("history.redo");
+        CHECK(editor.scene().world().entity_count() == 1);
+    }
+
     TEST_CASE("project.set_settings - text that says something other than settings, or comes without replace, is "
       "INVALID_ARGS and writes nothing") {
         editor_test::headless_editor editor = {};
