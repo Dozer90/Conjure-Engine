@@ -110,6 +110,11 @@ It refuses sparse index accessors (`UNSUPPORTED`) and imports a repeated scene r
 model_asset write a non-finite scalar as null instead of trapping; their parse_json refuses null, strings, values
 past the f32 range and non-finite vectors or transforms.
 
+The Mesh Renderer's linear RGBA colour travels from the reflected field through extraction to the last
+16 bytes of each 112-byte instance. It defaults to white. The forward, depth, and shadow shaders multiply
+the vertex colour by it before applying the material. Objects sharing a mesh and material still batch
+together when their colours differ.
+
 ## The frame
 
 `renderer::render(scene)` (render thread) does, in order:

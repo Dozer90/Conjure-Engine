@@ -739,7 +739,7 @@ TEST_SUITE("renderer/null_frame") {
         CHECK(nullStats->markersBegun == nullStats->markersEnded);
         CHECK(nullStats->markersBegun >= stats.passesExecuted);
         CHECK(nullStats->bufferWrites > 0);
-        CHECK(nullStats->bufferWriteBytes >= 10000 * 96);   // the instance records
+        CHECK(nullStats->bufferWriteBytes >= 10000 * 112);   // the instance records
         CHECK(nullStats->depthClears >= 1);
         CHECK(stats.transientTexturesLive > 0);
         CHECK(stats.transientTexturesCreated == stats.transientTexturesLive);

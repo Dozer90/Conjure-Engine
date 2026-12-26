@@ -19,7 +19,7 @@ selection_mesh_output vs_main(mesh_vertex vertex, uint instanceId : SV_InstanceI
     output.position = mul(float4(transform_point(instance, vertex.position), 1.0), gView.clipFromWorld);
     output.uv0 = vertex.uv0;
     output.uv1 = vertex.uv1;
-    output.alpha = vertex.colour.a;
+    output.alpha = vertex.colour.a * instance.colour.a;
     output.group = instance.normal2.w;
     return output;
 }

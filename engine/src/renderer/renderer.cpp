@@ -794,7 +794,8 @@ namespace {
                 destination[index] = gpu::make_instance(
                   source.worldFromLocal,
                   source.entityId,
-                  source.receivesShadows ? gpu::INSTANCE_FLAG_RECEIVES_SHADOWS : 0u
+                  source.receivesShadows ? gpu::INSTANCE_FLAG_RECEIVES_SHADOWS : 0u,
+                  source.colour
                 );
             }
         };

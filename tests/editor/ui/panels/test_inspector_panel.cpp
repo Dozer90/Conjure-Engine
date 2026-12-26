@@ -23,6 +23,7 @@
 #include "conjure/assets/asset_meta.h"
 #include "conjure/assets/asset_types.h"
 #include "conjure/core/json/document.h"
+#include "conjure/core/json/json.h"
 #include "conjure/core/reflect/reflect.h"
 #include "conjure/core/string_id.h"
 #include "conjure/core/uuid.h"
@@ -4877,6 +4878,42 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         CHECK(tension() == 0.75);
         (void) editor.ok("history.undo");
         CHECK(tension() == 0.5);
+    }
+
+    TEST_CASE("inspector_panel - #445 a Mesh Renderer colour drag undoes and redoes as one edit") {
+        editor_test::headless_editor editor = {};
+        constexpr std::string_view MESH = "conjure.renderer.mesh_renderer";
+        const std::string guid = editor.create_entity("Door");
+        (void) editor.ok("component.add", core::json::object({{"entity", guid}, {"type", MESH}}));
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(math::vec2(1100.0f, PANEL_SIZE.y + 200.0f));
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        const auto colour = [&] {
+            const auto got = editor.ok("component.get", core::json::object({{"entity", guid}, {"path", MESH}}));
+            return core::json::to_string(got.root()["value"]["colour"]);
+        };
+        const std::string white = colour();
+        const usize entries = editor.context().undo().size();
+        const kit::record_item *row = row_in(MESH, "/colour");
+        REQUIRE(row != nullptr);
+        const kit::record_item *swatch = inside(kit::widget_kind::COLOUR_SWATCH, row->bounds);
+        REQUIRE(swatch != nullptr);
+        activate(editor, panel, scope, swatch->id);
+        draw(editor, panel, scope);
+        const kit::record_item *area = record().find("area");
+        REQUIRE(area != nullptr);
+        drag_number(editor, panel, scope, *area);
+        const std::string painted = colour();
+        REQUIRE(painted != white);
+        CHECK(editor.context().undo().size() == entries + 1);
+        (void) editor.ok("history.undo");
+        CHECK(colour() == white);
+        (void) editor.ok("history.redo");
+        CHECK(colour() == painted);
     }
 
     TEST_CASE("inspector_panel - #423 a drag in a colour's picker and the Escape after it are one undo step") {

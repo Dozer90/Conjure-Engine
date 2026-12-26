@@ -1125,6 +1125,29 @@ TEST_SUITE("engine/renderer_subsystem") {
         app.shutdown();
     }
 
+    TEST_CASE("renderer_subsystem - extraction keeps independent colours on copies of a mesh") {
+        REQUIRE_FALSE(engine_test::shader_directory().empty());
+        bounds_fixture fixture(true);
+        application &app = fixture.app;
+        renderer_subsystem *subsystem = renderer_subsystem::find(app.subsystems());
+        REQUIRE(subsystem != nullptr);
+        CONJURE_UNUSED(create_camera(app));
+        const ecs::entity tinted = fixture.create_mesh_entity("Tinted", fixture.cubeId);
+        const ecs::entity plain = fixture.create_mesh_entity("Plain", fixture.cubeId);
+        const math::vec4 colour(0.125f, 0.75f, 0.25f, 0.5f);
+        auto *mesh = app.context().world->get<renderer::mesh_renderer_component>(tinted);
+        REQUIRE(mesh != nullptr);
+        mesh->colour = colour;
+        CONJURE_REQUIRE_OK(app.step_frame());
+        render_extract_runner extraction(app.context(), *subsystem);
+        renderer::render_scene extracted = {};
+        extraction.run(extracted);
+        REQUIRE(extracted.meshes.size() == 2);
+        for (const renderer::mesh_instance &item : extracted.meshes) {
+            CHECK(item.colour == (item.entityId == plain.index ? math::vec4(1.0f) : colour));
+        }
+    }
+
     TEST_CASE("renderer_subsystem - alternating loaded and unknown meshes are each extracted or skipped") {
         // The extraction remembers the last mesh lookup; an unknown mesh between two uses of the same loaded one
         // must neither reuse the loaded mirror nor hide it from the second cube.

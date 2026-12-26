@@ -8,7 +8,8 @@ using namespace conjure::renderer;
 gpu::instance conjure::renderer::gpu::make_instance(
   const math::mat4 &worldFromLocal,
   u32 entityId,
-  u32 flags
+  u32 flags,
+  const math::vec4 &colour
 ) noexcept {
     instance record = {};
     // Row r of the 3x4 matrix is (m[0][r], m[1][r], m[2][r], m[3][r]) in glm's column-major storage.
@@ -38,6 +39,7 @@ gpu::instance conjure::renderer::gpu::make_instance(
     record.normal0 = math::vec4(normalMatrix[0][0], normalMatrix[1][0], normalMatrix[2][0], bits_as_float(entityId));
     record.normal1 = math::vec4(normalMatrix[0][1], normalMatrix[1][1], normalMatrix[2][1], bits_as_float(flags));
     record.normal2 = math::vec4(normalMatrix[0][2], normalMatrix[1][2], normalMatrix[2][2], 0.0f);
+    record.colour = colour;
     return record;
 }
 

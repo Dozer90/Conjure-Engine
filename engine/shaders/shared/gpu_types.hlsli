@@ -28,7 +28,7 @@
 
 // Struct sizes in bytes (gpu_types.h).
 #define CONJURE_GPU_VIEW_CONSTANTS_SIZE 1024
-#define CONJURE_GPU_INSTANCE_SIZE 96
+#define CONJURE_GPU_INSTANCE_SIZE 112
 #define CONJURE_GPU_LIGHT_SIZE 64
 #define CONJURE_GPU_SHADOW_TILE_SIZE 96
 #define CONJURE_GPU_MATERIAL_CONSTANTS_SIZE 64
@@ -127,6 +127,7 @@ struct gpu_instance {
     float4 normal0;                     // rows of the 3x3 normal matrix; .w = entity id bits
     float4 normal1;                     // .w = flags bits
     float4 normal2;                     // .w = group number in the Scene selection mask, zero otherwise
+    float4 colour;                      // linear RGBA multiplier shared by the colour and masked depth passes
 };
 
 struct gpu_light {

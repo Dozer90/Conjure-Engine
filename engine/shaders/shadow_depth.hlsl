@@ -19,7 +19,7 @@ shadow_output vs_main(mesh_vertex vertex, uint instanceId : SV_InstanceID) {
     output.position = mul(float4(transform_point(instance, vertex.position), 1.0), tile.clipFromWorld);
     output.uv0 = vertex.uv0;
     output.uv1 = vertex.uv1;
-    output.colour = vertex.colour;
+    output.colour = vertex.colour * instance.colour;
     return output;
 }
 

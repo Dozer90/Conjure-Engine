@@ -737,6 +737,7 @@ void renderer_subsystem::extract(ecs::system_context &context, renderer::render_
           item.layerMask = meshRenderer.layerMask;
           item.castsShadows = meshRenderer.castsShadows;
           item.receivesShadows = meshRenderer.receivesShadows;
+          item.colour = meshRenderer.colour;
           target.meshes.push_back(item);
           ++mStats.meshes;
       });

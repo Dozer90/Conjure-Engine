@@ -22,7 +22,7 @@ prepass_output vs_main(mesh_vertex vertex, uint instanceId : SV_InstanceID) {
     output.worldNormal = transform_normal(instance, vertex.normal.xyz);
     output.uv0 = vertex.uv0;
     output.uv1 = vertex.uv1;
-    output.colour = vertex.colour;
+    output.colour = vertex.colour * instance.colour;
     return output;
 }
 

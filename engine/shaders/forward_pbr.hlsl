@@ -77,7 +77,7 @@ forward_output vs_main(mesh_vertex vertex, uint instanceId : SV_InstanceID) {
     output.worldTangent = float4(transform_direction(instance, vertex.tangent.xyz), vertex.normal.w);
     output.uv0 = vertex.uv0;
     output.uv1 = vertex.uv1;
-    output.colour = vertex.colour;
+    output.colour = vertex.colour * instance.colour;
     output.viewDepth = -mul(float4(output.worldPosition, 1.0), gView.viewFromWorld).z;
     output.instanceFlags = asuint(instance.normal1.w);
     return output;

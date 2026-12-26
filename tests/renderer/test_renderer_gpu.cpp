@@ -1082,6 +1082,85 @@ TEST_SUITE("renderer/gpu") {
         CHECK(logs.count(core::log_level::ERR) == 0);
     }
 
+    TEST_CASE("gpu - #445 two tints share one draw per pass and white preserves material pixels [gpu]") {
+        CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
+        headless_renderer fixture = make_headless_renderer(true);
+        const render_target_id target = make_target(*fixture, TARGET_SIZE);
+        const gpu_mesh_id quad = fixture->upload_mesh(test_asset_id(1), mesh_asset::quad(1.0f));
+        material_asset surface = {};
+        surface.desc().unlit = true;
+        surface.desc().baseColourFactor = math::vec4(0.25f, 0.75f, 0.5f, 1.0f);
+        const gpu_material_id material = fixture->upload_material(test_asset_id(2), surface);
+        render_scene scene = exposure_scene(target, exposure_mode::MANUAL);
+        scene.views[0].flags = view_flags::NO_POST_PROCESS;
+        const math::vec2 size(TARGET_SIZE);
+        const f32 half = size.x * 0.5f;
+        scene.meshes.push_back(quad_over_pixels(quad, material, math::vec2(0.0f), size));
+        const core::image plain = render_and_read(*fixture, scene, target);
+        const u32 draws = fixture->stats().drawCalls;
+        scene.meshes[0] = quad_over_pixels(quad, material, math::vec2(0.0f), math::vec2(half, size.y));
+        scene.meshes.push_back(quad_over_pixels(quad, material, math::vec2(half, 0.0f), size));
+        scene.meshes[0].colour = math::vec4(1.0f, 0.0f, 0.0f, 1.0f);
+        scene.meshes[1].colour = math::vec4(0.0f, 1.0f, 0.0f, 1.0f);
+        const core::image tinted = render_and_read(*fixture, scene, target);
+        CHECK(fixture->stats().drawCalls == draws);
+        const core::rgba8 left = tinted.pixel(TARGET_SIZE.x / 4, TARGET_SIZE.y / 2);
+        const core::rgba8 right = tinted.pixel(3 * TARGET_SIZE.x / 4, TARGET_SIZE.y / 2);
+        const core::rgba8 original = plain.pixel(TARGET_SIZE.x / 4, TARGET_SIZE.y / 2);
+        CHECK(left.r == original.r);
+        CHECK(left.r > 0);
+        CHECK(left.g == 0);
+        CHECK(left.b == 0);
+        CHECK(right.g == original.g);
+        CHECK(right.g > left.r);
+        CHECK(right.r == 0);
+        CHECK(right.b == 0);
+        scene.meshes[0].colour = math::vec4(1.0f);
+        scene.meshes[1].colour = math::vec4(1.0f);
+        CHECK(render_and_read(*fixture, scene, target) == plain);
+    }
+
+    TEST_CASE("gpu - #445 masked instance alpha cuts the same hole in colour, depth, and shadows [gpu]") {
+        CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
+        headless_renderer fixture = make_headless_renderer(true);
+        const render_target_id target = make_target(*fixture, TARGET_SIZE);
+        const mesh_asset floorMesh = floor_mesh();
+        const mesh_asset cubeMesh = mesh_asset::unit_cube();
+        const gpu_mesh_id floor = fixture->upload_mesh(test_asset_id(1), floorMesh);
+        const gpu_mesh_id cube = fixture->upload_mesh(test_asset_id(2), cubeMesh);
+        const gpu_material_id material = fixture->upload_material(test_asset_id(3), white_rough());
+        material_asset masked = {};
+        masked.desc().alphaMode = alpha_mode::MASK;
+        masked.desc().unlit = true;
+        masked.desc().baseColourFactor = math::vec4(1.0f, 0.0f, 0.0f, 1.0f);
+        const gpu_material_id mask = fixture->upload_material(test_asset_id(4), masked);
+        render_scene scene = {};
+        render_view view = look_at_view(math::vec3(0.0f, 6.0f, 6.0f), math::vec3(0.0f), target, 0.8f);
+        view.flags = view_flags::NO_POST_PROCESS;
+        scene.views.push_back(view);
+        scene.ssao.enabled = false;
+        scene.shadows.distance = 50.0f;
+        light sun = {};
+        sun.type = light_type::DIRECTIONAL;
+        sun.direction = math::vec3(0.0f, -1.0f, 0.0f);
+        sun.intensity = math::PI;
+        sun.castsShadows = true;
+        sun.filter = shadow_filter::HARD;
+        scene.lights.push_back(sun);
+        const math::vec3 centre(0.0f, 1.5f, 0.0f);
+        scene.meshes.push_back(instance_at(floor, material, math::vec3(0.0f), floorMesh.bounds()));
+        scene.meshes.push_back(instance_at(cube, mask, centre, cubeMesh.bounds()));
+        const math::mat4 clip = clip_from_world_of(view);
+        const core::image solid = render_and_read(*fixture, scene, target);
+        REQUIRE(pixel_at(solid, clip, centre).g == 0);
+        REQUIRE(pixel_at(solid, clip, centre).r > 200);
+        scene.meshes[1].colour.a = 0.25f;
+        const core::image cut = render_and_read(*fixture, scene, target);
+        CHECK(pixel_at(cut, clip, centre).g > 50);
+        const math::vec3 below(0.0f);
+        CHECK(linear_luminance(pixel_at(cut, clip, below)) > 1.5f * linear_luminance(pixel_at(solid, clip, below)));
+    }
+
     TEST_CASE("gpu - a floor pixel under a cube is darker than one in the open under a shadowing sun [gpu]") {
         CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
         log_capture logs = {};

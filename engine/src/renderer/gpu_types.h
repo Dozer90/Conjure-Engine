@@ -18,7 +18,7 @@
 namespace conjure::renderer::gpu {
 
     inline constexpr u32 VIEW_CONSTANTS_SIZE = 1024;
-    inline constexpr u32 INSTANCE_SIZE = 96;
+    inline constexpr u32 INSTANCE_SIZE = 112;
     inline constexpr u32 LIGHT_SIZE = 64;
     inline constexpr u32 SHADOW_TILE_SIZE = 96;
     inline constexpr u32 MATERIAL_CONSTANTS_SIZE = 64;
@@ -105,6 +105,7 @@ namespace conjure::renderer::gpu {
         math::vec4 normal0 = math::vec4(0.0f);
         math::vec4 normal1 = math::vec4(0.0f);
         math::vec4 normal2 = math::vec4(0.0f);
+        math::vec4 colour = math::vec4(1.0f);
     };
 
     struct light {
@@ -191,7 +192,7 @@ namespace conjure::renderer::gpu {
       "gpu_view_constants::antiAliasingParams offset"
     );
     static_assert(offsetof(view_constants, reserved) == 928, "gpu_view_constants::reserved offset");
-    static_assert(sizeof(instance) == INSTANCE_SIZE, "gpu_instance is 96 bytes");
+    static_assert(sizeof(instance) == INSTANCE_SIZE, "gpu_instance is 112 bytes");
     static_assert(sizeof(light) == LIGHT_SIZE, "gpu_light is 64 bytes");
     static_assert(sizeof(shadow_tile) == SHADOW_TILE_SIZE, "gpu_shadow_tile is 96 bytes");
     static_assert(sizeof(material_constants) == MATERIAL_CONSTANTS_SIZE, "gpu_material_constants is 64 bytes");
@@ -208,7 +209,12 @@ namespace conjure::renderer::gpu {
     /// Fills the three row vectors of a world matrix and of its normal matrix (inverse transpose of
     /// the upper 3x3) into an instance record.
     /// </summary>
-    [[nodiscard]] instance make_instance(const math::mat4 &worldFromLocal, u32 entityId, u32 flags) noexcept;
+    [[nodiscard]] instance make_instance(
+      const math::mat4 &worldFromLocal,
+      u32 entityId,
+      u32 flags,
+      const math::vec4 &colour = math::vec4(1.0f)
+    ) noexcept;
 
     /// <summary>
     /// Reinterprets an unsigned integer as the float that shares its bits (asfloat in HLSL).

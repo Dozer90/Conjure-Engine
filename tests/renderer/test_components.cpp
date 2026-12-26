@@ -246,9 +246,10 @@ TEST_SUITE("renderer/components") {
         CONJURE_REQUIRE_OK(register_components(registry));
         const core::reflect::type_info *meshRenderer = registry.find(MESH_RENDERER_COMPONENT_TYPE_NAME);
         REQUIRE(meshRenderer != nullptr);
-        CHECK(meshRenderer->fields.size() == 5);
+        REQUIRE(meshRenderer->fields.size() == 6);
         CHECK(meshRenderer->fields[0].name == "mesh");
         CHECK(meshRenderer->fields[1].name == "materials");
+        CHECK(meshRenderer->fields[5].name == "colour");
         const core::reflect::type_info *lightData = registry.find("conjure.renderer.light_data");
         REQUIRE(lightData != nullptr);
         CHECK(lightData->fields.size() == 12);
@@ -952,6 +953,15 @@ TEST_SUITE("renderer/components") {
         CHECK(lightText.find("\"PCSS\"") != std::string::npos);
         const light_component lightRestored = from_json_text<light_component>(lightText);
         CHECK(lightRestored == lightValue);
+    }
+
+    TEST_CASE("mesh_renderer_component - an older scene starts white and a per-object colour survives JSON") {
+        const auto older = from_json_text<mesh_renderer_component>(R"({"castsShadows":false})");
+        CHECK_FALSE(older.castsShadows);
+        CHECK(older.colour == math::vec4(1.0f));
+        mesh_renderer_component tinted = older;
+        tinted.colour = math::vec4(0.25f, 0.5f, 0.75f, 0.125f);
+        CHECK(from_json_text<mesh_renderer_component>(to_json_text(tinted)) == tinted);
     }
 
     TEST_CASE("components - asset references serialise as uuids and read back unbound") {

@@ -450,11 +450,15 @@ TEST_SUITE("renderer/gpu_types") {
         static_assert(offsetof(gpu::view_constants, shCoefficients) == 736, "sh");
         static_assert(offsetof(gpu::view_constants, exposureParams) == 848, "exposure");
         static_assert(sizeof(gpu::view_constants) == gpu::VIEW_CONSTANTS_SIZE, "size");
-        static_assert(sizeof(gpu::instance) == 96, "instance");
+        static_assert(sizeof(gpu::instance) == 112, "instance");
+        static_assert(offsetof(gpu::instance, colour) == 96, "colour after the normal rows");
 
         math::mat4 world = glm::translate(math::mat4(1.0f), math::vec3(1.0f, 2.0f, 3.0f));
         world = glm::scale(world, math::vec3(2.0f, 2.0f, 2.0f));
         const gpu::instance record = gpu::make_instance(world, 42, gpu::INSTANCE_FLAG_RECEIVES_SHADOWS);
+        CHECK(record.colour == math::vec4(1.0f));
+        const math::vec4 tint(1.0f, 0.25f, 0.0f, 0.5f);
+        CHECK(gpu::make_instance(world, 42, 0, tint).colour == tint);
         // Rows of the world matrix: row i = (world[0][i], world[1][i], world[2][i], world[3][i]).
         CONJURE_CHECK_APPROX(record.world0, math::vec4(2.0f, 0.0f, 0.0f, 1.0f));
         CONJURE_CHECK_APPROX(record.world1, math::vec4(0.0f, 2.0f, 0.0f, 2.0f));

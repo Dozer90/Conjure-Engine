@@ -41,6 +41,7 @@ namespace conjure::renderer {
         u32 layerMask = 1;
         bool castsShadows = true;
         bool receivesShadows = true;
+        math::vec4 colour = math::vec4(1.0f);   // linear RGBA multiplier for every slot on this object
 
         [[nodiscard]] bool operator==(const mesh_renderer_component &other) const noexcept = default;
     };
@@ -267,7 +268,7 @@ CONJURE_REFLECT_STRUCT(conjure::renderer::light, "conjure.renderer.light_data",
     CONJURE_FIELD(shadowResolution, .min = 256.0, .max = 1024.0));
 CONJURE_REFLECT_STRUCT(conjure::renderer::mesh_renderer_component, "conjure.renderer.mesh_renderer",
     CONJURE_FIELD(mesh), CONJURE_FIELD(materials), CONJURE_FIELD(layerMask), CONJURE_FIELD(castsShadows),
-    CONJURE_FIELD(receivesShadows));
+    CONJURE_FIELD(receivesShadows), CONJURE_FIELD(colour));
 CONJURE_REFLECT_STRUCT(conjure::renderer::sprite_component, "conjure.renderer.sprite",
     CONJURE_FIELD(texture), CONJURE_FIELD(uvRect), CONJURE_FIELD(colour), CONJURE_FIELD(size), CONJURE_FIELD(space),
     CONJURE_FIELD(layer), CONJURE_FIELD(order));

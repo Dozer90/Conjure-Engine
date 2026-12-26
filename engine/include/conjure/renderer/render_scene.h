@@ -39,6 +39,7 @@ namespace conjure::renderer {
         bool castsShadows = true;
         bool receivesShadows = true;
         u32 entityGeneration = 0;                       // distinguishes a replacement in the same entity slot
+        math::vec4 colour = math::vec4(1.0f);
     };
 
     enum class view_flags : u8 {

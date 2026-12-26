@@ -522,6 +522,20 @@ TEST_SUITE("golden/selection") {
         view.outline.reset();
         const core::image cleared = selection_frame(instance, scene);
         CHECK(cleared == withoutSelection);
+
+        // #445. The selected ring's instance alpha takes even its solid texels below the cutoff.
+        // Its outline must disappear along with the surface. No saved picture uses this probe.
+        cutout.colour = math::vec4(0.3f, 1.0f, 0.7f, 0.5f);
+        const core::image tinted = selection_frame(instance, scene);
+        REQUIRE(tinted != cleared);
+        selection.members = {{8, 6}};
+        view.outline = std::make_shared<const renderer::selection_outline>(selection);
+        CHECK(selection_frame(instance, scene) == tinted);
+        cutout.colour.a = 1.0f;
+        const core::image outlined = selection_frame(instance, scene);
+        view.outline.reset();
+        CHECK(selection_frame(instance, scene) != outlined);
+
         CONJURE_REQUIRE_OK(instance.resize_render_target(target.value(), SELECTION_SINGLE_SIZE));
         check_selection_contact(instance, target.value(), cubeId, blackId);
         check_selection_sprites(instance, target.value());

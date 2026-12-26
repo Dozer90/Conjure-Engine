@@ -63,7 +63,7 @@ namespace conjure::editor::help {
     }};
 
     // Component fields and the fields of the structs inside them, by registered type name.
-    inline constexpr std::array<help_entry, 171> FIELD_TEXTS = {{
+    inline constexpr std::array<help_entry, 172> FIELD_TEXTS = {{
         // Scene
         {"conjure.scene.local_transform", "position",
           "Where the entity is, in metres, measured from its parent, or from the centre of the world without one."},
@@ -306,6 +306,8 @@ namespace conjure::editor::help {
           "see-through material never do."},
         {"conjure.renderer.mesh_renderer", "receivesShadows",
           "Shadows show on this object, its own as well as those of other objects."},
+        {"conjure.renderer.mesh_renderer", "colour",
+          "Multiplies each material's base colour on this object alone. White leaves the colours unchanged."},
         {"conjure.renderer.sprite", "texture",
           "The picture to draw."},
         {"conjure.renderer.sprite", "uvRect",
