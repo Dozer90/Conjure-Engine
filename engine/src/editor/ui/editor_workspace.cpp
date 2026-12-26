@@ -4,6 +4,7 @@
 #include "editor/ui/ui_common.h"
 #include "editor/ui/ui_forms.h"
 
+#include "conjure/editor/editor_context.h"
 #include "conjure/editor/editor_module_consumer.h"
 #include "conjure/editor/kit/controls.h"
 #include "conjure/editor/kit/kit_context.h"
@@ -11,6 +12,7 @@
 #include "conjure/editor/kit/tokens.h"
 #include "conjure/editor/log_category.h"
 #include "conjure/editor/project_trust.h"
+#include "conjure/editor/ui/hierarchy_cache.h"
 #include "conjure/editor/ui/panels/ai_session_panel.h"
 #include "conjure/editor/ui/panels/asset_browser_panel.h"
 #include "conjure/editor/ui/panels/console_panel.h"
@@ -25,6 +27,8 @@
 #include "conjure/editor/ui/panels/theme_editor_panel.h"
 #include "conjure/editor/ui/panels/viewport_panel.h"
 #include "conjure/editor/ui/panels/widget_gallery_panel.h"
+
+#include "conjure/scene/scene.h"
 
 #include <algorithm>
 #include <format>
@@ -305,6 +309,26 @@ namespace conjure::editor::ui {
         // By index, never by iterator: a panel may open another one while it draws (open_panel appends).
         for (usize index = 0; index < mInstances.size(); ++index) {
             draw_panel(context, mInstances[index]);
+        }
+        // A Scene menu can request the Hierarchy even when its tab is hidden or closed. Open it after the
+        // panel loop to avoid extending the list under a drawing panel or retaining a pointer to another tab.
+        auto *viewport = dynamic_cast<viewport_panel *>(find_panel("viewport"));
+        if (viewport != nullptr && viewport->mRequestRename) {
+            viewport->mRequestRename = false;
+            if (context.has_scene() && viewport->mMenuMoment == context.moment() && show_panel("hierarchy")) {
+                if (auto *tree = dynamic_cast<hierarchy_panel *>(find_panel("hierarchy"))) {
+                    const auto target = context.scene().find_guid(viewport->mMenuTarget);
+                    auto &cache = tree->cache();
+                    if (!target.is_null() && context.scene().contains(target) && !cache.filter().empty()) {
+                        // Filtered trees already expand all matching paths. Clear only a filter hiding this row.
+                        (void) cache.refresh_if_dirty(context.scene(), context.selection(), &context.play());
+                        if (!cache.find_row(target).has_value()) {
+                            cache.set_filter({});
+                        }
+                    }
+                    tree->begin_rename(context, target);
+                }
+            }
         }
         if (dropOffered && !withdraw_dropped_files()) {
             CONJURE_LOG_INFO(LOG_EDITOR, "{}", DROP_NOT_TAKEN_LINE);

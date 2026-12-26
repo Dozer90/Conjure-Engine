@@ -7,6 +7,7 @@
 #include "editor/kit/widget_look.h"
 #include "editor/ui/display_text.h"
 #include "editor/ui/panels/asset_placement.h"
+#include "editor/ui/panels/entity_menu.h"
 #include "editor/ui/scene_overlays.h"
 #include "editor/ui/scene_picture.h"
 #include "editor/ui/ui_common.h"
@@ -25,6 +26,7 @@
 #include "conjure/editor/selection_set.h"
 #include "conjure/editor/theme.h"
 #include "conjure/editor/theme_library.h"
+#include "conjure/editor/ui/gizmo_controller.h"
 
 #include "conjure/core/bit_vector.h"
 #include "conjure/core/image.h"
@@ -403,6 +405,23 @@ namespace conjure::editor::ui {
             return orbit;
         }
 
+        [[nodiscard]] math::vec3 placement_position(
+          editor_context &context,
+          const math::vec2 &uv,
+          bool twoD,
+          const gizmo_controller &gizmo
+        ) {
+            math::vec3 position = drop_position(context, uv, twoD);
+            const f32 step = gizmo.snap_translate();
+            if (gizmo.snap_enabled() && step > 0.0f && std::isfinite(step)) {
+                // Snap in the grid plane to preserve the surface height in 3D and the prefab depth in 2D.
+                f32 &secondAxis = twoD ? position.y : position.z;
+                position.x = std::round(position.x / step) * step;
+                secondAxis = std::round(secondAxis / step) * step;
+            }
+            return position;
+        }
+
         [[nodiscard]] core::json::document vec3_json(const math::vec3 &value) {
             return core::json::array({value.x, value.y, value.z});
         }
@@ -741,8 +760,11 @@ namespace conjure::editor::ui {
             // panel came back.
             mGizmo.end_drag(context);
         }
-        if (!mShown) {
+        if (!mShown || !is_open()) {
             mBox.reset();       // nobody sees the box either, nor where it is let go
+            mCameraDrag = camera_drag::NONE;
+            mRightPress.reset();
+            mMenuOpen = false;
         }
         if (!is_open()) {
             return;
@@ -832,7 +854,9 @@ namespace conjure::editor::ui {
 
         // The gizmo first: ImGuizmo starts a drag only on a frame in which no ImGui item is hovered, so the
         // input surface below leaves the mouse to it while the cursor is over a handle.
-        const bool gizmoUsed = draw_gizmo(context);
+        // A click that dismisses the menu cannot also start a drag or a pick behind it.
+        const bool menuWasOpen = mMenuOpen;
+        const bool gizmoUsed = !menuWasOpen && draw_gizmo(context);
         // A camera drag keeps the surface: a handle it passes over cannot take the left button meanwhile.
         const bool cameraDragging = mCameraDrag != camera_drag::NONE;
         const bool gizmoOwnsCursor = mGizmo.is_over() && !mGizmo.is_dragging() && !mSurfaceActive && !cameraDragging;
@@ -860,7 +884,8 @@ namespace conjure::editor::ui {
             handle_camera_input(context, hovered, active);
         }
         handle_tool_shortcuts();
-        const bool clicked = hovered && kit::mouse_clicked(kit::mouse_button::LEFT);
+        update_context_menu(context, hovered);
+        const bool clicked = !menuWasOpen && hovered && kit::mouse_clicked(kit::mouse_button::LEFT);
         const bool gizmoBusy = gizmoUsed || mGizmo.is_over() || mGizmo.is_dragging();
         if (clicked && !gizmoBusy && context.has_scene() && mouse.has_value()) {
             const math::vec2 uv = (*mouse - picture.min) / mRectSize;
@@ -884,14 +909,7 @@ namespace conjure::editor::ui {
             if (kit::mouse_released(kit::mouse_button::LEFT)) {
                 kit::focus_window();        // from Assets, whose Del would delete the file just dropped
                 const bool twoD = context.current_view_mode() == editor_context::view_mode::TWO_D;
-                math::vec3 position = drop_position(context, (*mouse - picture.min) / mRectSize, twoD);
-                const f32 step = mGizmo.snap_translate();
-                if (mGizmo.snap_enabled() && step > 0.0f && std::isfinite(step)) {
-                    // Snap in the grid plane to preserve the surface height in 3D and the prefab depth in 2D.
-                    f32 &secondAxis = twoD ? position.y : position.z;
-                    position.x = std::round(position.x / step) * step;
-                    secondAxis = std::round(secondAxis / step) * step;
-                }
+                const auto position = placement_position(context, (*mouse - picture.min) / mRectSize, twoD, mGizmo);
                 place_asset(context, *asset, {.position = position, .keepDepth = twoD});
             }
         }
@@ -1025,23 +1043,30 @@ namespace conjure::editor::ui {
         return mGizmo.draw(context, mRectMin, mRectSize);
     }
 
-    void viewport_panel::pick_at(editor_context &context, const math::vec2 &viewportUv, bool additive) {
+    std::optional<core::uuid> viewport_panel::pick_target(editor_context &context, const math::vec2 &uv) {
         ++mPicks;
-        core::json::document args = core::json::object({{"x", viewportUv.x}, {"y", viewportUv.y}});
+        core::json::document args = core::json::object({{"x", uv.x}, {"y", uv.y}});
         args.set("aspect", mRectSize.x / std::max(mRectSize.y, 1.0f));
-        const core::result<core::json::document> result = support::run_command(context, "view.pick", std::move(args));
+        const auto result = support::run_command(context, "view.pick", std::move(args));
         if (!result.has_value()) {
+            return std::nullopt;
+        }
+        const auto root = result.value().root();
+        if (!root["hit"].as_bool(false)) {
+            return core::uuid{};     // empty space, distinct from a failed pick
+        }
+        return core::uuid::parse(root["guid"].as_string(""));
+    }
+
+    void viewport_panel::pick_at(editor_context &context, const math::vec2 &viewportUv, bool additive) {
+        const auto guid = pick_target(context, viewportUv);
+        if (!guid.has_value()) {
             return;
         }
-        const core::json::value root = result.value().root();
-        if (!root["hit"].as_bool(false)) {
+        if (guid->is_null()) {
             if (!additive) {
                 context.selection().clear();
             }
-            return;
-        }
-        const std::optional<core::uuid> guid = core::uuid::parse(root["guid"].as_string(""));
-        if (!guid.has_value()) {
             return;
         }
         const std::array<core::uuid, 1> guids = {*guid};
@@ -1640,6 +1665,69 @@ namespace conjure::editor::ui {
                   core::json::object({{"position", vec3_json(position)}, {"target", vec3_json(camera.target())}})
                 );
             }
+        }
+    }
+
+    std::optional<math::vec2> viewport_panel::context_click(editor_context &context, bool hovered) {
+        constexpr auto RIGHT = kit::mouse_button::RIGHT;
+        const auto mouse = kit::mouse_position();
+        if (!mouse || !context.has_scene() || kit::application_focus_lost() || kit::any_modal_open() ||
+          kit::key_pressed(platform::key::ESCAPE) || mBox != nullptr || mGizmo.is_dragging()) {
+            mRightPress.reset();
+            return std::nullopt;
+        }
+        if (!mMenuOpen && mCameraDrag == camera_drag::RIGHT_BUTTON && kit::mouse_clicked(RIGHT)) {
+            mRightPress = mouse;
+            mMenuMoment = context.moment();
+        }
+        if (!mRightPress.has_value()) {
+            return std::nullopt;
+        }
+        // Test the release position too. A press can move and release between two draws, or drag back to
+        // where it began. Once a drag has won the gesture it cannot turn back into a click.
+        if (context.moment() != mMenuMoment || kit::mouse_dragging(RIGHT) ||
+          glm::distance(*mouse, *mRightPress) >= kit::mouse_drag_threshold()) {
+            mRightPress.reset();
+        } else if (!kit::mouse_down(RIGHT)) {
+            mRightPress.reset();
+            if (hovered && kit::mouse_released(RIGHT)) {
+                return mouse;
+            }
+        }
+        return std::nullopt;
+    }
+
+    void viewport_panel::update_context_menu(editor_context &context, bool hovered) {
+        constexpr std::string_view MENU = "scene_context";
+        if (const auto click = context_click(context, hovered)) {
+            const auto uv = (*click - mRectMin) / mRectSize;
+            const auto hit = pick_target(context, uv);
+            if (hit.has_value()) {
+                mMenuTarget = *hit;
+                if (hit->is_null()) {
+                    const bool twoD = context.current_view_mode() == editor_context::view_mode::TWO_D;
+                    mMenuPosition = placement_position(context, uv, twoD, mGizmo);
+                } else if (!context.selection().contains(*hit)) {
+                    context.selection().set(std::array{*hit});
+                    context.selection().rebuild(context.scene());
+                }
+                mMenuAnchor = kit::rect{*click, *click};
+                kit::open_popup(MENU);
+            }
+        }
+        const kit::popup_menu menu(MENU, {.anchor = mMenuAnchor});
+        mMenuOpen = menu.open();
+        if (!mMenuOpen) {
+            return;
+        }
+        if (!context.has_scene() || context.moment() != mMenuMoment || kit::application_focus_lost()) {
+            kit::close_current_popup();
+        } else if (mMenuTarget.is_null()) {
+            if (kit::menu_item("create_empty", {.label = "Create empty"})) {
+                entity_menu::create(context, {}, mMenuPosition);
+            }
+        } else if (entity_menu::draw(context, mMenuTarget)) {
+            mRequestRename = true;
         }
     }
 

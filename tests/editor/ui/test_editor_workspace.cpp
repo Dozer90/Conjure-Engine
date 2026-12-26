@@ -1440,6 +1440,110 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK(dot() == nullptr);
     }
 
+    TEST_CASE("regression - #437 Scene Rename reopens the Hierarchy and starts the row edit") {
+        editor_test::headless_editor editor = {};
+        const auto guid = editor.create_entity("Target");
+        (void) editor.ok("component.add", core::json::object({
+          {"entity", guid}, {"type", "sprite"}, {"value", core::json::object({{"size", core::json::array({4, 4})}})},
+        }));
+        (void) editor.ok("view.set_camera", core::json::object({
+          {"position", core::json::array({0, 0, 10})}, {"target", core::json::array({0, 0, 0})},
+        }));
+        editor.pump(2);
+        editor_workspace workspace = {};
+        workspace.create_default_panels(editor.context());
+        imgui_frame_scope scope(math::vec2(1600.0f, 1000.0f));
+        editor_test::ui_kit uiKit;
+        const auto draw = [&] { draw_frame(editor, workspace, scope); };
+        draw();
+        draw();
+        REQUIRE(workspace.close_panel("hierarchy"));
+        REQUIRE(workspace.show_panel("viewport"));
+        draw();
+        draw();
+        auto &view = CONJURE_REQUIRE_NOT_NULL(dynamic_cast<viewport_panel *>(workspace.find_panel("viewport")));
+        scope.set_mouse(view.rect_min() + view.rect_size() * 0.5f, false);
+        draw();
+        ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, true);
+        draw();
+        ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, false);
+        draw();
+        draw();
+        REQUIRE(editor.context().selection().primary().to_string() == guid);
+        const auto &rename = CONJURE_REQUIRE_NOT_NULL(uiKit.kit().record().find("rename"));
+        ImGui::ActivateItemByID(rename.id);
+        draw();
+        draw();
+        auto &tree = CONJURE_REQUIRE_NOT_NULL(dynamic_cast<hierarchy_panel *>(workspace.find_panel("hierarchy")));
+        CHECK(tree.is_renaming());
+    }
+
+    TEST_CASE("regression - #437 Scene Rename reveals the picked row through a Hierarchy filter") {
+        editor_test::headless_editor editor = {};
+        const auto guid = editor.create_entity("Target");
+        const auto other = editor.create_entity("Other");
+        (void) editor.ok("component.add", core::json::object({
+          {"entity", guid}, {"type", "sprite"}, {"value", core::json::object({{"size", core::json::array({4, 4})}})},
+        }));
+        (void) editor.ok("view.set_camera", core::json::object({
+          {"position", core::json::array({0, 0, 10})}, {"target", core::json::array({0, 0, 0})},
+        }));
+        editor.pump(2);
+        editor_workspace workspace = {};
+        workspace.create_default_panels(editor.context());
+        imgui_frame_scope scope(math::vec2(1600.0f, 1000.0f));
+        editor_test::ui_kit uiKit;
+        const auto draw = [&] { draw_frame(editor, workspace, scope); };
+        draw();
+        draw();
+        auto &tree = CONJURE_REQUIRE_NOT_NULL(dynamic_cast<hierarchy_panel *>(workspace.find_panel("hierarchy")));
+        auto &cache = tree.cache();
+        bool visible = false;
+        SUBCASE("another row matches") {
+            cache.set_filter("Other");
+        }
+        SUBCASE("no rows match") {
+            cache.set_filter("Absent");
+        }
+        SUBCASE("the target already matches") {
+            cache.set_filter("Tar");
+            visible = true;
+        }
+        REQUIRE(workspace.show_panel("viewport"));
+        draw();
+        draw();
+        const auto target = editor.scene().find_guid(*core::uuid::parse(guid));
+        const auto neighbour = editor.scene().find_guid(*core::uuid::parse(other));
+        REQUIRE(cache.find_row(target).has_value() == visible);
+        REQUIRE(cache.find_row(neighbour).has_value() == (cache.filter() == "Other"));
+        auto &view = CONJURE_REQUIRE_NOT_NULL(dynamic_cast<viewport_panel *>(workspace.find_panel("viewport")));
+        scope.set_mouse(view.rect_min() + view.rect_size() * 0.5f, false);
+        draw();
+        ImGuiIO &io = ImGui::GetIO();
+        io.AddMouseButtonEvent(ImGuiMouseButton_Right, true);
+        draw();
+        io.AddMouseButtonEvent(ImGuiMouseButton_Right, false);
+        draw();
+        draw();
+        REQUIRE(editor.context().selection().primary().to_string() == guid);
+        const auto &rename = CONJURE_REQUIRE_NOT_NULL(uiKit.kit().record().find("rename"));
+        ImGui::ActivateItemByID(rename.id);
+        draw();
+        draw();
+        draw();
+        REQUIRE(tree.is_renaming());
+        CHECK(cache.filter() == (visible ? "Tar" : ""));
+        REQUIRE(cache.find_row(target).has_value());
+        io.AddInputCharactersUTF8("Target moved");
+        draw();
+        press_enter(editor, workspace, scope);
+        draw();
+        CHECK_FALSE(tree.is_renaming());
+        CHECK(editor.scene().name_of(target).view() == "Target moved");
+        CHECK(editor.scene().name_of(neighbour).view() == "Other");
+        CHECK(cache.filter() == (visible ? "Tar" : ""));
+    }
+
     TEST_CASE("editor_workspace - the toolbar's tool, space and snap controls drive the Scene panel's gizmo") {
         editor_test::headless_editor editor = {};
         editor_workspace workspace = {};

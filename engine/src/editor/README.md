@@ -725,6 +725,9 @@ The shell after editor UX round 2 (2026-12-09):
   ruled grips in their headers, and the Console and AI session columns by the rules between them, all in line2.
 - Console Auto-scroll uses the kit's following list. It keeps the newest row visible as the panel grows or
   returns from a hidden tab. Scrolling up pauses it until the reader returns to the bottom.
+- Scene right clicks share the Hierarchy row menu and the left button's pick. Releasing over empty space
+  offers Create empty at the asset drop point. Dragging instead keeps orbit or 2D pan, even on returning to
+  the press position. Dismissal leaves the selection in place. Rename opens the Hierarchy.
 - Hierarchy Add selects the child it creates under the live primary selection, or a new root if there is
   no live primary. Both Delete actions skip missing members of the selection. The row menu and Ctrl+D
   duplicate topmost selected subtrees in hierarchy order and select the copies. Create > Parent inserts
