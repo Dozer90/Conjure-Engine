@@ -530,8 +530,14 @@ namespace conjure::editor::support {
       const std::filesystem::path &file,
       std::string_view written,
       std::optional<std::string_view> previous = std::nullopt,
-      bool removal = false
+      bool removal = false,
+      bool restoreProject = true
     );
+
+    /// <summary>
+    /// Undoing a script deletion may create the project template only when the step removed it.
+    /// </summary>
+    [[nodiscard]] bool restores_script_project(file_history_step files);
 
     /// <summary>
     /// Whether a redo of 'entry', which has just been undone, would miss a file: the undo could not keep one that the
@@ -587,7 +593,8 @@ namespace conjure::editor::support {
           const std::shared_ptr<asset_edit> &edit,
           bool undo,
           protocol_request &request,
-          std::span<const command_inverse> independent = {}
+          std::span<const command_inverse> independent = {},
+          const core::json::value &opposite = {}
         );
 
         void complete(editor_context &context, const std::shared_ptr<asset_edit> &edit, bool undo);
@@ -662,14 +669,37 @@ namespace conjure::editor::support {
     void set_first_startup_scene(editor_context &context, std::string_view path);
 
     /// <summary>
-    /// The arguments of the project.set_settings request that undoes a change of 'project's settings, taken before
-    /// the change is saved. When project.json still describes the project, replace with its parsed "settings" and
-    /// its original "text" so undo writes the file back exactly (docs/design/04_editor.md 4.4). A file
-    /// that cannot be read, that holds a legacy rendering.anti_aliasing (project.set_settings refuses a text holding
-    /// it) or that says something else (a hand edit made while the project is open) gives no "text", and the undo
-    /// writes project::to_json().
+    /// The verified disk contents to edit, and the request that restores them on undo.
     /// </summary>
-    [[nodiscard]] core::json::document project_settings_inverse_args(const engine::project &project);
+    struct project_settings_file {
+        core::json::document settings = {};
+        core::json::document inverse = {};
+        std::string text = {};
+    };
+
+    /// <summary>
+    /// The first setting an unsuccessful patch tried to save, in one line for the message.
+    /// </summary>
+    [[nodiscard]] std::string project_setting_label(const core::json::value &patch);
+
+    /// <summary>
+    /// Check a write against the file on disk. A history step already checked both versions before dispatch.
+    /// </summary>
+    [[nodiscard]] core::result<project_settings_file> read_project_settings(
+      const engine::project &project,
+      const core::json::value &patch,
+      bool replace,
+      bool replay = false
+    );
+
+    /// <summary>
+    /// Prepare just the changed keys of a history pair on top of a newer file. A conflict skips both directions.
+    /// </summary>
+    [[nodiscard]] core::result<bool> prepare_project_settings(
+      const engine::project &project,
+      const core::json::value &opposite,
+      core::json::document &args
+    );
 
     /*-----------------------------------------------------------------------*/
     // Encodings and tool output
