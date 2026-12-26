@@ -875,6 +875,8 @@ The export runs with the current editor project and its managed publish options.
 `modules` need a reopen first, as the asset database and module manager belong to the running application.
 `project.set_settings` and the first `ui.create` check the settings they write against the current project.json.
 A patch keeps outside edits to other keys, including unknown nested members and unrounded fixed rates.
+When a replacement includes exact text, it must agree with the settings on these members too.
+Whitespace can differ. The editor writes the supplied text verbatim.
 A conflicting edit or a stale whole-project save leaves the file alone. Undo restores the earlier bytes when
 possible. After an outside edit, settings history compares the two recorded versions and restores just the
 changed keys. The UI document, registry and project are still guarded together. A script deletion that asked
