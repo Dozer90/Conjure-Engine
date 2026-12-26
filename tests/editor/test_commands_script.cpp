@@ -3103,6 +3103,52 @@ TEST_SUITE("editor/commands_script") {
         check(0);
     }
 
+    TEST_CASE("regression - #429 old numbers wait for their class when another script joins or leaves the object") {
+        editor_test::headless_editor editor = {};
+        const auto holder = editor.create_entity("Holder");
+        const auto target = editor.create_entity("Target");
+        const auto entity_of = [&editor](const std::string &guid) {
+            return editor.scene().find_guid(core::uuid::parse(guid).value());
+        };
+        auto &runtime = CONJURE_REQUIRE_NOT_NULL(editor.context().scripting());
+        REQUIRE(runtime.backend() == scripting::script_backend::NULL_HOST);
+        const u64 old = entity_of(target).to_u64();
+        const auto fields = core::json::object({{"Target", old}});
+        REQUIRE(runtime.add_script(entity_of(holder), "Game.First", fields.root()).is_valid());
+        REQUIRE(runtime.add_script(entity_of(holder), "Game.Follower", fields.root()).is_valid());
+        REQUIRE(runtime.add_script(entity_of(holder), "Game.Follower", fields.root()).is_valid());
+        (void) editor.ok("scene.save");
+        (void) editor.ok("scene.open", core::json::object({{"path", "scenes/test"}}));
+        const auto before = runtime.serialize_entity_scripts(entity_of(holder));
+        CONJURE_REQUIRE_OK(before);
+        const auto scripts = before->root()["scripts"];
+        REQUIRE(scripts.size() == 3);
+        auto kept = core::json::document::array();
+        SUBCASE("the first leaves") {}
+        SUBCASE("another joins in front") {
+            kept.push_back(core::json::object({{"class", "Game.New"}, {"fields", fields.root()}}));
+            kept.push_back(scripts[0]);
+        }
+        kept.push_back(scripts[1]);
+        kept.push_back(scripts[2]);
+        const auto changed = core::json::object({{"scripts", kept.root()}});
+        CONJURE_REQUIRE_OK(runtime.deserialize_entity_scripts(entity_of(holder), changed.root()));
+        auto &host = static_cast<scripting::null_script_host &>(runtime.host());
+        host.add_fake_class(follower_class());
+        CONJURE_REQUIRE_OK(runtime.load_game_assembly({}));
+        const auto after = runtime.serialize_entity_scripts(entity_of(holder));
+        CONJURE_REQUIRE_OK(after);
+        usize followers = 0;
+        for (const auto entry : after->root()["scripts"]) {
+            const bool known = entry["class"].as_string() == "Game.Follower";
+            followers += known ? 1 : 0;
+            CAPTURE(entry["class"].as_string());
+            REQUIRE(entry["fields"]["Target"].is_integer());
+            CHECK(entry["fields"]["Target"].as_u64() == (known ? ecs::NULL_ENTITY.to_u64() : old));
+        }
+        CHECK(followers == 2);
+    }
+
     TEST_CASE("regression - #429 Locate checks a Missing Script's old numbers against the renamed class") {
         editor_test::headless_editor editor = {};
         const auto holder = editor.create_entity("Holder");
