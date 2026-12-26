@@ -115,8 +115,8 @@ that user can and build and load code. Treat that token as that user's password.
 The commands an inspect-only session runs (flag `read_only`):
 
 <!-- BEGIN GENERATED read-only (python tools/generate_agent_skills.py) -->
-`asset.info`, `asset.list`, `component.get`, `component.list`, `console.read`, `editor.schema`, `editor.state`,
-`editor.wait_frames`, `entity.bounds`, `entity.find`, `entity.get`, `history.list`, `module.list`,
+`asset.importers`, `asset.info`, `asset.list`, `component.get`, `component.list`, `console.read`, `editor.schema`,
+`editor.state`, `editor.wait_frames`, `entity.bounds`, `entity.find`, `entity.get`, `history.list`, `module.list`,
 `physics.overlap_sphere`, `physics.raycast`, `play.state`, `profiler.frame_stats`, `project.info`,
 `project.list_scenes`, `project.trust_state`, `reflection.asset_types`, `reflection.components`, `reflection.type`,
 `render.resolved_settings`, `scene.get_hierarchy`, `scene.info`, `scene.query`, `script.list`, `script.read`,
@@ -357,17 +357,17 @@ in the window), `read_only` (the command changes nothing, so an inspect-only ses
 The commands that change the project's files (flag `on_disk`):
 
 <!-- BEGIN GENERATED on-disk (python tools/generate_agent_skills.py) -->
-`asset.create_folder`, `asset.create_material`, `asset.delete`, `asset.import`, `asset.reimport`, `asset.restore`,
-`asset.set`, `prefab.apply`, `project.move_scripts`, `project.set_settings`, `script.create`, `script.delete`,
-`script.write`, `ui.create`, `ui.edit`, `ui.generate`
+`asset.create_folder`, `asset.create_material`, `asset.delete`, `asset.delete_folder`, `asset.import`,
+`asset.reimport`, `asset.restore`, `asset.set`, `prefab.apply`, `project.move_scripts`, `project.set_settings`,
+`script.create`, `script.delete`, `script.write`, `ui.create`, `ui.edit`, `ui.generate`
 <!-- END GENERATED on-disk -->
 
 <!-- BEGIN GENERATED catalogue (python tools/generate_agent_skills.py) -->
-## 5. Catalogue (133 commands)
+## 5. Catalogue (135 commands)
 
 | Group | Commands |
 |---|---|
-| asset | `create_folder`, `create_material`, `delete`, `import`, `info`, `list`, `reimport`, `restore`, `set`, `unload_unused` |
+| asset | `create_folder`, `create_material`, `delete`, `delete_folder`, `import`, `importers`, `info`, `list`, `reimport`, `restore`, `set`, `unload_unused` |
 | component | `add`, `get`, `list`, `remove`, `set`, `set_many` |
 | console | `clear`, `read` |
 | editor | `batch`, `begin_transaction`, `end_transaction`, `exec_file`, `layout.reset`, `preferences.get`, `preferences.set`, `quit`, `schema`, `state`, `theme.delete`, `theme.get`, `theme.list`, `theme.save`, `theme.set`, `wait_frames` |

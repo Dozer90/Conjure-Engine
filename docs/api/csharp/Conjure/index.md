@@ -19,13 +19,16 @@ The core of scripting: entities and the scripts on them, the scene, input, time,
 
 | Class | Description |
 |---|---|
+| [`Application`](Application.md) | Control the running game from the main thread. |
 | [`AssetTypeId<T>`](AssetTypeId-1.md) | The native asset type id of a tag, resolved once per class load (and per native handshake) through <code>asset_type_id</code>; 0 for an untyped T or before the handshake. |
 | [`Audio`](Audio.md) | Mixer-level audio through the <code>audio_*</code> entries: one-shots, the master and group gains and clip durations. |
 | [`Diagnostics`](Diagnostics.md) | Scripted diagnostics through the <code>diagnostics_*</code> entries: checks that land in the engine's check registry (the feature tests read them), debug drawing (a silent no-op without a drawer), frame statistics and the native call counters. |
 | [`Diagnostics.Draw`](Diagnostics.Draw.md) | Draws in world space for this frame when <code>seconds</code> is zero or for the given number of seconds when positive. |
+| [`Ease`](Ease.md) | Shape progress from 0 to 1, or take one step toward a goal. |
 | [`EcsComponentAttribute`](EcsComponentAttribute.md) | Marks an unmanaged struct as a user-defined ECS component registered at assembly load. |
+| [`GameWindow`](GameWindow.md) | The running game's window, on the main thread. |
 | [`HideInInspectorAttribute`](HideInInspectorAttribute.md) | Marks a field to hide from the Inspector. |
-| [`Input`](Input.md) | The input snapshot of the frame, read straight from the shared frame block: no native call per query. |
+| [`Input`](Input.md) | Key codes follow GLFW numbering. |
 | [`Input.Inject`](Input.Inject.md) | Synthetic input (tests, replays, accessibility tools): each call feeds the platform input accumulator like a window event, so it is visible from the next frame on. |
 | [`Log`](Log.md) | The engine log (category "scripting"). |
 | [`Modules`](Modules.md) | The read-only, index-based view of the module registry: the engine's built-in libraries, the plugins and the game module. |
@@ -36,6 +39,8 @@ The core of scripting: entities and the scripts on them, the scene, input, time,
 | [`RangeAttribute`](RangeAttribute.md) | A range for a numeric field. |
 | [`Rendering`](Rendering.md) | The renderer's run-time settings: one value for every view, which a game's options menu sets above the project's and the scene's. |
 | [`RenderSettings`](RenderSettings.md) | The rendering settings the renderer applies, resolved now through <code>render_resolve_settings</code>: the project defaults, then per group the scene's winning <code><a href="../Conjure.Components/RenderSettingsData.html">RenderSettingsData</a></code> (the highest Priority among the enabled ones that override the group, a tie going to the lowest scene guid), then for Resolve(camera) the camera's <code><a href="../Conjure.Components/PostProcessData.html">PostProcessData</a></code> groups and its <code><a href="../Conjure.Components/CameraSettings.html#field-postprocess">CameraSettings.PostProcess</a></code> switch. |
+| [`Rng`](Rng.md) | One random stream for the game. |
+| [`Save`](Save.md) | The game's settings and UTF-8 files. |
 | [`Scene`](Scene.md) | Scene loading and the loaded set through the <code>scene_*</code> entries. |
 | [`Screen`](Screen.md) | The game screen, the picture the player sees, read straight from the shared frame block (no native call): its size in pixels, written by the engine before every frame. |
 | [`ScriptBehaviour`](ScriptBehaviour.md) | Base class of every script. |
@@ -79,6 +84,7 @@ The core of scripting: entities and the scripts on them, the scene, input, time,
 | [`Rigidbody`](Rigidbody.md) | The rigid body facade of an entity: velocities, forces and kinematic moves through the <code>physics_*</code> entries, which need a <code><a href="../Conjure.Components/RigidBodyData.html">RigidBodyData</a></code> on the entity (<code><a href="../Conjure.Interop/ConjureNativeException.html">ConjureNativeException</a></code>(ComponentMissing) otherwise; Data goes through <code><a href="Entity.html#function-getcomponent">Entity.GetComponent</a></code> / SetComponent and throws <code><a href="https://learn.microsoft.com/dotnet/api/system.invalidoperationexception">InvalidOperationException</a></code> instead) and a physics world (<code><a href="https://learn.microsoft.com/dotnet/api/system.notsupportedexception">NotSupportedException</a></code> when physics is off). |
 | [`SceneAsset`](SceneAsset.md) |  |
 | [`TextureAsset`](TextureAsset.md) |  |
+| [`Timer`](Timer.md) | A call scheduled by a script with After or Every. |
 | [`Transform`](Transform.md) | The transform facade of an entity: the local pose through <code>transform_get_local</code> / <code>set_local</code>, the world pose through <code>transform_get_world</code> / <code>set_world</code> (composed up the parent chain by native) and the hierarchy edits of <code>transform_set_parent_ex</code>. |
 | [`TransformData`](TransformData.md) | A pose: position, rotation as x,y,z,w, scale. |
 | [`UiEvent<TArgs>`](UiEvent-1.md) | One event of one UI instance, as a generated facade exposes it (hud.PauseClicked). |

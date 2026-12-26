@@ -13,8 +13,8 @@ map's values `parent.<key>.child`; Required is relative to the parent. A note le
 about each element or value; `Notes:` before a table or list is about the arguments or the result as a whole.
 
 - protocolVersion: `1`
-- schemaHash: `c9d7156c74be454b`
-- commands: 133
+- schemaHash: `8a1dc4d0a6c30d64`
+- commands: 135
 
 ## `asset.create_folder`
 
@@ -93,14 +93,39 @@ Result:
 
 (none listed: type `map<string,any>`)
 
+## `asset.delete_folder`
+
+Flags: `mutates`, `requires_project`, `not_in_batch`, `on_disk`, `deletes`
+
+Move one folder below assets:// into Undo, including loose files, sidecars and empty folders. Links move without
+their targets. dryRun lists assets, counts with and without .meta, uses, Missing Scripts, bytes and whether removal
+would be permanent. Send expected from that preview to refuse a changed listing or uses. Used files require force.
+Permanent deletion also requires allowUnrecorded. Close the open scene and apply or revert changes in Properties for
+files inside the folder first. Cannot run in a batch.
+
+Arguments:
+
+| Argument | Type | Required | Notes |
+|---|---|---|---|
+| `path` | `string` | yes | |
+| `force` | `boolean` | no | |
+| `dryRun` | `boolean` | no | |
+| `expected` | `string` | no | |
+
+Result:
+
+(none listed: type `map<string,any>`)
+
 ## `asset.import`
 
 Flags: `mutates`, `requires_project`, `on_disk`
 
-Imports a source file (copied under assets:// when outside) and cooks it; options merge into the .meta settings.
-source is an asset path or a file on disk; a relative one that is no asset is looked up under the project root. A
-file that comes back for an asset whose source is missing is that asset again, with its uuid. importer names the
-importer to use instead of the one chosen by extension (a .glb as "conjure.physics.collision_mesh_importer");
+Imports a source file (copied under assets:// when outside) and cooks it; options merge into the .meta settings. A
+null value removes a key, including an unknown key present in the .meta. For described settings, other unknown keys
+and invalid values are refused by name. expectedUuid and expectedImporter guard an in-place edit against a changed
+target. source is an asset path or a file on disk; a relative one that is no asset is looked up under the project
+root. A file that comes back for an asset whose source is missing is that asset again, with its uuid. importer names
+the importer to use instead of the one chosen by extension (a .glb as "conjure.physics.collision_mesh_importer");
 switching resets the settings to that importer's defaults. A copy onto a file that is already there is refused
 unless overwrite is true (result.replaced); a copy whose import fails leaves the destination as it was. With
 keepUnclaimed, a copied file no importer reads is kept as a record with no importer (status NO_IMPORTER) instead of
@@ -122,17 +147,35 @@ Arguments:
 | `importer` | `string` | no | |
 | `overwrite` | `boolean` | no | |
 | `keepUnclaimed` | `boolean` | no | |
+| `expectedUuid` | `string` | no | |
+| `expectedImporter` | `string` | no | |
 | `options` | `map<string,any>` | no | |
 
 Result:
 
 (none listed: type `map<string,any>`)
 
+## `asset.importers`
+
+Flags: `requires_project`, `read_only`
+
+Registered importers, their extensions, defaults and ordered settings with labels, help and limits.
+
+Arguments:
+
+(none)
+
+Result:
+
+- `importers`: `array<any>`
+- `count`: `integer`
+
 ## `asset.info`
 
 Flags: `requires_project`, `read_only`
 
-One asset's record, dependencies, sub-assets and importer settings.
+One asset's record, dependencies, sub-assets, settings, sourceSize in bytes, sourceWriteTime, lastFailure and
+warnings. The facts describe the last cooked file when a worker can read it.
 
 Arguments:
 
@@ -579,6 +622,7 @@ Flags: `not_in_batch`
 Stops the editor process after the current frame, saving the scene first when asked (a play session is stopped
 before the save, so the edited scene is written, not the playing one). A scene with unsaved changes is refused
 unless saveChanges or discard is true; saveChanges on a scene without a file is refused (scene.save_as first).
+Unapplied import settings require discard: true even with saveChanges.
 
 Arguments:
 
@@ -1852,8 +1896,8 @@ Flags: `not_in_batch`
 
 Opens a project: the engine restarts over it at the next frame boundary. Opening runs the project's scripts and
 native modules, so a project nobody answered for on this machine is refused with PROJECT_NOT_TRUSTED (details {path,
-state, prompt}); send project.trust first. A scene with unsaved changes is refused unless discard is true, which
-drops them.
+state, prompt}); send project.trust first. Unsaved scene changes or unapplied import settings in Properties require
+discard: true, which drops them.
 
 Arguments:
 
@@ -2026,18 +2070,18 @@ Result:
 
 Flags: `read_only`
 
-The rendering settings a view resolves from its layers, the anti-aliasing group included, with where each group came
-from. camera omitted or "editor": the engine defaults, the project's rendering.defaults and per group the scene's
-winning render_settings component, the settings the Scene panel renders with (in the 2D view mode the Scene panel
-also skips post-processing, which postProcessDisabled does not report); "game" or a camera entity (guid, path or
-name): that camera's post_process groups on top, postProcessDisabled when the camera turns post-processing off
-(settings keep the configured values). sources name the layer of each group ("project", "scene" or "camera"; shadows
-and antiAliasing have no camera layer), sceneEntities the guid of the scene layer's winner per group (null when none
-wins or it has no guid), ambiguous whether two components share that group's top priority. The antiAliasing group is
-the layers' value: a script's run-time override (renderer::set_anti_aliasing) is not reflected here. The MSAA sample
-count actually in use, after a script override and the device's fallback, shows as profiler.frame_stats
-renderer.msaaSampleCount. Without a scene the omitted or editor camera gives the project level, any other
-SCENE_NOT_OPEN; NOT_AVAILABLE without the renderer or before the engine has published its rendering defaults.
+Returns the rendering settings and source of each group, including anti-aliasing. Omitting camera or using "editor"
+gives the Scene panel's settings from engine defaults, the project's rendering.defaults and each group's winning
+render_settings component. In 2D the Scene panel skips post-processing, so postProcessDisabled is true for the
+editor camera. For "game" or a camera entity (guid, path or name), the camera's post_process groups apply on top and
+its own post-processing switch determines postProcessDisabled. The settings retain their configured values in both
+cases. sources name the layer of each group ("project", "scene" or "camera"; shadows and antiAliasing have no camera
+layer), sceneEntities the guid of the scene layer's winner per group (null when none wins or it has no guid),
+ambiguous whether two components share that group's top priority. The antiAliasing group is the layers' value: a
+script's run-time override (renderer::set_anti_aliasing) is not reflected here. The MSAA sample count actually in
+use, after a script override and the device's fallback, shows as profiler.frame_stats renderer.msaaSampleCount.
+Without a scene the omitted or editor camera gives the project level, any other SCENE_NOT_OPEN; NOT_AVAILABLE
+without the renderer or before the engine has published its rendering defaults.
 
 Arguments:
 

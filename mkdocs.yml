@@ -97,6 +97,7 @@ nav:
           - "Conjure":
               - api/csharp/Conjure/index.md
               - "AntiAliasingSettings": api/csharp/Conjure/AntiAliasingSettings.md
+              - "Application": api/csharp/Conjure/Application.md
               - "AssetId": api/csharp/Conjure/AssetId.md
               - "AssetLoadPriority": api/csharp/Conjure/AssetLoadPriority.md
               - "AssetRef<T>": api/csharp/Conjure/AssetRef-1.md
@@ -114,6 +115,7 @@ nav:
               - "CursorMode": api/csharp/Conjure/CursorMode.md
               - "Diagnostics": api/csharp/Conjure/Diagnostics.md
               - "Diagnostics.Draw": api/csharp/Conjure/Diagnostics.Draw.md
+              - "Ease": api/csharp/Conjure/Ease.md
               - "EcsComponentAttribute": api/csharp/Conjure/EcsComponentAttribute.md
               - "EnginePhase": api/csharp/Conjure/EnginePhase.md
               - "Entity": api/csharp/Conjure/Entity.md
@@ -123,6 +125,7 @@ nav:
               - "FrameStats": api/csharp/Conjure/FrameStats.md
               - "GamepadAxis": api/csharp/Conjure/GamepadAxis.md
               - "GamepadButton": api/csharp/Conjure/GamepadButton.md
+              - "GameWindow": api/csharp/Conjure/GameWindow.md
               - "HideInInspectorAttribute": api/csharp/Conjure/HideInInspectorAttribute.md
               - "IAssetRef": api/csharp/Conjure/IAssetRef.md
               - "IAssetType": api/csharp/Conjure/IAssetType.md
@@ -159,6 +162,8 @@ nav:
               - "RenderSettingsSource": api/csharp/Conjure/RenderSettingsSource.md
               - "ResolvedRenderSettings": api/csharp/Conjure/ResolvedRenderSettings.md
               - "Rigidbody": api/csharp/Conjure/Rigidbody.md
+              - "Rng": api/csharp/Conjure/Rng.md
+              - "Save": api/csharp/Conjure/Save.md
               - "Scene": api/csharp/Conjure/Scene.md
               - "SceneAsset": api/csharp/Conjure/SceneAsset.md
               - "Screen": api/csharp/Conjure/Screen.md
@@ -167,6 +172,7 @@ nav:
               - "SpawnOptions": api/csharp/Conjure/SpawnOptions.md
               - "TextureAsset": api/csharp/Conjure/TextureAsset.md
               - "Time": api/csharp/Conjure/Time.md
+              - "Timer": api/csharp/Conjure/Timer.md
               - "TooltipAttribute": api/csharp/Conjure/TooltipAttribute.md
               - "Transform": api/csharp/Conjure/Transform.md
               - "TransformData": api/csharp/Conjure/TransformData.md

@@ -102,6 +102,24 @@ public abstract class ScriptBehaviour
 
 ### Protected
 
+#### `After` {#function-after}
+
+<div class="function-declaration" id="function-after-1"><pre><code><span class="k">protected</span> <a href="Timer.html">Timer</a> After(
+    <span class="k">float</span> seconds,
+    <a href="https://learn.microsoft.com/dotnet/api/system.action">Action</a> callback,
+    <span class="k">bool</span> unscaled = <span class="k">false</span>)</code></pre></div>
+
+<p>Call once after a nonnegative number of seconds, on the main thread after Start and before Update. Use <code>After(0.5f, Jump)</code> to wait half a game second. Zero waits for the next advancing Update. Inactive owners and editor Pause freeze the wait. Pass unscaled: <code>true</code> to ignore the game time scale.</p>
+
+#### `Every` {#function-every}
+
+<div class="function-declaration" id="function-every-1"><pre><code><span class="k">protected</span> <a href="Timer.html">Timer</a> Every(
+    <span class="k">float</span> seconds,
+    <a href="https://learn.microsoft.com/dotnet/api/system.action">Action</a> callback,
+    <span class="k">bool</span> unscaled = <span class="k">false</span>)</code></pre></div>
+
+<p>Call at a positive interval on the same clock as <code><a href="ScriptBehaviour.html#function-after">After</a></code>, at most once per frame. For example, <code>Every(1f, Spawn)</code> calls Spawn once per game second. Restart timers in <code><a href="ScriptBehaviour.html#function-onreload">OnReload</a></code>.</p>
+
 #### `OnCollisionEnter` {#function-oncollisionenter}
 
 <div class="function-declaration" id="function-oncollisionenter-1"><pre><code><span class="k">protected</span> <span class="k">virtual</span> <span class="k">void</span> OnCollisionEnter(

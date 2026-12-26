@@ -108,6 +108,33 @@
       ]
     },
     {
+      "id": "T:Conjure.Application",
+      "namespace": "Conjure",
+      "name": "Application",
+      "kind": "class",
+      "declaration": [
+        "public static class Application"
+      ],
+      "doc": {
+        "summary": "Control the running game from the main thread."
+      },
+      "members": [
+        {
+          "id": "M:Conjure.Application.Quit",
+          "kind": "method",
+          "name": "Quit",
+          "access": "public",
+          "static": true,
+          "declaration": [
+            "public static void Quit()"
+          ],
+          "doc": {
+            "summary": "End the game normally after returning from the script. OnDestroy still runs.\nIn the editor, Application.Quit() stops Play and keeps the editor open."
+          }
+        }
+      ]
+    },
+    {
       "id": "T:Conjure.AssetId",
       "namespace": "Conjure",
       "name": "AssetId",
@@ -7576,6 +7603,263 @@
       ]
     },
     {
+      "id": "T:Conjure.Ease",
+      "namespace": "Conjure",
+      "name": "Ease",
+      "kind": "class",
+      "declaration": [
+        "public static class Ease"
+      ],
+      "doc": {
+        "summary": "Shape progress from 0 to 1, or take one step toward a goal. Keep the result for the next frame."
+      },
+      "members": [
+        {
+          "id": "M:Conjure.Ease.In(System.Single)",
+          "kind": "method",
+          "name": "In",
+          "access": "public",
+          "static": true,
+          "declaration": [
+            "public static float In(\n    float t)"
+          ],
+          "doc": {
+            "summary": "Start slowly. For example, float height = Ease.In(progress) * 5f."
+          }
+        },
+        {
+          "id": "M:Conjure.Ease.Out(System.Single)",
+          "kind": "method",
+          "name": "Out",
+          "access": "public",
+          "static": true,
+          "declaration": [
+            "public static float Out(\n    float t)"
+          ],
+          "doc": {
+            "summary": "Finish slowly. Values outside the interval are clamped."
+          }
+        },
+        {
+          "id": "M:Conjure.Ease.InOut(System.Single)",
+          "kind": "method",
+          "name": "InOut",
+          "access": "public",
+          "static": true,
+          "declaration": [
+            "public static float InOut(\n    float t)"
+          ],
+          "doc": {
+            "summary": "Start and finish slowly, reaching halfway at 0.5."
+          }
+        },
+        {
+          "id": "M:Conjure.Ease.MoveTowards(System.Single,System.Single,System.Single)",
+          "kind": "method",
+          "name": "MoveTowards",
+          "access": "public",
+          "static": true,
+          "declaration": [
+            "public static float MoveTowards(\n    float from,\n    float to,\n    float maxDelta)"
+          ],
+          "doc": {
+            "summary": "Move up to maxDelta. For example, x = Ease.MoveTowards(x, goal, speed * Time.DeltaTime)."
+          }
+        },
+        {
+          "id": "M:Conjure.Ease.MoveTowards(System.Numerics.Vector2,System.Numerics.Vector2,System.Single)",
+          "kind": "method",
+          "name": "MoveTowards",
+          "access": "public",
+          "static": true,
+          "declaration": [
+            "public static ",
+            {
+              "ref": "T:System.Numerics.Vector2",
+              "text": "Vector2"
+            },
+            " MoveTowards(\n    ",
+            {
+              "ref": "T:System.Numerics.Vector2",
+              "text": "Vector2"
+            },
+            " from,\n    ",
+            {
+              "ref": "T:System.Numerics.Vector2",
+              "text": "Vector2"
+            },
+            " to,\n    float maxDelta)"
+          ],
+          "doc": {
+            "summary": "Move up to maxDelta units along the line from one point to another."
+          }
+        },
+        {
+          "id": "M:Conjure.Ease.MoveTowards(System.Numerics.Vector3,System.Numerics.Vector3,System.Single)",
+          "kind": "method",
+          "name": "MoveTowards",
+          "access": "public",
+          "static": true,
+          "declaration": [
+            "public static ",
+            {
+              "ref": "T:System.Numerics.Vector3",
+              "text": "Vector3"
+            },
+            " MoveTowards(\n    ",
+            {
+              "ref": "T:System.Numerics.Vector3",
+              "text": "Vector3"
+            },
+            " from,\n    ",
+            {
+              "ref": "T:System.Numerics.Vector3",
+              "text": "Vector3"
+            },
+            " to,\n    float maxDelta)"
+          ],
+          "doc": {
+            "summary": "Move up to maxDelta units toward a point in space."
+          }
+        },
+        {
+          "id": "M:Conjure.Ease.MoveTowards(System.Numerics.Quaternion,System.Numerics.Quaternion,System.Single)",
+          "kind": "method",
+          "name": "MoveTowards",
+          "access": "public",
+          "static": true,
+          "declaration": [
+            "public static ",
+            {
+              "ref": "T:System.Numerics.Quaternion",
+              "text": "Quaternion"
+            },
+            " MoveTowards(\n    ",
+            {
+              "ref": "T:System.Numerics.Quaternion",
+              "text": "Quaternion"
+            },
+            " from,\n    ",
+            {
+              "ref": "T:System.Numerics.Quaternion",
+              "text": "Quaternion"
+            },
+            " to,\n    float maxRadians)"
+          ],
+          "doc": {
+            "summary": "Rotate along the shorter arc by at most maxRadians radians. A zero quaternion means identity.\nOn arrival the result equals the supplied unit rotation, including its sign."
+          }
+        },
+        {
+          "id": "M:Conjure.Ease.MoveTowards(Conjure.Color,Conjure.Color,System.Single)",
+          "kind": "method",
+          "name": "MoveTowards",
+          "access": "public",
+          "static": true,
+          "declaration": [
+            "public static ",
+            {
+              "ref": "T:Conjure.Color",
+              "text": "Color"
+            },
+            " MoveTowards(\n    ",
+            {
+              "ref": "T:Conjure.Color",
+              "text": "Color"
+            },
+            " from,\n    ",
+            {
+              "ref": "T:Conjure.Color",
+              "text": "Color"
+            },
+            " to,\n    float maxDelta)"
+          ],
+          "doc": {
+            "summary": "Move up to maxDelta along the line between two colours, including alpha."
+          }
+        },
+        {
+          "id": "M:Conjure.Ease.SmoothDamp(System.Single,System.Single,System.Single@,System.Single,System.Nullable{System.Single})",
+          "kind": "method",
+          "name": "SmoothDamp",
+          "access": "public",
+          "static": true,
+          "declaration": [
+            "public static float SmoothDamp(\n    float from,\n    float to,\n    ref float velocity,\n    float smoothTime,\n    float? deltaTime = null)"
+          ],
+          "doc": {
+            "summary": "Ease toward a goal without passing it. Keep velocity between calls, starting at zero.\nFor example, x = Ease.SmoothDamp(x, goal, ref speed, 0.2f). The last argument defaults to\nTime.DeltaTime, the fixed step inside OnFixedUpdate. A shorter smoothTime moves faster."
+          }
+        },
+        {
+          "id": "M:Conjure.Ease.SmoothDamp(System.Numerics.Vector2,System.Numerics.Vector2,System.Numerics.Vector2@,System.Single,System.Nullable{System.Single})",
+          "kind": "method",
+          "name": "SmoothDamp",
+          "access": "public",
+          "static": true,
+          "declaration": [
+            "public static ",
+            {
+              "ref": "T:System.Numerics.Vector2",
+              "text": "Vector2"
+            },
+            " SmoothDamp(\n    ",
+            {
+              "ref": "T:System.Numerics.Vector2",
+              "text": "Vector2"
+            },
+            " from,\n    ",
+            {
+              "ref": "T:System.Numerics.Vector2",
+              "text": "Vector2"
+            },
+            " to,\n    ref ",
+            {
+              "ref": "T:System.Numerics.Vector2",
+              "text": "Vector2"
+            },
+            " velocity,\n    float smoothTime,\n    float? deltaTime = null)"
+          ],
+          "doc": {
+            "summary": "Smooth each axis using one persistent velocity. The step defaults to Time.DeltaTime."
+          }
+        },
+        {
+          "id": "M:Conjure.Ease.SmoothDamp(System.Numerics.Vector3,System.Numerics.Vector3,System.Numerics.Vector3@,System.Single,System.Nullable{System.Single})",
+          "kind": "method",
+          "name": "SmoothDamp",
+          "access": "public",
+          "static": true,
+          "declaration": [
+            "public static ",
+            {
+              "ref": "T:System.Numerics.Vector3",
+              "text": "Vector3"
+            },
+            " SmoothDamp(\n    ",
+            {
+              "ref": "T:System.Numerics.Vector3",
+              "text": "Vector3"
+            },
+            " from,\n    ",
+            {
+              "ref": "T:System.Numerics.Vector3",
+              "text": "Vector3"
+            },
+            " to,\n    ref ",
+            {
+              "ref": "T:System.Numerics.Vector3",
+              "text": "Vector3"
+            },
+            " velocity,\n    float smoothTime,\n    float? deltaTime = null)"
+          ],
+          "doc": {
+            "summary": "Smooth a point in space. Keep velocity between frames. The step defaults to Time.DeltaTime."
+          }
+        }
+      ]
+    },
+    {
       "id": "T:Conjure.EcsComponentAttribute",
       "namespace": "Conjure",
       "name": "EcsComponentAttribute",
@@ -8883,6 +9167,59 @@
       ]
     },
     {
+      "id": "T:Conjure.GameWindow",
+      "namespace": "Conjure",
+      "name": "GameWindow",
+      "kind": "class",
+      "declaration": [
+        "public static class GameWindow"
+      ],
+      "doc": {
+        "summary": "The running game's window, on the main thread. In Play these settings start at the project's\nvalues and last until Stop. They never resize or rename the editor. Use Screen for picture pixels."
+      },
+      "members": [
+        {
+          "id": "P:Conjure.GameWindow.IsFullscreen",
+          "kind": "property",
+          "name": "IsFullscreen",
+          "access": "public",
+          "static": true,
+          "declaration": [
+            "public static bool IsFullscreen { get; set; }"
+          ],
+          "doc": {
+            "summary": "Switch borderless fullscreen on or off. The monitor under the window centre is used when available.\nFor example, GameWindow.IsFullscreen = true."
+          }
+        },
+        {
+          "id": "P:Conjure.GameWindow.Size",
+          "kind": "property",
+          "name": "Size",
+          "access": "public",
+          "static": true,
+          "declaration": [
+            "public static (int, int) Size { get; set; }"
+          ],
+          "doc": {
+            "summary": "Width and height in logical window units. For example, GameWindow.Size = (1280, 720).\nUse positive dimensions. While fullscreen, the last different size you assign takes effect when you\nleave fullscreen. Assigning the current size does nothing. While minimised, reads return the last\nwindowed size."
+          }
+        },
+        {
+          "id": "P:Conjure.GameWindow.Title",
+          "kind": "property",
+          "name": "Title",
+          "access": "public",
+          "static": true,
+          "declaration": [
+            "public static string Title { get; set; }"
+          ],
+          "doc": {
+            "summary": "The text in the window's title bar. For example, GameWindow.Title = \"Sky Garden\"."
+          }
+        }
+      ]
+    },
+    {
       "id": "T:Conjure.GamepadAxis",
       "namespace": "Conjure",
       "name": "GamepadAxis",
@@ -9338,7 +9675,7 @@
         "T:Conjure.Input.Inject"
       ],
       "doc": {
-        "summary": "The input snapshot of the frame, read straight from the shared frame block: no native call per query. Key codes\nfollow GLFW numbering (Key). Pressed and Released are true for exactly the frame the transition happened\nin; Down stays true from the press frame on and Held from the frame after it."
+        "summary": "Key codes follow GLFW numbering. Input reads the shared frame block without a native call per query.\nFor keys, mouse buttons, and gamepads, Pressed and Released report this frame's changes in OnUpdate.\nIn OnFixedUpdate they report changes since the last fixed step, once for all scripts. A quick tap can\nmake both true while Down is false. Pause, zero time scale, focus loss, and leaving Play clear waiting\nchanges. Mouse movement and scrolling always describe the current frame."
       },
       "members": [
         {
@@ -9367,7 +9704,7 @@
             " key)"
           ],
           "doc": {
-            "summary": "True while the key is down, including the frame it was pressed in (IsKeyHeld leaves that frame out)."
+            "summary": "True while the key is down, even on the first press."
           }
         },
         {
@@ -9385,7 +9722,7 @@
             " key)"
           ],
           "doc": {
-            "summary": "True in the frame the key went down."
+            "summary": "True if the key went down this frame, or since the previous fixed step in OnFixedUpdate."
           }
         },
         {
@@ -9403,7 +9740,7 @@
             " key)"
           ],
           "doc": {
-            "summary": "True in the frame the key came up."
+            "summary": "True if the key came up this frame, or since the previous fixed step in OnFixedUpdate."
           }
         },
         {
@@ -9421,7 +9758,7 @@
             " key)"
           ],
           "doc": {
-            "summary": "True while the key is down and this is not the frame it was pressed in."
+            "summary": "True while the key is down and IsKeyPressed is false."
           }
         },
         {
@@ -9439,7 +9776,7 @@
             " button)"
           ],
           "doc": {
-            "summary": "True while the mouse button is down, including the frame it was pressed in (IsMouseButtonHeld leaves\nthat frame out); false for a value that names no button."
+            "summary": "True while the mouse button is down, even on the first press. False for an invalid button."
           }
         },
         {
@@ -9457,7 +9794,7 @@
             " button)"
           ],
           "doc": {
-            "summary": "True in the frame the mouse button went down; false for a value that names no button."
+            "summary": "True if the mouse button went down this frame, or since the previous fixed step in OnFixedUpdate.\nFalse for an invalid button."
           }
         },
         {
@@ -9475,7 +9812,7 @@
             " button)"
           ],
           "doc": {
-            "summary": "True in the frame the mouse button came up; false for a value that names no button."
+            "summary": "True if the mouse button came up this frame, or since the previous fixed step in OnFixedUpdate.\nFalse for an invalid button."
           }
         },
         {
@@ -9493,7 +9830,7 @@
             " button)"
           ],
           "doc": {
-            "summary": "True while the mouse button is down and this is not the frame it was pressed in; false for a value that\nnames no button."
+            "summary": "True while the mouse button is down and IsMouseButtonPressed is false. False for an invalid button."
           }
         },
         {
@@ -9524,7 +9861,7 @@
             " button)"
           ],
           "doc": {
-            "summary": "True while the button of gamepad 'index' is down, including the frame it was pressed in\n(IsGamepadButtonHeld leaves that frame out); false for an index outside 0..3 or a value that names no\nbutton."
+            "summary": "True while the gamepad button is down, even on the first press.\nFalse for an index outside 0..3 or an invalid button."
           }
         },
         {
@@ -9542,7 +9879,7 @@
             " button)"
           ],
           "doc": {
-            "summary": "True in the frame the button of gamepad 'index' went down; false for an index outside 0..3 or a value\nthat names no button."
+            "summary": "True if the gamepad button went down this frame, or since the previous fixed step in OnFixedUpdate.\nFalse for an index outside 0..3 or an invalid button."
           }
         },
         {
@@ -9560,7 +9897,7 @@
             " button)"
           ],
           "doc": {
-            "summary": "True in the frame the button of gamepad 'index' came up; false for an index outside 0..3 or a value\nthat names no button."
+            "summary": "True if the gamepad button came up this frame, or since the previous fixed step in OnFixedUpdate.\nFalse for an index outside 0..3 or an invalid button."
           }
         },
         {
@@ -9578,7 +9915,7 @@
             " button)"
           ],
           "doc": {
-            "summary": "True while the button of gamepad 'index' is down and this is not the frame it was pressed in; false for\nan index outside 0..3 or a value that names no button."
+            "summary": "True while the gamepad button is down and IsGamepadButtonPressed is false.\nFalse for an index outside 0..3 or an invalid button."
           }
         },
         {
@@ -12189,6 +12526,97 @@
           "value": "152",
           "doc": {
             "summary": "The show screen function of the ui group."
+          }
+        },
+        {
+          "id": "F:Conjure.Interop.NativeFunction.SaveGetDirectory",
+          "kind": "enum_member",
+          "name": "SaveGetDirectory",
+          "access": "public",
+          "declaration": [
+            "SaveGetDirectory = 153"
+          ],
+          "value": "153",
+          "doc": {
+            "summary": "The get directory function of the save group."
+          }
+        },
+        {
+          "id": "F:Conjure.Interop.NativeFunction.ApplicationQuit",
+          "kind": "enum_member",
+          "name": "ApplicationQuit",
+          "access": "public",
+          "declaration": [
+            "ApplicationQuit = 154"
+          ],
+          "value": "154",
+          "doc": {
+            "summary": "The quit function of the application group."
+          }
+        },
+        {
+          "id": "F:Conjure.Interop.NativeFunction.WindowGetState",
+          "kind": "enum_member",
+          "name": "WindowGetState",
+          "access": "public",
+          "declaration": [
+            "WindowGetState = 155"
+          ],
+          "value": "155",
+          "doc": {
+            "summary": "The get state function of the window group."
+          }
+        },
+        {
+          "id": "F:Conjure.Interop.NativeFunction.WindowGetTitle",
+          "kind": "enum_member",
+          "name": "WindowGetTitle",
+          "access": "public",
+          "declaration": [
+            "WindowGetTitle = 156"
+          ],
+          "value": "156",
+          "doc": {
+            "summary": "The get title function of the window group."
+          }
+        },
+        {
+          "id": "F:Conjure.Interop.NativeFunction.WindowSetTitle",
+          "kind": "enum_member",
+          "name": "WindowSetTitle",
+          "access": "public",
+          "declaration": [
+            "WindowSetTitle = 157"
+          ],
+          "value": "157",
+          "doc": {
+            "summary": "The set title function of the window group."
+          }
+        },
+        {
+          "id": "F:Conjure.Interop.NativeFunction.WindowSetSize",
+          "kind": "enum_member",
+          "name": "WindowSetSize",
+          "access": "public",
+          "declaration": [
+            "WindowSetSize = 158"
+          ],
+          "value": "158",
+          "doc": {
+            "summary": "The set size function of the window group."
+          }
+        },
+        {
+          "id": "F:Conjure.Interop.NativeFunction.WindowSetFullscreen",
+          "kind": "enum_member",
+          "name": "WindowSetFullscreen",
+          "access": "public",
+          "declaration": [
+            "WindowSetFullscreen = 159"
+          ],
+          "value": "159",
+          "doc": {
+            "summary": "The set fullscreen function of the window group."
           }
         }
       ]
@@ -16589,6 +17017,345 @@
       ]
     },
     {
+      "id": "T:Conjure.Rng",
+      "namespace": "Conjure",
+      "name": "Rng",
+      "kind": "class",
+      "declaration": [
+        "public static class Rng"
+      ],
+      "doc": {
+        "summary": "One random stream for the game. It starts fresh each Play and continues across script reloads.\nCalls are locked. For repeatable results, seed once and make the same calls in the same order."
+      },
+      "members": [
+        {
+          "id": "M:Conjure.Rng.Seed(System.Int32)",
+          "kind": "method",
+          "name": "Seed",
+          "access": "public",
+          "static": true,
+          "declaration": [
+            "public static void Seed(\n    int seed)"
+          ],
+          "doc": {
+            "summary": "Restart the game's stream with a known seed. Example: <c>Rng.Seed(42);</c>"
+          }
+        },
+        {
+          "id": "M:Conjure.Rng.Range(System.Int32,System.Int32)",
+          "kind": "method",
+          "name": "Range",
+          "access": "public",
+          "static": true,
+          "declaration": [
+            "public static int Range(\n    int min,\n    int maxExclusive)"
+          ],
+          "doc": {
+            "summary": "Pick an integer from min up to, but excluding, maxExclusive. Roll a die with <c>Rng.Range(1, 7)</c>.\nThrows ArgumentOutOfRangeException if maxExclusive is less than or equal to min."
+          }
+        },
+        {
+          "id": "M:Conjure.Rng.Range(System.Single,System.Single)",
+          "kind": "method",
+          "name": "Range",
+          "access": "public",
+          "static": true,
+          "declaration": [
+            "public static float Range(\n    float min,\n    float maxExclusive)"
+          ],
+          "doc": {
+            "summary": "Pick a number from min up to, but excluding, the larger maxExclusive. Equal bounds return min.\nThrows ArgumentOutOfRangeException for a non-finite bound or a maximum below the minimum."
+          }
+        },
+        {
+          "id": "M:Conjure.Rng.Chance(System.Single)",
+          "kind": "method",
+          "name": "Chance",
+          "access": "public",
+          "static": true,
+          "declaration": [
+            "public static bool Chance(\n    float probability)"
+          ],
+          "doc": {
+            "summary": "True with the given probability. <c>Rng.Chance(0.25f)</c> succeeds once in four on average."
+          }
+        },
+        {
+          "id": "M:Conjure.Rng.Pick``1(System.Collections.Generic.IReadOnlyList{``0})",
+          "kind": "method",
+          "name": "Pick",
+          "access": "public",
+          "static": true,
+          "declaration": [
+            "public static T Pick<T>(\n    ",
+            {
+              "ref": "T:System.Collections.Generic.IReadOnlyList`1",
+              "text": "IReadOnlyList"
+            },
+            "<T> items)"
+          ],
+          "doc": {
+            "summary": "Pick one element of a nonempty list. Example: <c>Rng.Pick(enemies)</c>."
+          }
+        },
+        {
+          "id": "M:Conjure.Rng.Shuffle``1(System.Collections.Generic.IList{``0})",
+          "kind": "method",
+          "name": "Shuffle",
+          "access": "public",
+          "static": true,
+          "declaration": [
+            "public static void Shuffle<T>(\n    ",
+            {
+              "ref": "T:System.Collections.Generic.IList`1",
+              "text": "IList"
+            },
+            "<T> items)"
+          ],
+          "doc": {
+            "summary": "Reorder the items of a writable list in place. Example: <c>Rng.Shuffle(cards);</c>"
+          }
+        },
+        {
+          "id": "P:Conjure.Rng.Value",
+          "kind": "property",
+          "name": "Value",
+          "access": "public",
+          "static": true,
+          "declaration": [
+            "public static float Value { get; }"
+          ],
+          "doc": {
+            "summary": "A number from zero up to, but never including, one."
+          }
+        },
+        {
+          "id": "P:Conjure.Rng.InsideCircle",
+          "kind": "property",
+          "name": "InsideCircle",
+          "access": "public",
+          "static": true,
+          "declaration": [
+            "public static ",
+            {
+              "ref": "T:System.Numerics.Vector2",
+              "text": "Vector2"
+            },
+            " InsideCircle { get; }"
+          ],
+          "doc": {
+            "summary": "A point spread uniformly through the unit disk around zero."
+          }
+        },
+        {
+          "id": "P:Conjure.Rng.InsideSphere",
+          "kind": "property",
+          "name": "InsideSphere",
+          "access": "public",
+          "static": true,
+          "declaration": [
+            "public static ",
+            {
+              "ref": "T:System.Numerics.Vector3",
+              "text": "Vector3"
+            },
+            " InsideSphere { get; }"
+          ],
+          "doc": {
+            "summary": "A point spread uniformly through the unit ball around zero."
+          }
+        },
+        {
+          "id": "P:Conjure.Rng.Direction",
+          "kind": "property",
+          "name": "Direction",
+          "access": "public",
+          "static": true,
+          "declaration": [
+            "public static ",
+            {
+              "ref": "T:System.Numerics.Vector3",
+              "text": "Vector3"
+            },
+            " Direction { get; }"
+          ],
+          "doc": {
+            "summary": "A unit vector pointing in a random direction in 3D."
+          }
+        }
+      ]
+    },
+    {
+      "id": "T:Conjure.Save",
+      "namespace": "Conjure",
+      "name": "Save",
+      "kind": "class",
+      "declaration": [
+        "public static class Save"
+      ],
+      "doc": {
+        "summary": "The game's settings and UTF-8 files. Calls from other threads return defaults or do nothing, with\none warning per Play. Play saves under the project, separately from the player's files.\nExported games with the same project name share a folder. A rename starts a new one.\nSettings are read once and saved together. If two copies run at once, the last writer wins."
+      },
+      "members": [
+        {
+          "id": "M:Conjure.Save.Has(System.String)",
+          "kind": "method",
+          "name": "Has",
+          "access": "public",
+          "static": true,
+          "declaration": [
+            "public static bool Has(\n    string key)"
+          ],
+          "doc": {
+            "summary": "Whether a setting exists. For example, Save.Has(\"best\")."
+          }
+        },
+        {
+          "id": "M:Conjure.Save.Delete(System.String)",
+          "kind": "method",
+          "name": "Delete",
+          "access": "public",
+          "static": true,
+          "declaration": [
+            "public static void Delete(\n    string key)"
+          ],
+          "doc": {
+            "summary": "Forget a setting. Deleting an absent setting does nothing."
+          }
+        },
+        {
+          "id": "M:Conjure.Save.GetBool(System.String,System.Boolean)",
+          "kind": "method",
+          "name": "GetBool",
+          "access": "public",
+          "static": true,
+          "declaration": [
+            "public static bool GetBool(\n    string key,\n    bool fallback = false)"
+          ],
+          "doc": {
+            "summary": "Read a switch, or the fallback if absent or of another type."
+          }
+        },
+        {
+          "id": "M:Conjure.Save.GetInt(System.String,System.Int32)",
+          "kind": "method",
+          "name": "GetInt",
+          "access": "public",
+          "static": true,
+          "declaration": [
+            "public static int GetInt(\n    string key,\n    int fallback = 0)"
+          ],
+          "doc": {
+            "summary": "Read an integer or a whole float in the int range. Missing keys, fractions, values outside that\nrange, and other types return the fallback. For example, Save.GetInt(\"lives\", 3)."
+          }
+        },
+        {
+          "id": "M:Conjure.Save.GetFloat(System.String,System.Single)",
+          "kind": "method",
+          "name": "GetFloat",
+          "access": "public",
+          "static": true,
+          "declaration": [
+            "public static float GetFloat(\n    string key,\n    float fallback = 0f)"
+          ],
+          "doc": {
+            "summary": "Read a float or an integer converted to float. Large integers can round. Missing keys and\nother types return the fallback. For example, Save.GetFloat(\"volume\", 1f)."
+          }
+        },
+        {
+          "id": "M:Conjure.Save.GetString(System.String,System.String)",
+          "kind": "method",
+          "name": "GetString",
+          "access": "public",
+          "static": true,
+          "declaration": [
+            "public static string GetString(\n    string key,\n    string fallback = \"\")"
+          ],
+          "doc": {
+            "summary": "Read a string, or the fallback if absent or of another type."
+          }
+        },
+        {
+          "id": "M:Conjure.Save.Set(System.String,System.Boolean)",
+          "kind": "method",
+          "name": "Set",
+          "access": "public",
+          "static": true,
+          "declaration": [
+            "public static void Set(\n    string key,\n    bool value)"
+          ],
+          "doc": {
+            "summary": "Set a switch. Reads see the new value immediately. Disk writes are grouped at frame end."
+          }
+        },
+        {
+          "id": "M:Conjure.Save.Set(System.String,System.Int32)",
+          "kind": "method",
+          "name": "Set",
+          "access": "public",
+          "static": true,
+          "declaration": [
+            "public static void Set(\n    string key,\n    int value)"
+          ],
+          "doc": {
+            "summary": "Set a whole number. For example, Save.Set(\"best\", score)."
+          }
+        },
+        {
+          "id": "M:Conjure.Save.Set(System.String,System.Single)",
+          "kind": "method",
+          "name": "Set",
+          "access": "public",
+          "static": true,
+          "declaration": [
+            "public static void Set(\n    string key,\n    float value)"
+          ],
+          "doc": {
+            "summary": "Set a decimal number. NaN and infinity are ignored."
+          }
+        },
+        {
+          "id": "M:Conjure.Save.Set(System.String,System.String)",
+          "kind": "method",
+          "name": "Set",
+          "access": "public",
+          "static": true,
+          "declaration": [
+            "public static void Set(\n    string key,\n    string value)"
+          ],
+          "doc": {
+            "summary": "Set a string. Use Delete to remove a setting."
+          }
+        },
+        {
+          "id": "M:Conjure.Save.ReadText(System.String,System.String)",
+          "kind": "method",
+          "name": "ReadText",
+          "access": "public",
+          "static": true,
+          "declaration": [
+            "public static string ReadText(\n    string name,\n    string fallback = \"\")"
+          ],
+          "doc": {
+            "summary": "Read a UTF-8 file by name. For example, Save.ReadText(\"map.json\", \"{}\")."
+          }
+        },
+        {
+          "id": "M:Conjure.Save.WriteText(System.String,System.String)",
+          "kind": "method",
+          "name": "WriteText",
+          "access": "public",
+          "static": true,
+          "declaration": [
+            "public static bool WriteText(\n    string name,\n    string text)"
+          ],
+          "doc": {
+            "summary": "Replace one UTF-8 file immediately, returning false on failure. Use a file name without a folder.\nFor example, Save.WriteText(\"map.json\", json). Files are limited to 8 MiB."
+          }
+        }
+      ]
+    },
+    {
       "id": "T:Conjure.Scene",
       "namespace": "Conjure",
       "name": "Scene",
@@ -16979,6 +17746,50 @@
           "declaration": [
             "protected ScriptBehaviour()"
           ]
+        },
+        {
+          "id": "M:Conjure.ScriptBehaviour.After(System.Single,System.Action,System.Boolean)",
+          "kind": "method",
+          "name": "After",
+          "access": "protected",
+          "declaration": [
+            "protected ",
+            {
+              "ref": "T:Conjure.Timer",
+              "text": "Timer"
+            },
+            " After(\n    float seconds,\n    ",
+            {
+              "ref": "T:System.Action",
+              "text": "Action"
+            },
+            " callback,\n    bool unscaled = false)"
+          ],
+          "doc": {
+            "summary": "Call once after a nonnegative number of seconds, on the main thread after Start and before Update.\nUse <c>After(0.5f, Jump)</c> to wait half a game second. Zero waits for the next advancing Update.\nInactive owners and editor Pause freeze the wait. Pass unscaled: true to ignore the game time scale."
+          }
+        },
+        {
+          "id": "M:Conjure.ScriptBehaviour.Every(System.Single,System.Action,System.Boolean)",
+          "kind": "method",
+          "name": "Every",
+          "access": "protected",
+          "declaration": [
+            "protected ",
+            {
+              "ref": "T:Conjure.Timer",
+              "text": "Timer"
+            },
+            " Every(\n    float seconds,\n    ",
+            {
+              "ref": "T:System.Action",
+              "text": "Action"
+            },
+            " callback,\n    bool unscaled = false)"
+          ],
+          "doc": {
+            "summary": "Call at a positive interval on the same clock as After, at most once per frame.\nFor example, <c>Every(1f, Spawn)</c> calls Spawn once per game second. Restart timers in OnReload."
+          }
         },
         {
           "id": "M:Conjure.ScriptBehaviour.GetComponent``1",
@@ -17566,6 +18377,44 @@
           "declaration": [
             "public static bool InPlayMode { get; }"
           ]
+        }
+      ]
+    },
+    {
+      "id": "T:Conjure.Timer",
+      "namespace": "Conjure",
+      "name": "Timer",
+      "kind": "struct",
+      "declaration": [
+        "public readonly struct Timer"
+      ],
+      "doc": {
+        "summary": "A call scheduled by a script with After or Every. Copies of the handle control the same call.\nUse it on the main thread. It ends with the script, Play or a script reload."
+      },
+      "members": [
+        {
+          "id": "M:Conjure.Timer.Stop",
+          "kind": "method",
+          "name": "Stop",
+          "access": "public",
+          "declaration": [
+            "public void Stop()"
+          ],
+          "doc": {
+            "summary": "Cancel the call. Calling Stop again has no effect."
+          }
+        },
+        {
+          "id": "P:Conjure.Timer.IsRunning",
+          "kind": "property",
+          "name": "IsRunning",
+          "access": "public",
+          "declaration": [
+            "public bool IsRunning { get; }"
+          ],
+          "doc": {
+            "summary": "Whether the call is still scheduled, including while its owner is inactive."
+          }
         }
       ]
     },

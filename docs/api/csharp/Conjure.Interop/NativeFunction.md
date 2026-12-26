@@ -182,6 +182,13 @@ public enum NativeFunction
 <tr id="member-uisubscribe"><td><code>UiSubscribe</code></td><td><code>150</code></td><td><p>The subscribe function of the ui group.</p></td></tr>
 <tr id="member-uiunsubscribe"><td><code>UiUnsubscribe</code></td><td><code>151</code></td><td><p>The unsubscribe function of the ui group.</p></td></tr>
 <tr id="member-uishowscreen"><td><code>UiShowScreen</code></td><td><code>152</code></td><td><p>The show screen function of the ui group.</p></td></tr>
+<tr id="member-savegetdirectory"><td><code>SaveGetDirectory</code></td><td><code>153</code></td><td><p>The get directory function of the save group.</p></td></tr>
+<tr id="member-applicationquit"><td><code>ApplicationQuit</code></td><td><code>154</code></td><td><p>The quit function of the application group.</p></td></tr>
+<tr id="member-windowgetstate"><td><code>WindowGetState</code></td><td><code>155</code></td><td><p>The get state function of the window group.</p></td></tr>
+<tr id="member-windowgettitle"><td><code>WindowGetTitle</code></td><td><code>156</code></td><td><p>The get title function of the window group.</p></td></tr>
+<tr id="member-windowsettitle"><td><code>WindowSetTitle</code></td><td><code>157</code></td><td><p>The set title function of the window group.</p></td></tr>
+<tr id="member-windowsetsize"><td><code>WindowSetSize</code></td><td><code>158</code></td><td><p>The set size function of the window group.</p></td></tr>
+<tr id="member-windowsetfullscreen"><td><code>WindowSetFullscreen</code></td><td><code>159</code></td><td><p>The set fullscreen function of the window group.</p></td></tr>
 </tbody>
 </table>
 

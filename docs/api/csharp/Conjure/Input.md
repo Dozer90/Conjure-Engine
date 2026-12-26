@@ -12,7 +12,7 @@ kind: csharp-type
 | Namespace | [`Conjure`](index.md) |
 | Assembly | `Conjure.Managed` |
 
-<p>The input snapshot of the frame, read straight from the shared frame block: no native call per query. Key codes follow GLFW numbering (<code><a href="Key.html">Key</a></code>). Pressed and Released are <code>true</code> for exactly the frame the transition happened in; Down stays <code>true</code> from the press frame on and Held from the frame after it.</p>
+<p>Key codes follow GLFW numbering. Input reads the shared frame block without a native call per query. For keys, mouse buttons, and gamepads, Pressed and Released report this frame's changes in OnUpdate. In OnFixedUpdate they report changes since the last fixed step, once for all scripts. A quick tap can make both <code>true</code> while Down is <code>false</code>. Pause, zero time scale, focus loss, and leaving Play clear waiting changes. Mouse movement and scrolling always describe the current frame.</p>
 
 ## Syntax
 
@@ -78,7 +78,7 @@ public static class Input
     <span class="k">int</span> index,
     <a href="GamepadButton.html">GamepadButton</a> button)</code></pre></div>
 
-<p>True while the button of gamepad <code>index</code> is down, including the frame it was pressed in (<code><a href="Input.html#function-isgamepadbuttonheld">IsGamepadButtonHeld</a></code> leaves that frame out); <code>false</code> for an index outside 0..3 or a value that names no button.</p>
+<p>True while the gamepad button is down, even on the first press. False for an index outside 0..3 or an invalid button.</p>
 
 #### `IsGamepadButtonHeld` {#function-isgamepadbuttonheld}
 
@@ -86,7 +86,7 @@ public static class Input
     <span class="k">int</span> index,
     <a href="GamepadButton.html">GamepadButton</a> button)</code></pre></div>
 
-<p>True while the button of gamepad <code>index</code> is down and this is not the frame it was pressed in; <code>false</code> for an index outside 0..3 or a value that names no button.</p>
+<p>True while the gamepad button is down and <code><a href="Input.html#function-isgamepadbuttonpressed">IsGamepadButtonPressed</a></code> is <code>false</code>. False for an index outside 0..3 or an invalid button.</p>
 
 #### `IsGamepadButtonPressed` {#function-isgamepadbuttonpressed}
 
@@ -94,7 +94,7 @@ public static class Input
     <span class="k">int</span> index,
     <a href="GamepadButton.html">GamepadButton</a> button)</code></pre></div>
 
-<p>True in the frame the button of gamepad <code>index</code> went down; <code>false</code> for an index outside 0..3 or a value that names no button.</p>
+<p>True if the gamepad button went down this frame, or since the previous fixed step in OnFixedUpdate. False for an index outside 0..3 or an invalid button.</p>
 
 #### `IsGamepadButtonReleased` {#function-isgamepadbuttonreleased}
 
@@ -102,7 +102,7 @@ public static class Input
     <span class="k">int</span> index,
     <a href="GamepadButton.html">GamepadButton</a> button)</code></pre></div>
 
-<p>True in the frame the button of gamepad <code>index</code> came up; <code>false</code> for an index outside 0..3 or a value that names no button.</p>
+<p>True if the gamepad button came up this frame, or since the previous fixed step in OnFixedUpdate. False for an index outside 0..3 or an invalid button.</p>
 
 #### `IsGamepadConnected` {#function-isgamepadconnected}
 
@@ -116,53 +116,53 @@ public static class Input
 <div class="function-declaration" id="function-iskeydown-1"><pre><code><span class="k">public</span> <span class="k">static</span> <span class="k">bool</span> IsKeyDown(
     <a href="Key.html">Key</a> key)</code></pre></div>
 
-<p>True while the key is down, including the frame it was pressed in (<code><a href="Input.html#function-iskeyheld">IsKeyHeld</a></code> leaves that frame out).</p>
+<p>True while the key is down, even on the first press.</p>
 
 #### `IsKeyHeld` {#function-iskeyheld}
 
 <div class="function-declaration" id="function-iskeyheld-1"><pre><code><span class="k">public</span> <span class="k">static</span> <span class="k">bool</span> IsKeyHeld(
     <a href="Key.html">Key</a> key)</code></pre></div>
 
-<p>True while the key is down and this is not the frame it was pressed in.</p>
+<p>True while the key is down and <code><a href="Input.html#function-iskeypressed">IsKeyPressed</a></code> is <code>false</code>.</p>
 
 #### `IsKeyPressed` {#function-iskeypressed}
 
 <div class="function-declaration" id="function-iskeypressed-1"><pre><code><span class="k">public</span> <span class="k">static</span> <span class="k">bool</span> IsKeyPressed(
     <a href="Key.html">Key</a> key)</code></pre></div>
 
-<p>True in the frame the key went down.</p>
+<p>True if the key went down this frame, or since the previous fixed step in OnFixedUpdate.</p>
 
 #### `IsKeyReleased` {#function-iskeyreleased}
 
 <div class="function-declaration" id="function-iskeyreleased-1"><pre><code><span class="k">public</span> <span class="k">static</span> <span class="k">bool</span> IsKeyReleased(
     <a href="Key.html">Key</a> key)</code></pre></div>
 
-<p>True in the frame the key came up.</p>
+<p>True if the key came up this frame, or since the previous fixed step in OnFixedUpdate.</p>
 
 #### `IsMouseButtonDown` {#function-ismousebuttondown}
 
 <div class="function-declaration" id="function-ismousebuttondown-1"><pre><code><span class="k">public</span> <span class="k">static</span> <span class="k">bool</span> IsMouseButtonDown(
     <a href="MouseButton.html">MouseButton</a> button)</code></pre></div>
 
-<p>True while the mouse button is down, including the frame it was pressed in (<code><a href="Input.html#function-ismousebuttonheld">IsMouseButtonHeld</a></code> leaves that frame out); <code>false</code> for a value that names no button.</p>
+<p>True while the mouse button is down, even on the first press. False for an invalid button.</p>
 
 #### `IsMouseButtonHeld` {#function-ismousebuttonheld}
 
 <div class="function-declaration" id="function-ismousebuttonheld-1"><pre><code><span class="k">public</span> <span class="k">static</span> <span class="k">bool</span> IsMouseButtonHeld(
     <a href="MouseButton.html">MouseButton</a> button)</code></pre></div>
 
-<p>True while the mouse button is down and this is not the frame it was pressed in; <code>false</code> for a value that names no button.</p>
+<p>True while the mouse button is down and <code><a href="Input.html#function-ismousebuttonpressed">IsMouseButtonPressed</a></code> is <code>false</code>. False for an invalid button.</p>
 
 #### `IsMouseButtonPressed` {#function-ismousebuttonpressed}
 
 <div class="function-declaration" id="function-ismousebuttonpressed-1"><pre><code><span class="k">public</span> <span class="k">static</span> <span class="k">bool</span> IsMouseButtonPressed(
     <a href="MouseButton.html">MouseButton</a> button)</code></pre></div>
 
-<p>True in the frame the mouse button went down; <code>false</code> for a value that names no button.</p>
+<p>True if the mouse button went down this frame, or since the previous fixed step in OnFixedUpdate. False for an invalid button.</p>
 
 #### `IsMouseButtonReleased` {#function-ismousebuttonreleased}
 
 <div class="function-declaration" id="function-ismousebuttonreleased-1"><pre><code><span class="k">public</span> <span class="k">static</span> <span class="k">bool</span> IsMouseButtonReleased(
     <a href="MouseButton.html">MouseButton</a> button)</code></pre></div>
 
-<p>True in the frame the mouse button came up; <code>false</code> for a value that names no button.</p>
+<p>True if the mouse button came up this frame, or since the previous fixed step in OnFixedUpdate. False for an invalid button.</p>
