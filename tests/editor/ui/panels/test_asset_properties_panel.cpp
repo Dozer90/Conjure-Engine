@@ -9,16 +9,23 @@
 
 #include "conjure/assets/asset_database.h"
 #include "conjure/assets/asset_meta.h"
+#include "conjure/core/jobs/job_system.h"
 #include "conjure/core/json/document.h"
+#include "conjure/core/math.h"
+#include "conjure/core/uuid.h"
 #include "conjure/core/vfs/file_system.h"
+#include "conjure/editor/editor_context.h"
 #include "conjure/editor/kit/kit_context.h"
 #include "conjure/editor/kit/record.h"
 #include "conjure/editor/ui/imgui_frame_scope.h"
 #include "conjure/editor/ui/panels/asset_properties_panel.h"
 #include "conjure/editor/undo_stack.h"
+#include "conjure/engine/engine_context.h"
 
 #include <algorithm>
 #include <array>
+#include <initializer_list>
+#include <semaphore>
 #include <string>
 #include <string_view>
 
@@ -50,6 +57,36 @@ namespace {
         void frame() {
             editor_ui_test::draw_kit_panel(editor, panel, scope);
         }
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        void paint() {
+            const auto made = editor.ok("asset.create_material", core::json::object({{"path", "paint"}}));
+            const auto id = core::uuid::parse(made.root()["uuid"].as_string());
+            REQUIRE(id.has_value());
+            panel.show(*id, true);
+            (void) editor.ok("history.clear");
+            wait_for("Metal");
+        }
+
+        std::string paint_file() {
+            return editor_test::read_text_file(editor.project_directory() / "assets/paint.cmat");
+        }
+
+        math::vec2 drag_metal() {
+            const auto &record = uiKit.kit().record();
+            auto point = CONJURE_REQUIRE_NOT_NULL(record.find("##metallicFactor_value")).bounds.centre();
+            scope.set_mouse(point, false);
+            frame();
+            scope.set_mouse(point, true);
+            frame();
+            for (u32 step = 0; step < 3; ++step) {
+                point.x += 10.0f;
+                scope.set_mouse(point, true);
+                frame();
+            }
+            return point;
+        }
+#endif
 
         bool shows(std::string_view text) {
             const kit::frame_record &record = uiKit.kit().record();
@@ -96,6 +133,267 @@ namespace {
 }
 
 TEST_SUITE("editor/ui/panels/asset_properties_panel") {
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("asset_properties_panel - paint edits once on release or cancels without touching the file") {
+        properties_view view = {};
+        view.paint();
+        auto &context = view.editor.context();
+        const auto &database = CONJURE_REQUIRE_NOT_NULL(context.asset_database());
+        const auto revision = database.revision();
+        const auto before = view.paint_file();
+        const auto point = view.drag_metal();
+        view.frame();
+        CHECK(view.paint_file() == before);
+        CHECK(database.revision() == revision);
+        CHECK(context.undo().size() == 0);
+        REQUIRE(view.panel.can_undo_waiting(context));
+        bool committed = false;
+        SUBCASE("release") {
+            committed = true;
+        }
+        SUBCASE("local Undo") {
+            CHECK(view.panel.undo_focused(context, true));
+        }
+        SUBCASE("Escape") {
+            kit_test::key(ImGuiKey_Escape, true);
+            view.frame();
+            kit_test::key(ImGuiKey_Escape, false);
+        }
+        SUBCASE("switch to another file") {
+            view.panel.show(view.add("new.png"), true);
+        }
+        SUBCASE("outside edit") {
+            const auto changed = before + " ";
+            CONJURE_REQUIRE_OK(context.filesystem().write_text_file("assets://paint.cmat", changed));
+            view.scope.set_mouse(point, false);
+            view.frame();
+            CHECK(view.paint_file() == changed);
+            CHECK(context.undo().size() == 0);
+            CHECK_FALSE(view.shows("The last import failed"));
+            view.check_notice("Could not change Metal.", kit::colour_token::WARNING);
+            return;
+        }
+        SUBCASE("Play starts") {
+            (void) view.editor.ok("play.start");
+        }
+        view.scope.set_mouse(point, false);
+        view.frame();
+        view.frame();
+        CHECK_FALSE(view.panel.can_undo_waiting(context));
+        CHECK(view.panel.close_question(context).empty());
+        if (committed) {
+            CHECK(context.undo().size() == 1);
+            const auto saved = core::json::document::parse(view.paint_file());
+            CONJURE_REQUIRE_OK(saved);
+            CHECK(saved->root()["metallicFactor"].as_f32() > 0.0f);
+            CHECK(CONJURE_REQUIRE_NOT_NULL(view.uiKit.kit().record().find("metallicFactor")).text ==
+              kit::colour_token::BODY_TEXT);
+            (void) view.editor.ok("history.undo");
+        }
+        CHECK(view.paint_file() == before);
+    }
+
+    TEST_CASE("asset_properties_panel - folded Glow stays folded across material changes and cancelled edits") {
+        properties_view view = {};
+        view.paint();
+        const auto &record = view.uiKit.kit().record();
+        REQUIRE(record.find("emissiveStrength") != nullptr);
+        view.activate("glow");
+        view.frame();
+        REQUIRE(record.find("emissiveStrength") == nullptr);
+        const auto point = view.drag_metal();
+        REQUIRE(view.panel.undo_focused(view.editor.context(), true));
+        view.scope.set_mouse(point, false);
+        view.frame();
+        CHECK(view.shows("Glow"));
+        CHECK(record.find("emissiveStrength") == nullptr);
+        const auto other = view.editor.ok("asset.create_material", core::json::object({{"path", "other"}}));
+        const auto id = core::uuid::parse(other.root()["uuid"].as_string());
+        REQUIRE(id.has_value());
+        view.panel.show(*id, true);
+        view.wait_for("Metal");
+        CHECK(view.shows("Glow"));
+        CHECK(record.find("emissiveStrength") == nullptr);
+        view.activate("glow");
+        view.frame();
+        CHECK(record.find("emissiveStrength") != nullptr);
+    }
+
+    TEST_CASE("asset_properties_panel - cancelling a colour drag leaves its picker open for the next edit") {
+        properties_view view = {};
+        ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;       // Escape ends a drag only with it
+        view.paint();
+        const auto before = view.paint_file();
+        const auto &record = view.uiKit.kit().record();
+        view.activate("baseColourFactor_value");
+        view.frame();
+        const auto area = CONJURE_REQUIRE_NOT_NULL(record.find("area")).bounds;
+        const auto sample = area.centre();
+        view.scope.set_mouse(sample, false);
+        view.frame();
+        view.scope.set_mouse(sample, true);
+        view.frame();
+        REQUIRE(view.panel.can_undo_waiting(view.editor.context()));
+        SUBCASE("Escape during a drag") {
+            kit_test::key(ImGuiKey_Escape, true);
+            view.frame();
+            kit_test::key(ImGuiKey_Escape, false);
+        }
+        SUBCASE("back to the starting white") {
+            view.scope.set_mouse(area.min + math::vec2(1.0f), true);
+            view.frame();
+        }
+        view.scope.set_mouse(area.min + math::vec2(1.0f), false);
+        view.frame();
+        view.frame();
+        CHECK(view.paint_file() == before);
+        CHECK(view.editor.context().undo().size() == 0);
+        CHECK_FALSE(view.panel.can_undo_waiting(view.editor.context()));
+        REQUIRE(record.find("area") != nullptr);
+        view.scope.set_mouse(sample, false);
+        view.frame();
+        view.scope.set_mouse(sample, true);
+        view.frame();
+        view.scope.set_mouse(sample, false);
+        view.frame();
+        CHECK(view.editor.context().undo().size() == 1);
+        CHECK(view.paint_file() != before);
+    }
+
+    TEST_CASE("asset_properties_panel - Undo retains disabled material rows until refresh and Play keeps them live") {
+        properties_view view = {};
+        view.paint();
+        const auto &record = view.uiKit.kit().record();
+        const auto point = view.drag_metal();
+        view.scope.set_mouse(point, false);
+        view.frame();
+        REQUIRE(view.editor.context().undo().size() == 1);
+        (void) view.editor.ok("history.undo");
+
+        // No timer or race. Make the first frame after Undo wait for the new values.
+        auto &jobs = CONJURE_REQUIRE_NOT_NULL(view.editor.context().engine_context().jobs);
+        REQUIRE(jobs.worker_count() == 1);
+        std::binary_semaphore entered(0);
+        std::binary_semaphore release(0);
+        const auto held = jobs.schedule([&] {
+            entered.release();
+            release.acquire();
+        });
+        entered.acquire();
+        view.frame();
+        release.release();
+        jobs.wait(held);
+        CHECK_FALSE(view.shows("Reading Material…"));
+        CHECK(view.shows("Transparency"));
+        const auto &waiting = CONJURE_REQUIRE_NOT_NULL(record.find("##metallicFactor_value"));
+        CHECK(waiting.has(kit::item_state_flags::DISABLED));
+        REQUIRE(editor_test::step_until([&] { view.frame(); }, [&] {
+            const auto *field = record.find("##metallicFactor_value");
+            return field != nullptr && !field->has(kit::item_state_flags::DISABLED);
+        }));
+        CHECK(CONJURE_REQUIRE_NOT_NULL(record.find("metallicFactor")).text == kit::colour_token::MUTED);
+        const auto id = CONJURE_REQUIRE_NOT_NULL(record.find("##metallicFactor_value")).id;
+        for (const auto action : {"play.start", "play.stop"}) {
+            (void) view.editor.ok(action);
+            view.frame();
+            const auto &field = CONJURE_REQUIRE_NOT_NULL(record.find("##metallicFactor_value"));
+            CHECK(field.id == id);
+            CHECK_FALSE(field.has(kit::item_state_flags::DISABLED));
+            CHECK(view.shows("Transparency"));
+        }
+    }
+
+    TEST_CASE("asset_properties_panel - material rows use the preset, the picker, and the field menu") {
+        properties_view view = {};
+        view.paint();
+        const auto &record = view.uiKit.kit().record();
+        CHECK(view.shows("Surface"));
+        CHECK(view.shows("Glow"));
+        CHECK(view.shows("Transparency"));
+        CHECK_FALSE(view.shows("Cut Out Below"));
+        CHECK_FALSE(view.shows("Apply"));
+        CHECK_FALSE(view.shows("Revert"));
+        CHECK(CONJURE_REQUIRE_NOT_NULL(record.find("metallicFactor")).text == kit::colour_token::MUTED);
+        const auto from = view.drag_metal();
+        view.scope.set_mouse(from, false);
+        view.frame();
+        const auto at = CONJURE_REQUIRE_NOT_NULL(record.find("metallicFactor")).bounds.centre();
+        editor_ui_test::right_click_row(at, [&view] { view.frame(); });
+        REQUIRE(view.shows("Reset to default"));
+        CHECK(record.find("Copy value") != nullptr);
+        CHECK(record.find("Paste value") != nullptr);
+        view.activate("Reset to default");
+        view.frame();
+        const auto reset = core::json::document::parse(view.paint_file());
+        CONJURE_REQUIRE_OK(reset);
+        CHECK(reset->root()["metallicFactor"].as_f32(-1.0f) == 0.0f);
+        view.activate("baseColourFactor_value");
+        view.frame();
+        CHECK(std::ranges::any_of(record.items(), [](const kit::record_item &item) {
+            return item.kind == kit::widget_kind::COLOUR_PICKER;
+        }));
+        const auto area = CONJURE_REQUIRE_NOT_NULL(record.find("area")).bounds;
+        const auto before = view.paint_file();
+        const auto count = view.editor.context().undo().size();
+        view.scope.set_mouse(area.centre(), false);
+        view.frame();
+        view.scope.set_mouse(area.centre(), true);
+        view.frame();
+        const auto sample = area.centre() + math::vec2(8.0f, 8.0f);
+        view.scope.set_mouse(sample, true);
+        view.frame();
+        CHECK(view.paint_file() == before);
+        view.scope.set_mouse(sample, false);
+        view.frame();
+        CHECK(view.paint_file() != before);
+        CHECK(view.editor.context().undo().size() == count + 1);
+    }
+
+    TEST_CASE("asset_properties_panel - Cut Out exposes a limit and typed Roughness survives Stop") {
+        properties_view view = {};
+        view.paint();
+        (void) view.editor.ok("asset.set", core::json::object({
+          {"asset", "paint.cmat"}, {"path", "alphaMode"}, {"value", "mask"}
+        }));
+        const auto before = view.paint_file();
+        (void) view.editor.ok("play.start");
+        view.wait_for("Cut Out Below");
+        const auto &record = view.uiKit.kit().record();
+        const auto point = CONJURE_REQUIRE_NOT_NULL(record.find("##roughnessFactor_value")).bounds.centre();
+        for (const bool down : {false, false, true, false}) {
+            view.scope.set_mouse(point, down);
+            view.frame();
+        }
+        kit_test::type_text("0.75");
+        view.frame();
+        kit_test::key(ImGuiKey_Enter, true);
+        view.frame();
+        kit_test::key(ImGuiKey_Enter, false);
+        view.frame();
+        CHECK(view.editor.ok("play.stop").root()["fileChanges"].as_u64() == 1);
+        const auto saved = core::json::document::parse(view.paint_file());
+        CONJURE_REQUIRE_OK(saved);
+        CHECK(saved->root()["roughnessFactor"].as_f32() == 0.75f);
+        (void) view.editor.ok("history.undo");
+        CHECK(view.paint_file() == before);
+    }
+
+    TEST_CASE("asset_properties_panel - a failed material shows its last good fields disabled") {
+        properties_view view = {};
+        view.paint();
+        view.editor.log().allow_errors();
+        auto &context = view.editor.context();
+        CONJURE_REQUIRE_OK(context.filesystem().write_text_file("assets://paint.cmat", "{"));
+        CHECK_FALSE(view.editor.send("asset.reimport", core::json::object({{"asset", "paint.cmat"}})).ok);
+        view.wait_for("Metal");
+        CHECK(view.shows("Reimport"));
+        const auto point = view.drag_metal();
+        view.scope.set_mouse(point, false);
+        view.frame();
+        CHECK(view.paint_file() == "{");
+        CHECK_FALSE(view.panel.can_undo_waiting(context));
+    }
+#endif
     TEST_CASE("asset_properties_panel - a single click follows only while open and unlocked") {
         properties_view view = {};
         const auto first = view.add("first.png");

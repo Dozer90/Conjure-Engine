@@ -658,6 +658,8 @@ set(CONJURE_EDITOR_UI_SOURCES
     ui/panels/ai_session_panel.cpp
     ui/panels/asset_browser_panel.cpp
     ui/panels/asset_properties_panel.cpp
+    ui/panels/material_properties.cpp
+    ui/panels/material_properties.h
     ui/panels/import_changes.cpp
     ui/panels/import_changes.h
     ui/panels/asset_drop.cpp

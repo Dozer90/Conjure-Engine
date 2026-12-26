@@ -1,0 +1,76 @@
+#pragma once
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+
+#include "conjure/assets/asset_database.h"
+#include "conjure/core/json/document.h"
+#include "conjure/core/types.h"
+#include "conjure/editor/editor_context.h"
+#include "conjure/editor/kit/containers.h"
+
+#include <filesystem>
+#include <memory>
+#include <string>
+#include <string_view>
+
+namespace conjure::editor::ui {
+
+    struct material_read;
+
+    // One Properties panel has one active material gesture. All drawing uses the same UUID.
+    class material_properties {
+        private:
+            assets::asset_record mFile = {};
+            std::filesystem::path mProject = {};
+            u64 mAttempt = 0;
+            u64 mSession = 0;
+            bool mEditing = true;
+            bool mPreview = false;
+            bool mVisited = false;
+            std::shared_ptr<material_read> mRead = {};
+            std::shared_ptr<material_read> mPending = {};
+            core::json::document mDefaults = {};
+            core::json::document mHeld = {};
+            std::string mField = {};
+            std::string mProblem = {};
+
+        public:
+            material_properties();
+            ~material_properties();
+
+        public:
+            void update(editor_context &context, assets::asset_id shown);
+            void cancel(editor_context &context);
+            [[nodiscard]] bool active(assets::asset_id shown) const;
+            void draw(
+              editor_context &context,
+              kit::property_grid &grid,
+              const assets::asset_record &file,
+              u64 attempt,
+              bool editable
+            );
+            [[nodiscard]] const std::string &problem() const noexcept {
+                return mProblem;
+            }
+
+        private:
+            void load(editor_context &context, const assets::asset_record &file);
+            void finish_preview(editor_context &context);
+            void row(
+              editor_context &context,
+              kit::property_section &section,
+              std::string_view key,
+              std::string_view title,
+              std::string_view help,
+              bool editable
+            );
+            void commit(
+              editor_context &context,
+              std::string_view key,
+              std::string_view title,
+              const core::json::document &value
+            );
+    };
+}
+
+#endif

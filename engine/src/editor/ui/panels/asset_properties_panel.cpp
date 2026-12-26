@@ -8,6 +8,7 @@
 #include "editor/ui/display_text.h"
 #include "editor/ui/panels/asset_tile.h"
 #include "editor/ui/panels/import_changes.h"
+#include "editor/ui/panels/material_properties.h"
 #include "editor/ui/ui_common.h"
 
 #include "conjure/editor/kit/kit.h"
@@ -18,8 +19,13 @@
 #include "conjure/core/assert.h"
 #include "conjure/core/clock.h"
 #include "conjure/core/jobs/job_system.h"
+#include "conjure/core/jobs/main_thread.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/core/vfs/native_file_system.h"
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    #include "conjure/renderer/material_asset.h"
+#endif
 
 #include <algorithm>
 #include <array>
@@ -421,6 +427,9 @@ namespace conjure::editor::ui {
     }
 
     struct asset_properties_panel::state {
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        material_properties paint = {};
+#endif
         assets::asset_id id = {};
         bool locked = false;
         asset_pictures pictures{true};
@@ -903,6 +912,11 @@ namespace conjure::editor::ui {
     }
 
     bool asset_properties_panel::can_undo_waiting(editor_context &context) const {
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        if (is_open() && mState->paint.active(shown())) {
+            return true;
+        }
+#endif
         return is_open() && mState->sources.contains(shown()) && property_source_available(context, shown());
     }
 
@@ -910,6 +924,12 @@ namespace conjure::editor::ui {
         if (!hadFocus || !can_undo_waiting(context)) {
             return false;
         }
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        if (mState->paint.active(shown())) {
+            mState->paint.cancel(context);
+            return true;
+        }
+#endif
         if (!mState->queued.is_null()) {
             return true;
         }
@@ -925,6 +945,9 @@ namespace conjure::editor::ui {
 
     void asset_properties_panel::update(editor_context &context) {
         auto &data = *mState;
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        data.paint.update(context, is_open() ? shown() : assets::asset_id{});
+#endif
         data.keep_picture(context, is_open() ? shown() : assets::asset_id{});
         if (!is_open() && !data.announced) {
             data.clear_queue();
@@ -955,7 +978,12 @@ namespace conjure::editor::ui {
         }
     }
 
-    void asset_properties_panel::skip_contents(editor_context &, const kit::panel_shell &) {
+    void asset_properties_panel::skip_contents(editor_context &context, const kit::panel_shell &) {
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        mState->paint.cancel(context);
+#else
+        (void) context;
+#endif
         mState->focused = false;
         mState->number.editing.clear();
         if (!mState->announced) {
@@ -973,10 +1001,19 @@ namespace conjure::editor::ui {
         data.focused = kit::window_focused();
         const f32 reserve = data.bar(context, shell.body());
         if (!shell.begin_content(reserve)) {
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+            data.paint.cancel(context);
+#endif
             return;
         }
         const auto *database = context.asset_database();
         const auto file = database != nullptr ? database->find(shown()) : std::nullopt;
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        const bool material = file && file->importerId == renderer::MATERIAL_IMPORTER_ID;
+        if (!material) {
+            data.paint.update(context, {});
+        }
+#endif
         if (!file) {
             const auto missing = data.sources.find(shown());
             if (missing != data.sources.end() && !missing->second.failure.empty()) {
@@ -1034,6 +1071,16 @@ namespace conjure::editor::ui {
           .pinColumn = false, .resizable = true, .persistScope = "asset_properties",
         });
         const bool compatible = pending == data.sources.end() || pending->second.importer == file->importerId;
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        if (material && context.project() != nullptr) {
+            const bool editable = !failed && property_editable(*database, *file) && data.queued.is_null() &&
+              !database->is_import_deferred(file->id);
+            data.paint.draw(context, grid, *file, messages.attempt, editable);
+            if (!data.paint.problem().empty()) {
+                property_notice(data.paint.problem(), kit::colour_token::WARNING);
+            }
+        }
+#endif
         data.settings(grid, context, *this, compatible && property_editable(*database, *file) && data.queued.is_null());
         if (!data.facts.empty() && file->payloadHash != 0) {
             const kit::property_section_props props = {.title = kind, .tag = failed ? "last good import" : ""};
