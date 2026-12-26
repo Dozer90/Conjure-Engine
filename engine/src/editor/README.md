@@ -331,10 +331,12 @@ blocked by something in its place is still in effect: wherever the redo steps go
 a step to undo. So does every undo that left files alone, or skipped one it could not read, while it still has a file to
 bring back (`asset_edit::blockedRestore`). A model and the prefab generated beside it are one such step.
 
-On the failure of an atomic batch, `details.batchUnchanged` covers the failed child and every inverse. The child's
-own details, including `unchanged` when present, still describe that child. A file command reports partial writes
-during a batch as it does during history. A complete rollback of a scene change restores the previous unsaved
-mark and emits `scene.changed`. A file-only rollback leaves the revision alone during history. Undo and Redo can
+When an atomic batch fails, `details.batchUnchanged` is true only if the failed child left no change, every
+required inverse succeeded and no lasting action went unrecorded. Reads, view changes and selection are exempt.
+A file writer that fails without reporting its recovery leaves the answer false. The child's own details,
+including `unchanged` when present, still describe that child. The batch excludes a handler's own rollback.
+A complete rollback restores the previous unsaved mark even for prefab links. Restoring the mark or taking
+back scene edits emits `scene.changed`. A file-only rollback leaves the revision alone during history. Undo and Redo can
 retry a first `ui.create` after a held file becomes writable again. Each child checks its destination again in
 case an earlier child triggered a change through an event listener.
 
