@@ -307,6 +307,21 @@ namespace conjure::renderer {
             [[nodiscard]] u32 version() const noexcept override;
             [[nodiscard]] std::span<const std::string_view> extensions() const noexcept override;
             [[nodiscard]] core::json::document default_settings() const override;
+
+            /// <summary>
+            /// Texture colour space, sampler and mip settings in display order.
+            /// </summary>
+            [[nodiscard]] core::json::document describe_settings() const override;
+
+            /// <summary>
+            /// Dimensions, format, mip count and memory from the cooked level records, without reading pixels.
+            /// </summary>
+            [[nodiscard]] core::result<std::vector<assets::import_fact>> describe_cooked(
+              core::vfs::file *file,
+              u64 offset,
+              u64 size
+            ) const override;
+
             [[nodiscard]] core::result<assets::import_output> import(assets::import_context &context) const override;
     };
 
