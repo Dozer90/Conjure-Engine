@@ -781,6 +781,10 @@ frame it is open, so it stays the renderer's
 first view; its view sets `renderer::view_flags::KEEP_COVERAGE_ALPHA`, so the theme's backdrop and the Grid show where
 nothing drew, and the overlays stack in the options strip's order (Grid under the scene, bounds under the colliders);
 the play outline is drawn last, over every overlay.
+Physics also draws joint pivots, travel and length markers. A dashed warning cross means
+the connection is waiting. Edit previews the authored pose and Play uses both live ends.
+Pinning either Other or To World persists them together. Also pin a new partner created
+during Play, or the reference is reported as skipped when returning to Edit.
 
 When an older layout has no window placement for a built-in panel, its first opening follows the leading open
 tab of its default region, including one moved by the user. A closed neighbour can still name a saved dock column.

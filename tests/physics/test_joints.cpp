@@ -419,6 +419,27 @@ TEST_SUITE("physics/joints") {
         CHECK_FALSE(tie.valid());
     }
 
+    TEST_CASE("joint - live placement keeps the starting end and follows the moving end until disconnected") {
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs);
+        const auto load = f.spawn_box(math::vec3(0.0f));
+        physics::joint rope = {};
+        rope.kind = physics::joint_kind::DISTANCE;
+        rope.worldOffset.y = 0.5f;
+        CONJURE_REQUIRE_OK(f.world.add<physics::joint>(load, rope));
+        CHECK_FALSE(f.physics.joint_pose(load).has_value());
+        f.run_steps(10);
+        const auto frame = f.physics.joint_pose(load);
+        REQUIRE(frame.has_value());
+        CHECK(frame->pivot.y < -0.08f);
+        CHECK(frame->pivot == f.position_of(load));
+        CHECK(std::abs(frame->origin.y - 0.5f) < 0.001f);
+        CHECK(frame->axis == math::vec3(0.0f, 1.0f, 0.0f));
+        CHECK(frame->normal == math::vec3(1.0f, 0.0f, 0.0f));
+        CONJURE_REQUIRE_OK(f.world.remove<physics::joint>(load));
+        CHECK_FALSE(f.physics.joint_pose(load).has_value());
+    }
+
     TEST_CASE("joint - world hinge holds its scaled pivot and releases on switch off") {
         for_each_job_mode([](core::jobs::job_system &jobs) {
             physics_fixture f(jobs);

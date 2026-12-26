@@ -38,6 +38,17 @@
 namespace conjure::physics {
 
     /// <summary>
+    /// A joint in world metres, for drawing the pivot on A and the reference frame on B.
+    /// The origin stays fixed on a world joint, even as the pivot moves.
+    /// </summary>
+    struct joint_placement {
+        math::vec3 pivot = math::vec3(0.0f);
+        math::vec3 origin = math::vec3(0.0f);
+        math::vec3 axis = math::vec3(0.0f, 1.0f, 0.0f);
+        math::vec3 normal = math::vec3(1.0f, 0.0f, 0.0f);
+    };
+
+    /// <summary>
     /// A queued body mutation (P9). Opaque to users.
     /// </summary>
     struct body_command;
@@ -454,6 +465,12 @@ namespace conjure::physics {
             /// step or pull runs.
             /// </summary>
             [[nodiscard]] std::optional<math::transform> body_pose(ecs::entity target) const noexcept;
+
+            /// <summary>
+            /// Read the current joint ends and neutral axes between steps on the owner thread.
+            /// Empty while busy or when the holder has no live constraint.
+            /// </summary>
+            [[nodiscard]] std::optional<joint_placement> joint_pose(ecs::entity holder) const noexcept;
 
             /// <summary>
             /// Bounds of every body (PhysicsSystem::GetBounds; invalid when empty).

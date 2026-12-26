@@ -1556,6 +1556,55 @@ TEST_SUITE("editor/persist_list") {
         CHECK(parent_of(editor, orphan).empty());
     }
 
+#if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+    TEST_CASE("persist_list - a joint field keeps the partner and world intent together without other tuning") {
+        editor_test::headless_editor editor = {};
+        const auto door = editor.create_entity("Door");
+        (void) editor.ok("component.add", args({
+          {"entity", door}, {"type", "joint"}, {"value", args({{"toWorld", false}})},
+        }));
+        const auto check = [&](bool world, std::string_view partner) {
+            const auto result = editor.ok("component.get", args({{"entity", door}, {"path", "joint"}}));
+            const auto value = result.root()["value"];
+            CHECK(value["toWorld"].as_bool(!world) == world);
+            CHECK(value["other"].as_string() == partner);
+            CHECK(value["frequency"].as_f32() == 2.0f);
+        };
+        (void) editor.ok("play.start");
+        (void) editor.ok("component.set", args({{"entity", door}, {"path", "joint.frequency"}, {"value", 4.0}}));
+        SUBCASE("both null but Missing changed to World") {
+            (void) editor.ok("component.set", args({{"entity", door}, {"path", "joint.toWorld"}, {"value", true}}));
+            (void) pin(editor, args({{"entity", door}, {"path", "joint.other"}}));
+            (void) editor.ok("play.stop");
+            check(true, "");
+            (void) editor.ok("history.undo");
+            check(false, "");
+            (void) editor.ok("history.redo");
+            check(true, "");
+        }
+        SUBCASE("a partner created during Play") {
+            const auto frame = editor.create_entity("Frame");
+            (void) editor.ok("component.set", args({{"entity", door}, {"path", "joint.other"}, {"value", frame}}));
+            (void) pin(editor, args({{"entity", door}, {"path", "joint.toWorld"}}));
+            SUBCASE("pinned") {
+                (void) pin(editor, args({{"entity", frame}}));
+                (void) editor.ok("play.stop");
+                check(false, frame);
+                (void) editor.ok("history.undo");
+                check(false, "");
+                (void) editor.ok("history.redo");
+                check(false, frame);
+            }
+            SUBCASE("unavailable") {
+                const auto reply = editor.ok("play.stop");
+                REQUIRE(reply.root()["skipped"].size() == 1);
+                CHECK(reply.root()["skipped"][0]["reason"].as_string() == "REFERENCE_NOT_PERSISTED");
+                check(false, "");
+            }
+        }
+    }
+#endif
+
     TEST_CASE("persist_list - a reference to an entity created during play needs that entity pinned") {
         editor_test::headless_editor editor = {};
         register_follow(editor);

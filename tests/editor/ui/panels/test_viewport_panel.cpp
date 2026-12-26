@@ -5837,6 +5837,61 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
 
 #if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
 
+    TEST_CASE("viewport_panel - a joint and its camera's Bounds share the Scene view's fitted depth") {
+        editor_test::headless_editor editor = {};
+        const auto holder = add_box_collider(editor, "Camera Rig", math::vec3(0.0f, 0.0f, -1800.0f), false);
+        for (const auto *type : {"camera", "rigid_body", "joint"}) {
+            (void) editor.ok("component.add", core::json::object({{"entity", holder}, {"type", type}}));
+        }
+        place_level_camera(editor);
+        editor.pump(1);
+        auto &context = editor.context();
+        context.camera().set_orthographic(true);
+        context.camera().set_orthographic_height(10.0f);
+        auto &flags = context.debug_draw();
+        flags.grid = false;
+        flags.gizmos = false;
+        flags.bounds = true;
+        flags.physics = true;
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        draw_pinned(editor, panel, scope);
+        draw_pinned(editor, panel, scope);
+        REQUIRE(context.camera().far_plane() > 1810.0f);
+        CHECK(panel.bounds_drawn() == 1);
+        CHECK(panel.colliders_drawn() == 2);
+        const auto centre = picture_of(panel).centre();
+        const auto pivot = kit::rect::at(centre - math::vec2(20.0f), math::vec2(40.0f));
+        const auto &warning = token(kit::colour_token::WARNING);
+        CHECK(vertices_in(panel, warning, pivot) == 0);
+        CHECK(vertices_in(panel, token(kit::colour_token::SCRIPT), pivot) > 0);
+
+        // A missing partner changes the joint mark alone. Bounds and Physics toggle independently.
+        (void) editor.ok("component.set", core::json::object({
+          {"entity", holder}, {"path", "joint.toWorld"}, {"value", false},
+        }));
+        flags.bounds = false;
+        draw_pinned(editor, panel, scope);
+        CHECK(panel.bounds_drawn() == 0);
+        CHECK(panel.colliders_drawn() == 2);
+        CHECK(vertices_in(panel, warning, pivot) > 0);
+        flags.bounds = true;
+        flags.physics = false;
+        draw_pinned(editor, panel, scope);
+        CHECK(panel.bounds_drawn() == 1);
+        CHECK(panel.colliders_drawn() == 0);
+        CHECK(vertices_in(panel, warning, pivot) == 0);
+
+        // An explicit far plane clips both marks on that same frame.
+        flags.physics = true;
+        context.camera().set_planes(context.camera().near_plane(), 1000.0f);
+        draw_pinned(editor, panel, scope);
+        CHECK(panel.bounds_drawn() == 0);
+        CHECK(panel.colliders_drawn() == 0);
+        CHECK(vertices_in(panel, warning, pivot) == 0);
+    }
+
     TEST_CASE("viewport_panel - Physics draws each collider's shape in script, a trigger's dashed") {
         editor_test::headless_editor editor = {};
         (void) add_centred_sprite(editor);

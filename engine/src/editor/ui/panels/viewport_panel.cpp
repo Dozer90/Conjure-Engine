@@ -770,6 +770,9 @@ namespace conjure::editor::ui {
                     return kit::colour_token::MUTED;
                 case overlay_mark::SELECTED_BOUNDS:
                     return kit::colour_token::ACCENT;
+                case overlay_mark::MISSING_JOINT:
+                    return kit::colour_token::WARNING;
+                case overlay_mark::JOINT:
                 case overlay_mark::COLLIDER:
                 case overlay_mark::TRIGGER:
                     return kit::colour_token::SCRIPT;
@@ -817,7 +820,7 @@ namespace conjure::editor::ui {
                     }
                     ++mLines;
                     const std::optional<picture_segment> cut = clip_segment(mClipFromWorld, from, to, mPicture);
-                    const bool dashed = mark == overlay_mark::TRIGGER;
+                    const bool dashed = mark == overlay_mark::TRIGGER || mark == overlay_mark::MISSING_JOINT;
                     if (!cut.has_value()) {
                         mDashRuns = false;
                         return true;
@@ -1460,11 +1463,8 @@ namespace conjure::editor::ui {
     }
 
     void viewport_panel::draw_editor_overlays(editor_context &context, const kit::rect &picture) {
-        // Bounds and Physics (3.16.12): the world-space lines editor/core/overlay_shapes.h walks the scene for, painted
-        // over the picture under the camera's frame and the selection outline. They stack in the options strip's order,
-        // as the Grid, first there, lies under both: the bounds, the muted box a click picks by, then the colliders
-        // over them, so a collider as large as its entity's bounds (a box collider on a sprite of its size) still
-        // shows where the two lines meet; the bounds were drawn last and hid it.
+        // Use the camera fitted when the panel collected its Bounds. Paint those boxes first so a
+        // coincident collider stays visible. Joints share the Physics walk and its line budget.
         const editor_context::debug_draw_flags &flags = context.debug_draw();
         if (!flags.bounds && !flags.physics) {
             return;
@@ -1480,7 +1480,8 @@ namespace conjure::editor::ui {
         if (flags.physics) {
             overlay_painter colliders(paint, clipFromWorld, picture);
             mHulls->begin_frame();
-            const overlay_walk walk = emit_colliders(context.scene(), *mHulls, colliders);
+            const auto *simulation = context.play().is_editing() ? nullptr : context.physics();
+            const overlay_walk walk = emit_colliders(context.scene(), *mHulls, colliders, simulation);
             mCollidersDrawn = walk.shapes;
             mCollidersPartial = !walk.complete;
         }

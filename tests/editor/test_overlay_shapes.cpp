@@ -942,6 +942,55 @@ TEST_SUITE("editor/overlay_shapes") {
         CHECK(away.lines().empty());
     }
 
+    TEST_CASE("emit_colliders - a joint shows its stops or length and a missing partner has a warning") {
+        editor_test::headless_editor editor = {};
+        const std::string load = editor.create_entity("Load");
+        for (const auto *type : {"box_collider", "rigid_body", "joint"}) {
+            (void) editor.ok("component.add", core::json::object({{"entity", load}, {"type", type}}));
+        }
+        const auto change = [&](const core::json::document &value) {
+            (void) editor.ok("component.set", core::json::object({
+              {"entity", load}, {"path", "joint"}, {"value", value},
+            }));
+        };
+        convex_hull_cache hulls = {};
+        const auto count = [&](overlay_mark mark) {
+            recording_sink sink = {};
+            hulls.begin_frame();
+            CHECK(emit_colliders(editor.scene(), hulls, sink).complete);
+            return sink.count(mark);
+        };
+        CHECK(count(overlay_mark::JOINT) > OVERLAY_CIRCLE_SEGMENTS);
+        change(core::json::object({{"limits", true}, {"minimumAngle", 0.0}}));
+        CHECK(count(overlay_mark::JOINT) < OVERLAY_CIRCLE_SEGMENTS);
+        CHECK(count(overlay_mark::JOINT) > 8);
+        change(core::json::object({{"kind", "SLIDER"}, {"maximumTravel", 3.0}}));
+        recording_sink slider = {};
+        hulls.begin_frame();
+        CHECK(emit_colliders(editor.scene(), hulls, slider).complete);
+        CHECK(slider.extent(overlay_mark::JOINT).max.y == doctest::Approx(3.0f));
+        change(core::json::object({{"kind", "FIXED"}}));
+        CHECK(count(overlay_mark::JOINT) == 3);
+        change(core::json::object({{"kind", "DISTANCE"}}));
+        CHECK(count(overlay_mark::JOINT) >= 3);
+        recording_sink refused(0);
+        hulls.begin_frame();
+        CHECK_FALSE(emit_colliders(editor.scene(), hulls, refused).complete);
+        recording_sink outside = {};
+        outside.set_view(math::aabb{math::vec3(10.0f), math::vec3(20.0f)});
+        hulls.begin_frame();
+        CHECK(emit_colliders(editor.scene(), hulls, outside).complete);
+        CHECK(outside.lines().empty());
+        change(core::json::object({{"toWorld", false}}));
+        CHECK(count(overlay_mark::JOINT) == 0);
+        CHECK(count(overlay_mark::MISSING_JOINT) == 2);
+        const auto id = editor.scene().world().registry().find(core::string_id("conjure.physics.joint"));
+        const auto entity = editor.scene().find_guid(*core::uuid::parse(load));
+        CONJURE_REQUIRE_OK(editor.scene().world().set_component_enabled(entity, id, false));
+        CHECK(count(overlay_mark::MISSING_JOINT) == 0);
+        CHECK(count(overlay_mark::COLLIDER) == 12);
+    }
+
     TEST_CASE("emit_colliders - a component that is switched off draws what the physics world makes without it") {
         editor_test::headless_editor editor = {};
         const auto add = [&](const std::string &entity, std::string_view type, core::json::document value) {

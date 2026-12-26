@@ -49,15 +49,17 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
   Angular stops bracket zero. Spring returns to the original orientation even when
   tuned in motion. The Inspector converts radians to degrees. Zero torque cap is unlimited.
   A child joint can use the parent body's frame. Other accepts a pasted guid. Clearing it
-  sets To world. An unresolved object reference waits instead. The reverse index disconnects
+  sets To World. An unresolved object reference waits instead. The reverse index disconnects
   both ends before body removal, waking the surviving dynamic body. Connected bodies ignore
   each other until the last joint suppressing the pair releases it. Queries are unaffected.
   A slider uses the same neutral frame and locks rotation. Positive speed moves the first
   body relative to the second along the local axis (metres/s) or turns around it (radians/s).
-  Speed and spring share Max force, in N for sliders and N m for hinges, unlimited at zero.
+  Speed and Spring share Max Force, in N for sliders and N m for hinges, unlimited at zero.
   Fixed welds the current pose. Distance uses a second local point or a frozen world
   point offset from the first pivot. Zero to one metre gives a slack rope. Equal positive
   lengths give a rod that can be made elastic with Spring, independent of the motor.
+  Between steps joint_pose exposes the two placed points and neutral frame to Scene.
+  Empty means not connected or busy. Only the authored settings are saved.
 
 - **Jolt stays inside.** `physics_world` owns a `JPH::PhysicsSystem`, a `jolt_temp_allocator`, the layer
   tables and the job adapter through a pimpl `state`. Every public call translates entities to

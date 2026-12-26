@@ -2251,6 +2251,8 @@ TEST_SUITE("editor/ui/property_drawer") {
         data.set("drive", "SPRING");
         (void) frame_of(frame, body);
         CHECK(number_texts(frame).size() == 3);
+        CHECK(record(frame).text_of(row_of(frame, "/minimumAngle")) == "Minimum Angle");
+        CHECK(record(frame).text_of(row_of(frame, "/maxForce")) == "Max Force");
         CHECK(data.root()["frequency"].as_f32() == 2.0f);
     }
 

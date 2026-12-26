@@ -1017,6 +1017,20 @@ namespace conjure::editor {
             CONJURE_TRY_ASSIGN(const core::json::document field, read_at(wanted.root(), field_of(entry)));
             CONJURE_TRY_ASSIGN(core::json::document current, access::read_component(scene, entity, id));
             CONJURE_TRY(check_same_script(entry, current, wanted));
+            // Null Other can mean Missing or World. Compare and restore the pair even if
+            // the reference alone appears unchanged, without persisting unrelated tuning.
+            if (entry.component == "conjure.physics.joint" && entry.pointer == "/other") {
+                if (current.root()["toWorld"].as_bool() == wanted.root()["toWorld"].as_bool() &&
+                  core::json::document::from_value(current.root()["other"]) == field) {
+                    return core::result<void>::success();
+                }
+                auto pair = core::json::object({{"other", field}, {"toWorld", wanted.root()["toWorld"]}});
+                auto args = core::json::object({
+                  {"entity", entry.entity.to_string()}, {"path", entry.component}, {"value", pair},
+                });
+                CONJURE_TRY(context.dispatcher().run_step(request_of("component.set", std::move(args)), steps));
+                return core::result<void>::success();
+            }
             const core::result<core::json::document> before = read_at(current.root(), field_of(entry));
             if (before.has_value() && before.value() == field) {
                 return core::result<void>::success();
@@ -1862,6 +1876,10 @@ namespace conjure::editor {
             if (target.component == scene.ids().localTransform && entry.pointer.starts_with("/rotation/")) {
                 entry.path = entry.component + ".rotation";
                 entry.pointer = "/rotation";
+            } else if (entry.component == "conjure.physics.joint" && entry.pointer == "/toWorld") {
+                // Both pins must check availability of the same referenced entity at Stop.
+                entry.path = entry.component + ".other";
+                entry.pointer = "/other";
             }
         }
         CONJURE_TRY_ASSIGN(entry.entity, entity_ref::guid_of(scene, request.entity));

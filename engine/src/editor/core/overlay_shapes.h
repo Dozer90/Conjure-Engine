@@ -26,6 +26,10 @@
 // should says so (overlay_walk::complete), and the Scene view shows that its overlay is partial. Private to the
 // editor's libraries. Main thread.
 
+namespace conjure::physics {
+    class physics_world;
+}
+
 namespace conjure::scene {
     class scene;
 }
@@ -42,7 +46,9 @@ namespace conjure::editor {
         BOUNDS = 0,
         SELECTED_BOUNDS,
         COLLIDER,
-        TRIGGER
+        TRIGGER,
+        JOINT,
+        MISSING_JOINT
     };
 
     /// <summary>
@@ -274,7 +280,13 @@ namespace conjure::editor {
     /// otherwise; nothing while a collision mesh it names is not loaded, nor for a convex hull that makes none. An
     /// entity with a character_controller is its character's capsule (physics::character_capsule_of: at the entity's
     /// position and rotation, its feet at the origin, never scaled), its colliders unused, as the physics world has
-    /// it. Nothing in a build without physics.
+    /// it. Also emit the axes, limits and ends of joints in the same walk, using the
+    /// live frames in Play. A waiting joint gets a dashed cross. Nothing without physics.
     /// </summary>
-    [[nodiscard]] overlay_walk emit_colliders(scene::scene &scene, convex_hull_cache &hulls, overlay_line_sink &sink);
+    [[nodiscard]] overlay_walk emit_colliders(
+      scene::scene &scene,
+      convex_hull_cache &hulls,
+      overlay_line_sink &sink,
+      const physics::physics_world *simulation = nullptr
+    );
 }

@@ -604,7 +604,7 @@ namespace conjure::editor::access {
                 if (!ecs::read_component_json(info, &candidate, internal.root()).has_value() || !candidate.valid()) {
                     return core::make_error(
                       protocol_error_code::INVALID_ARGS,
-                      "Invalid joint. Use a nonzero axis, stops around zero and valid drive settings."
+                      "Invalid joint. Use a nonzero axis, stops around zero, and valid drive settings."
                     );
                 }
             }

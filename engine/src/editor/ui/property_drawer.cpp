@@ -16,6 +16,7 @@
 
 #include "conjure/core/math.h"
 #include "conjure/core/reflect/type_info.h"
+#include "conjure/core/string_utils.h"
 #include "conjure/core/uuid.h"
 #include "conjure/scene/components.h"
 
@@ -1655,15 +1656,22 @@ namespace conjure::editor::ui {
       field_walk &walk
     ) const {
         bool changed = false;
+        const bool joint = type.name == "conjure.physics.joint";
         for (const core::reflect::field_info &field : type.fields) {
-            if (field.attributes.hidden ||
-              (type.name == "conjure.physics.joint" && !joint_row(field.name, object.root()))) {
+            if (field.attributes.hidden || (joint && !joint_row(field.name, object.root()))) {
                 continue;
             }
             property_draw_context context = {};
             context.field = &field;
             context.label = display::field_title(field.name);
-            const bool partner = type.name == "conjure.physics.joint" && field.name == "other";
+            if (joint) {
+                // Each multiword joint label has two words, such as Max Force and World Offset.
+                const auto space = context.label.find(' ');
+                if (space != std::string::npos && space + 1 < context.label.size()) {
+                    context.label[space + 1] = core::str::to_upper(context.label[space + 1]);
+                }
+            }
+            const bool partner = joint && field.name == "other";
             if (partner && object.root()["other"].is_null()) {
                 context.label = object.root()["toWorld"].as_bool() ? "Other (World)" : "Other (Missing)";
             }

@@ -87,6 +87,62 @@ namespace {
 TEST_SUITE("editor/commands_component") {
 
 #if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+    TEST_CASE("joint - the partner inside a copied door set remaps through Duplicate and prefab placement") {
+        editor_test::headless_editor editor = {};
+        const auto frame = editor.create_entity("Frame");
+        const auto door = editor.create_entity("Door", frame);
+        (void) editor.ok("component.add", core::json::object({
+          {"entity", door}, {"type", "joint"}, {"value", core::json::object({{"other", frame}})},
+        }));
+        const auto check = [&](std::string_view parent) {
+            const auto info = editor.ok("entity.get", core::json::object({{"entity", parent}}));
+            REQUIRE(info.root()["children"].size() == 1);
+            const auto child = info.root()["children"][0].as_string();
+            const auto args = core::json::object({{"entity", child}, {"path", "joint"}});
+            const auto result = editor.ok("component.get", args);
+            CHECK(result.root()["value"]["other"].as_string() == parent);
+            CHECK_FALSE(result.root()["value"]["toWorld"].as_bool(true));
+        };
+        const auto copy = editor.ok("entity.duplicate", core::json::object({{"entity", frame}}));
+        const auto twin = copy.root()["guids"][0].as_string();
+        REQUIRE(twin != frame);
+        check(twin);
+        const auto prefab = editor.ok("prefab.create", core::json::object({{"entity", frame}, {"path", "door"}}));
+        const auto placed = editor.ok("prefab.instantiate", core::json::object({{"prefab", prefab.root()["uuid"]}}));
+        const auto newFrame = placed.root()["guids"][0].as_string();
+        REQUIRE(newFrame != frame);
+        check(newFrame);
+        (void) editor.ok("scene.save_as", core::json::object({{"path", "scenes/hinges"}}));
+        (void) editor.ok("scene.open", core::json::object({{"path", "scenes/hinges.scene.json"}}));
+        check(frame);
+        check(twin);
+        check(newFrame);
+    }
+
+    TEST_CASE("joint - Duplicate retains a frame but a prefab needs its own frame") {
+        editor_test::headless_editor editor = {};
+        const auto frame = editor.create_entity("Frame");
+        const auto door = editor.create_entity("Door");
+        (void) editor.ok("component.add", core::json::object({
+          {"entity", door}, {"type", "joint"}, {"value", core::json::object({{"other", frame}})},
+        }));
+        const auto check = [&](std::string_view entity, std::string_view expected) {
+            const auto args = core::json::object({{"entity", entity}, {"path", "joint"}});
+            const auto result = editor.ok("component.get", args);
+            const auto value = result.root()["value"];
+            CHECK_FALSE(value["toWorld"].as_bool(true));
+            CHECK(value["other"].as_string() == expected);
+            CHECK(value["other"].is_null() == expected.empty());
+        };
+        check(door, frame);
+        const auto copy = editor.ok("entity.duplicate", core::json::object({{"entity", door}}));
+        check(copy.root()["guids"][0].as_string(), frame);
+        const auto prefab = editor.ok("prefab.create", core::json::object({{"entity", door}, {"path", "leaf"}}));
+        const auto placed = editor.ok("prefab.instantiate", core::json::object({{"prefab", prefab.root()["uuid"]}}));
+        check(placed.root()["guids"][0].as_string(), "");
+        check(door, frame);
+    }
+
     TEST_CASE("component.set - the joint's Other field and world intent travel together through Undo") {
         editor_test::headless_editor editor = {};
         const auto door = editor.create_entity("Door");

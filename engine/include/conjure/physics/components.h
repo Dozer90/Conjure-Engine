@@ -136,6 +136,11 @@ namespace conjure::physics {
         /// </summary>
         [[nodiscard]] bool valid() const noexcept;
 
+        /// <summary>
+        /// Local unit vector perpendicular to a valid axis, shared by preview and simulation.
+        /// </summary>
+        [[nodiscard]] math::vec3 local_normal() const noexcept;
+
         [[nodiscard]] bool operator==(const joint &) const = default;
     };
 
@@ -345,7 +350,7 @@ CONJURE_REFLECT_STRUCT(conjure::physics::joint, "conjure.physics.joint",
     CONJURE_FIELD(body, .tooltip = "Use Parent to put a second joint on the body's child."),
     CONJURE_FIELD(toWorld, .tooltip = "The partner is missing. Turn this on to attach to the world."),
     CONJURE_FIELD(collideConnected, .tooltip = "Allow these two bodies to touch while connected."),
-    CONJURE_FIELD(kind, .tooltip = "Turn, slide, weld two bodies or connect their anchors with a rope or rod."),
+    CONJURE_FIELD(kind, .tooltip = "Turn, slide, weld two bodies, or connect their anchors with a rope or rod."),
     CONJURE_FIELD(anchor, .tooltip = "Pivot in local metres, before scaling."),
     CONJURE_FIELD(axis, .tooltip = "Direction of the hinge or rail in local space. Use a nonzero vector."),
     CONJURE_FIELD(limits, .tooltip = "Stop at the two angles or travel distances."),

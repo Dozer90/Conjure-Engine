@@ -18,6 +18,7 @@
     #include "conjure/physics/character_controller.h"
     #include "conjure/physics/collision_mesh_asset.h"
     #include "conjure/physics/components.h"
+    #include "conjure/physics/physics_world.h"
 #endif
 
 #include <algorithm>
@@ -347,6 +348,132 @@ namespace conjure::editor {
             }
             return drawn ? shape_drawn::DRAWN : shape_drawn::NOTHING;
         }
+
+        [[nodiscard]] physics::collider_set colliders_of(
+          const ecs::world &world, ecs::entity entity, const body_components &ids
+        ) {
+            physics::collider_set colliders = {};
+            colliders.box = read<physics::box_collider>(world, entity, ids.box);
+            colliders.sphere = read<physics::sphere_collider>(world, entity, ids.sphere);
+            colliders.capsule = read<physics::capsule_collider>(world, entity, ids.capsule);
+            colliders.convex = read<physics::convex_collider>(world, entity, ids.convex);
+            colliders.mesh = read<physics::mesh_collider>(world, entity, ids.mesh);
+            return colliders;
+        }
+
+        // Mirror body eligibility and the effective scale in Edit. In Play the solver
+        // owns the two endpoints, including a world end that stays put when A moves.
+        [[nodiscard]] bool preview_endpoint(
+          scene::scene &scene, ecs::entity entity, const body_components &ids, math::transform &pose, bool &dynamic
+        ) {
+            const auto &world = std::as_const(scene.world());
+            if (!scene.is_active(entity)) {
+                return false;
+            }
+            const auto placed = scene.world_transform_of(entity);
+            if (!placed) {
+                return false;
+            }
+            pose = *placed;
+            const auto *body = read<physics::rigid_body>(world, entity, ids.body);
+            if ((body == nullptr && world.has_raw(entity, ids.body)) ||
+              read<physics::character_controller>(world, entity, ids.character) != nullptr) {
+                return false;
+            }
+            const auto motion = body != nullptr ? body->motionType : physics::motion_type::STATIC;
+            dynamic = dynamic || motion == physics::motion_type::DYNAMIC;
+            const auto plan = physics::plan_collider_body(colliders_of(world, entity, ids), motion, pose.scale);
+            if (!plan.scaled) {
+                pose.scale = math::vec3(1.0f);
+            }
+            return plan.builds() && !plan.isTrigger;
+        }
+
+        [[nodiscard]] shape_drawn emit_joint(
+          scene::scene &scene, ecs::entity holder, const physics::joint &link, const body_components &ids,
+          const math::transform &holderPose, const physics::physics_world *simulation, overlay_line_sink &sink
+        ) {
+            std::optional<physics::joint_placement> pose = std::nullopt;
+            if (simulation != nullptr) {
+                pose = simulation->joint_pose(holder);
+            }
+            if (simulation == nullptr && link.valid()) {
+                auto first = holder;
+                if (link.body == physics::joint_body::PARENT) {
+                    const auto *parent = std::as_const(scene.world()).get<scene::parent>(holder);
+                    first = parent != nullptr ? parent->value : ecs::NULL_ENTITY;
+                }
+                math::transform a = {};
+                math::transform b = {};
+                bool dynamic = false;
+                if (preview_endpoint(scene, first, ids, a, dynamic) && (link.toWorld ||
+                  (first != link.other && preview_endpoint(scene, link.other, ids, b, dynamic))) && dynamic) {
+                    auto &preview = pose.emplace();
+                    preview.pivot = a.position + a.rotation * (a.scale * link.anchor);
+                    preview.axis = a.rotation * glm::normalize(link.axis);
+                    preview.normal = a.rotation * link.local_normal();
+                    preview.origin = preview.pivot;
+                    if (link.kind == physics::joint_kind::DISTANCE) {
+                        preview.origin = link.toWorld ? preview.pivot + link.worldOffset :
+                          b.position + b.rotation * (b.scale * link.otherAnchor);
+                    }
+                }
+            }
+            if (!pose || !link.valid()) {
+                const auto point = holderPose.position;
+                if (!sink.sees(math::aabb::from_center_extents(point, math::vec3(0.15f)))) {
+                    return shape_drawn::NOTHING;
+                }
+                const math::vec3 x(0.15f, 0.15f, 0.0f);
+                const math::vec3 y(-0.15f, 0.15f, 0.0f);
+                return drawn_if(sink.line(point - x, point + x, overlay_mark::MISSING_JOINT) &&
+                  sink.line(point - y, point + y, overlay_mark::MISSING_JOINT));
+            }
+
+            constexpr auto MARK = overlay_mark::JOINT;
+            const auto centre = pose->origin;
+            const auto axis = pose->axis;
+            const auto normal = pose->normal;
+            const auto side = glm::cross(axis, normal);
+            const bool track = link.kind == physics::joint_kind::SLIDER;
+            const bool tie = link.kind == physics::joint_kind::DISTANCE;
+            const f32 low = link.limits ? link.minimumTravel : -0.5f;
+            const f32 high = link.limits ? link.maximumTravel : 0.5f;
+            const f32 reach = track ? std::max(-low, high) : (tie ? link.maximumLength : 0.0f);
+            auto bounds = math::aabb::from_center_extents(centre, math::vec3(reach + 0.4f));
+            bounds.expand(math::aabb::from_center_extents(pose->pivot, math::vec3(0.2f)));
+            if (!sink.sees(bounds)) {
+                return shape_drawn::NOTHING;
+            }
+            const auto tick = [&](const math::vec3 &at, const math::vec3 &direction) {
+                return sink.line(at - direction * 0.1f, at + direction * 0.1f, MARK);
+            };
+            if (tie) {
+                const auto direction = math::safe_normalize(pose->pivot - centre, -axis);
+                const auto across = math::safe_normalize(glm::cross(direction, normal), side);
+                return drawn_if(sink.line(centre, pose->pivot, MARK) && tick(pose->pivot, normal) &&
+                  tick(centre + direction * link.maximumLength, across) &&
+                  (link.minimumLength == link.maximumLength || tick(centre + direction * link.minimumLength, across)));
+            }
+            if (track) {
+                const auto start = centre + axis * low;
+                const auto end = centre + axis * high;
+                return drawn_if(sink.line(start, end, MARK) && tick(pose->pivot, side) &&
+                  (!link.limits || (tick(start, normal) && tick(end, normal))));
+            }
+            if (link.kind == physics::joint_kind::FIXED) {
+                return drawn_if(tick(centre, axis) && tick(centre, normal) && tick(centre, side));
+            }
+            constexpr f32 TURN = 2.0f * std::numbers::pi_v<f32>;
+            const auto radial = [&](f32 angle) {
+                const auto ray = normal * std::cos(angle) + side * std::sin(angle);
+                return sink.line(centre, centre + ray * 0.3f, MARK);
+            };
+            return drawn_if(sink.line(centre - axis * 0.35f, centre + axis * 0.35f, MARK) &&
+              (!link.limits || (radial(link.minimumAngle) && radial(link.maximumAngle))) &&
+              emit_arc(math::mat4(1.0f), centre, normal, side, 0.3f, link.limits ? link.minimumAngle / TURN : 0.0f,
+                link.limits ? link.maximumAngle / TURN : 1.0f, MARK, sink));
+        }
 #endif
     }
 
@@ -591,7 +718,9 @@ namespace conjure::editor {
         return walk;
     }
 
-    overlay_walk emit_colliders(scene::scene &scene, convex_hull_cache &hulls, overlay_line_sink &sink) {
+    overlay_walk emit_colliders(
+      scene::scene &scene, convex_hull_cache &hulls, overlay_line_sink &sink, const physics::physics_world *simulation
+    ) {
         overlay_walk walk = {};
 #if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
         const ecs::world &world = scene.world();
@@ -603,7 +732,9 @@ namespace conjure::editor {
         ids.mesh = component_of<physics::mesh_collider>(world);
         ids.body = component_of<physics::rigid_body>(world);
         ids.character = component_of<physics::character_controller>(world);
-        const std::array<ecs::component_id, 6> kinds = {
+        const auto joint = component_of<physics::joint>(world);
+        const std::array<ecs::component_id, 7> kinds = {
+            joint,
             ids.box,
             ids.sphere,
             ids.capsule,
@@ -620,18 +751,20 @@ namespace conjure::editor {
             if (!pose.has_value()) {
                 return true;
             }
+            if (const auto *link = read<physics::joint>(world, entity, joint)) {
+                const auto mark = emit_joint(scene, entity, *link, ids, *pose, simulation, sink);
+                if (mark == shape_drawn::STOPPED) {
+                    return false;
+                }
+                walk.shapes += mark == shape_drawn::DRAWN ? 1 : 0;
+            }
             // As physics_world::create_body: a character is its capsule, whatever colliders it has.
             const auto *character = read<physics::character_controller>(world, entity, ids.character);
             shape_drawn drawn = shape_drawn::NOTHING;
             if (character != nullptr) {
                 drawn = emit_character(*character, *pose, sink);
             } else {
-                physics::collider_set colliders = {};
-                colliders.box = read<physics::box_collider>(world, entity, ids.box);
-                colliders.sphere = read<physics::sphere_collider>(world, entity, ids.sphere);
-                colliders.capsule = read<physics::capsule_collider>(world, entity, ids.capsule);
-                colliders.convex = read<physics::convex_collider>(world, entity, ids.convex);
-                colliders.mesh = read<physics::mesh_collider>(world, entity, ids.mesh);
+                const auto colliders = colliders_of(world, entity, ids);
                 const auto *body = read<physics::rigid_body>(world, entity, ids.body);
                 const physics::motion_type motion = body == nullptr ? physics::motion_type::STATIC : body->motionType;
                 const physics::collider_body_plan plan = physics::plan_collider_body(colliders, motion, pose->scale);
@@ -648,6 +781,7 @@ namespace conjure::editor {
 #else
         (void) scene;
         (void) hulls;
+        (void) simulation;
         (void) sink;
 #endif
         return walk;

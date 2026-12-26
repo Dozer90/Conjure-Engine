@@ -18,7 +18,9 @@
 #include <Jolt/Physics/Constraints/SliderConstraint.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <optional>
 #include <utility>
 
 namespace conjure::physics {
@@ -74,7 +76,7 @@ namespace {
         joint_frame frame = {};
         frame.pivot = joint_scale(a) * link.authored.anchor;
         frame.axis = glm::normalize(link.authored.axis);
-        frame.normal = joint_normal(frame.axis);
+        frame.normal = link.authored.local_normal();
         if (!link.framed) {
             const auto rotation = jolt::from_jolt(a.GetRotation());
             const auto undo = glm::conjugate(jolt::from_jolt(b.GetRotation()));
@@ -205,6 +207,31 @@ void joint_filter::exclude(JPH::BodyInterface &bodies, JPH::Body &a, JPH::Body &
         }
         bodies.InvalidateContactCache(body->GetID());
     }
+}
+
+math::vec3 joint::local_normal() const noexcept {
+    return joint_normal(glm::normalize(axis));
+}
+
+std::optional<joint_placement> physics_world::joint_pose(ecs::entity holder) const noexcept {
+    if (mState->busy.load(std::memory_order_acquire)) {
+        return std::nullopt;
+    }
+    const auto &list = mState->joints;
+    const auto it = std::lower_bound(list.begin(), list.end(), holder, joint_precedes);
+    if (it == list.end() || it->holder != holder || it->constraint == nullptr) {
+        return std::nullopt;
+    }
+    const auto &a = *it->constraint->GetBody2();
+    const auto &b = *it->constraint->GetBody1();
+    const auto rotation = jolt::from_jolt(b.GetRotation());
+    joint_placement pose = {};
+    pose.pivot = jolt::from_jolt(a.GetPosition()) +
+      jolt::from_jolt(a.GetRotation()) * (joint_scale(a) * it->authored.anchor);
+    pose.origin = jolt::from_jolt(b.GetPosition()) + rotation * (joint_scale(b) * it->pivot);
+    pose.axis = rotation * it->axis;
+    pose.normal = rotation * it->normal;
+    return pose;
 }
 
 bool joint::valid() const noexcept {
