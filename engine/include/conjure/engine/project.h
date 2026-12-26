@@ -10,6 +10,7 @@
 
 #include <filesystem>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -68,6 +69,22 @@ namespace conjure::engine {
 
         [[nodiscard]] bool operator==(const ui_text_settings &) const = default;
     };
+
+    /// <summary>
+    /// A numeric member of ui.text. Read the default through member on a default-constructed ui_text_settings.
+    /// </summary>
+    struct ui_text_field {
+        std::string_view key = {};
+        u32 ui_text_settings::*member = nullptr;
+        u32 minimum = 0;
+        u32 maximum = 0;
+        std::string_view help = {};
+    };
+
+    /// <summary>
+    /// The fields the project loader reads, in file order, with inclusive limits. Valid for the life of the process.
+    /// </summary>
+    [[nodiscard]] CONJURE_API std::span<const ui_text_field> ui_text_fields() noexcept;
 
     /// <summary>
     /// The "ui" section of project.json (docs/design/19_ui_system.md 6.2, 12.8): the registry the game's UI starts

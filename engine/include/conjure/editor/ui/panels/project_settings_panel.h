@@ -33,8 +33,8 @@
 // (physics.gravity) is a vector field whose components send on commit the same way; an edit that leaves the value as it
 // was sends nothing. A refused edit keeps the stored value and shows the error, wrapped, under the row it is about.
 // Read only, as text: the project folder, the schema and engine versions, the asset and cooked roots (the editor's file
-// system is mounted on them), "cooked", every other nested object and every other list (layers, module paths, audio
-// groups, extension sections), each whole in a tooltip. Without a project the panel shows only that none is open.
+// system is mounted on them), "cooked", extensions and lists such as layers, module paths and audio groups.
+// Nested settings such as ui.text have a group with one indented row per member.
 //
 // The rendering section's "defaults" (render-settings design 2.4, 5) is no read-only object while the renderer is in
 // the build and publishes its live defaults (engine_context::renderDefaults): after the engine keys a Defaults group
@@ -120,7 +120,8 @@ namespace conjure::editor::ui {
 
             /// <summary>
             /// Sends project.set_settings with 'value' at 'key' of the settings object 'section' ("window", "width"),
-            /// or at the top-level member 'key' when 'section' is empty ("", "startup_scene"). What the panel's
+            /// at a nested member ("ui/text", "dynamic_pool_pages") or at the top-level member 'key' when
+            /// 'section' is empty ("", "startup_scene"). What the panel's
             /// fields do when an edit is committed; public so tests and tools drive it. Nothing is sent, and true is
             /// returned, when the project already holds that value. False without a project or when the command
             /// fails; last_error() then says why, and the panel shows it under the row it is about.

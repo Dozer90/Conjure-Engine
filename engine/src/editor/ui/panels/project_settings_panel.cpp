@@ -232,7 +232,23 @@ namespace conjure::editor::ui {
             if (section.empty()) {
                 return std::string(key);
             }
-            return std::format("{}.{}", section, key);
+            std::string name(section);
+            std::replace(name.begin(), name.end(), '/', '.');
+            if (name.find('~') != std::string::npos) {
+                name = core::str::replace_all(core::str::replace_all(name, "~1", "/"), "~0", "~");
+            }
+            return std::format("{}.{}", name, key);
+        }
+
+        [[nodiscard]] const engine::ui_text_field *text_field_of(std::string_view section, std::string_view key) {
+            if (section == "ui/text") {
+                for (const auto &field : engine::ui_text_fields()) {
+                    if (field.key == key) {
+                        return &field;
+                    }
+                }
+            }
+            return nullptr;
         }
 
         /// <summary>
@@ -249,8 +265,16 @@ namespace conjure::editor::ui {
             for (const auto [key, item] : root.members()) {
                 if (item.is_object()) {
                     for (const auto [member, value] : item.members()) {
-                        (void) value;
                         measure(member);
+                        if (key == "ui" && member == "text") {
+                            const auto &tokens = kit.tokens();
+                            const f32 indent =
+                              tokens.px(kit::metric::ICON_TINY) + tokens.px(kit::metric::GAP_ICON_TEXT);
+                            for (const auto &field : value.members()) {
+                                const auto label = display::field_title(field.key);
+                                widest = std::max(widest, indent + metrics.measure(kit::type_role::BODY, label).x);
+                            }
+                        }
                     }
                 } else if (!item.is_array()) {
                     measure(key);
@@ -524,6 +548,12 @@ namespace conjure::editor::ui {
     project_settings_panel::~project_settings_panel() = default;
 
     std::string project_settings_panel::field_pointer(std::string_view section, std::string_view key) {
+        // The section is a path. The member is a single token even in a preserved settings object.
+        std::string escaped = {};
+        if (key.find_first_of("~/") != std::string_view::npos) {
+            escaped = core::str::replace_all(core::str::replace_all(key, "~", "~0"), "/", "~1");
+            key = escaped;
+        }
         if (section.empty()) {
             return std::format("/{}", key);
         }
@@ -543,7 +573,8 @@ namespace conjure::editor::ui {
             return false;
         }
         const core::json::document file = project->to_json();
-        const core::json::value stored = section.empty() ? file.root()[key] : file.root()[section][key];
+        const std::string pointer = field_pointer(section, key);
+        const core::json::value stored = file.at_pointer(pointer);
         if (same_value(stored, value.root())) {
             mLastError.clear();
             mErrorPointer.clear();
@@ -554,12 +585,10 @@ namespace conjure::editor::ui {
         // back only while that file still matched the editor's settings (otherwise project::to_json()), and it
         // overwrites any hand edit made to project.json after the change.
         core::json::document settings = core::json::document::object();
-        if (section.empty()) {
-            settings.set(key, value);
-        } else {
-            core::json::document members = core::json::document::object();
-            members.set(key, value);
-            settings.set(section, members);
+        if (!settings.set_pointer(pointer, value)) {
+            mErrorPointer = pointer;
+            mLastError = std::format("{} is not a setting path", pointer);
+            return false;
         }
         ++mEditsSent;
         const core::result<core::json::document> result = support::run_command(
@@ -568,7 +597,7 @@ namespace conjure::editor::ui {
           core::json::object({{"settings", settings}})
         );
         if (!result.has_value()) {
-            mErrorPointer = field_pointer(section, key);
+            mErrorPointer = pointer;
             mLastError = std::format("{}: {}", mErrorPointer, support::error_text(result.get_error()));
             return false;
         }
@@ -798,6 +827,21 @@ namespace conjure::editor::ui {
       bool editable
     ) {
         const std::string pointer = field_pointer(sectionKey, key);
+        if (editable && stored.is_object() && !(sectionKey == "rendering" && key == DEFAULTS_KEY)) {
+            const auto label = display::field_title(key);
+            const kit::property_group group(section, pointer, {
+              .label = label,
+              .hint = help::setting_text(sectionKey, key),
+              .defaultOpen = true,
+            });
+            draw_copy_name_menu(group.menu_requested(), COPY_SETTING_NAME_ITEM, file_key(sectionKey, key));
+            if (group.open()) {
+                for (const auto [child, item] : stored.members()) {
+                    draw_row(context, section, std::string_view(pointer).substr(1), child, item, true);
+                }
+            }
+            return;
+        }
         {
             // The label in sentence words ("Max fixed steps per frame"); the row's tooltip says what the setting does,
             // and its menu copies the member's name in the file ("time.max_fixed_steps_per_frame").
@@ -805,7 +849,17 @@ namespace conjure::editor::ui {
             const std::string_view text = help::setting_text(sectionKey, key);
             // A list or an object of the engine's settings has no field here (a vector of three numbers has).
             const bool listed = (stored.is_array() || stored.is_object()) && !is_vector3(stored);
-            const std::string hint = editable && listed ? with_edit_hint(text) : std::string(text);
+            std::string hint = editable && listed ? with_edit_hint(text) : std::string(text);
+            if (const auto *field = text_field_of(sectionKey, key)) {
+                const engine::ui_text_settings defaults = {};
+                hint = std::format(
+                  "{} From {} to {}. The default is {}. Applies when the project opens next.",
+                  field->help,
+                  field->minimum,
+                  field->maximum,
+                  defaults.*field->member
+                );
+            }
             kit::property_row row(section, pointer, {.label = label, .hint = hint});
             if (editable) {
                 draw_field(context, row, sectionKey, key, label, stored);
@@ -869,7 +923,11 @@ namespace conjure::editor::ui {
         const std::string_view unit = unit_of(section, key);
         if (current.is_number() && current.is_integer()) {
             i64 number = current.as_i64();
-            const kit::number_field_props props = {.speed = INTEGER_SPEED, .unit = unit};
+            kit::number_field_props props = {.speed = INTEGER_SPEED, .unit = unit};
+            if (const auto *field = text_field_of(section, key)) {
+                props.minimum = field->minimum;
+                props.maximum = field->maximum;
+            }
             const kit::edit_result edit = kit::number_field(VALUE_KEY, number, props, slot);
             const core::json::document edited = core::json::init_value(number).to_document();
             if (track_number_edit(edit, pointer, edited)) {

@@ -30,6 +30,7 @@
 #include <format>
 #include <fstream>
 #include <limits>
+#include <span>
 #include <optional>
 #include <sstream>
 #include <system_error>
@@ -746,20 +747,16 @@ namespace {
         if (!textSection.is_object()) {
             return invalid("ui/text", "expected an object");
         }
-        ui_text_settings &budgets = settings.text;
-        CONJURE_TRY(
-          read_u32(textSection, "dynamic_pool_pages", budgets.dynamicPoolPages, "ui/text/dynamic_pool_pages")
-        );
-        if (budgets.dynamicPoolPages == 0 || budgets.dynamicPoolPages > text::GLYPH_POOL_MAX_PAGES) {
-            return invalid(
-              "ui/text/dynamic_pool_pages", std::format("expected 1 to {} pages", text::GLYPH_POOL_MAX_PAGES)
-            );
-        }
-        CONJURE_TRY(
-          read_u32(textSection, "rasterise_per_frame", budgets.rasterisePerFrame, "ui/text/rasterise_per_frame")
-        );
-        if (budgets.rasterisePerFrame == 0) {
-            return invalid("ui/text/rasterise_per_frame", "expected at least one rasterisation per frame");
+        for (const ui_text_field &field : ui_text_fields()) {
+            const std::string pointer = std::format("ui/text/{}", field.key);
+            u32 &budget = settings.text.*field.member;
+            CONJURE_TRY(read_u32(textSection, field.key, budget, pointer));
+            if (budget < field.minimum || budget > field.maximum) {
+                if (field.member == &ui_text_settings::dynamicPoolPages) {
+                    return invalid(pointer, std::format("expected {} to {} pages", field.minimum, field.maximum));
+                }
+                return invalid(pointer, "expected at least one rasterisation per frame");
+            }
         }
         return core::result<void>::success();
     }
@@ -811,6 +808,16 @@ project::~project() {}
 /*===========================================================================*/
 /*===========================================================================*/
 // Public methods
+
+std::span<const ui_text_field> conjure::engine::ui_text_fields() noexcept {
+    static constexpr std::array<ui_text_field, 2> FIELDS = {{
+      {"dynamic_pool_pages", &ui_text_settings::dynamicPoolPages, 1, text::GLYPH_POOL_MAX_PAGES,
+       "How many pages can hold letters drawn while the game runs. Raise this when the Console asks for more pages."},
+      {"rasterise_per_frame", &ui_text_settings::rasterisePerFrame, 1, std::numeric_limits<u32>::max(),
+       "How many new letters can be drawn in a frame. Lower this to spread the work over more frames."},
+    }};
+    return FIELDS;
+}
 
 core::result<project> project::load(const std::filesystem::path &directory) {
     // Such a folder holds files of two exports, and its project.json may be either's or missing.
@@ -1070,8 +1077,9 @@ core::json::document project::to_json() const {
     ui.set("default_font", desc.ui.defaultFont);
     ui.set("engine_font_fallback", desc.ui.engineFontFallback);
     core::json::document uiText = core::json::document::object();
-    uiText.set("dynamic_pool_pages", desc.ui.text.dynamicPoolPages);
-    uiText.set("rasterise_per_frame", desc.ui.text.rasterisePerFrame);
+    for (const ui_text_field &field : ui_text_fields()) {
+        uiText.set(field.key, desc.ui.text.*field.member);
+    }
     ui.set("text", uiText);
     root.set("ui", ui);
 
