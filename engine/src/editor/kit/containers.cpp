@@ -3616,7 +3616,8 @@ namespace conjure::editor::kit {
             options = detail::options_of(widget_kind::PICTURE);
             options.buttons = mouse_button_flags::ALL;
             options.focusable = false;
-            options.allowOverlap = true;
+            // ImGui lets go of what it overlaps only a frame later, so such an item misses a press in its first one.
+            options.allowOverlap = !props.takesPress;
         }
         math::vec2 size(0.0f, 0.0f);
         if (!bounds.has_value()) {

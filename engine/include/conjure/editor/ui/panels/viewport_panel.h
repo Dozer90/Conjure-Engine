@@ -130,6 +130,15 @@ namespace conjure::editor::ui {
                 MIDDLE_BUTTON
             };
 
+            /// <summary>
+            /// The right button's press that may still turn out to be a click, which opens the menu.
+            /// </summary>
+            struct right_press {
+                math::vec2 point = math::vec2(0.0f);
+                bool closesPopup = false;       // pressed beside an open menu, which goes with the press
+                bool released = false;          // let go in the last frame, before the picture could be hovered
+            };
+
             gizmo_controller mGizmo = {};
             std::unique_ptr<scene_navigation> mNavigation{};
             std::unique_ptr<scene_view_items> mItems{};
@@ -159,7 +168,7 @@ namespace conjure::editor::ui {
             bool mExposureSaveWarned = false;
             bool mWorkspaceShortcuts = false;
             bool mSceneKeys = false;           // this draw gave the workspace F2 and Del for the Scene
-            std::optional<math::vec2> mRightPress = std::nullopt;
+            std::optional<right_press> mRightPress = std::nullopt;
             scene_moment mMenuMoment = {};
             core::uuid mMenuTarget = {};
             math::vec3 mMenuPosition = math::vec3(0.0f);

@@ -1017,6 +1017,7 @@ namespace conjure::editor::ui {
             kit::picture_props surface = {};
             surface.backdrop = kit::picture_backdrop::NONE;
             surface.input = kit::picture_input::SURFACE;
+            surface.takesPress = gizmoOwnsCursor;       // over a handle there was no surface until this press
             const kit::picture_reply reply = kit::picture(SURFACE_KEY, surface, picture);
             hovered = reply.hovered;
             active = reply.held;
@@ -1864,7 +1865,7 @@ namespace conjure::editor::ui {
                 mRightPress.reset();
                 return std::nullopt;
             }
-            mRightPress = mouse;
+            mRightPress = right_press{.point = *mouse, .closesPopup = behindPopup};
             mMenuMoment = context.moment();
         } else if (kit::any_popup_open()) {
             mRightPress.reset();
@@ -1875,11 +1876,18 @@ namespace conjure::editor::ui {
         // Test the release position too. A press can move and release between two draws, or drag back to
         // where it began. Once a drag has won the gesture it cannot turn back into a click.
         if (context.moment() != mMenuMoment || kit::mouse_dragging(RIGHT) ||
-          glm::distance(*mouse, *mRightPress) >= kit::mouse_drag_threshold()) {
+          glm::distance(*mouse, mRightPress->point) >= kit::mouse_drag_threshold()) {
             mRightPress.reset();
         } else if (!kit::mouse_down(RIGHT)) {
+            const bool released = kit::mouse_released(RIGHT) || mRightPress->released;
+            if (released && !hovered && mRightPress->closesPopup && !mRightPress->released) {
+                // The popup the press closed kept the hover from the picture until this frame. A button let go
+                // this soon asks once more in the next one, when what lies under the pointer is known.
+                mRightPress->released = true;
+                return std::nullopt;
+            }
             mRightPress.reset();
-            if (hovered && kit::mouse_released(RIGHT)) {
+            if (hovered && released) {
                 return mouse;
             }
         }
@@ -2017,7 +2025,7 @@ namespace conjure::editor::ui {
                     nav.leavingText = text;
                     nav.moved = false;
                     nav.consumed = false;
-                    nav.press = afterMenu ? *mRightPress : kit::mouse_position().value_or(mRectMin);
+                    nav.press = afterMenu ? mRightPress->point : kit::mouse_position().value_or(mRectMin);
                     nav.moment = context.moment();
                     context.set_scene_flying(true);
                     for (usize i = 0; i < nav.KEYS.size(); ++i) {

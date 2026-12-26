@@ -2084,6 +2084,7 @@ namespace conjure::editor::kit {
         math::vec2 uvMax = math::vec2(1.0f, 1.0f);
         picture_backdrop backdrop = picture_backdrop::VIEWPORT;
         picture_input input = picture_input::NONE;
+        bool takesPress = false;                // a SURFACE drawn first in the frame of a press takes it all the same
         bool playBorder = false;                // OVERLINE (2 px) of play inside its edge: what it shows is play's
     };
 

@@ -309,7 +309,12 @@ namespace {
     ) {
         const kit::record_item *item = record().find(key);
         REQUIRE_MESSAGE(item != nullptr, key);
-        ImGui::ActivateItemByID(item->id);
+        // The pointer goes there first, as a hand on the mouse does. Left on another row of the same menu, it closes
+        // the submenu this opens.
+        const u32 id = item->id;
+        scope.set_mouse(item->bounds.centre(), false);
+        draw(editor, panel, scope);
+        ImGui::ActivateItemByID(id);
         frames(editor, panel, scope, 2);
     }
 

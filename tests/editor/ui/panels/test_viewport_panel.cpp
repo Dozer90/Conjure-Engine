@@ -1215,6 +1215,7 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
             REQUIRE(selection.size() == 2);
             CHECK(selection.primary().to_string() == back);
             if (escape) {
+                io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;       // as the editor has it
                 io.AddKeyEvent(ImGuiKey_Escape, true);
                 draw();
                 io.AddKeyEvent(ImGuiKey_Escape, false);

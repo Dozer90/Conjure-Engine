@@ -367,7 +367,8 @@ TEST_SUITE("editor/kit/input") {
             CHECK(draw(false) == std::array<bool, 3>{false, true, false});
             REQUIRE(row.x > 400.0f);
             frame.set_mouse(row, false);
-            CHECK(draw(false) == std::array<bool, 3>{false, false, false});
+            // window_hovered() counts the windows inside, and the menu this window opened is one of them.
+            CHECK(draw(false) == std::array<bool, 3>{true, false, false});
         }
         SUBCASE("an active item") {
             CHECK_FALSE(probe_frame(frame, [] {

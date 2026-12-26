@@ -3548,6 +3548,40 @@ TEST_SUITE("editor/kit/containers") {
         frame.kit().set_metrics(nullptr);
     }
 
+    TEST_CASE("regression - #442 a picture's surface drawn first in the frame of a press takes it when told to") {
+        kit_test::kit_test_frame frame(math::vec2(800.0f, 600.0f));
+        const rect area{math::vec2(0.0f), math::vec2(640.0f, 300.0f)};
+        picture_reply reply = {};
+        bool takes = false;
+        const auto draw = [&](bool shown) {
+            reply = {};
+            (void) frame.frame([&] {
+                if (shown) {
+                    reply = picture("scene", {.input = picture_input::SURFACE, .takesPress = takes}, area);
+                }
+            });
+        };
+        SUBCASE("told to") {
+            takes = true;
+        }
+        SUBCASE("not told: another item may still overlap it") {}
+        frame.set_mouse(area.centre(), false);
+        draw(false);
+        ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, true);
+        draw(true);
+        CHECK(reply.hovered == takes);
+        CHECK(reply.held == takes);
+        // Held from the press on, by the ordinary surface too, and past the picture's edge.
+        takes = false;
+        const bool held = reply.held;
+        frame.set_mouse(math::vec2(700.0f, 500.0f), false);
+        draw(true);
+        CHECK(reply.held == held);
+        ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, false);
+        draw(true);
+        CHECK_FALSE(reply.held);
+    }
+
     TEST_CASE("regression - phase3a props-4 a card's and a banner's key are copied: a temporary key keys them") {
         kit_test::kit_test_frame frame(math::vec2(800.0f, 600.0f));
         const fixed_text_metrics metrics;

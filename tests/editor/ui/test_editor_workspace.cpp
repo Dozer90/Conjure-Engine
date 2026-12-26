@@ -639,8 +639,8 @@ namespace {
     /// proper names, acronyms and key names.
     /// </summary>
     [[nodiscard]] bool sentence_case(std::string_view label) {
-        constexpr std::array<std::string_view, 9> KEPT = {
-            "Conjure", "AI", "Ctrl+S", "Ctrl+Z", "Ctrl+Y", "Del", "F5", "Shift+F5", "Conjure...",
+        constexpr std::array<std::string_view, 11> KEPT = {
+            "Conjure", "AI", "Ctrl+S", "Ctrl+Z", "Ctrl+Y", "Ctrl+D", "Del", "F", "F5", "Shift+F5", "Conjure...",
         };
         usize start = label.find(' ');
         while (start != std::string_view::npos) {
@@ -2718,6 +2718,10 @@ TEST_SUITE("editor/ui/editor_workspace") {
             CHECK_FALSE(editor.scene().find_guid(id).is_null());
         }
         SUBCASE("a gizmo drag keeps both keys out") {
+            // The menu gone, the handle takes the pointer back from the picture.
+            draw();
+            draw();
+            REQUIRE(view.gizmo().is_over());
             scope.set_mouse(centre, true);
             draw();
             scope.set_mouse(centre + math::vec2(40.0f, 0.0f), true);
