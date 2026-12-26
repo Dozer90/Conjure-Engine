@@ -278,12 +278,15 @@ namespace {
 TEST_SUITE("downloaded/feature_test_replay") {
 
     TEST_CASE("feature_test_replay - the Hinge request uses its feature_test name UUID [downloaded]") {
+        CONJURE_TEST_REQUIRE(precondition::DOWNLOADED_ASSETS);
         const auto document = core::json::document::parse_file(sample_directory() / "commands/build_feature_test.json");
         REQUIRE(document.has_value());
         usize matches = 0;
         for (const core::json::value request : document.value().root()) {
             if (request["id"].as_string() == "create-Hinge") {
                 ++matches;
+                CHECK(request["cmd"].as_string() == "entity.create");
+                CHECK(request["args"]["name"].as_string() == "Hinge");
                 CHECK(request["args"]["guid"].as_string() == "fd0d780f-7a91-572d-8bcd-3beaa2e3bc92");
             }
         }
