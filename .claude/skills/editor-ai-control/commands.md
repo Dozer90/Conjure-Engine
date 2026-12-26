@@ -13,7 +13,7 @@ map's values `parent.<key>.child`; Required is relative to the parent. A note le
 about each element or value; `Notes:` before a table or list is about the arguments or the result as a whole.
 
 - protocolVersion: `1`
-- schemaHash: `11689590fd6ddf0f`
+- schemaHash: `cba1e759aa3a57e5`
 - commands: 135
 
 ## `asset.create_folder`
@@ -1784,7 +1784,7 @@ Result:
 
 Flags: `mutates`, `not_in_batch`, `no_undo`
 
-Writes a project without opening it. Set scene to simple (ground, sky and camera) or empty to write
+Writes a project without opening it. Set scene to simple (ground, sun, sky, and camera) or empty to write
 assets/scenes/main.scene.json as startup. Omit scene for no scene. A project created in a folder that did not exist
 is trusted (result.trust); one created in an existing folder, even an empty one, is not, see project.trust.
 
@@ -2759,10 +2759,10 @@ Result:
 Flags: (none)
 
 Toggles the Scene view's own overlays, drawn in the Scene panel alone, never in the Game view, a game or any
-screenshot (the editor camera's included): the collision shapes (physics), each entity's bounds, the grid, the
-gizmos (the transform gizmo and the game camera's frame; the selection outline stays) and the info readouts (the
-stats card and the cursor chip). Grid and gizmos start on, the rest off; only the flags given change. NOT_AVAILABLE
-headless without --offscreen.
+screenshot (the editor camera's included): the collision shapes (physics), each entity's bounds, the grid, icons for
+lights, cameras and sound sources, the gizmos (the transform gizmo and the game camera's frame; the selection
+outline stays) and the info readouts (the stats card and the cursor chip). Grid, icons and gizmos start on, the rest
+off; only the flags given change. NOT_AVAILABLE headless without --offscreen.
 
 Arguments:
 
@@ -2770,6 +2770,7 @@ Arguments:
 |---|---|---|---|
 | `physics` | `boolean` | no | |
 | `bounds` | `boolean` | no | |
+| `icons` | `boolean` | no | |
 | `grid` | `boolean` | no | |
 | `gizmos` | `boolean` | no | |
 | `info` | `boolean` | no | |
@@ -2778,6 +2779,7 @@ Result:
 
 - `physics`: `boolean`
 - `bounds`: `boolean`
+- `icons`: `boolean`
 - `grid`: `boolean`
 - `gizmos`: `boolean`
 - `info`: `boolean`
