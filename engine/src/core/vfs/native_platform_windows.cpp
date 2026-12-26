@@ -674,8 +674,14 @@ result<bool> internal::is_file_in_use(const std::filesystem::path &path, std::st
 result<void> internal::move_entry(
   const std::filesystem::path &source,
   const std::filesystem::path &target,
-  std::string_view displayPath
+  std::string_view displayPath,
+  move_policy policy
 ) {
+    if (policy == move_policy::CHECK_VOLUME) {
+        // Both paths start at the same folder and the caller ruled out every intervening
+        // junction (including volume mount points). A link at the leaf travels as a link.
+        return result<void>::success();
+    }
     for (u32 attempt = 1;; ++attempt) {
         // No flag: an entry at 'target' is not replaced, and a move to another volume fails instead of copying.
         if (MoveFileExW(source.c_str(), target.c_str(), 0) != 0) {

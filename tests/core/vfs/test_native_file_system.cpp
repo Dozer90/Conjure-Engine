@@ -1483,6 +1483,92 @@ TEST_SUITE("core/native_file_system") {
         CHECK_FALSE(std::filesystem::exists(source));
     }
 
+    TEST_CASE("remove_native_entry_below - cleanup stays in the opened tree and never follows its links") {
+        const testing::temp_directory project("undo_tree");
+        const testing::temp_directory outside("other");
+        const auto root = project.path();
+        CONJURE_REQUIRE_OK(project.write_text("session/files/inner", "kept"));
+        CONJURE_REQUIRE_OK(outside.write_text("important", "unrelated"));
+        const auto link = root / "session/files/link";
+        const auto made = testing::link_folder(outside.path(), link);
+        REQUIRE_MESSAGE(made.empty(), made);
+        for (const auto mode : {native_cleanup::ENTRY, native_cleanup::TREE}) {
+            CONJURE_CHECK_ERROR(
+              remove_native_entry_below(root, "session/files/link/important", mode), error_code::INVALID_ARGUMENT
+            );
+        }
+        CHECK_FALSE(remove_native_entry_below(root, "session/files", native_cleanup::ENTRY).has_value());
+        CHECK(read_native(root / "session/files/inner") == "kept");
+        std::error_code error = {};
+        std::filesystem::permissions(
+          root / "session/files/inner",
+          std::filesystem::perms::owner_write,
+          std::filesystem::perm_options::remove,
+          error
+        );
+        REQUIRE_FALSE(error);
+        CONJURE_REQUIRE_OK(remove_native_entry_below(root, "session/files", native_cleanup::TREE));
+        CHECK_FALSE(std::filesystem::exists(root / "session/files"));
+        CONJURE_REQUIRE_OK(remove_native_entry_below(root, "session", native_cleanup::ENTRY));
+        CHECK_FALSE(std::filesystem::exists(root / "session"));
+        CHECK(read_native(outside.file("important")) == "unrelated");
+    }
+
+    TEST_CASE("move_native_entry_below - a bind mount can have its parent's device number") {
+        const internal::mount_info unknown = {};
+        const internal::mount_info parent = {.id = 21, .known = true};
+        CHECK(internal::mount_boundary({.root = true}, unknown));
+        CHECK(internal::mount_boundary({.id = 22, .known = true}, parent));
+        CHECK_FALSE(internal::mount_boundary({.id = 21, .known = true}, parent));
+        CHECK_FALSE(internal::mount_boundary(unknown, parent));
+        CHECK_FALSE(internal::mount_boundary(parent, unknown));
+        CHECK_FALSE(internal::mount_boundary(unknown, unknown));
+    }
+
+    TEST_CASE("move_native_entry_below - checked store names and real folders allow a plain rename") {
+        using policy = internal::move_policy;
+        CHECK(internal::may_rename_after_check(policy::ALLOW_FALLBACK, false));
+        CHECK(internal::may_rename_after_check(policy::EXCLUSIVE, true));
+        CHECK_FALSE(internal::may_rename_after_check(policy::EXCLUSIVE, false));
+        CHECK_FALSE(internal::may_rename_after_check(policy::CHECK_VOLUME, true));
+        const testing::temp_directory project("undo_move");
+        const auto root = project.path();
+        CONJURE_REQUIRE_OK(project.write_text("slot", "save"));
+        CONJURE_REQUIRE_OK(project.write_text("other", "occupied"));
+        CONJURE_CHECK_ERROR(
+          move_native_entry_below(root, "slot", "other", native_move::STORE), error_code::ALREADY_EXISTS
+        );
+        CHECK(read_native(root / "other") == "occupied");
+        CONJURE_REQUIRE_OK(move_native_entry_below(root, "slot", "kept", native_move::STORE));
+        CHECK(read_native(root / "kept") == "save");
+    }
+
+    TEST_CASE("move_native_entry_below - recovery refuses a link and never replaces a competing copy") {
+        const testing::temp_directory project("undo_moves");
+        const testing::temp_directory outside("other");
+        const auto root = project.path();
+        CONJURE_REQUIRE_OK(project.write_text("session/file", "kept"));
+        CONJURE_REQUIRE_OK(outside.write_text("important", "unrelated"));
+        const auto made = testing::link_folder(outside.path(), root / "unsafe");
+        REQUIRE_MESSAGE(made.empty(), made);
+        CONJURE_CHECK_ERROR(
+          move_native_entry_below(root, "session/file", "unsafe/new"), error_code::INVALID_ARGUMENT
+        );
+        CONJURE_CHECK_ERROR(
+          move_native_entry_below(root, "unsafe/important", "session/new"), error_code::INVALID_ARGUMENT
+        );
+        CHECK_FALSE(std::filesystem::exists(outside.file("new")));
+        CHECK(read_native(outside.file("important")) == "unrelated");
+        CONJURE_REQUIRE_OK(project.write_text("recovered/name", "first"));
+        CONJURE_CHECK_ERROR(
+          move_native_entry_below(root, "session/file", "recovered/name"), error_code::ALREADY_EXISTS
+        );
+        CHECK(read_native(root / "recovered/name") == "first");
+        CONJURE_REQUIRE_OK(move_native_entry_below(root, "session/file", "recovered/next"));
+        CHECK(read_native(root / "recovered/next") == "kept");
+        CONJURE_REQUIRE_OK(remove_native_entry(root / "unsafe"));
+    }
+
     TEST_CASE("remove_native_entry - a link to a folder is removed as a link and what it points at stays") {
         const testing::temp_directory directory("core_vfs_remove_link");
         CONJURE_REQUIRE_OK(directory.write_text("target/keep.txt", "kept"));

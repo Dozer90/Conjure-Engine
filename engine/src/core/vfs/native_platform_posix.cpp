@@ -5,6 +5,7 @@
 #include "conjure/core/platform_detect.h"
 #include "conjure/core/vfs/native_file_system.h"
 
+#include <dirent.h>
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -16,6 +17,7 @@
 #include <limits>
 #include <string>
 #include <system_error>
+#include <vector>
 
 using namespace conjure;
 using namespace conjure::core;
@@ -33,6 +35,46 @@ namespace {
     error io_failure(std::string_view operation, std::string_view displayPath, int errorNumber) {
         const std::error_code code(errorNumber, std::generic_category());
         return make_error(error_code::IO_FAILURE, std::format("{} '{}': {}", operation, displayPath, code.message()));
+    }
+
+    // The caller already compared st_dev. statx can additionally distinguish two mounts of one device.
+    result<void> check_mount(int parent, const char *name, const char *against, std::string_view display) {
+#if CONJURE_PLATFORM_LINUX && (defined(STATX_MNT_ID) || defined(STATX_ATTR_MOUNT_ROOT))
+        const auto inspect = [&](const char *path, int flags) -> result<internal::mount_info> {
+            struct statx status = {};
+            unsigned int mask = STATX_BASIC_STATS;
+    #if defined(STATX_MNT_ID)
+            mask |= STATX_MNT_ID;
+    #endif
+            internal::mount_info info = {};
+            if (::statx(parent, path, flags, mask, &status) != 0) {
+                const int code = errno;
+                if (code == ENOSYS || code == EINVAL || code == ENOTSUP) {
+                    return info;
+                }
+                return io_failure("inspect mount of", display, code);
+            }
+    #if defined(STATX_MNT_ID)
+            info.known = (status.stx_mask & STATX_MNT_ID) != 0;
+            info.id = status.stx_mnt_id;
+    #endif
+    #if defined(STATX_ATTR_MOUNT_ROOT)
+            info.root = (status.stx_attributes_mask & status.stx_attributes & STATX_ATTR_MOUNT_ROOT) != 0;
+    #endif
+            return info;
+        };
+        CONJURE_TRY_ASSIGN(const auto entry, inspect(name, AT_SYMLINK_NOFOLLOW));
+        CONJURE_TRY_ASSIGN(const auto owner, inspect(against, 0));
+        if (internal::mount_boundary(entry, owner)) {
+            return io_failure("cross mount at", display, EXDEV);
+        }
+#else
+        static_cast<void>(parent);
+        static_cast<void>(name);
+        static_cast<void>(against);
+        static_cast<void>(display);
+#endif
+        return result<void>::success();
     }
 
     // rename(2) that fails with EEXIST instead of replacing 'target'. ENOSYS where the system has none.
@@ -363,12 +405,40 @@ result<bool> internal::is_file_in_use(const std::filesystem::path &path, std::st
 result<void> internal::move_entry(
   const std::filesystem::path &source,
   const std::filesystem::path &target,
-  std::string_view displayPath
+  std::string_view displayPath,
+  move_policy policy
 ) {
+    if (policy == move_policy::CHECK_VOLUME) {
+        struct stat entry = {};
+        struct stat parent = {};
+        if (::lstat(source.c_str(), &entry) != 0) {
+            return io_failure("inspect", displayPath, errno);
+        }
+        if (::stat(target.c_str(), &parent) != 0) {
+            const int errorNumber = errno;
+            return io_failure("inspect", path_to_utf8(target), errorNumber);
+        }
+        if (entry.st_dev != parent.st_dev) {
+            return io_failure("move", displayPath, EXDEV);
+        }
+        return check_mount(AT_FDCWD, source.c_str(), target.c_str(), displayPath);
+    }
     int moved = rename_to_free(source, target);
     if (moved != 0 && (errno == EINVAL || errno == ENOSYS || errno == ENOTSUP)) {
-        // A file system or a kernel without such a rename (NFS): then what came to 'target' in this moment is lost.
-        moved = ::rename(source.c_str(), target.c_str());
+        const int unsupported = errno;
+        struct stat entry = {};
+        const bool directory = ::lstat(source.c_str(), &entry) == 0 && S_ISDIR(entry.st_mode);
+        if (may_rename_after_check(policy, directory)) {
+            // NFS and older kernels: check again just before rename. A real directory cannot replace a
+            // file or nonempty directory. A private store target may still race an outside writer.
+            if (::lstat(target.c_str(), &entry) == 0) {
+                errno = EEXIST;
+            } else if (errno == ENOENT) {
+                moved = ::rename(source.c_str(), target.c_str());
+            }
+        } else {
+            errno = unsupported;
+        }
     }
     if (moved != 0) {
         const int errorNumber = errno;
@@ -384,6 +454,111 @@ result<void> internal::move_entry(
         return io_failure("move", displayPath, errorNumber);
     }
     return result<void>::success();
+}
+
+
+namespace {
+    constexpr int DIRECTORY_FLAGS = O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW;
+
+    result<void> remove_at(int parent, const std::filesystem::path &path, bool tree) {
+        const auto name = path.filename();
+        const auto failed = [&path](int code) {
+            return io_failure("remove", internal::path_to_utf8(path), code);
+        };
+        struct stat entry = {};
+        if (::fstatat(parent, name.c_str(), &entry, AT_SYMLINK_NOFOLLOW) != 0) {
+            if (errno == ENOENT) {
+                return result<void>::success();
+            }
+            return failed(errno);
+        }
+        const bool folder = S_ISDIR(entry.st_mode);
+        if (tree && folder) {
+            struct stat owner = {};
+            if (::fstat(parent, &owner) != 0) {
+                return failed(errno);
+            }
+            if (owner.st_dev != entry.st_dev) {
+                return failed(EXDEV);
+            }
+            CONJURE_TRY(check_mount(parent, name.c_str(), ".", internal::path_to_utf8(path)));
+            // Undo may have kept a read-only directory. Never change the mode through a link.
+            if ((entry.st_mode & S_IRWXU) != S_IRWXU) {
+                const auto mode = static_cast<mode_t>(entry.st_mode | S_IRWXU);
+                static_cast<void>(::fchmodat(parent, name.c_str(), mode, AT_SYMLINK_NOFOLLOW));
+            }
+            const int child = ::openat(parent, name.c_str(), DIRECTORY_FLAGS);
+            if (child < 0) {
+                return failed(errno);
+            }
+            DIR *const stream = ::fdopendir(child);
+            if (stream == nullptr) {
+                const int code = errno;
+                ::close(child);
+                return failed(code);
+            }
+            // Enumerate first. Removing names as readdir advances can skip a later entry.
+            std::vector<std::filesystem::path> names = {};
+            errno = 0;
+            while (const auto *next = ::readdir(stream)) {
+                const std::string_view leaf(next->d_name);
+                if (leaf != "." && leaf != "..") {
+                    names.emplace_back(leaf);
+                }
+                errno = 0;
+            }
+            const int readError = errno;
+            if (readError != 0) {
+                ::closedir(stream);
+                return failed(readError);
+            }
+            for (const auto &leaf : names) {
+                const auto removed = remove_at(dirfd(stream), path / leaf, true);
+                if (!removed.has_value()) {
+                    ::closedir(stream);
+                    return removed.get_error();
+                }
+            }
+            ::closedir(stream);
+        }
+        if (::unlinkat(parent, name.c_str(), folder ? AT_REMOVEDIR : 0) != 0 && errno != ENOENT) {
+            return failed(errno);
+        }
+        return result<void>::success();
+    }
+}
+
+result<void> internal::remove_kept_entry(
+  const std::filesystem::path &root,
+  const std::filesystem::path &relative,
+  bool tree
+) {
+    // Only the caller's trusted root may itself be a link.
+    int parent = ::open(root.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (parent < 0) {
+        const int code = errno;
+        return io_failure("open", path_to_utf8(root), code);
+    }
+    for (const auto &part : relative.parent_path()) {
+        const auto checked = check_mount(parent, part.c_str(), ".", path_to_utf8(root / relative));
+        if (!checked.has_value()) {
+            ::close(parent);
+            return checked.get_error();
+        }
+        const int next = ::openat(parent, part.c_str(), DIRECTORY_FLAGS);
+        const int code = errno;
+        ::close(parent);
+        if (next < 0) {
+            if (code == ENOENT) {
+                return result<void>::success();
+            }
+            return io_failure("open parent of", path_to_utf8(root / relative), code);
+        }
+        parent = next;
+    }
+    auto removed = remove_at(parent, root / relative, tree);
+    ::close(parent);
+    return removed;
 }
 
 

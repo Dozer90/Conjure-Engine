@@ -223,6 +223,54 @@ namespace conjure::core::vfs {
     );
 
     /// <summary>
+    /// CHECK inspects the route and volume without writing. COMMIT moves a project entry.
+    /// STORE also permits the ordinary rename fallback into a private, checked store slot.
+    /// </summary>
+    enum class native_move : u8 {
+        CHECK,
+        COMMIT,
+        STORE,
+    };
+
+    /// <summary>
+    /// Moves one entry between relative names below the trusted folder 'root'. No copy.
+    /// The leaf may be a link. An absolute name, an empty name, "." or ".." or a parent link
+    /// (including a junction) is INVALID_ARGUMENT. ALREADY_EXISTS at an occupied target.
+    /// CHECK allows missing destination parents and checks the nearest existing folder
+    /// without creating anything. COMMIT and STORE require both parents. On systems without
+    /// exclusive rename, only real directories and STORE may fall back to rename after checking
+    /// the target again. A racing empty directory or a racing writer to a store slot may lose its name.
+    /// Assumes no concurrent replacement of a checked parent with a link during the call.
+    /// </summary>
+    [[nodiscard]] CONJURE_API result<void> move_native_entry_below(
+      const std::filesystem::path &root,
+      const std::filesystem::path &from,
+      const std::filesystem::path &to,
+      native_move mode = native_move::COMMIT
+    );
+
+    /// <summary>
+    /// ENTRY removes a single name, refusing a nonempty directory. TREE also removes the contents of
+    /// real directories and allows undo cleanup to clear read-only files.
+    /// </summary>
+    enum class native_cleanup : u8 {
+        ENTRY,
+        TREE,
+    };
+
+    /// <summary>
+    /// Cleans up a kept entry below a trusted root. The name rules of move_native_entry_below apply.
+    /// Missing entries succeed. Links and junctions are removed as links. POSIX uses open parent
+    /// directories. Windows rechecks the route before removal but cannot prevent a concurrent swap.
+    /// Returns the first failure. Earlier removals stand.
+    /// </summary>
+    [[nodiscard]] CONJURE_API result<void> remove_native_entry_below(
+      const std::filesystem::path &root,
+      const std::filesystem::path &relative,
+      native_cleanup how
+    );
+
+    /// <summary>
     /// Has the operating system push the contents of the file at the on-disk path 'path', whoever wrote them, to its
     /// storage device (FlushFileBuffers, fsync): once this returns, a power cut no longer loses them. The file, its
     /// times included, stays as it is. The limits of write_file_atomic's flush apply: a volume whose driver has no

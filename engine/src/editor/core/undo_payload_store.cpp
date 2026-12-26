@@ -40,6 +40,7 @@ namespace conjure::editor {
         std::vector<moved_file> stuck = {};         // files a rescue could not move: closing tries again
         std::vector<std::string> rescued = {};      // where files went that no WARN has named yet
         u32 scopes = 0;                             // undo_move_scope
+        bool warned = false;                        // one warning about a redirected path per store
         bool noted = false;                         // the folder has a note
     };
 
@@ -160,13 +161,22 @@ namespace conjure::editor {
 
         [[nodiscard]] core::result<void> copy_on_disk(
           const std::filesystem::path &from,
-          const std::filesystem::path &to
+          const std::filesystem::path &to,
+          const std::filesystem::path &project = {}
         ) {
             std::error_code error = {};
             std::filesystem::copy_file(core::native_path(from), core::native_path(to), error);
             if (error) {
-                std::error_code ignored = {};
-                std::filesystem::remove(core::native_path(to), ignored);    // a part of it
+                if (error != std::errc::file_exists) {
+                    if (project.empty()) {
+                        std::error_code ignored = {};
+                        std::filesystem::remove(core::native_path(to), ignored);    // a part of it
+                    } else {
+                        static_cast<void>(core::vfs::remove_native_entry_below(
+                          project, to.lexically_relative(project), core::vfs::native_cleanup::ENTRY
+                        ));
+                    }
+                }
                 return undo_io_error(std::format(
                   "cannot write '{}': {}",
                   utf8_of(to),
@@ -198,6 +208,81 @@ namespace conjure::editor {
             return core::vfs::native_kind_of(path).has_value();
         }
 
+        // Only the project itself is trusted. The next start may find a link where this editor made
+        // a real folder. Never open a session, a lock or a moving note through such a link.
+        bool refuse_route(undo_session &session, const std::filesystem::path &path) {
+            if (!std::exchange(session.warned, true)) {
+                CONJURE_LOG_WARN(
+                  LOG_EDITOR,
+                  "The undo path '{}' is linked or inaccessible. Its files were left alone. "
+                  "Copy any files you need to a safe place before you open the project again.",
+                  utf8_of(path)
+                );
+            }
+            return false;
+        }
+
+        [[nodiscard]] bool safe_route(undo_session &session, const std::filesystem::path &folder) {
+            const auto relative = folder.lexically_relative(session.project);
+            if (relative.empty() || relative.has_root_path()) {
+                return refuse_route(session, folder);
+            }
+            auto path = session.project;
+            for (const auto &part : relative) {
+                if (part == ".." || part == "." || part.has_root_path()) {
+                    return refuse_route(session, folder);
+                }
+                path /= part;
+                const auto kind = core::vfs::native_kind_of(path);
+                if (!kind.has_value()) {
+                    const bool missing = kind.get_error().generic_code() == core::error_code::NOT_FOUND;
+                    return missing || refuse_route(session, path);
+                }
+                if (kind.value() == core::vfs::native_entry_kind::LINK) {
+                    return refuse_route(session, path);
+                }
+                if (kind.value() != core::vfs::native_entry_kind::DIRECTORY) {
+                    // Let a plain obstruction report the original recovery diagnostic.
+                    return path == session.recovered;
+                }
+            }
+            return true;
+        }
+
+        [[nodiscard]] bool safe_session(undo_session &session, const std::filesystem::path &folder) {
+            if (!safe_route(session, folder)) {
+                return false;
+            }
+            for (const auto name : {LOCK_FILE_NAME, NOTE_FILE_NAME, COMPUTER_FILE_NAME}) {
+                const auto kind = core::vfs::native_kind_of(folder / name);
+                if (kind.has_value() && kind.value() == core::vfs::native_entry_kind::LINK) {
+                    return refuse_route(session, folder / name);
+                }
+            }
+            return true;
+        }
+
+        bool clean_entry(
+          const undo_session &session,
+          const std::filesystem::path &path,
+          core::vfs::native_cleanup how = core::vfs::native_cleanup::ENTRY
+        ) {
+            return core::vfs::remove_native_entry_below(
+              session.project, path.lexically_relative(session.project), how
+            ).has_value();
+        }
+
+        [[nodiscard]] core::result<void> move_kept(
+          const undo_session &session,
+          const std::filesystem::path &from,
+          const std::filesystem::path &to
+        ) {
+            return core::vfs::move_native_entry_below(
+              session.project, from.lexically_relative(session.project), to.lexically_relative(session.project),
+              core::vfs::native_move::STORE
+            );
+        }
+
         /// <summary>
         /// Whether 'file' of the folder of 'session' is gone for good. A drive that is unplugged says "not found" of
         /// everything on it, the project's folder included; while that one answers, somebody deleted the file, alone
@@ -225,19 +310,27 @@ namespace conjure::editor {
         /// lies then; the reason when it stays where it is.
         /// </summary>
         [[nodiscard]] core::result<std::filesystem::path> move_to_recovered(
-          const std::filesystem::path &recovered,
+          undo_session &session,
           const std::filesystem::path &file,
           const std::string &name
         ) {
             constexpr u32 ATTEMPTS = 1000;
-            // The move makes the folder first, also for a file that is not there.
             CONJURE_TRY(core::vfs::native_kind_of(file));
+            const auto &recovered = session.recovered;
+            if (!safe_route(session, recovered)) {
+                return undo_io_error("cannot use a redirected recovery folder");
+            }
+            std::error_code error = {};
+            std::filesystem::create_directory(core::native_path(recovered), error);
+            if (error) {
+                return undo_io_error(core::system_error_message(error));
+            }
             const std::string stem(core::vfs::path_utils::stem(name));
             const std::string extension = name.substr(stem.size());
             for (u32 attempt = 1; attempt <= ATTEMPTS; ++attempt) {
                 const std::filesystem::path target =
                   recovered / path_of(attempt == 1 ? name : std::format("{} ({}){}", stem, attempt, extension));
-                const core::result<void> moved = core::vfs::move_native_entry(file, target);
+                const core::result<void> moved = move_kept(session, file, target);
                 if (moved.has_value()) {
                     return target;
                 }
@@ -381,7 +474,8 @@ namespace conjure::editor {
             std::string kept = "";
             for (const core::vfs::native_entry &entry : entries.value()) {
                 const std::string name = utf8_of(entry.path.filename());
-                const core::result<u64> size = size_on_disk(entry.path);
+                const bool file = entry.kind == core::vfs::native_entry_kind::REGULAR_FILE;
+                const core::result<u64> size = file ? size_on_disk(entry.path) : core::result<u64>(u64{0});
                 bytes += size.has_value() ? size.value() : 0;
                 if (is_kept_name(name)) {
                     kept += std::format("{}'{}'", kept.empty() ? "" : ", ", name);
@@ -414,7 +508,8 @@ namespace conjure::editor {
         /// Gives a file that is stuck in 'folder' a name there that no clean-up deletes and every later one tries to
         /// rescue. Unlike a line of the note, that takes no room on a full drive. False when it cannot be renamed.
         /// </summary>
-        bool mark_stuck(const std::filesystem::path &folder, moved_file &moved) {
+        bool mark_stuck(const undo_session &session, moved_file &moved) {
+            const auto &folder = session.folder;
             if (is_kept_name(moved.file)) {
                 return true;
             }
@@ -427,7 +522,7 @@ namespace conjure::editor {
                 prefix + "file" + (extension.size() <= MOST_EXTENSION_BYTES ? extension : std::string())
             };
             for (const std::string &name : names) {
-                if (core::vfs::move_native_entry(folder / path_of(moved.file), folder / path_of(name)).has_value()) {
+                if (move_kept(session, folder / path_of(moved.file), folder / path_of(name)).has_value()) {
                     moved.file = name;
                     return true;
                 }
@@ -440,6 +535,9 @@ namespace conjure::editor {
         /// False when it does not name them all now.
         /// </summary>
         bool rewrite_note(undo_session &session) {
+            if (!safe_session(session, session.folder)) {
+                return false;
+            }
             std::string text = "";
             for (const moved_file &moved : session.stuck) {
                 if (!is_kept_name(moved.file)) {
@@ -448,7 +546,7 @@ namespace conjure::editor {
             }
             session.noted = !text.empty();
             if (text.empty()) {
-                static_cast<void>(core::vfs::remove_native_entry(session.folder / NOTE_FILE_NAME));
+                clean_entry(session, session.folder / NOTE_FILE_NAME);
                 return true;
             }
             // In one step: on a full drive the note that is there stays.
@@ -465,7 +563,7 @@ namespace conjure::editor {
             std::erase_if(session.stuck, [&session](const moved_file &moved) {
                 const std::filesystem::path file = session.folder / path_of(moved.file);
                 const core::result<std::filesystem::path> placed =
-                  move_to_recovered(session.recovered, file, moved.name);
+                  move_to_recovered(session, file, moved.name);
                 if (placed.has_value()) {
                     session.rescued.push_back(shown(placed.value(), session.recovered));
                     return true;
@@ -480,11 +578,16 @@ namespace conjure::editor {
         /// so does the folder, with a note. With 'logs' a line says what went.
         /// </summary>
         void remove_session(undo_session &session, core::file_lock &lock, bool logs) {
+            if (!safe_session(session, session.folder) ||
+              (!session.stuck.empty() && !safe_route(session, session.recovered))) {
+                lock.release();
+                return;
+            }
             rescue_stuck(session);
             report_rescued(session);
             if (!session.stuck.empty()) {
                 for (moved_file &moved : session.stuck) {
-                    static_cast<void>(mark_stuck(session.folder, moved));
+                    static_cast<void>(mark_stuck(session, moved));
                 }
                 const bool isMarked = rewrite_note(session);
                 CONJURE_LOG_WARN(
@@ -519,8 +622,9 @@ namespace conjure::editor {
                     continue;
                 }
                 const bool isPayload = is_payload_name(name);
-                const core::result<u64> size = isPayload ? size_on_disk(entry.path) : core::result<u64>(u64{0});
-                if (!core::vfs::remove_native_entry(entry.path, core::vfs::read_only_files::REMOVE).has_value()) {
+                const bool file = entry.kind == core::vfs::native_entry_kind::REGULAR_FILE;
+                const auto size = isPayload && file ? size_on_disk(entry.path) : core::result<u64>(u64{0});
+                if (!clean_entry(session, entry.path, core::vfs::native_cleanup::TREE)) {
                     isEmpty = false;
                 } else if (isPayload) {
                     ++files;
@@ -541,11 +645,17 @@ namespace conjure::editor {
                 lock.release();
                 return;
             }
-            static_cast<void>(core::vfs::remove_native_entry(computerFile));
-            if (!lock.held() || !lock.release_and_remove().has_value()) {
-                static_cast<void>(core::vfs::remove_native_entry(lockFile));
+            clean_entry(session, computerFile);
+            if (!safe_session(session, session.folder)) {
+                lock.release();
+                return;
             }
-            static_cast<void>(core::vfs::remove_native_entry(session.folder));
+            if (lock.held()) {
+                static_cast<void>(lock.release_and_remove());
+            } else {
+                clean_entry(session, lockFile);
+            }
+            clean_entry(session, session.folder);
         }
     }
 
@@ -672,7 +782,9 @@ namespace conjure::editor {
             return;
         }
         // One that cannot be removed goes with the session's folder, now or when the project is opened next.
-        static_cast<void>(core::vfs::remove_native_entry(mFile, core::vfs::read_only_files::REMOVE));
+        if (!mSession->folder.empty() && safe_route(*mSession, mFile.parent_path())) {
+            clean_entry(*mSession, mFile, core::vfs::native_cleanup::TREE);
+        }
         mFile.clear();
         mByteSize = 0;
     }
@@ -684,10 +796,15 @@ namespace conjure::editor {
         const std::filesystem::path file = std::exchange(mFile, {});
         mByteSize = 0;
         if (mSession->folder.empty()) {
-            return;     // the store has closed, and removed the files
+            return;     // the store is closed
         }
         const std::string name = rescue_name(mAsset, mName);
-        const core::result<std::filesystem::path> moved = move_to_recovered(mSession->recovered, file, name);
+        if (!safe_session(*mSession, file.parent_path())) {
+            // The route can come back before close. Keep the name even when we cannot write a note.
+            mSession->stuck.push_back({mName, name});
+            return;
+        }
+        const core::result<std::filesystem::path> moved = move_to_recovered(*mSession, file, name);
         if (moved.has_value()) {
             mSession->rescued.push_back(shown(moved.value(), mSession->recovered));
             if (mSession->scopes == 0) {
@@ -699,10 +816,14 @@ namespace conjure::editor {
             return;     // somebody deleted it
         }
         moved_file stuck = {mName, name};
-        bool isMarked = mark_stuck(mSession->folder, stuck);
+        bool isMarked = mark_stuck(*mSession, stuck);
         if (!isMarked) {
             isMarked = append_note(mSession->folder, stuck);
             mSession->noted = true;
+        }
+        mSession->stuck.push_back(stuck);
+        if (isMarked && !safe_route(*mSession, mSession->recovered)) {
+            return;     // already warned about the redirection
         }
         CONJURE_LOG_WARN(
           LOG_EDITOR,
@@ -715,7 +836,6 @@ namespace conjure::editor {
           isMarked ? "; closing the project tries again." :
             ". Copy it to a safe place before you close the editor: a later start may delete it."
         );
-        mSession->stuck.push_back(std::move(stuck));
     }
 
     /*===========================================================================*/
@@ -766,6 +886,10 @@ namespace conjure::editor {
             return undo_io_error("no project is open to keep undo files in");
         }
         const std::filesystem::path &folder = mSession->folder;
+        if (folder.empty() ? !safe_route(*mSession, mProject / STATE_FOLDER / UNDO_FOLDER) :
+                             !safe_session(*mSession, folder)) {
+            return undo_io_error("cannot safely reach the project's undo folder");
+        }
         if (folder.empty()) {
             return make_session();
         }
@@ -842,7 +966,7 @@ namespace conjure::editor {
                   !lock.has_value() && lock.get_error().generic_code() == core::error_code::UNSUPPORTED;
                 if (hasNoLocks) {
                     // It was made all the same, and prepare() must not take it for one that is held.
-                    static_cast<void>(core::vfs::remove_native_entry(session / LOCK_FILE_NAME));
+                    clean_entry(*mSession, session / LOCK_FILE_NAME);
                 }
                 if (isHeld || hasNoLocks) {
                     mLock = isHeld ? std::move(lock).value() : core::file_lock();
@@ -854,9 +978,8 @@ namespace conjure::editor {
                 failure = named.get_error().message();
             }
             // Another editor that starts now may have removed the folder while it was still empty.
-            static_cast<void>(core::vfs::remove_native_entry(session / COMPUTER_FILE_NAME));
-            std::error_code ignored = {};
-            std::filesystem::remove(core::native_path(session), ignored);
+            clean_entry(*mSession, session / COMPUTER_FILE_NAME);
+            clean_entry(*mSession, session);
         }
         return undo_io_error(std::format("cannot make a folder in '{}': {}", utf8_of(root), failure));
     }
@@ -886,6 +1009,9 @@ namespace conjure::editor {
         }
         if (!payload.stored()) {
             return undo_file_state::GONE;
+        }
+        if (!safe_route(*mSession, payload.mFile.parent_path())) {
+            return undo_file_state::UNREACHABLE;
         }
         const core::result<core::vfs::native_entry_kind> kind = core::vfs::native_kind_of(payload.mFile);
         if (!kind.has_value()) {
@@ -931,17 +1057,21 @@ namespace conjure::editor {
     core::result<void> undo_payload_store::store(undo_payload &payload, std::span<const std::byte> bytes) {
         CONJURE_TRY(prepare());
         payload.rescue();
+        const auto slot = file_of(payload);
+        if (!is_missing(slot)) {
+            return undo_io_error(std::format("cannot keep a copy in '{}': that name is occupied", utf8_of(slot)));
+        }
         core::vfs::native_file_system folder(mSession->folder);
         const core::result<void> written = folder.write_file(payload.name(), bytes);
         if (!written.has_value()) {
-            static_cast<void>(folder.remove(payload.name()));
+            clean_entry(*mSession, slot);
             return undo_io_error(std::format(
               "cannot keep a file in '{}': {}",
               utf8_of(mSession->folder),
               written.get_error().message()
             ));
         }
-        payload.mFile = file_of(payload);
+        payload.mFile = slot;
         payload.mByteSize = bytes.size();
         payload.mCopied = false;
         return core::result<void>::success();
@@ -992,10 +1122,10 @@ namespace conjure::editor {
             // The note names a copy only once it is complete: a part of a file is not worth a rescue, and the original
             // is still in its place.
             const std::filesystem::path part = std::filesystem::path(target).replace_extension(path_of(PART_EXTENSION));
-            CONJURE_TRY(copy_on_disk(*source, part));
-            const core::result<void> completed = core::vfs::move_native_entry(part, target);
+            CONJURE_TRY(copy_on_disk(*source, part, mProject));
+            const core::result<void> completed = move_kept(*mSession, part, target);
             if (!completed.has_value()) {
-                static_cast<void>(core::vfs::remove_native_entry(part, core::vfs::read_only_files::REMOVE));
+                clean_entry(*mSession, part, core::vfs::native_cleanup::TREE);
                 return undo_io_error(completed.get_error().message());
             }
         }
@@ -1035,7 +1165,8 @@ namespace conjure::editor {
       std::string_view path
     ) {
         const std::optional<std::filesystem::path> target = path_on_disk(files, path);
-        if (payload.stored() && payload.use() != undo_payload_use::COPY && target.has_value()) {
+        if (payload.stored() && payload.use() != undo_payload_use::COPY && target.has_value() &&
+          safe_route(*mSession, payload.mFile.parent_path())) {
             const core::result<core::vfs::native_file_identity> kept = core::vfs::identify_native_file(payload.mFile);
             const core::result<core::vfs::native_file_identity> there = core::vfs::identify_native_file(*target);
             if (kept.has_value() && there.has_value() && kept.value().volume == there.value().volume) {
@@ -1210,7 +1341,11 @@ namespace conjure::editor {
     }
 
     bool undo_payload_store::file_is_intact(const undo_payload &payload) const {
-        if (!payload.stored()) {
+        if (!payload.stored() || !safe_session(*mSession, payload.mFile.parent_path())) {
+            return false;
+        }
+        const auto kind = core::vfs::native_kind_of(payload.mFile);
+        if (!kind.has_value() || kind.value() != core::vfs::native_entry_kind::REGULAR_FILE) {
             return false;
         }
         const core::result<u64> size = size_on_disk(payload.mFile);
@@ -1222,6 +1357,9 @@ namespace conjure::editor {
     }
 
     void undo_payload_store::remove_dead_sessions() const {
+        if (!safe_route(*mSession, mProject / STATE_FOLDER / UNDO_FOLDER)) {
+            return;
+        }
         const core::result<std::vector<core::vfs::native_entry>> entries =
           core::vfs::list_native_directory(mProject / STATE_FOLDER / UNDO_FOLDER);
         if (!entries.has_value()) {
@@ -1235,8 +1373,8 @@ namespace conjure::editor {
             const std::string name = utf8_of(entry.path.filename());
             std::string_view process = {};
             // This process's own sessions are alive, and a network drive may give a process its own lock again.
-            if (entry.kind != core::vfs::native_entry_kind::DIRECTORY || !is_session_name(name, process) ||
-                process == self) {
+            if (!is_session_name(name, process) || process == self ||
+              !safe_session(*mSession, entry.path) || entry.kind != core::vfs::native_entry_kind::DIRECTORY) {
                 continue;
             }
             // One of another computer may be in use, whatever its lock looks like from here.
@@ -1256,8 +1394,7 @@ namespace conjure::editor {
             if (!lock.has_value()) {
                 if (lock.get_error().generic_code() == core::error_code::NOT_FOUND) {
                     // Without a lock file its editor may be about to make one: only an empty folder goes.
-                    std::error_code ignored = {};
-                    std::filesystem::remove(core::native_path(entry.path), ignored);
+                    clean_entry(*mSession, entry.path);
                 }
                 continue;
             }
@@ -1277,12 +1414,14 @@ namespace conjure::editor {
                 continue;
             }
             undo_session dead = {};
+            dead.warned = mSession->warned;
             dead.project = mProject;
             dead.recovered = mSession->recovered;
             dead.folder = entry.path;
             dead.stuck = std::move(noted).value();
             dead.stuck.insert(dead.stuck.end(), marked.value().begin(), marked.value().end());
             remove_session(dead, lock.value(), true);
+            mSession->warned = dead.warned;
             ++removed;
             if (removed == MOST_REMOVED) {
                 return;
