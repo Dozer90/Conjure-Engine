@@ -752,6 +752,66 @@ TEST_SUITE("scripting/script_component") {
         CHECK(read.root()["unknown"].as_string() == "kept");
     }
 
+    TEST_CASE("regression - #429 a late class clears only unedited legacy file ids once") {
+        scripting_fixture fixture = {};
+        const auto holder = fixture.create_entity();
+        const auto outside = fixture.create_entity();
+        const auto other = fixture.create_entity();
+        const auto old = outside.to_u64();
+        // No class or local index distinguishes these numbers from ordinary data yet.
+        const auto fields = core::json::object({
+          {"target", old}, {"links", core::json::array({old, old, 0})}, {"count", old}, {"unknown", old}
+        });
+        REQUIRE(fixture.runtime.add_script(holder, "Game.Linked", fields.root()).is_valid());
+        const std::array<ecs::entity, 1> source = {holder};
+        const auto text = captured(fixture, source);
+        REQUIRE(text.find("entityFields") == std::string::npos);
+        const auto session = loaded(fixture, text);
+        const auto file = loaded(fixture, text, ecs::archive_source::PERSISTED);
+        REQUIRE(file.size() == 1);
+        REQUIRE(session.size() == 1);
+        CHECK(script_fields_of(fixture, file.front()).root() == fields.root());
+        auto archive = ecs::entity_archive::capture(fixture.world, file, {.keepExternalReferences = true});
+        CONJURE_REQUIRE_OK(archive);
+        const auto copy = fixture.world.instantiate(
+          std::make_shared<const ecs::entity_archive>(std::move(archive).value())
+        );
+        CONJURE_REQUIRE_OK(copy);
+        fixture.load_fake_classes({});
+
+        bool edited = false;
+        SUBCASE("the original numbers belong to a living entity in this session") {}
+        SUBCASE("an edit replaces the scalar and one element of the list before the class arrives") {
+            edited = true;
+            auto scripts = fixture.runtime.serialize_entity_scripts(file.front());
+            CONJURE_REQUIRE_OK(scripts);
+            REQUIRE(scripts->set_pointer("/scripts/0/fields/target", other.to_u64()));
+            REQUIRE(scripts->set_pointer("/scripts/0/fields/links/1", other.to_u64()));
+            CONJURE_REQUIRE_OK(fixture.runtime.deserialize_entity_scripts(file.front(), scripts->root()));
+        }
+        fixture.null_host().add_fake_class(linked_class());
+        CONJURE_REQUIRE_OK(fixture.runtime.reload_game_assembly({}));
+        CHECK(script_fields_of(fixture, holder).root() == fields.root());
+        CHECK(script_fields_of(fixture, session.front()).root() == fields.root());
+        CHECK(script_fields_of(fixture, copy.value()).root()["target"].as_u64() == 0);
+        const auto read = script_fields_of(fixture, file.front());
+        const u64 wanted = edited ? other.to_u64() : 0;
+        CHECK(read.root()["target"].as_u64() == wanted);
+        REQUIRE(read.root()["links"].size() == 3);
+        CHECK(read.root()["links"][0].as_u64() == 0);
+        CHECK(read.root()["links"][1].as_u64() == wanted);
+        CHECK(read.root()["links"][2].as_u64() == 0);
+        CHECK(read.root()["count"].as_u64() == old);
+        CHECK(read.root()["unknown"].as_u64() == old);
+
+        // A later legitimate edit can even set the exact number that the old file held.
+        const auto entries = fixture.runtime.scripts_of(file.front());
+        REQUIRE(entries.size() == 1);
+        CONJURE_REQUIRE_OK(fixture.runtime.set_field(entries.front(), hash_of("target"), fields.root()["target"]));
+        CONJURE_REQUIRE_OK(fixture.runtime.reload_game_assembly({}));
+        CHECK(script_fields_of(fixture, file.front()).root()["target"].as_u64() == old);
+    }
+
     TEST_CASE("regression - F759 saving typed fields keeps repeated names and unknown values intact") {
         scripting_fixture fixture = {};
         fixture.load_fake_classes({make_class("Game.Saved", {}, {

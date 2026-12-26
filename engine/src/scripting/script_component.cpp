@@ -81,6 +81,7 @@ u32 script_store::clone_set(u32 handle, ecs::entity owner) {
         cloned.managedSlot = INVALID_SLOT;
         cloned.fields = entryValue.fields;
         cloned.entityFields = entryValue.entityFields;
+        cloned.pendingFileFields = entryValue.pendingFileFields;
         cloned.flags = entryValue.flags & script_entry_flags::CLASS_MISSING;
         copy.entries.push_back(std::move(cloned));
     }

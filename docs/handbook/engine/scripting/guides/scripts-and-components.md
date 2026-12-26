@@ -247,7 +247,9 @@ sets them by hand.
 A scene or prefab saves a reference to a deleted entity or one outside the file as null. A copy or Undo in the same
 session keeps outside references. An older file may hold a session id. It loads as null and the next save writes
 null. Without a class, a mark or an archive-local id in the list, an old number could be ordinary data, so it stays
-as it is.
+as it is until the class loads. If the class first loads later in the same session, the runtime checks the unmarked
+numbers once, before it creates instances. It clears old ids in entity fields and lists, keeping ordinary numbers
+and values edited since the file opened. This changes the in-memory copy. Only a save changes the file.
 
 The JSON form names fields as `"entityFields"`, sorted, only when there is at least one: a field with references that no
 loaded class describes, and a described one that holds a real id (not null, not archive-local). Undo, a restore or a

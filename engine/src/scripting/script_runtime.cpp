@@ -133,6 +133,61 @@ namespace {
           || (field.kind == script_field_kind::LIST && field.elementKind == script_field_kind::ENTITY);
     }
 
+    // Local ids and marked fields have already gone through the archive table. Only an unmarked
+    // number can still be an old session id. Keep those values until the first successful class load.
+    void remember_untyped_file_fields(script_entry &entryValue) {
+        const auto possibleId = [](const core::json::value &value) {
+            return value.is_integer() && value.as_u64() != 0;
+        };
+        const auto &names = entryValue.entityFields;
+        for (const auto [key, value] : entryValue.fields.root().members()) {
+            if (std::binary_search(names.begin(), names.end(), key)) {
+                continue;
+            }
+            if (!possibleId(value) && !(value.is_array() && std::any_of(value.begin(), value.end(), possibleId))) {
+                continue;
+            }
+            if (!entryValue.pendingFileFields.has_value()) {
+                entryValue.pendingFileFields.emplace(core::json::document::object());
+            }
+            entryValue.pendingFileFields->set(key, entryValue.fields.root()[key]);
+        }
+    }
+
+    void resolve_untyped_file_fields(script_entry &entryValue, const script_class_info &info) {
+        const auto &names = entryValue.entityFields;
+        for (const auto [key, original] : entryValue.pendingFileFields->root().members()) {
+            const auto *field = info.find_field(key);
+            if (field == nullptr || !is_entity_field(*field) || std::binary_search(names.begin(), names.end(), key)) {
+                continue;
+            }
+            const auto current = entryValue.fields.root()[key];
+            if (field->kind == script_field_kind::ENTITY) {
+                if (current.is_integer() && current == original) {
+                    entryValue.fields.set(key, ecs::NULL_ENTITY.to_u64());
+                }
+                continue;
+            }
+            if (!current.is_array() || !original.is_array()) {
+                continue;
+            }
+            auto result = core::json::document::array();
+            auto before = original.begin();
+            for (const auto item : current) {
+                if (before != original.end() && item.is_integer() && item == *before) {
+                    result.push_back(ecs::NULL_ENTITY.to_u64());
+                } else {
+                    result.push_back(item);
+                }
+                if (before != original.end()) {
+                    ++before;
+                }
+            }
+            entryValue.fields.set(key, result);
+        }
+        entryValue.pendingFileFields.reset();
+    }
+
     /// <summary>
     /// True when 'value', which an entity field holds, has an entity id that 'wanted' accepts: itself or an element.
     /// </summary>
@@ -1583,7 +1638,7 @@ void script_runtime::remap_set_entities(u32 handle, const ecs::entity_remap &map
         return map.remap_reference(value);
     };
     for (script_entry &entryValue : set->entries) {
-        if (!remap_entry_entities(entryValue, remap) || !entryValue.is_live()) {
+        if (!remap_entry_entities(entryValue, remap, map.loads_file_references()) || !entryValue.is_live()) {
             continue;
         }
         const core::result<void> applied = apply_entry_fields(entryValue, entryValue.fields.root());
@@ -1728,9 +1783,15 @@ void script_runtime::swap_to_staged_classes() {
     }
     mWarnedMissingClasses.clear();
     mWarnedMirrorNames.clear();         // a still-wrong mirror of the new assembly is reported again
-    mStore.for_each_set([](u32, script_set &set) {
+    mStore.for_each_set([this](u32, script_set &set) {
         for (script_entry &entryValue : set.entries) {
             entryValue.flags &= ~script_entry_flags::FAULTED;
+            if (entryValue.pendingFileFields.has_value()) {
+                const auto *info = mClasses.find(entryValue.classHash);
+                if (info != nullptr) {
+                    resolve_untyped_file_fields(entryValue, *info);
+                }
+            }
         }
     });
 }
@@ -2413,12 +2474,16 @@ void script_runtime::log_faulted(i32 slot, script_callback callback, const scrip
 
 bool script_runtime::remap_entry_entities(
   script_entry &entryValue,
-  const std::function<ecs::entity(ecs::entity)> &remap
+  const std::function<ecs::entity(ecs::entity)> &remap,
+  bool fromFile
 ) {
     const script_class_info *info = mClasses.find(entryValue.classHash);
     // Only an archive marks its references. Once they are real ids nothing tells them from other numbers, so the
     // fields are remembered here, before the first rewrite.
     mark_entity_fields(entryValue, find_archive_references(info, entryValue.fields.root()));
+    if (fromFile && info == nullptr) {
+        remember_untyped_file_fields(entryValue);
+    }
     if (info == nullptr && entryValue.entityFields.empty()) {
         return false;
     }
@@ -2749,6 +2814,30 @@ core::result<void> script_runtime::replace_set_entries(u32 handle, const core::j
         target.flags = live.flags;
         if (target.className.empty()) {
             target.className = live.className;
+        }
+    }
+    // Editing one field replaces the whole JSON set. Carry the pending check with the same
+    // occurrence of its class, including when other scripts were added or removed.
+    for (usize index = 0; index < set->entries.size(); ++index) {
+        auto &previous = set->entries[index];
+        if (!previous.pendingFileFields.has_value()) {
+            continue;
+        }
+        usize earlier = 0;
+        for (usize prior = 0; prior < index; ++prior) {
+            if (set->entries[prior].classHash == previous.classHash) {
+                ++earlier;
+            }
+        }
+        for (auto &replacement : parsed) {
+            if (replacement.classHash != previous.classHash) {
+                continue;
+            }
+            if (earlier == 0) {
+                replacement.pendingFileFields = std::move(previous.pendingFileFields);
+                break;
+            }
+            --earlier;
         }
     }
     set->entries = std::move(parsed);

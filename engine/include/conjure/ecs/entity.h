@@ -259,6 +259,14 @@ namespace conjure::ecs {
             }
 
             /// <summary>
+            /// Whether untyped serializer fields came from a file and still need the load rules
+            /// when their type becomes known.
+            /// </summary>
+            [[nodiscard]] bool loads_file_references() const noexcept {
+                return mPolicy == policy::LOAD_LOCAL;
+            }
+
+            /// <summary>
             /// Rewrites an entity reference owned by a serializer. A session keeps outside references. A file
             /// stores only local indices, and only a local index can resolve to an entity when loaded. A stale
             /// real id might even match a newly created target, so never reverse-map it on a file load.

@@ -46,6 +46,7 @@
 #endif
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cctype>
 #include <filesystem>
@@ -2211,6 +2212,46 @@ TEST_SUITE("editor/commands_script") {
         const auto dead = scene::prefab::diff(editor.scene(), entity_of(copy));
         CONJURE_REQUIRE_OK(dead);
         CHECK(dead->empty());
+    }
+
+    TEST_CASE("regression - #429 opening a scene before its scripts build defers only unmarked ids") {
+        editor_test::headless_editor editor = {};
+        const auto holder = editor.create_entity("Holder");
+        const auto target = editor.create_entity("Target");
+        const auto entity_of = [&editor](const std::string &guid) {
+            return editor.scene().find_guid(core::uuid::parse(guid).value());
+        };
+        auto &runtime = CONJURE_REQUIRE_NOT_NULL(editor.context().scripting());
+        REQUIRE(runtime.backend() == scripting::script_backend::NULL_HOST);
+        const u64 old = entity_of(target).to_u64();
+        const auto fields = core::json::object({
+          {"Target", old}, {"Others", core::json::array({old})}, {"Unknown", old}
+        });
+        const std::array<std::string, 1> marked = {"Others"};
+        REQUIRE(runtime.add_script(entity_of(holder), "Game.Follower", fields.root(), marked).is_valid());
+        (void) editor.ok("scene.save");
+        const auto file = editor_test::test_scene_file(editor);
+        const auto text = editor_test::read_text_file(file);
+        (void) editor.ok("scene.open", core::json::object({{"path", "scenes/test"}}));
+        const auto check = [&](u64 expected) {
+            const auto scripts = runtime.serialize_entity_scripts(entity_of(holder));
+            CONJURE_REQUIRE_OK(scripts);
+            const auto stored = scripts->root()["scripts"][0]["fields"];
+            REQUIRE(stored["Target"].is_integer());
+            CHECK(stored["Target"].as_u64() == expected);
+            CHECK(stored["Others"][0].as_u64() == entity_of(target).to_u64());
+            CHECK(stored["Unknown"].as_u64() == old);
+        };
+        check(old);
+        auto &host = static_cast<scripting::null_script_host &>(runtime.host());
+        host.add_fake_class(follower_class());
+        CONJURE_REQUIRE_OK(runtime.load_game_assembly({}));
+        check(0);
+        CHECK(editor_test::read_text_file(file) == text);
+        (void) editor.ok("scene.save");
+        CHECK(editor_test::read_text_file(file).find(R"("Target":0)") != std::string::npos);
+        (void) editor.ok("scene.open", core::json::object({{"path", "scenes/test"}}));
+        check(0);
     }
 
     TEST_CASE("regression - #429 a legacy prefab script is clean on placement and after Revert") {
