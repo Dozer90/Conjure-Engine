@@ -149,6 +149,10 @@ headers), `scene_observers.cpp`, `scene_link_pass.cpp` (`instantiate_archive`, h
   with depth tags, companions, dirty and inactive tags and the root overrides into one flush, so each
   entity of the archive moves once; archive roots attach under `options.parent`, a live external parent or
   the root list. The bind pass then resolves every `asset_ref` through `asset_manager::bind_slot`.
+- **Duplicate** keeps reflected links to other objects in the same world and remaps links inside
+  the copy. An explicit root placement removes the parent link alone. Prefab files still clear
+  links outside the captured subtree.
+
 - **Captures (S15).** `capture`, `capture_subtree` (and so `duplicate_subtree`, `save_subtree` and the
   prefab `build_document`, `diff` and `apply`), `capture_entity` (and so `save_entity`) and `save_scene` run
   `detail::check_layers` on what they

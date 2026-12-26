@@ -606,6 +606,29 @@ TEST_SUITE("scene/scene_serializer") {
         CHECK(ids.size() == 2);
     }
 
+    TEST_CASE("scene - Duplicate keeps outside references but redirects those inside the copy") {
+        scene_fixture fixture = {};
+        auto &target = fixture.active();
+        const auto frame = fixture.create("Frame");
+        const auto door = fixture.create("Door", frame);
+        const auto handle = fixture.create("Handle", door);
+        CONJURE_REQUIRE_OK(fixture.world.add<test_entity_holder>(door, test_entity_holder{frame, 3}));
+        CONJURE_REQUIRE_OK(fixture.world.add<test_entity_holder>(handle, test_entity_holder{door, 7}));
+
+        for (const bool asRoot : {false, true}) {
+            const auto copy =
+              asRoot ? target.duplicate_subtree(door, ecs::NULL_ENTITY) : target.duplicate_subtree(door);
+            CONJURE_REQUIRE_OK(copy);
+            CHECK(target.tree().parent_of(copy.value()) == (asRoot ? ecs::NULL_ENTITY : frame));
+            CHECK(CONJURE_REQUIRE_NOT_NULL(fixture.world.get<test_entity_holder>(copy.value())).other == frame);
+            const auto children = target.tree().children_of(copy.value());
+            REQUIRE(children.size() == 1);
+            const auto &link = CONJURE_REQUIRE_NOT_NULL(fixture.world.get<test_entity_holder>(children.front()));
+            CHECK(link.other == copy.value());
+        }
+        CHECK(CONJURE_REQUIRE_NOT_NULL(fixture.world.get<test_entity_holder>(handle)).other == door);
+    }
+
     TEST_CASE("scene_serializer - save_subtree instantiate_subtree duplicate regenerates guids") {
         scene_fixture fixture = {};
         scene::scene &target = fixture.active();

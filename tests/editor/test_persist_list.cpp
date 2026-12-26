@@ -566,6 +566,35 @@ TEST_SUITE("editor/persist_list") {
         }
     }
 
+    TEST_CASE("entity.duplicate - Redo keeps an outside link and remaps a local one in the same copy") {
+        editor_test::headless_editor editor = {};
+        register_follow(editor);
+        const auto target = editor.create_entity("Target");
+        const auto holder = editor.create_entity("Holder", target);
+        const auto child = editor.create_entity("Child", holder);
+        for (const auto &guid : {holder, child}) {
+            (void) editor.ok("component.add", args({{"entity", guid}, {"type", "test.follow"}}));
+        }
+        set_target(editor, holder, target);
+        set_target(editor, child, holder);
+        const auto result = editor.ok("entity.duplicate", args({{"entity", holder}}));
+        const std::string copy(result.root()["guids"][0].as_string());
+        const auto check = [&]() {
+            CHECK(parent_of(editor, copy) == target);
+            CHECK(value_of(editor, copy, "test.follow.target").root().as_string() == target);
+            const auto children = editor.scene().tree().children_of(entity_of(editor, copy));
+            REQUIRE(children.size() == 1);
+            const auto guid = editor.scene().guid_of(children.front());
+            REQUIRE(guid.has_value());
+            CHECK(value_of(editor, guid->to_string(), "test.follow.target").root().as_string() == copy);
+        };
+        check();
+        (void) editor.ok("history.undo");
+        REQUIRE_FALSE(exists(editor, copy));
+        (void) editor.ok("history.redo");
+        check();
+    }
+
     TEST_CASE("regression - #439 a link to a duplicate is redone after the duplicate") {
         editor_test::headless_editor editor = {};
         register_follow(editor);

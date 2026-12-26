@@ -1349,6 +1349,20 @@ namespace conjure::editor {
             });
         }
 
+        template <typename Visit>
+        void keep_subtree_links(const scene::scene &scene, ecs::entity root, core::json::document &args, Visit visit) {
+            // The archive lists the subtree in the same order. Indexing each row would walk from the start.
+            const auto rows = args.at_pointer("/archive/archive/entities");
+            auto row = rows.begin();
+            scene.tree().for_each_in_subtree(root, [&](ecs::entity member) {
+                visit(member);
+                if (row != rows.end()) {
+                    keep_archive_links(scene, member, *row, args);
+                    ++row;
+                }
+            });
+        }
+
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
         void repair_script_links(
           const link_history &history,
@@ -1423,6 +1437,10 @@ namespace conjure::editor {
 #endif
     }
 
+    void support::keep_replay_links(const scene::scene &scene, ecs::entity root, command_inverse &restore) {
+        keep_subtree_links(scene, root, restore.args, [](ecs::entity) {});
+    }
+
     std::shared_ptr<entity_links> support::capture_links(
       editor_context &context,
       std::span<const ecs::entity> roots,
@@ -1436,19 +1454,11 @@ namespace conjure::editor {
         auto &history = link_history::acquire(context);
         auto links = std::make_shared<entity_links>();
         for (usize index = 0; index < roots.size(); ++index) {
-            // The archive lists the subtree in the same order. An index would count to its row from the start.
-            auto &args = archives[index].args;
-            const auto rows = args.at_pointer("/archive/archive/entities");
-            auto row = rows.begin();
-            scene.tree().for_each_in_subtree(roots[index], [&](ecs::entity member) {
+            keep_subtree_links(scene, roots[index], archives[index].args, [&](ecs::entity member) {
                 if (const auto guid = scene.guid_of(member)) {
                     const auto identity = history.identity_of(member);
                     history.former.emplace(member, identity);
                     links->before.push_back({*guid, identity});
-                }
-                if (row != rows.end()) {
-                    keep_archive_links(scene, member, *row, args);
-                    ++row;
                 }
             });
         }

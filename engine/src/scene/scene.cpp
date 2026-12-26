@@ -1,5 +1,7 @@
 #include "conjure/scene/scene.h"
 
+#include "scene/archive_tools.h"
+
 #include "conjure/scene/log_category.h"
 #include "conjure/scene/scene_serializer.h"
 #include "conjure/scene/transform_system.h"
@@ -162,13 +164,20 @@ core::result<ecs::entity> scene::duplicate_subtree(
     }
     CONJURE_TRY_ASSIGN(
       ecs::entity_archive captured,
-      scene_serializer::capture_subtree(*this, root, {.keepSerializerReferences = true})
+      scene_serializer::capture_subtree(*this, root, {.keepExternalReferences = true})
     );
+    // A live external parent is normally restored by the link pass. An explicit root placement
+    // must drop just that structural link, even when another field points at the very same parent.
+    if (parentEntity == ecs::NULL_ENTITY && captured.entries().front().mask.test(mIds.parent)) {
+        captured = detail::clone_archive(captured, [&](u32 entryIndex, ecs::archive_entry &entry) {
+            if (entryIndex == 0) {
+                detail::remove_entry_component(mWorld->registry(), entry, mIds.parent);
+            }
+        });
+    }
     const std::shared_ptr<const ecs::entity_archive> archive =
       std::make_shared<const ecs::entity_archive>(std::move(captured));
     instantiate_options options = {};
-    // No parent keeps the source's place; an explicit NULL_ENTITY is the scene root (capture_subtree
-    // dropped the root's parent component, so the copy does not follow it back to the source's parent).
     options.parent = parentEntity.has_value() ? *parentEntity : mTree.parent_of(root);
     options.index = index;
     options.guids = guid_policy::REGENERATE_ALL;

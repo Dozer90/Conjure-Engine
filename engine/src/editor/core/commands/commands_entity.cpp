@@ -634,6 +634,7 @@ namespace conjure::editor::support {
                 CONJURE_TRY_ASSIGN(const core::uuid guid, entity_ref::guid_of(scene, copy));
                 guids.push_back(guid);
                 CONJURE_TRY_ASSIGN(command_inverse restore, restore_inverse(scene, copy));
+                keep_replay_links(scene, copy, restore);
                 replays.push_back(std::move(restore));
             }
             command_outcome outcome = {};

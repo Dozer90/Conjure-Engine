@@ -197,6 +197,8 @@ namespace conjure::editor::support {
     );
     void remember_revert(editor_context &context, const std::shared_ptr<entity_links> &links, ecs::entity root);
     void remember_creation(editor_context &context, command_inverse &inverse);
+    // Duplicate replays a private archive. Its members are creations, not former identities.
+    void keep_replay_links(const scene::scene &scene, ecs::entity root, command_inverse &restore);
     void restore_links(editor_context &context, const std::shared_ptr<entity_links> &links, bool undo);
     void repair_links(editor_context &context);
     void freeze_links(editor_context &context, bool frozen, bool edited);
