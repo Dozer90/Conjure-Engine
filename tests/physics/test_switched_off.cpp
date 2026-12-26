@@ -779,6 +779,7 @@ TEST_SUITE("physics/switched_off") {
         family home(fixture);
         add_moving_box(fixture, home.member, math::vec3(0.0f));
         fixture.run_step();
+        const math::vec3 stopped = fixture.transform_position(home.member);
         home.enable_entity(false, false);
         // Switched, added and removed: no body meanwhile.
         enable<physics::rigid_body>(fixture, home.member, false);
@@ -799,7 +800,7 @@ TEST_SUITE("physics/switched_off") {
         // The sphere alone, standing still: the rigid_body is still off.
         CHECK(hit_from_above(fixture, 5.0f) == home.member);
         CHECK(hit_from_above(fixture, 0.0f).is_null());
-        CHECK(fixture.transform_position(home.member) == math::vec3(0.0f));
+        CHECK(fixture.transform_position(home.member) == stopped);
     }
 
     TEST_CASE("regression - #428 an entity that is off and on before the push has one body that goes on") {
@@ -824,9 +825,6 @@ TEST_SUITE("physics/switched_off") {
     }
 
     TEST_CASE("regression - #428 an entity that is off before the first push gets no body") {
-        core::jobs::job_system jobs = {};
-        physics_fixture fixture(jobs);
-        family home(fixture);
         bool throughParent = false;
         bool attachLater = false;
         SUBCASE("disabled itself") {
@@ -841,28 +839,34 @@ TEST_SUITE("physics/switched_off") {
             throughParent = true;
             attachLater = true;
         }
-        if (attachLater) {
-            fixture.physics.detach();
-        }
-        SUBCASE("the components came first") {
-            add_moving_box(fixture, home.member, math::vec3(0.0f));
+        // A loop, not a second row of subcases: doctest enters one subcase of a level in each run.
+        for (const bool componentsFirst : {true, false}) {
+            CAPTURE(componentsFirst);
+            core::jobs::job_system jobs = {};
+            physics_fixture fixture(jobs);
+            family home(fixture);
+            if (attachLater) {
+                fixture.physics.detach();
+            }
+            if (componentsFirst) {
+                add_moving_box(fixture, home.member, math::vec3(0.0f));
+            }
             home.enable_entity(throughParent, false);
+            if (!componentsFirst) {
+                add_moving_box(fixture, home.member, math::vec3(0.0f));
+            }
+            if (attachLater) {
+                CONJURE_REQUIRE_OK(fixture.physics.attach(fixture.world));
+            }
+            fixture.run_steps(3);
+            CHECK(fixture.physics.body_count() == 0);
+            CHECK(fixture.physics.stats().bodiesWithoutShape == 0);
+            CHECK_FALSE(fixture.world.has<scene::interpolated_transform>(home.member));
+            CHECK(fixture.transform_position(home.member) == math::vec3(0.0f));
+            home.enable_entity(throughParent, true);
+            fixture.run_step();
+            CHECK(fixture.physics.has_body(home.member));
         }
-        SUBCASE("the components came last") {
-            home.enable_entity(throughParent, false);
-            add_moving_box(fixture, home.member, math::vec3(0.0f));
-        }
-        if (attachLater) {
-            CONJURE_REQUIRE_OK(fixture.physics.attach(fixture.world));
-        }
-        fixture.run_steps(3);
-        CHECK(fixture.physics.body_count() == 0);
-        CHECK(fixture.physics.stats().bodiesWithoutShape == 0);
-        CHECK_FALSE(fixture.world.has<scene::interpolated_transform>(home.member));
-        CHECK(fixture.transform_position(home.member) == math::vec3(0.0f));
-        home.enable_entity(throughParent, true);
-        fixture.run_step();
-        CHECK(fixture.physics.has_body(home.member));
     }
 
     TEST_CASE("regression - #428 a child whose tag has not come yet gets no body under a disabled parent") {
