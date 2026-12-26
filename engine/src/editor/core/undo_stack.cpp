@@ -64,7 +64,8 @@ namespace conjure::editor {
 
         [[nodiscard]] usize memory_of(const command_inverse &inverse) {
             // Both directions share the same links. Charge them only once.
-            return inverse.name.size() + approximate_size(inverse.args.root()) + support::link_bytes(inverse.links);
+            return inverse.name.size() + approximate_size(inverse.args.root()) + support::link_bytes(inverse.links) +
+              support::folder_memory(inverse.fileEdit);
         }
 
         [[nodiscard]] usize memory_of(const command_request &replay) {

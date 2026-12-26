@@ -288,6 +288,20 @@ namespace conjure::editor {
             /// </summary>
             [[nodiscard]] core::result<void> prepare();
 
+            /// <summary>Checks the route to the undo volume without creating a session.</summary>
+            [[nodiscard]] core::result<void> check_folder(std::string_view path) const;
+
+            /// <summary>
+            /// Moves a whole folder to one reserved slot, or returns it to its free name.
+            /// 'path' is relative to the project. Never copies and never replaces an occupant.
+            /// </summary>
+            [[nodiscard]] core::result<void> move_folder(
+              undo_payload &payload,
+              std::string_view path,
+              u64 bytes,
+              bool restore
+            );
+
             /// <summary>
             /// A new, empty payload for the file of 'asset' (undo_payload::asset). Touches no file.
             /// </summary>

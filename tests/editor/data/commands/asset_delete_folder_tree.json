@@ -1,0 +1,9 @@
+{
+  "_comment": "An empty folder is not in the file snapshot. The editor and asset suites also check populated trees.",
+  "expectChange": false,
+  "setup": [
+    {"cmd": "asset.create_folder", "args": {"path": "box"}}
+  ],
+  "request": {"cmd": "asset.delete_folder", "args": {"path": "box"}},
+  "expect": {"ok": true, "result": {"folder": true, "fileCount": 0}}
+}

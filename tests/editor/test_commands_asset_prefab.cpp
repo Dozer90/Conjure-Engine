@@ -8,11 +8,13 @@
 #endif
 
 #include "conjure/testing/log_capture.h"
+#include "conjure/testing/folder_link.h"
 #include "conjure/testing/temp_directory.h"
 #include "conjure/testing/test_environment.h"
 
 #include "conjure/assets/asset_cache.h"
 #include "conjure/assets/asset_database.h"
+#include "conjure/core/hash.h"
 #include "conjure/assets/asset_importer.h"
 #include "conjure/assets/asset_manager.h"
 #include "conjure/assets/asset_meta.h"
@@ -3466,6 +3468,255 @@ TEST_SUITE("editor/commands_asset_prefab") {
           "asset.set",
           core::json::object({{"asset", uuid}, {"path", "no.such.member"}, {"value", 1}})
         ) == protocol_error_code::PATH_NOT_FOUND);
+    }
+
+    TEST_CASE("asset.delete_folder - preview and one history step include loose files, sidecars and empty folders") {
+        editor_test::headless_editor editor = {};
+        auto &context = editor.context();
+        auto &database = CONJURE_REQUIRE_NOT_NULL(context.asset_database());
+        const auto folder = editor.project_directory() / "assets/box";
+        const auto file = editor_test::write_tiny_png(folder / "nested/a.png");
+        const auto installed = editor.ok("asset.import", core::json::object({{"source", "box/nested/a.png"}}));
+        const auto id = database.find_by_path("assets://box/nested/a.png");
+        REQUIRE(id.has_value());
+        CHECK(installed.root()["uuid"].as_string() == id->to_string());
+        const auto metadata = editor_test::read_text_file(folder / "nested/a.png.meta");
+        write_file(folder / ".hidden", "hidden");
+        write_file(folder / "loose.bin", "not imported");
+        std::error_code error = {};
+        REQUIRE(std::filesystem::create_directory(folder / "empty", error));
+        const auto before = context.revision();
+        const auto count = context.undo().size();
+        const auto revision = database.revision();
+        auto args = core::json::object({{"path", "box"}, {"dryRun", true}});
+        const auto preview = editor.ok("asset.delete_folder", args);
+        CHECK(preview.root()["fileCount"].as_u64() == 3);
+        CHECK(preview.root()["fileCountWithMeta"].as_u64() == 4);
+        CHECK(preview.root()["bytes"].as_u64() > metadata.size());
+        CHECK(preview.root()["usedCount"].as_u64(9) == 0);
+        CHECK_FALSE(preview.root()["permanent"].as_bool(true));
+        CHECK(preview.root()["assets"][0]["uuid"].as_string() == id->to_string());
+        REQUIRE_FALSE(preview.root()["expected"].as_string().empty());
+        CHECK(context.revision() == before);
+        CHECK(database.revision() == revision);
+        CHECK(context.undo().size() == count);
+        CHECK(std::filesystem::exists(file));
+        args.set("dryRun", false);
+        args.set("expected", preview.root()["expected"]);
+        const auto result = editor.ok("asset.delete_folder", args);
+        CHECK(result.root()["folder"].as_bool());
+        CHECK(result.root()["path"].as_string() == "assets://box");
+        CHECK(result.root()["count"].as_u64() == 1);
+        CHECK_FALSE(std::filesystem::exists(folder));
+        CHECK_FALSE(database.contains(*id));
+        CHECK(context.undo().size() == count + 1);
+        CHECK(context.undo().entries().back()->diskBytes == preview.root()["bytes"].as_u64());
+        (void) editor.ok("history.undo");
+        CHECK(std::filesystem::is_directory(folder / "empty"));
+        CHECK(editor_test::read_text_file(folder / ".hidden") == "hidden");
+        CHECK(editor_test::read_text_file(folder / "loose.bin") == "not imported");
+        CHECK_FALSE(std::filesystem::exists(folder / "loose.bin.meta"));
+        CHECK(editor_test::read_text_file(folder / "nested/a.png.meta") == metadata);
+        CHECK(database.find_by_path("assets://box/nested/a.png") == id);
+        CHECK_FALSE(database.is_stale(*id));
+        (void) editor.ok("history.redo");
+        CHECK_FALSE(std::filesystem::exists(folder));
+        CHECK_FALSE(database.contains(*id));
+    }
+
+    TEST_CASE("asset.delete_folder - a changed listing cancels confirmation and an occupied undo stays retryable") {
+        editor_test::headless_editor editor = {};
+        const auto folder = editor.project_directory() / "assets/box";
+        write_file(folder / "plain", "before");
+        const auto dry = core::json::object({{"path", "box"}, {"dryRun", true}});
+        const auto preview = editor.ok("asset.delete_folder", dry);
+        auto args = core::json::object({
+          {"path", "box"}, {"force", true}, {"expected", preview.root()["expected"]}
+        });
+        write_file(folder / "plain", "changed length");
+        CHECK(editor.fail("asset.delete_folder", args) == protocol_error_code::STALE_STATE);
+        CHECK(editor_test::read_text_file(folder / "plain") == "changed length");
+        (void) editor.ok("asset.delete_folder", core::json::object({{"path", "box"}}));
+        const auto &history = editor.context().undo();
+        const auto after = history.cursor();
+        write_file(folder, "occupied");
+        CHECK_FALSE(editor.send("history.undo").ok);
+        CHECK(history.cursor() == after);
+        CHECK(editor_test::read_text_file(folder) == "occupied");
+        std::error_code error = {};
+        REQUIRE(std::filesystem::remove(folder, error));
+        (void) editor.ok("history.undo");
+        const auto undone = history.cursor();
+        write_file(folder / "plain", "outside edit");
+        CHECK_FALSE(editor.send("history.redo").ok);
+        CHECK(history.cursor() == undone);
+        CHECK(editor_test::read_text_file(folder / "plain") == "outside edit");
+    }
+
+    TEST_CASE("asset.delete_folder - a loose tree uses one step and a changed timestamp blocks redo") {
+        editor_test::headless_editor editor = {};
+        const auto folder = editor.project_directory() / "assets/box";
+        constexpr usize COUNT = 2000;
+        for (usize index = 0; index < COUNT; ++index) {
+            write_file(folder / std::to_string(index), "a");
+        }
+        const auto &history = editor.context().undo();
+        const auto before = history.size();
+        const auto deleted = editor.ok("asset.delete_folder", core::json::object({{"path", "box"}}));
+        CHECK(deleted.root()["fileCount"].as_u64() == COUNT);
+        CHECK(deleted.root()["bytes"].as_u64() == COUNT);
+        CHECK(history.size() == before + 1);
+        (void) editor.ok("history.undo");
+        const auto file = folder / "1999";
+        REQUIRE(editor_test::read_text_file(file) == "a");
+        const auto original = std::filesystem::last_write_time(file);
+        std::filesystem::last_write_time(file, original - std::chrono::seconds(10));
+        CHECK_FALSE(editor.send("history.redo").ok);
+        CHECK(editor_test::read_text_file(file) == "a");
+        std::filesystem::last_write_time(file, original);
+        (void) editor.ok("history.redo");
+        CHECK_FALSE(std::filesystem::exists(folder));
+    }
+
+    TEST_CASE("asset.delete_folder - an unopened startup scene needs force and a warning") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        (void) editor.ok("project.set_settings", core::json::object({
+          {"settings", core::json::object({{"startup_scene", TEST_SCENE}})}
+        }));
+        (void) editor.ok("scene.close", core::json::object({{"discard", true}}));
+        auto args = core::json::object({{"path", "scenes"}});
+        const auto refused = editor.send("asset.delete_folder", args);
+        REQUIRE_FALSE(refused.ok);
+        CHECK(refused.errorDetails.root()["usedCount"].as_u64() == 1);
+        CHECK(refused.errorDetails.root()["used"][0].as_string() == TEST_SCENE);
+        CHECK(std::filesystem::exists(test_scene_file(editor)));
+        args.set("force", true);
+        testing::log_capture warnings;
+        const auto removed = editor.ok("asset.delete_folder", args);
+        CHECK(removed.root()["assets"][0]["startupScene"].as_bool());
+        CHECK(warnings.contains(core::log_level::WARN, "startup scene"));
+        CHECK_FALSE(std::filesystem::exists(test_scene_file(editor)));
+        (void) editor.ok("history.undo");
+        CHECK(std::filesystem::exists(test_scene_file(editor)));
+    }
+
+    TEST_CASE("asset.delete_folder - redirect ancestors are refused and only the link moves") {
+        editor_test::headless_editor editor = {};
+        const auto root = editor.project_directory();
+        write_file(root / "outside/sub/private", "safe");
+        const auto link = root / "assets/shortcut";
+        const auto made = testing::link_folder(root / "outside", link);
+        REQUIRE_MESSAGE(made.empty(), made);
+        CHECK_FALSE(editor.send("asset.delete_folder", core::json::object({{"path", "shortcut/sub"}})).ok);
+        const auto removed = editor.ok("asset.delete_folder", core::json::object({{"path", "shortcut"}}));
+        CHECK(removed.root()["links"].as_u64() == 1);
+        CHECK(removed.root()["fileCountWithMeta"].as_u64(1) == 0);
+        CHECK_FALSE(std::filesystem::exists(link));
+        CHECK(editor_test::read_text_file(root / "outside/sub/private") == "safe");
+        (void) editor.ok("history.undo");
+        CHECK(std::filesystem::is_directory(link));
+        (void) editor.ok("history.redo");
+        CHECK_FALSE(std::filesystem::exists(link));
+        CHECK(editor_test::read_text_file(root / "outside/sub/private") == "safe");
+    }
+
+    TEST_CASE("asset.delete_folder - roots, files, an open scene and batches are refused even with force") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        const auto root = editor.project_directory() / "assets";
+        write_file(root / "box/file", "keep");
+        for (const auto *path : {"assets://", ".", "box/../scenes", "../assets", "engine://x", "box/file", "scenes"}) {
+            CAPTURE(path);
+            const auto refused = editor.send("asset.delete_folder", core::json::object({
+              {"path", path}, {"force", true}
+            }));
+            CHECK_FALSE(refused.ok);
+            if (std::string_view(path) == "scenes") {
+                CHECK(refused.errorMessage.find("test.scene.json") != std::string::npos);
+            }
+        }
+        const auto child = core::json::object({
+          {"cmd", "asset.delete_folder"}, {"args", core::json::object({{"path", "box"}, {"dryRun", true}})}
+        });
+        CHECK_FALSE(editor.send("editor.batch", core::json::object({
+          {"commands", core::json::array({child})}
+        })).ok);
+        CHECK(std::filesystem::exists(root / "scenes/test.scene.json"));
+        CHECK(editor_test::read_text_file(root / "box/file") == "keep");
+    }
+
+    TEST_CASE("asset.delete_folder - the unsaved scene and the scene Stop restores count its texture once") {
+        editor_test::headless_editor editor = {};
+        const auto file = editor_test::write_tiny_png(editor.project_directory() / "assets/box/image.png");
+        const auto image = editor.ok("asset.import", core::json::object({{"source", "box/image.png"}}));
+        (void) editor.ok("scene.save");
+        const auto sprite = core::json::object({{"texture", image.root()["uuid"]}});
+        const auto value = core::json::object({{"conjure.renderer.sprite", sprite}});
+        const auto sky = editor.ok("entity.create", core::json::object({{"name", "Sky"}, {"components", value}}));
+        REQUIRE(editor.context().scene_dirty());
+        SUBCASE("editing") {}
+        SUBCASE("gone only in Play") {
+            (void) editor.ok("play.start");
+            (void) editor.ok("entity.destroy", core::json::object({{"entity", sky.root()["guid"]}}));
+        }
+        const auto refused = editor.send("asset.delete_folder", core::json::object({{"path", "box"}}));
+        REQUIRE_FALSE(refused.ok);
+        CHECK(refused.errorDetails.root()["usedCount"].as_u64() == 1);
+        CHECK(refused.errorDetails.root()["references"][0].as_string() == TEST_SCENE);
+        CHECK(std::filesystem::exists(file));
+        if (!editor.context().play().is_editing()) {
+            (void) editor.ok("play.stop");
+        }
+    }
+
+    TEST_CASE("asset.delete_folder - an outside script user and its asset field count once without a runtime") {
+        editor_test::headless_editor_options options = {};
+        options.scripting = false;
+        editor_test::headless_editor editor(options);
+        const auto root = editor.project_directory() / "assets";
+        write_file(root / "box/Stamp.cs", "namespace Game { public class Stamp : Behaviour {} }");
+        (void) editor_test::write_tiny_png(root / "box/image.png");
+        const auto image = editor.ok("asset.import", core::json::object({{"source", "box/image.png"}}));
+        (void) editor.create_entity("Stamp");
+        (void) editor.ok("scene.save");
+        const auto file = test_scene_file(editor);
+        (void) editor.ok("scene.close", core::json::object({{"discard", true}}));
+        auto saved = core::json::document::parse_file(file);
+        CONJURE_REQUIRE_OK(saved);
+        auto script = core::json::object({
+          {"fields", core::json::object({{"image", image.root()["uuid"]}})}
+        });
+        SUBCASE("name") {
+            script.set("class", "Game.Stamp");
+        }
+        SUBCASE("hash only") {
+            script.set("hash", core::hash::fnv1a64("Game.Stamp"));
+        }
+        REQUIRE(saved.value().set_pointer(
+          "/archive/entities/0/components/conjure.scripting.script_component",
+          core::json::object({{"scripts", core::json::array({script, script})}})
+        ));
+        const auto before = editor.ok("asset.delete_folder", core::json::object({{"path", "box"}, {"dryRun", true}}));
+        CONJURE_REQUIRE_OK(saved.value().write_file(file, true));
+        const auto preview = editor.ok("asset.delete_folder", core::json::object({{"path", "box"}, {"dryRun", true}}));
+        CHECK(preview.root()["fileCount"].as_u64() == 2);
+        CHECK(preview.root()["usedCount"].as_u64() == 2);
+        CHECK(preview.root()["missingScripts"][0].as_string() == "assets://box/Stamp.cs");
+        CHECK(preview.root()["references"][0].as_string() == TEST_SCENE);
+        REQUIRE(before.root()["expected"] != preview.root()["expected"]);
+        auto args = core::json::object({{"path", "box"}});
+        const auto refused = editor.send("asset.delete_folder", args);
+        REQUIRE_FALSE(refused.ok);
+        CHECK(refused.errorDetails.root()["usedCount"].as_u64() == 2);
+        args.set("force", true);
+        args.set("expected", before.root()["expected"]);
+        CHECK(editor.fail("asset.delete_folder", args) == protocol_error_code::STALE_STATE);
+        args.set("expected", preview.root()["expected"]);
+        (void) editor.ok("asset.delete_folder", args);
+        CHECK_FALSE(std::filesystem::exists(root / "box"));
+        (void) editor.ok("history.undo");
+        CHECK(std::filesystem::exists(root / "box/Stamp.cs"));
     }
 
     TEST_CASE("asset.create_folder / asset.delete - folders and assets are removed and restored") {

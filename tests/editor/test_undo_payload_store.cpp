@@ -153,6 +153,36 @@ namespace {
 
 TEST_SUITE("editor/undo_payload_store") {
 
+    TEST_CASE("undo_payload_store - a single folder slot moves both ways and expires as a whole") {
+        const testing::temp_directory project("undo_tree");
+        undo_payload_store store(project.path());
+        const auto payload = store.reserve(undo_payload_use::UNDO, "assets://box");
+        CONJURE_REQUIRE_OK(project.write_text("assets/box/nested/item", "first"));
+        CONJURE_REQUIRE_OK(store.check_folder("assets/box"));
+        CHECK_FALSE(std::filesystem::exists(project.file(".conjure/undo")));
+        CONJURE_REQUIRE_OK(store.move_folder(*payload, "assets/box", 5, false));
+        CHECK(payload->stored());
+        CHECK(payload->byte_size() == 5);
+        CHECK_FALSE(std::filesystem::exists(project.file("assets/box")));
+        CONJURE_REQUIRE_OK(project.write_text("assets/box", "occupied"));
+        CHECK_FALSE(store.move_folder(*payload, "assets/box", 5, true).has_value());
+        CHECK(payload->stored());
+        CHECK(text_of(project.file("assets/box")) == "occupied");
+        std::error_code error = {};
+        REQUIRE(std::filesystem::remove(project.file("assets/box"), error));
+        CONJURE_REQUIRE_OK(store.move_folder(*payload, "assets/box", 5, true));
+        CHECK_FALSE(payload->stored());
+        CHECK(payload->byte_size() == 0);
+        CHECK(text_of(project.file("assets/box/nested/item")) == "first");
+        CONJURE_REQUIRE_OK(store.move_folder(*payload, "assets/box", 5, false));
+        const auto slots = undo_files(project.path());
+        REQUIRE(slots.size() == 1);
+        const auto kept = slots.front();
+        CHECK(text_of(kept.parent_path() / "moving.txt").find(payload->name()) != std::string::npos);
+        payload->discard();
+        CHECK_FALSE(std::filesystem::exists(kept));
+    }
+
     TEST_CASE("undo_payload_store - a stored file is found by its name and leaves the folder with its last handle") {
         const testing::temp_directory project("undo");
         undo_payload_store store(project.path());
