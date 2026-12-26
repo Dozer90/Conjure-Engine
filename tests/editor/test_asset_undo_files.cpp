@@ -145,6 +145,44 @@ namespace {
 }
 
 TEST_SUITE("editor/asset_undo_files") {
+    TEST_CASE("asset.delete_folder - an unavailable slot or a size limit requires explicit permanent consent") {
+        editor_test::headless_editor editor = {};
+        const auto file = editor.project_directory() / "assets/box/item";
+        write_file(file, "keep until confirmed");
+        SUBCASE("no undo folder") {
+            block_undo_folder(editor);
+        }
+        SUBCASE("size limit") {
+            editor.context().undo().set_size_limit(8);
+        }
+        auto args = core::json::object({{"path", "box"}, {"dryRun", true}});
+        const auto preview = editor.ok("asset.delete_folder", args);
+        REQUIRE(preview.root()["permanent"].as_bool());
+        CHECK_FALSE(preview.root()["reason"].as_string().empty());
+        args.set("dryRun", false);
+        args.set("force", true);
+        args.set("expected", preview.root()["expected"]);
+        CHECK(editor.fail("asset.delete_folder", args) == protocol_error_code::UNDO_TOO_LARGE);
+        CHECK(editor_test::read_text_file(file) == "keep until confirmed");
+        const auto deleted = send_allowed(editor, "asset.delete_folder", args);
+        REQUIRE(deleted.ok);
+        CHECK(deleted.result.root()["unrecorded"].as_bool());
+        CHECK_FALSE(std::filesystem::exists(file.parent_path()));
+        CHECK(editor.context().undo().size() == 0);
+    }
+
+    TEST_CASE("asset.delete_folder - a folder deleted in Play can be restored after Stop") {
+        editor_test::headless_editor editor = {};
+        const auto file = editor.project_directory() / "assets/box/loose";
+        write_file(file, "held");
+        (void) editor.ok("play.start");
+        (void) editor.ok("asset.delete_folder", core::json::object({{"path", "box"}}));
+        CHECK_FALSE(std::filesystem::exists(file));
+        (void) editor.ok("play.stop");
+        (void) editor.ok("history.undo");
+        CHECK(editor_test::read_text_file(file) == "held");
+    }
+
     TEST_CASE("regression - F756 a large import keeps the earlier undo steps") {
         editor_test::headless_editor editor = {};
         editor.context().undo().set_byte_budget(64 * KIB);
