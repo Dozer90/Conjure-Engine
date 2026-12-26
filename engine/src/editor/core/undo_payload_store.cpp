@@ -49,6 +49,7 @@ namespace conjure::editor {
 
         constexpr std::string_view STATE_FOLDER = ".conjure";
         constexpr std::string_view UNDO_FOLDER = "undo";
+        constexpr std::string_view FOLDER_PROBE = "check.tmp";
         constexpr std::string_view RECOVERED_FOLDER = "recovered";
         constexpr std::string_view LOCK_FILE_NAME = "session.lock";
         constexpr std::string_view NOTE_FILE_NAME = "moving.txt";
@@ -978,8 +979,31 @@ namespace conjure::editor {
         }
         const auto parent = mSession->folder.empty() ? mProject / STATE_FOLDER / UNDO_FOLDER : mSession->folder;
         return core::vfs::move_native_entry_below(
-          mProject, path_of(path), parent.lexically_relative(mProject) / "check.tmp", core::vfs::native_move::CHECK
+          mProject, path_of(path), parent.lexically_relative(mProject) / FOLDER_PROBE, core::vfs::native_move::CHECK
         );
+    }
+
+    core::result<void> undo_payload_store::prepare_folder() {
+        CONJURE_TRY(prepare());
+        // The lock can still be there after the session lost permission to create directories.
+        // Only a successful creation gives us anything to remove. Never clear an occupant or a tree.
+        const auto &folder = mSession->folder;
+        const auto probe = folder / FOLDER_PROBE;
+        std::error_code error = {};
+        if (!std::filesystem::create_directory(core::native_path(probe), error)) {
+            return undo_io_error(std::format(
+              "Undo cannot create a folder in '{}': {}",
+              utf8_of(folder),
+              error ? core::system_error_message(error) : "the check name is already occupied"
+            ));
+        }
+        const auto removed = core::vfs::remove_native_entry_below(
+          mProject, probe.lexically_relative(mProject), core::vfs::native_cleanup::ENTRY
+        );
+        if (!removed.has_value()) {
+            return undo_io_error(std::format("Undo cannot remove its check folder: {}", removed.get_error().message()));
+        }
+        return core::result<void>::success();
     }
 
     core::result<void> undo_payload_store::move_folder(
