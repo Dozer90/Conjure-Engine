@@ -1620,6 +1620,76 @@ TEST_SUITE("editor/persist_list") {
         (void) editor.ok("play.stop");
     }
 
+    TEST_CASE("persist_list - coupled joint pins survive Stop as one sparse patch per holder") {
+        editor_test::headless_editor editor = {};
+        const auto rod = editor.create_entity("Rod");
+        const auto spring = editor.create_entity("Spring");
+        for (const auto &holder : {rod, spring}) {
+            (void) editor.ok("component.add", args({
+              {"entity", holder}, {"type", "joint"}, {"value", args({{"kind", "DISTANCE"}})},
+            }));
+        }
+        const auto set = [&](const std::string &holder, std::string_view path, const auto &value) {
+            (void) editor.ok("component.set", args({{"entity", holder}, {"path", path}, {"value", value}}));
+        };
+        const auto keep = [&](const std::string &holder, std::string_view path) {
+            (void) pin(editor, args({{"entity", holder}, {"path", path}}));
+        };
+        const auto &world = std::as_const(editor.scene().world());
+        const auto check = [&](bool kept) {
+            const auto &a = CONJURE_REQUIRE_NOT_NULL(world.get<physics::joint>(entity_of(editor, rod)));
+            const auto &b = CONJURE_REQUIRE_NOT_NULL(world.get<physics::joint>(entity_of(editor, spring)));
+            CHECK(a.minimumLength == (kept ? 3.0f : 0.0f));
+            CHECK(a.maximumLength == (kept ? 3.0f : 1.0f));
+            CHECK(b.minimumLength == (kept ? 1.0f : 0.0f));
+            CHECK(b.maximumLength == 1.0f);
+            CHECK(b.spring == kept);
+            CHECK(b.frequency == 2.0f);
+            CHECK(b.anchor.x == (kept ? 4.0f : 0.0f));
+            CHECK(b.anchor.y == 0.0f);
+        };
+        const auto depth = editor.context().undo().cursor();
+        (void) editor.ok("play.start");
+        set(rod, "joint.maximumLength", 3.0);
+        set(rod, "joint.minimumLength", 3.0);
+        set(spring, "joint.minimumLength", 1.0);
+        set(spring, "joint.spring", true);
+        set(spring, "joint.frequency", 8.0);
+        set(spring, "joint.anchor", core::json::array({4, 5, 6}));
+        SUBCASE("row order") {
+            keep(rod, "joint.minimumLength");
+            keep(spring, "joint.spring");
+            keep(rod, "joint.maximumLength");
+            keep(spring, "joint.minimumLength");
+        }
+        SUBCASE("reverse order") {
+            keep(spring, "joint.minimumLength");
+            keep(rod, "joint.maximumLength");
+            keep(spring, "joint.spring");
+            keep(rod, "joint.minimumLength");
+        }
+        SUBCASE("an invalid pinned subset leaves the entire joint untouched") {
+            keep(spring, "joint.spring");
+            keep(spring, "joint.frequency");
+            const auto result = editor.ok("play.stop");
+            CHECK(result.root()["skipped"].size() == 2);
+            CHECK(result.root()["applied"].as_u64() == 0);
+            CHECK(editor.context().undo().cursor() == depth);
+            check(false);
+            return;
+        }
+        keep(spring, "joint.anchor.x");
+        const auto result = editor.ok("play.stop");
+        CHECK(result.root()["skipped"].size() == 0);
+        CHECK(result.root()["applied"].as_u64() == 5);
+        CHECK(editor.context().undo().cursor() == depth + 1);
+        check(true);
+        (void) editor.ok("history.undo");
+        check(false);
+        (void) editor.ok("history.redo");
+        check(true);
+    }
+
     TEST_CASE("persist_list - a joint field keeps the partner and world intent together without other tuning") {
         editor_test::headless_editor editor = {};
         const auto door = editor.create_entity("Door");

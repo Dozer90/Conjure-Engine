@@ -992,6 +992,8 @@ namespace conjure::editor {
         [[nodiscard]] core::result<void> apply_value(
           editor_context &context,
           const persist_captured_entry &captured,
+          std::span<const persist_captured_entry> entries,
+          std::span<const usize> jointFields,
           undo_entry &steps
         ) {
             scene::scene &scene = context.scene();
@@ -1014,23 +1016,42 @@ namespace conjure::editor {
                 );
             }
             CONJURE_TRY_ASSIGN(const core::json::document wanted, current_form(scene, captured.value));
-            CONJURE_TRY_ASSIGN(const core::json::document field, read_at(wanted.root(), field_of(entry)));
             CONJURE_TRY_ASSIGN(core::json::document current, access::read_component(scene, entity, id));
             CONJURE_TRY(check_same_script(entry, current, wanted));
-            // Null Other can mean Missing or World. Compare and restore the pair even if
-            // the reference alone appears unchanged, without persisting unrelated tuning.
-            if (entry.component == "conjure.physics.joint" && entry.pointer == "/other") {
-                if (current.root()["toWorld"].as_bool() == wanted.root()["toWorld"].as_bool() &&
-                  core::json::document::from_value(current.root()["other"]) == field) {
+            if (!jointFields.empty()) {
+                // Each pin captured the same joint at Stop. Restore only the pinned members,
+                // starting a partially pinned vector with the coordinates from the snapshot.
+                auto patch = core::json::document::object();
+                for (const usize index : jointFields) {
+                    const auto field = field_of(entries[index].entry);
+                    CONJURE_TRY_ASSIGN(const auto after, read_at(wanted.root(), field));
+                    CONJURE_TRY_ASSIGN(const auto before, read_at(current.root(), field));
+                    if (field.pointer == "/other") {
+                        // Null Other can mean Missing or World. The intent travels with it.
+                        if (before != after ||
+                          current.root()["toWorld"].as_bool() != wanted.root()["toWorld"].as_bool()) {
+                            patch.set("other", after);
+                            patch.set("toWorld", wanted.root()["toWorld"]);
+                        }
+                    } else if (before != after) {
+                        const std::string_view path(field.pointer);
+                        const auto member = path.substr(1, path.find('/', 1) - 1);
+                        if (!patch.root().contains(member)) {
+                            patch.set(member, current.root()[member]);
+                        }
+                        CONJURE_TRY(write_at(patch, field, after.root()));
+                    }
+                }
+                if (patch.root().size() == 0) {
                     return core::result<void>::success();
                 }
-                auto pair = core::json::object({{"other", field}, {"toWorld", wanted.root()["toWorld"]}});
                 auto args = core::json::object({
-                  {"entity", entry.entity.to_string()}, {"path", entry.component}, {"value", pair},
+                  {"entity", entry.entity.to_string()}, {"path", entry.component}, {"value", patch},
                 });
                 CONJURE_TRY(context.dispatcher().run_step(request_of("component.set", std::move(args)), steps));
                 return core::result<void>::success();
             }
+            CONJURE_TRY_ASSIGN(const core::json::document field, read_at(wanted.root(), field_of(entry)));
             const core::result<core::json::document> before = read_at(current.root(), field_of(entry));
             if (before.has_value() && before.value() == field) {
                 return core::result<void>::success();
@@ -1190,6 +1211,16 @@ namespace conjure::editor {
                     }
                 }
             }
+            // Keep each pin's report and dependency checks, but validate coupled joint fields
+            // together. Rebuild these groups after dropping dependents on a retry.
+            std::unordered_map<core::uuid, std::vector<usize>> joints = {};
+            for (usize index = 0; index < entries.size(); ++index) {
+                const auto &pin = entries[index].entry;
+                if (!failures[index].has_value() && pin.scope == persist_scope::FIELD &&
+                  pin.component == "conjure.physics.joint") {
+                    joints[pin.entity].push_back(index);
+                }
+            }
             // Each pin of one kind all or nothing; true when a failed one restored entities.
             const auto apply_each = [&](bool entityPins) {
                 for (usize index = 0; index < entries.size(); ++index) {
@@ -1197,13 +1228,26 @@ namespace conjure::editor {
                     if (failures[index].has_value() || (one.entry.scope == persist_scope::ENTITY) != entityPins) {
                         continue;
                     }
+                    std::span<const usize> group = {};
+                    if (one.entry.scope == persist_scope::FIELD && one.entry.component == "conjure.physics.joint") {
+                        group = joints.find(one.entry.entity)->second;
+                        if (group.front() != index) {
+                            continue;
+                        }
+                    }
                     const usize first = steps.undo.size();
                     const core::result<void> applied =
-                      entityPins ? apply_entity_members(context, one, steps) : apply_value(context, one, steps);
+                      entityPins ? apply_entity_members(context, one, steps) :
+                        apply_value(context, one, entries, group, steps);
                     if (applied.has_value()) {
                         continue;
                     }
-                    failures[index] = skip_of(one.entry, applied.get_error());
+                    if (group.empty()) {
+                        failures[index] = skip_of(one.entry, applied.get_error());
+                    }
+                    for (const usize member : group) {
+                        failures[member] = skip_of(entries[member].entry, applied.get_error());
+                    }
                     if (restores_entities(one)) {
                         return true;
                     }
@@ -1871,7 +1915,7 @@ namespace conjure::editor {
               access::read_component(scene, request.entity, target.component)
             );
             CONJURE_TRY(read_at(current.root(), field_of(entry)));
-            // Stop applies one component.set per pin. Keep a rotation together so normalising one coordinate
+            // Stop applies one component.set per transform pin. Keep a rotation together so normalising one coordinate
             // cannot change the others before their pins apply.
             if (target.component == scene.ids().localTransform && entry.pointer.starts_with("/rotation/")) {
                 entry.path = entry.component + ".rotation";
