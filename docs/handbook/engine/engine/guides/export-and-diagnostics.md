@@ -310,7 +310,8 @@ Two files cover what a game's content brings with it. When a runtime component s
 notices (`THIRD_PARTY_NOTICES.<id>.txt` from `distributionDirectory`, such as FreeType's) to the game's
 `THIRD_PARTY_NOTICES.txt`. When the cooked content declares licences that ask for a notice, `cook_assets` writes
 `CONTENT_NOTICES.txt` (`export_pipeline::CONTENT_NOTICES_FILE_NAME`) beside `cooked/`: a heading, a numbered list of
-the notices' headings, then each notice in full under its heading. Today the fonts are the content that does this:
+the entries' headings, then each entry in full under its headings. Notices whose text is the same after the heading line
+are one entry, with a heading for each asset. Today the fonts are the content that does this:
 each cooked font family's licence, copyright and licence text, as its font document declares them (C++ guide:
 [Export inspectors](../../assets/guides/cooking-and-packs.md#export-inspectors)). Both files are listed in
 `export_report::copiedFiles`.
@@ -382,18 +383,55 @@ lies in it or holds it is not indexed as `modules://<name>/` assets: the files o
   [Adding roots from the closure](../../assets/guides/cooking-and-packs.md#adding-roots-from-the-closure)): it reads
   every cooked UI document's text nodes, and the default family becomes a root only when one of them has no font of
   its own. A font a node names reaches the cook as a dependency of its document. Fonts are cooked only when reached,
-  so a family that no text uses, the engine font included, does not ship. A document that did not import is skipped
-  here and fails the cook with its own error.
-- **What ships, and why.** When the default family ships, `export_report::notes` says so: `'<font>' (<n> bytes
-  cooked) is in the pack because node 'Score' of '<document>' has no font and project.json ui.default_font names
-  it`. A node with no name is named by its id, `node <id> of '<document>'`. `write_project` keeps `ui.default_font` in
-  the exported `project.json` only when the pack holds that family.
+  so a family that nothing names or uses, the engine font included, does not ship. A document that did not import is
+  skipped here and fails the cook with its own error.
+- **The engine font as a fallback.** With `ui.engine_font_fallback` true, the same analysis adds the engine font as soon
+  as the cook holds another font. In a game with no other font it adds nothing.
+- **What ships, and why.** `export_report::notes` has a note when a text node uses the default family, and one for each
+  engine font in the pack: `'<font>' (<n> bytes cooked) is in the pack because <reason>`. The reason is the first of
+  these that applies:
+
+    1. what names the font itself: `node 'Score' of '<document>' names it`, `'<asset>' names it`,
+       `project.json assets.always_include names it`, or
+       `field 'Font' of script 'Game.Hud' on 'Menu' in '<scene>' names it`;
+    2. the default family: `node 'Score' of '<document>' has no font and project.json ui.default_font names it`;
+    3. a fallback chain: `it is a fallback of '<font>'`, the font that text draws with;
+    4. the setting: `project.json ui.engine_font_fallback is true`.
+
+  A node with no name is named by its id, `node <id> of '<document>'`. `write_project` keeps `ui.default_font` in the
+  exported `project.json` only when the pack holds that family, and `ui.engine_font_fallback` true only when the pack
+  holds the engine font beside another font.
 
 | Refusal | `EXPORT_FAILED` names `cook_assets` and... | Written |
 |---|---|---|
 | `ui.registry` or `ui.default_font` names no known asset | the key and its value: `project.json ui.registry '<path>' is not a known asset`; this is checked before the cook | nothing |
+| `ui.engine_font_fallback` is true and the database has no engine font | the key and the font's path; this is checked before the cook too | nothing |
 | text with no font of its own, and no `ui.default_font` | `UI_NO_FONT: text with no font in node 'Score' of '<document>', ...; set a font on the node, or name a font document in project.json ui.default_font`, naming every such node | no pack |
-| a cooked font the font type's export inspector cannot read | the cook's error; the log's `cook:` ERROR names the font and says `the cooked font cannot be read` | no pack |
+| a cooked font the font type's export inspector cannot read | the font, with `the cooked font cannot be read` in its reason, as [below](#assets-the-cook-refuses) | no pack |
+
+### Assets the cook refuses
+
+When members of the cook fail, the error's message names them, so that a caller of `project.export` and the Export
+dialog show it whole:
+
+```text
+export step 'cook_assets' failed: 1 asset cannot be cooked, so nothing was written
+'assets://fonts/title.font.json' (used by 'assets://ui/hud.ui.json'): its licence is not declared: set 'licence.type' in the font document
+```
+
+- The first five failures by path are listed, then `and <n> more, which the log names`. The cook logs every one as a
+  `cook:` ERROR.
+- `used by` names up to five users and how many more there are: the cooked assets that depend on it,
+  `project.json assets.always_include`, `project.json ui.registry`, `the export's own always_include` for
+  `export_settings::alwaysInclude`, and script fields. For a font it adds the documents that use it
+  `through project.json ui.default_font`, those that use it `through the fallback of '<font>'`, and
+  `project.json ui.engine_font_fallback`. An asset cooked only as the startup scene or as a module's content has no
+  `used by`.
+- A reason of more than three lines is cut there, with `(<n> more lines in the log)`.
+- A file is one failure. Its sub-assets are left out when it failed itself, and stand together under its path when it is
+  gone.
+
+The reasons are the cook's own (C++ guide: [The cooker](../../assets/guides/cooking-and-packs.md#the-cooker)).
 
 ### Runtime components in an export
 
@@ -401,8 +439,9 @@ A runtime component ships only when the cooked content needs it: the cook's `run
 [Export inspectors](../../assets/guides/cooking-and-packs.md#export-inspectors)). Today a `DYNAMIC` font family needs
 `freetype`. `copy_runtime` copies that component's library (`conjure_freetype`, with the platform's prefix and
 extension) from `distributionDirectory`, appends its notices to `THIRD_PARTY_NOTICES.txt` after a blank line, and adds
-a note: `<library> (<n> bytes) ships because '<font>' needs the runtime component 'freetype'`, ending with `: it is
-the default font of node '...' of '...' (project.json ui.default_font)` when that is why the font ships.
+a note: `<library> (<n> bytes) ships because '<font>' needs the runtime component 'freetype': <reason>`. `<font>` is the
+first cooked font that needs it, and the reason is one of [the reasons above](#the-game-ui-in-an-export), where the
+default family reads `it is the default font of node '...' of '...' (project.json ui.default_font)`.
 `write_project` then lists the component in `runtime_components` with its file identity, and the exported game loads
 it at startup (C++ guide: [Runtime components](running-the-engine.md#runtime-components)).
 

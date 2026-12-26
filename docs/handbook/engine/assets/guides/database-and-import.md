@@ -167,7 +167,7 @@ An `asset_record` carries `id`, `parentId` (the primary of a sub-asset), `type` 
 | `DUPLICATE_UUID` | another source has the asset's uuid ([Moving and copying files](#moving-and-copying-files)); this one is excluded |
 | `IMPORT_FAILED` | the last import failed; the previous cached files are kept (unless the message says that some were replaced) and `import_log.txt` has the message |
 | `NO_IMPORTER` | no importer for the extension |
-| `CYCLIC_DEPENDENCY` | part of a dependency cycle; every member is flagged |
+| `CYCLIC_DEPENDENCY` | part of a dependency cycle; every member is flagged. A member that was `OK` gets one WARN, which names its file, the shortest loop through it in order (the first ten assets, then how many more) and what to change |
 
 Asset paths are `"mount://relative/path#sub/path"`; `split_asset_path()` and `make_asset_path()` convert.
 

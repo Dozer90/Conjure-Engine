@@ -173,9 +173,11 @@ Fonts and UI documents are packed only when something uses them. Your game's UI 
   Add the document to the registry to include it in your game. Each listed document brings its fonts and images.
 - **A label that names no font** uses the font `ui.default_font` names, so that font is packed too
   ([Fonts](fonts.md#when-the-default-font-ships)).
+- **The engine font** is packed beside any other font when **Engine font fallback** is on
+  ([Fonts](fonts.md#the-engine-font-as-a-fallback-for-every-font)).
 
-Before it packs anything, the export checks both settings. It stops when either names a file your project does not
-have:
+Before it packs anything, the export checks `ui.registry` and `ui.default_font`. It stops when either names a file your
+project does not have:
 
 ```text
 project.json ui.registry 'assets://ui/project.uiregistry.json' is not a known asset
@@ -213,7 +215,8 @@ Some parts of Conjure ship with your game only when it needs them. These are run
 is FreeType, which draws the characters of `DYNAMIC` fonts as the game runs. A game whose pack holds such a font ships
 it: `conjure_freetype.dll` on Windows, `libconjure_freetype.so` on Linux. `RASTER` and `SDF` fonts were drawn when they
 were imported and do not need it ([Fonts](fonts.md#choosing-how-a-font-is-drawn)). The engine font is `DYNAMIC`, so it
-counts too, also as the [fallback](fonts.md#fallback-fonts) of another font.
+counts too, also as the [fallback](fonts.md#fallback-fonts) of another font or of
+[every font](fonts.md#the-engine-font-as-a-fallback-for-every-font).
 
 When FreeType ships, its licence goes with it. The export adds FreeType's notice to `THIRD_PARTY_NOTICES.txt`, after
 the notices of the rest of Conjure. A game without a `DYNAMIC` font ships neither the library nor its notice.
@@ -227,8 +230,9 @@ of the earlier export's files ([Getting Conjure](getting-conjure.md#exporting-ag
 ## Notices for your content
 
 Fonts carry licences that ask for their copyright and licence text to travel with every copy. The export writes those
-into `CONTENT_NOTICES.txt`: a list of what it covers, then each notice in turn. What each font adds depends on its
-licence type ([Fonts](fonts.md#the-licence)). A game whose content asks for no notice has no `CONTENT_NOTICES.txt`.
+into `CONTENT_NOTICES.txt`: a list of what it covers, then each notice in turn. Fonts whose notices have the same text
+share one, under both their names. What each font adds depends on its licence type ([Fonts](fonts.md#the-licence)). A
+game whose content asks for no notice has no `CONTENT_NOTICES.txt`.
 
 Some licences do not let a game ship the font at all, or only as pictures of its characters. The export stops at a font
 of the first kind, at a `DYNAMIC` font of the second, and at one whose licence you have not declared, instead of putting
@@ -251,6 +255,18 @@ export: 'engine://fonts/inter/inter.font.json' (<size> bytes cooked) is in the p
 export: conjure_freetype.dll (<size> bytes) ships because 'engine://fonts/inter/inter.font.json' needs the runtime component 'freetype': it is the default font of node 'Score' of 'assets://ui/hud.ui.json' (project.json ui.default_font)
 ```
 
+A line about the pack appears for the default font, when a label without a font uses it, and for the engine font. The
+reason at the end of either line is the first one that applies:
+
+| The line ends with | Without this, the font stays out unless something else uses it |
+|---|---|
+| `node '...' of '...' names it`, or `'...' names it` | the font named in that label or other asset |
+| `project.json assets.always_include names it` | its path in [Always include](project-settings.md#assets) |
+| `field '...' of script '...' on '...' in '...' names it` | the value of that script field |
+| `node '...' of '...' has no font and project.json ui.default_font names it`, or `it is the default font of node '...' of '...' (project.json ui.default_font)` | the default font, for labels without a font |
+| `it is a fallback of '...'` | its place in that font's `fallback` list, or in the list of one of its fallbacks |
+| `project.json ui.engine_font_fallback is true` | **Engine font fallback** in Project settings |
+
 The Console also shows a line as each step starts, such as `export: cook_assets (2/6)`.
 
 ## When an export fails
@@ -262,13 +278,32 @@ names the step.
 export failed: IO_ERROR export step 'cook_assets' failed: UI_NO_FONT: text with no font in node 'Score' of 'assets://ui/hud.ui.json'; set a font on the node, or name a font document in project.json ui.default_font
 ```
 
+When assets cannot be packed, the export writes nothing. The message says how many there are and names the first five,
+by path. For each it gives what uses the asset, the reason and what to do:
+
+```text
+export failed: IO_ERROR export step 'cook_assets' failed: 1 asset cannot be cooked, so nothing was written
+'assets://fonts/title.font.json' (used by 'assets://ui/hud.ui.json'): its licence is not declared: set 'licence.type' in the font document
+```
+
+"Used by" names up to five users: a scene or other asset, a script's field, or a setting in `project.json`. When a file
+has many mistakes, the message shows its first three lines. The **Console** has a line for every asset, with all of its
+mistakes.
+
 | Message | What to do |
 |---|---|
 | `NOT_AVAILABLE assets_root changed` or `NOT_AVAILABLE modules changed` | reopen the project to load the new assets folder or modules, then export again |
 | `project.json ui.registry '...' is not a known asset` or `project.json ui.default_font '...' is not a known asset` | correct or empty the setting ([What goes into the pack](#what-goes-into-the-pack)) |
+| `project.json ui.engine_font_fallback is true, and the engine font '...' is not a known asset` | the engine font is missing from your Conjure install. Reinstall Conjure, or turn the setting off |
 | `UI_NO_FONT: ...` | give the named labels a font, or set `ui.default_font` |
 | `...: its licence is not declared: ...`, or another reason about `its licence` | the message names the font document and what to change; [The licence](fonts.md#the-licence) explains each reason |
 | `...: its fallback '...' is not in the project: ...` | add that font document to your project, or take its path out of the font's `fallback` list ([Fallback fonts](fonts.md#fallback-fonts)) |
+| `...: its file is gone: ...` | put the file back, or take it out of what the message says uses it |
+| `...: its file has another id now, ...` | the file lost its `.meta`. Put the old `.meta` back, or choose the file again in what uses it |
+| `...: its .meta file is missing or damaged, ...` | put the right `.meta` back, or delete it so that Conjure makes a new one. The file then has a new id, so choose it again wherever it was used |
+| `...: its .meta file has the id of '...': ...` | the file was copied with its `.meta`. Delete the copy's `.meta`, and the copy gets an id of its own |
+| `...: the engine cannot read this kind of file: ...` | save the file in a format Conjure imports, or take it out of what uses it |
+| `...: it leads back to itself (...), so it can never load: ...` | the message lists the files of the loop in order. Take one out of the list that names it, such as a font's `fallback` ([Fallback fonts](fonts.md#fallback-fonts)) |
 | `'...' is in use, so the game in '...' cannot be replaced; ...` | close the program that uses the file, most often the exported game, and export again |
 | `'.../project.json' belongs to a project, and the export would replace it. ...` | choose another folder |
 | `export output '...' is the project directory; choose a separate folder` | choose another folder, such as `export` inside your project |

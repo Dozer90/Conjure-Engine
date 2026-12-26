@@ -6701,14 +6701,18 @@ licences commonly price embedding in an application separately from desktop use,
   assets are "the game's to list" (`main:engine/include/conjure/engine/export.h:56-58`); for fonts, the engine now
   lists them. OFL 1.1 requires the copyright notice and the licence with each copy, which TEXT satisfies.
   U1 writes one entry per font document, so two documents that share a licence text list it twice; merging equal
-  entries is U2's (amended 2026-12-16, D157).
+  entries is U2's (amended 2026-12-16, D157). As built (amended 2026-12-26): the export merges the notices whose text
+  is equal after the heading line, which holds the family name and the document path. An entry has one heading for each
+  font.
 - **Refusal.** The cook fails, listing every failure and writing nothing (05 D11, all-or-nothing,
   `docs/design/05_assets.md:34`), when a font in the export closure is `UNDECLARED`; has a type that ships nothing
   (`COMMERCIAL_DESKTOP`); has a type that ships atlases only with a mode that ships the font program (DYNAMIC); or has a
   TEXT type and no readable licence file. The message names the font document, every UI document or style that uses it,
   and the fix ("declare the licence: `asset.set` on `licence.type`", or "use RASTER or SDF"). As built in U2 (amended
   2026-12-25), a font document whose `fallback` names a document that is not in the project is refused too, every reason
-  of one font is given at once, and the message names the font document only. A font outside the closure never blocks an
+  of one font is given at once, and the message names the font document only. The export's own error adds what uses the
+  font (amended 2026-12-26): up to five documents, `project.json` keys and script fields, for the first five refused
+  assets by path. A font outside the closure never blocks an
   export. Import, preview and editing work under every type, so a desktop-only font can still be used for mock-ups in
   the editor.
 - **Mechanism.** `conjure_assets` knows no asset types (05 D7, `docs/design/05_assets.md:30`), so the check is a
@@ -6991,7 +6995,9 @@ runtime components that a cooked member needs: the font type's inspector returns
   <size> bytes) because the DYNAMIC family `engine://fonts/inter/inter.font.json` is the default font of node
   `ScoreLabel` of `assets://ui/hud.ui.json` (`project.json` `ui.default_font`)", where `<size>` is the copied file's
   byte count. A component reached through a fallback names the primary family that reaches it. One reached through
-  `ui.engine_font_fallback` names the setting. Named use: the game maker sees what would drop FreeType from the game.
+  `ui.engine_font_fallback` names the setting. Named use: the game maker sees what would drop FreeType from the game. As
+  built (amended 2026-12-26): what names the font itself comes first, since the font stays in the game with that
+  whatever changes in the others; then the default font, the font whose fallback chain reaches it, and the setting.
 - `project.json` has `runtime_components` among its known keys (`engine/src/engine/project.cpp`), read into
   `project_description::runtimeComponents` only when `cooked` is true. A source project that carries it gets a WARN,
   and the key is ignored. The parser refuses with PROJECT_INVALID a value that is not an array of objects, an unknown
@@ -7633,7 +7639,7 @@ written `ui.default_font`; nothing is built yet.
 | Key | Value | Default | Effect |
 |---|---|---|---|
 | `ui.default_font` | A font document's path | Empty: no implicit value | The family that text with no font of its own uses, after the node's family and its style's type role. `ui.create`, when it makes the project's first UI registry, sets it to the engine font if it is empty |
-| `ui.engine_font_fallback` | `true` or `false` | `false` | When true, the engine font joins the end of every font's fallback chain (12.1.16), and the export cooks it whenever it cooks any other font |
+| `ui.engine_font_fallback` | `true` or `false` | `false` | When true, the engine font joins the end of every font's fallback chain (12.1.16), and the export cooks it whenever it cooks any other font. Built (amended 2026-12-26): an engine font that the database lacks refuses the export, naming the key |
 | `assets.always_include` | A list of asset paths | `[]` | Assets that only code names, cooked into every export: a font that C# writes into a bound family, for example. The export cooks them beside `export_settings::alwaysInclude`; one that names no asset is a warning. As built (amended 2026-12-23, #242): each entry is `scheme://path` inside its mount, and any other value is refused when the project opens |
 
 `project::to_json` writes every member it knows with its value, so once U1 makes `ui` a known section the Project
@@ -7797,7 +7803,10 @@ family.
     "... because type role `title` of `assets://ui/main.uistyle.json` names it". Named use: the game maker sees why
     the pack holds a font and what to change to drop it. U1's notes cover the cooked default family and each
     shipped runtime component; the note for an engine font a node names directly, and the notes for settings and
-    script uses, come with U2 (amended 2026-12-16, D166).
+    script uses, come with U2 (amended 2026-12-16, D166). Built since (amended 2026-12-26): each engine font in the pack
+    has a note, which names the first use found: the text node, other asset, `assets.always_include` or script field
+    that names the font, else the default font's text, the font it is a fallback of, or `ui.engine_font_fallback`. Still
+    to come: the notes for UI scripts and for a style's type role, with those features.
   - **Problems** lists `UI_NO_FONT` per node; the console carries the run-time ERRORs above.
 - **Named uses:** a new project and the demos' placeholders show text with no import step, through the default that
   `ui.create` writes; the goldens and the export test use the engine font through that default (21.4); a pixel-font

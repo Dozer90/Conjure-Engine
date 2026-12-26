@@ -239,7 +239,7 @@ class single_family final : public font_provider {
 `set_global_font_fallback(family)` gives the family that ends every font's fallback chain, for a character no font of
 the chain has ([Laying out text](../../text/guides/laying-out-text.md#fallback-fonts)). It shares the family's payload
 and takes every measure again; the tofu family means none. The UI subsystem passes the engine font while
-`ui_project_settings::engineFontFallback` is set. `project.json` does not carry that setting yet, so only code sets it.
+`ui_project_settings::engineFontFallback` is set, which `project.json` holds as `ui.engine_font_fallback`.
 
 `glyph_pool()` is the dynamic glyph pool every context draws DYNAMIC text from; after step 4 the renderer uploads its
 `dirty_pages()`, and a draw command's `glyph_page_ref` names one of its pages, or a page of a RASTER or SDF font, whose

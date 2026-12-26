@@ -270,6 +270,8 @@ a name. List other font documents in `fallback`, and Conjure asks them for what 
   Japanese or Korean ones, so add a font that does if your players may type them.
 - The line keeps the height of the label's own font, so a fallback with much taller letters can reach past it.
 - Every font in the list ships with your game, and so does its licence.
+- To have the engine font behind every font of the project, turn on
+  [Engine font fallback](#the-engine-font-as-a-fallback-for-every-font) instead of adding it to each list.
 
 A path that names no font document in the project is a warning at the import. The font still works, but it cannot be
 exported until you add the document or take the path out. A font cannot name itself, or the same font twice.
@@ -278,6 +280,21 @@ exported until you add the document or take the path out. A font cannot name its
 > Two fonts must not list each other, directly or through a third font. Neither of them loads then, and all their text
 > draws as boxes. The **Assets** panel shows **Cyclic dependency** as their status. Take one of them out of the other's
 > list. If each needs the other's characters, give both the same third font as a fallback instead.
+
+The Console has a warning for each font of such a loop, which names the files in order:
+
+```text
+'assets://fonts/title.font.json' (asset <id>) is part of a dependency cycle, so it can never load: 'assets://fonts/title.font.json' -> 'assets://fonts/body.font.json' -> 'assets://fonts/title.font.json'. Take one asset of the loop out of the list that names it, such as a font's 'fallback'
+```
+
+### The engine font as a fallback for every font
+
+Turn on **Engine font fallback** in [Project settings](project-settings.md#ui), and Conjure asks the engine font for
+every character that a label's font and its fallbacks lack. It is asked last, and a font that already lists it keeps it
+at its place in the list. The setting is off at first, and a change takes effect the next time you press Play.
+
+With the setting on, a game that ships any other font ships the engine font too, and FreeType with it, because the
+engine font is `DYNAMIC`. A game without another font ships neither.
 
 ## The licence
 
@@ -302,6 +319,8 @@ The type decides whether an export may ship the font, and what it writes for it 
 | `COMMERCIAL_BAKED`, for a licence that allows pictures of the characters only | as `RASTER` or `SDF`, not as `DYNAMIC` | the same |
 | `COMMERCIAL_DESKTOP`, for a licence that covers no games | no | |
 | `UNDECLARED` | no | |
+
+Fonts whose lists come out the same, such as two families of one maker, share one entry with both their names.
 
 You can import, edit and play with a font under every type. Only an export that includes the font checks the licence, and
 it stops with one of these reasons:
@@ -389,17 +408,22 @@ An export puts a font into your game only when the game uses it:
 - A font that a label names ships because the label's document needs it.
 - A font in the `fallback` list of a font that ships also ships.
 - The `ui.default_font` font ships only when at least one label has no font of its own. A game whose labels all name
-  their fonts does not carry the default font, even when it is set, unless one of those fonts lists it as a fallback.
+  their fonts does not carry the default font for that setting.
+- A font that a script's field or [Always include](project-settings.md#assets) names ships too.
+- With **Engine font fallback** on, the engine font ships whenever another font does.
 
-The Console then says why the default font is in the pack, in a line of the category `engine` such as this one, where
-`<size>` is the cooked font's size:
+The Console then says why the default font and the engine font are in the pack, in a line of the category `engine` such
+as this one, where `<size>` is the cooked font's size:
 
 ```text
 export: 'engine://fonts/inter/inter.font.json' (<size> bytes cooked) is in the pack because node 'Score' of 'assets://ui/hud.ui.json' has no font and project.json ui.default_font names it
 ```
 
+[Why something shipped](exporting.md#why-something-shipped) lists the other reasons a line can give.
+
 The exported game's `project.json` keeps `ui.default_font` only when the pack holds that font. Otherwise the setting
-is empty there, so the game never asks for a font it does not have.
+is empty there, so the game never asks for a font it does not have. `ui.engine_font_fallback` stays on there only when
+the engine font shipped with another font.
 
 A `DYNAMIC` font needs FreeType to draw its characters, so a game that ships one ships FreeType too
 ([Exporting](exporting.md#runtime-components)). A game whose fonts are all `RASTER` or `SDF` does not.

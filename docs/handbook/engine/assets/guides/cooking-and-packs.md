@@ -169,7 +169,18 @@ dependencies; each source is imported at most once per cook), asks `extendRoots`
 
 It is **all or nothing**. If any member of the final closure fails, or an export inspector refuses one, the call fails
 with `IMPORT_FAILED`, nothing is written and `last_report().failures` lists every failing asset with its path and
-message. An error that `extendRoots` returns fails the call with that error, also writing nothing. An asset that only
+message. The message is the importer's or the inspector's, or a sentence that says what is wrong with the record and what
+to do, since an export shows it to the maker of the game:
+
+| The record | What the message says |
+|---|---|
+| `MISSING_SOURCE` | the file is gone; or it has another id now, because its `.meta` was lost or cannot be read; or, for a sub-asset whose source is there, that the `.meta` is out of date |
+| `CYCLIC_DEPENDENCY` | the asset leads back to itself, with the shortest loop through it as asset paths, the first ten of them and how many more |
+| `NO_IMPORTER` | the engine cannot read this kind of file |
+| `META_INVALID` | the `.meta` is missing or damaged |
+| `DUPLICATE_UUID` | the `.meta` has the id of another asset, which it names |
+
+An error that `extendRoots` returns fails the call with that error, also writing nothing. An asset that only
 an older version of the graph referenced (a texture deleted and replaced in its material) does not fail the cook.
 With `includeAll`, a stray file no importer handles and a source deleted from disk do not fail it either: they are
 left out and listed in `warnings`. A corrupt or duplicate `.meta`, a dependency cycle or a failed import still fail
@@ -219,7 +230,7 @@ anyway, with every one of them a root.
 | of a flagged type that nothing reaches | left out without a word |
 | whose import fails, and that the final closure reaches | a cook failure with the importer's message |
 | whose import fails, and that nothing reaches (its type is flagged, known from an earlier import) | left out; a `warnings` entry and a WARN: `'<path>' not cooked: nothing reaches it and its import failed: <message>` |
-| that cannot cook (`NO_IMPORTER`, `MISSING_SOURCE`, ...) | not imported, so its type stays unknown: it stays a root and fails the cook as `record is <status>`, as before |
+| that cannot cook (`NO_IMPORTER`, `MISSING_SOURCE`, ...) | not imported, so its type stays unknown: it stays a root and fails the cook with the message for its status ([The cooker](#the-cooker)) |
 
 ### Adding roots from the closure
 

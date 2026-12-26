@@ -236,7 +236,8 @@ without one, a `project.json` without a `scripting` section included, gets `scri
 `project::load(directory)` reads `<directory>/project.json` (schema version 1, snake_case keys): `name`,
 `version`, `engine_version`, `assets_root`, `cooked_root`, `startup_scene`, the `window`, `time`, `physics`,
 `rendering`, `audio`, `assets` (`hot_reload`, `always_include`), `scripting`, `modules` and `ui` (`registry`,
-`default_font`, `text`) sections, `layers` (at most 32 scene layer names), `cooked` and `runtime_components` (below).
+`default_font`, `engine_font_fallback`, `text`) sections, `layers` (at most 32 scene layer names), `cooked` and
+`runtime_components` (below).
 Unknown top-level keys are kept in `extensions` and written back by `save()`; when `extensions` already has a member of
 the same name, that member is kept and the top-level key is dropped with a warning. Schema 1 reserves `"assets"`, so a
 file that used that key for its own data is parsed as the section and its unknown members are dropped on `save()` like
@@ -370,8 +371,9 @@ The `ui` subsystem gives the game's UI its place in the engine. It starts after 
 
 Starting the game UI loads the registry `ui.registry` names and creates its `STARTUP` instances in the game context.
 Before it creates any, it loads the `ui.default_font` family and holds it resident for as long as the game's instances
-exist, so text with no font of its own draws with it from the first frame, and installs the engine's router if it
-is not installed yet.
+exist, so text with no font of its own draws with it from the first frame. With `ui.engine_font_fallback` true it holds
+the engine font the same way, and the UI runtime puts it at the end of every font's fallback chain. It also installs the
+engine's router if it is not installed yet.
 
 | Starting the game UI | Result |
 |---|---|
@@ -380,14 +382,15 @@ is not installed yet.
 | the registry does not load, or the asset is not a UI registry | the load's error, or `INVALID_STATE`; nothing is created |
 | a document of the registry does not load, or one of its instances cannot be created | one ERROR naming the registry entry; that instance is not created and the others are |
 | `ui.default_font` names no known asset, does not load or is not a font document | one ERROR naming the key; text with no font of its own draws the tofu family |
+| `ui.engine_font_fallback` is true and the engine font is no known asset or does not load | one ERROR naming the key; a character that no font of a text has draws as tofu |
 
 The editor starts no game UI in its `initialise()`: its game's instances exist only while a game runs. Play calls
 `application::start_game_ui(settings)` with the `ui` settings of the project it edits, which may have gained
 `ui.registry` or a new `ui.default_font` since the editor started, before scripts start, so every `OnCreate` finds
 the instances it expects; a failure fails Play. Stop calls `stop_game_ui()` after scripts stop, so `OnDestroy` can
 still dispose its subscriptions; it destroys every game instance with its subscriptions and queued events, lets go
-of the registry, its documents and the default family, and is safe when nothing was started. The next start lays the
-UI out again before its first picture. `game_ui_has_list()` is true when the last frame drew the game UI onto the
+of the registry, its documents, the default family and the engine font, and is safe when nothing was started. The next
+start lays the UI out again before its first picture. `game_ui_has_list()` is true when the last frame drew the game UI onto the
 game picture (a list with at least one command); the editor's Game panel shows the picture for it when no camera
 draws the game. The UI runtime itself is the UI module's (C++ guide:
 [Running game UI](../../ui/guides/running-game-ui.md)).

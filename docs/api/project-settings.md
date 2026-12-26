@@ -236,6 +236,7 @@ The settings of your game's UI.
 |---|---|---|---|
 | **Registry** | `ui.registry` | the UI registry your game's UI starts from, such as `assets://ui/project.uiregistry.json`; empty for a game without UI ([UI registry](ui-registry.md)) | yes |
 | **Default font** | `ui.default_font` | the font document a label without a font of its own uses, such as `engine://fonts/inter/inter.font.json`; empty for none ([Fonts](fonts.md#text-with-no-font)) | yes |
+| **Engine font fallback** | `ui.engine_font_fallback` | with it on, the engine font, Inter, draws the characters that a label's own fonts lack; off at first ([Fonts](fonts.md#the-engine-font-as-a-fallback-for-every-font)) | yes |
 | **Text** | `ui.text` | the text renderer's two budgets, `dynamic_pool_pages` and `rasterise_per_frame`, shown as one line of text ([Fonts](fonts.md#text-settings)) | no |
 
 **Registry** must name a file ending in `.uiregistry.json` and **Default font** one ending in `.font.json`, as an asset
@@ -243,8 +244,8 @@ path such as `assets://...` or `engine://...`. The panel refuses any other value
 exists: a document you deleted does not stop the project from opening. Play reports a registry that names no asset,
 and an export refuses both settings when they name none ([Exporting](exporting.md#what-goes-into-the-pack)).
 
-The registry and the default font take effect the next time you press Play. The two text budgets take effect the next
-time the project opens:
+These three settings take effect the next time you press Play. The two text budgets take effect the next time the
+project opens:
 
 | Key | Default | Allowed |
 |---|---|---|
