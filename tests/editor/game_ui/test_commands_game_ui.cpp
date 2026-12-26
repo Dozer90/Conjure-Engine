@@ -904,6 +904,25 @@ TEST_SUITE("editor/game_ui/commands") {
         }
     }
 
+    TEST_CASE("regression - #394 first UI document saves raw project values and replays them") {
+        editor_test::headless_editor editor = {};
+        const auto file = editor.project_directory() / "project.json";
+        auto disk = editor.context().project()->to_json();
+        REQUIRE(disk.set_pointer("/time/fixed_hz", 72.0004));
+        REQUIRE(disk.set_pointer("/ui/extra", 73));
+        write_file(file, disk.to_string());
+        (void) editor.ok("ui.create", core::json::object({{"path", "ui/score"}, {"kind", "SCREEN"}}));
+        const auto edited = editor_test::read_text_file(file);
+        const auto saved = core::json::document::parse(edited);
+        CONJURE_REQUIRE_OK(saved);
+        CHECK(saved.value().root()["time"]["fixed_hz"].as_f64() == 72.0004);
+        CHECK(saved.value().root()["ui"]["extra"].as_u64() == 73u);
+        (void) editor.ok("history.undo");
+        CHECK(editor_test::read_text_file(file) == disk.to_string());
+        (void) editor.ok("history.redo");
+        CHECK(editor_test::read_text_file(file) == edited);
+    }
+
     TEST_CASE("ui.generate - one generation is one undo entry that restores the folder and Game.csproj") {
         editor_test::headless_editor_options options = {};
         options.withScene = false;

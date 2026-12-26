@@ -234,10 +234,9 @@ namespace conjure::editor::support {
         }
 
         /// <summary>
-        /// Saves project.json with its ui.registry and ui.default_font set; answers the arguments of the
-        /// project.set_settings request that restores the file as it was just before this command.
+        /// Save the new UI settings. Return the written document for redo and the request restoring the old one.
         /// </summary>
-        [[nodiscard]] core::result<core::json::document> save_ui_settings(
+        [[nodiscard]] core::result<project_settings_file> save_ui_settings(
           engine::project &project,
           std::string_view registry,
           std::string_view defaultFont
@@ -246,7 +245,7 @@ namespace conjure::editor::support {
               {"ui", core::json::object({{"registry", registry}, {"default_font", defaultFont}})}
             });
             CONJURE_TRY_ASSIGN(auto file, read_project_settings(project, patch.root(), false));
-            core::json::document next = std::move(file.settings);
+            auto &next = file.settings;
             if (!next.set_pointer("/ui/registry", registry) || !next.set_pointer("/ui/default_font", defaultFont)) {
                 return internal("project.json's \"ui\" is not an object");
             }
@@ -254,14 +253,14 @@ namespace conjure::editor::support {
             if (!parsed.has_value()) {
                 return internal(std::format("the ui settings do not parse: {}", parsed.get_error().message()));
             }
-            const core::result<void> saved = parsed.value().save();
+            const core::result<void> saved = next.write_file(project.file_path(), true);
             if (!saved.has_value()) {
                 return io_error(std::format(
                   "Cannot write project.json. 'UI registry' was not saved. {}", saved.get_error().message()
                 ));
             }
             project = std::move(parsed).value();
-            return std::move(file.inverse);
+            return file;
         }
 
         /// <summary>
@@ -386,21 +385,17 @@ namespace conjure::editor::support {
                 }
                 redo.push_back(std::move(restoreRegistry).value());
             }
-            std::optional<std::string> previousProject = std::nullopt;
+            std::optional<project_settings_file> settings = std::nullopt;
             if (changeSettings) {
-                core::result<core::json::document> inverseArgs =
-                  save_ui_settings(*session.project, registry, defaultFont);
-                if (!inverseArgs.has_value()) {
-                    return fail_after(inverseArgs.get_error());
+                auto saved = save_ui_settings(*session.project, registry, defaultFont);
+                if (!saved.has_value()) {
+                    return fail_after(saved.get_error());
                 }
-                // project.set_settings restores either the exact old text or the normal pretty-printed settings.
-                const core::json::value before = inverseArgs.value().root();
-                previousProject = before["text"].is_string() ? std::string(before["text"].as_string()) :
-                  core::json::document::from_value(before["settings"]).to_string(true);
-                undo.insert(undo.begin(), command_inverse{"project.set_settings", std::move(inverseArgs).value()});
+                settings = std::move(saved).value();
+                undo.insert(undo.begin(), command_inverse{"project.set_settings", settings->inverse});
                 redo.push_back(command_inverse{
                   "project.set_settings",
-                  core::json::object({{"settings", session.project->to_json()}, {"replace", true}}),
+                  core::json::object({{"settings", settings->settings}, {"replace", true}}),
                 });
             }
 
@@ -421,12 +416,13 @@ namespace conjure::editor::support {
             if (createRegistry) {
                 guard_asset_write(context, *outcome.inverse, createdRegistryId, registry, registryText);
             }
-            if (previousProject.has_value()) {
+            if (settings.has_value()) {
+                // History restores exact bytes unless it has to migrate the legacy rendering key.
+                const auto before = settings->inverse.root();
+                const auto previous = before["text"].is_string() ? settings->text :
+                  core::json::document::from_value(before["settings"]).to_string(true);
                 guard_native_file(
-                  *outcome.inverse,
-                  session.project->file_path(),
-                  session.project->to_json().to_string(true),
-                  *previousProject
+                  *outcome.inverse, session.project->file_path(), settings->settings.to_string(true), previous
                 );
             }
             const command_inverse replay = combined(std::move(redo), "Create UI document");
