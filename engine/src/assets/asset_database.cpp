@@ -566,7 +566,7 @@ namespace {
     core::result<void> finish_folder_removal(core::vfs::native_file_system &files, std::string_view path) {
         const auto folder = folder_name_on_disk(path);
         const auto &root = files.root();
-        CONJURE_TRY(core::vfs::remove_native_entry_below(root, folder / "entry"));
+        CONJURE_TRY(core::vfs::remove_native_entry_below(root, folder / "entry", core::vfs::native_cleanup::TREE));
         CONJURE_TRY(core::vfs::remove_native_entry_below(root, folder / "remove.tmp"));
         std::error_code error = {};
         std::filesystem::remove(core::native_path(root / folder), error);
@@ -3867,6 +3867,12 @@ core::result<std::string> asset_database::discard_folder(const folder_records &f
         return core::status::success();
     };
     CONJURE_TRY(move_folder(folder, false, move));
+    for (const entry &item : folder.mSaved) {
+        const auto removed = mCache->remove(item.record.id);
+        if (!removed.has_value()) {
+            CONJURE_LOG_WARN(LOG_ASSETS, "{}", removed.get_error().message());
+        }
+    }
     const auto purged = finish_folder_removal(*files, stage);
     if (!purged.has_value()) {
         return std::format(
