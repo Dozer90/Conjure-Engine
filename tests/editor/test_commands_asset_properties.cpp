@@ -207,6 +207,21 @@ TEST_SUITE("editor/commands_asset_properties") {
             (void) editor.ok("history.redo");
             (void) editor.ok("history.undo");
         }
+        SUBCASE("an obsolete key can be removed but cannot be changed") {
+            auto edit = args;
+            edit.set("options", core::json::object({{"futureOption", 8}}));
+            CHECK(editor.fail("asset.import", edit) == protocol_error_code::INVALID_ARGS);
+            CHECK(editor_test::read_text_file(path) == before);
+            edit.set("options", core::json::object({{"futureOption", nullptr}}));
+            (void) editor.ok("asset.import", edit);
+            const auto info = editor.ok("asset.info", core::json::object({{"asset", "tone.wav"}}));
+            CHECK_FALSE(info.root()["settings"].contains("futureOption"));
+            CHECK(info.root()["settings"]["normalize"].as_bool());
+            CHECK(info.root()["warnings"].size() == 0);
+            REQUIRE(editor.context().undo().size() == 1);
+            (void) editor.ok("history.undo");
+            CHECK(editor_test::read_text_file(path) == before);
+        }
         SUBCASE("an invalid source makes Apply fail") {
             editor.log().allow_errors();
             CONJURE_REQUIRE_OK(files.write_text_file("assets://tone.wav", "not a wave"));
