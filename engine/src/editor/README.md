@@ -740,6 +740,8 @@ The shell after editor UX round 2 (2026-12-09):
   transform before grouping in one history step. Ctrl+D and F wait while Game owns the keyboard. Scene F2
   and Del rename and delete the selection when no handle or box drag is active. All four wait for text
   entry and dialogs. A Scene menu opened over a handle also returns the keyboard to Scene.
+  The handles stay visible under menus. A dismissing left press leaves them alone. A new right
+  press over the picture can retarget the menu on release, or turn the camera as it moves.
   Play rows show a pin and a changed dot in fixed columns at the right. The dot hides once every change of
   the entity is pinned (`persist_covers`, the per-member places of `play_edit_log`).
 - Persist panel (`persist_panel`): replaces the pill. A pin that adds an entry (`play_controller::pins_added`) brings

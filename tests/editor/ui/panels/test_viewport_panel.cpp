@@ -1188,6 +1188,122 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         CHECK(selection.primary().to_string() != front);
     }
 
+    TEST_CASE("regression - #437 the Scene menu leaves handles drawn without taking a dismissing press") {
+        editor_test::headless_editor editor = {};
+        const auto guid = add_centred_sprite(editor);
+        use_theme(editor, "Autumn");
+        (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({guid})}}));
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        const auto draw = [&] { draw_pinned(editor, panel, scope); };
+        draw();
+        const auto centre = picture_of(panel).centre();
+        const auto around = kit::rect::at(centre - math::vec2(150.0f), math::vec2(300.0f));
+        // Place the menu to the right of the Move handle so a left press can dismiss it there.
+        scope.set_mouse(centre + math::vec2(36.0f, 0.0f), false);
+        draw();
+        ImGuiIO &io = ImGui::GetIO();
+        io.AddMouseButtonEvent(ImGuiMouseButton_Right, true);
+        draw();
+        io.AddMouseButtonEvent(ImGuiMouseButton_Right, false);
+        draw();
+        scope.set_mouse(centre, false);
+        draw();
+        draw();
+        REQUIRE(has_recorded("duplicate"));
+        CHECK(vertices_in(panel, token(kit::colour_token::AXIS_X), around) > 0);
+        const auto count = panel.pick_count();
+        scope.set_mouse(centre, true);
+        draw();
+        CHECK_FALSE(panel.gizmo().is_dragging());
+        scope.set_mouse(centre - math::vec2(40.0f, 0.0f), true);
+        draw();
+        CHECK_FALSE(has_recorded("duplicate"));
+        CHECK_FALSE(panel.gizmo().is_dragging());
+        scope.set_mouse(centre, false);
+        draw();
+        CHECK(panel.pick_count() == count);
+        CHECK(editor.context().selection().primary().to_string() == guid);
+        // The next fresh press still starts a drag.
+        draw();
+        scope.set_mouse(centre, true);
+        draw();
+        REQUIRE(panel.gizmo().is_dragging());
+        scope.set_mouse(centre, false);
+        draw();
+    }
+
+    TEST_CASE("regression - #437 another right press through a menu retargets or looks around") {
+        editor_test::headless_editor editor = {};
+        const auto first = add_centred_sprite(editor);
+        const auto second = add_centred_sprite(editor);
+        (void) editor.ok("entity.set_transform", core::json::object({
+          {"entity", second}, {"position", core::json::array({-5, 0, 0})},
+        }));
+        editor.pump(2);
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        const auto draw = [&] { draw_pinned(editor, panel, scope); };
+        draw();
+        const auto centre = picture_of(panel).centre();
+        const auto &camera = editor.context().camera();
+        const auto left = centre - math::vec2(5.0f / camera.world_units_per_pixel(panel.rect_size().y), 0.0f);
+        REQUIRE(picture_of(panel).contains(left));
+        ImGuiIO &io = ImGui::GetIO();
+        const auto press = [&](math::vec2 point) {
+            scope.set_mouse(point, false);
+            draw();
+            io.AddMouseButtonEvent(ImGuiMouseButton_Right, true);
+            draw();
+        };
+        const auto release = [&] {
+            io.AddMouseButtonEvent(ImGuiMouseButton_Right, false);
+            draw();
+            draw();
+        };
+        const auto through_menu = [&] {
+            const auto count = panel.pick_count();
+            SUBCASE("retarget the second object") {
+                press(left);
+                release();
+                CHECK(editor.context().selection().primary().to_string() == second);
+                CHECK(has_recorded("duplicate"));
+                CHECK(panel.pick_count() == count + 1);
+            }
+            SUBCASE("retarget empty space") {
+                press(centre + math::vec2(-36.0f, panel.rect_size().y * 0.32f));
+                release();
+                CHECK(has_recorded("create_empty"));
+                CHECK(panel.pick_count() == count + 1);
+            }
+            SUBCASE("drag instead of opening a menu") {
+                const auto before = camera.position();
+                press(left);
+                scope.set_mouse(left + math::vec2(43.0f, 0.0f), false);
+                draw();
+                release();
+                CHECK(glm::length(camera.position() - before) > 1.0e-3f);
+                CHECK_FALSE(has_recorded("duplicate"));
+                CHECK_FALSE(has_recorded("create_empty"));
+                CHECK(panel.pick_count() == count);
+            }
+        };
+        SUBCASE("object menu") {
+            press(centre);
+            release();
+            REQUIRE(has_recorded("duplicate"));
+            REQUIRE(editor.context().selection().primary().to_string() == first);
+            through_menu();
+        }
+        SUBCASE("shading menu") {
+            click(editor, panel, scope, viewport_panel::SHADED_KEY);
+            REQUIRE(has_recorded(viewport_panel::LIT_ITEM));
+            through_menu();
+        }
+    }
+
     TEST_CASE("regression - #437 right release on empty space offers a selected root at the drop point") {
         editor_test::headless_editor editor = {};
         place_level_camera(editor);
