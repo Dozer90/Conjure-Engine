@@ -234,6 +234,13 @@ class CONJURE_API physics_world
 
 <p>True when the body is inactive, which a static body always is (a static trigger too); <code>false</code> when the entity has no body.</p>
 
+#### `joint_pose` {#function-joint-pose}
+
+<div class="function-declaration" id="function-joint-pose-1"><pre><code>[[<span class="na">nodiscard</span>]] std::optional&lt;<a href="joint-placement.html">joint_placement</a>&gt; joint_pose(
+    <a href="../../ecs/entity/entity.html">ecs::entity</a> holder) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Read the current joint ends and neutral axes between steps on the owner thread. Empty while busy or when the holder has no live constraint.</p>
+
 #### `layers` {#function-layers}
 
 <div class="function-declaration" id="function-layers-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> <a href="../physics-layers/physics-layer-table.html">physics_layer_table</a> &amp;layers() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>

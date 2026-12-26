@@ -17,6 +17,7 @@ kind: header
 
 | File | Description |
 |---|---|
+| [`joint_placement`](physics-world/joint-placement.md) | A joint in world metres, for drawing the pivot on A and the reference frame on B. The origin stays fixed on a world joint, even as the pivot moves. |
 | [`physics_stats`](physics-world/physics-stats.md) | Counters for the profiler and tests. |
 
 ## Classes

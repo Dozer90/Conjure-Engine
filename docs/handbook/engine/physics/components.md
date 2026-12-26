@@ -22,12 +22,49 @@ kind: header
 | [`collider_body_plan`](components/collider-body-plan.md) | What the physics world builds of an entity&#x27;s colliders, as its shape builder decides it: which colliders become part of the body; whether the body waits for a collision mesh to load (then nothing is built); whether it is a trigger (every collider is one); and whether the entity&#x27;s scale applies to it (<code>true</code> for a unit scale; <code>false</code> where a collider cannot carry the scale, so the body is built unscaled). |
 | [`collider_set`](components/collider-set.md) | The colliders of one entity, <code>null</code> for a kind it has none of (an entity holds one of each at most). |
 | [`convex_collider`](components/convex-collider.md) | Convex hull of a collision mesh asset. &quot;<code>conjure.physics.<a href="components/convex-collider.html">convex_collider</a></code>&quot;. |
+| [`joint`](components/joint.md) | Connect a body&#x27;s local pivot to the world or a second body. If <code>toWorld</code> is <code>false</code> an empty Other means the chosen partner is missing and the <code><a href="components/joint.html">joint</a></code> waits. |
 | [`mesh_collider`](components/mesh-collider.md) | Triangle mesh of a collision mesh asset; <code>STATIC</code> and <code>KINEMATIC</code> bodies only. &quot;<code>conjure.physics.<a href="components/mesh-collider.html">mesh_collider</a></code>&quot;. |
 | [`physics_material`](components/physics-material.md) | Optional surface properties; combined as <code>sqrt(f1 * f2)</code> and <code>max(r1, r2)</code>. &quot;<code>conjure.physics.<a href="components/physics-material.html">physics_material</a></code>&quot;. |
 | [`rigid_body`](components/rigid-body.md) | A rigid body. &quot;<code>conjure.physics.<a href="components/rigid-body.html">rigid_body</a></code>&quot;, 52 bytes, 4-aligned; mirrored by C# RigidBodyData. |
 | [`sphere_collider`](components/sphere-collider.md) | Sphere in entity space. &quot;<code>conjure.physics.<a href="components/sphere-collider.html">sphere_collider</a></code>&quot;. |
 
 ## Enumerations
+
+### `joint_body` {#symbol-joint-body}
+
+```cpp
+enum class joint_body : u8 {
+    SELF,
+    PARENT
+};
+```
+
+The body that carries the pivot. A child can hold an extra <code><a href="components/joint.html">joint</a></code> for its parent.
+
+### `joint_drive` {#symbol-joint-drive}
+
+```cpp
+enum class joint_drive : u8 {
+    OFF,
+    SPRING,
+    SPEED
+};
+```
+
+How the <code><a href="components/joint.html">joint</a></code> moves around or along its axis.
+
+### `joint_kind` {#symbol-joint-kind}
+
+```cpp
+enum class joint_kind : u8 {
+    HINGE,
+    SLIDER,
+    FIXED,
+    DISTANCE
+};
+```
+
+The freedom left between the connected bodies.
 
 ### `motion_type` {#symbol-motion-type}
 

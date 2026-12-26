@@ -1167,6 +1167,7 @@ nav:
                   - "collider_body_plan": handbook/engine/physics/components/collider-body-plan.md
                   - "collider_set": handbook/engine/physics/components/collider-set.md
                   - "convex_collider": handbook/engine/physics/components/convex-collider.md
+                  - "joint": handbook/engine/physics/components/joint.md
                   - "mesh_collider": handbook/engine/physics/components/mesh-collider.md
                   - "physics_material": handbook/engine/physics/components/physics-material.md
                   - "rigid_body": handbook/engine/physics/components/rigid-body.md
@@ -1189,6 +1190,7 @@ nav:
                   - "physics_settings": handbook/engine/physics/physics-settings/physics-settings.md
               - "physics_world.h":
                   - handbook/engine/physics/physics-world.md
+                  - "joint_placement": handbook/engine/physics/physics-world/joint-placement.md
                   - "physics_stats": handbook/engine/physics/physics-world/physics-stats.md
                   - "physics_world": handbook/engine/physics/physics-world/physics-world.md
               - "queries.h":
