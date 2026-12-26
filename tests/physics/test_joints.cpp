@@ -301,6 +301,124 @@ TEST_SUITE("physics/joints") {
         CHECK_FALSE(rail.valid());
     }
 
+    TEST_CASE("joint - a weld preserves the initial offset and locks the last rotation axis") {
+        for_each_job_mode([](core::jobs::job_system &jobs) {
+            physics_fixture f(jobs);
+            const auto frame = f.spawn_box(math::vec3(2.0f, 0.0f, 0.0f), physics::motion_type::KINEMATIC);
+            const auto crate = f.spawn_box(math::vec3(0.0f));
+            physics::joint weld = {};
+            weld.kind = physics::joint_kind::FIXED;
+            weld.toWorld = false;
+            weld.other = frame;
+            CONJURE_REQUIRE_OK(f.world.add<physics::joint>(crate, weld));
+            f.run_step();
+            math::transform pose = {};
+            pose.position = math::vec3(2.0f, 1.0f, 0.0f);
+            CONJURE_REQUIRE_OK(f.physics.teleport(frame, pose));
+            CONJURE_REQUIRE_OK(f.physics.add_angular_impulse(crate, math::vec3(0.0f, 0.5f, 0.0f)));
+            f.run_steps(60);
+            CHECK(glm::length(f.position_of(crate) - math::vec3(0.0f, 1.0f, 0.0f)) < 0.02f);
+            const auto end = f.physics.body_pose(crate);
+            REQUIRE(end.has_value());
+            CHECK(std::abs(end->rotation.w) > 0.999f);
+        });
+    }
+
+    TEST_CASE("joint - a world rope takes up slack and a spring stretches from its rest length") {
+        for_each_job_mode([](core::jobs::job_system &jobs) {
+            physics_fixture f(jobs);
+            const auto sign = f.spawn_box(math::vec3(0.0f));
+            physics::joint rope = {};
+            rope.kind = physics::joint_kind::DISTANCE;
+            CHECK(rope.minimumLength == 0.0f);
+            CHECK(rope.maximumLength == 1.0f);
+            CHECK(rope.worldOffset == math::vec3(0.0f, 1.0f, 0.0f));
+            rope.anchor.y = 0.25f;
+            rope.worldOffset.y = 0.5f;
+            CONJURE_REQUIRE_OK(f.world.add<physics::joint>(sign, rope));
+            f.run_steps(10);
+            CHECK(f.position_of(sign).y < -0.08f);
+            CHECK(f.position_of(sign).y > -0.22f);
+            f.run_steps(60);
+            CHECK(std::abs(f.position_of(sign).y + 0.5f) < 0.02f);
+            rope.minimumLength = 1.0f;
+            rope.spring = true;
+            CONJURE_REQUIRE_OK(f.world.set<physics::joint>(sign, rope));
+            f.run_steps(90);
+            // 9.81 / (2 pi f)^2 with a 2 Hz spring.
+            CHECK(std::abs(f.position_of(sign).y + 0.562f) < 0.016f);
+            rope.spring = false;
+            CONJURE_REQUIRE_OK(f.world.set<physics::joint>(sign, rope));
+            f.run_steps(90);
+            CHECK(std::abs(f.position_of(sign).y + 0.5f) < 0.01f);
+        });
+    }
+
+    TEST_CASE("joint - three sleeping links wake and fall when their anchor is removed") {
+        for_each_job_mode([](core::jobs::job_system &jobs) {
+            physics_fixture f(jobs);
+            const auto hook = f.spawn_box(math::vec3(0.0f, 4.25f, 0.0f), physics::motion_type::STATIC);
+            const auto link = [&](ecs::entity above, f32 height) {
+                const auto load = f.spawn_box(math::vec3(0.0f, height, 0.0f), physics::motion_type::DYNAMIC,
+                  math::vec3(0.1f));
+                auto &body = CONJURE_REQUIRE_NOT_NULL(f.world.get<physics::rigid_body>(load));
+                body.flags |= physics::rigid_body_flags::START_ASLEEP;
+                physics::joint chain = {};
+                chain.kind = physics::joint_kind::DISTANCE;
+                chain.other = above;
+                chain.toWorld = false;
+                chain.otherAnchor.y = -0.25f;
+                CONJURE_REQUIRE_OK(f.world.add<physics::joint>(load, chain));
+                return load;
+            };
+            const auto top = link(hook, 3.0f);
+            const auto middle = link(top, 1.75f);
+            const auto bottom = link(middle, 0.5f);
+            f.run_steps(5);
+            for (const auto load : {top, middle, bottom}) {
+                REQUIRE(f.settled(load));
+            }
+            CONJURE_REQUIRE_OK(f.world.destroy_entity(hook));
+            f.run_steps(30);
+            for (const auto load : {top, middle, bottom}) {
+                CHECK_FALSE(f.physics.is_sleeping(load));
+            }
+            CHECK(f.position_of(top).y < 2.1f);
+            CHECK(f.position_of(middle).y < 0.85f);
+            CHECK(f.position_of(bottom).y < -0.4f);
+        });
+    }
+
+    TEST_CASE("joint - a second anchor uses the partner scale and the lengths reject impossible rods") {
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs);
+        const auto hook = f.spawn_box(math::vec3(0.0f, 3.0f, 0.0f), physics::motion_type::STATIC);
+        CONJURE_REQUIRE_NOT_NULL(f.world.get<scene::local_transform>(hook)).scale = math::vec3(2.0f);
+        const auto load = f.spawn_box(math::vec3(0.0f, 1.5f, 0.0f));
+        physics::joint tie = {};
+        tie.kind = physics::joint_kind::DISTANCE;
+        tie.other = hook;
+        tie.toWorld = false;
+        tie.otherAnchor.y = -0.5f;
+        CONJURE_REQUIRE_OK(f.world.add<physics::joint>(load, tie));
+        f.run_steps(90);
+        CHECK(std::abs(f.position_of(load).y - 1.0f) < 0.02f);
+        tie.spring = true;
+        CHECK_FALSE(tie.valid());
+        tie.minimumLength = tie.maximumLength;
+        CHECK(tie.valid());
+        tie.minimumLength = 2.0f;
+        CHECK_FALSE(tie.valid());
+        tie.spring = false;
+        CHECK_FALSE(tie.valid());
+        tie.minimumLength = 0.0f;
+        tie.maximumLength = 0.0f;
+        CHECK_FALSE(tie.valid());
+        tie.minimumLength = -1.0f;
+        tie.maximumLength = 1.0f;
+        CHECK_FALSE(tie.valid());
+    }
+
     TEST_CASE("joint - world hinge holds its scaled pivot and releases on switch off") {
         for_each_job_mode([](core::jobs::job_system &jobs) {
             physics_fixture f(jobs);

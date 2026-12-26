@@ -55,6 +55,9 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
   A slider uses the same neutral frame and locks rotation. Positive speed moves the first
   body relative to the second along the local axis (metres/s) or turns around it (radians/s).
   Speed and spring share Max force, in N for sliders and N m for hinges, unlimited at zero.
+  Fixed welds the current pose. Distance uses a second local point or a frozen world
+  point offset from the first pivot. Zero to one metre gives a slack rope. Equal positive
+  lengths give a rod that can be made elastic with Spring, independent of the motor.
 
 - **Jolt stays inside.** `physics_world` owns a `JPH::PhysicsSystem`, a `jolt_temp_allocator`, the layer
   tables and the job adapter through a pimpl `state`. Every public call translates entities to

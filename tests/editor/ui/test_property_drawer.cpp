@@ -2172,6 +2172,33 @@ TEST_SUITE("editor/ui/property_drawer") {
         CHECK(object.root()["verticalFovRadians"].as_f64() == doctest::Approx(0.01));
     }
 
+    TEST_CASE("property_drawer_registry - a weld hides drives and only the distance spring needs damping") {
+        core::reflect::type_info type = {};
+        type.name = "conjure.physics.joint";
+        type.fields = {
+            float_field("minimumLength", field_kind::F32),
+            float_field("frequency", field_kind::F32),
+            float_field("maxForce", field_kind::F32),
+        };
+        auto data = core::json::object({
+          {"kind", "FIXED"}, {"drive", "SPRING"}, {"spring", false},
+          {"frequency", 2.0}, {"minimumLength", 1.0}, {"maximumLength", 1.0}, {"maxForce", 5.0},
+        });
+        property_drawer_registry registry = {};
+        kit_test::kit_test_frame frame;
+        const section_body draw = [&](kit::property_section &section) {
+            CHECK_FALSE(registry.draw_object(type, data, false, section));
+        };
+        (void) frame_of(frame, draw);
+        CHECK(number_texts(frame).empty());
+        data.set("kind", "DISTANCE");
+        (void) frame_of(frame, draw);
+        CHECK(number_texts(frame).size() == 1);
+        data.set("spring", true);
+        (void) frame_of(frame, draw);
+        CHECK(number_texts(frame).size() == 2);
+    }
+
     TEST_CASE("property_drawer_registry - speed and travel rows use only the selected joint kind") {
         core::reflect::type_info type = {};
         type.name = "conjure.physics.joint";

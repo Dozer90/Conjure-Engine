@@ -14,6 +14,8 @@ public enum JointKind : byte
 {
     Hinge,
     Slider,
+    Fixed,
+    Distance,
 }
 
 /// <summary>
@@ -54,7 +56,7 @@ public struct JointData : IComponent
 
     public NativeBool Limits;
     public JointDrive Drive;
-    public byte Pad0;
+    public NativeBool Spring;
     public byte Pad1;
     public float MinimumAngle;
     public float MaximumAngle;
@@ -65,6 +67,10 @@ public struct JointData : IComponent
     public float Frequency;
     public float Damping;
     public float MaxForce;
+    public float MinimumLength;
+    public float MaximumLength;
+    public Vector3 OtherAnchor;
+    public Vector3 WorldOffset;
 
     public static JointData Default => new()
     {
@@ -73,6 +79,8 @@ public struct JointData : IComponent
         MinimumAngle = -1.57079633f,
         MaximumAngle = 1.57079633f,
         MaximumTravel = 1.0f,
+        MaximumLength = 1.0f,
+        WorldOffset = Vector3.UnitY,
         Frequency = 2.0f,
         Damping = 0.8f,
     };

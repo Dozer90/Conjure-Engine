@@ -1613,7 +1613,25 @@ namespace conjure::editor::ui {
                 return value["other"].is_null() && !value["toWorld"].as_bool();
             }
             const auto drive = value["drive"].as_string("OFF");
-            const bool slider = value["kind"].as_string("HINGE") == "SLIDER";
+            const auto kind = value["kind"].as_string("HINGE");
+            const bool slider = kind == "SLIDER";
+            const bool distance = kind == "DISTANCE";
+            if (name == "otherAnchor" || name == "worldOffset") {
+                return distance && (value["toWorld"].as_bool() == (name == "worldOffset"));
+            }
+            if (name == "minimumLength" || name == "maximumLength") {
+                return distance;
+            }
+            if (name == "spring") {
+                return distance && value["minimumLength"].as_f32() == value["maximumLength"].as_f32();
+            }
+            if (kind == "FIXED" || distance) {
+                if (name == "frequency" || name == "damping") {
+                    return distance && value["spring"].as_bool();
+                }
+                return name == "anchor" || name == "body" || name == "other" || name == "kind" ||
+                  name == "collideConnected";
+            }
             if (name == "minimumAngle" || name == "maximumAngle") {
                 return !slider && value["limits"].as_bool();
             }

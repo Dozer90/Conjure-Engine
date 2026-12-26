@@ -12,6 +12,8 @@
 #include <Jolt/Physics/Body/Body.h>
 #include <Jolt/Physics/Body/BodyInterface.h>
 #include <Jolt/Physics/Collision/Shape/ScaledShape.h>
+#include <Jolt/Physics/Constraints/DistanceConstraint.h>
+#include <Jolt/Physics/Constraints/FixedConstraint.h>
 #include <Jolt/Physics/Constraints/HingeConstraint.h>
 #include <Jolt/Physics/Constraints/SliderConstraint.h>
 
@@ -77,7 +79,12 @@ namespace {
             const auto rotation = jolt::from_jolt(a.GetRotation());
             const auto undo = glm::conjugate(jolt::from_jolt(b.GetRotation()));
             const auto separation = jolt::from_jolt(a.GetPosition() - b.GetPosition());
-            link.pivot = (undo * (separation + rotation * frame.pivot)) / joint_scale(b);
+            const auto pivot = separation + rotation * frame.pivot;
+            if (link.authored.kind == joint_kind::DISTANCE) {
+                link.pivot = link.authored.toWorld ? pivot + link.authored.worldOffset : link.authored.otherAnchor;
+            } else {
+                link.pivot = (undo * pivot) / joint_scale(b);
+            }
             link.axis = undo * (rotation * frame.axis);
             link.normal = undo * (rotation * frame.normal);
             link.framed = true;
@@ -87,6 +94,34 @@ namespace {
 
     [[nodiscard]] JPH::Vec3 joint_point(const JPH::Body &body, const math::vec3 &point) {
         return jolt::to_jolt(point) - body.GetShape()->GetCenterOfMass();
+    }
+
+    [[nodiscard]] JPH::TwoBodyConstraint *make_weld(joint_record &link, JPH::Body &a, JPH::Body &b) {
+        const auto frame = frame_of(link, a, b);
+        JPH::FixedConstraintSettings weld = {};
+        weld.mSpace = JPH::EConstraintSpace::LocalToBodyCOM;
+        weld.mPoint1 = joint_point(b, joint_scale(b) * link.pivot);
+        weld.mAxisX1 = jolt::to_jolt(link.axis);
+        weld.mAxisY1 = jolt::to_jolt(link.normal);
+        weld.mPoint2 = joint_point(a, frame.pivot);
+        weld.mAxisX2 = jolt::to_jolt(frame.axis);
+        weld.mAxisY2 = jolt::to_jolt(frame.normal);
+        return weld.Create(b, a);
+    }
+
+    [[nodiscard]] JPH::TwoBodyConstraint *make_distance(joint_record &link, JPH::Body &a, JPH::Body &b) {
+        const auto frame = frame_of(link, a, b);
+        JPH::DistanceConstraintSettings tie = {};
+        tie.mSpace = JPH::EConstraintSpace::LocalToBodyCOM;
+        tie.mPoint1 = joint_point(b, joint_scale(b) * link.pivot);
+        tie.mPoint2 = joint_point(a, frame.pivot);
+        tie.mMinDistance = link.authored.minimumLength;
+        tie.mMaxDistance = link.authored.maximumLength;
+        if (link.authored.spring) {
+            tie.mLimitsSpringSettings.mFrequency = link.authored.frequency;
+            tie.mLimitsSpringSettings.mDamping = link.authored.damping;
+        }
+        return tie.Create(b, a);
     }
 
     [[nodiscard]] JPH::TwoBodyConstraint *make_hinge(joint_record &link, JPH::Body &a, JPH::Body &b) {
@@ -182,7 +217,10 @@ bool joint::valid() const noexcept {
       minimumTravel >= -1.0e5f && minimumTravel <= 0.0f && maximumTravel >= 0.0f &&
       maximumTravel <= 1.0e5f && minimumTravel < maximumTravel &&
       std::abs(speed) <= 1.0e4f && std::abs(angularSpeed) <= 1.0e4f &&
-      maxForce >= 0.0f && maxForce <= 1.0e10f && drive <= joint_drive::SPEED && kind <= joint_kind::SLIDER;
+      maxForce >= 0.0f && maxForce <= 1.0e10f && drive <= joint_drive::SPEED && kind <= joint_kind::DISTANCE &&
+      minimumLength >= 0.0f && maximumLength > 0.0f && maximumLength <= 1.0e5f && minimumLength <= maximumLength &&
+      (!spring || minimumLength == maximumLength) &&
+      glm::length(otherAnchor) <= 1.0e5f && glm::length(worldOffset) <= 1.0e5f;
 }
 
 void physics_world::state::track_joint(ecs::entity holder) {
@@ -291,7 +329,8 @@ void physics_world::state::push_joints() {
         if (first != link.first || old != *value) {
             disconnect_joint(link, true);
             if (first != link.first || old.other != value->other || old.toWorld != value->toWorld ||
-              old.kind != value->kind || old.anchor != value->anchor || old.axis != value->axis) {
+              old.kind != value->kind || old.anchor != value->anchor || old.axis != value->axis ||
+              old.otherAnchor != value->otherAnchor || old.worldOffset != value->worldOffset) {
                 link.framed = false;
             }
             link.first = first;
@@ -310,12 +349,27 @@ void physics_world::state::push_joints() {
                 connections->exclude(physicsSystem->GetBodyInterface(), *a, *b, true);
             }
         }
-        const bool slider = value->kind == joint_kind::SLIDER;
-        link.constraint = slider ? make_slider(link, *a, *b) : make_hinge(link, *a, *b);
+        bool powered = false;
+        switch (value->kind) {
+            case joint_kind::HINGE:
+                link.constraint = make_hinge(link, *a, *b);
+                powered = value->drive == joint_drive::SPEED && value->angularSpeed != 0.0f;
+                break;
+            case joint_kind::SLIDER:
+                link.constraint = make_slider(link, *a, *b);
+                powered = value->drive == joint_drive::SPEED && value->speed != 0.0f;
+                break;
+            case joint_kind::FIXED:
+                link.constraint = make_weld(link, *a, *b);
+                break;
+            case joint_kind::DISTANCE:
+                link.constraint = make_distance(link, *a, *b);
+                break;
+        }
         physicsSystem->AddConstraint(link.constraint.GetPtr());
         // A newly powered joint starts even if both bodies were asleep. Do this once,
         // so a motor stalled at a stop can still settle.
-        if (value->drive == joint_drive::SPEED && (slider ? value->speed : value->angularSpeed) != 0.0f) {
+        if (powered) {
             for (auto *body : {a, b}) {
                 if (body->IsDynamic()) {
                     wake_body(body->GetID());
