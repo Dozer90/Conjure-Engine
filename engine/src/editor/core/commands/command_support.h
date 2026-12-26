@@ -557,6 +557,9 @@ namespace conjure::editor::support {
     /// </summary>
     void note_script_project_removal(const std::shared_ptr<asset_edit> &edit, bool removed);
 
+    /// <summary>Folder records retained once by the inverse and its replay.</summary>
+    [[nodiscard]] usize folder_memory(const std::shared_ptr<asset_edit> &edit) noexcept;
+
     /// <summary>
     /// Whether a redo of 'entry', which has just been undone, would miss a file: the undo could not keep one that the
     /// step had brought (undo_payload_store.h), or it was gone by then.

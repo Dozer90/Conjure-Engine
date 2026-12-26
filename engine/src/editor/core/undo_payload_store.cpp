@@ -972,6 +972,43 @@ namespace conjure::editor {
         return core::result<void>::success();
     }
 
+    core::result<void> undo_payload_store::check_folder(std::string_view path) const {
+        if (!available()) {
+            return undo_io_error("no project is open to keep undo files in");
+        }
+        const auto parent = mSession->folder.empty() ? mProject / STATE_FOLDER / UNDO_FOLDER : mSession->folder;
+        return core::vfs::move_native_entry_below(
+          mProject, path_of(path), parent.lexically_relative(mProject) / "check.tmp", core::vfs::native_move::CHECK
+        );
+    }
+
+    core::result<void> undo_payload_store::move_folder(
+      undo_payload &payload,
+      std::string_view path,
+      u64 bytes,
+      bool restore
+    ) {
+        if (payload.mSession != mSession || payload.stored() != restore) {
+            return undo_io_error("the folder no longer has its expected place in undo");
+        }
+        if (!restore) {
+            CONJURE_TRY(check_folder(path));
+            CONJURE_TRY(prepare());
+            note_move(payload);
+        }
+        const auto location = restore ? payload.mFile : file_of(payload);
+        const auto slot = location.lexically_relative(mProject);
+        const auto source = path_of(path);
+        const auto moved = restore ? core::vfs::move_native_entry_below(mProject, slot, source) :
+          core::vfs::move_native_entry_below(mProject, source, slot);
+        if (!moved.has_value()) {
+            return undo_io_error(std::format("cannot move '{}': {}", path, moved.get_error().message()));
+        }
+        payload.mFile = restore ? std::filesystem::path{} : location;
+        payload.mByteSize = restore ? 0 : bytes;
+        return core::status::success();
+    }
+
     core::result<void> undo_payload_store::make_session() {
         CONJURE_TRY(make_state_folder(mProject));
         const std::filesystem::path root = mProject / STATE_FOLDER / UNDO_FOLDER;
