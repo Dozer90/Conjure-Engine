@@ -3734,6 +3734,9 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
 
     TEST_CASE("viewport_panel - refused selection pipelines keep the box and retry the silhouette") {
         selection_pictures test = {};
+        // Create the Scene target and its blit pipeline before injecting the one-shot selection fault.
+        test.frame();
+        REQUIRE(test.panel.pictures_drawn() > 0);
         const std::string sprite = test.add("Decal", "sprite");
         test.editor.context().selection().set(guids_of(sprite));
         testing::log_capture &logs = test.editor.log();
@@ -3755,6 +3758,9 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
 
     TEST_CASE("viewport_panel - the first successful selection retry draws only the box until the next picture") {
         selection_pictures test = {};
+        // Create the Scene target and its blit pipeline before injecting the one-shot selection fault.
+        test.frame();
+        REQUIRE(test.panel.pictures_drawn() > 0);
         const std::string sprite = test.add("Decal", "sprite");
         const ecs::entity entity = test.entity_of(sprite);
         test.editor.context().selection().set(guids_of(sprite));
