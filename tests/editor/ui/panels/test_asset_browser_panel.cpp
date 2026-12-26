@@ -3397,6 +3397,89 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
     }
 
 #if !CONJURE_PLATFORM_WINDOWS
+    TEST_CASE("asset_browser_panel - losing creation rights inside an existing session changes the next question") {
+        editor_test::headless_editor editor = {};
+        const auto root = editor.project_directory();
+        const auto item = root / "assets/box/item";
+        const auto empty = root / "assets/empty";
+        REQUIRE(write_bytes(item, {std::byte{1}}));
+        REQUIRE(std::filesystem::create_directory(empty));
+        (void) editor.create_entity("Keep my history");
+        const auto steps = editor.context().undo().size();
+        REQUIRE(steps > 0);
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        frames(scope, panel, editor, 3);
+        const auto ask = [&](std::string_view name, bool permanent) {
+            const auto row = listed_row(name);
+            REQUIRE(row.has_value());
+            click_asset_menu(editor, panel, scope, *row, asset_browser_panel::DELETE_ITEM);
+            frames(scope, panel, editor, 2);
+            const auto &confirm = CONJURE_REQUIRE_NOT_NULL(record().find("confirm"));
+            CHECK(record().text_of(confirm) == (permanent ? "Delete permanently" : "Delete"));
+            CHECK(label_holds("Undo history will be cleared.") == permanent);
+            CHECK(label_holds("cannot create a folder in") == permanent);
+        };
+        const auto answer = [&](bool confirm) {
+            ImGui::ActivateItemByID(CONJURE_REQUIRE_NOT_NULL(record().find(confirm ? "confirm" : "cancel")).id);
+            frames(scope, panel, editor, 3);
+            CHECK(record().find("confirm") == nullptr);
+        };
+        ask("box", false);
+        answer(false);
+        const auto session = std::filesystem::directory_iterator(root / ".conjure/undo");
+        REQUIRE(session != std::filesystem::directory_iterator());
+        const auto marker = session->path() / "kept";
+        REQUIRE(write_bytes(marker, {}));
+        bool restoreAccess = false;
+        {
+            const editor_test::replace_blocker blocked(marker);
+            if (!blocked.active()) {
+                return;
+            }
+            const auto dry = editor.ok("asset.delete_folder", core::json::object({{"path", "box"}, {"dryRun", true}}));
+            CHECK_FALSE(dry.root()["permanent"].as_bool(true));
+            const auto args = core::json::object({{"path", "box"}, {"expected", dry.root()["expected"]}});
+            CHECK(editor.fail("asset.delete_folder", args) == protocol_error_code::UNDO_TOO_LARGE);
+            ask("box", true);
+            answer(false);
+            CHECK(std::filesystem::exists(item));
+            ask("empty", true);
+            answer(false);
+            REQUIRE(std::filesystem::is_directory(empty));
+            CHECK(std::filesystem::is_empty(empty));
+            CHECK(editor.context().undo().size() == steps);
+            SUBCASE("retry and explicitly delete the nonempty folder") {
+                ask("box", true);
+                answer(true);
+                CHECK_FALSE(std::filesystem::exists(item.parent_path()));
+                CHECK(std::filesystem::is_empty(empty));
+                CHECK(editor.context().undo().size() == 0);
+            }
+            SUBCASE("even the empty folder requires explicit consent") {
+                ask("empty", true);
+                answer(true);
+                CHECK_FALSE(std::filesystem::exists(empty));
+                CHECK(std::filesystem::exists(item));
+                CHECK(editor.context().undo().size() == 0);
+            }
+            SUBCASE("access comes back") {
+                restoreAccess = true;
+            }
+        }
+        CHECK(std::filesystem::exists(marker));
+        if (!restoreAccess) {
+            return;
+        }
+        ask("box", false);
+        answer(true);
+        CHECK_FALSE(std::filesystem::exists(item));
+        CHECK(editor.context().undo().size() == steps + 1);
+        (void) editor.ok("history.undo");
+        CHECK(std::filesystem::exists(item));
+    }
+
     TEST_CASE("asset_browser_panel - a readable undo root refusing new sessions offers permanent deletion once") {
         editor_test::headless_editor editor = {};
         const auto root = editor.project_directory();
