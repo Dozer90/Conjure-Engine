@@ -3,6 +3,7 @@
 #include "editor/core/commands/command_support.h"
 #include "editor/ui/display_text.h"
 #include "editor/ui/panels/asset_placement.h"
+#include "editor/ui/panels/entity_menu.h"
 #include "editor/ui/ui_common.h"
 
 #include "conjure/editor/entity_ref.h"
@@ -61,15 +62,6 @@ namespace conjure::editor::ui {
         constexpr std::string_view UNTITLED = "Untitled";
         constexpr std::string_view UNNAMED = "Entity";
 
-        // The context menu's items, keyed for tests and automation.
-        constexpr std::string_view CREATE_CHILD_ITEM = "create_child";
-        constexpr std::string_view DUPLICATE_ITEM = "duplicate";
-        constexpr std::string_view RENAME_ITEM = "rename";
-        constexpr std::string_view ENABLED_ITEM = "enabled";
-        constexpr std::string_view HIERARCHY_PANEL_FOCUS_ITEM = "focus";
-        constexpr std::string_view MOVE_TO_ROOT_ITEM = "move_to_root";
-        constexpr std::string_view DELETE_ITEM = "delete";
-
         // What the play-mode markers mean, shown while the pointer rests on their columns (editor UX round 2, item 15):
         // the pin, the dot (a change no pin keeps), or a change every pin keeps.
         constexpr std::string_view PINNED_HINT = "Pinned: kept when play stops";
@@ -105,25 +97,6 @@ namespace conjure::editor::ui {
         [[nodiscard]] std::string guid_text(const scene::scene &scene, ecs::entity entity) {
             const std::optional<core::uuid> guid = scene.guid_of(entity);
             return guid.has_value() ? guid->to_string() : std::string("");
-        }
-
-        void hierarchy_panel_destroy_selection(editor_context &context, core::uuid menuTarget = {}) {
-            // Keep the menu's fallback for an empty selection. If a game removed the entire selection, never
-            // redirect the delete to a different entity. One dead guid would also reject a whole mixed selection.
-            selection_set &selection = context.selection();
-            const bool useMenuTarget = selection.empty() && !menuTarget.is_null();
-            selection.rebuild(context.scene());
-            if (selection.empty() && !useMenuTarget) {
-                return;
-            }
-            core::json::document guids = core::json::document::array();
-            for (const core::uuid &guid : selection.guids()) {
-                guids.push_back(guid.to_string());
-            }
-            if (useMenuTarget) {
-                guids.push_back(menuTarget.to_string());
-            }
-            support::fire_command(context, "entity.destroy_many", core::json::object({{"entities", guids}}));
         }
 
         [[nodiscard]] bool has_component(const scene::scene &scene, ecs::entity entity, ecs::component_id id) {
@@ -304,20 +277,8 @@ namespace conjure::editor::ui {
         const core::uuid primary = context.selection().primary();
         const ecs::entity parent = scene.find_guid(primary);
         const bool hasParent = !parent.is_null() && scene.contains(parent);
-        core::json::document args = core::json::object({{"name", "Entity"}});
-        if (hasParent) {
-            args.set("parent", primary.to_string());
-        }
-        const auto created = support::run_command(context, "entity.create", std::move(args));
-        if (hasParent || !created.has_value()) {
-            return;
-        }
-        const auto guid = core::uuid::parse(created.value().root()["guid"].as_string());
-        if (guid.has_value()) {
-            select_row(context, scene.find_guid(*guid), false);
-            // The new root can be below the visible rows. Reveal it as for a selection made outside the tree.
-            mSelectedHere = false;
-        }
+        entity_menu::create(context, hasParent ? primary : core::uuid{});
+        mSelectedHere = false;
     }
 
     void hierarchy_panel::draw_filter() {
@@ -387,7 +348,7 @@ namespace conjure::editor::ui {
             begin_rename(context, scene.find_guid(context.selection().primary()));
         }
         if (keys && deletePressed && !context.selection().empty()) {
-            hierarchy_panel_destroy_selection(context);
+            entity_menu::destroy_selection(context);
         }
         if (events.select.has_value()) {
             apply_select(context, events.select->row, events.select->mode);
@@ -551,53 +512,19 @@ namespace conjure::editor::ui {
         if (!menu.open()) {
             return;
         }
-        scene::scene &scene = context.scene();
+        if (context.moment() != mMenuMoment) {
+            kit::close_current_popup();
+            return;
+        }
         if (mMenuOnScene) {
-            // The scene's row: a new root, its last.
-            if (kit::menu_item(CREATE_CHILD_ITEM, {.label = "Create child"})) {
-                support::fire_command(context, "entity.create", core::json::object({{"name", "Entity"}}));
+            if (kit::menu_item("create_empty", {.label = "Create empty"})) {
+                entity_menu::create(context);
                 mSceneExpanded = true;
             }
             return;
         }
-        const ecs::entity entity = scene.find_guid(mMenuGuid);
-        if (entity.is_null() || !scene.contains(entity)) {
-            // Its entity went while the menu was up (an agent's edit): the menu goes with it.
-            kit::close_current_popup();
-            return;
-        }
-        const std::string guid = mMenuGuid.to_string();
-        if (kit::menu_item(CREATE_CHILD_ITEM, {.label = "Create child"})) {
-            support::fire_command(context, "entity.create", core::json::object({{"name", "Entity"}, {"parent", guid}}));
-            mCache.set_expanded(scene, entity, true);
-        }
-        if (kit::menu_item(DUPLICATE_ITEM, {.label = "Duplicate"})) {
-            support::fire_command(context, "entity.duplicate", core::json::object({{"entity", guid}}));
-        }
-        if (kit::menu_item(RENAME_ITEM, {.label = "Rename", .shortcut = "F2"})) {
-            begin_rename(context, entity);
-        }
-        const bool enabled = scene.is_enabled(entity);
-        if (kit::menu_item(ENABLED_ITEM, {.label = enabled ? "Disable" : "Enable"})) {
-            support::fire_command(
-              context,
-              "entity.set_enabled",
-              core::json::object({{"entity", guid}, {"enabled", !enabled}})
-            );
-        }
-        if (kit::menu_item(HIERARCHY_PANEL_FOCUS_ITEM, {.label = "Focus"})) {
-            support::fire_command(context, "view.focus", core::json::object({{"entity", guid}}));
-        }
-        if (!scene.tree().parent_of(entity).is_null() && kit::menu_item(MOVE_TO_ROOT_ITEM, {.label = "Move to root"})) {
-            support::fire_command(
-              context,
-              "entity.set_parent",
-              core::json::object({{"entity", guid}, {"parent", nullptr}})
-            );
-        }
-        kit::menu_separator();
-        if (kit::menu_item(DELETE_ITEM, {.label = "Delete", .shortcut = "Del"})) {
-            hierarchy_panel_destroy_selection(context, mMenuGuid);
+        if (entity_menu::draw(context, mMenuGuid)) {
+            begin_rename(context, context.scene().find_guid(mMenuGuid));
         }
     }
 
@@ -724,6 +651,7 @@ namespace conjure::editor::ui {
         if (row == kit::NO_VIEW_ROW || (row > 0 && row - 1 >= rows.size())) {
             return;
         }
+        mMenuMoment = context.moment();
         mMenuOnScene = row == 0;
         mMenuAnchor = kit::rect{at, at};
         if (!mMenuOnScene) {

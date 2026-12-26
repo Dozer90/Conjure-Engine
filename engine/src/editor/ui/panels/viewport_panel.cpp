@@ -1709,7 +1709,8 @@ namespace conjure::editor::ui {
             camera.zoom(std::pow(ZOOM_PER_WHEEL_TICK, wheel));
         }
         // F frames the selection unless a text field has the keyboard (an F typed into the inspector is a letter).
-        if (kit::key_pressed(platform::key::F, true) && !kit::text_input_active() && context.has_scene()) {
+        if (!mWorkspaceShortcuts && kit::key_pressed(platform::key::F, true) && !kit::text_input_active() &&
+          !kit::any_modal_open() && context.has_scene()) {
             support::fire_command(context, "view.focus", core::json::document::object());
         }
     }

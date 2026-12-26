@@ -45,6 +45,7 @@
 #include "conjure/editor/ui/imgui_frame_scope.h"
 #include "conjure/editor/ui/panels/asset_browser_panel.h"
 #include "conjure/editor/ui/panels/game_panel.h"
+#include "conjure/editor/ui/panels/hierarchy_panel.h"
 #include "conjure/editor/ui/panels/inspector_panel.h"
 #include "conjure/editor/ui/panels/theme_editor_panel.h"
 #include "conjure/editor/ui/panels/toolbar_panel.h"
@@ -2372,6 +2373,63 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK(editor.context().play().state() == play_state::EDITING);
     }
 
+    TEST_CASE("regression - #436 Hierarchy focus and duplicate shortcuts leave typing alone") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Focus");
+        (void) editor.ok("entity.set_transform", core::json::object({
+          {"entity", guid}, {"position", core::json::array({37, 0, 0})},
+        }));
+        (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({guid})}}));
+        editor_workspace workspace = {};
+        workspace.create_default_panels(editor.context());
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        const auto draw = [&] { draw_frame(editor, workspace, scope); };
+        draw();
+        draw();
+        REQUIRE(workspace.show_panel("hierarchy"));
+        draw();
+        draw();
+        auto &tree = CONJURE_REQUIRE_NOT_NULL(dynamic_cast<hierarchy_panel *>(workspace.find_panel("hierarchy")));
+        ImGuiIO &io = ImGui::GetIO();
+        const auto press = [&](ImGuiKey key) {
+            if (key == ImGuiKey_D) {
+                io.AddKeyEvent(shortcut_modifier(), true);
+            }
+            io.AddKeyEvent(key, true);
+            draw();
+            io.AddKeyEvent(key, false);
+            if (key == ImGuiKey_D) {
+                io.AddKeyEvent(shortcut_modifier(), false);
+            }
+            draw();
+        };
+        const auto target = editor.context().camera().target();
+        const u32 count = editor.scene().world().entity_count();
+        SUBCASE("in the tree") {
+            press(ImGuiKey_F);
+            CHECK(glm::length(editor.context().camera().target() - math::vec3(37.0f, 0.0f, 0.0f)) < 1.0e-4f);
+            press(ImGuiKey_D);
+            CHECK(editor.scene().world().entity_count() == count + 1);
+            REQUIRE(editor.context().selection().size() == 1);
+            const auto copy = editor.context().selection().primary();
+            CHECK(copy.to_string() != guid);
+            press(ImGuiKey_D);
+            CHECK(editor.scene().world().entity_count() == count + 2);
+            CHECK(editor.context().selection().primary() != copy);
+        }
+        SUBCASE("in a rename field") {
+            tree.begin_rename(editor.context(), editor.scene().find_guid(*core::uuid::parse(guid)));
+            draw();
+            draw();
+            REQUIRE(tree.is_renaming());
+            press(ImGuiKey_F);
+            press(ImGuiKey_D);
+            CHECK(editor.context().camera().target() == target);
+            CHECK(editor.scene().world().entity_count() == count);
+        }
+    }
+
     TEST_CASE("regression - #371 a panel dialog keeps global shortcuts out of the scene until the next frame") {
         editor_test::headless_editor editor = {};
         (void) editor.ok("scene.save");
@@ -2404,6 +2462,20 @@ TEST_SUITE("editor/ui/editor_workspace") {
         draw();
         draw();
         panel.mAsk = true;
+        SUBCASE("the dialog owns Duplicate and Focus on its opening and visible frames") {
+            const auto name = guid.to_string();
+            (void) editor.ok("entity.set_transform", core::json::object({
+              {"entity", name}, {"position", core::json::array({37, 0, 0})},
+            }));
+            (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({name})}}));
+            const auto target = editor.context().camera().target();
+            const u32 count = editor.scene().world().entity_count();
+            press(ImGuiKey_D, shortcut_modifier());
+            REQUIRE(panel.mVisible);
+            press(ImGuiKey_F);
+            CHECK(editor.scene().world().entity_count() == count);
+            CHECK(editor.context().camera().target() == target);
+        }
         SUBCASE("the panel opens its question in the frame of F5") {
             press(ImGuiKey_F5);
             REQUIRE(panel.mVisible);

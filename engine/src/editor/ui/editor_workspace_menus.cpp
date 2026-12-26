@@ -3,6 +3,7 @@
 #include "editor/core/script_build.h"
 #include "editor/ui/display_text.h"
 #include "editor/ui/panels/asset_drop.h"
+#include "editor/ui/panels/entity_menu.h"
 #include "editor/ui/project_flow.h"
 #include "editor/ui/ui_common.h"
 #include "editor/ui/ui_forms.h"
@@ -874,6 +875,8 @@ namespace conjure::editor::ui {
         const bool undoPressed = kit::shortcut(key::Z, key_modifier_flags::CONTROL, GLOBAL);
         const bool redoPressed = kit::shortcut(key::Y, key_modifier_flags::CONTROL, GLOBAL);
         const bool savePressed = kit::shortcut(key::S, key_modifier_flags::CONTROL, GLOBAL);
+        const bool duplicatePressed = kit::shortcut(key::D, key_modifier_flags::CONTROL, GLOBAL);
+        const bool focusPressed = kit::shortcut(key::F, key_modifier_flags::NONE, GLOBAL);
         const bool playPressed = kit::shortcut(key::F5, key_modifier_flags::NONE, GLOBAL);
         const bool stopPressed = kit::shortcut(key::F5, key_modifier_flags::SHIFT, GLOBAL);
         // ImGui routes global shortcuts through modal popups. A panel's question owns its opening frame too.
@@ -899,6 +902,14 @@ namespace conjure::editor::ui {
         }
         if (redoPressed && context.undo().can_redo() && !undoFrozen) {
             fire_menu_item(context, REDO_ITEM);
+        }
+        if (hasScene && !kit::text_input_active()) {
+            if (duplicatePressed) {
+                entity_menu::duplicate(context);
+            }
+            if (focusPressed) {
+                fire_menu_item(context, FOCUS_ITEM);
+            }
         }
         if (savePressed && hasScene) {
             request_save_scene(context);
@@ -1175,8 +1186,8 @@ namespace conjure::editor::ui {
             core::json::document args = core::json::object({{"name", "Entity"}, {"parent", primary}});
             support::fire_command(context, "entity.create", std::move(args));
         }
-        if (item("Duplicate", {}, hasScene && !primary.empty())) {
-            support::fire_command(context, "entity.duplicate", core::json::object({{"entity", primary}}));
+        if (item("Duplicate", "Ctrl+D", selected)) {
+            entity_menu::duplicate(context);
         }
         if (item("Delete", "Del", selected)) {
             destroy_selection(context);
@@ -1186,7 +1197,7 @@ namespace conjure::editor::ui {
         draw_entity_script_items(context);
         kit::menu_separator();
         // view.focus without an entity frames the selection, or the whole scene when nothing is selected.
-        if (item("Focus", {}, hasScene)) {
+        if (item("Focus", "F", hasScene)) {
             fire_menu_item(context, FOCUS_ITEM);
         }
     }

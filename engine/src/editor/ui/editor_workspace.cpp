@@ -156,6 +156,10 @@ namespace conjure::editor::ui {
             return false;
         }
         instance.panel->set_registry_name(name);
+        if (auto *viewport = dynamic_cast<viewport_panel *>(instance.panel.get())) {
+            // The workspace can guard F across all panels, including dialogs opened after the Scene panel drew.
+            viewport->mWorkspaceShortcuts = true;
+        }
         instance.panel->set_open(true);
         instance.lastOpen = true;
         // draw() walks the instances by index, so appending here while a panel draws is safe.

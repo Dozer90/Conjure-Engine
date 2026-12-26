@@ -54,8 +54,8 @@
 // first draw whose display is not degenerate; until then nothing is saved. Window > Reset layout and
 // editor.layout.reset rebuild that default.
 //
-// The global shortcuts (Ctrl+Z, Ctrl+Y, Ctrl+S, F5, Shift+F5) are handled here, so they work whichever panels are open;
-// they wait while any modal dialog is up. What stops a running project.export (opening or creating a
+// The global shortcuts (Ctrl+Z, Ctrl+Y, Ctrl+S, Ctrl+D, F, F5, Shift+F5) wait while any modal dialog is up.
+// Duplicate and Focus also wait during text input. What stops a running project.export (opening or creating a
 // project, Quit, closing the window) asks about that first: "An export is running. Stop it?". Opening a project,
 // opening a scene, New scene, Quit and closing the window (request_close) ask first while the scene has unsaved changes
 // (Save, Discard, Cancel): "The scene '<path>' has unsaved changes. Do you wish to save before <action>?", where

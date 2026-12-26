@@ -725,8 +725,11 @@ The shell after editor UX round 2 (2026-12-09):
   ruled grips in their headers, and the Console and AI session columns by the rules between them, all in line2.
 - Console Auto-scroll uses the kit's following list. It keeps the newest row visible as the panel grows or
   returns from a hidden tab. Scrolling up pauses it until the reader returns to the bottom.
-- Hierarchy Add creates a child of the live primary selection. Without one it creates and selects a root, including
-  when a game destroyed the selected entity during Play. Both Delete actions skip missing members of the selection.
+- Hierarchy Add selects the child it creates under the live primary selection, or a new root if there is
+  no live primary. Both Delete actions skip missing members of the selection. The row menu and Ctrl+D
+  duplicate topmost selected subtrees in hierarchy order and select the copies. Create > Parent inserts
+  at the first such row and centres on the roots. It checks every world matrix for a representable local
+  transform before grouping in one history step. Ctrl+D and F use the workspace's text and dialog guards.
   Play rows show a pin and a changed dot in fixed columns at the right. The dot hides once every change of
   the entity is pinned (`persist_covers`, the per-member places of `play_edit_log`).
 - Persist panel (`persist_panel`): replaces the pill. A pin that adds an entry (`play_controller::pins_added`) brings

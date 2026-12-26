@@ -77,6 +77,8 @@ namespace conjure::editor::ui {
     class viewport_outlines;
 
     class CONJURE_API viewport_panel final : public editor_panel {
+        friend class editor_workspace;
+
         public:
             // The kit keys of the panel's widgets (the frame record and the tests find them by these).
             static constexpr std::string_view STRIP_KEY = "options";
@@ -145,6 +147,7 @@ namespace conjure::editor::ui {
             u32 mCollidersDrawn = 0;            // collision shapes the last frame drew
             bool mBoundsPartial = false;        // the last frame's Bounds left entities out (overlay_walk::complete)
             bool mCollidersPartial = false;     // the last frame's Physics left shapes out
+            bool mWorkspaceShortcuts = false;
             camera_drag mCameraDrag = camera_drag::NONE;    // pressed over the picture, held until released
             std::optional<math::vec3> mCursorPoint = std::nullopt;     // the world point under the pointer, last frame
             // The camera frame's label and the rectangle around the frame, written where the frame is drawn (under the

@@ -21,6 +21,9 @@
 #include "conjure/core/string_id.h"
 #include "conjure/core/uuid.h"
 #include "conjure/core/vfs/file_system.h"
+#include "conjure/ecs/world.h"
+#include "conjure/editor/command_registry.h"
+#include "conjure/editor/event_broadcaster.h"
 #include "conjure/editor/kit/kit_context.h"
 #include "conjure/editor/kit/record.h"
 #include "conjure/editor/kit/views.h"
@@ -428,7 +431,10 @@ TEST_SUITE("editor/ui/panels/hierarchy_panel") {
         ImGui::ActivateItemByID(addId);
         frames(editor, panel, scope, 2);
         CHECK(editor.context().world().entity_count() == before + 1);
-        CHECK(editor.scene().tree().children_of(entity_of(editor, parent)).size() == 1);
+        const auto children = editor.scene().tree().children_of(entity_of(editor, parent));
+        REQUIRE(children.size() == 1);
+        CHECK(editor.context().selection().contains(children.front()));
+        REQUIRE(panel.cache().find_row(children.front()).has_value());
 
         // Without a selection, at the root.
         (void) editor.ok("selection.clear");
@@ -437,6 +443,7 @@ TEST_SUITE("editor/ui/panels/hierarchy_panel") {
         frames(editor, panel, scope, 2);
         CHECK(editor.context().world().entity_count() == before + 2);
         CHECK(editor.scene().roots().size() == roots + 1);
+        CHECK(editor.context().selection().contains(editor.scene().roots().back().entity));
     }
 
     TEST_CASE("regression - #282 Hierarchy Add selects a new root when the parent disappears during Play") {
@@ -1596,6 +1603,421 @@ TEST_SUITE("editor/ui/panels/hierarchy_panel") {
         CHECK(editor.log().count(core::log_level::WARN) == warnings);
     }
 
+    TEST_CASE("regression - #436 Parent preserves poses and order across branches in one step") {
+        editor_test::headless_editor editor = {};
+        const std::string first = editor.create_entity("First");
+        const std::string before = editor.create_entity("Before", first);
+        const std::string a = editor.create_entity("A", first);
+        const std::string leaf = editor.create_entity("Leaf", a);
+        const std::string after = editor.create_entity("After", first);
+        const std::string second = editor.create_entity("Second");
+        const std::string b = editor.create_entity("B", second);
+        (void) editor.ok("entity.set_transform", core::json::object({
+          {"entity", first}, {"position", core::json::array({10, 0, 0})},
+          {"rotation", core::json::array({0, 1, 0, 0})}, {"scale", core::json::array({2, 3, 4})},
+        }));
+        (void) editor.ok("entity.set_transform", core::json::object({
+          {"entity", a}, {"position", core::json::array({1, 2, 0})},
+        }));
+        (void) editor.ok("entity.set_transform", core::json::object({
+          {"entity", second}, {"position", core::json::array({4, 0, 8})}, {"scale", core::json::array({3, 2, 1})},
+        }));
+        bool refuse = false;
+        bool playing = false;
+        SUBCASE("edit and replay") {
+            CHECK_FALSE(editor.context().undo().frozen());
+        }
+        SUBCASE("temporary while playing") {
+            (void) editor.ok("play.start");
+            playing = true;
+        }
+        SUBCASE("crossing a rotated unequal scale would require shear") {
+            (void) editor.ok("entity.set_transform", core::json::object({
+              {"entity", b}, {"rotation", core::json::array({0, 0, 0.38268343, 0.92387953})},
+            }));
+            refuse = true;
+        }
+        const auto id = [&](const std::string &guid) { return entity_of(editor, guid); };
+        const auto local = [&](ecs::entity entity) {
+            const auto value = editor.scene().local_transform_of(entity);
+            REQUIRE(value.has_value());
+            return value->to_matrix();
+        };
+        const auto oldA = local(id(first)) * local(id(a));
+        const auto oldB = local(id(second)) * local(id(b));
+        (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({b, leaf, a})}}));
+        hierarchy_panel panel = {};
+        panel.cache().set_expanded(editor.scene(), id(first), true);
+        imgui_frame_scope scope(math::vec2(1280.0f, 2000.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        const auto &tree = editor.scene().tree();
+        const auto check_original = [&] {
+            const auto children = tree.children_of(id(first));
+            REQUIRE(children.size() == 3);
+            CHECK(children[0] == id(before));
+            CHECK(children[1] == id(a));
+            CHECK(children[2] == id(after));
+            CHECK(tree.parent_of(id(b)) == id(second));
+            CHECK(tree.parent_of(id(leaf)) == id(a));
+            CHECK(local(id(first)) * local(id(a)) == oldA);
+            CHECK(local(id(second)) * local(id(b)) == oldB);
+        };
+        const usize undo = editor.context().undo().size();
+        const testing::log_capture logs;
+        right_click(editor, panel, scope, row_point("A"));
+        choose(editor, panel, scope, "create");
+        choose(editor, panel, scope, "create_parent");
+        if (refuse) {
+            check_original();
+            CHECK(editor.context().selection().size() == 3);
+            CHECK(editor.context().undo().size() == undo);
+            CHECK(logs.contains(core::log_level::WARN, "world pose"));
+            return;
+        }
+        REQUIRE(editor.context().selection().size() == 1);
+        const core::uuid parent = editor.context().selection().primary();
+        const auto check_group = [&] {
+            const ecs::entity group = editor.scene().find_guid(parent);
+            REQUIRE_FALSE(group.is_null());
+            const auto siblings = tree.children_of(id(first));
+            REQUIRE(siblings.size() == 3);
+            CHECK(siblings[0] == id(before));
+            CHECK(siblings[1] == group);
+            CHECK(siblings[2] == id(after));
+            const auto children = tree.children_of(group);
+            REQUIRE(children.size() == 2);
+            CHECK(children[0] == id(a));
+            CHECK(children[1] == id(b));
+            CHECK(tree.parent_of(id(leaf)) == id(a));
+            const auto world = local(id(first)) * local(group);
+            CHECK(glm::length(math::vec3(world[3]) - math::vec3(6.0f, 3.0f, 4.0f)) < 1.0e-4f);
+            for (int column = 0; column < 4; ++column) {
+                CHECK(glm::length((world * local(id(a)))[column] - oldA[column]) < 1.0e-4f);
+                CHECK(glm::length((world * local(id(b)))[column] - oldB[column]) < 1.0e-4f);
+            }
+        };
+        check_group();
+        if (playing) {
+            CHECK(editor.context().undo().size() == undo);
+            (void) editor.ok("play.stop");
+            CHECK(editor.scene().find_guid(parent).is_null());
+            CHECK(editor.scene().tree().parent_of(id(b)) == id(second));
+            return;
+        }
+        REQUIRE(editor.context().undo().size() == undo + 1);
+        (void) editor.ok("history.undo");
+        CHECK(editor.scene().find_guid(parent).is_null());
+        check_original();
+        (void) editor.ok("history.redo");
+        check_group();
+    }
+
+    TEST_CASE("regression - #436 Parent occupies the selected root and leaves its child at the origin") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Unit");
+        (void) editor.ok("entity.set_transform", core::json::object({
+          {"entity", guid}, {"position", core::json::array({7, -8, 9})}, {"scale", core::json::array({4, 2, 1})},
+        }));
+        hierarchy_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 2000.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        right_click(editor, panel, scope, row_point("Unit"));
+        choose(editor, panel, scope, "create");
+        choose(editor, panel, scope, "create_parent");
+        REQUIRE(editor.scene().roots().size() == 1);
+        const auto root = editor.scene().roots().front().entity;
+        const auto child = entity_of(editor, guid);
+        CHECK(editor.context().selection().contains(root));
+        CHECK(editor.scene().tree().parent_of(child) == root);
+        const auto group = editor.scene().local_transform_of(root);
+        const auto local = editor.scene().local_transform_of(child);
+        REQUIRE(group.has_value());
+        REQUIRE(local.has_value());
+        CHECK(group->position == math::vec3(7.0f, -8.0f, 9.0f));
+        CHECK(local->position == math::vec3(0.0f));
+        CHECK(local->scale == math::vec3(4.0f, 2.0f, 1.0f));
+    }
+
+    TEST_CASE("regression - #436 Parent checks the stored rotation and leaves no partial history") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Child");
+        const auto child = entity_of(editor, guid);
+        math::transform pose = {};
+        pose.position = math::vec3(2.0f, 1.0f, 3.0f);
+        bool budget = false;
+        SUBCASE("a loaded non-unit quaternion would change the pose when stored by the command") {
+            pose.rotation = math::quat(2.0f, 0.0f, 1.0f, 0.0f);
+        }
+        SUBCASE("the history entry would be too large") {
+            budget = true;
+            editor.context().undo().set_size_limit(64);
+        }
+        CONJURE_REQUIRE_OK(editor.scene().set_local_transform(child, pose));
+        select(editor, guid);
+        hierarchy_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 2000.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        const usize history = editor.context().undo().size();
+        const u64 revision = editor.context().revision();
+        const testing::log_capture logs;
+        right_click(editor, panel, scope, row_point("Child"));
+        choose(editor, panel, scope, "create");
+        choose(editor, panel, scope, "create_parent");
+        REQUIRE(editor.scene().roots().size() == 1);
+        CHECK(editor.scene().roots().front().entity == child);
+        CHECK(editor.scene().world().entity_count() == 1);
+        const auto kept = editor.scene().local_transform_of(child);
+        REQUIRE(kept.has_value());
+        CHECK(kept->rotation == pose.rotation);
+        CHECK(kept->position == pose.position);
+        CHECK(editor.context().selection().primary().to_string() == guid);
+        CHECK(editor.context().undo().size() == history);
+        if (budget) {
+            CHECK(logs.contains(core::log_level::WARN, "too large to undo"));
+        } else {
+            CHECK(editor.context().revision() == revision);
+            CHECK(logs.contains(core::log_level::WARN, "world pose"));
+        }
+    }
+
+    TEST_CASE("regression - #436 Parent uses the propagated worlds when large translations cancel") {
+        editor_test::headless_editor editor = {};
+        const auto create_at = [&](const char *name, f32 x, const std::string &parent = {}) {
+            const auto guid = editor.create_entity(name, parent);
+            math::transform local = {};
+            local.position.x = x;
+            CONJURE_REQUIRE_OK(editor.scene().set_local_transform(entity_of(editor, guid), local));
+            return guid;
+        };
+        // A * (B * C) loses C's unit of translation. Propagation computes (A * B) * C.
+        const auto chain = [&] {
+            const auto a = create_at("A", -33554432.0f);
+            const auto b = create_at("B", 33554432.0f, a);
+            return create_at("C", 1.0f, b);
+        };
+        std::string other = {};
+        std::string c = {};
+        SUBCASE("the chain supplies the old world of a root moving between branches") {
+            other = create_at("Other", 4.0f);
+            c = chain();
+        }
+        SUBCASE("the chain supplies the basis of the group") {
+            c = chain();
+            other = create_at("Other", 4.0f);
+        }
+        const auto child = create_at("Child", 0.0f, c);
+        const auto world_x = [&](ecs::entity entity) {
+            const ecs::world &world = editor.scene().world();
+            const auto *position = world.get<scene::world_transform>(entity);
+            REQUIRE(position != nullptr);
+            return position->matrix[3].x;
+        };
+        const auto check_positions = [&] {
+            editor.pump(1);
+            CHECK(world_x(entity_of(editor, child)) == 1.0f);
+            CHECK(world_x(entity_of(editor, other)) == 4.0f);
+        };
+        check_positions();
+        (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({other, child})}}));
+        hierarchy_panel panel = {};
+        panel.cache().reveal(editor.scene(), entity_of(editor, child));
+        imgui_frame_scope scope(math::vec2(1280.0f, 2000.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        right_click(editor, panel, scope, row_point("Child"));
+        choose(editor, panel, scope, "create");
+        choose(editor, panel, scope, "create_parent");
+        REQUIRE(editor.context().selection().size() == 1);
+        const auto guid = editor.context().selection().primary();
+        const auto check_group = [&] {
+            check_positions();
+            const auto group = editor.scene().find_guid(guid);
+            REQUIRE_FALSE(group.is_null());
+            CHECK(world_x(group) == 2.5f);
+            CHECK(editor.scene().tree().parent_of(entity_of(editor, child)) == group);
+            CHECK(editor.scene().tree().parent_of(entity_of(editor, other)) == group);
+        };
+        check_group();
+        (void) editor.ok("history.undo");
+        check_positions();
+        CHECK(editor.scene().find_guid(guid).is_null());
+        CHECK(editor.scene().tree().parent_of(entity_of(editor, child)) == entity_of(editor, c));
+        CHECK(editor.scene().tree().parent_of(entity_of(editor, other)).is_null());
+        (void) editor.ok("history.redo");
+        check_group();
+    }
+
+    TEST_CASE("regression - #436 a late Duplicate refusal restores the scene and leaves Redo usable") {
+        editor_test::headless_editor editor = {};
+        const auto first = editor.create_entity("First");
+        const auto other = editor.create_entity("Other");
+        bool late = false;
+        bool stuck = false;
+        bool dirty = false;
+        SUBCASE("both fit alone but together exceed the budget in a saved scene") {
+            dirty = false;
+        }
+        SUBCASE("both fit alone but together exceed the budget in a dirty scene") {
+            dirty = true;
+        }
+        SUBCASE("the second subtree alone exceeds the budget in a saved scene") {
+            late = true;
+        }
+        SUBCASE("the second subtree alone exceeds the budget in a dirty scene") {
+            late = true;
+            dirty = true;
+        }
+        SUBCASE("the dispatcher could not take back the second copy") {
+            late = true;
+            stuck = true;
+        }
+        if (late) {
+            for (int index = 0; index < 6; ++index) {
+                (void) editor.create_entity("Leaf", other);
+            }
+        }
+        auto &context = editor.context();
+        auto &history = context.undo();
+        // Measure a real copy, so that the budget lies between one and two equal-sized copies.
+        (void) editor.ok("entity.duplicate", core::json::object({{"entity", first}}));
+        REQUIRE(history.can_undo());
+        const usize one = undo_stack::measure(*history.entries().back());
+        (void) editor.ok("history.undo");
+        (void) editor.ok("history.clear");
+        history.set_size_limit(one + one / 2);
+        (void) editor.ok("entity.rename", core::json::object({{"entity", first}, {"name", "Changed"}}));
+        (void) editor.ok("history.undo");
+        if (!dirty) {
+            (void) editor.ok("scene.save");
+        }
+        REQUIRE(context.scene_dirty() == dirty);
+        REQUIRE(history.size() == 1);
+        REQUIRE(history.can_redo());
+        const u64 historyRevision = history.revision();
+        (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({other, first})}}));
+        hierarchy_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 2000.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        const auto count = editor.scene().world().entity_count();
+        u64 observedRevision = 0;
+        bool observedDirty = !dirty;
+        usize observedRoots = 0;
+        const u32 client = context.events().register_client([&](const protocol_event &event) {
+            if (event.name == "scene.changed") {
+                observedRevision = event.data.root()["revision"].as_u64();
+                observedDirty = context.scene_dirty();
+                observedRoots = editor.scene().roots().size();
+            }
+        });
+        const u64 revision = context.revision();
+        testing::log_capture logs;
+        if (stuck) {
+            REQUIRE(context.registry().remove("entity.destroy_many"));
+            logs.allow_errors();
+            editor.log().allow_errors();
+        }
+        right_click(editor, panel, scope, row_point("First"));
+        choose(editor, panel, scope, "duplicate");
+        context.events().unregister_client(client);
+        CHECK(context.revision() > revision);
+        CHECK(observedRevision == context.revision());
+        if (stuck) {
+            CHECK(logs.contains(core::log_level::ERR, "after an unrecorded change"));
+            CHECK(observedDirty);
+            CHECK(context.scene_dirty());
+            CHECK(observedRoots == editor.scene().roots().size());
+            CHECK(observedRoots == 4);
+            return;
+        }
+        CHECK(logs.contains(core::log_level::WARN, late ? "too large to undo" : "Undo budget"));
+        CHECK(observedDirty == dirty);
+        CHECK(observedRoots == 2);
+        CHECK(context.scene_dirty() == dirty);
+        CHECK(editor.scene().world().entity_count() == count);
+        const auto roots = editor.scene().roots();
+        REQUIRE(roots.size() == 2);
+        CHECK(roots[0].entity == entity_of(editor, first));
+        CHECK(roots[1].entity == entity_of(editor, other));
+        REQUIRE(context.selection().size() == 2);
+        CHECK(context.selection().contains(entity_of(editor, other)));
+        CHECK(context.selection().primary().to_string() == first);
+        CHECK(history.revision() == historyRevision);
+        CHECK(history.size() == 1);
+        CHECK(history.cursor() == 0);
+        REQUIRE(history.can_redo());
+        (void) editor.ok("history.redo");
+        CHECK(editor.scene().name_of(entity_of(editor, first)).view() == "Changed");
+    }
+
+    TEST_CASE("regression - #436 a refused Parent restores the saved mark only if the inverse succeeds") {
+        editor_test::headless_editor editor = {};
+        const auto guid = editor.create_entity("Child");
+        select(editor, guid);
+        (void) editor.ok("scene.save");
+        auto &context = editor.context();
+        REQUIRE_FALSE(context.scene_dirty());
+        const u64 historyRevision = context.undo().revision();
+        REQUIRE(context.registry().remove("entity.set_parent"));
+        testing::log_capture logs;
+        bool stuck = false;
+        SUBCASE("the empty parent is taken back") {
+            CHECK(context.registry().find("entity.destroy") != nullptr);
+        }
+        SUBCASE("the inverse is unavailable") {
+            REQUIRE(context.registry().remove("entity.destroy"));
+            stuck = true;
+            logs.allow_errors();
+            editor.log().allow_errors();
+        }
+        hierarchy_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 2000.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        right_click(editor, panel, scope, row_point("Child"));
+        choose(editor, panel, scope, "create");
+        choose(editor, panel, scope, "create_parent");
+        CHECK(context.scene_dirty() == stuck);
+        CHECK(editor.scene().roots().size() == (stuck ? 2u : 1u));
+        CHECK(editor.scene().tree().parent_of(entity_of(editor, guid)).is_null());
+        CHECK(context.selection().primary().to_string() == guid);
+        CHECK(context.undo().revision() == historyRevision);
+        CHECK(logs.contains(core::log_level::ERR, "Could not roll back") == stuck);
+    }
+
+    TEST_CASE("regression - #436 Duplicate selects each topmost copy once in tree order") {
+        editor_test::headless_editor editor = {};
+        const auto a = editor.create_entity("First");
+        const auto child = editor.create_entity("Nested", a);
+        const auto b = editor.create_entity("Last");
+        (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({b, child, a})}}));
+        hierarchy_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 2000.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        const usize undo = editor.context().undo().size();
+        right_click(editor, panel, scope, row_point("First"));
+        choose(editor, panel, scope, "duplicate");
+        REQUIRE(editor.context().undo().size() == undo + 1);
+        CHECK(editor.scene().world().entity_count() == 6);
+        const auto &selection = editor.context().selection();
+        REQUIRE(selection.size() == 2);
+        CHECK_FALSE(selection.contains(entity_of(editor, a)));
+        CHECK_FALSE(selection.contains(entity_of(editor, b)));
+        for (const auto &guid : selection.guids()) {
+            if (guid != selection.primary()) {
+                const auto copy = editor.scene().find_guid(guid);
+                CHECK(editor.scene().tree().children_of(copy).size() == 1);
+            }
+        }
+        CHECK(editor.scene().tree().children_of(editor.scene().find_guid(selection.primary())).empty());
+        (void) editor.ok("history.undo");
+        CHECK(editor.scene().world().entity_count() == 3);
+    }
+
     TEST_CASE("hierarchy_panel - the context menu acts on its row in sentence case, each item one command") {
         editor_test::headless_editor editor = {};
         const std::string root = editor.create_entity("Root");
@@ -1611,8 +2033,12 @@ TEST_SUITE("editor/ui/panels/hierarchy_panel") {
         // A right click on a row the selection does not hold selects it and opens the menu there.
         right_click(editor, panel, scope, row_point("Child"));
         CHECK(editor.context().selection().primary().to_string() == child);
-        const std::array<std::string_view, 7> labels = {
-            "Create child", "Duplicate", "Rename", "Disable", "Focus", "Move to root", "Delete",
+        const auto &create = CONJURE_REQUIRE_NOT_NULL(record().find("create"));
+        CHECK(create.kind == kit::widget_kind::MENU);
+        CHECK(record().text_of(create) == "Create");
+        CHECK(record().find("enabled") == nullptr);
+        const std::array<std::string_view, 5> labels = {
+            "Duplicate", "Rename", "Focus", "Move to root", "Delete",
         };
         for (const std::string_view label : labels) {
             CAPTURE(label);
@@ -1623,16 +2049,14 @@ TEST_SUITE("editor/ui/panels/hierarchy_panel") {
             }
             CHECK(found);
         }
+        choose(editor, panel, scope, "create");
+        CHECK(record().text_of(CONJURE_REQUIRE_NOT_NULL(record().find("create_parent"))) == "Parent");
+        CHECK(record().text_of(CONJURE_REQUIRE_NOT_NULL(record().find("create_child"))) == "Child");
         choose(editor, panel, scope, "create_child");
-        CHECK(editor.scene().tree().children_of(entity_of(editor, child)).size() == 1);
+        const auto children = editor.scene().tree().children_of(entity_of(editor, child));
+        REQUIRE(children.size() == 1);
+        CHECK(editor.context().selection().contains(children.front()));
         CHECK(panel.cache().is_expanded(editor.scene(), entity_of(editor, child)));
-
-        right_click(editor, panel, scope, row_point("Child"));
-        choose(editor, panel, scope, "enabled");
-        CHECK_FALSE(editor.scene().is_enabled(entity_of(editor, child)));
-        right_click(editor, panel, scope, row_point("Child"));
-        CHECK(record().text_of(*record().find("enabled")) == "Enable");
-        choose(editor, panel, scope, "enabled");
         CHECK(editor.scene().is_enabled(entity_of(editor, child)));
 
         right_click(editor, panel, scope, row_point("Child"));
@@ -1662,13 +2086,14 @@ TEST_SUITE("editor/ui/panels/hierarchy_panel") {
         CHECK(entity_of(editor, other).is_null());
         CHECK(editor.log().count(core::log_level::WARN) == warnings);
 
-        // On the scene's row the menu offers Create child alone, which makes a root.
+        // On the scene's row the menu offers Create empty alone, which makes a root.
         const std::string sceneName(editor.scene().name().empty() ? "Untitled" : editor.scene().name());
         const usize rootsBefore = editor.scene().roots().size();
         right_click(editor, panel, scope, row_point(sceneName));
         CHECK(record().find("duplicate") == nullptr);
-        choose(editor, panel, scope, "create_child");
+        choose(editor, panel, scope, "create_empty");
         CHECK(editor.scene().roots().size() == rootsBefore + 1);
+        CHECK(editor.context().selection().contains(editor.scene().roots().back().entity));
     }
 
     TEST_CASE("hierarchy_panel - the keyboard moves the selection, Shift extends it, Delete destroys it") {
@@ -2249,7 +2674,7 @@ TEST_SUITE("editor/ui/panels/hierarchy_panel") {
         frames(editor, panel, scope, 2);
         // A row under the pointer and the context menu open over it.
         right_click(editor, panel, scope, row_point("Asleep"));
-        REQUIRE(record().find("create_child") != nullptr);
+        REQUIRE(record().find("create") != nullptr);
         kit_test::kit_probe_scope probe;
         for (const std::string_view name : kit_test::builtin_theme_names()) {
             editor.context().user_settings().activeTheme = std::string(name);
