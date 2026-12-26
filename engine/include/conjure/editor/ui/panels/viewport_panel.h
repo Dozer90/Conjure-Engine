@@ -151,6 +151,7 @@ namespace conjure::editor::ui {
             bool mCollidersPartial = false;     // the last frame's Physics left shapes out
             bool mExposureSaveWarned = false;
             bool mWorkspaceShortcuts = false;
+            bool mSceneKeys = false;           // this draw gave the workspace F2 and Del for the Scene
             std::optional<math::vec2> mRightPress = std::nullopt;
             scene_moment mMenuMoment = {};
             core::uuid mMenuTarget = {};

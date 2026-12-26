@@ -755,6 +755,7 @@ namespace conjure::editor::ui {
     }
 
     void viewport_panel::update(editor_context &context) {
+        mSceneKeys = false;
         mShown = mDrawnSinceUpdate;
         mDrawnSinceUpdate = false;
         if (!mShown && mGizmo.is_dragging()) {
@@ -842,6 +843,7 @@ namespace conjure::editor::ui {
             ++mPicturesDrawn;
         }
         // Under the gizmo: the game camera's frame and the selection's outlines, a box's while one is drawn.
+        const bool dragging = mBox != nullptr || mGizmo.is_dragging();
         const std::optional<math::vec2> click = update_box(context, picture);
         draw_scene_marks(context, picture);
         // The picture was queued with the old selection. Pick after its marks, as the other tools do, so
@@ -899,6 +901,9 @@ namespace conjure::editor::ui {
         draw_box(picture);
 
         draw_overlays(context, picture, hovered);
+        // The workspace checks dialogs after every panel has drawn. A drag owns its release frame too.
+        mSceneKeys = kit::window_focused() && !dragging && !mGizmo.is_dragging() && mBox == nullptr &&
+          !menuWasOpen && !kit::any_popup_open();
 
         if (const auto asset = dragged_asset(); asset.has_value() && mouse.has_value() && picture.contains(*mouse)) {
             const kit::painter outline = kit::painter::window();
@@ -1730,6 +1735,8 @@ namespace conjure::editor::ui {
                     context.selection().rebuild(context.scene());
                 }
                 mMenuAnchor = kit::rect{*click, *click};
+                // A handle skipped the input surface. Return the keyboard here after dismissal, never to Assets.
+                kit::focus_window();
                 kit::open_popup(MENU);
             }
         }

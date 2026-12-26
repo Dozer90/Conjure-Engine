@@ -2477,6 +2477,193 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK(editor.context().play().state() == play_state::EDITING);
     }
 
+    TEST_CASE("regression - #436 Game owns Ctrl+D and F only while it takes the keyboard") {
+        editor_test::headless_editor editor = {};
+        const auto guid = editor.create_entity("Player");
+        (void) editor.ok("entity.set_transform", core::json::object({
+          {"entity", guid}, {"position", core::json::array({37, 0, 0})},
+        }));
+        (void) editor.ok("play.start");
+        select_only(editor, guid);
+        editor.pump(2);
+        editor_workspace workspace = {};
+        workspace.create_default_panels(editor.context());
+        imgui_frame_scope scope(math::vec2(1600.0f, 1000.0f));
+        editor_test::ui_kit uiKit;
+        const auto draw = [&] { draw_frame(editor, workspace, scope); };
+        const auto shortcuts = [&] {
+            press_key(editor, workspace, scope, ImGuiKey_F);
+            ImGui::GetIO().AddKeyEvent(shortcut_modifier(), true);
+            press_key(editor, workspace, scope, ImGuiKey_D);
+            ImGui::GetIO().AddKeyEvent(shortcut_modifier(), false);
+            draw();
+        };
+        draw();
+        draw();
+        REQUIRE(workspace.show_panel("game"));
+        draw();
+        draw();
+        auto &game = CONJURE_REQUIRE_NOT_NULL(dynamic_cast<game_panel *>(workspace.find_panel("game")));
+        REQUIRE(game.routes_keyboard_to_game());
+        const auto target = editor.context().camera().target();
+        const auto count = editor.scene().world().entity_count();
+        shortcuts();
+        CHECK(editor.context().camera().target() == target);
+        CHECK(editor.scene().world().entity_count() == count);
+        CHECK(editor.context().selection().primary().to_string() == guid);
+        SUBCASE("paused in Game") {
+            (void) editor.ok("play.pause");
+        }
+        SUBCASE("another panel in front during Play") {
+            REQUIRE(workspace.show_panel("viewport"));
+        }
+        draw();
+        draw();
+        shortcuts();
+        CHECK(glm::length(editor.context().camera().target() - math::vec3(37.0f, 0.0f, 0.0f)) < 1.0e-4f);
+        CHECK(editor.scene().world().entity_count() == count + 1);
+        (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("regression - #437 Scene shortcuts after a handle menu leave the selected file alone") {
+        editor_test::headless_editor editor = {};
+        const auto guid = editor.create_entity("Target");
+        (void) editor.ok("component.add", core::json::object({
+          {"entity", guid}, {"type", "sprite"}, {"value", core::json::object({{"size", core::json::array({4, 4})}})},
+        }));
+        (void) editor.ok("view.set_camera", core::json::object({
+          {"position", core::json::array({0, 0, 10})}, {"target", core::json::array({0, 0, 0})},
+        }));
+        (void) editor.ok("asset.create_material", core::json::object({{"path", "stone.cmat"}}));
+        editor.context().user_settings().assetsView = assets_view::LIST;
+        select_only(editor, guid);
+        editor.pump(2);
+        editor_workspace workspace = {};
+        workspace.create_default_panels(editor.context());
+        imgui_frame_scope scope(math::vec2(1600.0f, 1000.0f));
+        editor_test::ui_kit uiKit;
+        const auto draw = [&] { draw_frame(editor, workspace, scope); };
+        draw();
+        draw();
+        REQUIRE(workspace.show_panel("viewport"));
+        draw();
+        draw();
+        REQUIRE(workspace.show_panel("assets"));
+        draw();
+        draw();
+        auto &browser = CONJURE_REQUIRE_NOT_NULL(dynamic_cast<asset_browser_panel *>(workspace.find_panel("assets")));
+        const auto &record = uiKit.kit().record();
+        std::optional<math::vec2> row = {};
+        for (const auto &item : record.items()) {
+            if (item.kind == kit::widget_kind::TABLE_ROW && record.text_of(item).starts_with("stone.cmat")) {
+                row = item.bounds.centre();
+            }
+        }
+        REQUIRE(row.has_value());
+        for (const bool down : {false, true, false}) {
+            scope.set_mouse(*row, down);
+            draw();
+        }
+        REQUIRE(browser.selected_path() == "assets://stone.cmat");
+        select_only(editor, guid);
+        auto &view = CONJURE_REQUIRE_NOT_NULL(dynamic_cast<viewport_panel *>(workspace.find_panel("viewport")));
+        const auto centre = view.rect_min() + view.rect_size() * 0.5f;
+        scope.set_mouse(centre, false);
+        draw();
+        draw();
+        REQUIRE(view.gizmo().is_over());
+        ImGuiIO &io = ImGui::GetIO();
+        io.AddMouseButtonEvent(ImGuiMouseButton_Right, true);
+        draw();
+        io.AddMouseButtonEvent(ImGuiMouseButton_Right, false);
+        draw();
+        draw();
+        REQUIRE(record.find("rename") != nullptr);
+        press_escape(editor, workspace, scope);
+        REQUIRE(record.find("rename") == nullptr);
+        const core::uuid id = *core::uuid::parse(guid);
+        auto &tree = CONJURE_REQUIRE_NOT_NULL(dynamic_cast<hierarchy_panel *>(workspace.find_panel("hierarchy")));
+        SUBCASE("Delete") {
+            press_key(editor, workspace, scope, ImGuiKey_Delete);
+            CHECK(editor.scene().find_guid(id).is_null());
+        }
+        SUBCASE("F2") {
+            press_key(editor, workspace, scope, ImGuiKey_F2);
+            draw();
+            CHECK(tree.is_renaming());
+            CHECK_FALSE(editor.scene().find_guid(id).is_null());
+        }
+        SUBCASE("a gizmo drag keeps both keys out") {
+            scope.set_mouse(centre, true);
+            draw();
+            scope.set_mouse(centre + math::vec2(40.0f, 0.0f), true);
+            draw();
+            REQUIRE(view.gizmo().is_dragging());
+            press_key(editor, workspace, scope, ImGuiKey_F2);
+            press_key(editor, workspace, scope, ImGuiKey_Delete);
+            CHECK_FALSE(tree.is_renaming());
+            CHECK_FALSE(editor.scene().find_guid(id).is_null());
+            scope.set_mouse(centre, false);
+            draw();
+        }
+        SUBCASE("a box drag keeps both keys out") {
+            view.gizmo().set_operation(gizmo_operation::SELECT);
+            scope.set_mouse(centre, true);
+            draw();
+            scope.set_mouse(centre + math::vec2(40.0f), true);
+            draw();
+            REQUIRE(view.is_drawing_box());
+            press_key(editor, workspace, scope, ImGuiKey_F2);
+            press_key(editor, workspace, scope, ImGuiKey_Delete);
+            CHECK_FALSE(tree.is_renaming());
+            CHECK_FALSE(editor.scene().find_guid(id).is_null());
+            scope.set_mouse(centre, false);
+            draw();
+        }
+        CHECK(std::filesystem::is_regular_file(editor.project_directory() / "assets" / "stone.cmat"));
+    }
+
+    TEST_CASE("regression - #437 Scene shortcuts wait for focus and a panel question") {
+        editor_test::headless_editor editor = {};
+        const auto guid = editor.create_entity("Keep");
+        select_only(editor, guid);
+        editor_workspace workspace = {};
+        workspace.create_default_panels(editor.context());
+        panel_descriptor descriptor = {};
+        descriptor.name = "question";
+        descriptor.title = "Question";
+        descriptor.create = [] { return std::make_unique<question_panel>(); };
+        workspace.panels().add(std::move(descriptor));
+        REQUIRE(workspace.open_panel("question"));
+        auto &panel = CONJURE_REQUIRE_NOT_NULL(dynamic_cast<question_panel *>(workspace.find_panel("question")));
+        imgui_frame_scope scope(math::vec2(1600.0f, 1000.0f));
+        editor_test::ui_kit uiKit;
+        const auto draw = [&] { draw_frame(editor, workspace, scope); };
+        draw();
+        draw();
+        REQUIRE(workspace.show_panel("viewport"));
+        draw();
+        draw();
+        SUBCASE("the other panel has the keyboard") {
+            REQUIRE(workspace.show_panel("inspector"));
+            draw();
+            draw();
+        }
+        SUBCASE("Delete on the opening frame") {
+            panel.mAsk = true;
+        }
+        SUBCASE("F2 on the opening frame") {
+            panel.mAsk = true;
+            press_key(editor, workspace, scope, ImGuiKey_F2);
+            REQUIRE(panel.mVisible);
+        }
+        press_key(editor, workspace, scope, ImGuiKey_Delete);
+        press_key(editor, workspace, scope, ImGuiKey_F2);
+        auto &tree = CONJURE_REQUIRE_NOT_NULL(dynamic_cast<hierarchy_panel *>(workspace.find_panel("hierarchy")));
+        CHECK_FALSE(tree.is_renaming());
+        CHECK_FALSE(editor.scene().find_guid(*core::uuid::parse(guid)).is_null());
+    }
+
     TEST_CASE("regression - #436 Hierarchy focus and duplicate shortcuts leave typing alone") {
         editor_test::headless_editor editor = {};
         const std::string guid = editor.create_entity("Focus");

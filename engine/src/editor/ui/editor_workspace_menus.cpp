@@ -15,7 +15,9 @@
 #include "conjure/editor/protocol/protocol_server.h"
 #include "conjure/editor/selection_set.h"
 #include "conjure/editor/ui/panels/asset_browser_panel.h"
+#include "conjure/editor/ui/panels/game_panel.h"
 #include "conjure/editor/ui/panels/theme_editor_panel.h"
+#include "conjure/editor/ui/panels/viewport_panel.h"
 #include "conjure/editor/undo_stack.h"
 #include "conjure/editor/user_settings.h"
 
@@ -903,12 +905,24 @@ namespace conjure::editor::ui {
         if (redoPressed && context.undo().can_redo() && !undoFrozen) {
             fire_menu_item(context, REDO_ITEM);
         }
-        if (hasScene && !kit::text_input_active()) {
+        const auto *game = dynamic_cast<const game_panel *>(find_panel("game"));
+        const bool gameKeys = game != nullptr && game->is_open() && game->routes_keyboard_to_game();
+        if (hasScene && !gameKeys && !kit::text_input_active()) {
             if (duplicatePressed) {
                 entity_menu::duplicate(context);
             }
             if (focusPressed) {
                 fire_menu_item(context, FOCUS_ITEM);
+            }
+            auto *view = dynamic_cast<viewport_panel *>(find_panel("viewport"));
+            if (view != nullptr && view->mSceneKeys && !context.selection().empty()) {
+                if (kit::key_chord_pressed(key::F2)) {
+                    view->mMenuMoment = context.moment();
+                    view->mMenuTarget = context.selection().primary();
+                    view->mRequestRename = true;
+                } else if (kit::key_chord_pressed(key::DEL)) {
+                    entity_menu::destroy_selection(context);
+                }
             }
         }
         if (savePressed && hasScene) {

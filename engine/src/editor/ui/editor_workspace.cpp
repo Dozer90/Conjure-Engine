@@ -310,7 +310,13 @@ namespace conjure::editor::ui {
         for (usize index = 0; index < mInstances.size(); ++index) {
             draw_panel(context, mInstances[index]);
         }
-        // A Scene menu can request the Hierarchy even when its tab is hidden or closed. Open it after the
+        if (dropOffered && !withdraw_dropped_files()) {
+            CONJURE_LOG_INFO(LOG_EDITOR, "{}", DROP_NOT_TAKEN_LINE);
+        }
+        // A scene the Assets panel opened goes through the unsaved-changes question, as File > Open scene does.
+        take_asset_scene_request(context);
+        handle_global_shortcuts(context, modalAtStart);
+        // A Scene menu or F2 can request the Hierarchy even when its tab is hidden or closed. Open it after the
         // panel loop to avoid extending the list under a drawing panel or retaining a pointer to another tab.
         auto *viewport = dynamic_cast<viewport_panel *>(find_panel("viewport"));
         if (viewport != nullptr && viewport->mRequestRename) {
@@ -330,12 +336,6 @@ namespace conjure::editor::ui {
                 }
             }
         }
-        if (dropOffered && !withdraw_dropped_files()) {
-            CONJURE_LOG_INFO(LOG_EDITOR, "{}", DROP_NOT_TAKEN_LINE);
-        }
-        // A scene the Assets panel opened goes through the unsaved-changes question, as File > Open scene does.
-        take_asset_scene_request(context);
-        handle_global_shortcuts(context, modalAtStart);
         // A Persist row that selected its entity brings the Inspector forward and sends it to the pin (editor UX round
         // 2, item 16); a new pin brings the Persist panel forward without the focus.
         take_persist_go_to();
