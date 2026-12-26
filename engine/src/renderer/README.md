@@ -433,6 +433,10 @@ holding the id follows the resize.
 
 ## Image decoding and JPEG XL
 
+The texture importer describes its four settings in display order. For Properties it reads the cooked
+`.ctex` header and the size record before each mip, skipping the name and pixels. Memory counts all levels.
+Thumbnails share the header reader and stop at the level they need.
+
 `import/image_loader.cpp` holds the only two source-image decoders (`detail::decode_rgba8`, `detail::decode_hdr_rgb`);
 `texture_asset::decode`, the texture importer, glTF images and `equirect_image::decode_hdr` share them. They route by
 signature: JPEG XL (`is_jpeg_xl`) to `import/jpeg_xl_decoder.cpp`, a Radiance file (`is_radiance`: a first line
