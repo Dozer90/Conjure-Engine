@@ -684,6 +684,7 @@ namespace conjure::scripting {
         COLLISION_STAY,
         ENABLE,
         DISABLE,
+        TIMER,     // Guard only. After and Every have no virtual method to register.
         COUNT
     };
 

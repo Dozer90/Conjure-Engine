@@ -235,6 +235,12 @@ The managed table ends in `game_event`. A runtime starting in Play and each edit
 `BEGIN_PLAY` before scripts run, even in an empty scene. This gives the managed SDK one fresh `Rng` stream per
 game. Script reload and scene changes keep the stream. Seed it with `Rng.Seed` for a repeatable sequence.
 
+After pending starts and before Update, managed code visits the existing timers in registration order.
+Inactive owners and editor Pause suspend both clocks. Step advances once. Only the unscaled clock advances
+at a game time scale of zero. A stopped timer drops its owner and delegate immediately. Script destruction
+cancels the owner's calls, and a successful assembly reload cancels every timer with one message.
+Guard uses bit 14 for timer faults without registering a virtual callback.
+
 Every managed call may run script code that calls back in: `OnCreate` may destroy its own entity,
 `OnDestroy` may spawn scripted entities (the store reallocates), either may open a query scope. The
 runtime therefore never holds a `script_set *` or `script_entry *` across a managed call, destroys the

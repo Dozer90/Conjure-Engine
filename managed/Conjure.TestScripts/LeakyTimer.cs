@@ -1,6 +1,6 @@
 using System;
-using System.Threading;
 using Conjure;
+using ThreadTimer = System.Threading.Timer;
 
 namespace Conjure.TestScripts;
 
@@ -14,7 +14,7 @@ public sealed class LeakyTimer : ScriptBehaviour
     public int Armed;
 
     private const string TimerKey = "Conjure.TestScripts.LeakyTimer";
-    private static Timer? _timer;
+    private static ThreadTimer? _timer;
 
     protected override void OnCreate()
     {
@@ -22,16 +22,17 @@ public sealed class LeakyTimer : ScriptBehaviour
         {
             return;
         }
-        _timer = new Timer(_ => { }, this, 1000, 1000);
+        _timer = new ThreadTimer(_ => { }, this, 1000, 1000);
         // Only the timer queue should keep the assembly alive. Give the next variant a weak handle to it.
-        AppContext.SetData(TimerKey, new WeakReference<Timer>(_timer));
+        AppContext.SetData(TimerKey, new WeakReference<ThreadTimer>(_timer));
         Armed = 1;
     }
 
     protected override void OnReload()
     {
         // The failed unload has been observed by now. Drain any callback before the case checks collection.
-        if (AppContext.GetData(TimerKey) is WeakReference<Timer> previous && previous.TryGetTarget(out Timer? timer))
+        if (AppContext.GetData(TimerKey) is WeakReference<ThreadTimer> previous
+            && previous.TryGetTarget(out ThreadTimer? timer))
         {
             AppContext.SetData(TimerKey, null);
             timer.DisposeAsync().AsTask().GetAwaiter().GetResult();
