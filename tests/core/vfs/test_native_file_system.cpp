@@ -1991,6 +1991,113 @@ TEST_SUITE("core/native_file_system") {
         CHECK(std::filesystem::is_empty(from));
     }
 
+    TEST_CASE("move_native_entry_below - preview and a whole folder move never replace an occupant") {
+        const testing::temp_directory directory("core_move_below");
+        const auto root = directory.path();
+        CONJURE_REQUIRE_OK(directory.write_text("assets/tree/child/a", "kept"));
+        CONJURE_REQUIRE_OK(move_native_entry_below(root, "assets/tree", "undo/slot", native_move::CHECK));
+        CHECK_FALSE(std::filesystem::exists(root / "undo"));
+        CHECK(read_native(root / "assets/tree/child/a") == "kept");
+        CONJURE_REQUIRE_OK(directory.write_text("undo/slot", "occupied"));
+        for (const auto mode : {native_move::CHECK, native_move::COMMIT}) {
+            CONJURE_CHECK_ERROR(
+              move_native_entry_below(root, "assets/tree", "undo/slot", mode), error_code::ALREADY_EXISTS
+            );
+        }
+        CHECK(read_native(root / "undo/slot") == "occupied");
+        // Also exercise the system call after the destination was checked and then occupied.
+        CONJURE_REQUIRE_OK(directory.write_text("late", "late"));
+        CONJURE_CHECK_ERROR(
+          internal::move_entry(root / "late", root / "undo/slot", "late", internal::move_policy::EXCLUSIVE),
+          error_code::ALREADY_EXISTS
+        );
+        CHECK(read_native(root / "late") == "late");
+        CHECK(read_native(root / "undo/slot") == "occupied");
+        CONJURE_REQUIRE_OK(remove_native_entry_below(root, "undo/slot"));
+        CONJURE_REQUIRE_OK(move_native_entry_below(root, "assets/tree", "undo/slot"));
+        CHECK_FALSE(std::filesystem::exists(root / "assets/tree"));
+        CHECK(read_native(root / "undo/slot/child/a") == "kept");
+        std::error_code error = {};
+        REQUIRE(std::filesystem::create_directory(root / "assets/tree", error));
+        CONJURE_CHECK_ERROR(
+          move_native_entry_below(root, "undo/slot", "assets/tree"), error_code::ALREADY_EXISTS
+        );
+        CHECK(std::filesystem::is_empty(root / "assets/tree"));
+        CHECK(read_native(root / "undo/slot/child/a") == "kept");
+        CONJURE_REQUIRE_OK(remove_native_entry_below(root, "assets/tree"));
+        CONJURE_REQUIRE_OK(move_native_entry_below(root, "undo/slot", "assets/tree"));
+        CHECK(read_native(root / "assets/tree/child/a") == "kept");
+        CONJURE_CHECK_ERROR(move_native_entry_below(root, "undo/slot", "spare"), error_code::NOT_FOUND);
+    }
+
+    TEST_CASE("move_native_entry_below - a held descendant follows the operating system's rename rule") {
+        const testing::temp_directory directory("core_move_held");
+        const auto root = directory.path();
+        CONJURE_REQUIRE_OK(directory.write_text("tree/child", "held"));
+        {
+            const std::ifstream holder(root / "tree/child", std::ios::binary);
+            REQUIRE(holder.is_open());
+            const auto moved = move_native_entry_below(root, "tree", "slot");
+#if CONJURE_PLATFORM_WINDOWS
+            CONJURE_CHECK_ERROR(moved, error_code::IO_FAILURE);
+            CHECK_FALSE(std::filesystem::exists(root / "slot"));
+            CHECK(std::filesystem::exists(root / "tree/child"));
+#else
+            CONJURE_REQUIRE_OK(moved);
+            CHECK_FALSE(std::filesystem::exists(root / "tree"));
+#endif
+        }
+#if CONJURE_PLATFORM_WINDOWS
+        CONJURE_REQUIRE_OK(move_native_entry_below(root, "tree", "slot"));
+#endif
+        CHECK(read_native(root / "slot/child") == "held");
+    }
+
+    TEST_CASE("remove_native_entry_below - moves and removals reject escapes and linked ancestors") {
+        const testing::temp_directory directory("core_below_parent");
+        const auto root = directory.file("project");
+        CONJURE_REQUIRE_OK(directory.write_text("outside/a", "safe"));
+        CONJURE_REQUIRE_OK(directory.write_text("project/b", "original"));
+        const auto made = testing::link_folder(directory.file("outside"), root / "jump");
+        REQUIRE_MESSAGE(made.empty(), made);
+        for (const std::filesystem::path &path : std::vector<std::filesystem::path>{
+          "", ".", "../outside/a", "jump/a", "jump/../b", directory.file("outside/a")
+        }) {
+            CAPTURE(path);
+            CONJURE_CHECK_ERROR(remove_native_entry_below(root, path), error_code::INVALID_ARGUMENT);
+            CONJURE_CHECK_ERROR(move_native_entry_below(root, path, "slot"), error_code::INVALID_ARGUMENT);
+            CONJURE_CHECK_ERROR(move_native_entry_below(root, "b", path), error_code::INVALID_ARGUMENT);
+        }
+        CONJURE_CHECK_ERROR(move_native_entry_below(root, "b", "jump/new"), error_code::INVALID_ARGUMENT);
+        CHECK_FALSE(std::filesystem::exists(directory.file("outside/new")));
+        CHECK(read_native(directory.file("outside/a")) == "safe");
+        CHECK(read_native(root / "b") == "original");
+    }
+
+    TEST_CASE("remove_native_entry_below - a folder link travels and is removed without its target") {
+        const testing::temp_directory directory("core_below_links");
+        const auto root = directory.path();
+        CONJURE_REQUIRE_OK(directory.write_text("target/file", "safe"));
+        CONJURE_REQUIRE_OK(directory.write_text("tree/item", "moved"));
+        for (const auto &path : {root / "link", root / "tree/nested"}) {
+            const auto made = testing::link_folder(root / "target", path);
+            REQUIRE_MESSAGE(made.empty(), made);
+        }
+        CONJURE_REQUIRE_OK(move_native_entry_below(root, "link", "saved"));
+        CONJURE_REQUIRE_OK(move_native_entry_below(root, "tree", "slot"));
+        for (const auto &path : {root / "saved", root / "slot/nested"}) {
+            const auto kind = native_kind_of(path);
+            CONJURE_REQUIRE_OK(kind);
+            CHECK(kind.value() == native_entry_kind::LINK);
+        }
+        CONJURE_REQUIRE_OK(remove_native_entry_below(root, "saved"));
+        CONJURE_REQUIRE_OK(remove_native_entry_below(root, "slot"));
+        CONJURE_REQUIRE_OK(remove_native_entry_below(root, "slot/nested"));
+        CONJURE_CHECK_ERROR(native_kind_of(root / "saved"), error_code::NOT_FOUND);
+        CONJURE_CHECK_ERROR(native_kind_of(root / "slot"), error_code::NOT_FOUND);
+        CHECK(read_native(root / "target/file") == "safe");
+    }
+
     TEST_CASE("move_native_entry - replaces nothing and says what is missing") {
         const testing::temp_directory directory("core_vfs_move_refused");
         CONJURE_REQUIRE_OK(directory.write_text("new.txt", "new"));

@@ -272,6 +272,17 @@ namespace conjure::core::vfs {
     );
 
     /// <summary>
+    /// Removes a relative entry below the trusted folder 'root', deepest first. The same parent and name
+    /// rules as move_native_entry_below. Removes links and Windows junctions themselves. A missing entry
+    /// is success. Stops at the first failure and names the entry. Earlier removals stand. Rechecks
+    /// parents while walking, without locking them against concurrent replacement during a system call.
+    /// </summary>
+    [[nodiscard]] CONJURE_API result<void> remove_native_entry_below(
+      const std::filesystem::path &root,
+      const std::filesystem::path &relative
+    );
+
+    /// <summary>
     /// Has the operating system push the contents of the file at the on-disk path 'path', whoever wrote them, to its
     /// storage device (FlushFileBuffers, fsync): once this returns, a power cut no longer loses them. The file, its
     /// times included, stays as it is. The limits of write_file_atomic's flush apply: a volume whose driver has no

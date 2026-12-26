@@ -871,6 +871,45 @@ result<void> conjure::core::vfs::remove_native_entry_below(
 #endif
 }
 
+result<void> conjure::core::vfs::remove_native_entry_below(
+  const std::filesystem::path &root,
+  const std::filesystem::path &relative
+) {
+    const auto parent = entry_parent_below(root, relative, false);
+    if (!parent.has_value()) {
+        if (parent.get_error().generic_code() == error_code::NOT_FOUND) {
+            return result<void>::success();
+        }
+        return parent.get_error();
+    }
+    const auto path = root / relative;
+    const auto kind = native_kind_of(path);
+    if (!kind.has_value()) {
+        if (kind.get_error().generic_code() == error_code::NOT_FOUND) {
+            return result<void>::success();
+        }
+        return kind.get_error();
+    }
+    if (kind.value() == native_entry_kind::DIRECTORY) {
+        // Never descend into a different mounted file system during a purge.
+        CONJURE_TRY(internal::move_entry(
+          native_path(path), native_path(parent.value()), internal::path_to_utf8(path),
+          internal::move_policy::CHECK_VOLUME
+        ));
+        CONJURE_TRY_ASSIGN(const auto entries, list_native_directory(path));
+        for (const auto &entry : entries) {
+            CONJURE_TRY(remove_native_entry_below(root, relative / entry.path.filename()));
+        }
+        CONJURE_TRY(entry_parent_below(root, relative, false));
+    }
+    std::error_code code = {};
+    std::filesystem::remove(native_path(path), code);
+    if (code) {
+        return internal::io_error("remove", internal::path_to_utf8(path), code);
+    }
+    return result<void>::success();
+}
+
 result<void> conjure::core::vfs::flush_native_file(const std::filesystem::path &path) {
     return internal::flush_file(native_path(path), internal::path_to_utf8(path));
 }
