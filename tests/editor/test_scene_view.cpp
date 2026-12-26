@@ -773,6 +773,16 @@ TEST_SUITE("editor/scene_view") {
         CONJURE_REQUIRE_OK(application.initialise());
         {
             editor_context context(application, nullptr, editor_display_mode::HEADLESS_OFFSCREEN);
+            // The panel must release its view before shutdown, and the context owns a module
+            // consumer that shutdown calls. Keep that order even when a REQUIRE ends the case.
+            struct shutdown_guard {
+                engine::application &app;
+
+                ~shutdown_guard() {
+                    app.shutdown();
+                }
+            };
+            const shutdown_guard shutdown{application};
             context.set_scene_state(true, {});
             renderer::renderer &instance = CONJURE_REQUIRE_NOT_NULL(context.renderer());
             ecs::world &world = context.world();
@@ -838,7 +848,6 @@ TEST_SUITE("editor/scene_view") {
             check_picture(1, 2, core::rgba8{0, 0, 255, 255});
             check_picture(2, 2, core::rgba8{255, 0, 0, 255});
         }
-        application.shutdown();
         CHECK(logs.count(core::log_level::ERR) == 0);
     }
 
