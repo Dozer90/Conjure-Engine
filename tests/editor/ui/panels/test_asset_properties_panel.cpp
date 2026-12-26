@@ -78,6 +78,20 @@ namespace {
             frame();
             REQUIRE(editor_test::step_until([&] { frame(); }, [&] { return shows(text); }));
         }
+
+        void check_notice(std::string_view part, kit::colour_token colour) {
+            const auto &record = uiKit.kit().record();
+            const auto head = CONJURE_REQUIRE_NOT_NULL(record.find("asset_head")).bounds;
+            const auto pad = uiKit.kit().tokens().px(kit::metric::PAD_CONTROL);
+            const auto line = std::ranges::find_if(record.items(), [&](const kit::record_item &item) {
+                return item.kind == kit::widget_kind::LABEL &&
+                  record.text_of(item).find(part) != std::string_view::npos;
+            });
+            REQUIRE(line != record.items().end());
+            CHECK(line->text == colour);
+            CHECK(line->bounds.min.x == doctest::Approx(head.min.x + pad));
+            CHECK(line->bounds.max.x <= head.max.x - pad);
+        }
     };
 }
 
@@ -108,6 +122,76 @@ TEST_SUITE("editor/ui/panels/asset_properties_panel") {
     }
 
 #if defined(CONJURE_WITH_AUDIO) && CONJURE_WITH_AUDIO
+    TEST_CASE("asset_properties_panel - Automatic waits for a matching import before naming storage or greying rows") {
+        properties_view view = {};
+        const auto id = view.add("bell.wav");
+        bool forced = false;
+        SUBCASE("the last import explicitly streamed a short clip") {
+            forced = true;
+        }
+        SUBCASE("a waiting Stream over changes what Automatic would choose") {}
+        const auto options = forced ? core::json::object({{"storage", "streamed"}}) :
+          core::json::object({{"streamThresholdSeconds", 0.0}});
+        (void) view.editor.ok("asset.import", core::json::object({{"source", "bell.wav"}, {"options", options}}));
+        view.panel.show(id, true);
+        view.wait_for("8,000 Hz");
+        REQUIRE(view.shows("Automatic (music)"));
+        REQUIRE(view.shows(forced ? "Streamed" : "Automatic (streamed)"));
+        if (forced) {
+            view.change("storage", "auto");
+        } else {
+            view.change("streamThresholdSeconds", 600.0);
+        }
+        view.frame();
+        CHECK(view.shows("Automatic"));
+        CHECK_FALSE(view.shows("Automatic (streamed)"));
+        CHECK_FALSE(view.shows("Automatic (music)"));
+        const auto &record = view.uiKit.kit().record();
+        for (const auto key : {"forceMono_value", "sampleRate_value", "normalize_value"}) {
+            const auto &control = CONJURE_REQUIRE_NOT_NULL(record.find(key));
+            CHECK_FALSE(control.has(kit::item_state_flags::DISABLED));
+        }
+        view.activate("revert_import");
+        view.frame();
+        CHECK(view.shows("Automatic (music)"));
+        CHECK(view.shows(forced ? "Streamed" : "Automatic (streamed)"));
+    }
+
+    TEST_CASE("asset_properties_panel - a greyed row still lets a person reset a waiting change") {
+        properties_view view = {};
+        const auto id = view.add("bell.wav");
+        const auto options = core::json::object({{"streamThresholdSeconds", nullptr}});
+        (void) view.editor.ok("asset.import", core::json::object({{"source", "bell.wav"}, {"options", options}}));
+        view.panel.show(id, true);
+        view.wait_for("8,000 Hz");
+        view.change("streamThresholdSeconds", 120.0);
+        view.change("storage", "streamed");
+        view.frame();
+        REQUIRE(view.shows("2 changes"));
+        const auto &record = view.uiKit.kit().record();
+        const auto &row = CONJURE_REQUIRE_NOT_NULL(record.find("streamThresholdSeconds"));
+        REQUIRE(row.has(kit::item_state_flags::DISABLED));
+        const auto point = math::vec2(row.bounds.min.x + 30.0f, row.bounds.centre().y);
+        editor_ui_test::right_click_row(point, [&view] { view.frame(); });
+        for (const auto key : {"copy", "default"}) {
+            const auto &item = CONJURE_REQUIRE_NOT_NULL(record.find(key));
+            CHECK_FALSE(item.has(kit::item_state_flags::DISABLED));
+        }
+        view.activate("default");
+        view.wait_for("1 change");
+        CHECK(view.shows("Streamed"));
+    }
+
+    TEST_CASE("asset_properties_panel - wrapped import warnings leave space at the panel edges") {
+        properties_view view = {};
+        const auto id = view.add("bell.wav");
+        const auto options = core::json::object({{"storage", "streamed"}, {"forceMono", true}});
+        (void) view.editor.ok("asset.import", core::json::object({{"source", "bell.wav"}, {"options", options}}));
+        view.panel.show(id, true);
+        view.wait_for("8,000 Hz");
+        view.check_notice("forceMono", kit::colour_token::WARNING);
+    }
+
     TEST_CASE("asset_properties_panel - Stream over keeps its finite edit when given infinity") {
         properties_view view = {};
         view.panel.show(view.add("clip.wav"), true);
@@ -177,6 +261,75 @@ TEST_SUITE("editor/ui/panels/asset_properties_panel") {
     }
 
 #endif
+
+    TEST_CASE("asset_properties_panel - a deferred import leaves space at the panel edges") {
+        properties_view view = {};
+        editor_test::put_off_pictures(view.editor, 1);
+        const auto &database = CONJURE_REQUIRE_NOT_NULL(view.editor.context().asset_database());
+        const auto id = database.find_by_path("assets://picture_0.png");
+        REQUIRE(id.has_value());
+        view.panel.show(*id, true);
+        view.wait_for("Waiting to import");
+        view.check_notice("Waiting to import", kit::colour_token::MUTED);
+    }
+
+    TEST_CASE("asset_properties_panel - the fold and label width key is shared but value controls belong to a file") {
+        properties_view view = {};
+        const auto first = view.add("brick.png");
+        const auto other = view.add("slate.png");
+        view.panel.show(first, true);
+        view.wait_for("2 x 2");
+        const auto &record = view.uiKit.kit().record();
+        const auto fold = CONJURE_REQUIRE_NOT_NULL(record.find("settings")).id;
+        const auto control = CONJURE_REQUIRE_NOT_NULL(record.find("generateMips_value")).id;
+        view.panel.show(other, true);
+        view.wait_for("2 x 2");
+        const auto nextFold = CONJURE_REQUIRE_NOT_NULL(record.find("settings")).id;
+        const auto nextControl = CONJURE_REQUIRE_NOT_NULL(record.find("generateMips_value")).id;
+        CHECK(nextFold == fold);
+        CHECK(nextControl != control);
+    }
+
+    TEST_CASE("asset_properties_panel - the change bar and tooltip explain the waiting edit") {
+        properties_view view = {};
+        view.panel.show(view.add("brick.png"), true);
+        view.wait_for("2 x 2");
+        std::string_view key = "generateMips";
+        std::string_view hint = "Not applied yet. It was on.";
+        SUBCASE("a switch") {
+            view.change(key, false);
+        }
+        SUBCASE("a switch that was off") {
+            view.change(key, false);
+            REQUIRE(view.panel.apply_all(view.editor.context()));
+            view.wait_for("2 x 2");
+            view.change(key, true);
+            hint = "Not applied yet. It was off.";
+        }
+        SUBCASE("a choice") {
+            key = "colourSpace";
+            hint = "Not applied yet. It was sRGB.";
+            view.change(key, "linear");
+        }
+        view.frame();
+        const auto &record = view.uiKit.kit().record();
+        const auto &bar = CONJURE_REQUIRE_NOT_NULL(record.find("bar_line"));
+        CHECK(bar.fill == kit::colour_token::HEAD);
+        CHECK(bar.line == kit::colour_token::LINE2);
+        const auto &apply = CONJURE_REQUIRE_NOT_NULL(record.find("apply_import"));
+        CHECK(bar.bounds.height() > apply.bounds.height());
+        CHECK(std::ranges::any_of(record.items(), [&](const auto &item) {
+            return record.text_of(item) == "1 change" && item.text == kit::colour_token::BODY_TEXT;
+        }));
+        const auto row = CONJURE_REQUIRE_NOT_NULL(record.find(key)).bounds;
+        view.scope.set_mouse(math::vec2(row.min.x + 30.0f, row.centre().y), false);
+        for (int frame = 0; frame < 40; ++frame) {
+            view.frame();
+        }
+        CHECK(std::ranges::any_of(record.items(), [&](const auto &item) {
+            return item.kind == kit::widget_kind::LABEL && record.text_of(item).ends_with(hint);
+        }));
+    }
 
     TEST_CASE("asset_properties_panel - Apply imports two waiting rows once and undo restores the sidecar") {
         properties_view view = {};

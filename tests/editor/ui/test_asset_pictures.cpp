@@ -18,6 +18,7 @@
     #include "conjure/core/json/document.h"
     #include "conjure/editor/ui/imgui_frame_scope.h"
     #include "conjure/editor/ui/panels/asset_browser_panel.h"
+    #include "conjure/editor/ui/panels/asset_properties_panel.h"
     #include "conjure/editor/user_settings.h"
     #include "conjure/engine/engine_context.h"
     #include "conjure/renderer/imgui_renderer.h"
@@ -388,6 +389,40 @@ TEST_SUITE("editor/ui/asset_pictures") {
         // The right one is read as soon as it is asked for.
         (void) wait_for_pictures(project, pictures, {grass}, 72);
         pictures.clear(project.context());
+    }
+
+    TEST_CASE("asset_properties_panel - changing or closing the file releases its preview") {
+        picture_project project = {};
+        project.import("grass.png", 128, core::rgba8{10, 200, 30, 255});
+        project.import("stone.png", 128, core::rgba8{80, 90, 100, 255});
+        const auto grass = project.record("grass.png").id;
+        const auto stone = project.record("stone.png").id;
+        asset_properties_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        const auto draw = [&] {
+            panel.update(project.context());
+            scope.begin_frame();
+            {
+                const editor_test::kit_frame kitFrame(project.context());
+                ImGui::SetNextWindowSize(ImVec2(900.0f, 500.0f), ImGuiCond_Always);
+                panel.draw(project.context());
+            }
+            scope.end_frame();
+            project.editor().end_frame();
+        };
+        const auto uploaded = [&](assets::asset_id id) {
+            return project.renderer().find_texture(asset_pictures::picture_id(id, true)).is_valid();
+        };
+        panel.show(grass, true);
+        REQUIRE(editor_test::step_until(draw, [&] { return uploaded(grass); }));
+        panel.show(stone, true);
+        draw();
+        CHECK_FALSE(uploaded(grass));
+        REQUIRE(editor_test::step_until(draw, [&] { return uploaded(stone); }));
+        panel.set_open(false);
+        panel.update(project.context());
+        CHECK_FALSE(uploaded(stone));
     }
 
     TEST_CASE("asset_browser_panel - a texture's tile shows its picture, and the list gives it back") {

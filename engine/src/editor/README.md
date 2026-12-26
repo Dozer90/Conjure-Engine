@@ -718,7 +718,9 @@ Properties (`asset_properties`, closed initially) shares the Inspector's region.
 a selection once. An explicit Properties action brings the tab forward even when locked. Its source is a uuid
 and its lock is session state. It reads the file record on the main thread and requests the settings and cooked
 facts through a LOW job. A change of source, path, importer or either hash drops the old answer. Failed reads
-retry after one second. The preview uses a separate GPU identity from the Assets thumbnails. The importer
+retry after one second. The preview uses a separate GPU identity from the Assets thumbnails and releases
+it on a selection change or close. The Import settings section shares its fold and label width across files.
+Automatic storage describes a previous automatic choice only while the threshold still matches. The importer
 describes the rows. Help is joined to them in editor core for the panel and `asset.importers`. `asset.info`
 also returns source stamps, last import messages and cooked facts when a worker is available.
 For described settings, `asset.import` accepts an unknown key only to remove it with null when the sidecar
@@ -731,6 +733,7 @@ keeps the patch and its error through rollback until the next import attempt. Th
 of the Apply and Revert bar below its scrolling child only while it has work. Hiding the tab before progress
 is shown leaves the edits waiting. A project switch or quit asks once before the unsaved-scene question.
 Discard is deferred until departure, so cancelling a subsequent question leaves the waiting edits intact.
+The question and Apply skip deleted and missing files. Restoring one brings back its waiting changes.
 Focused undo takes a local edit first. Applied changes use the usual on-disk undo and Play/Stop path.
 
 The shell after editor UX round 2 (2026-12-09):
