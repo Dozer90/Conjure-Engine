@@ -15,12 +15,21 @@ kind: module
 
 <!-- doc-content:purpose:start -->
 `conjure::bindings` (target `conjure_bindings`, alias `conjure::bindings`) is the module that fills the
-135 bindings-owned entries of the native scripting table (the groups `transform`, the hierarchy half of
+132 bindings-owned entries of the native scripting table (the groups `transform`, the hierarchy half of
 `entity`, `scene`, `prefab`, `physics`, `audio`, `input`, `asset`, `diagnostics`, `modules`, `camera`, `render`,
 `rendering`, `time` and `ui`, after the bindings marker line of `native_api.inl`), wraps every slot in a counting thunk
 outside Distribution, routes structural requests made inside a DOD query scope into the runtime's command buffer 
 and ships the C# facades and `[NativeComponent]` mirrors of `managed/Conjure.Managed`. This chapter is for
 people adding an entry, a facade or a mirror.
+
+Native API version 7 removes three unused entries. `Transform.SetParent` still uses
+`transform_set_parent_ex`, and `asset_ref_get` still supplies asset state and type. An existing export keeps
+working with the runtime and assemblies it shipped with. When upgrading, export again with a matching runtime,
+`Conjure.Managed.dll` and `Conjure.Ui.dll`. Mixing version 6 and version 7 tables fails the scripting handshake
+with `ABI_MISMATCH` before a script runs. Rebuild game scripts too. `Diagnostics.CallCount` takes a
+`NativeFunction` index, and an old script can pass the index of a different function. Replace
+`TransformSetParent` with `TransformSetParentEx` and either `AssetStateOf` or `AssetTypeOf` with
+`AssetRefGet` when inspecting the calls that scripts make.
 
 See `engine/src/bindings/README.md` for additional implementation notes.
 <!-- doc-content:purpose:end -->
@@ -119,9 +128,9 @@ Lookups by name hash the script's string without interning; only `entity_set_nam
 window reports both as `CLIPBOARD_UNAVAILABLE`), as success with `""` (0 bytes). The
 read-only asset entries never bind a slot (`find_slot` + `type_of`); only `asset_ref_bind` and the loads create slots,
 and only after every check passed (the type check before `bind_slot`, the `script_residency` check before
-`asset_manager::load`), since slots are never freed. `asset_state_of` answers `UNLOADED` for an unknown uuid where its
-siblings answer `NOT_FOUND`. An unknown layer index is `NOT_FOUND` in `physics_layer_name` and `physics_layers_collide`
-alike (layers are looked up); the ray and shape casts refuse a non-finite or negative `max_distance` with
+`asset_manager::load`), since slots are never freed. For an id without a slot, `asset_ref_get` reports `UNLOADED`
+if the sources know the id and returns `NOT_FOUND` otherwise. An unknown layer index is `NOT_FOUND` in both
+`physics_layer_name` and `physics_layers_collide`. Ray and shape casts refuse a non-finite or negative `max_distance` with
 `INVALID_ARGUMENT`. The velocity setters write the `rigid_body` mirror only once `physics_world` queued the command,
 because the push diffs the mirror and would otherwise apply a refused request; a request the entity's kind of body
 cannot take (`physics_error::WRONG_BODY_KIND`) is one of those, mapped to `INVALID_ARGUMENT` (`ArgumentException` in
@@ -160,14 +169,12 @@ its increment, read and reset are relaxed atomics, so read it live through `call
 
 The counters measure how much of the table the `samples/feature_test` scripts reach. `tests/binding_exclusions.json`
 lists the entries a clean run of that sample cannot reach, each with a one-line reason that names the test covering
-it instead. It holds four:
+it instead.
 
 - `script_mark_faulted`: only a script that faults three times in a row reaches it, and every fault logs an ERROR;
   covered by `tests/scripting/test_script_exceptions.cpp`.
-- `transform_set_parent`: no managed API calls it, since `Transform.SetParent` calls `transform_set_parent_ex`;
-  covered by `tests/bindings/test_transform_bindings.cpp`.
-- `asset_state_of` and `asset_type_of`: managed code reads asset state and type through `asset_ref_get`; covered by
-  `tests/bindings/test_asset_bindings.cpp`.
+- `query_begin` has no managed caller. `ComponentQuery.Begin` uses `query_begin_access` with a write mask.
+  `tests/scripting/test_dod_query.cpp` exercises `query_begin` through the native table.
 
 The shared test helper `conjure/testing/binding_exclusions.h` (`tests/support/engine`) holds the file's rules
 (every name resolves, none repeats, every reason is one non-empty line), with its own cases in

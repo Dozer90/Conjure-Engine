@@ -10,8 +10,8 @@
 // CONJURE_NATIVE_API_FOR_EACH_RECORD_LINE(X) invokes X("<line>") per record line in header order:
 // compute_native_api_hash() folds them after the entries.
 
-#define CONJURE_NATIVE_API_HASH 0x1884E303CF415FE9ull
-#define CONJURE_NATIVE_API_ENTRY_COUNT 156
+#define CONJURE_NATIVE_API_HASH 0x4326739DF9E42F07ull
+#define CONJURE_NATIVE_API_ENTRY_COUNT 153
 #define CONJURE_NATIVE_API_CORE_ENTRY_COUNT 21
 #define CONJURE_NATIVE_API_RECORD_LINE_COUNT 300
 
@@ -43,7 +43,6 @@
     X(transform, get_local, "int32_t (uint64_t entity, conjure_transform *out)") \
     X(transform, set_local, "int32_t (uint64_t entity, const conjure_transform *value)") \
     X(transform, get_world_matrix, "int32_t (uint64_t entity, conjure_mat4 *out)") \
-    X(transform, set_parent, "int32_t (uint64_t entity, uint64_t parent)") \
     X(transform, get_world, "int32_t (uint64_t entity, conjure_transform *out)") \
     X(transform, set_world, "int32_t (uint64_t entity, const conjure_transform *value)") \
     X(transform, set_parent_ex, "int32_t (uint64_t entity, uint64_t parent, int32_t keepWorld, int32_t index)") \
@@ -139,8 +138,6 @@
     X(asset, load, "int32_t (const conjure_uuid *id, uint64_t typeId, uint8_t priority)") \
     X(asset, load_blocking, "int32_t (const conjure_uuid *id, uint64_t typeId)") \
     X(asset, release, "int32_t (const conjure_uuid *id)") \
-    X(asset, state_of, "int32_t (const conjure_uuid *id)") \
-    X(asset, type_of, "int32_t (const conjure_uuid *id, uint64_t *outTypeId)") \
     X(asset, type_id, "uint64_t (const char *utf8TypeName, int32_t length)") \
     X(diagnostics, check, "int32_t (const char *utf8Name, int32_t nameLength, int32_t passed, const char " \
       "*utf8Detail, int32_t detailLength)") \
@@ -227,7 +224,6 @@
     X(transform, get_local, int32_t, (uint64_t entity, conjure_transform *out)) \
     X(transform, set_local, int32_t, (uint64_t entity, const conjure_transform *value)) \
     X(transform, get_world_matrix, int32_t, (uint64_t entity, conjure_mat4 *out)) \
-    X(transform, set_parent, int32_t, (uint64_t entity, uint64_t parent)) \
     X(transform, get_world, int32_t, (uint64_t entity, conjure_transform *out)) \
     X(transform, set_world, int32_t, (uint64_t entity, const conjure_transform *value)) \
     X(transform, set_parent_ex, int32_t, (uint64_t entity, uint64_t parent, int32_t keepWorld, int32_t index)) \
@@ -323,8 +319,6 @@
     X(asset, load, int32_t, (const conjure_uuid *id, uint64_t typeId, uint8_t priority)) \
     X(asset, load_blocking, int32_t, (const conjure_uuid *id, uint64_t typeId)) \
     X(asset, release, int32_t, (const conjure_uuid *id)) \
-    X(asset, state_of, int32_t, (const conjure_uuid *id)) \
-    X(asset, type_of, int32_t, (const conjure_uuid *id, uint64_t *outTypeId)) \
     X(asset, type_id, uint64_t, (const char *utf8TypeName, int32_t length)) \
     X(diagnostics, check, int32_t, \
       (const char *utf8Name, int32_t nameLength, int32_t passed, const char *utf8Detail, int32_t detailLength)) \
@@ -386,7 +380,6 @@
     X(transform, get_local, int32_t, (uint64_t entity, conjure_transform *out)) \
     X(transform, set_local, int32_t, (uint64_t entity, const conjure_transform *value)) \
     X(transform, get_world_matrix, int32_t, (uint64_t entity, conjure_mat4 *out)) \
-    X(transform, set_parent, int32_t, (uint64_t entity, uint64_t parent)) \
     X(transform, get_world, int32_t, (uint64_t entity, conjure_transform *out)) \
     X(transform, set_world, int32_t, (uint64_t entity, const conjure_transform *value)) \
     X(transform, set_parent_ex, int32_t, (uint64_t entity, uint64_t parent, int32_t keepWorld, int32_t index)) \
@@ -482,8 +475,6 @@
     X(asset, load, int32_t, (const conjure_uuid *id, uint64_t typeId, uint8_t priority)) \
     X(asset, load_blocking, int32_t, (const conjure_uuid *id, uint64_t typeId)) \
     X(asset, release, int32_t, (const conjure_uuid *id)) \
-    X(asset, state_of, int32_t, (const conjure_uuid *id)) \
-    X(asset, type_of, int32_t, (const conjure_uuid *id, uint64_t *outTypeId)) \
     X(asset, type_id, uint64_t, (const char *utf8TypeName, int32_t length)) \
     X(diagnostics, check, int32_t, \
       (const char *utf8Name, int32_t nameLength, int32_t passed, const char *utf8Detail, int32_t detailLength)) \
