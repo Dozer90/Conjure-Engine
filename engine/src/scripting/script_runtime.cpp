@@ -2838,6 +2838,18 @@ core::result<void> script_runtime::replace_set_entries(u32 handle, const core::j
         if (!previous.pendingFileFields.has_value()) {
             continue;
         }
+        // Locate writes the new class hash in place. Keep each entry's own numbers even
+        // when the new name is already used by a neighbour. No assembly swap follows
+        // when the replacement class is loaded, so check against that schema now.
+        if (set->entries.size() == parsed.size()) {
+            auto &atIndex = parsed[index];
+            atIndex.pendingFileFields = std::move(previous.pendingFileFields);
+            const auto *info = mClasses.find(atIndex.classHash);
+            if (info != nullptr) {
+                resolve_untyped_file_fields(atIndex, *info);
+            }
+            continue;
+        }
         usize earlier = 0;
         for (usize prior = 0; prior < index; ++prior) {
             if (set->entries[prior].classHash == previous.classHash) {
