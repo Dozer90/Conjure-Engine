@@ -289,4 +289,17 @@ TEST_SUITE("scripting/script_basics") {
         CHECK(saves.host.field_i64(id, "Text") == 1);
         CHECK(saved_bytes(saves.root / "internal/level.json") == R"(["λ"])");
     }
+
+    TEST_CASE("Ease - clamped curves, bounded motion and fixed step damping [dotnet]" * doctest::timeout(60)) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        dotnet_fixture fixture = {};
+        const auto id = fixture.add_script(fixture.create_entity(), "Conjure.TestScripts.EaseProbe");
+        CHECK(fixture.field_i64(id, "Curves") == 1);
+        CHECK(fixture.field_i64(id, "Moves") == 1);
+        CHECK(fixture.field_i64(id, "Rotation") == 1);
+        CHECK(fixture.field_i64(id, "Damp") == 1);
+        fixture.runtime.frame_block().delta_time = 0.25f;
+        fixture.runtime.run_phase(script_phase::FIXED_UPDATE, 0.25f);
+        CHECK(fixture.field_i64(id, "Fixed") == 1);
+    }
 }

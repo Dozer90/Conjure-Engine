@@ -241,6 +241,9 @@ at a game time scale of zero. A stopped timer drops its owner and delegate immed
 cancels the owner's calls, and a successful assembly reload cancels every timer with one message.
 Guard uses bit 14 for timer faults without registering a virtual callback.
 
+`Ease` is managed value math. MoveTowards takes a distance per call (radians for rotations).
+SmoothDamp takes a persistent velocity and defaults to the current step's Time.DeltaTime.
+
 `Save` reads the settings once per Play. END_FRAME combines writes, at most once per second.
 Scene unload, load, Stop, reload and shutdown force any dirty settings to disk. On failure the
 cache stays dirty for retry. Invalid settings are moved to `settings.damaged.json` before saving

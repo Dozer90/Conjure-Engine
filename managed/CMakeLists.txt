@@ -94,6 +94,7 @@ set(CONJURE_MANAGED_SDK_SOURCES
     Conjure.Managed/Api/Ray.cs
     Conjure.Managed/Api/Rng.cs
     Conjure.Managed/Api/Application.cs
+    Conjure.Managed/Api/Ease.cs
     Conjure.Managed/Api/Save.cs
     Conjure.Managed/Api/Screen.cs
     Conjure.Managed/Api/RenderSettings.cs
