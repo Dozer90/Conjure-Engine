@@ -225,9 +225,9 @@ namespace {
     }
 
     /// <summary>
-    /// A VFS read handle survives a rename and a removal on every backend. Keep large sources open
-    /// until the last removal succeeds. Save small files directly so the sidecars and small sources
-    /// in a large selection do not each tie up a descriptor.
+    /// A VFS read handle survives a rename and a removal on every backend. Keep large files open
+    /// for rollback unless a keeper moves the source away. Save small files directly so the sidecars
+    /// and small sources in a large selection do not each tie up a descriptor.
     /// </summary>
     struct asset_delete_file {
         core::vfs::file_system *files = nullptr;
@@ -236,6 +236,7 @@ namespace {
         core::vfs::file_stat before = {};
         std::unique_ptr<core::vfs::file> contents = {};
         std::vector<std::byte> saved = {};
+        bool openBeforeRemoval = false;    // only needed if the keeper leaves the source in place
         bool removed = false;
         asset_id source = {};       // the asset whose source it is; null for a .meta
         bool kept = false;          // moved away by the caller's deleted_source_keeper
@@ -303,6 +304,7 @@ namespace {
       core::vfs::file_system &files,
       const asset_record &record,
       const std::string &path,
+      bool deferSource,
       std::vector<asset_delete_file> &pending
     ) {
         const std::string metaPath = meta_path_of(path);
@@ -367,6 +369,11 @@ namespace {
                 }
                 file.saved = std::move(bytes).value();
                 file.contents.reset();
+            } else if (deferSource && !source.is_null()) {
+                // Check readability as usual, but a move to the project's undo folder needs no open
+                // handle. The staged name itself protects the file until keep() takes it.
+                file.contents.reset();
+                file.openBeforeRemoval = true;
             }
             pending.push_back(std::move(file));
             return core::status::success();
@@ -479,6 +486,21 @@ namespace {
                     file.contents.reset();
                     continue;
                 }
+            }
+            if (file.openBeforeRemoval) {
+                // No move. Preserve the old rollback guarantee before unlinking this staged source.
+                auto opened = file.files->open_read(file.temporary);
+                if (!opened.has_value()) {
+                    const auto failure = io_error("open for rollback", file.path, opened.get_error());
+                    return roll_back_asset_delete(pending, keeper, failure);
+                }
+                if (opened.value()->size() != file.before.size) {
+                    const auto failure = core::make_error(
+                      assets_error::IO_ERROR, "'{}' changed during deletion", file.path
+                    );
+                    return roll_back_asset_delete(pending, keeper, failure);
+                }
+                file.contents = std::move(opened).value();
             }
             const auto removed = file.files->remove(file.temporary);
             if (!removed.has_value()) {
@@ -3527,10 +3549,12 @@ core::result<void> asset_database::delete_assets(std::span<const asset_id> ids, 
         if (find_by_path(path) != id) {
             return core::make_error(assets_error::IO_ERROR, "'{}' now names another asset", path);
         }
+        constexpr usize OPEN_SOURCE_LIMIT = 256;
         CONJURE_TRY(prepare_asset_delete(
           file_system_of(record->mountIndex),
           *record,
           file_path_for(record->mountIndex, record->relativePath),
+          keeper != nullptr && primaries.size() > OPEN_SOURCE_LIMIT,
           pending
         ));
     }

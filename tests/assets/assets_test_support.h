@@ -404,6 +404,8 @@ namespace conjure::assets::testing {
 
             core::vfs::file_system *mInner = nullptr;
             mutable std::mutex mMutex = {};
+            usize mOpenReads = 0;                                        // guarded by mMutex
+            usize mPeakReads = 0;                                        // guarded by mMutex
             std::vector<call> mCalls = {};                              // guarded by mMutex
             std::vector<file_read> mReads = {};                         // guarded by mMutex
             std::array<failure_rule, OPERATION_COUNT> mFailures = {};   // guarded by mMutex
@@ -432,6 +434,11 @@ namespace conjure::assets::testing {
             /// The bytes all those reads asked for together.
             /// </summary>
             [[nodiscard]] u64 bytes_read(std::string_view pathPart) const;
+
+            /// <summary>
+            /// Most simultaneous open_read handles since reset_counts, including short-lived preflight reads.
+            /// </summary>
+            [[nodiscard]] usize peak_reads() const;
 
             /// <summary>
             /// Forgets the counted calls and the measured reads.

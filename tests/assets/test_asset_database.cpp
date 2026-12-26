@@ -1928,6 +1928,50 @@ TEST_SUITE("assets/asset_database") {
         }
     }
 
+    TEST_CASE("regression - #392 a large selection moves sources without keeping every read handle open") {
+        pipeline_fixture fixture(PROBED_DATABASE);
+        constexpr usize COUNT = 1025;
+        const std::string contents(4097, 'x');
+        for (usize index = 0; index < COUNT; ++index) {
+            fixture.write_source(std::format("{}.ta", index), contents);
+        }
+        CONJURE_REQUIRE_OK(fixture.database->scan());
+        std::vector<asset_id> ids = {};
+        for (usize index = 0; index < COUNT; ++index) {
+            ids.push_back(fixture.id_of(std::format("{}.ta", index)));
+        }
+        moving_keeper keeper = {};
+        fixture.probe.reset_counts();
+        SUBCASE("the sources move into the undo folder") {
+            CONJURE_REQUIRE_OK(fixture.database->delete_assets(ids, &keeper));
+            CHECK(keeper.taken == ids);
+            CHECK(fixture.database->record_count() == 0);
+            const auto last = fixture.fileSystem->read_text_file("kept/" + ids.back().to_string());
+            CONJURE_REQUIRE_OK(last);
+            CHECK(last.value() == contents);
+        }
+        SUBCASE("a later failure restores both moved sources and an unclaimed source") {
+            const auto before = file_contents(*fixture.fileSystem);
+            keeper.leaves = ids[256];
+            keeper.refuses = ids.back();
+            CHECK_FALSE(fixture.database->delete_assets(ids, &keeper).has_value());
+            CHECK(keeper.returned.size() == COUNT - 2);
+            CHECK(fixture.database->record_count() == COUNT);
+            CHECK(file_contents(*fixture.fileSystem) == before);
+        }
+        SUBCASE("an unclaimed source cannot be opened for rollback under its staged name") {
+            const auto before = file_contents(*fixture.fileSystem);
+            keeper.leaves = ids[256];
+            fixture.probe.fail_call(probe_file_system::operation::OPEN_READ, "256.ta.tmp-delete-", 1);
+            CHECK_FALSE(fixture.database->delete_assets(ids, &keeper).has_value());
+            CHECK(keeper.returned.size() == 256);
+            CHECK(fixture.database->record_count() == COUNT);
+            CHECK(file_contents(*fixture.fileSystem) == before);
+        }
+        // The first 256 retain their original rollback handles. Only one more is needed for preflight.
+        CHECK(fixture.probe.peak_reads() == 257);
+    }
+
     TEST_CASE("asset_database - a deletion that fails after sources were kept gives them back") {
         using operation = probe_file_system::operation;
         pipeline_fixture fixture(PROBED_DATABASE);

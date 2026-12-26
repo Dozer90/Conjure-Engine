@@ -7888,6 +7888,68 @@ TEST_SUITE("editor/commands_asset_prefab") {
         CHECK(editor.context().scene_dirty());
     }
 
+    TEST_CASE("regression - #392 a script alone can protect a missing asset without the script runtime") {
+        editor_test::headless_editor_options options = {};
+        options.scripting = false;
+        editor_test::headless_editor editor(options);
+        REQUIRE(editor.context().scripting() == nullptr);
+        auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        const auto root = editor.project_directory() / "assets";
+        const auto image = editor_test::write_tiny_png(root / "stamp.png");
+        (void) editor.ok("asset.import", core::json::object({{"source", "stamp.png"}}));
+        const auto texture = database.find_by_path("assets://stamp.png");
+        REQUIRE(texture.has_value());
+        const auto guid = editor.create_entity(texture->to_string());
+        auto file = test_scene_file(editor);
+        std::string_view path = TEST_SCENE;
+        core::json::document fields = core::json::object({{"image", texture->to_string()}});
+        SUBCASE("a scalar in a saved scene") {
+            (void) editor.ok("scene.save");
+        }
+        SUBCASE("a list in a prefab") {
+            (void) editor.ok("prefab.create", core::json::object({{"entity", guid}, {"path", "stamp"}}));
+            file = root / "stamp.prefab.json";
+            path = "assets://stamp.prefab.json";
+            fields = core::json::object({{"image", core::json::array({texture->to_string()})}});
+        }
+        (void) editor.ok("scene.close", core::json::object({{"discard", true}}));
+        // Start with the editor's own archive. An editor without scripting preserves this unknown component.
+        const auto original = editor_test::read_text_file(file);
+        const usize key = original.find("\"components\"");
+        REQUIRE(key != std::string::npos);
+        const usize start = original.find('{', key);
+        REQUIRE(start != std::string::npos);
+        const auto write_script = [&](bool entityField) {
+            auto script = core::json::object({{"class", "Game.Stamp"}, {"fields", fields}});
+            if (entityField) {
+                script.set("entityFields", core::json::array({"image"}));
+            }
+            auto text = original;
+            text.insert(start + 1, "\"conjure.scripting.script_component\":{\"scripts\":[" +
+              script.to_string() + "]},");
+            write_file(file, text);
+        };
+        write_script(false);
+        (void) editor.ok("asset.reimport", core::json::object({{"asset", path}}));
+        const auto document = database.find_by_path(path);
+        REQUIRE(document.has_value());
+        REQUIRE_FALSE(database.is_stale(*document));
+        std::error_code error = {};
+        REQUIRE(std::filesystem::remove(image, error));
+        CONJURE_REQUIRE_OK(database.mark_source_missing(*texture));
+        const auto args = core::json::object({{"asset", "stamp.png"}});
+        const auto refused = editor.send("asset.delete", args);
+        REQUIRE_FALSE(refused.ok);
+        CHECK(refused.errorCode == protocol_error_code::INVALID_ARGS);
+        CHECK(refused.errorDetails.root()["count"].as_u64() == 1);
+        CHECK(refused.errorDetails.root()["references"][0].as_string() == path);
+        CHECK(database.contains(*texture));
+        // Neither a saved entity link nor the entity's name is an asset reference, even before a watcher pass.
+        write_script(true);
+        (void) editor.ok("asset.delete", args);
+        CHECK_FALSE(database.contains(*texture));
+    }
+
     TEST_CASE("regression - #382 an edit made before play counts as a use of a missing asset during play") {
         editor_test::headless_editor editor = {};
         auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());

@@ -312,9 +312,16 @@ class probe_file_system::probed_file final : public core::vfs::file {
         probed_file(probe_file_system &probe, std::unique_ptr<core::vfs::file> inner, std::string path) :
             mProbe(&probe),
             mInner(std::move(inner)),
-            mPath(std::move(path)) {}
+            mPath(std::move(path)) {
+            const std::lock_guard lock(mProbe->mMutex);
+            ++mProbe->mOpenReads;
+            mProbe->mPeakReads = std::max(mProbe->mPeakReads, mProbe->mOpenReads);
+        }
 
-        ~probed_file() override {}
+        ~probed_file() override {
+            const std::lock_guard lock(mProbe->mMutex);
+            --mProbe->mOpenReads;
+        }
 
     public:
         [[nodiscard]] core::result<usize> read_at(u64 offset, std::span<std::byte> out) override {
@@ -365,8 +372,14 @@ u64 probe_file_system::bytes_read(std::string_view pathPart) const {
     return total;
 }
 
+usize probe_file_system::peak_reads() const {
+    const std::lock_guard lock(mMutex);
+    return mPeakReads;
+}
+
 void probe_file_system::reset_counts() {
     const std::lock_guard lock(mMutex);
+    mPeakReads = mOpenReads;
     mCalls.clear();
     mReads.clear();
 }
