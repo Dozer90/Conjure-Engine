@@ -216,7 +216,9 @@ ui/panels/             one file per panel; toolbar_panel is the fixed strip unde
    A refused full restore is retryable when the first write failed or a refused sidecar was rolled back.
    Asset writes use the filesystem to resolve each existing name and warn once when its spelling
    differs. On a case-sensitive volume, another spelling still denotes a distinct entry. New material
-   and prefab commands also refuse a pre-existing source or orphan sidecar.
+   and prefab commands also refuse a pre-existing source or orphan sidecar. Create > Material
+   and `asset.create_material` default each omitted factor independently to white, non-metallic
+   and 0.5 roughness. A colour alone makes paint. Imported materials retain their glTF defaults.
    Missing-source deletion also checks script fields in saved scenes, prefabs and the dirty edit scene.
    When a class is unavailable, a field holding a possible asset UUID is kept conservatively.
    With Play stopped and no import in progress, `asset.unload_unused` releases unheld payloads.

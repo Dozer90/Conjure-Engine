@@ -20,6 +20,7 @@
 #include "conjure/assets/asset_types.h"
 #include "conjure/core/clock.h"
 #include "conjure/core/image.h"
+#include "conjure/core/json/document.h"
 #include "conjure/core/log.h"
 #include "conjure/core/platform_detect.h"
 #include "conjure/core/string_id.h"
@@ -3523,6 +3524,12 @@ TEST_SUITE("editor/ui/editor_workspace") {
             click_menu(editor, workspace, scope, "Assets", "Create > Material...");
             type_into_dialog(editor, workspace, scope, MATERIAL_DIALOG, "path", "materials/stone.cmat", true);
             CHECK(std::filesystem::is_regular_file(assets / "materials" / "stone.cmat"));
+            const auto stone = core::json::document::parse(
+              editor_test::read_text_file(assets / "materials" / "stone.cmat")
+            );
+            CONJURE_REQUIRE_OK(stone);
+            CHECK(stone.value().root()["metallicFactor"].as_f32(-1.0f) == 0.0f);
+            CHECK(stone.value().root()["roughnessFactor"].as_f32(-1.0f) == 0.5f);
             CHECK(workspace.dialog_problem().empty());
             CHECK_FALSE(popup_open(editor, workspace, scope, MATERIAL_DIALOG));
         }

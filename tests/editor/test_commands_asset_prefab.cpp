@@ -3415,6 +3415,52 @@ TEST_SUITE("editor/commands_asset_prefab") {
         CHECK_FALSE(std::filesystem::exists(source ? meta : file));
     }
 
+    TEST_CASE("asset.create_material - only omitted factors take the editor preset, also after Redo") {
+        editor_test::headless_editor editor = {};
+        core::json::document args = {};
+        f32 metal = 0.0f;
+        f32 roughness = 0.5f;
+        f32 greenAndBlue = 1.0f;
+        SUBCASE("path alone") {
+            args = core::json::object({{"path", "paint"}});
+        }
+        SUBCASE("a colour alone makes red paint") {
+            args = core::json::object({{"path", "paint"}, {"baseColor", core::json::array({1, 0, 0})}});
+            greenAndBlue = 0.0f;
+        }
+        SUBCASE("metal alone") {
+            args = core::json::object({{"path", "paint"}, {"metallic", 0.75f}});
+            metal = 0.75f;
+        }
+        SUBCASE("roughness alone") {
+            args = core::json::object({{"path", "paint"}, {"roughness", 0.25f}});
+            roughness = 0.25f;
+        }
+        SUBCASE("both factors supplied") {
+            args = core::json::object({{"path", "paint"}, {"metallic", 1.0f}, {"roughness", 0.0f}});
+            metal = 1.0f;
+            roughness = 0.0f;
+        }
+        const auto created = editor.ok("asset.create_material", std::move(args));
+        const auto file = editor.project_directory() / "assets" / "paint.cmat";
+        const std::string bytes = editor_test::read_text_file(file);
+        const auto parsed = core::json::document::parse(bytes);
+        CONJURE_REQUIRE_OK(parsed);
+        const auto root = parsed.value().root();
+        CHECK(root["metallicFactor"].as_f32(-1.0f) == metal);
+        CHECK(root["roughnessFactor"].as_f32(-1.0f) == roughness);
+        CHECK(root["baseColourFactor"][0].as_f32(-1.0f) == 1.0f);
+        CHECK(root["baseColourFactor"][1].as_f32(-1.0f) == greenAndBlue);
+        CHECK(root["baseColourFactor"][2].as_f32(-1.0f) == greenAndBlue);
+        CHECK(root["baseColourFactor"][3].as_f32(-1.0f) == 1.0f);
+        (void) editor.ok("history.undo");
+        CHECK_FALSE(std::filesystem::exists(file));
+        (void) editor.ok("history.redo");
+        CHECK(editor_test::read_text_file(file) == bytes);
+        const auto info = editor.ok("asset.info", core::json::object({{"asset", "paint.cmat"}}));
+        CHECK(info.root()["uuid"].as_string() == created.root()["uuid"].as_string());
+    }
+
     TEST_CASE("asset.create_material / asset.set - a material is written, edited by path and undone") {
         editor_test::headless_editor editor = {};
         const core::json::document created = editor.ok(

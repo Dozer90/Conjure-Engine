@@ -4014,8 +4014,9 @@ namespace conjure::editor::support {
                 }
                 desc.baseColourFactor = factor;
             }
-            CONJURE_TRY_ASSIGN(desc.metallicFactor, f32_or(invocation.args, "metallic", desc.metallicFactor));
-            CONJURE_TRY_ASSIGN(desc.roughnessFactor, f32_or(invocation.args, "roughness", desc.roughnessFactor));
+            // New paint starts non-metallic. Keep the glTF defaults for imported and handwritten materials.
+            CONJURE_TRY_ASSIGN(desc.metallicFactor, f32_or(invocation.args, "metallic", 0.0f));
+            CONJURE_TRY_ASSIGN(desc.roughnessFactor, f32_or(invocation.args, "roughness", 0.5f));
             if (invocation.args.contains("emissive")) {
                 CONJURE_TRY_ASSIGN(desc.emissiveFactor, read_vec3(invocation.args["emissive"], "args.emissive"));
             }
