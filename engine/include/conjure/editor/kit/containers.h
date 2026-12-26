@@ -1274,6 +1274,8 @@ namespace conjure::editor::kit {
             f32 mLeastLabel = 0.0f;         // a dragged label width's bounds, in screen pixels (resizable)
             f32 mMostLabel = 0.0f;
             f32 mTop = 0.0f;                // the layout cursor at the grid's top
+            u32 mClickedKey = 0;
+            u32 mHoldKey = 0;
             bool mResizable = false;
             bool mPinColumn = true;
             bool mMet = false;              // the reveal's target was met this frame

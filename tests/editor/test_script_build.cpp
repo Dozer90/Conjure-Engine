@@ -423,6 +423,64 @@ TEST_SUITE("editor/script_build") {
         CHECK(session.count_lines(core::log_level::WARN, WARNING) == 2);
     }
 
+    TEST_CASE("script_build - a newly attached class waits for the list even during Play") {
+        script_editor session{};
+        const std::string guid = session.editor.create_entity("Cube");
+        SUBCASE("the first frame after the write") {}
+        SUBCASE("a write during Play waits until Stop") {
+            (void) session.editor.ok("play.start");
+        }
+        (void) session.editor.ok("script.create", core::json::object({{"name", "Mover"}}));
+        (void) session.editor.ok("script.attach", core::json::object({
+          {"entity", guid}, {"className", "Game.Mover"},
+        }));
+        session.editor.pump(1);
+        const auto &section = session.scripts.section(scripting::script_name_hash("Game.Mover"), "Game.Mover");
+        CHECK(section.state == engine::script_section_state::NOT_COMPILED);
+        CHECK(session.count_lines(core::log_level::WARN, "Missing Script: Game.Mover") == 0);
+        if (!session.editor.context().play().is_editing()) {
+            (void) session.editor.ok("play.stop");
+        }
+    }
+
+    TEST_CASE("script_build - an unread revision postpones the warning and the next look settles the section") {
+        script_editor session{};
+        const std::string guid = session.editor.create_entity("Cube");
+        (void) session.editor.ok("script.attach", core::json::object({
+          {"entity", guid}, {"className", "Game.Gone"},
+        }));
+        assets::asset_database &database = CONJURE_REQUIRE_NOT_NULL(session.editor.context().asset_database());
+        editor_test::write_file_with_folders(session.project() / "assets" / "Other.txt", "data");
+        CONJURE_REQUIRE_OK(database.add_file("assets://Other.txt"));
+        const u64 gone = scripting::script_name_hash("Game.Gone");
+        CHECK(session.scripts.section(gone, "Game.Gone").state == engine::script_section_state::NOT_COMPILED);
+        session.clock.advance(1.0);
+        session.editor.pump(2);
+        CHECK(session.scripts.section(gone, "Game.Gone").state == engine::script_section_state::MISSING);
+        CHECK(session.count_lines(core::log_level::WARN, "Missing Script: Game.Gone") == 1);
+    }
+
+    TEST_CASE("script_build - a headless inspection reads new scripts but unrelated assets do not rehash them") {
+        editor_test::headless_editor_options options = window_options();
+        options.compileScripts = false;
+        script_editor session(options);
+        SUBCASE("a command can inspect the declaration before the first frame") {
+            (void) session.editor.ok("script.create", core::json::object({{"name", "Mover"}}));
+            const auto &added = session.scripts.section(scripting::script_name_hash("Game.Mover"), {});
+            CHECK(added.lastFile == script_file(session.project(), "Mover.cs"));
+            CHECK(added.name == "Game.Mover");
+        }
+        SUBCASE("the database announces only an unrelated file") {
+            assets::asset_database &database = CONJURE_REQUIRE_NOT_NULL(session.editor.context().asset_database());
+            editor_test::write_file_with_folders(session.project() / "assets" / "Other.txt", "data");
+            CONJURE_REQUIRE_OK(database.add_file("assets://Other.txt"));
+            // The list still has the old hash. Only a second read of the file would see this change.
+            session.write("Swing.cs", "// invisible to the watcher\n");
+            (void) session.scripts.section(scripting::script_name_hash("Game.Swing"), {});
+            CHECK(session.scripts.state() == script_build_state::CURRENT);
+        }
+    }
+
     TEST_CASE("script_build - a move within assets keeps the class and its new path") {
         script_editor session{};
         const u64 swing = scripting::script_name_hash("Game.Swing");
@@ -489,6 +547,109 @@ TEST_SUITE("editor/script_build") {
         CHECK(failed.tooltip.find("expected") != std::string::npos);
         const script_section &other = session.scripts.section(scripting::script_name_hash("Other"), "Other");
         CHECK(other.state == engine::script_section_state::BUILD_ERROR);
+    }
+
+    TEST_CASE("script_build - a failed Door build leaves a proven deletion repairable with or without a loaded Swing") {
+        const testing::temp_directory project("deleted_swing");
+        editor_test::headless_editor_options options = window_options([](const std::filesystem::path &root) {
+            editor_test::write_file_with_folders(
+              script_file(root, "Door.cs"), "namespace Game; class Door { public Swing Target; }"
+            );
+            write_compiled_project(root);
+        });
+        options.projectFolder = [&project](const testing::temp_directory &) { return project.path(); };
+        bool reopened = false;
+        bool unverified = false;
+        SUBCASE("only Swing was deleted while loaded") {}
+        SUBCASE("only Swing was deleted between sessions") {
+            reopened = true;
+        }
+        SUBCASE("Swing was deleted and Door edited while loaded") {
+            unverified = true;
+        }
+        SUBCASE("Swing was deleted and Door edited between sessions") {
+            reopened = true;
+            unverified = true;
+        }
+        const auto remove_file = [&]() {
+            REQUIRE(std::filesystem::remove(script_file(project.path(), "Swing.cs")));
+            if (unverified) {
+                editor_test::write_file_with_folders(
+                  script_file(project.path(), "Door.cs"), "namespace Game; class Door { public Swing Another; }"
+                );
+            }
+        };
+        const u64 swing = scripting::script_name_hash("Game.Swing");
+        if (reopened) {
+            {
+                const script_editor first(options);
+                REQUIRE(first.runtime.classes().find(swing) != nullptr);
+            }
+            remove_file();
+            options.beforeStart = {};
+        }
+        constexpr std::string_view ERROR_IN_DOOR =
+          "when build echo-exit 1 Door.cs(1,42): error CS0246: Swing not found [Game.csproj]\necho 10.0.100\n";
+        script_editor session(options, ERROR_IN_DOOR);
+        session.editor.log().allow_errors();
+        if (!reopened) {
+            remove_file();
+            CONJURE_REQUIRE_OK(CONJURE_REQUIRE_NOT_NULL(session.editor.context().asset_database()).scan());
+        }
+        const std::string guid = session.editor.create_entity("Cube");
+        (void) session.editor.ok("script.attach", core::json::object({
+          {"entity", guid}, {"className", "Game.Swing"},
+        }));
+        if (reopened) {
+            session.editor.pump(1);
+        } else {
+            session.wait_a_second();
+        }
+        REQUIRE(session.compiling());
+        session.finish_build();
+        REQUIRE(session.scripts.state() == script_build_state::FAILED);
+        REQUIRE((session.runtime.classes().find(swing) == nullptr) == reopened);
+        const script_section &section = session.scripts.section(swing, "Game.Swing");
+        if (unverified) {
+            CHECK(section.state == engine::script_section_state::BUILD_ERROR);
+            CHECK(section.lines[1] == "Door.cs has an error");
+        } else {
+            CHECK(section.state == engine::script_section_state::MISSING);
+        }
+        CHECK(session.count_lines(core::log_level::WARN, "Missing Script: Game.Swing") == (unverified ? 0U : 1U));
+    }
+
+    TEST_CASE("script_build - a failed build cannot leave an undeclared compiler only class looking healthy") {
+        script_editor session(window_options([](const std::filesystem::path &root) {
+            editor_test::write_file_with_folders(script_file(root, "Door.cs"), "class Door {}");
+            editor_test::write_script_build(root, SWING_CLASS);
+        }), BUILD_FAILS);
+        session.editor.log().allow_errors();
+        session.save("Door.cs", "class OtherDoor {}");
+        session.wait_a_second();
+        REQUIRE(session.compiling());
+        session.finish_build();
+        const u64 swing = scripting::script_name_hash("Game.Swing");
+        REQUIRE(session.runtime.classes().find(swing) != nullptr);
+        CHECK(session.scripts.section(swing, {}).state == engine::script_section_state::BUILD_ERROR);
+    }
+
+    TEST_CASE("script_build - only the loaded build can settle a deletion beside unfinished source") {
+        script_editor session(window_options([](const std::filesystem::path &root) {
+            editor_test::write_file_with_folders(
+              script_file(root, "Door.cs"), "#if false\ndon't use this yet\n#endif\nclass Door {}"
+            );
+            editor_test::write_file_with_folders(script_file(root, "Swing.cs"), SWING_SOURCE);
+            editor_test::write_script_build(root, R"({"classes":[]})");
+            REQUIRE(std::filesystem::remove(script_file(root, "Swing.cs")));
+        }));
+        const u64 swing = scripting::script_name_hash("Game.Swing");
+        CHECK(session.scripts.section(swing, "Game.Swing").state == engine::script_section_state::NOT_COMPILED);
+        session.editor.pump(1);
+        REQUIRE(session.compiling());
+        session.finish_build();
+        REQUIRE(session.scripts.is_loaded());
+        CHECK(session.scripts.section(swing, "Game.Swing").state == engine::script_section_state::MISSING);
     }
 
     TEST_CASE("script_build - a compiler only class stays known while another file changes") {

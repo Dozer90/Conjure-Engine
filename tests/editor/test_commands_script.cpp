@@ -1532,6 +1532,60 @@ TEST_SUITE("editor/commands_script") {
         }
     }
 
+    TEST_CASE("locate_script - Undo and Redo keep a restored child's new id in the script fields") {
+        editor_test::headless_editor editor = {};
+        const std::string original = editor.create_entity("Door");
+        const std::string child = editor.create_entity("Handle", original);
+        (void) editor.ok("script.attach", core::json::object({
+          {"entity", original}, {"className", "Game.Swing"},
+          {"fields", core::json::object({{"Target", 0}})},
+          {"entityRefs", core::json::array({core::json::object({{"pointer", "/Target"}, {"guid", child}})})},
+        }));
+        // A duplicate, like a placed prefab, is recreated by entity.restore on Redo.
+        const auto placed = editor.ok("entity.duplicate", core::json::object({{"entity", original}}));
+        const std::string copy(placed.root()["guids"][0].as_string());
+        const auto info = editor.ok("entity.get", core::json::object({{"entity", copy}}));
+        REQUIRE(info.root()["children"].size() == 1);
+        const auto parsed = core::uuid::parse(info.root()["children"][0].as_string());
+        REQUIRE(parsed.has_value());
+        const auto target = [&]() {
+            const ecs::entity handle = editor.scene().find_guid(parsed.value());
+            REQUIRE(handle != ecs::NULL_ENTITY);
+            return handle.to_u64();
+        };
+        const auto check = [&](std::string_view type) {
+            const auto value = editor.ok("component.get", core::json::object({{"entity", copy}, {"path", "script"}}));
+            const core::json::value entry = value.root()["value"]["scripts"][0];
+            CHECK(entry["class"].as_string() == type);
+            CHECK(entry["hash"].as_u64() == scripting::script_name_hash(type));
+            CHECK(entry["entityFields"][0].as_string() == "Target");
+            CHECK(entry["fields"]["Target"].as_u64() == target());
+        };
+        const u64 oldId = target();
+        check("Game.Swing");
+        CONJURE_REQUIRE_OK(support::locate_script(
+          editor.context(), scripting::script_name_hash("Game.Swing"), "Game.Swing", "Game.Swinger"
+        ));
+        check("Game.Swinger");
+        SUBCASE("Undo after deleting and restoring the object") {
+            (void) editor.ok("entity.destroy", core::json::object({{"entity", copy}}));
+            (void) editor.ok("history.undo");
+            REQUIRE(target() != oldId);
+            check("Game.Swinger");
+            (void) editor.ok("history.undo");
+            check("Game.Swing");
+        }
+        SUBCASE("Redo after redoing the placement") {
+            (void) editor.ok("history.undo");
+            (void) editor.ok("history.undo");
+            (void) editor.ok("history.redo");
+            REQUIRE(target() != oldId);
+            check("Game.Swing");
+            (void) editor.ok("history.redo");
+            check("Game.Swinger");
+        }
+    }
+
     TEST_CASE("locate_script - the same class uses the old sidecar and Undo gives it back") {
         editor_test::headless_editor editor = {};
         const std::string guid = editor.create_entity("Object");
@@ -1681,6 +1735,11 @@ TEST_SUITE("editor/commands_script") {
           {"entity", guid}, {"className", "Game.Swing"},
           {"fields", core::json::object({{"Notes", std::string(32 * KIB, 'x')}})},
         }));
+        // A relink records only class names and hashes. Make those writes alone exceed the same budget.
+        for (usize index = 0; index < 32; ++index) {
+            const std::string other = editor.create_entity(std::format("Another {}", index));
+            (void) editor.ok("script.attach", core::json::object({{"entity", other}, {"className", "Game.Swing"}}));
+        }
         (void) editor.ok("scene.save");
         const auto source = editor.project_directory() / "outside" / "Swing.cs";
         const auto target = scripts_folder(editor) / "Swing.cs";

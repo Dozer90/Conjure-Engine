@@ -44,6 +44,27 @@ TEST_SUITE("engine/script_source") {
         CHECK(csharp::read_source("").isComplete);
     }
 
+    TEST_CASE("read_source - conditional namespaces and types can hide the name after the directive") {
+        for (const std::string_view text : {
+               "#if DEMO\nnamespace Demo;\n#else\nnamespace Game;\n#endif\nclass Swing {}",
+               "#if DEMO\nnamespace Demo;\n#endif\nclass Swing {}",
+               "#if A\nnamespace Game;\n#elif B\nnamespace Demo;\n#else\nnamespace Game;\n#endif\nclass Swing {}",
+               "#if A\nnamespace First {\n#else\nnamespace Other {\n#endif\nclass Swing {} }",
+               "#if A\nnamespace First\n#else\nnamespace Other\n#endif\n{ class Swing {} }",
+               "#if FAST\nclass Fast {\n#else\nclass Slow {\n#endif\nclass Inner {} }",
+               "#if FAST\nclass Fast\n#else\nclass Slow\n#endif\n{ class Inner {} }"
+             }) {
+            CAPTURE(text);
+            CHECK_FALSE(csharp::read_source(text).isComplete);
+        }
+        CHECK(csharp::read_source(
+          "#if A\nnamespace Game;\n#else\nnamespace Game;\n#endif\nclass Swing {}"
+        ).isComplete);
+        CHECK(csharp::read_source(
+          "class Door { void Open() {\n#if A\n{\n#endif\nOpen();\n#if A\n}\n#endif\n} }"
+        ).isComplete);
+    }
+
     TEST_CASE("script_section_status - only a reliable absence allows Locate and Remove") {
         using state = script_section_state;
         CHECK(script_section_status({}) == state::NOT_COMPILED);

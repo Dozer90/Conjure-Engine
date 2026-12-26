@@ -7292,6 +7292,25 @@ TEST_SUITE("editor/ui/editor_workspace") {
             CHECK(editor.context().undo().size() == steps);
             CHECK_FALSE(parked.is_valid());
         }
+        SUBCASE("a script skipped by the old folder move still offers a copy") {
+            picked = root / "scripts" / "bin" / "Swing.cs";
+            editor_test::write_file_with_folders(picked, SOURCE);
+            press();
+            REQUIRE(popup_open(editor, workspace, scope, "copy_script"));
+            click_dialog_button(editor, workspace, scope, "copy_script", "cancel");
+            CHECK_FALSE(std::filesystem::exists(target));
+            CHECK(editor_test::read_text_file(picked) == SOURCE);
+        }
+        SUBCASE("an occupied destination is explained before asking to copy") {
+            editor_test::write_file_with_folders(picked, SOURCE);
+            editor_test::write_file_with_folders(target, "namespace Game; class Renamed {}");
+            press();
+            REQUIRE(popup_open(editor, workspace, scope, "message"));
+            CHECK(label_contains("Swing.cs already exists. Nothing was copied."));
+            CHECK_FALSE(parked.is_valid());
+            CHECK(editor_test::read_text_file(target) == "namespace Game; class Renamed {}");
+            CHECK(editor_test::read_text_file(picked) == SOURCE);
+        }
         SUBCASE("the old folder offers the project's move") {
             picked = root / "scripts" / "Swing.cs";
             editor_test::write_file_with_folders(picked, SOURCE);

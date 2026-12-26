@@ -352,7 +352,9 @@ Missing scripts (#424). The source reader and `script_section_status` in `script
 the export. Once the cook has its final closure, `script_asset_use` checks every script entry in the shipped scenes
 and prefabs, including those with no fields. It warns with the file, object and class for each lost script. It reads
 the sources once and uses the last loaded build's `classes.json` for old hashes and declarations seen only by the
-compiler. An unreadable, unfinished or concurrently changed source leaves the list inconclusive.
+compiler. An unreadable, unfinished or concurrently changed source leaves the list inconclusive. This includes
+conditional branches that leave different namespaces or enclosing types. When the only doubt is a change to the
+last known file, the export reports the loss after it successfully builds and checks the project's scripts.
 
 The game's UI (`docs/design/19_ui_system.md` 12.8, 18.5): step 2 always includes the registry `ui.registry` names
 (`cook_settings::alwaysInclude`, never a root, so a project with no startup scene still cooks every asset) and runs the

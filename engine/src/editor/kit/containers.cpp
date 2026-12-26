@@ -2408,10 +2408,13 @@ namespace conjure::editor::kit {
         const bool sized = props.width > 0.0f && std::isfinite(props.width);
         mWidth = sized ? props.width : std::max(0.0f, available_width());
         push_key(key);
+        // A section may have its own fold scope. The two clicks and the height hold belong to the whole grid.
+        mClickedKey = widget_id(CLICKED_HEADER);
+        mHoldKey = widget_id(HOLDS_HEIGHT);
         if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) &&
             ImGui::GetIO().MouseClickedCount[ImGuiMouseButton_Left] == 1) {
             // A first click, wherever it lands: no header has it yet (property_section::open_requested).
-            ImGui::GetStateStorage()->SetInt(widget_id(CLICKED_HEADER), 0);
+            ImGui::GetStateStorage()->SetInt(mClickedKey, 0);
         }
         if (props.resizable) {
             // The bounds of a section's dragged width; a narrowed panel clamps what is shown, and keeps the choice
@@ -2442,25 +2445,23 @@ namespace conjure::editor::kit {
 
     bool property_grid::note_header_click(u32 section, bool folded) {
         ImGuiStorage &state = *ImGui::GetStateStorage();
-        const u32 clickedKey = widget_id(CLICKED_HEADER);
         const int clicks = ImGui::GetIO().MouseClickedLastCount[ImGuiMouseButton_Left];
         if (clicks == 1) {
-            state.SetInt(clickedKey, std::bit_cast<int>(section));
+            state.SetInt(mClickedKey, std::bit_cast<int>(section));
             if (folded) {
-                state.SetBool(widget_id(HOLDS_HEIGHT), true);
+                state.SetBool(mHoldKey, true);
             }
             return false;
         }
-        return clicks == 2 && std::bit_cast<u32>(state.GetInt(clickedKey)) == section;
+        return clicks == 2 && std::bit_cast<u32>(state.GetInt(mClickedKey)) == section;
     }
 
     void property_grid::hold_height() {
         ImGuiStorage &state = *ImGui::GetStateStorage();
         const u32 heightKey = widget_id(GRID_HEIGHT);
-        const u32 holdKey = widget_id(HOLDS_HEIGHT);
         const f32 height = layout_cursor().y - mTop;
         f32 room = 0.0f;
-        if (state.GetBool(holdKey)) {
+        if (state.GetBool(mHoldKey)) {
             const ImGuiIO &io = ImGui::GetIO();
             const f64 sinceClick = ImGui::GetTime() - io.MouseClickedTime[ImGuiMouseButton_Left];
             // Held on while the button is down: the second click counts where it is released.
@@ -2469,7 +2470,7 @@ namespace conjure::editor::kit {
                 const f32 shorter = std::max(0.0f, state.GetFloat(heightKey) - height);
                 room = std::clamp(ImGui::GetScrollY() - (ImGui::GetScrollMaxY() - shorter), 0.0f, shorter);
             } else {
-                state.SetBool(holdKey, false);
+                state.SetBool(mHoldKey, false);
             }
         }
         if (room > 0.0f) {

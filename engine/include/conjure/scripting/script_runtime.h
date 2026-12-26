@@ -1089,7 +1089,7 @@ namespace conjure::scripting {
             );
             void keep_what_the_reload_drops(script_entry &entryValue) const;
             [[nodiscard]] script_entry_id add_entry(ecs::entity entity, script_entry entryValue);
-            void warn_missing_class_once(const script_entry &entryValue);
+            void warn_missing_class_once(const script_entry &entryValue, ecs::entity owner);
             void log_faulted(i32 slot, script_callback callback, const script_entry &entryValue) const;
             void write_set_entries_json(const script_set &set, core::json::writer &out);
             [[nodiscard]] core::result<void> replace_set_entries(u32 handle, const core::json::value &in);

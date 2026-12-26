@@ -7669,6 +7669,65 @@ TEST_SUITE("engine/export_script_assets") {
     }
 #endif
 
+    TEST_CASE("regression - #424 a successful export build settles warnings about a changed script") {
+        log_capture logs = {};
+        temp_directory directory("engine_export_renamed_script");
+        const auto prebuilt = write_prebuilt_sdk(directory, "editor/managed", prebuilt_manifest());
+        const auto root = directory.path() / "project";
+        const std::string archive = core::str::replace_all(
+          script_archive("Lever", R"("fields": {})"),
+          R"("class": "Game.Spawner", "hash": 7)",
+          std::format(R"("hash": {})", core::hash::fnv1a64("Game.Swing"))
+        );
+        CONJURE_REQUIRE_OK(directory.write_text(
+          "project/assets/start.scene.json",
+          std::format(
+            R"({{"format": "conjure.scene", "version": 1, "name": "start", "settings": {{}},
+            "roots": ["22222222-0000-4000-8000-000000000001"], {}}})",
+            archive
+          )
+        ));
+        const project loaded = engine_test::write_project(root, "renamed", "start.scene.json");
+        std::string_view source = "namespace Game; class Swinger {}";
+        std::string_view note = R"({"name":"Game.Swing","file":"assets://Swing.cs","hash":"0000000000000001"})";
+        usize expected = 0;
+        SUBCASE("the old file now declares a different class") {
+            expected = 1;
+        }
+        SUBCASE("the old file still declares the same class") {
+            source = "namespace Game; class Swing {}";
+        }
+        SUBCASE("the compiler alone knew the old class") {
+            note = R"({"name":"Game.Swing","fields":[]})";
+        }
+        SUBCASE("the namespace still depends on the build") {
+            source = "#if DEMO\nnamespace Demo;\n#else\nnamespace Game;\n#endif\nclass Swing {}";
+        }
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/Swing.cs", source));
+        CONJURE_REQUIRE_OK(directory.write_text("project/.conjure/scripts/classes.json", std::format(
+          R"({{"schema_version":1,"classes":[{}]}})", note
+        )));
+        CONJURE_REQUIRE_OK(directory.write_text("project/Game.csproj", "<Project />\n"));
+        CONJURE_REQUIRE_OK(directory.write_text(
+          "project/build_list.txt", std::format("script {}\n", utf8(root / "assets" / "Swing.cs"))
+        ));
+        const auto dotnet = replaying_copy(
+          directory,
+          std::filesystem::path(CONJURE_ENGINE_TEST_PROCESS_CHILD),
+          "fake_dotnet",
+          std::format("when --version echo {}\nbuild-list build_list.txt exit 0\n", required_dotnet_sdk_version())
+        );
+        CONJURE_REQUIRE_OK(dotnet);
+        const auto ran = export_prebuilt(
+          loaded, scripting_settings{}, prebuilt, directory.path() / "out", dotnet.value(), root / "Game.csproj"
+        );
+        CONJURE_REQUIRE_OK(ran);
+        CHECK(ran.value().managedPublished);
+        CHECK(count_warnings(ran.value(), "Missing Script:") == expected);
+        CHECK(count_warnings(ran.value(), "Missing Script: Game.Swing on 'Lever' in 'assets://start.scene.json'") ==
+          expected);
+    }
+
     TEST_CASE("regression - #424 an export names each missing script with its object and shipped file") {
         log_capture logs = {};
         const temp_directory directory("engine_export_missing_script");

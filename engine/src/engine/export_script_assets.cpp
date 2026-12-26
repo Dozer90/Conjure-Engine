@@ -150,6 +150,7 @@ namespace {
     struct export_script_class {
         std::string name = {};
         script_section_facts facts = {.mayBeMissing = true};
+        bool changedFile = false;
     };
 
     /// <summary>
@@ -190,6 +191,8 @@ namespace {
             const auto current = hashes.find(path);
             const std::optional<u64> hash = core::str::parse_integer<u64>(entry["hash"].as_string(), 16);
             known.facts.mayBeMissing = !path.empty() && (current == hashes.end() || hash == current->second);
+            known.changedFile = !path.empty() && current != hashes.end() && hash.has_value() &&
+              *hash != current->second;
         }
         return true;
     }
@@ -272,7 +275,8 @@ void engine::detail::script_asset_use::warn_missing_scripts(
   const std::filesystem::path &projectRoot,
   std::span<const project_script> scripts,
   std::span<const u64> loadedClasses,
-  std::vector<std::string> &warnings
+  std::vector<std::string> &warnings,
+  std::vector<std::string> &afterBuild
 ) const {
     if (mScriptDocuments.empty()) {
         return;
@@ -289,12 +293,16 @@ void engine::detail::script_asset_use::warn_missing_scripts(
         const std::string path = mDatabase->asset_path_of(id).value_or(std::string());
         for (const script_reference &entry : mRead.find(id)->second.entries) {
             const export_script_class &known = classes[entry.hash];
-            if (script_section_status(known.facts) != script_section_state::MISSING) {
+            // An edit in the last known file is settled only if this export builds the project's scripts.
+            script_section_facts facts = known.facts;
+            facts.mayBeMissing = facts.mayBeMissing || known.changedFile;
+            if (script_section_status(facts) != script_section_state::MISSING) {
                 continue;
             }
             const std::string &name = entry.name.empty() ? known.name : entry.name;
             const std::string object = entry.entity.empty() ? "an unnamed object" : std::format("'{}'", entry.entity);
-            warnings.push_back(std::format(
+            auto &destination = known.changedFile ? afterBuild : warnings;
+            destination.push_back(std::format(
               "Missing Script: {} on {} in '{}'.", name.empty() ? "unknown class" : name, object, path
             ));
         }

@@ -11,6 +11,7 @@
 #include <format>
 #include <map>
 #include <optional>
+#include <ranges>
 #include <utility>
 
 namespace conjure::engine {
@@ -61,7 +62,8 @@ namespace conjure::engine::csharp {
             SYMBOL,
             LITERAL,
             BRANCH_START,       // #if
-            BRANCH_NEXT,        // #elif, #else
+            BRANCH_NEXT,        // #elif
+            BRANCH_ELSE,        // #else
             BRANCH_END,         // #endif
         };
 
@@ -332,8 +334,11 @@ namespace conjure::engine::csharp {
                     if (word == "if") {
                         return token_kind::BRANCH_START;
                     }
-                    if (word == "elif" || word == "else") {
+                    if (word == "elif") {
                         return token_kind::BRANCH_NEXT;
+                    }
+                    if (word == "else") {
+                        return token_kind::BRANCH_ELSE;
                     }
                     return word == "endif" ? token_kind::BRANCH_END : token_kind::END;
                 }
@@ -479,6 +484,7 @@ namespace conjure::engine::csharp {
         struct branch {
             read_state before = {};
             std::optional<read_state> after = std::nullopt;     // of the first branch, where reading goes on
+            bool hasElse = false;
         };
 
         class source_reader {
@@ -751,13 +757,39 @@ namespace conjure::engine::csharp {
                     });
                 }
 
-                /// <summary>
-                /// Leaves the state one branch of an #if ended in, unless it is the first branch's: that one is kept.
-                /// </summary>
+                // A later declaration can have a different full name in each build. Only namespaces and types
+                // contribute to that name. A method's braces can span several conditional regions.
+                [[nodiscard]] static bool same_name_scope(const read_state &left, const read_state &right) {
+                    if (left.fileNamespace != right.fileNamespace) {
+                        return false;
+                    }
+                    if (left.mode == reading::TYPE || right.mode == reading::TYPE) {
+                        if (left.mode != right.mode || own_name(left.type) != own_name(right.type)) {
+                            return false;
+                        }
+                    }
+                    if (left.mode == reading::NAMESPACE || right.mode == reading::NAMESPACE) {
+                        if (left.mode != right.mode || left.name.text != right.name.text) {
+                            return false;
+                        }
+                    }
+                    const auto named = [](const scope &outer) { return outer.kind != scope_kind::BLOCK; };
+                    return std::ranges::equal(
+                      left.scopes | std::views::filter(named),
+                      right.scopes | std::views::filter(named),
+                      [](const scope &a, const scope &b) { return a.kind == b.kind && a.name == b.name; }
+                    );
+                }
+
                 void leave_branch(branch &open) {
                     if (!open.after.has_value()) {
                         open.after = mState;
-                    } else if (mState.mode == reading::TYPE) {
+                        return;
+                    }
+                    if (!same_name_scope(*open.after, mState)) {
+                        mFile.isComplete = false;
+                    }
+                    if (mState.mode == reading::TYPE) {
                         record(mState);     // its '{' stands behind the #endif
                     }
                 }
@@ -771,12 +803,18 @@ namespace conjure::engine::csharp {
                         mFile.isComplete = false;
                         return;
                     }
-                    leave_branch(mBranches.back());
-                    if (kind == token_kind::BRANCH_NEXT) {
-                        mState = mBranches.back().before;
+                    branch &open = mBranches.back();
+                    leave_branch(open);
+                    if (kind == token_kind::BRANCH_NEXT || kind == token_kind::BRANCH_ELSE) {
+                        open.hasElse = kind == token_kind::BRANCH_ELSE;
+                        mState = open.before;
                         return;
                     }
-                    mState = std::move(*mBranches.back().after);
+                    // Without an #else the compiler can also skip the entire region.
+                    if (!open.hasElse && !same_name_scope(*open.after, open.before)) {
+                        mFile.isComplete = false;
+                    }
+                    mState = std::move(*open.after);
                     mBranches.pop_back();
                 }
 
@@ -786,7 +824,7 @@ namespace conjure::engine::csharp {
                     for (token next = source.read(); next.kind != token_kind::END; next = source.read()) {
                         if (
                           next.kind == token_kind::BRANCH_START || next.kind == token_kind::BRANCH_NEXT ||
-                          next.kind == token_kind::BRANCH_END
+                          next.kind == token_kind::BRANCH_ELSE || next.kind == token_kind::BRANCH_END
                         ) {
                             read_branch(next.kind);
                             continue;

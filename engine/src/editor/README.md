@@ -638,9 +638,14 @@ in `docs/design/04_editor.md` 3.2; `tests/editor/test_script_build.cpp` has a ca
 The Inspector and Console use `script_build::section()`. It caches the section by class hash, using the current
 declarations, the last loaded fields and paths from `classes.json` and the build diagnostics. The shared
 `engine::script_section_status()` also decides when an export can warn about a missing class. Only a confirmed
-absence offers Locate and Remove. Locate resolves the file and class in the workspace, then groups an optional
+absence offers Locate and Remove. An unread list defers that decision. A failed build preserves the offer when
+the last build note and a complete scan prove a deletion without any new or edited source to check. A current
+loaded build can settle a loss even if the reader could not finish another file.
+
+Locate resolves the file and class in the workspace, then groups an optional
 `asset.import` and the scene edit in one history entry. `script.relink` uses the same replacement plan for the
-open scene. Remove edits only the selected slot. See `test_script_build.cpp`, `test_commands_script.cpp` and the
+open scene. History changes only class names and hashes so restored objects keep their remapped references.
+Remove edits only the selected slot. See `test_script_build.cpp`, `test_commands_script.cpp` and the
 Inspector and workspace tests under `tests/editor/`.
 
 ## The workspace and the Scene and Game pictures

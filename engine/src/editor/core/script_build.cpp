@@ -478,6 +478,9 @@ namespace conjure::editor {
             if (revision != mRevision) {
                 mRevision = revision;
                 list_scripts();
+                // A section read before this look could not establish absence, even if only a texture changed.
+                mSections.clear();
+                mWarnedRevision.reset();
             } else {
                 for (const usize index : mUnwatched) {
                     mList[index].hash = hash_of_file(mList[index].file).value_or(0);
@@ -1003,6 +1006,10 @@ namespace conjure::editor {
         }
     }
 
+    bool script_build::list_is_unread() const noexcept {
+        return mDatabase != nullptr && (mDatabase->revision() != mRevision || mSeen != mListed);
+    }
+
     void script_build::refresh_sections() {
         const bool running = mContext != nullptr && mContext->can_run_scripts();
         const bool compiling = mContext != nullptr && mContext->script_compile_pending();
@@ -1015,11 +1022,15 @@ namespace conjure::editor {
     }
 
     const script_section &script_build::section(u64 hash, std::string_view storedName) {
-        // A headless client can write, attach and inspect a script before any frame turns the watcher.
-        if (!takes_part() && mDatabase != nullptr && mDatabase->revision() != mRevision &&
+        // A client on the requested null host can write, attach and inspect before any frame. An editor without
+        // .NET takes the usual timed looks. Unrelated imports never warrant reading the build inputs again.
+        if (mCanRun && !takes_part() && mDatabase != nullptr && mDatabase->revision() != mRevision &&
             mContext != nullptr && mContext->play().is_editing()) {
             mRevision = mDatabase->revision();
-            check_inputs();
+            list_scripts();
+            if (hash_of_list(mList) != mListed) {
+                check_inputs();
+            }
             mSeen = mListed;
         }
         refresh_sections();
@@ -1062,6 +1073,12 @@ namespace conjure::editor {
         const bool uncertain = !current && source == nullptr && !compilerOnly &&
           (oldFileHere || (mHasUnverifiedSources && mChanges.hasNote));
         const bool buildFailed = mFailure.has_value() && mFailure->inputs == mInputs;
+        // A script that used the lost class can itself fail to compile. If the only source changes were
+        // deletions we already know the class is gone, and Locate is how the person can repair the build.
+        const bool read = !list_is_unread();
+        const bool failedAfterLoss = buildFailed && read && mListComplete && source == nullptr && !compilerOnly &&
+          mChanges.hasNote && !mHasUnverifiedSources;
+        const bool reliable = mListComplete || (current && !loaded);
         const auto diagnostics = errors();
         const auto error = std::ranges::find_if(diagnostics, [&file, this](const scripting::build_diagnostic &item) {
             if (file.empty() || item.file.empty()) {
@@ -1073,16 +1090,16 @@ namespace conjure::editor {
         const bool changed = std::ranges::find(mChanges.changed, file) != mChanges.changed.end();
         const engine::script_section_facts facts = {
           .isDeclared = source != nullptr,
-          .mayBeMissing = mListComplete && !compilerOnly && !uncertain && !buildFailed,
+          .mayBeMissing = failedAfterLoss || (read && reliable && !compilerOnly && !uncertain && !buildFailed),
           .hasRuntime = mShowsRuntime,
           .isCompiling = mShowsCompile,
-          .hasFileError = error != diagnostics.end(),
-          .hasBuildError = !diagnostics.empty(),
+          .hasFileError = !failedAfterLoss && error != diagnostics.end(),
+          .hasBuildError = !failedAfterLoss && !diagnostics.empty(),
           .isLeftOut = source != nullptr && mLeftOut.contains(file),
           .isCompiled = current,
           .isUsable = loaded,
           .isChanged = changed,
-          .isLoaded = loaded && !uncertain,
+          .isLoaded = loaded && !uncertain && (!buildFailed || source != nullptr),
         };
         result.state = engine::script_section_status(facts);
         const std::string filename = utf8(file.filename());
@@ -1151,7 +1168,7 @@ namespace conjure::editor {
     }
 
     void script_build::warn_missing_scripts() {
-        if (mRuntime == nullptr || !mContext->has_scene() || !mContext->play().is_editing() ||
+        if (mRuntime == nullptr || list_is_unread() || !mContext->has_scene() || !mContext->play().is_editing() ||
             !mRuntime->script_component_id().is_valid()) {
             return;
         }

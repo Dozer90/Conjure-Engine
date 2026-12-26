@@ -1472,13 +1472,15 @@ namespace conjure::editor::support {
         struct script_replacements {
             core::json::document sets = core::json::document::array();
             usize changed = 0;
+            usize entities = 0;
             usize matches = 0;
             std::string message = "";
         };
 
         /// <summary>
         /// Plan the whole change before writing anything. An inverse that just swaps the names would also change
-        /// entries that already had the new name. Keep each object's own set, including its entity field marks.
+        /// entries that already had the new name. A whole component in history would replay stale entity ids
+        /// after an object was destroyed and restored, so write only the matching slots' class names and hashes.
         /// </summary>
         [[nodiscard]] core::result<script_replacements> plan_relink(
           editor_context &context,
@@ -1509,8 +1511,7 @@ namespace conjure::editor::support {
             for (const ecs::entity entity : holders) {
                 CONJURE_TRY_ASSIGN(const auto current, access::read_component(scene, entity, id));
                 const core::json::value entries = current.root()["scripts"];
-                core::json::document next = current;
-                bool changed = false;
+                std::string guid = {};
                 for (usize index = 0; index < entries.size(); ++index) {
                     if (entries[index]["hash"].as_u64() != fromHash) {
                         continue;
@@ -1519,18 +1520,22 @@ namespace conjure::editor::support {
                     if (fromHash == toHash) {
                         continue;
                     }
-                    if (!next.set_pointer(std::format("/scripts/{}/class", index), to) ||
-                        !next.set_pointer(std::format("/scripts/{}/hash", index), toHash)) {
-                        return internal("Could not replace the class of a script entry.");
+                    if (guid.empty()) {
+                        CONJURE_TRY_ASSIGN(guid, guid_string(scene, entity));
+                        ++plan.entities;
                     }
-                    changed = true;
-                    ++plan.changed;
-                }
-                if (changed) {
-                    CONJURE_TRY_ASSIGN(const std::string guid, guid_string(scene, entity));
+                    const std::string path = std::format("{}.scripts[{}]", scripting::SCRIPT_COMPONENT_NAME, index);
+                    // The serializer drops a name while its hash disagrees. End with the matching name in
+                    // both directions, including an empty name when Undo restores an old hash-only entry.
+                    const auto name = core::json::object({
+                      {"entity", guid}, {"path", path + ".class"}, {"value", to},
+                    });
+                    plan.sets.push_back(name);
                     plan.sets.push_back(core::json::object({
-                      {"entity", guid}, {"path", scripting::SCRIPT_COMPONENT_NAME}, {"value", next},
+                      {"entity", guid}, {"path", path + ".hash"}, {"value", toHash},
                     }));
+                    plan.sets.push_back(name);
+                    ++plan.changed;
                 }
             }
             const std::string_view oldName = from.empty() ? "unknown class" : from;
@@ -1539,7 +1544,7 @@ namespace conjure::editor::support {
             } else if (plan.changed == 0) {
                 plan.message = std::format("No object in this scene uses {}. Nothing changed.", oldName);
             } else {
-                const usize count = plan.sets.root().size();
+                const usize count = plan.entities;
                 plan.message = std::format(
                   "{} is now {} on {} {}.", oldName, to, count, count == 1 ? "object" : "objects"
                 );
@@ -1630,7 +1635,7 @@ namespace conjure::editor::support {
             }
             outcome.label = std::format("Relink {} to {}", from, to);
             outcome.result = core::json::object({
-              {"changed", plan.changed}, {"entities", plan.sets.root().size()}, {"message", plan.message},
+              {"changed", plan.changed}, {"entities", plan.entities}, {"message", plan.message},
             });
             return outcome;
 #else

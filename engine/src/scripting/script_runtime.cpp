@@ -1867,7 +1867,7 @@ void script_runtime::process_pending_creates() {
             // A null host without an assembly stands in for a missing .NET, which start-up warned about once: no
             // assembly can bring the class here.
             if (mAssemblyLoaded || mHost->backend() != script_backend::NULL_HOST) {
-                warn_missing_class_once(*entryValue);
+                warn_missing_class_once(*entryValue, set->owner);
             }
             continue;
         }
@@ -2370,16 +2370,18 @@ void script_runtime::keep_what_the_reload_drops(script_entry &entryValue) const 
     mark_entity_fields(entryValue, references);
 }
 
-void script_runtime::warn_missing_class_once(const script_entry &entryValue) {
+void script_runtime::warn_missing_class_once(const script_entry &entryValue, ecs::entity owner) {
     const auto warned =
       std::find(mWarnedMissingClasses.begin(), mWarnedMissingClasses.end(), entryValue.classHash);
     if (warned != mWarnedMissingClasses.end()) {
         return;
     }
     mWarnedMissingClasses.push_back(entryValue.classHash);
+    const std::string_view object = entity_name(owner);
     CONJURE_LOG_WARN(
       LOG_SCRIPTING,
-      "script class {} is not in the loaded assembly; its entries keep their fields until it returns",
+      "On '{}', script class {} is not in the loaded assembly. Its saved values are kept until it returns.",
+      object.empty() ? "unnamed object" : object,
       entryValue.className.empty() ? std::format("{:#018x}", entryValue.classHash)
                                    : std::format("'{}'", entryValue.className)
     );

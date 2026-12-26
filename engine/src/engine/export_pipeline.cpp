@@ -2324,6 +2324,7 @@ struct export_run::state {
     std::vector<script_stamp> scriptsAtCook = {};
     std::vector<project_script> scripts = {};
     std::vector<u64> loadedScriptClasses = {};             // at begin(), including ones from a module
+    std::vector<std::string> warningsAfterScriptBuild = {};
     std::string scriptsFolder = {};                         // the folder step 3's build is checked against, or empty
     // Steps 4 and 5 set them: step 6 lists them as runtime components.
     std::vector<std::filesystem::path> moduleBinaries = {};
@@ -2991,7 +2992,9 @@ core::result<void> export_run::state::cook() {
         report.warnings.push_back(warning);
     }
     report.warnings.insert(report.warnings.end(), scriptUse.warnings().begin(), scriptUse.warnings().end());
-    scriptUse.warn_missing_scripts(loaded.root_directory(), scripts, loadedScriptClasses, report.warnings);
+    scriptUse.warn_missing_scripts(
+      loaded.root_directory(), scripts, loadedScriptClasses, report.warnings, warningsAfterScriptBuild
+    );
     for (const auto &[path, id] : listed) {
         std::string warning = unpacked_type_warning(database, path, id);
         if (!warning.empty()) {
@@ -3224,6 +3227,9 @@ core::result<void> export_run::state::check_compiled_scripts() {
 
 core::result<void> export_run::state::end_managed() {
     CONJURE_TRY(check_compiled_scripts());
+    if (staging.has_value() && !scriptsFolder.empty()) {
+        std::ranges::move(warningsAfterScriptBuild, std::back_inserter(report.warnings));
+    }
     // The commands have ended, and with them the use of what they imported.
     staging.reset();
     if (!managed.empty()) {

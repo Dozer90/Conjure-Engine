@@ -435,6 +435,7 @@ namespace conjure::editor {
             void end_play_wait(protocol_response answer, bool isShown);
 
             void index_sources();
+            [[nodiscard]] bool list_is_unread() const noexcept;
             void refresh_sections();
             [[nodiscard]] script_section describe_section(u64 hash, std::string_view storedName, bool loaded) const;
             void warn_missing_scripts();

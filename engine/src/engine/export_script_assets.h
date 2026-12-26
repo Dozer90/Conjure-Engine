@@ -76,12 +76,14 @@ namespace conjure::engine::detail {
 
             /// <summary>
             /// Adds one warning per missing script entry of the last closure, naming the file, object and class.
+            /// Warnings that depend on a changed source go to afterBuild until the project's build succeeds.
             /// </summary>
             void warn_missing_scripts(
               const std::filesystem::path &projectRoot,
               std::span<const project_script> scripts,
               std::span<const u64> loadedClasses,
-              std::vector<std::string> &warnings
+              std::vector<std::string> &warnings,
+              std::vector<std::string> &afterBuild
             ) const;
 
             /// <summary>

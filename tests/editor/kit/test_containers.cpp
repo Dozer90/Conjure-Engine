@@ -1981,6 +1981,11 @@ TEST_SUITE("editor/kit/containers") {
     }
 
     TEST_CASE("property_section - #422 folded at the end of a scrolled list, the header stays for the second click") {
+        bool scoped = false;
+        SUBCASE("an ordinary section") {}
+        SUBCASE("a missing script has a separate fold key") {
+            scoped = true;
+        }
         constexpr f32 HEIGHT = 300.0f;
         kit_test::kit_test_frame frame(math::vec2(INSPECTOR, HEIGHT));
         u32 firstAsked = 0;
@@ -1999,6 +2004,10 @@ TEST_SUITE("editor/kit/containers") {
                 property_section first(grid, "first", {.title = "First"});
                 firstAsked += first.open_requested() ? 1u : 0u;
                 rows(first, 14);
+            }
+            std::optional<id_scope> fold = std::nullopt;
+            if (scoped) {
+                fold.emplace(42u);
             }
             property_section last(grid, "last", {.title = "Last"});
             lastAsked += last.open_requested() ? 1u : 0u;

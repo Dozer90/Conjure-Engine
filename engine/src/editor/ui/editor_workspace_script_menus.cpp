@@ -488,7 +488,9 @@ namespace conjure::editor::ui {
             if (!in_script_folder(mLocate.picked, assets)) {
                 if (in_script_folder(mLocate.picked, engine::old_scripts_folder(project.root_directory()))) {
                     context.look_for_old_scripts();
-                    return;
+                    if (context.script_move_prompt() != nullptr) {
+                        return;
+                    }
                 }
                 const std::filesystem::path destination = previous.empty() ? engine::default_scripts_folder(assets) :
                   previous;
@@ -496,6 +498,10 @@ namespace conjure::editor::ui {
                 const std::string relative = support::utf8_from_path(
                   mLocate.target.lexically_relative(project.root_directory())
                 );
+                if (std::filesystem::exists(core::native_path(mLocate.target), error)) {
+                    show_message(std::format("{} already exists. Nothing was copied.", relative));
+                    return;
+                }
                 mLocate.question = std::format(
                   "{} isn't in the assets folder. Conjure copies it to {} and leaves the original where it is.",
                   support::utf8_from_path(mLocate.picked.filename()),

@@ -1658,6 +1658,25 @@ TEST_SUITE("scripting/script_runtime") {
         ));
     }
 
+    TEST_CASE("script_runtime - a missing class names the first affected object once during Play") {
+        log_capture logs = {};
+        scripting_fixture fixture = {};
+        fixture.load_fake_classes({});
+        fixture.runtime.set_mode(script_mode::PLAY);
+        const ecs::entity first = fixture.create_entity();
+        fixture.runtime.set_entity_name(first, "Pendulum");
+        static_cast<void>(fixture.runtime.add_script(first, "Game.Swing", {}));
+        fixture.runtime.flush_pending();
+        const ecs::entity second = fixture.create_entity();
+        fixture.runtime.set_entity_name(second, "Door");
+        static_cast<void>(fixture.runtime.add_script(second, "Game.Swing", {}));
+        fixture.runtime.flush_pending();
+        CHECK(logs.count(core::log_level::WARN) == 1);
+        CHECK(logs.contains(core::log_level::WARN, "On 'Pendulum', script class 'Game.Swing'"));
+        CHECK_FALSE(logs.contains(core::log_level::WARN, "Locate"));
+        CHECK_FALSE(logs.contains(core::log_level::WARN, "Remove"));
+    }
+
     TEST_CASE("regression - #424 a null host without an assembly marks a missing class and does not warn about it") {
         // An editor without .NET plays on a null host that never loads an assembly. Its start-up said that scripts
         // can't run, and compiling them, which is what the warning asks for, would not help.
