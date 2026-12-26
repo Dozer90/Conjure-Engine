@@ -804,15 +804,20 @@ namespace conjure::editor::kit {
             bool editing = session.owns(id);
             if (!editing && !scope.disabled() && scope.visible() && id != 0) {
                 const bool hovered = scope.hovered();
-                const bool clicked = hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left);
+                // A Shift + left press on a row that takes a paste is the row's, which holds the button: it starts no
+                // text edit here, pressed twice or released in place. A drag from it still scrubs this field.
+                const bool pasting = session.paste_row() != 0;
+                const bool clicked = hovered && (ImGui::IsMouseClicked(ImGuiMouseButton_Left) ||
+                  (pasting && context.IO.MouseClicked[ImGuiMouseButton_Left]));
                 const bool doubleClicked = clicked && context.IO.MouseClickedCount[ImGuiMouseButton_Left] == 2;
                 const bool navigated = context.NavActivateId == id;
                 const bool preferInput = navigated && (context.NavActivateFlags & ImGuiActivateFlags_PreferInput) != 0;
                 const f32 threshold = context.IO.MouseDragThreshold * detail::DRAG_THRESHOLD_FACTOR;
                 const bool releasedInPlace = context.ActiveId == id && hovered && context.IO.MouseReleased[0] &&
                   !ImGui::IsMouseDragPastThreshold(ImGuiMouseButton_Left, threshold) && !session.dragging(id);
-                const bool byMouse = (clicked && context.IO.KeyCtrl) || doubleClicked || releasedInPlace;
-                const bool textAsked = byMouse || preferInput || (readOnly && (clicked || navigated));
+                const bool byMouse = !pasting &&
+                  ((clicked && context.IO.KeyCtrl) || doubleClicked || releasedInPlace || (readOnly && clicked));
+                const bool textAsked = byMouse || preferInput || (readOnly && navigated);
                 if (textAsked && !textArea.empty()) {
                     // Every start asks InputTextEx for input through navigation, as DragScalar does, so ImGui takes the
                     // edit wherever on the field the click landed (a number's whole text is selected anyway).

@@ -426,6 +426,33 @@ TEST_SUITE("editor/user_settings") {
         CHECK(logs.count(core::log_level::WARN) == 0);
     }
 
+    TEST_CASE("user settings - #430 valueForms keeps its good entries, set_value_form forgets one for an empty form") {
+        testing::log_capture logs = {};
+        const std::string text = std::format(
+          R"({{"activeTheme": "Dusk", "valueForms": {{"a.rotation": "quaternion", "b.rotation": 4, "c.rotation": "",
+          "": "quaternion", "{}": "quaternion", "d.rotation": "{}"}}}})",
+          std::string(MAX_VALUE_FORM_KEY + 1, 'k'),
+          std::string(MAX_VALUE_FORM + 1, 'f')
+        );
+        const core::result<editor_user_settings> parsed = parse_user_settings(text);
+        CONJURE_REQUIRE_OK(parsed);
+        const std::map<std::string, std::string, std::less<>> kept = {{"a.rotation", "quaternion"}};
+        CHECK(parsed.value().valueForms == kept);
+        const auto notObject = parse_user_settings(R"({"activeTheme": "Dusk", "valueForms": [1]})");
+        CONJURE_REQUIRE_OK(notObject);
+        CHECK(notObject.value().valueForms.empty());
+        CHECK(logs.count(core::log_level::WARN) == 0);
+
+        editor_user_settings settings = {};
+        CHECK(serialise_user_settings(settings).find("valueForms") == std::string::npos);
+        set_value_form(settings, "a.rotation", "quaternion");
+        const core::result<editor_user_settings> again = parse_user_settings(serialise_user_settings(settings));
+        CONJURE_REQUIRE_OK(again);
+        CHECK(again.value().valueForms == kept);
+        set_value_form(settings, "a.rotation", "");
+        CHECK(settings.valueForms.empty());
+    }
+
     TEST_CASE("user settings - assetsView is written once chosen, a view of a newer editor leaves the list (#183)") {
         testing::log_capture logs = {};
         editor_user_settings settings = {};

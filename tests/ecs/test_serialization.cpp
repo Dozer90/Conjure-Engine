@@ -666,6 +666,41 @@ TEST_SUITE("ecs/serialization") {
         }
     }
 
+    TEST_CASE("check_component_json - answers component_from_json's error and writes nothing (#430)") {
+        ecs_fixture fixture = {};
+        world &world = fixture.world;
+        const component_mask held = fixture.mask<position, tracked>();
+        const core::result<entity> created = world.create_entity(held);
+        CONJURE_REQUIRE_OK(created);
+        const entity id = created.value();
+        CONJURE_REQUIRE_OK(world.set(id, position{1.0f, 2.0f, 3.0f}));
+        CONJURE_REQUIRE_OK(world.set(id, tracked(7)));
+        const ecs::world &seen = world;
+        world.bump_version();
+        const u64 since = world.version();
+        world.bump_version();
+        const i64 liveBefore = tracked::live();
+        CONJURE_CHECK_OK(check_component_json(seen, id, fixture.id<position>(), parse(R"({"y":5.0})").root()));
+        CONJURE_CHECK_OK(check_component_json(seen, id, fixture.id<tracked>(), parse(R"({"value":9})").root()));
+        CONJURE_CHECK_ERROR(
+          check_component_json(seen, id, fixture.id<position>(), parse(R"({"y":5.0,"z":"oops"})").root()),
+          ecs_error::SERIALIZATION_FAILED
+        );
+        CONJURE_CHECK_ERROR(
+          check_component_json(seen, id, fixture.id<tracked>(), parse(R"({"value":"seven"})").root()),
+          ecs_error::SERIALIZATION_FAILED
+        );
+        CONJURE_CHECK_ERROR(
+          check_component_json(seen, id, fixture.id<name_component>(), parse("{}").root()),
+          ecs_error::COMPONENT_NOT_PRESENT
+        );
+        CHECK(*seen.get<position>(id) == position{1.0f, 2.0f, 3.0f});
+        CHECK(seen.get<tracked>(id)->value == 7);
+        CHECK(tracked::live() == liveBefore);
+        CHECK(world.view<const position>().changed<position>(since).entity_count() == 0);
+        CHECK(world.view<const tracked>().changed<tracked>(since).entity_count() == 0);
+    }
+
     TEST_CASE("regression - code sweep F269 a component without reflection is read in place by its own hook") {
         component_registry registry = {};
         const core::result<component_id> id = registry.register_described(handle_component_desc());

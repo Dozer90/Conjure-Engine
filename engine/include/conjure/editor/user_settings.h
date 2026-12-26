@@ -14,13 +14,15 @@
 
 // Per-user editor preferences (docs/design/04_editor.md D12, 3.14, 3.15, 04b_editor_widget_kit.md 3.16.2): the active
 // theme, the recent projects, the UI scale, the code ligatures switch, the limits of the undo history, the question
-// before a change that cannot be undone, the dragged column widths, the Assets panel's view and how a box in the Scene
-// view selects, kept in <user config>/editor_settings.json, never in a project. The file is UTF-8 JSON:
+// before a change that cannot be undone, the dragged column widths, the forms values are shown in, the Assets panel's
+// view and how a box in the Scene view selects, kept in <user config>/editor_settings.json, never in a project. The
+// file is UTF-8 JSON:
 //
 //   {"schema_version": 1, "activeTheme": "Midnight", "uiScale": 100, "codeLigatures": true,
 //    "undoSteps": 1024, "undoSizeMib": 4096, "warnUnrecorded": true,
 //    "recentProjects": [{"root": "C:/Users/Jo/Games/Grid Sweeper", "name": "Grid Sweeper"}],
-//    "columnWidths": {"inspector:Transform": 120, "table:assets/Type": 210}, "assetsView": "tiles",
+//    "columnWidths": {"inspector:Transform": 120, "table:assets/Type": 210},
+//    "valueForms": {"conjure.scene.local_transform.rotation": "quaternion"}, "assetsView": "tiles",
 //    "boxSelection": "intersect", "matchGameExposure": false}
 //
 // Several editors may run at once and share the file, so every change is a read-modify-write of the file at the
@@ -85,6 +87,12 @@ namespace conjure::editor {
     inline constexpr usize MAX_COLUMN_WIDTH_KEY = 256;
 
     /// <summary>
+    /// The longest key and form of a value's form kept, in bytes.
+    /// </summary>
+    inline constexpr usize MAX_VALUE_FORM_KEY = 256;
+    inline constexpr usize MAX_VALUE_FORM = 64;
+
+    /// <summary>
     /// A project the editor opened.
     /// </summary>
     struct recent_project {
@@ -140,6 +148,9 @@ namespace conjure::editor {
                                                                     // deletes is asked about either way
         std::map<std::string, f32, std::less<>> columnWidths = {};  // dragged widths in pixels at 100 % by the key of
                                                                     // a panel's section or column (kit::width_store)
+        std::map<std::string, std::string, std::less<>> valueForms = {};    // the form a value is shown in where a
+                                                                    // person chose one ("quaternion"), by
+                                                                    // "<component>.<field>"
         assets_view assetsView = assets_view::LIST;                 // the Assets panel's view, as last chosen
         box_selection boxSelection = box_selection::ENCOMPASS;      // what a box in the Scene view selects
         bool matchGameExposure = true;                            // the lit Scene view follows the game camera
@@ -206,6 +217,13 @@ namespace conjure::editor {
     CONJURE_API void set_column_width(editor_user_settings &settings, std::string_view key, std::optional<f32> width);
 
     /// <summary>
+    /// Keeps the form a value is shown in for 'key' ("<component>.<field>"), or forgets the key for an empty form (its
+    /// type's first one). A key that is empty or longer than MAX_VALUE_FORM_KEY, or a form longer than MAX_VALUE_FORM,
+    /// forgets it too.
+    /// </summary>
+    CONJURE_API void set_value_form(editor_user_settings &settings, std::string_view key, std::string_view form);
+
+    /// <summary>
     /// Reads settings from the text of a settings file. Members may be missing (their defaults apply) and unknown
     /// members are ignored; the recent list is put in canonical form (normalised roots, entries spelled like a more
     /// recent one dropped, cut to MAX_RECENT_PROJECTS) without touching the disk. PARSE_FAILURE when the text is not
@@ -213,9 +231,9 @@ namespace conjure::editor {
     /// USER_SETTINGS_SCHEMA_VERSION, activeTheme is not a non-empty string, uiScale is not an integer from
     /// MIN_UI_SCALE to MAX_UI_SCALE, codeLigatures or warnUnrecorded is not a boolean, undoSteps or undoSizeMib is not
     /// an integer in its range, recentProjects is not an array, or an entry is not an object with a string root naming
-    /// an absolute folder and a string name. A columnWidths member that is not an object, each entry of it
-    /// set_column_width would not keep, an assetsView that names no view, a boxSelection that names no style and
-    /// a non-boolean matchGameExposure are dropped on their own, without a message.
+    /// an absolute folder and a string name. A columnWidths or valueForms member that is not an object, each entry of
+    /// them set_column_width or set_value_form would not keep, an assetsView that names no view, a boxSelection that
+    /// names no style and a non-boolean matchGameExposure are dropped on their own, without a message.
     /// </summary>
     [[nodiscard]] CONJURE_API core::result<editor_user_settings> parse_user_settings(std::string_view text);
 

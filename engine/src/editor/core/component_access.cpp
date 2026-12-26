@@ -12,6 +12,8 @@
 
 #include <array>
 #include <cmath>
+#include <cstddef>
+#include <cstring>
 #include <format>
 #include <span>
 #include <utility>
@@ -503,18 +505,15 @@ namespace conjure::editor::access {
 
     namespace {
         /// <summary>
-        /// write_component checked as 'change': the initial value component.add writes is checked as the add, not
-        /// as a later write, so that undoing prefab.unpack puts a marker back with its value (code sweep F087).
+        /// The errors of a component value that come before its fields are read: the entity and the component exist and
+        /// the value is an object.
         /// </summary>
-        [[nodiscard]] core::result<void> write_value(
-          scene::scene &scene,
+        [[nodiscard]] core::result<void> check_target(
+          const ecs::world &world,
           ecs::entity entity,
           ecs::component_id id,
-          const core::json::value &external,
-          component_change change,
-          write_source source
+          const core::json::value &external
         ) {
-            ecs::world &world = scene.world();
             if (!world.is_alive(entity)) {
                 return core::make_error(
                   protocol_error_code::ENTITY_NOT_FOUND,
@@ -530,6 +529,43 @@ namespace conjure::editor::access {
             if (!external.is_object()) {
                 return core::make_error(protocol_error_code::INVALID_ARGS, "a component value is a JSON object");
             }
+            return core::result<void>::success();
+        }
+
+        /// <summary>
+        /// The error of an enum number an edit of a reflected component brings in. A number that was already there may
+        /// travel back unchanged.
+        /// </summary>
+        [[nodiscard]] core::result<void> check_enum_edit(
+          const scene::scene &scene,
+          ecs::entity entity,
+          ecs::component_id id,
+          const core::json::value &external
+        ) {
+            const ecs::component_info &info = scene.world().registry().info(id);
+            // Only pay for a second serialisation when a legacy value might have travelled back unchanged.
+            if (info.reflection == nullptr || check_enum_fields(*info.reflection, external).has_value()) {
+                return core::result<void>::success();
+            }
+            CONJURE_TRY_ASSIGN(const auto before, read_component(scene, entity, id));
+            CONJURE_TRY(check_enum_fields(*info.reflection, external, before.root()));
+            return core::result<void>::success();
+        }
+
+        /// <summary>
+        /// write_component checked as 'change': the initial value component.add writes is checked as the add, not
+        /// as a later write, so that undoing prefab.unpack puts a marker back with its value (code sweep F087).
+        /// </summary>
+        [[nodiscard]] core::result<void> write_value(
+          scene::scene &scene,
+          ecs::entity entity,
+          ecs::component_id id,
+          const core::json::value &external,
+          component_change change,
+          write_source source
+        ) {
+            ecs::world &world = scene.world();
+            CONJURE_TRY(check_target(world, entity, id, external));
             const ecs::component_info &info = world.registry().info(id);
             if (info.is_tag()) {
                 return core::result<void>::success();
@@ -551,12 +587,8 @@ namespace conjure::editor::access {
             if (id == scene.ids().guid) {
                 return write_guid(scene, entity, info, internal.root());
             }
-            if (source != write_source::SNAPSHOT && change == component_change::WRITE && info.reflection != nullptr) {
-                // Only pay for a second serialisation when a legacy value might have travelled back unchanged.
-                if (!check_enum_fields(*info.reflection, external).has_value()) {
-                    CONJURE_TRY_ASSIGN(const auto before, read_component(scene, entity, id));
-                    CONJURE_TRY(check_enum_fields(*info.reflection, external, before.root()));
-                }
+            if (source != write_source::SNAPSHOT && change == component_change::WRITE) {
+                CONJURE_TRY(check_enum_edit(scene, entity, id, external));
             }
             const core::result<void> applied = ecs::component_from_json(world, entity, id, internal.root());
             if (!applied.has_value()) {
@@ -582,6 +614,65 @@ namespace conjure::editor::access {
       write_source source
     ) {
         return write_value(scene, entity, id, external, component_change::WRITE, source);
+    }
+
+    core::result<void> check_component(
+      const scene::scene &scene,
+      ecs::entity entity,
+      ecs::component_id id,
+      const core::json::value &external
+    ) {
+        const ecs::world &world = scene.world();
+        CONJURE_TRY(check_target(world, entity, id, external));
+        const ecs::component_info &info = world.registry().info(id);
+        if (info.is_tag()) {
+            return core::result<void>::success();
+        }
+        core::json::document internal = core::json::document::from_value(external);
+        CONJURE_TRY(internalise_entity_refs(internal, info.reflection, scene));
+        CONJURE_TRY(refuse_scene_managed(scene, id, component_change::WRITE));
+        if (id == scene.ids().localTransform) {
+            const auto *current = world.get<scene::local_transform>(entity);
+            CONJURE_TRY(read_pose(info, internal.root(), current, write_source::EDIT));
+            return core::result<void>::success();
+        }
+        CONJURE_TRY(check_enum_edit(scene, entity, id, external));
+        const core::result<void> read = ecs::check_component_json(world, entity, id, internal.root());
+        if (!read.has_value()) {
+            return core::make_error(protocol_error_code::INVALID_ARGS, read.get_error().message());
+        }
+        return core::result<void>::success();
+    }
+
+    core::result<core::json::document> default_component(const scene::scene &scene, ecs::component_id id) {
+        const ecs::component_registry &registry = scene.world().registry();
+        if (!registry.is_available(id)) {
+            return core::make_error(
+              protocol_error_code::TYPE_NOT_FOUND,
+              std::format("the module of component '{}' is not loaded", component_name(registry, id))
+            );
+        }
+        const ecs::component_info &info = registry.info(id);
+        if (info.is_tag()) {
+            return core::json::document::object();
+        }
+        alignas(ecs::MAX_COMPONENT_ALIGNMENT) std::array<std::byte, ecs::MAX_COMPONENT_SIZE> image = {};
+        if (info.ops.constructDefault != nullptr) {
+            info.ops.constructDefault(image.data(), 1);
+        } else if (!info.defaultValue.empty()) {
+            std::memcpy(image.data(), info.defaultValue.data(), info.defaultValue.size());
+        }
+        core::json::writer out = {};
+        const core::result<void> written = ecs::write_component_json(info, image.data(), out);
+        if (info.ops.destruct != nullptr) {
+            info.ops.destruct(image.data(), 1);
+        }
+        if (!written.has_value()) {
+            return core::make_error(protocol_error_code::INTERNAL, written.get_error().message());
+        }
+        CONJURE_TRY_ASSIGN(core::json::document document, core::json::document::parse(out.finish()));
+        externalise_entity_refs(document, info.reflection, scene);
+        return document;
     }
 
     core::result<void> add_component(

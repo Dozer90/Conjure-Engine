@@ -4625,6 +4625,37 @@ namespace {
     }
 
     /// <summary>
+    /// A click with Shift held at 'point': Shift down with the pointer there for two frames, the button down for one
+    /// and up for the next, moved by 'moved' in three steps between them, then Shift up.
+    /// </summary>
+    void shift_click(
+      kit_test::kit_test_frame &frame,
+      const math::vec2 &point,
+      ImGuiMouseButton button,
+      const std::function<void()> &body,
+      f32 moved = 0.0f
+    ) {
+        ImGuiIO &io = ImGui::GetIO();
+        frame.set_mouse(point, false);
+        kit_test::key(ImGuiMod_Shift, true);
+        (void) frame.frame(body);
+        (void) frame.frame(body);
+        io.AddMouseButtonEvent(button, true);
+        (void) frame.frame(body);
+        for (const f32 part : {1.0f, 2.0f, 3.0f}) {
+            if (moved != 0.0f) {
+                io.AddMousePosEvent(point.x + moved * part / 3.0f, point.y);
+                (void) frame.frame(body);
+            }
+        }
+        io.AddMouseButtonEvent(button, false);
+        (void) frame.frame(body);
+        kit_test::key(ImGuiMod_Shift, false);
+        (void) frame.frame(body);
+        (void) frame.frame(body);
+    }
+
+    /// <summary>
     /// The label slot 'slot' of a row by the row's first line.
     /// </summary>
     [[nodiscard]] rect label_band(const rect &slot, const record_item &row) {
@@ -5895,6 +5926,176 @@ TEST_SUITE("editor/kit/containers") {
         alt_click(frame, at, body);
         CHECK(pins == 0);
         CHECK(open);
+        frame.kit().set_metrics(nullptr);
+    }
+
+    TEST_CASE("property_row, property_group - #430 Shift+click asks to paste and Shift+right click to copy, once, and "
+      "no value acts") {
+        kit_test::kit_test_frame frame(math::vec2(INSPECTOR, 400.0f));
+        const fixed_text_metrics metrics;
+        frame.kit().set_metrics(&metrics);
+        constexpr std::array<std::string_view, 2> MODES = {"Walk", "Run"};
+        bool valueClicks = true;
+        f64 speed = 4.0;
+        usize mode = 0;
+        bool flag = false;
+        u32 pastes = 0;
+        u32 copies = 0;
+        u32 menus = 0;
+        bool acted = false;
+        bool open = false;
+        const std::function<void()> body = [&] {
+            property_grid grid("inspector");
+            property_section section(grid, "mover", {.title = "Mover"});
+            const auto count = [&](const auto &row) {
+                pastes += row.paste_requested() ? 1u : 0u;
+                copies += row.copy_requested() ? 1u : 0u;
+                menus += row.menu_requested() ? 1u : 0u;
+            };
+            {
+                const property_row row(section, "speed", {.label = "Speed", .valueClicks = valueClicks});
+                const edit_result edit = number_field("value", speed);
+                acted = acted || edit.changed;
+                count(row);
+            }
+            {
+                const property_row row(section, "flag", {.label = "Flag", .valueClicks = valueClicks});
+                acted = checkbox("value", {.checked = flag}) || acted;
+                count(row);
+            }
+            {
+                const property_row row(section, "mode", {.label = "Mode", .valueClicks = valueClicks});
+                acted = enum_field("value", mode, {.names = MODES}).started || acted;
+                count(row);
+            }
+            {
+                const property_group group(section, "/material", {.label = "Material", .valueClicks = valueClicks});
+                open = group.open();
+                count(group);
+            }
+        };
+        (void) frame.frame(body);
+        (void) frame.frame(body);
+        const math::vec2 number = first_of(frame, widget_kind::NUMBER_FIELD)->bounds.centre();
+        const math::vec2 box = first_of(frame, widget_kind::CHECKBOX)->bounds.centre();
+        const std::array<math::vec2, 5> places = {
+          number,
+          math::vec2(recorded(frame, "speed").bounds.min.x + 40.0f, number.y),
+          box,
+          first_of(frame, widget_kind::DROPDOWN)->bounds.centre(),
+          recorded(frame, "/material").bounds.centre(),
+        };
+        for (const math::vec2 &at : places) {
+            CAPTURE(at.x);
+            CAPTURE(at.y);
+            pastes = 0;
+            copies = 0;
+            menus = 0;
+            shift_click(frame, at, ImGuiMouseButton_Left, body);
+            CHECK(pastes == 1);
+            CHECK(copies == 0);
+            shift_click(frame, at, ImGuiMouseButton_Right, body);
+            CHECK(pastes == 1);
+            CHECK(copies == 1);
+            CHECK(menus == 0);
+            CHECK_FALSE(acted);
+            CHECK_FALSE(open);
+            CHECK(ImGui::GetCurrentContext()->ActiveId == 0);
+            CHECK(ImGui::GetCurrentContext()->OpenPopupStack.Size == 0);
+            CHECK_FALSE(ImGui::GetIO().WantTextInput);
+        }
+        // Twice quickly is two pastes, not the double click that types.
+        pastes = 0;
+        shift_click(frame, number, ImGuiMouseButton_Left, body);
+        shift_click(frame, number, ImGuiMouseButton_Left, body);
+        CHECK(pastes == 2);
+        CHECK_FALSE(ImGui::GetIO().WantTextInput);
+        // A press that moves away from the label is no click.
+        pastes = 0;
+        shift_click(frame, places[1], ImGuiMouseButton_Left, body, 30.0f);
+        CHECK(pastes == 0);
+        // Where the row does not ask for them, the clicks are the value's and the menu's.
+        valueClicks = false;
+        menus = 0;
+        copies = 0;
+        shift_click(frame, box, ImGuiMouseButton_Left, body);
+        CHECK(pastes == 0);
+        CHECK(acted);
+        shift_click(frame, box, ImGuiMouseButton_Right, body);
+        CHECK(copies == 0);
+        CHECK(menus == 1);
+        frame.kit().set_metrics(nullptr);
+    }
+
+    TEST_CASE("property_row - #430 a drag with Shift held scrubs a number ten times as fast and pastes nothing") {
+        kit_test::kit_test_frame frame(math::vec2(INSPECTOR, 400.0f));
+        const fixed_text_metrics metrics;
+        frame.kit().set_metrics(&metrics);
+        bool valueClicks = false;
+        f64 speed = 0.0;
+        u32 pastes = 0;
+        const std::function<void()> body = [&] {
+            property_grid grid("inspector");
+            property_section section(grid, "mover", {.title = "Mover"});
+            const property_row row(section, "speed", {.label = "Speed", .valueClicks = valueClicks});
+            (void) number_field("value", speed);
+            pastes += row.paste_requested() ? 1u : 0u;
+        };
+        (void) frame.frame(body);
+        (void) frame.frame(body);
+        const math::vec2 at = first_of(frame, widget_kind::NUMBER_FIELD)->bounds.centre();
+        shift_click(frame, at, ImGuiMouseButton_Left, body, 30.0f);
+        const f64 plain = speed;
+        CHECK(plain > 0.0);
+        speed = 0.0;
+        // Long enough for the next press not to be the first one's double click.
+        for (int rest = 0; rest < 30; ++rest) {
+            (void) frame.frame(body);
+        }
+        valueClicks = true;
+        shift_click(frame, at, ImGuiMouseButton_Left, body, 30.0f);
+        CHECK(speed == doctest::Approx(plain));
+        CHECK(pastes == 0);
+        CHECK(ImGui::GetCurrentContext()->ActiveId == 0);
+        frame.kit().set_metrics(nullptr);
+    }
+
+    TEST_CASE("property_row - #430 in the field being typed in Shift+click is the text's, a right click the menu's") {
+        kit_test::kit_test_frame frame(math::vec2(INSPECTOR, 400.0f));
+        const fixed_text_metrics metrics;
+        frame.kit().set_metrics(&metrics);
+        std::string title = "Swing";
+        u32 pastes = 0;
+        u32 copies = 0;
+        u32 menus = 0;
+        const std::function<void()> body = [&] {
+            property_grid grid("inspector");
+            property_section section(grid, "mover", {.title = "Mover"});
+            const property_row row(section, "title", {.label = "Title", .valueClicks = true});
+            (void) text_field("value", title);
+            pastes += row.paste_requested() ? 1u : 0u;
+            copies += row.copy_requested() ? 1u : 0u;
+            menus += row.menu_requested() ? 1u : 0u;
+        };
+        (void) frame.frame(body);
+        (void) frame.frame(body);
+        const record_item field = *first_of(frame, widget_kind::TEXT_FIELD);
+        ImGui::ActivateItemByID(field.id);
+        (void) frame.frame(body);
+        (void) frame.frame(body);
+        REQUIRE(ImGui::GetIO().WantTextInput);
+        shift_click(frame, field.bounds.centre(), ImGuiMouseButton_Left, body);
+        CHECK(pastes == 0);
+        CHECK(ImGui::GetIO().WantTextInput);
+        shift_click(frame, field.bounds.centre(), ImGuiMouseButton_Right, body);
+        CHECK(copies == 0);
+        CHECK(menus == 1);
+        // Beside the field the row has them.
+        const math::vec2 label(recorded(frame, "title").bounds.min.x + 40.0f, field.bounds.centre().y);
+        shift_click(frame, label, ImGuiMouseButton_Right, body);
+        CHECK(copies == 1);
+        shift_click(frame, label, ImGuiMouseButton_Left, body);
+        CHECK(pastes == 1);
         frame.kit().set_metrics(nullptr);
     }
 

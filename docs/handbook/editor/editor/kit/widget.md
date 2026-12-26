@@ -103,6 +103,12 @@ CONJURE_ENUM_FLAGS(mouse_button_flags)
 
 <p>The width left on the current line of the window&#x27;s layout, in pixels.</p>
 
+#### `kit::clipboard_text` {#function-kit-clipboard-text}
+
+<div class="function-declaration" id="function-kit-clipboard-text-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::string clipboard_text();</code></pre></div>
+
+<p>The clipboard&#x27;s text (UTF-8) through the same hook; empty where it holds none, and outside an ImGui frame. It asks the system, so read it when a person pastes or opens a menu that offers it, never every frame.</p>
+
 #### `kit::drag_of_frame` {#function-kit-drag-of-frame}
 
 <div class="function-declaration" id="function-kit-drag-of-frame-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../../../engine/core/types.html#symbol-u64">u64</a> drag_of_frame() <span class="k">noexcept</span>;</code></pre></div>

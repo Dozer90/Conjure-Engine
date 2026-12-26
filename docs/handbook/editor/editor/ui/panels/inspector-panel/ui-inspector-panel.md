@@ -78,6 +78,7 @@ class CONJURE_API inspector_panel final : public editor_panel
 <tr><td>private</td><td><code class="signature">mDrawers</code></td><td><code class="signature"><span class="k">const</span> <a href="../../property-drawer/ui-property-drawer-registry.html">property_<wbr>drawer_<wbr>registry</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Fields<wbr>Marked</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFilterFocus</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mFormsWarned</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Locate<wbr>Request</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Marker<wbr>Entity</code></td><td><code class="signature"><a href="../../../../../engine/core/uuid/uuid.html">core::uuid</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mMarkerFrame</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
@@ -216,6 +217,15 @@ class CONJURE_API inspector_panel final : public editor_panel
 <div class="function-declaration" id="function-apply-prefab-1"><pre><code><span class="k">void</span> apply_prefab(
     <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
     <span class="k">const</span> <a href="../../../../../engine/core/uuid/uuid.html">core::uuid</a> &amp;guid);</code></pre></div>
+
+#### `choose_value_form` {#function-choose-value-form}
+
+<div class="function-declaration" id="function-choose-value-form-1"><pre><code><span class="k">void</span> choose_value_form(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    std::string_view key,
+    std::string_view form);</code></pre></div>
+
+<p>Keeps the form a value is shown in: for this editor, and in the user&#x27;s settings where it keeps the widths a person drags.</p>
 
 #### `draw_add_component` {#function-draw-add-component}
 

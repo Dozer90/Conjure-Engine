@@ -43,7 +43,9 @@
 #include <atomic>
 #include <cmath>
 #include <format>
+#include <functional>
 #include <initializer_list>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <span>
@@ -358,6 +360,56 @@ namespace conjure::editor::ui {
                     break;
             }
             return known;
+        }
+
+        /// <summary>
+        /// True when 'item' may be pasted over the value of this field: one a script reads as the field's
+        /// (is_value_compatible), and for a whole number one that is whole and in its range.
+        /// </summary>
+        [[nodiscard]] bool fits_script_field(const scripting::script_field_info &field, const core::json::value &item) {
+            using scripting::script_field_kind;
+            if (!scripting::is_value_compatible(field.kind, field.elementKind, item)) {
+                return false;
+            }
+            const bool list = field.kind == script_field_kind::LIST;
+            const script_field_kind kind = list ? field.elementKind : field.kind;
+            const bool narrow = kind == script_field_kind::INT32 || kind == script_field_kind::ENUM;
+            if (!narrow && kind != script_field_kind::INT64) {
+                return true;
+            }
+            const auto whole = [narrow](const core::json::value &number) {
+                const f64 value = number.as_f64();
+                const bool inRange = value >= static_cast<f64>(std::numeric_limits<i32>::min()) &&
+                  value <= static_cast<f64>(std::numeric_limits<i32>::max());
+                return std::trunc(value) == value && (inRange || !narrow);
+            };
+            if (!list) {
+                return whole(item);
+            }
+            for (const core::json::value element : item) {
+                if (!whole(element)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// The values a script's fields start with in its code, by name and as the rows show them. A field nobody sees,
+        /// or whose default is not known, is not in it.
+        /// </summary>
+        [[nodiscard]] core::json::document script_defaults(const scripting::script_class_info *type) {
+            core::json::document defaults = core::json::document::object();
+            if (type == nullptr) {
+                return defaults;
+            }
+            for (const scripting::script_field_info &field : type->fields) {
+                const core::json::value start = field.defaultValue.root();
+                if (start.is_valid() && !start.is_null() && !field.meta.root()["hidden"].as_bool(false)) {
+                    defaults.set(field.name, scripting::field_numbers(field, start));
+                }
+            }
+            return defaults;
         }
 #endif
 
@@ -1502,12 +1554,25 @@ namespace conjure::editor::ui {
         // registered name (their rows' keys never meet), without pins.
         {
             const std::string_view hint = own_field_help(context.components(), ids.guid, "value");
-            const kit::property_row row(section, GUID_KEY, {.label = GUID_LABEL, .hint = hint, .readOnly = true});
+            const kit::property_row row(
+              section,
+              GUID_KEY,
+              {.label = GUID_LABEL, .hint = hint, .readOnly = true, .valueClicks = true}
+            );
             const kit::id_scope values(guid.to_string());
             std::string text = guid.to_string();
             const kit::text_field_props field = {.role = kit::type_role::MONO, .marks = row.field_marks()};
             (void) kit::text_field(INSPECTOR_PANEL_VALUE_KEY, text, field, row.line(0));
-            draw_copy_name_menu(row.menu_requested(), COPY_FIELD_NAME_ITEM, "guid.value");
+            const core::json::document shown = core::json::object({{"value", std::string_view(text)}});
+            const property_field_marks marks = {};
+            const std::function<bool(const core::json::value &)> takesNone = {};
+            const field_menu menu = {
+                .name = "guid.value",
+                .marks = marks,
+                .value = shown.root()["value"],
+                .fits = takesNone,
+            };
+            (void) draw_field_menu(clicks_of(row), menu);
         }
         for (const ecs::component_id id : {ids.parent, ids.prefabInstance, ids.prefabLink}) {
             if (scene.world().has_raw(entity, id)) {
@@ -1555,6 +1620,7 @@ namespace conjure::editor::ui {
                 pinItem = added ? PIN_COMPONENT_ITEM : PIN_VALUE_ITEM;
             }
         }
+        props.valueClicks = true;
         const kit::property_row row(section, LAYER_KEY, props);
 
         // Every layer, by its name in the project's layer table, or "Layer N" where the table names none.
@@ -1569,11 +1635,29 @@ namespace conjure::editor::ui {
         const kit::enum_field_props field = {.names = shown, .marks = row.field_marks()};
         const kit::edit_result chosen = kit::enum_field(INSPECTOR_PANEL_VALUE_KEY, selected, field, row.line(0));
         const property_field_marks menuMarks = {.marks = props.marks, .pinLabel = props.pinLabel, .pinItem = pinItem};
-        const bool pinChosen = draw_field_menu(row.menu_requested(), "layer.index", menuMarks);
-        if (row.pin_pressed() || pinChosen) {
+        const std::function<bool(const core::json::value &)> fits = [&shown](const core::json::value &pasted) {
+            const f64 index = pasted.as_f64(-1.0);
+            return pasted.is_number() && index >= 0.0 && index < static_cast<f64>(shown.size()) &&
+              std::trunc(index) == index;
+        };
+        const core::json::document held = core::json::object({{"index", static_cast<u32>(current)}});
+        const field_menu menu = {
+            .name = "layer.index",
+            .marks = menuMarks,
+            .value = held.root()["index"],
+            .resets = current != 0,
+            .fits = fits,
+        };
+        const field_menu_reply reply = draw_field_menu(clicks_of(row), menu);
+        if (row.pin_pressed() || reply.pin) {
             toggle_pin(context, guid, state, layerName, path);
         }
-        if (!chosen.committed || selected == current || entity.is_null() || selected >= shown.size()) {
+        bool written = chosen.committed;
+        if (reply.reset || reply.pasted.has_value()) {
+            selected = reply.reset ? 0 : static_cast<usize>(reply.pasted->root().as_f64());
+            written = true;
+        }
+        if (!written || selected == current || entity.is_null() || selected >= shown.size()) {
             return;
         }
         // Through the component's own commands, so undo puts back the entity's layer component as it was: set where
@@ -1850,11 +1934,35 @@ namespace conjure::editor::ui {
         walk.assetKind = &assetKind;
         walk.valueScope = valueScope;
 
+        const ecs::component_info &info = context.components().info(id.value());
+        // What a new component starts with, for Reset to default; nothing is reset while its module is not loaded.
+        const core::result<core::json::document> defaults = access::default_component(scene, id.value());
+        property_values values = {};
+        values.defaults = defaults.has_value() ? &defaults.value() : nullptr;
+        values.fits = [&](const property_field &field, const core::json::value &pasted) {
+            if (info.reflection == nullptr) {
+                // Its own hook reads it, and cannot be asked first.
+                return live.at_pointer(field.pointer).type() == pasted.type();
+            }
+            core::json::document next = live;
+            return next.set_pointer(field.pointer, pasted) &&
+              access::check_component(scene, entity, id.value(), next.root()).has_value();
+        };
+        values.formScope = typeName;
+        values.form = [&context](std::string_view formKey) {
+            const auto &forms = context.user_settings().valueForms;
+            const auto found = forms.find(formKey);
+            return found != forms.end() ? std::string_view(found->second) : std::string_view();
+        };
+        values.chooseForm = [this, &context](std::string_view formKey, std::string_view form) {
+            choose_value_form(context, formKey, form);
+        };
+        walk.values = &values;
+
         core::json::document edited = live;
         bool changed = false;
         // Edits during play are allowed on purpose: the dispatcher executes them against the live scene without
         // recording them (play.stop restores the snapshot) and warns once with UNRECORDED_PLAY_EDIT.
-        const ecs::component_info &info = context.components().info(id.value());
         if (info.reflection != nullptr) {
             changed = mDrawers->draw_object(*info.reflection, edited, false, section, walk);
         } else if (edited.root().is_object() && edited.root().size() > 0) {
@@ -1868,6 +1976,27 @@ namespace conjure::editor::ui {
               "component.set",
               core::json::object({{"entity", guid.to_string()}, {"path", std::string(typeName)}, {"value", edited}}),
               support::coalesce_key(guid.to_string(), typeName)
+            );
+        }
+    }
+
+    void inspector_panel::choose_value_form(editor_context &context, std::string_view key, std::string_view form) {
+        // Kept as the widths a person drags are: for this editor at once, and in the settings file, that key alone.
+        set_value_form(context.user_settings(), key, form);
+        if (!context.keeps_column_widths()) {
+            return;
+        }
+        const core::result<editor_user_settings> written = update_user_settings(
+          context.user_config_directory(),
+          [key, form](editor_user_settings &settings) {
+              set_value_form(settings, key, form);
+          }
+        );
+        if (!written.has_value() && !context.user_config_directory().empty() && !std::exchange(mFormsWarned, true)) {
+            CONJURE_LOG_WARN(
+              LOG_EDITOR,
+              "the form of a value could not be saved ({}): it lasts this session",
+              written.get_error().to_string()
             );
         }
     }
@@ -2020,7 +2149,7 @@ namespace conjure::editor::ui {
                     out.changeLabel = CHANGED_TEXT;
                     out.marks.changedByPlay = entryNew ||
                       (before != nullptr && field_changed(context, typeName, live, *before, field.pointer));
-                    if (pinnable && pinnable_field(typeName, field.pointer)) {
+                    if (!missing && pinnable && pinnable_field(typeName, field.pointer)) {
                         const pin_state fieldState =
                           field_pin_state(context, guid, componentState, typeName, field.pointer);
                         out.marks.pinnable = true;
@@ -2050,7 +2179,25 @@ namespace conjure::editor::ui {
             walk.assetKind = &assetKind;
             walk.valueScope = valueScope;
             walk.member = &member;
-            const kit::disabled_scope disabled(missing);
+            const core::json::document defaults = script_defaults(type);
+            bool reset = false;
+            property_values values = {};
+            values.defaults = &defaults;
+            values.disableFields = missing;
+            values.fits = [&](const property_field &field, const core::json::value &pasted) {
+                const std::string_view place = std::string_view(field.pointer).substr(fieldsPointer.size());
+                const std::string_view name = place.substr(1, place.find('/', 1) - 1);
+                const scripting::script_field_info *declared = type != nullptr ? type->find_field(name) : nullptr;
+                if (declared == nullptr) {
+                    return rows.shown.at_pointer(place).type() == pasted.type();
+                }
+                core::json::document next = rows.shown;
+                return next.set_pointer(place, pasted) && fits_script_field(*declared, next.root()[name]);
+            };
+            values.reset = [&reset](const property_field &) {
+                reset = true;
+            };
+            walk.values = &values;
             if (mDrawers->draw_json(title, fields, missing, section, walk) && !missing) {
                 // Only what was edited becomes the entity's own: a default written with it would no longer follow the
                 // script's code.
@@ -2059,9 +2206,20 @@ namespace conjure::editor::ui {
                   core::json::document::object();
                 bool edited = false;
                 for (const core::json::member field : fields.root().members()) {
-                    if (!(field.item == rows.shown.root()[field.key])) {
+                    if (field.item == rows.shown.root()[field.key]) {
+                        continue;
+                    }
+                    edited = true;
+                    const scripting::script_field_info *declared =
+                      type != nullptr ? type->find_field(field.key) : nullptr;
+                    if (reset && !playing && same_json_value(field.item, defaults.root()[field.key])) {
+                        // Back to the code's value: the entity holds none of its own, so it follows the code again. A
+                        // running script holds every field, so there the value is written.
+                        (void) own.erase(field.key);
+                    } else if (declared != nullptr) {
+                        own.set(field.key, scripting::field_numbers(*declared, field.item));
+                    } else {
                         own.set(field.key, field.item);
-                        edited = true;
                     }
                 }
                 if (edited) {

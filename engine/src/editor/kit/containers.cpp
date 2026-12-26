@@ -2299,6 +2299,59 @@ namespace conjure::editor::kit {
             const ImVec2 at = context.IO.MouseClickedPos[ImGuiMouseButton_Left];
             return math::vec2(at.x, at.y);
         }
+
+        /// <summary>
+        /// True while the pointer is in the field being typed in, where a Shift + click is the text's own.
+        /// </summary>
+        [[nodiscard]] bool pointer_in_typing() {
+            const std::optional<rect> typing = require_kit().edits().typing_area();
+            const ImVec2 at = ImGui::GetIO().MousePos;
+            return typing.has_value() && typing->contains(math::vec2(at.x, at.y));
+        }
+
+        /// <summary>
+        /// Whether a right click on a row or group ('valueClicks') copies its value rather than open its menu: Shift is
+        /// held, and the pointer is not in the field being typed in.
+        /// </summary>
+        [[nodiscard]] bool right_click_copies(bool valueClicks) {
+            return valueClicks && ImGui::GetIO().KeyShift && !pointer_in_typing();
+        }
+
+        /// <summary>
+        /// The Shift + left click of a row or group that takes a paste, in its constructor before anything of it is
+        /// submitted. The press over 'area' (the row right of its status column) claims the left button for the row, so
+        /// no value acts on it. Only a number field takes it back (edit_number, through edit_session::paste_row), as a
+        /// drag with Shift held scrubs it ten times as fast. True in the frame the button is released over the row
+        /// without having moved past the drag threshold. A press in the field being typed in, or one another item took
+        /// first (the divider), is not the row's.
+        /// </summary>
+        [[nodiscard]] bool claim_paste_click(u32 id, const rect &area) {
+            const ImGuiContext &context = *ImGui::GetCurrentContext();
+            if (id == 0 || (context.CurrentItemFlags & ImGuiItemFlags_Disabled) != 0) {
+                return false;
+            }
+            const ImGuiIO &io = context.IO;
+            edit_session &edits = require_kit().edits();
+            const ImGuiID owner = ImHashStr("#paste_click", 0, id);
+            const bool over = area.contains(math::vec2(io.MousePos.x, io.MousePos.y)) &&
+              ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
+            const bool shiftAlone = io.KeyShift && !io.KeyCtrl && !io.KeyAlt && !io.KeySuper;
+            if (shiftAlone && over && !pointer_in_typing() &&
+                ImGui::IsMouseClicked(ImGuiMouseButton_Left, ImGuiInputFlags_None, owner)) {
+                ImGui::SetKeyOwner(ImGuiKey_MouseLeft, owner, ImGuiInputFlags_LockUntilRelease);
+                edits.press_to_paste(id);
+                return false;
+            }
+            if (edits.paste_row() != id || !io.MouseReleased[ImGuiMouseButton_Left]) {
+                return false;
+            }
+            if (ImGui::GetKeyOwner(ImGuiKey_MouseLeft) == owner) {
+                // The lock ends in the frame of the release: held for it too, no value sees the release.
+                ImGui::SetKeyOwner(ImGuiKey_MouseLeft, owner, ImGuiInputFlags_LockThisFrame);
+            }
+            const f32 threshold = io.MouseDragThreshold * detail::DRAG_THRESHOLD_FACTOR;
+            return over && !ImGui::IsMouseDragPastThreshold(ImGuiMouseButton_Left, threshold);
+        }
     }
 
     std::string_view to_string(pin_state state) noexcept {
@@ -3023,6 +3076,10 @@ namespace conjure::editor::kit {
         // Alt + left click pins a pinnable row: claimed before anything of the row (status pin, values) sees it.
         mAltPinAt = claim_alt_click(id, area, first, props.marks.pinnable);
         mPinPressed = mAltPinAt.has_value();
+        mValueClicks = props.valueClicks;
+        if (mValueClicks) {
+            mPasteRequested = claim_paste_click(id, rect{math::vec2(mSlots.status.max.x, area.min.y), area.max});
+        }
         property_reveal *reveal = grid.mReveal;
         // A row draws its value whole (a vector's components, a matrix's cells), so a request for a part of it (a pin
         // of "position.x", "/position/0") is met by the row: a row's key never extends another row's.
@@ -3120,6 +3177,14 @@ namespace conjure::editor::kit {
     }
 
     bool property_row::menu_requested() const {
+        return right_clicked() && !right_click_copies(mValueClicks);
+    }
+
+    bool property_row::copy_requested() const {
+        return right_clicked() && right_click_copies(mValueClicks);
+    }
+
+    bool property_row::right_clicked() const {
         if (!row_menu_clicked(mBounds, mSlots.status)) {
             return false;
         }
@@ -3159,6 +3224,9 @@ namespace conjure::editor::kit {
         // Alt + left click pins a pinnable group: claimed before its own row (which would toggle it) sees it.
         mAltPinAt = claim_alt_click(id, area, area, props.marks.pinnable);
         mPinPressed = mAltPinAt.has_value();
+        if (props.valueClicks) {
+            mPasteRequested = claim_paste_click(id, rect{math::vec2(slots.status.max.x, area.min.y), area.max});
+        }
         property_reveal *reveal = grid.mReveal;
         mOpen = stored_open(id, props.defaultOpen);
         if (section.mRevealHere && reveal->passes_through(key) && !mOpen) {
@@ -3191,7 +3259,9 @@ namespace conjure::editor::kit {
                 store_open(id, mOpen);
             }
             const bool disabled = scope.disabled();
-            mMenuRequested = !disabled && row_menu_clicked(area, slots.status);
+            const bool rightClicked = !disabled && row_menu_clicked(area, slots.status);
+            mCopyRequested = rightClicked && right_click_copies(props.valueClicks);
+            mMenuRequested = rightClicked && !mCopyRequested;
             const colour_token fill = disabled ? colour_token::CLEAR : header_fill(colour_token::CLEAR, scope.look());
             const colour_token rest = lit ? colour_token::BODY_TEXT : colour_token::MUTED;
             const colour_token chevron = disabled ? colour_token::DISABLED_TEXT : rest;

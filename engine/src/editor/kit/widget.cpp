@@ -372,6 +372,14 @@ namespace conjure::editor::kit {
         ImGui::SetClipboardText(terminated.c_str());
     }
 
+    std::string clipboard_text() {
+        if (ImGui::GetCurrentContext() == nullptr) {
+            return {};
+        }
+        const char *text = ImGui::GetClipboardText();
+        return text != nullptr ? std::string(text) : std::string();
+    }
+
     f32 stored_f32(std::string_view key, f32 fallback) {
         const u32 id = widget_id(key);
         if (id == 0) {

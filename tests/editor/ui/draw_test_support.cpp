@@ -21,6 +21,9 @@
 using namespace conjure;
 
 namespace {
+    // What a test copied; ui_kit installs the clipboard that reads and writes it.
+    std::string sClipboard = {};
+
     /// <summary>
     /// Pieces of a line merged where their spans down touch or overlap, top to bottom.
     /// </summary>
@@ -252,6 +255,17 @@ namespace editor_test {
         mKit.apply_theme(*midnight);
         mKit.set_canary_enabled(true);
         mKit.set_metrics(&mMetrics);
+        // A test starts with an empty clipboard of its own: it neither reads the computer's nor overwrites it.
+        sClipboard.clear();
+        if (ImGui::GetCurrentContext() != nullptr) {
+            ImGuiPlatformIO &platform = ImGui::GetPlatformIO();
+            platform.Platform_SetClipboardTextFn = [](ImGuiContext *, const char *text) {
+                sClipboard = text != nullptr ? text : "";
+            };
+            platform.Platform_GetClipboardTextFn = [](ImGuiContext *) {
+                return sClipboard.c_str();
+            };
+        }
     }
 
     ui_kit::~ui_kit() = default;

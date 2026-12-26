@@ -875,53 +875,82 @@ core::result<void> conjure::ecs::component_to_json(
     return write_component_json(registry.info(id), source.get_raw(target, id), out);
 }
 
+namespace {
+    /// <summary>
+    /// The error of a JSON value for a component that cannot be found on the entity.
+    /// </summary>
+    [[nodiscard]] core::result<void> find_live_component(
+      const world &target,
+      entity owner,
+      component_id id,
+      std::string_view caller
+    ) {
+        if (!target.registry().is_registered(id)) {
+            return core::make_error(ecs_error::UNKNOWN_COMPONENT, "component id is not registered");
+        }
+        if (!target.is_alive(owner)) {
+            return core::make_error(ecs_error::ENTITY_NOT_ALIVE, std::string(caller) + " on a dead entity");
+        }
+        if (!target.has_raw(owner, id)) {
+            return core::make_error(ecs_error::COMPONENT_NOT_PRESENT, "entity does not hold the component");
+        }
+        return core::result<void>::success();
+    }
+
+    /// <summary>
+    /// Whether a live component's JSON is read into a copy of it first. Nothing is read into a tag or a TRANSIENT
+    /// component. A type without a reflection description is read in place by its own hook: what it stores can stand
+    /// for something outside the world (a script set behind a handle), whose copy would be a second one of it, so the
+    /// hook alone decides what a failure leaves behind. So is a type that cannot be copied.
+    /// </summary>
+    [[nodiscard]] bool reads_into_copy(const component_info &info) noexcept {
+        const bool copyable = info.ops.copy != nullptr || info.is_trivial();
+        return !info.is_tag() && !info.is_transient() && info.reflection != nullptr && copyable;
+    }
+
+    /// <summary>
+    /// Reads 'in' over a copy of the component at 'current', made in the uninitialised memory at 'copy': members the
+    /// JSON leaves out keep their value. On a failure the copy is destroyed again.
+    /// </summary>
+    [[nodiscard]] core::result<void> read_into_copy(
+      const component_info &info,
+      const void *current,
+      void *copy,
+      const core::json::value &in
+    ) {
+        CONJURE_ASSERT(info.size <= MAX_COMPONENT_SIZE, "component_from_json: component larger than the limit");
+        if (info.ops.copy != nullptr) {
+            info.ops.copy(copy, current, 1);
+        } else {
+            std::memcpy(copy, current, info.size);
+        }
+        core::result<void> read = read_component_json(info, copy, in);
+        if (!read.has_value() && info.ops.destruct != nullptr) {
+            info.ops.destruct(copy, 1);
+        }
+        return read;
+    }
+}
+
 core::result<void> conjure::ecs::component_from_json(
   world &target,
   entity owner,
   component_id id,
   const core::json::value &in
 ) {
-    const component_registry &registry = target.registry();
-    if (!registry.is_registered(id)) {
-        return core::make_error(ecs_error::UNKNOWN_COMPONENT, "component id is not registered");
-    }
-    if (!target.is_alive(owner)) {
-        return core::make_error(ecs_error::ENTITY_NOT_ALIVE, "component_from_json on a dead entity");
-    }
-    if (!target.has_raw(owner, id)) {
-        return core::make_error(ecs_error::COMPONENT_NOT_PRESENT, "entity does not hold the component");
-    }
-    const component_info &info = registry.info(id);
+    CONJURE_TRY(find_live_component(target, owner, id, "component_from_json"));
+    const component_info &info = target.registry().info(id);
     const read_mode_scope liveRead(true);
-    const bool copyable = info.ops.copy != nullptr || info.is_trivial();
-    if (info.is_tag() || info.is_transient() || info.reflection == nullptr || !copyable) {
-        // Nothing is read into a tag or a TRANSIENT component. A type without a reflection description is
-        // read in place by its own hook: what it stores can stand for something outside the world (a script
-        // set behind a handle), whose copy would be a second one of it, so the hook alone decides what a
-        // failure leaves behind. So is a type that cannot be copied.
+    if (!reads_into_copy(info)) {
         return read_component_json(info, target.get_raw(owner, id, true), in);
     }
 
     // All or nothing (code sweep F269): the JSON is read into a copy of the component's fields, and the copy
-    // takes the component's place only when all of it was read. Members the JSON leaves out keep their value,
-    // because the copy starts as the live value. On a failure the component is as it was and its column is
-    // not stamped.
-    CONJURE_ASSERT(info.size <= MAX_COMPONENT_SIZE, "component_from_json: component larger than the limit");
+    // takes the component's place only when all of it was read. On a failure the component is as it was and its
+    // column is not stamped.
     alignas(MAX_COMPONENT_ALIGNMENT) std::array<std::byte, MAX_COMPONENT_SIZE> scratch = {};
     void *copy = scratch.data();
-    const void *current = std::as_const(target).get_raw(owner, id);
-    if (info.ops.copy != nullptr) {
-        info.ops.copy(copy, current, 1);
-    } else {
-        std::memcpy(copy, current, info.size);
-    }
-    core::result<void> read = read_component_json(info, copy, in);
-    if (!read.has_value()) {
-        if (info.ops.destruct != nullptr) {
-            info.ops.destruct(copy, 1);
-        }
-        return read;
-    }
+    CONJURE_TRY(read_into_copy(info, std::as_const(target).get_raw(owner, id), copy, in));
     void *cell = target.get_raw(owner, id, true);
     if (info.ops.destruct != nullptr) {
         info.ops.destruct(cell, 1);
@@ -930,6 +959,26 @@ core::result<void> conjure::ecs::component_from_json(
         info.ops.relocate(cell, copy, 1);
     } else {
         std::memcpy(cell, copy, info.size);
+    }
+    return core::result<void>::success();
+}
+
+core::result<void> conjure::ecs::check_component_json(
+  const world &source,
+  entity owner,
+  component_id id,
+  const core::json::value &in
+) {
+    CONJURE_TRY(find_live_component(source, owner, id, "check_component_json"));
+    const component_info &info = source.registry().info(id);
+    if (!reads_into_copy(info)) {
+        return core::result<void>::success();
+    }
+    const read_mode_scope liveRead(true);
+    alignas(MAX_COMPONENT_ALIGNMENT) std::array<std::byte, MAX_COMPONENT_SIZE> scratch = {};
+    CONJURE_TRY(read_into_copy(info, source.get_raw(owner, id), scratch.data(), in));
+    if (info.ops.destruct != nullptr) {
+        info.ops.destruct(scratch.data(), 1);
     }
     return core::result<void>::success();
 }

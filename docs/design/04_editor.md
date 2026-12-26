@@ -1817,6 +1817,11 @@ As built (2026-11-16; additions to this design):
   `MAX_COLUMN_WIDTH` (4096), is dropped on its own without a message, and so is a `columnWidths` that is not an object:
   neither makes the file invalid. Headless, `--exec` and `--export` runs neither read nor write widths
   (`editor_application::keeps_column_widths`).
+- `valueForms` (added 2026-12-26, #430) maps `"<component>.<field>"` to the form its value is shown in where a person
+  chose one in the row's menu: `{"conjure.scene.local_transform.rotation": "quaternion"}`. Choosing the first form
+  again removes the key (`set_value_form`). An entry whose key is empty or longer than `MAX_VALUE_FORM_KEY` (256 bytes)
+  or whose form is no text of 1 to `MAX_VALUE_FORM` (64) bytes is dropped on its own; a form this version does not know
+  shows the first one. Written, like the widths, at the choice and by the same runs.
 - `assetsView` (amended 2026-12-23, #183) is the Assets panel's view, `"list"` or `"tiles"`. A member that names no view
   gives the list and does not make the file invalid. A click on List or Tiles writes that key alone; the member is in
   the file once a person has chosen the tiles. Runs that write no widths write no view.

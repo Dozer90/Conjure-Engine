@@ -406,6 +406,21 @@ namespace conjure::editor::kit {
         return mDragFrame == ImGui::GetFrameCount() ? mDrags : 0;
     }
 
+    void edit_session::press_to_paste(u32 row) noexcept {
+        mPasteRow = row;
+        mPastePressed = ImGui::GetIO().MouseClickedTime[ImGuiMouseButton_Left];
+    }
+
+    u32 edit_session::paste_row() const noexcept {
+        if (mPasteRow == 0 || ImGui::GetCurrentContext() == nullptr) {
+            return 0;
+        }
+        const ImGuiIO &io = ImGui::GetIO();
+        const bool held = io.MouseDown[ImGuiMouseButton_Left] || io.MouseReleased[ImGuiMouseButton_Left];
+        // A later press has its own time, so nothing has to forget this one.
+        return held && io.MouseClickedTime[ImGuiMouseButton_Left] == mPastePressed ? mPasteRow : 0;
+    }
+
     void edit_session::reset() noexcept {
         mOwner = 0;
         mPendingOwner = 0;
@@ -417,6 +432,7 @@ namespace conjure::editor::kit {
         mPendingCut = false;
         mUnbounded = false;
         mEscapedUnchangedFrame = -1;
+        mPasteRow = 0;
         mDragFrame = -1;        // the count goes on: another drag never takes an earlier one's number
         end_drag();
     }
