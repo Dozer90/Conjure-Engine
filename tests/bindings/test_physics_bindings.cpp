@@ -1534,6 +1534,7 @@ TEST_SUITE("bindings/physics_bindings") {
         SUBCASE("both tags leave in one command buffer") {
             CONJURE_REQUIRE_OK(active.set_enabled(holder, false));
             ecs::command_buffer commands(world);
+            commands.remove<scene::disabled>(holder);
             commands.remove<scene::disabled>(crate);
             commands.remove<scene::inactive>(crate);
             CHECK(world.flush(commands).skipped == 0);
