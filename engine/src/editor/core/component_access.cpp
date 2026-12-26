@@ -10,6 +10,10 @@
 #include "conjure/scene/scene.h"
 #include "conjure/scene/scene_serializer.h"
 
+#if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+    #include "conjure/physics/components.h"
+#endif
+
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -590,6 +594,17 @@ namespace conjure::editor::access {
             if (source != write_source::SNAPSHOT && change == component_change::WRITE) {
                 CONJURE_TRY(check_enum_edit(scene, entity, id, external));
             }
+#if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+            if (source != write_source::SNAPSHOT && info.name == core::string_id("conjure.physics.joint")) {
+                auto candidate = *std::as_const(world).get<physics::joint>(entity);
+                if (!ecs::read_component_json(info, &candidate, internal.root()).has_value() || !candidate.valid()) {
+                    return core::make_error(
+                      protocol_error_code::INVALID_ARGS,
+                      "Invalid joint. Use a nonzero axis, stops around zero and valid drive settings."
+                    );
+                }
+            }
+#endif
             const core::result<void> applied = ecs::component_from_json(world, entity, id, internal.root());
             if (!applied.has_value()) {
                 return core::make_error(protocol_error_code::INVALID_ARGS, applied.get_error().message());

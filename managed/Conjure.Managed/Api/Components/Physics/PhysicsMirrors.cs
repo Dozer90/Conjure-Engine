@@ -8,6 +8,15 @@ namespace Conjure.Components;
 // only make the managed layout agree with the C++ one and take no part in the layout hash (R61).
 
 /// <summary>
+/// A free hinge or a spring returning it to its starting angle.
+/// </summary>
+public enum JointDrive : byte
+{
+    Off,
+    Spring,
+}
+
+/// <summary>
 /// The pivot in local metres and the local direction of a hinge.
 /// </summary>
 [NativeComponent("conjure.physics.joint")]
@@ -17,7 +26,24 @@ public struct JointData : IComponent
     public Vector3 Anchor;
     public Vector3 Axis;
 
-    public static JointData Default => new() { Axis = Vector3.UnitY };
+    public NativeBool Limits;
+    public JointDrive Drive;
+    public byte Pad0;
+    public byte Pad1;
+    public float MinimumAngle;
+    public float MaximumAngle;
+    public float Frequency;
+    public float Damping;
+    public float MaxForce;
+
+    public static JointData Default => new()
+    {
+        Axis = Vector3.UnitY,
+        MinimumAngle = -1.57079633f,
+        MaximumAngle = 1.57079633f,
+        Frequency = 2.0f,
+        Damping = 0.8f,
+    };
 }
 
 // Mirrors physics::motion_type.

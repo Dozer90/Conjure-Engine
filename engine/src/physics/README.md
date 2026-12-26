@@ -46,6 +46,8 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
 - A switchable joint stores metres and a local direction. The push builds a hinge after
   teleports. A private row retains its world frame through shape changes. A connector
   leaves Jolt before either its body or its old centre of mass disappears.
+  Angular stops bracket zero. Spring returns to the original orientation even when
+  tuned in motion. The Inspector converts radians to degrees. Zero torque cap is unlimited.
 
 - **Jolt stays inside.** `physics_world` owns a `JPH::PhysicsSystem`, a `jolt_temp_allocator`, the layer
   tables and the job adapter through a pimpl `state`. Every public call translates entities to

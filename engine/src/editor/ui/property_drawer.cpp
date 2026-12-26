@@ -1607,6 +1607,19 @@ namespace conjure::editor::ui {
         return draw_row(section, key, kind, context, value, {}, walk.valueScope).changed;
     }
 
+    namespace {
+        [[nodiscard]] bool joint_row(std::string_view name, const core::json::value &value) {
+            const auto drive = value["drive"].as_string("OFF");
+            if (name == "minimumAngle" || name == "maximumAngle") {
+                return value["limits"].as_bool();
+            }
+            if (name == "frequency" || name == "damping") {
+                return drive == "SPRING";
+            }
+            return name != "maxForce" || drive != "OFF";
+        }
+    }
+
     bool property_drawer_registry::draw_fields(
       const core::reflect::type_info &type,
       core::json::document &object,
@@ -1615,7 +1628,8 @@ namespace conjure::editor::ui {
     ) const {
         bool changed = false;
         for (const core::reflect::field_info &field : type.fields) {
-            if (field.attributes.hidden) {
+            if (field.attributes.hidden ||
+              (type.name == "conjure.physics.joint" && !joint_row(field.name, object.root()))) {
                 continue;
             }
             property_draw_context context = {};

@@ -86,6 +86,32 @@ namespace {
 
 TEST_SUITE("editor/commands_component") {
 
+#if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+    TEST_CASE("component.set - joints reject bad axes and stops without undoing a good edit") {
+        editor_test::headless_editor editor = {};
+        const auto door = editor.create_entity("Door");
+        (void) editor.ok("component.add", core::json::object({{"entity", door}, {"type", "joint"}}));
+        const auto edit = [&](std::string_view path, const core::json::document &value) {
+            return core::json::object({{"entity", door}, {"path", path}, {"value", value}});
+        };
+        (void) editor.ok("component.set", edit("joint.anchor", core::json::array({-0.5, 0, 0})));
+        const auto changed = editor.world_hash();
+        const auto revision = editor.context().undo().revision();
+        CHECK(editor.fail("component.set", edit("joint.axis", core::json::array({0, 0, 0}))) ==
+          protocol_error_code::INVALID_ARGS);
+        for (const auto *path : {"joint.minimumAngle", "joint.maximumAngle", "joint.frequency", "joint.maxForce"}) {
+            const auto bad = core::json::object({{"entity", door}, {"path", path}, {"value", -10.0}});
+            CHECK(editor.fail("component.set", bad) == protocol_error_code::INVALID_ARGS);
+        }
+        CHECK(editor.context().undo().revision() == revision);
+        CHECK(editor.world_hash() == changed);
+        (void) editor.ok("history.undo");
+        CHECK(editor.world_hash() != changed);
+        (void) editor.ok("history.redo");
+        CHECK(editor.world_hash() == changed);
+    }
+#endif
+
     TEST_CASE("regression - F591 component writes keep non-finite coordinates through replies and history") {
         editor_test::headless_editor editor = {};
         const std::string guid = editor.create_entity("Moving");

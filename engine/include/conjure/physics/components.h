@@ -74,11 +74,32 @@ namespace conjure::physics {
     };
 
     /// <summary>
+    /// How the joint moves around its axis.
+    /// </summary>
+    enum class joint_drive : u8 {
+        OFF,
+        SPRING
+    };
+
+    /// <summary>
     /// Hinge about a local axis through a point in the body's unscaled local space.
     /// </summary>
-    struct joint {
+    struct CONJURE_API joint {
         math::vec3 anchor = math::vec3(0.0f);
         math::vec3 axis = math::vec3(0.0f, 1.0f, 0.0f);
+
+        bool limits = false;
+        joint_drive drive = joint_drive::OFF;
+        f32 minimumAngle = -1.57079633f;
+        f32 maximumAngle = 1.57079633f;
+        f32 frequency = 2.0f;
+        f32 damping = 0.8f;
+        f32 maxForce = 0.0f;
+
+        /// <summary>
+        /// Whether the authored settings can safely be applied to the solver.
+        /// </summary>
+        [[nodiscard]] bool valid() const noexcept;
 
         [[nodiscard]] bool operator==(const joint &) const = default;
     };
@@ -281,7 +302,15 @@ CONJURE_COMPONENT(conjure::physics::convex_collider, "conjure.physics.convex_col
 CONJURE_COMPONENT(conjure::physics::mesh_collider, "conjure.physics.mesh_collider");
 CONJURE_COMPONENT(conjure::physics::physics_material, "conjure.physics.physics_material");
 
+CONJURE_REFLECT_ENUM(conjure::physics::joint_drive, "conjure.physics.joint_drive", OFF, SPRING);
 CONJURE_REFLECT_STRUCT(conjure::physics::joint, "conjure.physics.joint",
     CONJURE_FIELD(anchor, .tooltip = "Pivot in local metres, before scaling."),
-    CONJURE_FIELD(axis, .tooltip = "Direction of the hinge in local space. Use a nonzero vector."));
+    CONJURE_FIELD(axis, .tooltip = "Direction of the hinge in local space. Use a nonzero vector."),
+    CONJURE_FIELD(limits, .tooltip = "Stop at the minimum and maximum angles."),
+    CONJURE_FIELD(drive, .tooltip = "Spring returns the joint to its starting pose."),
+    CONJURE_FIELD(minimumAngle, .min = -3.14159265, .max = 0.0, .unit = conjure::core::reflect::field_unit::RADIANS),
+    CONJURE_FIELD(maximumAngle, .min = 0.0, .max = 3.14159265, .unit = conjure::core::reflect::field_unit::RADIANS),
+    CONJURE_FIELD(frequency, .min = 0.01, .max = 1000.0, .tooltip = "Spring frequency in hertz."),
+    CONJURE_FIELD(damping, .min = 0.0, .max = 100.0, .tooltip = "Damping ratio. One is critically damped."),
+    CONJURE_FIELD(maxForce, .min = 0.0, .tooltip = "Drive torque in N m. Zero means no limit."));
 CONJURE_COMPONENT(conjure::physics::joint, "conjure.physics.joint");

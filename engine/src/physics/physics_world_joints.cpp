@@ -43,9 +43,12 @@ namespace {
         return math::vec3(1.0f);
     }
 
-    [[nodiscard]] bool valid_hinge(const joint &value) {
-        const auto squared = glm::dot(value.axis, value.axis);
-        return squared >= 1.0e-10f && std::isfinite(squared) && glm::length(value.anchor) <= 1.0e5f;
+    void tune_drive(JPH::MotorSettings &motor, const joint &value) {
+        motor.mSpringSettings.mFrequency = value.frequency;
+        motor.mSpringSettings.mDamping = value.damping;
+        if (value.maxForce > 0.0f) {
+            motor.SetTorqueLimit(value.maxForce);
+        }
     }
 
     [[nodiscard]] JPH::TwoBodyConstraint *make_hinge(joint_record &link, JPH::Body &body) {
@@ -67,8 +70,27 @@ namespace {
         hinge.mPoint2 = jolt::to_jolt(pivot) - body.GetShape()->GetCenterOfMass();
         hinge.mHingeAxis2 = jolt::to_jolt(axis);
         hinge.mNormalAxis2 = jolt::to_jolt(normal);
-        return hinge.Create(JPH::Body::sFixedToWorld, body);
+        if (link.authored.limits) {
+            hinge.mLimitsMin = link.authored.minimumAngle;
+            hinge.mLimitsMax = link.authored.maximumAngle;
+        }
+        tune_drive(hinge.mMotorSettings, link.authored);
+        auto *result = static_cast<JPH::HingeConstraint *>(hinge.Create(JPH::Body::sFixedToWorld, body));
+        if (link.authored.drive == joint_drive::SPRING) {
+            result->SetTargetAngle(0.0f);
+            result->SetMotorState(JPH::EMotorState::Position);
+        }
+        return result;
     }
+}
+
+bool joint::valid() const noexcept {
+    const auto squared = glm::dot(axis, axis);
+    return squared >= 1.0e-10f && squared <= 1.0e10f && glm::length(anchor) <= 1.0e5f &&
+      minimumAngle >= -3.14159265f && minimumAngle <= 0.0f && maximumAngle >= 0.0f &&
+      maximumAngle <= 3.14159265f && minimumAngle < maximumAngle &&
+      frequency >= 0.01f && frequency <= 1000.0f && damping >= 0.0f && damping <= 100.0f &&
+      maxForce >= 0.0f && maxForce <= 1.0e10f && drive <= joint_drive::SPRING;
 }
 
 void physics_world::state::track_joint(ecs::entity holder) {
@@ -105,7 +127,7 @@ void physics_world::state::push_joints() {
         const auto *value = read_counting<joint>(link.holder);
         const auto *row = find_row(link.holder);
         if (value == nullptr || row == nullptr || row->kind != record_kind::BODY || row->isTrigger ||
-          row->motion != motion_type::DYNAMIC || !valid_hinge(*value)) {
+          row->motion != motion_type::DYNAMIC || !value->valid()) {
             disconnect_joint(link, true);
             link.framed = false;
             if (value != nullptr && !link.warned) {
@@ -117,7 +139,9 @@ void physics_world::state::push_joints() {
         link.warned = false;
         if (link.authored != *value) {
             disconnect_joint(link, true);
-            link.framed = false;
+            if (link.authored.anchor != value->anchor || link.authored.axis != value->axis) {
+                link.framed = false;
+            }
             link.authored = *value;
         }
         if (link.constraint == nullptr) {

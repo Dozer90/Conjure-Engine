@@ -2172,6 +2172,33 @@ TEST_SUITE("editor/ui/property_drawer") {
         CHECK(object.root()["verticalFovRadians"].as_f64() == doctest::Approx(0.01));
     }
 
+    TEST_CASE("property_drawer_registry - joint rows follow the drive and limits without editing hidden values") {
+        core::reflect::type_info type = {};
+        type.name = "conjure.physics.joint";
+        type.fields = {
+            angle_field("minimumAngle", field_kind::F32, field_unit::RADIANS),
+            float_field("frequency", field_kind::F32),
+            float_field("maxForce", field_kind::F32),
+        };
+        auto data = core::json::object({
+          {"drive", "OFF"}, {"limits", false}, {"minimumAngle", -1.0}, {"frequency", 2.0}, {"maxForce", 0.0}
+        });
+        property_drawer_registry registry = {};
+        kit_test::kit_test_frame frame;
+        const section_body body = [&](kit::property_section &section) {
+            CHECK_FALSE(registry.draw_object(type, data, false, section));
+        };
+        (void) frame_of(frame, body);
+        CHECK(number_texts(frame).empty());
+        data.set("limits", true);
+        (void) frame_of(frame, body);
+        CHECK(number_texts(frame).size() == 1);
+        data.set("drive", "SPRING");
+        (void) frame_of(frame, body);
+        CHECK(number_texts(frame).size() == 3);
+        CHECK(data.root()["frequency"].as_f32() == 2.0f);
+    }
+
     TEST_CASE("regression - F759 an f32 angle shows the same degrees for both JSON spellings") {
         core::reflect::type_info type = {};
         type.name = "test.angles";

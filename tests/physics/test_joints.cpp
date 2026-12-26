@@ -7,6 +7,7 @@
 #include "conjure/ecs/serialization.h"
 #include "conjure/physics/components.h"
 
+#include <algorithm>
 #include <cmath>
 #include <type_traits>
 
@@ -54,6 +55,32 @@ TEST_SUITE("physics/joints") {
             CONJURE_REQUIRE_NOT_NULL(f.world.get<physics::box_collider>(door)).offset.x = 0.3f;
             f.run_steps(60);
             CHECK(glm::length(f.position_of(door)) < 0.01f);
+        });
+    }
+
+    TEST_CASE("joint - hinge stops a door and spring tuning returns it to its original angle") {
+        for_each_job_mode([](core::jobs::job_system &jobs) {
+            physics_fixture f(jobs);
+            const auto door = f.spawn_box(math::vec3(0.0f));
+            physics::joint hinge = {};
+            hinge.anchor.x = -0.5f;
+            hinge.limits = true;
+            hinge.minimumAngle = 0.0f;
+            hinge.maximumAngle = 0.6f;
+            CONJURE_REQUIRE_OK(f.world.add<physics::joint>(door, hinge));
+            CONJURE_REQUIRE_OK(f.physics.add_impulse(door, math::vec3(0.0f, 0.0f, -2.0f)));
+            f32 opened = 0.0f;
+            for (int i = 0; i < 40; ++i) {
+                f.run_step();
+                opened = std::max(opened, -f.position_of(door).z);
+            }
+            CHECK(opened > 0.24f);
+            CHECK(opened < 0.34f);
+            REQUIRE(f.position_of(door).z < -0.15f);
+            hinge.drive = physics::joint_drive::SPRING;
+            CONJURE_REQUIRE_OK(f.world.set<physics::joint>(door, hinge));
+            f.run_steps(120);
+            CHECK(glm::length(f.position_of(door)) < 0.02f);
         });
     }
 
