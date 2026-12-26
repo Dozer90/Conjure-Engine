@@ -34,8 +34,8 @@
 //   audio clip has the icon of its kind, music or sound, and the list's Type column names it (clip_kinds.h, #383).
 //   Selection, opening, menu, tooltip and filter are the list's. A switch brings the selected row into view.
 // - The panel opens on the top of assets://. A click on a folder in the tree, or a double click on one in the list (or
-//   Enter on it), opens it, and so does collapsing a folder above the open one. Every folder under assets:// shows, but
-//   links to folders and hidden ones (".git") without an asset in them; its icon is an outline while the panel shows no
+//   Enter on it), opens it, and so does collapsing a folder above the open one. Links are leaves, never opened.
+//   Hidden folders (".git") without an asset stay hidden. A folder's icon is an outline while the panel shows no
 //   asset in it or below it but ones whose file is gone, and filled otherwise. A folder made or removed outside the
 //   editor shows within a second or two (asset_folders.h). An open folder that goes gives way to the nearest one above
 //   it that is still there; one that holds nothing says so.
@@ -51,13 +51,14 @@
 // - The rows are kept between draws and built again only when the database's records (asset_database::revision),
 //   the registered asset types (a module loaded or unloaded), the open folder or the filter change (code sweep F530).
 // - A click selects a row (the selection is the panel's), and so do the arrow keys, in List as in Tiles. Del deletes
-//   the selected file while the view has the keyboard, as the menu's Delete does; a folder it leaves alone.
+//   the selected file or folder while the view has the keyboard. The tree takes Del for its selected folder.
+//   A folder offers Delete alone. Its files share one question, including the warning if Undo cannot keep them.
 // - The pointer resting on a row shows its whole path and, for an asset, its uuid. A double click on a row, or Enter on
 //   the row the keyboard is on (kit::table_row::activated), opens its asset: a scene is asked of the workspace
 //   (take_open_scene_request), which opens it as File > Open scene does, asking first while the open scene has unsaved
 //   changes. A prefab is instantiated into the open scene (prefab.instantiate). A script opens by path (script.open).
 //   Other files request Properties. A selection follows in that tab only while it is open and unlocked.
-// - A row's context menu (the right button released over it, which also selects it) starts with Properties.
+// - An asset's context menu (the right button released over it, which also selects it) starts with Properties.
 //   Scripts then have Open script and Show in folder, followed by a separator. The usual items are Reimport, Change
 //   to music or Change to sound (an audio clip, the kind it is not; one undo step), Open scene (a scene, as a double
 //   click opens it), Instantiate (a prefab; disabled without an open scene), Copy UUID, then Delete. It closes when
@@ -142,6 +143,7 @@ namespace conjure::editor::ui {
             static constexpr std::string_view COPY_UUID_ITEM = "copy_uuid";
             static constexpr std::string_view DELETE_ITEM = "delete";
             static constexpr std::string_view MISSING_DIALOG_KEY = "remove_missing";
+            static constexpr std::string_view FOLDER_DIALOG_KEY = "delete_folder";
             static constexpr std::string_view DELETE_DIALOG_KEY = "delete_open_scene";
             static constexpr std::string_view NO_DATABASE_KEY = "no_database";
             static constexpr std::string_view FOLDERS_KEY = "tree";
@@ -217,6 +219,7 @@ namespace conjure::editor::ui {
                 bool hasChildren = false;
                 bool empty = true;                      // no asset in it or below it whose file is there
                 bool holdsMissing = false;              // one whose file is gone
+                bool link = false;
             };
 
             /// <summary>
@@ -257,6 +260,9 @@ namespace conjure::editor::ui {
             std::vector<usize> mFolderRows = {};        // each folder's row in mShownFolders (NO_VIEW_ROW: hidden)
             std::set<std::string, std::less<>> mExpanded = {""};    // the folders whose folders the tree shows
             std::string mFolder = "";                   // the open folder, "" for the top of assets://
+            std::optional<std::string> mTreeSelection = {};   // Del needs an explicit selection, never a fallback
+            std::string mTreeMenuPath = "";
+            math::vec2 mTreeMenuAt = math::vec2(0.0f, 0.0f);
             std::unique_ptr<asset_pictures> mPictures{};    // the pictures on the tiles of textures
             std::unique_ptr<clip_kinds> mClipKinds{};       // whether the audio clips shown are music or sounds
             std::unique_ptr<asset_folder_list> mDiskFolders{};  // the folders on the disk, empty ones included
@@ -277,6 +283,8 @@ namespace conjure::editor::ui {
             u64 mSelectedKey = 0;                       // the selected row's asset_row::key: two assets may have one
                                                         // path (both files gone), and an asset may move
             std::unique_ptr<missing_delete> mPendingMissing{};  // an asset whose file is gone and that is still used
+            struct folder_delete;
+            std::unique_ptr<folder_delete> mPendingFolder{};
             bool mAskMissingRequested = false;          // its question opens at the panel's own level on the next draw
             std::string mPendingDeleteUuid = "";        // the open scene's asset, waiting for the confirmation
             std::string mPendingDeletePath = "";
@@ -289,7 +297,7 @@ namespace conjure::editor::ui {
             std::vector<std::string> mDropOffer = {};   // the paths dropped on the window, for the next draw
             std::unique_ptr<drop_plan> mPendingPlan{};      // a drop that asks first, kept for its answer
             std::shared_ptr<drop_progress> mImport = {};    // the running (or just ended) drop import's progress
-            std::string mMenuUuid = "";                 // the asset the open row menu was opened on, "" without one
+            std::string mMenuTarget = "";               // the asset's uuid or the folder's path, "" without a menu
             usize mMenuRow = 0;                         // its row then
             math::vec2 mTileMenuAt = math::vec2(0.0f, 0.0f);    // where a tile's menu was asked for
             bool mViewWarned = false;                   // the chosen view could not be saved, and the log says so
@@ -498,7 +506,16 @@ namespace conjure::editor::ui {
             /// <summary>
             /// The tree of folders, 'width' wide, and what a click or a key in it asks for.
             /// </summary>
-            void draw_folders(f32 width);
+            void draw_folders(editor_context &context, f32 width, bool deletePressed);
+
+            /// <summary>
+            /// One folder action for the tree, the table and the tiles. The preview supplies the token and the
+            /// reason for asking. Only a confirmed permanent deletion may bypass the history budget.
+            /// </summary>
+            void draw_folder_delete(editor_context &context, const std::string &path);
+            void request_folder_delete(editor_context &context, const std::string &path);
+            void draw_folder_question(editor_context &context);
+            void confirm_folder_delete(editor_context &context);
 
             /// <summary>
             /// The title of a type's registered name (or an importer's id), worded the first time it is asked for and
@@ -532,8 +549,7 @@ namespace conjure::editor::ui {
             [[nodiscard]] bool draw_tiles(editor_context &context);
 
             /// <summary>
-            /// Del: deletes the selected file as its menu's Delete does (request_delete). Nothing for a folder, or once
-            /// the file is no longer listed.
+            /// Del takes the same path as the selected row's Delete. Nothing once it is no longer listed.
             /// </summary>
             void delete_selected(editor_context &context);
             void draw_row_menu(editor_context &context, const asset_row &row, usize index);

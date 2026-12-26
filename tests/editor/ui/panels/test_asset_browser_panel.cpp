@@ -1382,7 +1382,7 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         }
     }
 
-    TEST_CASE("asset_browser_panel - a folder's row has no asset menu, and Enter on it goes in") {
+    TEST_CASE("asset_browser_panel - a folder's row offers only Delete, and Enter on it goes in") {
         editor_test::headless_editor editor = {};
         (void) editor.ok("scene.save");
         asset_browser_panel panel = {};
@@ -1392,6 +1392,9 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         const std::optional<usize> scenes = listed_row("scenes");
         REQUIRE(scenes.has_value());
         right_click(editor, panel, scope, *scenes);
+        CHECK(menu_labels() == std::vector<std::string>{"Delete Del"});
+        ImGui::ClosePopupsExceptModals();
+        frames(scope, panel, editor, 2);
         CHECK(menu_labels().empty());
         click(editor, panel, scope, *scenes);
         CHECK(panel.selected_path() == "assets://scenes");
@@ -3095,6 +3098,310 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         CHECK(database.contains(*core::uuid::parse(copied == first ? second : first)));
     }
 
+    TEST_CASE("asset_browser_panel - Delete and Del ask once for the whole folder in List, Tiles and the tree") {
+        editor_test::headless_editor editor = {};
+        const auto box = editor.project_directory() / "assets/box";
+        const auto image = editor_test::write_tiny_png(box / "sub/image.png");
+        REQUIRE(write_bytes(box / "plain", {}));
+        REQUIRE(write_bytes(box / "sub/.hidden", {}));
+        const auto imported = editor.ok("asset.import", core::json::object({{"source", "box/sub/image.png"}}));
+        (void) editor.ok("scene.save");
+        const auto sprite = core::json::object({{"texture", imported.root()["uuid"]}});
+        const auto components = core::json::object({{"conjure.renderer.sprite", sprite}});
+        (void) editor.ok("entity.create", core::json::object({{"name", "Sky"}, {"components", components}}));
+        kit::widget_kind kind = kit::widget_kind::TABLE_ROW;
+        bool menu = false;
+        SUBCASE("list, Del") {}
+        SUBCASE("list, menu") {
+            menu = true;
+        }
+        SUBCASE("tiles, Del") {
+            kind = kit::widget_kind::GRID_TILE;
+        }
+        SUBCASE("tiles, menu") {
+            kind = kit::widget_kind::GRID_TILE;
+            menu = true;
+        }
+        SUBCASE("tree, Del") {
+            kind = kit::widget_kind::TREE_ROW;
+        }
+        SUBCASE("tree, menu") {
+            kind = kit::widget_kind::TREE_ROW;
+            menu = true;
+        }
+        if (kind == kit::widget_kind::GRID_TILE) {
+            editor.context().user_settings().assetsView = assets_view::TILES;
+        }
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+        editor_test::ui_kit uiKit;
+        frames(scope, panel, editor, 3);
+        const auto steps = editor.context().undo().size();
+        const auto items = items_of(kind);
+        const auto row = std::find_if(items.begin(), items.end(), [](const kit::record_item &item) {
+            return record().text_of(item).starts_with("box");
+        });
+        REQUIRE(row != items.end());
+        const auto point = row->bounds.centre();
+        if (menu) {
+            right_click_at(editor, panel, scope, point);
+            REQUIRE(menu_labels() == std::vector<std::string>{"Delete Del"});
+            ImGui::ActivateItemByID(CONJURE_REQUIRE_NOT_NULL(record().find(asset_browser_panel::DELETE_ITEM)).id);
+        } else {
+            click_at(editor, panel, scope, point);
+            if (kind == kit::widget_kind::TREE_ROW) {
+                CHECK(panel.import_folder(editor.context()) == "box");
+            }
+            ImGui::GetIO().AddKeyEvent(ImGuiKey_Delete, true);
+            draw_frame(scope, panel, editor);
+            ImGui::GetIO().AddKeyEvent(ImGuiKey_Delete, false);
+        }
+        frames(scope, panel, editor, 3);
+        CHECK(label_holds("assets://box"));
+        CHECK(label_holds("3 files, 1 in use"));
+        CHECK(label_holds("assets://box/sub/image.png"));
+        CHECK(label_holds(TEST_SCENE));
+        CHECK(std::filesystem::exists(image));
+        CHECK(editor.context().undo().size() == steps);
+        ImGui::ActivateItemByID(CONJURE_REQUIRE_NOT_NULL(record().find("confirm")).id);
+        frames(scope, panel, editor, 3);
+        CHECK(record().find("confirm") == nullptr);
+        CHECK_FALSE(std::filesystem::exists(box));
+        CHECK(panel.import_folder(editor.context()).empty());
+        CHECK(panel.selected_path().empty());
+        CHECK_FALSE(listed_row("box").has_value());
+        CHECK(editor.context().undo().size() == steps + 1);
+        (void) editor.ok("history.undo");
+        CHECK(std::filesystem::exists(box / "sub/.hidden"));
+        CHECK(uuid_of(editor, "box/sub/image.png") == imported.root()["uuid"].as_string());
+        (void) editor.ok("history.redo");
+        CHECK_FALSE(std::filesystem::exists(box));
+    }
+
+    TEST_CASE("asset_browser_panel - only the confirmed folder listing can be removed") {
+        editor_test::headless_editor editor = {};
+        const auto box = editor.project_directory() / "assets/box";
+        REQUIRE(write_bytes(box / "plain", {}));
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+        editor_test::ui_kit uiKit;
+        frames(scope, panel, editor, 3);
+        const auto row = listed_row("box");
+        REQUIRE(row.has_value());
+        const auto ask = [&] {
+            click_asset_menu(editor, panel, scope, *row, asset_browser_panel::DELETE_ITEM);
+            frames(scope, panel, editor, 2);
+            REQUIRE(record().find("confirm") != nullptr);
+        };
+        const auto press = [&](ImGuiKey key) {
+            ImGui::GetIO().AddKeyEvent(key, true);
+            draw_frame(scope, panel, editor);
+            ImGui::GetIO().AddKeyEvent(key, false);
+            frames(scope, panel, editor, 3);
+        };
+        SUBCASE("Enter and Del are no consent, Escape cancels") {
+            ask();
+            press(ImGuiKey_Enter);
+            press(ImGuiKey_Delete);
+            CHECK(record().find("confirm") != nullptr);
+            press(ImGuiKey_Escape);
+        }
+        SUBCASE("someone added a file") {
+            ask();
+            REQUIRE(write_bytes(box / "another", {}));
+            ImGui::ActivateItemByID(record().find("confirm")->id);
+            frames(scope, panel, editor, 3);
+            CHECK(std::filesystem::exists(box / "another"));
+        }
+        SUBCASE("opening another project drops the old question") {
+            const auto other = editor.project_directory() / "second";
+            editor_test::write_project(other, "second");
+            REQUIRE(write_bytes(other / "assets/box/plain", {}));
+            editor.trust_project(other);
+            ask();
+            (void) editor.ok("project.open", core::json::object({{"path", other.generic_string()}, {"discard", true}}));
+            editor.pump(1);
+            REQUIRE(editor.context().project()->description().name == "second");
+            frames(scope, panel, editor, 3);
+            CHECK(std::filesystem::exists(other / "assets/box/plain"));
+        }
+        SUBCASE("an over-budget folder asks for permanent removal in that same question") {
+            editor.context().undo().set_size_limit(8);
+            ask();
+            CHECK(label_holds("Undo history will be cleared."));
+            CHECK(record().text_of(*record().find("confirm")) == "Delete permanently");
+            ImGui::ActivateItemByID(record().find("confirm")->id);
+            frames(scope, panel, editor, 3);
+            CHECK_FALSE(std::filesystem::exists(box));
+            CHECK(record().find("confirm") == nullptr);
+            CHECK(editor.context().undo().size() == 0);
+            return;
+        }
+        CHECK(std::filesystem::exists(box / "plain"));
+        CHECK(record().find("confirm") == nullptr);
+    }
+
+    TEST_CASE("asset_browser_panel - an empty folder goes at once, never its parent on another Del") {
+        editor_test::headless_editor editor = {};
+        const auto outer = editor.project_directory() / "assets/outer";
+        std::error_code error = {};
+        REQUIRE(std::filesystem::create_directories(outer / "empty", error));
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+        editor_test::ui_kit uiKit;
+        frames(scope, panel, editor, 3);
+        open_folder(editor, panel, scope, "outer");
+        const auto row = listed_row("empty");
+        REQUIRE(row.has_value());
+        double_click(editor, panel, scope, *row);
+        open_folder(editor, panel, scope, "empty");
+        REQUIRE(panel.import_folder(editor.context()) == "outer/empty");
+        const auto steps = editor.context().undo().size();
+        for (int index = 0; index < 2; ++index) {
+            ImGui::GetIO().AddKeyEvent(ImGuiKey_Delete, true);
+            draw_frame(scope, panel, editor);
+            ImGui::GetIO().AddKeyEvent(ImGuiKey_Delete, false);
+            frames(scope, panel, editor, 3);
+            CHECK_FALSE(std::filesystem::exists(outer / "empty"));
+            CHECK(record().find("confirm") == nullptr);
+            CHECK(panel.import_folder(editor.context()) == "outer");
+            CHECK(editor.context().undo().size() == steps + 1);
+        }
+        (void) editor.ok("history.undo");
+        CHECK(std::filesystem::is_directory(outer / "empty"));
+    }
+
+    TEST_CASE("asset_browser_panel - the one question explains Missing Script and startup scene uses") {
+        editor_test::headless_editor_options options = {};
+        options.scripting = false;
+        editor_test::headless_editor editor(options);
+        (void) editor.create_entity("Stamp");
+        (void) editor.ok("scene.save");
+        (void) editor.ok("project.set_settings", core::json::object({
+            {"settings", core::json::object({{"startup_scene", TEST_SCENE}})}
+        }));
+        (void) editor.ok("scene.close", core::json::object({{"discard", true}}));
+        const auto file = test_scene_file(editor);
+        const auto folder = editor.project_directory() / "assets/box";
+        std::error_code error = {};
+        REQUIRE(std::filesystem::create_directories(folder, error));
+        {
+            std::ofstream source(folder / "Stamp.cs");
+            source << "namespace Game { public class Stamp : Behaviour {} }";
+            REQUIRE(source.good());
+        }
+        auto saved = core::json::document::parse_file(file);
+        CONJURE_REQUIRE_OK(saved);
+        const auto script = core::json::object({{"class", "Game.Stamp"}});
+        REQUIRE(saved.value().set_pointer(
+          "/archive/entities/0/components/conjure.scripting.script_component",
+          core::json::object({{"scripts", core::json::array({script})}})
+        ));
+        CONJURE_REQUIRE_OK(saved.value().write_file(file, true));
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        frames(scope, panel, editor, 3);
+        SUBCASE("a script used by the saved scene") {
+            const auto row = listed_row("box");
+            REQUIRE(row.has_value());
+            click_asset_menu(editor, panel, scope, *row, asset_browser_panel::DELETE_ITEM);
+            frames(scope, panel, editor, 2);
+            CHECK(label_holds("Missing Script"));
+            CHECK(label_holds("assets://box/Stamp.cs"));
+            CHECK(label_holds(TEST_SCENE));
+        }
+        SUBCASE("the scene the project starts with") {
+            const auto row = listed_row("scenes");
+            REQUIRE(row.has_value());
+            click_asset_menu(editor, panel, scope, *row, asset_browser_panel::DELETE_ITEM);
+            frames(scope, panel, editor, 2);
+            CHECK(label_holds("startup scene"));
+            CHECK(label_holds("project.json"));
+        }
+        ImGui::ActivateItemByID(CONJURE_REQUIRE_NOT_NULL(record().find("cancel")).id);
+        frames(scope, panel, editor, 2);
+        CHECK(record().find("confirm") == nullptr);
+        CHECK(std::filesystem::exists(folder / "Stamp.cs"));
+        CHECK(std::filesystem::exists(file));
+    }
+
+    TEST_CASE("asset_browser_panel - sidecars alone still ask before the folder goes") {
+        editor_test::headless_editor editor = {};
+        const auto meta = editor.project_directory() / "assets/box/old.png.meta";
+        REQUIRE(write_bytes(meta, {std::byte{1}}));
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        frames(scope, panel, editor, 3);
+        const auto row = listed_row("box");
+        REQUIRE(row.has_value());
+        click_asset_menu(editor, panel, scope, *row, asset_browser_panel::DELETE_ITEM);
+        frames(scope, panel, editor, 2);
+        CHECK(label_holds("0 files, 0 in use"));
+        CHECK(label_holds(".meta files go with the folder"));
+        CHECK(std::filesystem::exists(meta));
+        ImGui::ActivateItemByID(CONJURE_REQUIRE_NOT_NULL(record().find("confirm")).id);
+        frames(scope, panel, editor, 3);
+        CHECK_FALSE(std::filesystem::exists(meta));
+        (void) editor.ok("history.undo");
+        CHECK(std::filesystem::exists(meta));
+    }
+
+    TEST_CASE("asset_browser_panel - the root and the folder of the open scene disable Delete") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        frames(scope, panel, editor, 3);
+        SUBCASE("root") {
+            const auto rows = items_of(kit::widget_kind::TREE_ROW);
+            REQUIRE_FALSE(rows.empty());
+            right_click_at(editor, panel, scope, rows.front().bounds.centre());
+        }
+        SUBCASE("open scene") {
+            const auto row = listed_row("scenes");
+            REQUIRE(row.has_value());
+            right_click(editor, panel, scope, *row);
+        }
+        const auto *item = record().find(asset_browser_panel::DELETE_ITEM);
+        REQUIRE(item != nullptr);
+        CHECK(has_flag(item->state, kit::item_state_flags::DISABLED));
+        ImGui::ActivateItemByID(item->id);
+        frames(scope, panel, editor, 3);
+        CHECK(record().find("confirm") == nullptr);
+        CHECK(std::filesystem::exists(test_scene_file(editor)));
+    }
+
+    TEST_CASE("asset_browser_panel - a link offers to remove just the link, never its target") {
+        editor_test::headless_editor editor = {};
+        const auto root = editor.project_directory();
+        REQUIRE(write_bytes(root / "outside/private/file", {}));
+        const auto made = testing::link_folder(root / "outside", root / "assets/shortcut");
+        REQUIRE_MESSAGE(made.empty(), made);
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        frames(scope, panel, editor, 3);
+        const auto row = listed_row("shortcut");
+        REQUIRE(row.has_value());
+        double_click(editor, panel, scope, *row);
+        CHECK(panel.import_folder(editor.context()).empty());
+        CHECK_FALSE(listed_row("private").has_value());
+        click_asset_menu(editor, panel, scope, *row, asset_browser_panel::DELETE_ITEM);
+        frames(scope, panel, editor, 2);
+        CHECK(label_holds("0 files, 0 in use"));
+        CHECK(label_holds("Only the link is removed. Its target stays."));
+        ImGui::ActivateItemByID(CONJURE_REQUIRE_NOT_NULL(record().find("confirm")).id);
+        frames(scope, panel, editor, 3);
+        CHECK_FALSE(std::filesystem::exists(root / "assets/shortcut"));
+        CHECK(std::filesystem::exists(root / "outside/private/file"));
+    }
+
     TEST_CASE("asset_browser_panel - #418 Del deletes the selected file as its menu does, in List and in Tiles") {
         editor_test::headless_editor editor = {};
         const std::filesystem::path assets = editor.project_directory() / "assets";
@@ -3528,8 +3835,11 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         ImGui::ActivateItemByID(record().find(asset_browser_panel::COPY_UUID_ITEM)->id);
         frames(scope, panel, editor, 2);
         CHECK(std::string_view(ImGui::GetClipboardText()) == uuid_of(editor, "two.png"));
-        // A folder has no menu.
+        // A folder offers Delete only.
         right_click_at(editor, panel, scope, tile_at("scenes").bounds.centre());
+        CHECK(menu_labels() == std::vector<std::string>{"Delete Del"});
+        ImGui::ClosePopupsExceptModals();
+        frames(scope, panel, editor, 2);
         CHECK(menu_labels().empty());
         // A double click opens a folder, then a scene (asked of the workspace) in it.
         click_tile("scenes", 2);

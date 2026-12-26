@@ -125,8 +125,11 @@ ui/panels/             one file per panel; toolbar_panel is the fixed strip unde
    history entry and one preflight of all destinations. Its restores run as an atomic batch.
    `asset.delete_folder` moves an entire project asset folder to one F756 slot. Preview counts ordinary
    files separately from sidecars and names the files in use, including scripts. Confirmation and Redo
-   compare the sorted entry metadata and uses. Links move without their targets. The open scene blocks
-   removal. Undo needs a free name and restores the records without scanning or importing. When Undo
+   compare the sorted entry metadata and uses. Links move without their targets. An open scene or
+   pending import settings in Properties block removal of their parent folders. The tree, List and
+   Tiles send the same preview on Del or Delete. An empty folder goes immediately. The one question
+   for a nonempty folder names uses and warns about Missing Script. The panel opens the parent if
+   the open folder goes. Undo needs a free name and restores the records without scanning or importing. When Undo
    cannot keep the folder, permanent deletion needs explicit consent. It first stages the entire tree
    beside its old name. A partial cleanup names the remaining folder for removal at the next start.
 

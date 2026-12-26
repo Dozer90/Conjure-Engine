@@ -6,6 +6,7 @@
 #include <memory>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 // The folders under the project's assets as they are on the disk, for the Assets panel: a folder without an asset in it
@@ -31,6 +32,7 @@ namespace conjure::editor::ui {
             std::shared_ptr<pass> mPass;                // what the job and the list share; each assets folder its own
             std::filesystem::path mAssets = {};         // the assets folder the list is for; empty without a project
             std::vector<std::string> mFolders = {};
+            std::vector<std::string> mLinks = {};
             f64 mPassStart = 0.0;                       // when the last pass began, on the default clock
             u64 mPassRevision = 0;                      // editor_context::asset_folder_revision() then
             u64 mSceneGeneration = 0;                   // editor_context::scene_generation() at the last update
@@ -54,10 +56,20 @@ namespace conjure::editor::ui {
 
             /// <summary>
             /// Every folder at any depth, relative to assets:// with '/' ("textures/ui"), sorted. Hidden names (".git")
-            /// and what they hold, and links to folders, are left out, as a drop leaves them out.
+            /// and what they hold are left out. Links are leaves, never traversed.
             /// </summary>
             [[nodiscard]] std::span<const std::string> folders() const noexcept {
                 return mFolders;
             }
+
+            /// <summary>
+            /// A link can be removed but never opened as a destination for imports.
+            /// </summary>
+            [[nodiscard]] bool is_link(std::string_view path) const;
+
+            /// <summary>
+            /// Forget the removed tree and discard any pass begun before its removal.
+            /// </summary>
+            void removed(std::string_view path, u64 revision);
     };
 }
