@@ -22,7 +22,7 @@
 #include <vector>
 
 // The engine content installed beside the executable (<bin>/engine, engine/content/README.md; docs/design/
-// 19_ui_system.md 12.8): every installed file has a committed meta naming one of the text module's importers, no
+// 19_ui_system.md 12.8): every installed file has a committed meta naming its importer, no
 // README is installed, and the engine font imports from the read-only folder through the asset database's engine
 // mount without writing there.
 
@@ -53,13 +53,14 @@ namespace {
 }
 
 TEST_SUITE("text/engine_content") {
-    TEST_CASE("engine content - every installed file has a committed meta naming a text importer, and no README") {
+    TEST_CASE("engine content - every installed file has a committed meta naming its importer, and no README") {
         core::vfs::native_file_system content(CONJURE_TEST_ENGINE_CONTENT_DIRECTORY, true);
         text::testing::text_import_fixture registries = {};
         const std::vector<std::string> files = installed_files(content);
         REQUIRE_FALSE(files.empty());
 
-        usize sources = 0;
+        usize fonts = 0;
+        usize otherSources = 0;
         for (const std::string &file : files) {
             INFO(file);
             CHECK(core::vfs::path_utils::filename(file) != "README.md");
@@ -68,15 +69,31 @@ TEST_SUITE("text/engine_content") {
                 CHECK(std::binary_search(files.begin(), files.end(), source));
                 continue;
             }
-            ++sources;
+
             const core::result<assets::asset_meta> meta = assets::read_asset_meta(content, assets::meta_path_of(file));
             REQUIRE(meta.has_value());
             CHECK_FALSE(meta.value().id.is_null());
+            if (!file.starts_with("fonts/")) {
+                ++otherSources;
+                CHECK_FALSE(meta->importerId.empty());
+                CHECK(meta->importerVersion > 0);
+                continue;
+            }
+            ++fonts;
             const assets::asset_importer *importer = registries.importers.find(meta.value().importerId);
             REQUIRE(importer != nullptr);
             CHECK(meta.value().importerVersion == importer->version());
         }
-        CHECK(sources == 6);
+        CHECK(fonts == 6);
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    #if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+        CHECK(otherSources == 8);
+    #else
+        CHECK(otherSources == 7);
+    #endif
+#else
+        CHECK(otherSources == 0);
+#endif
     }
 
     TEST_CASE("engine content - the engine font document is canonical and names Inter's four faces and its licence") {
@@ -112,9 +129,18 @@ TEST_SUITE("text/engine_content") {
         jobsDesc.workerCount = 2;
         REQUIRE(jobs.start(jobsDesc).has_value());
 
+        // This registry implements just the font importers. The headless application scans the whole mount.
+        core::vfs::memory_file_system fonts = {};
+        for (const std::string &file : before) {
+            if (file.starts_with("fonts/")) {
+                const auto source = content.read_file(file);
+                REQUIRE(source.has_value());
+                REQUIRE(fonts.write_file(file, source.value()).has_value());
+            }
+        }
         assets::asset_database database(project, registries.importers, registries.types, &jobs);
         REQUIRE(database.add_mount("assets", "assets").has_value());
-        REQUIRE(database.add_mount("engine", "", content, true).has_value());
+        REQUIRE(database.add_mount("engine", "", fonts, true).has_value());
         REQUIRE(database.open(".conjure/cache", "test").has_value());
         const core::result<assets::scan_report> scanned = database.scan();
         REQUIRE(scanned.has_value());
@@ -171,6 +197,7 @@ TEST_SUITE("text/engine_content") {
         const core::result<assets::scan_report> rescanned = database.scan();
         REQUIRE(rescanned.has_value());
         CHECK(rescanned.value().stale.empty());
+        CHECK(installed_files(fonts).size() == 12);
         jobs.stop();
         CHECK(installed_files(content) == before);
     }

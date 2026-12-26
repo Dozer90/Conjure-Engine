@@ -216,7 +216,9 @@ finds none and says nothing more, so `assets_root` must not point into the cache
 path is compared exactly, letter case included, also on Windows: a cache folder whose name on disk is spelled another
 way than the path given to `open()` is not recognised, and its files are taken for sources.
 
-Cooked only when used (`docs/design/19_ui_system.md` 12.8, D65). Every `engine://` record is a root of a cook, except a
+Cooked only when used (`docs/design/19_ui_system.md` 12.8, D65). The starting library under `engine://shapes/` and
+`engine://skies/` ships only through a dependency, an explicit root or a root prefix, even with `includeAll`.
+Other `engine://` records are roots of a cook, except a
 record of a type registered with `asset_type_flags::COOK_WHEN_REFERENCED` (the font and UI types): it is cooked only
 when the closure reaches it or `roots` / `alwaysInclude` name it, and `includeAll` skips it the same way, so an engine
 or project font nothing uses never ships. A record's type is known only once it is imported, so the cook first imports

@@ -1,0 +1,10 @@
+{
+    "importer": "conjure.renderer.gltf",
+    "importerVersion": 4,
+    "schema": 1,
+    "settings": {},
+    "subAssets": {
+        "mesh/0": "072c5790-fba1-58f2-8bfc-a2f23353d674"
+    },
+    "uuid": "e5c30500-4221-5e53-8219-d795d5d8dc00"
+}

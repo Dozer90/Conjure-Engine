@@ -233,7 +233,7 @@ core::result<cook_report> asset_cooker::cook(const cook_settings &settings) {
         return std::move(scanned).get_error();
     }
 
-    // Roots: the requested ones, the always-included ones and every engine asset; or everything but
+    // Roots: the requested ones, the always-included ones and built-ins except the starting library, or everything but
     // the strays nothing names, so a stray or deleted file does not block an export of the project. A
     // record of a COOK_WHEN_REFERENCED type is a root in neither case unless the settings name it: it
     // ships only when the content reaches it (docs/design/19_ui_system.md 12.8, D65). Such a record
@@ -252,12 +252,18 @@ core::result<cook_report> asset_cooker::cook(const cook_settings &settings) {
           ? make_asset_path(mounts[record.mountIndex].name, record.relativePath, record.subPath)
           : std::string();
     };
+    // The starting library is available in every project. Only a reference or an explicit request should
+    // make it part of a game. Test the source path so this includes mesh parts even before the first import.
+    const auto startingAsset = [mounts](const asset_record &record) {
+        return record.mountIndex < mounts.size() && mounts[record.mountIndex].name == ENGINE_MOUNT &&
+          (record.relativePath.starts_with("shapes/") || record.relativePath.starts_with("skies/"));
+    };
     if (settings.includeAll) {
         for (const asset_record &record : records) {
             const bool named = is_named(settings, record.id);
             const std::string path = path_of(record);
             const bool underRoot = is_under_any(path, settings.rootPrefixes);
-            if (!named && !underRoot && is_under_any(path, settings.skipPrefixes)) {
+            if (!named && !underRoot && (startingAsset(record) || is_under_any(path, settings.skipPrefixes))) {
                 continue;
             }
             if (!named && is_never_packed(mDatabase->importers(), record)) {
@@ -278,7 +284,8 @@ core::result<cook_report> asset_cooker::cook(const cook_settings &settings) {
         roots.insert(roots.end(), settings.roots.begin(), settings.roots.end());
         roots.insert(roots.end(), settings.alwaysInclude.begin(), settings.alwaysInclude.end());
         for (const asset_record &record : records) {
-            if (record.mountIndex < mounts.size() && mounts[record.mountIndex].name == ENGINE_MOUNT) {
+            if (record.mountIndex < mounts.size() && mounts[record.mountIndex].name == ENGINE_MOUNT &&
+                !startingAsset(record)) {
                 candidates.push_back(record.id);
                 continue;
             }
