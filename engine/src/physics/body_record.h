@@ -78,6 +78,7 @@ namespace conjure::physics {
         bool implicitStatic = false;                 // colliders without a rigid_body
         bool hasDesiredVelocity = false;             // CHARACTER rows: a character_move waits in stepVelocity
         bool skipGroundCarry = false;                // CHARACTER rows: moved by a teleport since its last step (below)
+        bool trailsLoad = false;                     // CHARACTER rows: the inner body stays under what it carries
         bool staticSensor = false;                   // a static trigger: an active kinematic sensor in Jolt (F408)
         // Entries of the contact pair table this row's body is part of (code sweep F416): kept by
         // track_pair / untrack_pair, so destroying a body that touches nothing looks at no pair.
@@ -116,6 +117,8 @@ namespace conjure::physics {
         // CHARACTER rows: the velocity queued by character_move until the step consumes it. Before Jolt
         // starts its jobs the step replaces it with the horizontal motion achieved, for contact friction.
         math::vec3 stepVelocity = math::vec3(0.0f);
+        // CHARACTER rows: the horizontal motion achieved in the step before, for what the character carries.
+        math::vec3 walkedVelocity = math::vec3(0.0f);
         // CHARACTER rows (code sweep F421): the horizontal velocity of the ground, which the step adds to the
         // velocity it gives Jolt and the pull takes out again before it writes character_controller, so the
         // component keeps the character's own velocity. Refreshed by every step that starts ON_GROUND, kept

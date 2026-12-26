@@ -779,6 +779,11 @@ namespace conjure::physics {
         );
         void rebuild_character(body_record &row, const character_controller &controller);
         void step_characters(f32 fixedDeltaTime);
+
+        /// <summary>
+        /// After the Jolt step: the inner bodies that waited under what their characters carry follow them.
+        /// </summary>
+        void settle_trailing_characters();
         void pull_characters();
 
         /*---------------------------------------------------------------*/

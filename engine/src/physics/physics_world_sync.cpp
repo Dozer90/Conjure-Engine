@@ -262,6 +262,9 @@ void physics_world::step(f32 fixedDeltaTime) {
     });
 
     s.contacts.bind_characters({});
+    if (s.characterCount != 0) {
+        s.settle_trailing_characters();
+    }
     const std::span<const u64> removed = s.contacts.take_removed_pairs();
     if (!removed.empty()) {
         s.wake_after_separation(removed);
