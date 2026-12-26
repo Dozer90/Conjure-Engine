@@ -14,6 +14,7 @@
 #include "conjure/engine/layer.h"
 
 #include "conjure/core/api.h"
+#include "conjure/core/math/rect.h"
 #include "conjure/core/result.h"
 #include "conjure/core/types.h"
 #include "conjure/platform/event.h"
@@ -40,11 +41,25 @@ namespace conjure::engine {
 
     class CONJURE_API imgui_layer final : public layer {
         private:
+            enum class mouse_gesture : u8 {
+                EDITOR,
+                GAME,
+                CANCELLED
+            };
+
             ImGuiContext *mContext = nullptr;
             platform::window *mWindow = nullptr;        // clipboard, cursor and display size (never owned)
             imgui_layer_stats mStats = {};
             std::string mClipboard = {};
             std::vector<platform::event> mHeld = {};   // a held press and the ImGui events behind it, in order
+            math::rect mGamePicture = {};
+            u32 mGameWindow = 0;   // ImGui window id for one pump, zero without a playing picture
+            u32 mButtonsDown = 0;
+            mouse_gesture mGesture = mouse_gesture::EDITOR;
+            bool mHadGameWindow = false;
+            bool mFocused = false;
+            bool mMovePassed = false;
+            bool mSentGameLeave = false;
             f32 mPointerX = 0.0f;   // the last pointer position bound for ImGui (queued or held)
             f32 mPointerY = 0.0f;
             bool mHasPointer = false;
@@ -80,10 +95,19 @@ namespace conjure::engine {
             void on_imgui_end(engine_context &context) override;
 
             /// <summary>
+            /// During drawing, registers the current window's game picture in window coordinates for the
+            /// next pump. A normal pointer can move and press there before ImGui recognises the hover.
+            /// An editor window in front still takes the press even if ImGui just gave up capture.
+            /// The host renews this every frame while playing. Losing the picture cancels an armed UI press.
+            /// </summary>
+            void set_game_mouse_area(const math::rect &picture) noexcept;
+
+            /// <summary>
             /// Forwards keys, text, mouse, scroll and focus to the ImGui IO. Mouse events are consumed
-            /// while ImGui wants the mouse, key and text events while it wants the keyboard; key and
-            /// mouse-button releases and window events are never consumed, so nothing pressed before ImGui
-            /// took capture stays down in the engine's input state. A button press that arrives with a pointer
+            /// while ImGui wants the mouse, except as set_game_mouse_area describes. Key and text events
+            /// are consumed while it wants the keyboard. Key and mouse-button releases and window events
+            /// are never consumed, so nothing pressed before ImGui took capture stays down in the
+            /// engine's input state. A button press that arrives with a pointer
             /// jump ImGui has not applied yet (a pen, a touch screen or a remote desktop moves and presses in one
             /// message pump) is held back from ImGui, with every event behind it in order, until a frame opens
             /// with that jump applied: ImGui hovers the item under the pointer for one frame before the press,
@@ -121,6 +145,9 @@ namespace conjure::engine {
             /// Writes the platform clipboard (ImGui's copy path).
             /// </summary>
             void set_clipboard_text(std::string_view text);
+
+        private:
+            [[nodiscard]] bool game_takes_mouse(bool press) const noexcept;
     };
 
     /// <summary>

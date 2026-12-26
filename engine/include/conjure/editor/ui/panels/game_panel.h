@@ -26,10 +26,11 @@
 // While playing, the game gets the input the panel receives: the mouse while the cursor is over the picture or the bars
 // beside it (or a press that began there is held) and the keyboard while the panel has focus. Over a bar that is what
 // the exported game's window gives it: moves and releases, but no press or scroll unless the game holds the cursor
-// (engine::game_picture::framed). A press in a bar still focuses the panel. ImGui is told to leave those events to the
-// engine from the next frame on (one frame later). While the game holds the cursor (DISABLED or CAPTURED) and the panel
-// has focus, the mouse is the game's wherever the cursor is said to be; a hidden, held cursor (DISABLED) then reaches
-// no other panel (engine::imgui_layer), a visible one (CAPTURED) still does. The picture is the game's screen
+// (engine::game_picture::framed). A press in a bar still focuses the panel. The panel gives the input layer the
+// picture for the next pump, so a normal pointer can move onto it and press before ImGui reports the hover.
+// While the game holds the cursor (DISABLED or CAPTURED) and the panel has focus, the mouse is the game's wherever
+// the cursor is said to be. A hidden, held cursor (DISABLED) then reaches no other panel (engine::imgui_layer).
+// A visible one (CAPTURED) still does. The picture is the game's screen
 // (engine::application::set_game_picture): the panel hands over its place in the window and its size in pixels every
 // frame it is open, also while editing and behind another tab, so scripts, camera picking and the game UI measure in
 // the picture's pixels from the first frame of a game on, and a resized panel is to them a resized window, seen in the

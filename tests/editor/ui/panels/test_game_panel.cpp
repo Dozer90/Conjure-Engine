@@ -20,14 +20,19 @@
 #include "conjure/engine/application.h"
 #include "conjure/engine/aspect_ratio.h"
 #include "conjure/engine/engine_context.h"
+#include "conjure/engine/imgui_layer.h"
+#include "conjure/engine/layer.h"
+#include "conjure/engine/layer_stack.h"
 #include "conjure/engine/ui_event_router.h"
 #include "conjure/platform/button_action.h"
 #include "conjure/platform/event.h"
 #include "conjure/platform/input.h"
 #include "conjure/platform/input_state.h"
+#include "conjure/platform/key.h"
 #include "conjure/platform/mouse_button.h"
 #include "conjure/platform/null_backend.h"
 #include "conjure/platform/window.h"
+#include "conjure/ui/ui_runtime.h"
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
     #include "conjure/testing/temp_directory.h"
@@ -55,9 +60,11 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 // game_panel.h (docs/design/04_editor.md 3.10, 3.14): the game camera in a target of its own, the message when
@@ -69,6 +76,66 @@ using namespace conjure::editor;
 using namespace conjure::editor::ui;
 
 namespace {
+    // Below the real ImGui layer. Count the events that reach the game's side of the stack, before
+    // the game's own button can consume the press. A second press alone need not emit a second click.
+    class game_panel_input_layer final : public engine::layer {
+        private:
+            editor_context &mEditor;
+
+        public:
+            game_panel mPanel = {};
+            bool mCovered = false;
+            bool mPopup = false;
+            u32 mMoves = 0;
+            u32 mPresses = 0;
+            u32 mReleases = 0;
+            math::vec2 mPointer = math::vec2(0.0f);
+            math::vec2 mPressedAt = math::vec2(0.0f);
+
+        public:
+            explicit game_panel_input_layer(editor_context &editor) :
+                layer("game input"),
+                mEditor(editor) {}
+
+        public:
+            bool on_event(engine::engine_context &, const platform::event &event) override {
+                if (const auto *move = platform::event_as<platform::mouse_move_event>(event); move != nullptr) {
+                    ++mMoves;
+                    mPointer = move->position;
+                }
+                if (const auto *button = platform::event_as<platform::mouse_button_event>(event); button != nullptr) {
+                    if (button->action == platform::button_action::PRESS) {
+                        ++mPresses;
+                        mPressedAt = mPointer;
+                    } else if (button->action == platform::button_action::RELEASE) {
+                        ++mReleases;
+                    }
+                }
+                return false;
+            }
+
+            void on_imgui(engine::engine_context &) override {
+                mPanel.update(mEditor);
+                {
+                    const editor_test::kit_frame frame(mEditor);
+                    ImGui::SetNextWindowPos(ImVec2(60.0f, 80.0f), ImGuiCond_Always);
+                    ImGui::SetNextWindowSize(ImVec2(480.0f, 300.0f), ImGuiCond_Always);
+                    mPanel.draw(mEditor);
+                }
+                ImGui::SetNextWindowPos(ImVec2(mCovered ? 80.0f : 560.0f, 80.0f), ImGuiCond_Always);
+                ImGui::SetNextWindowSize(ImVec2(220.0f, 300.0f), ImGuiCond_Always);
+                ImGui::Begin("Other");
+                if (mPopup) {
+                    ImGui::OpenPopup("Menu");
+                    if (ImGui::BeginPopup("Menu")) {
+                        ImGui::EndPopup();
+                    }
+                    mPopup = false;
+                }
+                ImGui::End();
+            }
+    };
+
     /// <summary>
     /// One frame of the panel in a window pinned at the top left of the display, 'size' large; 'other' also draws
     /// a window over the rest of the display, so the cursor can be over a window that is not the panel's.
@@ -312,6 +379,410 @@ TEST_SUITE("editor/ui/panels/game_panel") {
         CHECK_FALSE(panel.routes_keyboard_to_game());
         CHECK(io.WantCaptureMouse);
         (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("regression - #306 the first press over the Game picture reaches the HUD once at the pointer") {
+        // A real screen with one button in its top left quarter. The rest belongs to gameplay.
+        editor_test::headless_editor_options options = {};
+        options.extraProjectJson = editor_test::HUD_PROJECT_JSON;
+        options.beforeStart = [](const std::filesystem::path &project) {
+            const std::filesystem::path folder = project / "assets" / "ui";
+            std::filesystem::create_directories(folder);
+            std::ofstream registry(folder / "game.uiregistry.json");
+            registry << editor_test::HUD_REGISTRY;
+            std::ofstream hud(folder / "hud.ui.json");
+            hud << R"({"format":"conjure.ui","version":1,"kind":"SCREEN","nextNodeId":3,"nextMemberId":2,
+              "contract":{"name":"Hud","properties":[],"events":[{"id":1,"name":"Clicked","payload":[]}]},
+              "root":{"id":1,"type":"panel","name":"Root","children":[
+                {"id":2,"type":"button","name":"Go","layout":{"pivot":[0,0],
+                  "x":{"anchor":0,"position":0,"size":{"mode":"FIXED","value":960}},
+                  "y":{"anchor":0,"position":0,"size":{"mode":"FIXED","value":540}}}}]},
+              "bindings":[],"routes":[{"node":2,"on":"clicked","do":[{"do":"emit","event":"Clicked"}]}]})";
+            REQUIRE(registry.good());
+            REQUIRE(hud.good());
+        };
+        editor_test::headless_editor editor(options);
+        (void) editor.ok("play.start");
+        editor_test::show_hud(editor);
+        engine::application &app = editor.context().engine();
+        auto probe = std::make_unique<game_panel_input_layer>(editor.context());
+        game_panel_input_layer &game = *probe;
+        app.layers().push_layer(std::move(probe));
+        app.layers().push_layer(std::make_unique<engine::imgui_layer>());
+        editor.pump();   // attach both layers
+        editor_test::ui_kit uiKit;
+        platform::window &window = CONJURE_REQUIRE_NOT_NULL(app.context().window);
+        platform::null_backend &events = CONJURE_REQUIRE_NOT_NULL(window.as_null());
+        const platform::input &input = CONJURE_REQUIRE_NOT_NULL(app.context().input);
+        const auto &runtime = CONJURE_REQUIRE_NOT_NULL(app.context().ui);
+        const math::vec2 other(650.0f, 200.0f);
+        const auto move = [&](math::vec2 point) {
+            events.push_event(platform::mouse_move_event{.position = point});
+        };
+        const auto button = [&](platform::button_action action) {
+            events.push_event(platform::mouse_button_event{.button = platform::mouse_button::LEFT, .action = action});
+        };
+        move(other);
+        editor.pump(3);
+        REQUIRE(ImGui::GetIO().WantCaptureMouse);
+        REQUIRE_FALSE(game.mPanel.routes_mouse_to_game());
+        const math::vec2 target = game.mPanel.rect_min() + game.mPanel.rect_size() * 0.2f;
+        const u64 before = runtime.counters().occurrencesQueued;
+        game.mMoves = 0;
+        SUBCASE("a jump, press and release in one pump") {
+            move(target);
+            button(platform::button_action::PRESS);
+            button(platform::button_action::RELEASE);
+        }
+        SUBCASE("one move then a press in the next pump without another move") {
+            move(target);
+            editor.pump();
+            CHECK(app.ui_capture() == engine::ui_capture_flags::POINTER);
+            button(platform::button_action::PRESS);
+            editor.pump();
+            CHECK_FALSE(input.snapshot().is_mouse_button_down(platform::mouse_button::LEFT));
+            button(platform::button_action::RELEASE);
+        }
+        SUBCASE("a press after the ordinary hover handoff") {
+            move(target);
+            editor.pump(4);
+            REQUIRE_FALSE(ImGui::GetIO().WantCaptureMouse);
+            button(platform::button_action::PRESS);
+            button(platform::button_action::RELEASE);
+        }
+        SUBCASE("a fresh stationary press on focus gain uses the last delivered move") {
+            move(target);
+            editor.pump(4);
+            REQUIRE(app.ui_capture() == engine::ui_capture_flags::POINTER);
+            events.simulate_focus(false);
+            SUBCASE("both transitions in one pump") {
+                REQUIRE_FALSE(window.is_focused());
+            }
+            SUBCASE("a frame without focus") {
+                editor.pump();
+                REQUIRE(input.snapshot().mousePosition == target);
+            }
+            events.simulate_focus(true);
+            button(platform::button_action::PRESS);
+            button(platform::button_action::RELEASE);
+        }
+        SUBCASE("focus gain cannot revive a position lost while unfocused") {
+            move(target);
+            editor.pump(4);
+            events.simulate_focus(false);
+            SUBCASE("the window lost the pointer") {
+                events.push_event(platform::cursor_enter_event{.entered = false});
+            }
+            SUBCASE("the editor kept a move in the picture") {
+                move(target + math::vec2(5.0f));
+            }
+            events.simulate_focus(true);
+            button(platform::button_action::PRESS);
+            button(platform::button_action::RELEASE);
+            editor.pump();
+            CHECK(game.mMoves == 1);
+            CHECK(game.mPresses == 0);
+            CHECK(game.mReleases == 1);
+            CHECK(input.snapshot().mousePosition == target);
+            CHECK(app.ui_capture() == engine::ui_capture_flags::NONE);
+            CHECK(runtime.counters().occurrencesQueued == before);
+            return;
+        }
+        SUBCASE("leaving for the editor clears GAME hover and a real move back restores it") {
+            app.context().input->inject(
+              platform::key_event{.keyCode = platform::key::W, .action = platform::button_action::PRESS}
+            );
+            move(target);
+            editor.pump(4);
+            REQUIRE_FALSE(ImGui::GetIO().WantCaptureMouse);
+            REQUIRE(app.ui_capture() == engine::ui_capture_flags::POINTER);
+            REQUIRE(input.snapshot().is_key_down(platform::key::W));
+            game.mMoves = 0;
+            move(other);
+            editor.pump();
+            CHECK(app.ui_capture() == engine::ui_capture_flags::NONE);
+            editor.pump(3);
+            CHECK(app.ui_capture() == engine::ui_capture_flags::NONE);
+            CHECK(input.snapshot().is_key_down(platform::key::W));
+            CHECK(input.snapshot().mousePosition == target);
+            CHECK(game.mMoves == 0);
+            CHECK(game.mPresses == 0);
+            CHECK(runtime.counters().occurrencesQueued == before);
+            move(target);
+            editor.pump();
+            REQUIRE(app.ui_capture() == engine::ui_capture_flags::POINTER);
+            button(platform::button_action::PRESS);
+            button(platform::button_action::RELEASE);
+        }
+        SUBCASE("a stationary press after uncovering the same point still belongs to the HUD") {
+            move(target);
+            editor.pump(4);
+            game.mCovered = true;
+            editor.pump();
+            move(target);
+            editor.pump();
+            CHECK(app.ui_capture() == engine::ui_capture_flags::NONE);
+            CHECK(game.mMoves == 1);
+            game.mCovered = false;
+            editor.pump(4);
+            button(platform::button_action::PRESS);
+            button(platform::button_action::RELEASE);
+        }
+        SUBCASE("a gameplay drag out of the picture keeps the held button and gets the final move") {
+            move(game.mPanel.rect_min() + game.mPanel.rect_size() * 0.8f);
+            button(platform::button_action::PRESS);
+            editor.pump();
+            REQUIRE(input.snapshot().is_mouse_button_down(platform::mouse_button::LEFT));
+            move(other);
+            editor.pump();
+            CHECK(game.mMoves == 2);
+            CHECK(game.mPointer == other);
+            CHECK(input.snapshot().mousePosition == other);
+            CHECK(input.snapshot().is_mouse_button_down(platform::mouse_button::LEFT));
+            button(platform::button_action::RELEASE);
+            editor.pump();
+            CHECK(game.mPresses == 1);
+            CHECK(game.mReleases == 1);
+            CHECK(input.snapshot().is_mouse_button_released(platform::mouse_button::LEFT));
+            CHECK(runtime.counters().occurrencesQueued == before);
+            return;
+        }
+        SUBCASE("a fresh stationary press after resuming at the same pointer") {
+            move(target);
+            editor.pump(4);
+            (void) editor.ok("play.pause");
+            editor.pump();
+            (void) editor.ok("play.resume");
+            editor.pump(4);
+            REQUIRE(input.snapshot().mousePosition == target);
+            button(platform::button_action::PRESS);
+            button(platform::button_action::RELEASE);
+        }
+        SUBCASE("a settled hover cannot leave the next editor press with the game") {
+            move(target);
+            editor.pump(4);
+            REQUIRE_FALSE(ImGui::GetIO().WantCaptureMouse);
+            REQUIRE(app.ui_capture() == engine::ui_capture_flags::POINTER);
+            game.mMoves = 0;
+            bool dragIn = false;
+            SUBCASE("paused with the pointer still") {
+                (void) editor.ok("play.pause");
+            }
+            SUBCASE("stopped before the press") {
+                (void) editor.ok("play.stop");
+            }
+            SUBCASE("another panel covers the stopped pointer") {
+                game.mCovered = true;
+                editor.pump();
+            }
+            SUBCASE("the pointer moves on the covering panel") {
+                game.mCovered = true;
+                editor.pump();
+                move(target + math::vec2(2.0f));
+            }
+            SUBCASE("a popup takes the next press") {
+                game.mPopup = true;
+                editor.pump();
+                REQUIRE_FALSE(ImGui::GetCurrentContext()->OpenPopupStack.empty());
+            }
+            SUBCASE("the Game panel closed") {
+                game.mPanel.set_open(false);
+                editor.pump();
+            }
+            SUBCASE("the window lost focus") {
+                events.simulate_focus(false);
+                move(target);
+            }
+            SUBCASE("a drag starts over the editor and crosses the game") {
+                move(other);
+                dragIn = true;
+            }
+            REQUIRE_FALSE(ImGui::GetIO().WantCaptureMouse);
+            button(platform::button_action::PRESS);
+            if (dragIn) {
+                move(target);
+            }
+            button(platform::button_action::RELEASE);
+            editor.pump();
+            CHECK(game.mMoves == 0);
+            CHECK(game.mPresses == 0);
+            CHECK(game.mReleases == 1);
+            CHECK_FALSE(input.snapshot().is_mouse_button_down(platform::mouse_button::LEFT));
+            CHECK(runtime.counters().occurrencesQueued == before);
+            return;
+        }
+        SUBCASE("losing the game during a press cancels the armed button and lets the release through") {
+            move(target);
+            button(platform::button_action::PRESS);
+            editor.pump();
+            REQUIRE(game.mPresses == 1);
+            REQUIRE(app.ui_capture() == engine::ui_capture_flags::POINTER);
+            SUBCASE("a stationary release while paused") {
+                (void) editor.ok("play.pause");
+            }
+            SUBCASE("a drag out and release while paused") {
+                (void) editor.ok("play.pause");
+                move(other);
+            }
+            SUBCASE("paused and resumed before the release") {
+                (void) editor.ok("play.pause");
+                editor.pump();
+                (void) editor.ok("play.resume");
+                editor.pump();
+            }
+            SUBCASE("the panel closes before the release") {
+                game.mPanel.set_open(false);
+                editor.pump();
+            }
+            SUBCASE("focus loss and return before the release") {
+                events.simulate_focus(false);
+                events.simulate_focus(true);
+            }
+            button(platform::button_action::RELEASE);
+            editor.pump();
+            CHECK(game.mPresses == 1);
+            CHECK(game.mReleases == 1);
+            CHECK_FALSE(input.snapshot().is_mouse_button_down(platform::mouse_button::LEFT));
+            CHECK(runtime.counters().occurrencesQueued == before);
+            editor.pump(3);
+            CHECK(runtime.counters().occurrencesQueued == before);
+            return;
+        }
+        SUBCASE("pause still releases a button held in gameplay") {
+            move(game.mPanel.rect_min() + game.mPanel.rect_size() * 0.8f);
+            button(platform::button_action::PRESS);
+            editor.pump();
+            REQUIRE(input.snapshot().is_mouse_button_down(platform::mouse_button::LEFT));
+            (void) editor.ok("play.pause");
+            button(platform::button_action::RELEASE);
+            editor.pump();
+            CHECK(input.snapshot().is_mouse_button_released(platform::mouse_button::LEFT));
+            CHECK_FALSE(input.snapshot().is_mouse_button_down(platform::mouse_button::LEFT));
+            CHECK(game.mReleases == 1);
+            return;
+        }
+        SUBCASE("only the press after focus returns in the same pump is admitted") {
+            events.simulate_focus(false);
+            move(target);
+            button(platform::button_action::PRESS);
+            button(platform::button_action::RELEASE);
+            events.simulate_focus(true);
+            move(target);
+            button(platform::button_action::PRESS);
+            button(platform::button_action::RELEASE);
+            editor.pump();
+            CHECK(game.mMoves == 1);
+            CHECK(game.mPresses == 1);
+            CHECK(game.mPressedAt == target);
+            CHECK(game.mReleases == 2);
+            CHECK(runtime.counters().occurrencesQueued == before + 1);
+            return;
+        }
+        SUBCASE("a press outside the button goes to gameplay") {
+            const math::vec2 blank = game.mPanel.rect_min() + game.mPanel.rect_size() * 0.8f;
+            move(blank);
+            button(platform::button_action::PRESS);
+            editor.pump();
+            CHECK(input.snapshot().mousePosition == blank);
+            CHECK(input.snapshot().is_mouse_button_pressed(platform::mouse_button::LEFT));
+            button(platform::button_action::RELEASE);
+            editor.pump(4);
+            CHECK(game.mPresses == 1);
+            CHECK(game.mReleases == 1);
+            CHECK(runtime.counters().occurrencesQueued == before);
+            return;
+        }
+        SUBCASE("a drag out in the first pump does not click the button") {
+            move(target);
+            button(platform::button_action::PRESS);
+            move(other);
+            button(platform::button_action::RELEASE);
+            editor.pump(4);
+            CHECK(game.mPresses == 1);
+            CHECK(game.mPressedAt == target);
+            CHECK(game.mPointer == other);
+            CHECK(runtime.counters().occurrencesQueued == before);
+            return;
+        }
+        SUBCASE("the editor keeps a press over a covered or paused picture") {
+            SUBCASE("another panel is in front") {
+                game.mCovered = true;
+            }
+            SUBCASE("the game is paused") {
+                (void) editor.ok("play.pause");
+            }
+            editor.pump();
+            move(target);
+            button(platform::button_action::PRESS);
+            button(platform::button_action::RELEASE);
+            editor.pump(4);
+            CHECK(game.mPresses == 0);
+            CHECK(runtime.counters().occurrencesQueued == before);
+            return;
+        }
+        SUBCASE("a drag starting in the editor still belongs to the editor") {
+            button(platform::button_action::PRESS);
+            move(target);
+            button(platform::button_action::RELEASE);
+            editor.pump();
+            CHECK(game.mMoves == 0);
+            CHECK(game.mPresses == 0);
+            CHECK(runtime.counters().occurrencesQueued == before);
+            return;
+        }
+        SUBCASE("pause between the last picture and the next event pump") {
+            (void) editor.ok("play.pause");
+            move(target);
+            button(platform::button_action::PRESS);
+            button(platform::button_action::RELEASE);
+            editor.pump();
+            CHECK(game.mMoves == 0);
+            CHECK(game.mPresses == 0);
+            CHECK(runtime.counters().occurrencesQueued == before);
+            return;
+        }
+        SUBCASE("a closed panel no longer hands its old rectangle to the game") {
+            game.mPanel.set_open(false);
+            editor.pump();
+            move(target);
+            button(platform::button_action::PRESS);
+            button(platform::button_action::RELEASE);
+            editor.pump();
+            CHECK(game.mMoves == 0);
+            CHECK(game.mPresses == 0);
+            return;
+        }
+        SUBCASE("the handoff does not bypass capture for games that hold the mouse") {
+            platform::cursor_mode mode = platform::cursor_mode::NORMAL;
+            SUBCASE("mouse look") {
+                mode = platform::cursor_mode::DISABLED;
+            }
+            SUBCASE("a confined mouse") {
+                mode = platform::cursor_mode::CAPTURED;
+            }
+            CONJURE_REQUIRE_OK(window.set_cursor_mode(mode));
+            move(target);
+            button(platform::button_action::PRESS);
+            button(platform::button_action::RELEASE);
+            editor.pump();
+            CHECK(game.mMoves == 0);
+            CHECK(game.mPresses == 0);
+            CHECK(runtime.counters().occurrencesQueued == before);
+            CONJURE_REQUIRE_OK(window.set_cursor_mode(platform::cursor_mode::NORMAL));
+            return;
+        }
+        // Let ImGui apply the held press and release as well. It may focus the panel but never clicks twice.
+        editor.pump();
+        CHECK(app.ui_capture() == engine::ui_capture_flags::POINTER);
+        CHECK(input.snapshot().mousePosition == target);
+        CHECK_FALSE(input.snapshot().is_mouse_button_pressed(platform::mouse_button::LEFT));
+        CHECK(runtime.counters().occurrencesQueued == before + 1);
+        editor.pump(4);
+        CHECK(game.mMoves == 1);
+        CHECK(game.mPresses == 1);
+        CHECK(game.mPressedAt == target);
+        CHECK(game.mReleases == 1);
+        CHECK(runtime.counters().occurrencesQueued == before + 1);
     }
 
     TEST_CASE("regression - game_panel the editor gets its cursor back when the game stops getting the input") {

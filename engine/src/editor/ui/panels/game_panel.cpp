@@ -11,6 +11,8 @@
 #include "conjure/core/result.h"
 #include "conjure/engine/application.h"
 #include "conjure/engine/engine_context.h"
+#include "conjure/engine/imgui_layer.h"
+#include "conjure/engine/layer_stack.h"
 #include "conjure/engine/ui_event_router.h"
 #include "conjure/platform/input.h"
 #include "conjure/platform/input_state.h"
@@ -80,6 +82,17 @@ namespace conjure::editor::ui {
             };
             if (app != nullptr && picture.has_area()) {
                 app->set_game_picture(picture);
+            }
+        }
+
+        // A move onto the picture and a press can arrive in the same pump, before ImGui reports
+        // the hover. Give the input layer the picture while its window is still current.
+        void hand_over_game_mouse(editor_context &context, const kit::rect &area) {
+            for (const auto &entry : context.engine().layers().layers()) {
+                if (auto *layer = dynamic_cast<engine::imgui_layer *>(entry.get()); layer != nullptr) {
+                    layer->set_game_mouse_area(math::rect{area.min, area.max});
+                    return;
+                }
             }
         }
 
@@ -267,7 +280,13 @@ namespace conjure::editor::ui {
         // the focus from this one: update() then gives the cursor back.
         mFocusTaken = playing && holdsCursor && !focused && mKeyboardToGame;
         const bool overPanel = reply.hovered || reply.held || barsReply.hovered || barsReply.held;
-        mMouseToGame = playing && (overPanel || (holdsCursor && focused));
+        mMouseToGame = false;
+        if (playing) {
+            mMouseToGame = overPanel || (holdsCursor && focused);
+            if (mode == EDITOR_CURSOR_MODE && available.x > 0.0f && available.y > 0.0f) {
+                hand_over_game_mouse(context, area);
+            }
+        }
         mKeyboardToGame = playing && focused;
 
         // Playing or paused, the picture is the GAME surface (19 14.8, 6.5): its rectangle in window coordinates,
