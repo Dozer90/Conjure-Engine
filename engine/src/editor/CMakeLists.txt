@@ -513,6 +513,9 @@ set(CONJURE_EDITOR_ICON_FILES
     ${CONJURE_EDITOR_ICON_DIR}/component.sprite.svg
     ${CONJURE_EDITOR_ICON_DIR}/component.transform.svg
     ${CONJURE_EDITOR_ICON_DIR}/entity.camera.svg
+    ${CONJURE_EDITOR_ICON_DIR}/entity.light.directional.svg
+    ${CONJURE_EDITOR_ICON_DIR}/entity.light.point.svg
+    ${CONJURE_EDITOR_ICON_DIR}/entity.light.spot.svg
     ${CONJURE_EDITOR_ICON_DIR}/entity.group.svg
     ${CONJURE_EDITOR_ICON_DIR}/entity.prefab.svg
     ${CONJURE_EDITOR_ICON_DIR}/entity.scene.svg
@@ -553,6 +556,7 @@ set(CONJURE_EDITOR_ICON_FILES
     ${CONJURE_EDITOR_ICON_DIR}/view.focus.svg
     ${CONJURE_EDITOR_ICON_DIR}/view.gizmos.svg
     ${CONJURE_EDITOR_ICON_DIR}/view.grid.svg
+    ${CONJURE_EDITOR_ICON_DIR}/view.icons.svg
     ${CONJURE_EDITOR_ICON_DIR}/view.info.svg
     ${CONJURE_EDITOR_ICON_DIR}/view.orthographic.svg
     ${CONJURE_EDITOR_ICON_DIR}/view.physics.svg

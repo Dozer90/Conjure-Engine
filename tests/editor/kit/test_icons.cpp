@@ -181,11 +181,12 @@ namespace {
     // editor UX round 2, UPDATE and items 2, 3, 7 and 12: the owner's three icons (space.global, space.local,
     // snap.magnet) and the house icons of the Scene view's options strip and the Inspector's settings button; the
     // owner's review note on item 12: view.shading.occlusion, the Shaded menu's icon while it shows ambient occlusion.
-    constexpr std::array<std::string_view, 61> SPEC_NAMES = {
+    constexpr std::array<std::string_view, 65> SPEC_NAMES = {
         "window.minimise", "window.maximise", "window.close", "tool.select", "tool.move", "tool.rotate", "tool.scale",
         "tool.rect", "snap.grid", "play.play", "play.pause", "play.step", "play.stop", "persist.pin",
         "persist.pin.outline", "history.undo", "history.redo", "chevron.down", "action.add", "action.remove", "search",
         "entity.scene", "entity.camera", "entity.script", "entity.group", "entity.prefab",
+        "entity.light.directional", "entity.light.point", "entity.light.spot", "view.icons",
         "component.transform", "component.sprite", "component.script", "check.tick",
         "space.global", "space.local", "snap.magnet", "view.orthographic", "view.shading",
         "view.grid", "view.bounds", "view.physics", "view.gizmos", "view.info", "view.focus", "action.more",

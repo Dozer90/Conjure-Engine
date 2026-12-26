@@ -864,6 +864,7 @@ The shell after editor UX round 2 (2026-12-09):
   A parent-first walk also gathers visible Bounds candidates. Loose sprites and meshes contribute
   their local poses even outside the hierarchy. Game cameras keep their own planes. Flying leaves
   the editing depth for 2D unchanged. The perspective grid scales with height as well as range.
+  The kit provides the Scene light marks (sun, bulb and cone) and the Icons switch as original SVG paths.
   Shift triples speed. The wheel scales it by 1.2 per notch, with the speed saved on release under
   `.conjure/editor_camera.json`. Alt and left drag orbits. Dragging keeps look or 2D pan, even on returning to
   the press position. Dismissal leaves the selection in place. Rename opens the Hierarchy.
