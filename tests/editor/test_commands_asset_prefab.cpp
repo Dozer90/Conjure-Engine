@@ -3791,32 +3791,30 @@ TEST_SUITE("editor/commands_asset_prefab") {
             write_file(file, "longer");
             CHECK_FALSE(editor.send("history.redo").ok);
             CHECK(editor_test::read_text_file(file) == "longer");
-            return;
         }
         SUBCASE("an added file") {
             write_file(folder / "extra", "added");
             CHECK_FALSE(editor.send("history.redo").ok);
             CHECK(editor_test::read_text_file(folder / "extra") == "added");
-            return;
         }
         SUBCASE("a missing file") {
             REQUIRE(std::filesystem::remove(file));
             CHECK_FALSE(editor.send("history.redo").ok);
             CHECK(std::filesystem::exists(folder / "0"));
-            return;
         }
-        SUBCASE("only the date changed") {}
-        std::filesystem::last_write_time(file, original - std::chrono::seconds(10));
-        const auto changed = std::filesystem::last_write_time(file);
-        REQUIRE(changed != original);
-        (void) editor.ok("history.redo");
-        CHECK_FALSE(std::filesystem::exists(folder));
-        (void) editor.ok("history.undo");
-        CHECK(editor_test::read_text_file(file) == "a");
-        CHECK(std::filesystem::last_write_time(file) == changed);
-        std::filesystem::last_write_time(file, original);
-        (void) editor.ok("history.redo");
-        CHECK_FALSE(std::filesystem::exists(folder));
+        SUBCASE("only the date changed") {
+            std::filesystem::last_write_time(file, original - std::chrono::seconds(10));
+            const auto changed = std::filesystem::last_write_time(file);
+            REQUIRE(changed != original);
+            (void) editor.ok("history.redo");
+            CHECK_FALSE(std::filesystem::exists(folder));
+            (void) editor.ok("history.undo");
+            CHECK(editor_test::read_text_file(file) == "a");
+            CHECK(std::filesystem::last_write_time(file) == changed);
+            std::filesystem::last_write_time(file, original);
+            (void) editor.ok("history.redo");
+            CHECK_FALSE(std::filesystem::exists(folder));
+        }
     }
 
     TEST_CASE("asset.delete_folder - the opened assets root may differ in case but children must match") {
