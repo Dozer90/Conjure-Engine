@@ -475,10 +475,13 @@ leaves the files in place for recovery. The watcher and hot reload ignore them.
 
 Whole-folder moves keep the source families, part claims and dependency edges together in history.
 The database checks ownership before the rename and rebuilds its indexes once after success.
+Restoring the records does not run an importer. A later watcher pass can reimport a model after
+its side files reappear. Permanent removal also drops the cooked blobs of the sources and their parts.
 Permanent deletion first moves the folder into a marked sibling named
 `.conjure-folder.tmp-delete-<uuid>`. Its descendants are excluded from imports and watching.
 The first project scan retries a partial purge only when `remove.tmp` names that exact folder.
-It removes the staged `entry` without following links and leaves unrelated files alone.
+It removes the staged `entry` without following links, clearing read-only flags where allowed,
+and leaves unrelated files alone.
 
 A rollback must be able to recreate the original name. Deleting a source or sidecar and capturing
 a missing asset for undo therefore require portable file and folder names. Rename any offending

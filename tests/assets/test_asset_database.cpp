@@ -15,6 +15,7 @@
 #include <array>
 #include <atomic>
 #include <format>
+#include <filesystem>
 #include <memory>
 #include <optional>
 #include <span>
@@ -1983,6 +1984,59 @@ TEST_SUITE("assets/asset_database") {
         CONJURE_REQUIRE_OK(left);
         CHECK(left.value().empty());
         CHECK_FALSE(database.discard_folder(saved.value()).has_value());
+    }
+
+    TEST_CASE("asset_database - permanent deletion clears read-only entries and all removed cooked parts") {
+        const conjure::testing::temp_directory project("database_read_only");
+        core::vfs::native_file_system files(project.path());
+        CONJURE_REQUIRE_OK(project.write_text("assets/prop/inside/model.ta", "sub Body\nrobot"));
+        CONJURE_REQUIRE_OK(project.write_text("assets/keep.ta", "kept"));
+        pipeline_fixture fixture(files);
+        fixture.scan_and_import();
+        auto &database = *fixture.database;
+        const auto model = fixture.id_of("prop/inside/model.ta");
+        const auto part = database.find_by_path("assets://prop/inside/model.ta#Body");
+        REQUIRE(part.has_value());
+        const auto keep = fixture.id_of("keep.ta");
+        REQUIRE(fixture.cache().contains(model));
+        REQUIRE(fixture.cache().contains(*part));
+        const auto folder = database.capture_folder("assets://prop");
+        CONJURE_REQUIRE_OK(folder);
+        const auto inner = project.file("assets/prop/inside");
+        std::error_code error = {};
+        const auto write = std::filesystem::perms::owner_write | std::filesystem::perms::group_write |
+          std::filesystem::perms::others_write;
+        std::filesystem::permissions(inner / "model.ta", write, std::filesystem::perm_options::remove, error);
+        REQUIRE_FALSE(error);
+        std::filesystem::permissions(inner, write, std::filesystem::perm_options::remove, error);
+        REQUIRE_FALSE(error);
+        const auto removed = database.discard_folder(folder.value());
+        CONJURE_REQUIRE_OK(removed);
+        CHECK(removed->empty());
+        CHECK_FALSE(fixture.cache().contains(model));
+        CHECK_FALSE(fixture.cache().contains(*part));
+        CHECK(fixture.cache().contains(keep));
+        CHECK_FALSE(files.exists("assets/prop"));
+    }
+
+    TEST_CASE("asset_database - a resumed permanent deletion can clear a read-only subtree") {
+        const conjure::testing::temp_directory project("database_resume_read_only");
+        core::vfs::native_file_system files(project.path());
+        const auto name = std::format(".conjure-folder.tmp-delete-{}", asset_id::generate());
+        const auto folder = "assets/" + name;
+        CONJURE_REQUIRE_OK(project.write_text(folder + "/entry/inside/data", "partial"));
+        CONJURE_REQUIRE_OK(project.write_text(folder + "/remove.tmp", name));
+        const auto inner = project.file(folder + "/entry/inside");
+        std::error_code error = {};
+        const auto write = std::filesystem::perms::owner_write | std::filesystem::perms::group_write |
+          std::filesystem::perms::others_write;
+        std::filesystem::permissions(inner / "data", write, std::filesystem::perm_options::remove, error);
+        REQUIRE_FALSE(error);
+        std::filesystem::permissions(inner, write, std::filesystem::perm_options::remove, error);
+        REQUIRE_FALSE(error);
+        pipeline_fixture fixture(files);
+        CONJURE_REQUIRE_OK(fixture.database->scan());
+        CHECK_FALSE(files.exists(folder));
     }
 
     TEST_CASE("asset_database - opening finishes only marked permanent folder removals and skips their contents") {
