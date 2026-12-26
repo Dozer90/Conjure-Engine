@@ -1,0 +1,385 @@
+#include "editor/ui/panels/entity_menu.h"
+
+#include "editor/core/commands/command_support.h"
+#include "editor/ui/ui_common.h"
+
+#include "conjure/editor/command_dispatcher.h"
+#include "conjure/editor/editor_command.h"
+#include "conjure/editor/editor_context.h"
+#include "conjure/editor/event_broadcaster.h"
+#include "conjure/editor/kit/popups.h"
+#include "conjure/editor/log_category.h"
+#include "conjure/editor/selection_set.h"
+#include "conjure/editor/undo_stack.h"
+
+#include "conjure/core/json/document.h"
+#include "conjure/core/log.h"
+#include "conjure/core/result.h"
+#include "conjure/ecs/entity.h"
+#include "conjure/scene/components.h"
+#include "conjure/scene/hierarchy.h"
+#include "conjure/scene/scene.h"
+#include "conjure/scene/scene_serializer.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <format>
+#include <optional>
+#include <span>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace conjure::editor::ui::entity_menu {
+
+    namespace {
+        using roots = std::vector<ecs::entity>;
+
+        // A folded row, or a row outside the current filter, still belongs to the selection.
+        [[nodiscard]] roots selected_roots(editor_context &context) {
+            auto &selection = context.selection();
+            const auto &scene = context.scene();
+            selection.rebuild(scene);
+            roots result = {};
+            if (selection.empty()) {
+                return result;
+            }
+            if (selection.size() == 1) {
+                return {scene.find_guid(selection.primary())};
+            }
+            roots order = {};
+            scene::scene_serializer::collect_hierarchy_order(scene, order);
+            for (const ecs::entity entity : order) {
+                if (!selection.contains(entity)) {
+                    continue;
+                }
+                ecs::entity parent = scene.tree().parent_of(entity);
+                while (!parent.is_null() && !selection.contains(parent)) {
+                    parent = scene.tree().parent_of(parent);
+                }
+                if (parent.is_null()) {
+                    result.push_back(entity);
+                }
+            }
+            return result;
+        }
+
+        [[nodiscard]] core::json::document create_args(core::uuid parent, math::vec3 position) {
+            auto args = core::json::object({{"name", "Entity"}});
+            if (!parent.is_null()) {
+                args.set("parent", parent.to_string());
+            }
+            if (position != math::vec3(0.0f)) {
+                const auto pose = core::json::object({{"position", editor::support::vec3_json(position)}});
+                args.set("components", core::json::object({{"transform", pose}}));
+            }
+            return args;
+        }
+
+        void select_created(editor_context &context, std::span<const core::uuid> guids) {
+            context.selection().set(guids);
+            context.selection().rebuild(context.scene());
+        }
+
+        // The propagated matrices can still describe the previous frame. Multiplying TRS values instead of
+        // matrices would lose shear introduced by a rotated child under unequal scales.
+        [[nodiscard]] std::optional<math::mat4> world_matrix(const scene::scene &scene, ecs::entity entity) {
+            // Use the same evaluation order as transform propagation. Summing a small offset into a large
+            // parent translation first can erase it before the next ancestor cancels that translation.
+            std::array<ecs::entity, scene::MAX_HIERARCHY_DEPTH> chain = {};
+            usize count = 0;
+            while (!entity.is_null()) {
+                if (count == chain.size()) {
+                    return std::nullopt;
+                }
+                chain[count++] = entity;
+                entity = scene.tree().parent_of(entity);
+            }
+            math::mat4 result(1.0f);
+            for (usize index = 0; index < count; ++index) {
+                const auto local = scene.local_transform_of(chain[count - 1 - index]);
+                if (!local.has_value()) {
+                    return std::nullopt;
+                }
+                result = result * local->to_matrix();
+            }
+            return result;
+        }
+
+        [[nodiscard]] bool same_pose(const math::mat4 &a, const math::mat4 &b) {
+            for (int column = 0; column < 4; ++column) {
+                for (int row = 0; row < 4; ++row) {
+                    const f32 value = a[column][row];
+                    const f32 expected = b[column][row];
+                    if (!std::isfinite(value) || !std::isfinite(expected) ||
+                      std::abs(value - expected) > 1.0e-5f * std::max(1.0f, std::abs(expected))) {
+                        return false;
+                    }
+                }
+            }
+            return true;
+        }
+
+        struct child_pose {
+            core::uuid guid = {};
+            math::transform local = {};
+            math::mat4 world = math::mat4(1.0f);
+        };
+
+        // Work in the first root's parent space. The mean commutes with its affine transform, even if a
+        // shared ancestor is singular. Only a move between branches needs an inverse or a decomposition.
+        core::result<core::uuid> group(
+          editor_context &context,
+          const roots &selected,
+          command_dispatcher::batch_state &batch
+        ) {
+            const auto &scene = context.scene();
+            const auto &tree = scene.tree();
+            const auto first = selected.front();
+            const auto parent = tree.parent_of(first);
+            const auto parentGuid = parent.is_null() ? core::uuid{} : scene.guid_of(parent).value_or(core::uuid{});
+            const auto basis = world_matrix(scene, parent);
+            if (!basis.has_value() || (!parent.is_null() && parentGuid.is_null())) {
+                return editor::support::invalid_args("The parent is missing its transform or identity.");
+            }
+            std::vector<child_pose> children = {};
+            math::vec3 centre(0.0f);
+            const u32 childDepth = static_cast<u32>(tree.depth_of(first)) + 1;
+            for (const auto entity : selected) {
+                if (childDepth + tree.subtree_height(entity) >= scene::MAX_HIERARCHY_DEPTH) {
+                    return editor::support::invalid_args("Adding a parent would exceed the hierarchy depth limit.");
+                }
+                const auto guid = scene.guid_of(entity);
+                const auto local = scene.local_transform_of(entity);
+                const auto world = world_matrix(scene, entity);
+                if (!guid || !local || !world) {
+                    return editor::support::invalid_args("A selected object is missing its transform or identity.");
+                }
+                child_pose child = {*guid, *local, *world};
+                if (tree.parent_of(entity) != parent) {
+                    const f32 determinant = glm::determinant(*basis);
+                    if (!std::isfinite(determinant) || determinant == 0.0f) {
+                        return editor::support::invalid_args("A singular parent cannot preserve the world pose.");
+                    }
+                    child.local = math::transform::from_matrix(glm::inverse(*basis) * *world);
+                }
+                // A loaded pose can contain a finite non-unit quaternion. Check the rotation set_parent will
+                // store, since normalising the old one during the move could change its matrix.
+                const auto stored = scene::storable_rotation(child.local.rotation);
+                if (!stored.has_value()) {
+                    return editor::support::invalid_args("The world pose has an unusable rotation.");
+                }
+                child.local.rotation = *stored;
+                children.push_back(child);
+                centre += (child.local.position - centre) / static_cast<f32>(children.size());
+            }
+            math::transform offset = {};
+            offset.position = centre;
+            const math::mat4 grouped = *basis * offset.to_matrix();
+            for (auto &child : children) {
+                child.local.position -= centre;
+                if (!same_pose(grouped * child.local.to_matrix(), child.world)) {
+                    return editor::support::invalid_args(
+                      "Cannot keep the world pose. Check for shear or an extreme scale in the selected branches."
+                    );
+                }
+            }
+
+            // Inserting before the first root shifts the old indices. Each step records its own current index,
+            // so reversing the moves and finally deleting the empty group restores the exact sibling order.
+            auto args = create_args(parentGuid, centre);
+            args.set("index", editor::support::tree_position(scene, first));
+            auto &dispatcher = context.dispatcher();
+            CONJURE_TRY_ASSIGN(const auto made, dispatcher.run_step({"entity.create", std::move(args)}, batch));
+            const auto id = core::uuid::parse(made.root()["guid"].as_string());
+            if (!id.has_value()) {
+                return editor::support::invalid_args("The new parent has no identity.");
+            }
+            for (const auto &child : children) {
+                auto move = core::json::object({
+                  {"entity", child.guid.to_string()}, {"parent", id->to_string()}, {"keepWorld", false},
+                  {"localTransform", editor::support::transform_json(child.local)},
+                });
+                CONJURE_TRY(dispatcher.run_step({"entity.set_parent", std::move(move)}, batch));
+            }
+            return *id;
+        }
+
+        // A step announces its edit immediately. Only after every scene inverse succeeds may observers
+        // see the original saved mark again. No files or independent operations belong to these batches.
+        struct scene_start {
+            scene_note note = {};
+            u64 revision = 0;
+
+            explicit scene_start(editor_context &context) :
+              note(context.dispatcher().note_scene()),
+              revision(context.revision()) {
+            }
+        };
+
+        void roll_back(editor_context &context, const undo_entry &entry, const scene_start &before) {
+            if (entry.undo.empty()) {
+                return;
+            }
+            // One announcement per recorded step. If put_back itself failed on an oversized child, it
+            // announced a change with no inverse. Deleting the new parent could now delete that child.
+            if (context.revision() != before.revision + entry.undo.size()) {
+                CONJURE_LOG_ERROR(LOG_EDITOR, "Could not roll back {} after an unrecorded change.", entry.label);
+                return;
+            }
+            const auto restored = context.dispatcher().dispatch_inverses(entry.undo, entry.clientId);
+            if (restored.has_value()) {
+                if (context.scene_dirty() != before.note.dirty) {
+                    context.set_scene_dirty(before.note.dirty);
+                }
+                context.selection().set(*before.note.selection);
+            } else {
+                context.set_scene_dirty(true);
+                CONJURE_LOG_ERROR(
+                  LOG_EDITOR, "Could not roll back {}. {}", entry.label, restored.get_error().message()
+                );
+            }
+            context.selection().rebuild(context.scene());
+            const auto label = std::format(
+              "{} {}", entry.label, restored.has_value() ? "cancelled" : "rollback failed"
+            );
+            const u64 revision = context.bump_revision();
+            context.events().emit(
+              editor_event::SCENE_CHANGED,
+              core::json::object({{"revision", revision}, {"label", label}, {"cmd", "editor.batch"}})
+            );
+        }
+
+        void finish(
+          editor_context &context,
+          command_dispatcher::batch_state &batch,
+          const scene_start &before,
+          std::span<const core::uuid> created
+        ) {
+            if (!context.undo().frozen() && !context.undo().fits(undo_stack::size_of(batch.entry))) {
+                roll_back(context, batch.entry, before);
+                CONJURE_LOG_WARN(LOG_EDITOR, "Cannot {}. The change exceeds the Undo budget.", batch.entry.label);
+                return;
+            }
+            context.dispatcher().commit_steps(std::move(batch));
+            select_created(context, created);
+        }
+
+        void create_parent(editor_context &context) {
+            const auto selected = selected_roots(context);
+            if (selected.empty()) {
+                return;
+            }
+            const editor_context::editing_work work(context);
+            const scene_start before(context);
+            command_dispatcher::batch_state batch = {};
+            batch.entry.label = "Create parent";
+            const auto result = group(context, selected, batch);
+            if (!result.has_value()) {
+                roll_back(context, batch.entry, before);
+                CONJURE_LOG_WARN(LOG_EDITOR, "Cannot create parent. {}", result.get_error().message());
+                return;
+            }
+            finish(context, batch, before, std::array{result.value()});
+        }
+    }
+
+    void create(editor_context &context, core::uuid parent, math::vec3 position) {
+        const auto made = support::run_command(context, "entity.create", create_args(parent, position));
+        if (made.has_value()) {
+            const auto guid = core::uuid::parse(made.value().root()["guid"].as_string());
+            if (guid.has_value()) {
+                select_created(context, std::array{*guid});
+            }
+        }
+    }
+
+    void duplicate(editor_context &context) {
+        const auto selected = selected_roots(context);
+        if (selected.empty()) {
+            return;
+        }
+        const editor_context::editing_work work(context);
+        const scene_start before(context);
+        command_dispatcher::batch_state batch = {};
+        batch.entry.label = "Duplicate";
+        std::vector<core::uuid> copies = {};
+        for (const auto entity : selected) {
+            auto args = core::json::object({{"entity", editor::support::guid_or_empty(context.scene(), entity)}});
+            const auto result = context.dispatcher().run_step({"entity.duplicate", std::move(args)}, batch);
+            if (!result.has_value()) {
+                roll_back(context, batch.entry, before);
+                CONJURE_LOG_WARN(LOG_EDITOR, "Cannot duplicate. {}", result.get_error().message());
+                return;
+            }
+            const auto copy = core::uuid::parse(result.value().root()["guids"][0].as_string());
+            if (!copy.has_value()) {
+                roll_back(context, batch.entry, before);
+                CONJURE_LOG_WARN(LOG_EDITOR, "The copy has no identity.");
+                return;
+            }
+            copies.push_back(*copy);
+        }
+        finish(context, batch, before, copies);
+    }
+
+    void destroy_selection(editor_context &context, core::uuid menuTarget) {
+        // Keep the menu's fallback for an empty selection. If a game removed the entire selection, never
+        // redirect the delete to a different entity. One dead guid would also reject a whole mixed selection.
+        selection_set &selection = context.selection();
+        const bool useMenuTarget = selection.empty() && !menuTarget.is_null();
+        selection.rebuild(context.scene());
+        if (selection.empty() && !useMenuTarget) {
+            return;
+        }
+        core::json::document guids = core::json::document::array();
+        for (const core::uuid &guid : selection.guids()) {
+            guids.push_back(guid.to_string());
+        }
+        if (useMenuTarget) {
+            guids.push_back(menuTarget.to_string());
+        }
+        support::fire_command(context, "entity.destroy_many", core::json::object({{"entities", guids}}));
+    }
+
+    bool draw(editor_context &context, core::uuid target) {
+        const auto &scene = context.scene();
+        const ecs::entity entity = scene.find_guid(target);
+        if (entity.is_null() || !scene.contains(entity)) {
+            kit::close_current_popup();
+            return false;
+        }
+        const std::string guid = target.to_string();
+        {
+            const kit::menu menu("create", {.label = "Create"});
+            if (menu.open()) {
+                if (kit::menu_item("create_parent", {.label = "Parent"})) {
+                    create_parent(context);
+                }
+                if (kit::menu_item("create_child", {.label = "Child"})) {
+                    create(context, target);
+                }
+            }
+        }
+        if (kit::menu_item("duplicate", {.label = "Duplicate", .shortcut = "Ctrl+D"})) {
+            duplicate(context);
+        }
+        const bool rename = kit::menu_item("rename", {.label = "Rename", .shortcut = "F2"});
+        if (kit::menu_item("focus", {.label = "Focus", .shortcut = "F"})) {
+            support::fire_command(context, "view.focus", core::json::object({{"entity", guid}}));
+        }
+        if (!scene.tree().parent_of(entity).is_null() && kit::menu_item("move_to_root", {.label = "Move to root"})) {
+            support::fire_command(
+              context,
+              "entity.set_parent",
+              core::json::object({{"entity", guid}, {"parent", nullptr}})
+            );
+        }
+        kit::menu_separator();
+        if (kit::menu_item("delete", {.label = "Delete", .shortcut = "Del"})) {
+            destroy_selection(context, target);
+        }
+        return rename;
+    }
+}

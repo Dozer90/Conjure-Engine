@@ -18,7 +18,7 @@
 #include <string_view>
 
 // The scene tree (docs/design/04_editor.md D11, docs/design/04b_editor_widget_kit.md 3.16.3), drawn with the widget kit
-// alone: the header's Add action (a child of the live primary or a new selected root, disabled without a scene), a
+// alone: the header's Add action (select its new child of the live primary, or its new root without one), a
 // filter field in a band of its own as the mockup draws it (28 px tall, 8 below the header and 6 above the tree, no
 // rule under it), a keyed kit::tree_view of hierarchy_cache's rows under the scene's own heading row, and a footer
 // counting the scene's entities and the selection.
@@ -40,8 +40,8 @@
 // - Reparenting by drag and drop (entity.set_parent, keeping the world transform): inside a row makes the entity its
 //   last child, before or after a row its sibling there, on the scene's row or below the rows the last root; an
 //   entity's own descendants take no drop.
-// - The context menu (sentence case): Create child, Duplicate, Rename (F2), Disable or Enable, Focus, Move to root (for
-//   an entity with a parent) and Delete (Del, the selection); on the scene's row, Create child (a root).
+// - The row menu offers Create > Parent or Child, Duplicate (Ctrl+D), Rename (F2), Focus (F), Move to root (for
+//   an entity with a parent) and Delete (Del, the selection). The scene's row offers Create empty (a root).
 // - Inline rename (F2 or the menu): Enter or a click elsewhere commits (entity.rename, when the name changed), Escape
 //   cancels; Delete, the selection's, destroys it (entity.destroy_many) while the tree has the keyboard.
 
@@ -96,6 +96,7 @@ namespace conjure::editor::ui {
             core::uuid mScrollTarget = {};              // scroll this entity's row into view: asked each draw until
                                                         // the tree has drawn the row in REVEAL_FRAMES frames
             core::uuid mMenuGuid = {};                  // the entity the context menu acts on
+            scene_moment mMenuMoment = {};
             kit::rect mMenuAnchor = {};                 // where the context menu opens
             u64 mSeenRevision = 0;
             usize mRenameRow = 0;                       // the renamed entity's cache row, as of mRenameRebuild
