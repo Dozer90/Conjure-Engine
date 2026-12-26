@@ -183,6 +183,11 @@ if(Python3_Interpreter_FOUND)
         WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
     )
     set_tests_properties(ci.changes PROPERTIES LABELS "tools" TIMEOUT 120)
+    add_test(NAME ci.configure
+        COMMAND Python3::Interpreter -I "${PROJECT_SOURCE_DIR}/tools/tests/test_ci_configure.py"
+        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+    )
+    set_tests_properties(ci.configure PROPERTIES LABELS "tools" TIMEOUT 120)
     add_test(NAME tools.ctest_check_skips
         COMMAND Python3::Interpreter -I "${PROJECT_SOURCE_DIR}/tools/ctest_check_skips.py" --self-test
         WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"

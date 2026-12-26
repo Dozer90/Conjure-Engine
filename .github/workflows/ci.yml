@@ -172,7 +172,7 @@ jobs:
         shell: powershell
         run: |
           $log = Join-Path $env:RUNNER_TEMP 'configure.log'
-          cmake --preset ${{ matrix.preset }} | Tee-Object -FilePath $log
+          python -I tools/ci_configure.py --log $log -- --preset ${{ matrix.preset }}
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $scriptingOn = Select-String -LiteralPath $log -Quiet -Pattern 'Scripting \.+ ON \(managed build=ON\)'
           if ('${{ matrix.requires-scripting }}' -eq 'true' -and -not $scriptingOn) {
@@ -355,10 +355,11 @@ jobs:
 
       # A configure that finds no .NET host pack only warns and turns scripting and the managed build off
       # (CMakeLists.txt). The [dotnet] cases are then never registered, so the skip check cannot notice: a leg that
-      # requires scripting fails unless the configuration summary reports both on. pipefail keeps cmake's exit code.
+      # requires scripting fails unless the configuration summary reports both on.
       - name: Configure
         run: |
-          cmake --preset ${{ matrix.preset }} ${{ matrix.configure-args }} | tee "$RUNNER_TEMP/configure.log"
+          python3 -I tools/ci_configure.py --log "$RUNNER_TEMP/configure.log" -- \
+              --preset ${{ matrix.preset }} ${{ matrix.configure-args }}
           if [ '${{ matrix.requires-scripting }}' = true ] \
               && ! grep -Eq 'Scripting \.+ ON \(managed build=ON\)' "$RUNNER_TEMP/configure.log"; then
             echo '::error::the configure turned scripting off (no .NET host pack was found)'
@@ -465,6 +466,7 @@ jobs:
           python -I tools/tests/test_editor_soak.py || exit /b 1
           python -I tools/tests/test_desktop_idle.py || exit /b 1
           python -I tools/tests/test_ci_changes.py || exit /b 1
+          python -I tools/tests/test_ci_configure.py || exit /b 1
 
       - name: Documentation
         shell: cmd
@@ -503,7 +505,7 @@ jobs:
       - name: Header check
         shell: cmd
         run: |
-          cmake --preset windows-msvc-debug || exit /b 1
+          python -I tools/ci_configure.py -- --preset windows-msvc-debug || exit /b 1
           cmake --build --preset windows-msvc-debug --parallel --target conjure_header_check || exit /b 1
 
       # The C# layout gate (08_testing.md D17, code sweep F784): the formatter reads the rules from .editorconfig
