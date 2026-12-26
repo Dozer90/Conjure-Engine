@@ -37,6 +37,9 @@ namespace conjure::editor {
     /// <summary>File identity shared by both directions of a local history operation.</summary>
     struct asset_edit;
 
+    /// <summary>Object identities in a private history archive.</summary>
+    struct entity_links;
+
     struct command_request {
         std::string name = "";                              // "entity.create"
         core::json::document args = core::json::document::object();
@@ -45,6 +48,7 @@ namespace conjure::editor {
         bool allowUnrecorded = false;                       // may run without an undo record when it is too large
         std::shared_ptr<asset_edit> fileEdit = {};            // shared with the inverse, local to history
         std::vector<std::shared_ptr<undo_payload>> payloads = {};   // keep the undo files the args name
+        std::shared_ptr<entity_links> links = {};
     };
 
     struct command_inverse {
@@ -52,6 +56,7 @@ namespace conjure::editor {
         core::json::document args = core::json::document::object();
         std::shared_ptr<asset_edit> fileEdit = {};             // shared across copies when undo pops a step
         std::vector<std::shared_ptr<undo_payload>> payloads = {};   // keep the undo files the args name
+        std::shared_ptr<entity_links> links = {};
     };
 
     /// <summary>

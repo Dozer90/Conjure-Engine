@@ -63,7 +63,8 @@ namespace conjure::editor {
         }
 
         [[nodiscard]] usize memory_of(const command_inverse &inverse) {
-            return inverse.name.size() + approximate_size(inverse.args.root());
+            // Both directions share the same links. Charge them only once.
+            return inverse.name.size() + approximate_size(inverse.args.root()) + support::link_bytes(inverse.links);
         }
 
         [[nodiscard]] usize memory_of(const command_request &replay) {
@@ -195,6 +196,7 @@ namespace conjure::editor {
             return undo_push::IGNORED;
         }
         replay.clientId = clientId;
+        mEdited = true;
         replay.coalesceKey = coalesceKey;
 
         if (undo_entry *transaction = find_transaction(clientId); transaction != nullptr) {
@@ -204,6 +206,7 @@ namespace conjure::editor {
             if (
               coalesceKey != 0 && !transaction->redo.empty() && transaction->redo.back().coalesceKey == coalesceKey &&
               transaction->redo.back().name == replay.name &&
+              transaction->redo.back().links == nullptr && replay.links == nullptr &&
               support::merge_file_edits(transaction->redo.back(), replay)
             ) {
                 transaction->redo.back() = std::move(replay);
@@ -221,8 +224,34 @@ namespace conjure::editor {
         // Coalescing: the top undoable entry has the same non-zero key and the same single command.
         if (coalesceKey != 0 && mCursor > 0 && mCursor == mEntries.size()) {
             undo_entry &top = mEntries[mCursor - 1];
-            const bool matches = top.coalesceKey == coalesceKey && top.clientId == clientId &&
-              top.single_command_name() == replay.name;
+            const bool sameKey = top.coalesceKey == coalesceKey && top.clientId == clientId;
+            // Creation and removal may replace handles each time. Keep the archive identities in
+            // order, still as a single step. Only ordinary, file-free history pairs can join here.
+            const auto carriesLinks = [](const command_request &part) {
+                return part.links != nullptr;
+            };
+            const bool keepPairs = sameKey && !top.redo.empty() &&
+              (carriesLinks(replay) || std::ranges::any_of(top.redo, carriesLinks));
+            if (keepPairs && top.undo.size() == top.redo.size()) {
+                const auto local = [](const auto &part) {
+                    return part.fileEdit == nullptr && part.payloads.empty();
+                };
+                const auto matchesReplay = [&](const command_request &part) {
+                    return local(part) && part.name == replay.name;
+                };
+                const usize added = memory_of(inverse) + memory_of(replay);
+                if (local(inverse) && local(replay) && std::ranges::all_of(top.undo, local) &&
+                    std::ranges::all_of(top.redo, matchesReplay) && fits({top.byteSize + added, top.diskBytes})) {
+                    top.undo.push_back(std::move(inverse));
+                    top.redo.push_back(std::move(replay));
+                    top.byteSize += added;
+                    mBytes += added;
+                    ++mRevision;
+                    evict();
+                    return undo_push::RECORDED;
+                }
+            }
+            const bool matches = sameKey && !keepPairs && top.single_command_name() == replay.name;
             undo_size merged = {};
             if (matches) {
                 merged.memory = top.byteSize - memory_of(top.redo.front()) + memory_of(replay);
@@ -339,6 +368,7 @@ namespace conjure::editor {
         }
         subtract_size(mEntries[index]);
         mEntries.erase(mEntries.begin() + static_cast<isize>(index));
+        release_unused_links();
         ++mRevision;
         return true;
     }
@@ -353,6 +383,7 @@ namespace conjure::editor {
         if (dropped != 0) {
             ++mRevision;
         }
+        release_unused_links();
         return dropped;
     }
 
@@ -364,7 +395,7 @@ namespace conjure::editor {
         const u64 before = u64{entry.byteSize} + entry.diskBytes;
         subtract_size(entry);
         add_size(entry);
-        if (u64{entry.byteSize} + entry.diskBytes <= before) {
+        if (u64{entry.byteSize} + entry.diskBytes <= before && (mLinks == nullptr || !is_over_size())) {
             return 0;
         }
         usize dropped = 0;
@@ -385,6 +416,7 @@ namespace conjure::editor {
             --mCursor;
             ++mRevision;
         }
+        release_unused_links();
         return dropped;
     }
 
@@ -412,6 +444,26 @@ namespace conjure::editor {
             --mCursor;
         }
         ++mRevision;
+    }
+
+    void undo_stack::set_frozen(bool frozen) noexcept {
+        if (frozen == mFrozen) {
+            return;
+        }
+        if (!frozen) {
+            // A failed batch in Play can also recreate entities. Those ids belong only to that session.
+            mLinks = std::move(mBeforePlay);
+        }
+        if (mContext != nullptr) {
+            support::freeze_links(*mContext, frozen, mEdited);
+            mEdited = false;
+        }
+        mFrozen = frozen;
+        if (frozen) {
+            mBeforePlay = std::move(mLinks);
+        } else if (mLinks != nullptr) {
+            evict();
+        }
     }
 
     // A limit that did not go down drops nothing: a redone entry above it (settle_step) may hold the only copy of a
@@ -454,6 +506,9 @@ namespace conjure::editor {
     }
 
     void undo_stack::start_new() {
+        mLinks.reset();
+        mBeforePlay.reset();
+        mEdited = false;
         for (const undo_entry &entry : mEntries) {
             entry.expire_files();
         }
@@ -482,6 +537,7 @@ namespace conjure::editor {
     }
 
     undo_push undo_stack::push_entry(undo_entry entry) {
+        mEdited = true;
         // A new record discards the redo tail. A deletion whose undo is blocked stays in effect, so it stays a step.
         const usize blockedAt = mCursor;
         while (mEntries.size() > mCursor) {
@@ -549,6 +605,14 @@ namespace conjure::editor {
             }
             ++mRevision;
         }
+        release_unused_links();
+    }
+
+    void undo_stack::release_unused_links() noexcept {
+        if (mEntries.empty() && mTransactions.empty() && !mFrozen) {
+            mLinks.reset();
+            mEdited = false;
+        }
     }
 
     // Takes the last entry off the redo tail and deletes its files if it 'expires'. The restores in it that are still
@@ -572,8 +636,12 @@ namespace conjure::editor {
         ++mCursor;
     }
 
+    usize undo_stack::byte_size() const noexcept {
+        return mBytes + support::history_bytes(mLinks) + support::history_bytes(mBeforePlay);
+    }
+
     bool undo_stack::is_over_size() const noexcept {
-        return mBytes > mByteBudget || total_size() > mSizeLimit;
+        return byte_size() > mByteBudget || total_size() > mSizeLimit;
     }
 
     void undo_stack::add_size(undo_entry &entry) {
