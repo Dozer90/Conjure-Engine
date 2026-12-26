@@ -1311,6 +1311,48 @@ TEST_SUITE("engine/audio_subsystem") {
             REQUIRE(world.is_alive(quiet));
             fixture.app.set_simulation_mode(simulation_mode::RUNNING);
 
+            // The voice is already gone. Only its pending retirement and the consumed playOnStart remain.
+            const auto checkInterrupted = [&] {
+                fixture.step();
+                REQUIRE(world.is_alive(quiet));
+                CHECK(fixture.source(quiet).handle == audio::source_handle{});
+                CHECK_FALSE(fixture.source(quiet).isPlaying);
+                CHECK(fixture.subsystem->stats().oneShotsFinished == 0);
+            };
+            const auto checkRestart = [&] {
+                fixture.step();
+                REQUIRE(world.is_alive(quiet));
+                const audio::voice_id restarted = fixture.source(quiet).handle.voice;
+                CHECK(restarted != stolen);
+                CHECK(engine.is_playing(restarted));
+                CHECK(fixture.source(quiet).isPlaying);
+            };
+            SUBCASE("switching off the source cancels retirement before the first running sync") {
+                REQUIRE(fixture.source(quiet).handle.started_once());
+                fixture.enable<audio::audio_source>(quiet, false);
+                CHECK(fixture.source(quiet).handle == audio::source_handle{});
+                checkInterrupted();
+                fixture.enable<audio::audio_source>(quiet, true);
+                checkRestart();
+            }
+            SUBCASE("switching off the object cancels retirement at the first running sync") {
+                REQUIRE(fixture.source(quiet).handle.started_once());
+                scene::scene &active = fixture.app.context().scenes->active();
+                CONJURE_REQUIRE_OK(active.set_enabled(quiet, false));
+                checkInterrupted();
+                CONJURE_REQUIRE_OK(active.set_enabled(quiet, true));
+                checkRestart();
+            }
+            SUBCASE("switching off only the listener still retires the stolen one-shot") {
+                const ecs::entity listener = fixture.add_listener("ear");
+                fixture.enable<audio::audio_listener>(listener, false);
+                fixture.step();
+                CHECK_FALSE(fixture.subsystem->stats().listenerSeen);
+                CHECK(engine.listener().gain == 0.0f);
+                CHECK_FALSE(world.is_alive(quiet));
+                CHECK(fixture.subsystem->stats().oneShotsFinished == 1);
+                CHECK(engine.is_playing(fixture.source(extra).handle.voice));
+            }
             SUBCASE("the first running frame removes the one-shot") {
                 CONJURE_REQUIRE_OK(fixture.app.step_frame());
                 CHECK_FALSE(world.is_alive(quiet));
