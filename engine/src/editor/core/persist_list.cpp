@@ -15,6 +15,7 @@
 #include "conjure/core/json/writer.h"
 #include "conjure/core/log.h"
 #include "conjure/core/string_id.h"
+#include "conjure/core/string_utils.h"
 #include "conjure/ecs/archetype.h"
 #include "conjure/ecs/component_registry.h"
 #include "conjure/ecs/serialization.h"
@@ -1604,6 +1605,115 @@ namespace conjure::editor {
         };
         return sizeof(link_history) + bytes(history->former) + bytes(history->current) + bytes(history->active) +
           history->snapshot.capacity() * sizeof(entity_links::member);
+    }
+
+    // Only on budget pressure or rollback. Rebuild from the surviving operations, including
+    // open transactions. A step can name an old handle even if it never replaced an object
+    // itself (a script edit or a private subtree archive). Never infer an identity from a guid.
+    std::shared_ptr<link_history> undo_stack::retained_links(
+      usize first,
+      std::span<const command_inverse> inverses,
+      std::span<const command_request> replays
+    ) const {
+        if (mLinks == nullptr || mFrozen || mContext == nullptr || !mContext->has_scene()) {
+            return mLinks;
+        }
+        if (first == mEntries.size() && mTransactions.empty() && inverses.empty() && replays.empty()) {
+            return {};
+        }
+        const auto &source = *mLinks;
+        auto kept = std::make_shared<link_history>();
+        std::unordered_set<ecs::entity> absent = {};
+        const auto retain = [&](ecs::entity identity) {
+            const auto current = source.current.find(identity);
+            if (current == source.current.end()) {
+                // A removed member may have only a former handle. Keep that direction until
+                // its archive is gone or the member comes back and the live links are repaired.
+                absent.insert(identity);
+            } else if (mContext->world().is_alive(current->second)) {
+                kept->current.emplace(*current);
+                const auto active = source.active.find(current->second);
+                if (active != source.active.end() && active->second == identity) {
+                    kept->active.emplace(*active);
+                }
+            } else if (const auto old = source.former.find(current->second); old != source.former.end()) {
+                // On a second delete the surviving fields still hold its latest handle.
+                kept->former.emplace(*old);
+            }
+        };
+        const auto saved = [&](ecs::entity handle) {
+            const auto old = source.former.find(handle);
+            if (old != source.former.end()) {
+                kept->former.emplace(*old);
+                retain(old->second);
+            }
+        };
+        // A coincident number can only retain an existing row. The repair pass still uses
+        // reflection, loaded field types and missing-script marks to decide what may be written.
+        std::vector<core::json::value> pending = {};
+        const auto arguments = [&](const core::json::document &args) {
+            if (source.former.empty()) {
+                return;
+            }
+            pending.push_back(args.root());
+            while (!pending.empty()) {
+                const auto item = pending.back();
+                pending.pop_back();
+                if (item.is_integer()) {
+                    saved(ecs::entity::from_u64(item.as_u64()));
+                } else if (item.is_array()) {
+                    for (const auto element : item) {
+                        pending.push_back(element);
+                    }
+                } else if (item.is_object()) {
+                    for (const auto [key, value] : item.members()) {
+                        if (key == "external" && value.is_string()) {
+                            const auto text = value.as_string();
+                            const auto colon = text.find(':');
+                            if (colon != std::string_view::npos) {
+                                const auto index = core::str::parse_integer<u32>(text.substr(0, colon));
+                                const auto generation = core::str::parse_integer<u32>(text.substr(colon + 1));
+                                if (index && generation) {
+                                    saved(ecs::entity{*index, *generation});
+                                }
+                            }
+                        }
+                        pending.push_back(value);
+                    }
+                }
+            }
+        };
+        const auto visit = [&](std::span<const command_inverse> undo, std::span<const command_request> redo) {
+            for (const auto &part : undo) {
+                if (part.links != nullptr) {
+                    for (const auto &member : part.links->before) {
+                        retain(member.identity);
+                    }
+                    for (const auto &member : part.links->after) {
+                        retain(member.identity);
+                    }
+                }
+                arguments(part.args);
+            }
+            for (const auto &part : redo) {
+                arguments(part.args);
+            }
+        };
+        for (usize index = first; index < mEntries.size(); ++index) {
+            visit(mEntries[index].undo, mEntries[index].redo);
+        }
+        for (const auto &transaction : mTransactions) {
+            visit(transaction.second.undo, transaction.second.redo);
+        }
+        visit(inverses, replays);
+        if (!absent.empty()) {
+            for (const auto &row : source.former) {
+                if (absent.contains(row.second)) {
+                    kept->former.emplace(row);
+                }
+            }
+        }
+        return kept->former.empty() && kept->current.empty() ? nullptr : kept;
     }
 
     std::string_view to_string(persist_scope scope) noexcept {

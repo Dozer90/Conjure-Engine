@@ -379,6 +379,10 @@ namespace conjure::editor {
         }
         response.id = position->id;
         response.clientId = position->clientId;
+        if (!response.ok && has_flag(position->flags, command_flags::MUTATES) &&
+            mBatch == nullptr && mSuppressRecording == 0) {
+            mUndo->trim_links();
+        }
         mPending.erase(position);
         if (ticket == mDispatchingTicket) {
             // Completed inside its own handler: dispatch_internal returns it synchronously. Matching on the
@@ -593,6 +597,9 @@ namespace conjure::editor {
             --mSuppressRecording;
             if (mSuppressRecording == 0) {
                 support::repair_links(*mContext);
+                // The last rollback can still need an id from the first. Only the committed
+                // history and open transactions can refer to these ids once repair is done.
+                mUndo->trim_links();
             }
             outDetails.set("batchUnchanged", canRestore);
             // A file command such as prefab.apply may also change the scene's links.
@@ -616,6 +623,11 @@ namespace conjure::editor {
         }
 
         commit_steps(std::move(batch));
+        if (!atomic && mSuppressRecording == 0 && std::ranges::any_of(responses, [](const auto &child) {
+                return !child.ok;
+            })) {
+            mUndo->trim_links();
+        }
         return responses;
     }
 
@@ -646,6 +658,9 @@ namespace conjure::editor {
         batch_state step = {};
         auto result = run_step(request, step);
         if (!result.has_value()) {
+            if (entry.undo.empty() && mSuppressRecording == 0 && mBatch == nullptr) {
+                mUndo->trim_links();
+            }
             return result;
         }
         for (usize index = 0; index < step.entry.undo.size(); ++index) {
@@ -725,6 +740,9 @@ namespace conjure::editor {
         }
         --mSuppressRecording;
         support::repair_links(*mContext);
+        if (first == 0 && mSuppressRecording == 0) {
+            mUndo->trim_links();
+        }
         entry.undo.erase(entry.undo.begin() + static_cast<isize>(first), entry.undo.end());
         entry.redo.erase(entry.redo.begin() + static_cast<isize>(std::min(first, entry.redo.size())), entry.redo.end());
     }
@@ -1119,8 +1137,12 @@ namespace conjure::editor {
             return std::nullopt;
         }
 
+        const usize linkBytes = mayBePutBack ? support::history_bytes(mUndo->mLinks) : 0;
         core::result<command_outcome> outcome = descriptor->handler(invocation);
         if (!outcome.has_value()) {
+            if (mayBePutBack && mBatch == nullptr && linkBytes != support::history_bytes(mUndo->mLinks)) {
+                mUndo->trim_links();
+            }
             return make_error_response(
               id,
               classify_error(outcome.get_error()),
@@ -1235,7 +1257,11 @@ namespace conjure::editor {
             if (!outcome.replay.has_value()) {
                 outcome.replay = command_request{request.command, request.args};
             }
-            const undo_size size = undo_stack::size_of(outcome.label, *outcome.replay, *outcome.inverse);
+            const undo_size size = mUndo->with_links(
+              undo_stack::size_of(outcome.label, *outcome.replay, *outcome.inverse),
+              std::span(&*outcome.inverse, 1),
+              std::span(&*outcome.replay, 1)
+            );
             if (!mUndo->fits(size)) {
                 const undo_excess excess = excess_of(size);
                 if (!allows_unrecorded(request)) {
@@ -1390,6 +1416,9 @@ namespace conjure::editor {
             restored = support::io_error("its files changed meanwhile");
         }
         if (restored.has_value()) {
+            if (mBatch == nullptr && !has_flag(flags, command_flags::ASYNC)) {
+                mUndo->trim_links();
+            }
             release_files_of(*outcome.inverse);
             if (mContext->scene_dirty() != wasDirty) {
                 mContext->set_scene_dirty(wasDirty);
