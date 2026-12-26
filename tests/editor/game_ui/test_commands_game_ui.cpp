@@ -889,6 +889,111 @@ TEST_SUITE("editor/game_ui/commands") {
         }
     }
 
+    TEST_CASE("regression - #310 ui.edit reports missing assets at each site before changing the document") {
+        editor_test::headless_editor_options options = {};
+        options.withScene = false;
+        editor_test::headless_editor editor(options);
+        constexpr std::string_view PATH = "assets://ui/hud.ui.json";
+        (void) editor.ok("ui.create", core::json::object({{"path", PATH}, {"kind", "SCREEN"}}));
+        const auto file = editor.project_directory() / "assets/ui/hud.ui.json";
+        const auto meta = editor.project_directory() / "assets/ui/hud.ui.json.meta";
+        const std::string original = editor_test::read_text_file(file);
+        const std::string originalMeta = editor_test::read_text_file(meta);
+        const std::string revision = revision_of(editor, PATH);
+        const usize entries = editor.context().undo().size();
+        const auto ops = core::json::document::parse(R"([
+          {"op":"add_node","parent":"Root","node":{"type":"image","name":"Icon"}},
+          {"op":"set","node":"Icon","prop":"image","value":"assets://missing.png"},
+          {"op":"add_node","parent":"Root","node":{"type":"label","name":"Text","font":"assets://missing.font.json"}},
+          {"op":"add_member","category":"PROPERTY",
+           "member":{"name":"Portrait","kind":"ASSET","direction":"in","default":"assets://missing.png"}}
+        ])");
+        CONJURE_REQUIRE_OK(ops);
+        const auto refused = editor.send("ui.edit", edit_args(PATH, revision, ops.value()));
+        REQUIRE_FALSE(refused.ok);
+        CHECK(refused.errorCode == protocol_error_code::INVALID_ARGS);
+        const auto errors = refused.errorDetails.root()["diagnostics"];
+        REQUIRE(errors.size() == 3);
+        for (const std::string_view pointer : {
+          "/root/children/0/image", "/root/children/1/font", "/contract/properties/0/default"
+        }) {
+            CAPTURE(pointer);
+            bool found = false;
+            for (const auto error : errors) {
+                if (error["pointer"].as_string() == pointer) {
+                    found = true;
+                    CHECK(error["file"].as_string() == PATH);
+                    CHECK(error["line"].as_u64() > 0);
+                    CHECK(error["code"].as_string() == "UI_ASSET_NOT_FOUND");
+                    const std::string_view missing =
+                      pointer.ends_with("font") ? "assets://missing.font.json" : "assets://missing.png";
+                    CHECK(contains(error["message"].as_string(), missing));
+                }
+            }
+            CHECK(found);
+        }
+        CHECK(editor_test::read_text_file(file) == original);
+        CHECK(editor_test::read_text_file(meta) == originalMeta);
+        CHECK(revision_of(editor, PATH) == revision);
+        CHECK(editor.context().undo().size() == entries);
+    }
+
+    TEST_CASE("regression - #310 ui.generate checks every source before updating any file") {
+        editor_test::headless_editor_options options = {};
+        options.withScene = false;
+        editor_test::headless_editor editor(options);
+        const auto root = editor.project_directory();
+        const auto folder = root / "assets" / std::filesystem::path(game_ui::GENERATED_UI_FOLDER);
+        write_file(root / "Game.csproj", GAME_PROJECT);
+        (void) editor.ok("ui.create", core::json::object({{"path", "ui/hud"}, {"kind", "SCREEN"}}));
+        SUBCASE("first generation") {
+            CHECK_FALSE(std::filesystem::exists(folder));
+        }
+        SUBCASE("existing output") {
+            (void) editor.ok("ui.generate");
+            REQUIRE(std::filesystem::is_regular_file(folder / "Hud.g.cs"));
+        }
+        const bool hadFiles = std::filesystem::exists(folder);
+        const auto source = root / "assets/ui/menu.ui.json";
+        write_file(source, R"({
+          "format":"conjure.ui","version":1,"kind":"SCREEN","nextNodeId":3,"nextMemberId":1,
+          "contract":{"name":"Menu","properties":[],"events":[]},
+          "root":{"id":1,"type":"panel","children":[
+            {"id":2,"type":"image","image":"assets://missing.png"}
+          ]}
+        })");
+        CONJURE_REQUIRE_OK(editor.context().asset_database()->scan());
+        const auto before = editor_test::capture_snapshot(editor);
+        const usize entries = editor.context().undo().size();
+        const auto refused = editor.send("ui.generate");
+        REQUIRE_FALSE(refused.ok);
+        CHECK(refused.errorCode == protocol_error_code::INVALID_ARGS);
+        const auto errors = refused.errorDetails.root()["diagnostics"];
+        REQUIRE(errors.size() == 1);
+        CHECK(errors[0]["code"].as_string() == "UI_ASSET_NOT_FOUND");
+        CHECK(errors[0]["file"].as_string() == "assets://ui/menu.ui.json");
+        CHECK(errors[0]["pointer"].as_string() == "/root/children/0/image");
+        CHECK(errors[0]["line"].as_u64() == 5);
+        CHECK(errors[0]["message"].as_string() == "no asset has the path 'assets://missing.png'");
+        const auto after = editor_test::capture_snapshot(editor);
+        CHECK_MESSAGE(after == before, editor_test::describe_difference(before, after));
+        CHECK(editor.context().undo().size() == entries);
+        CHECK(std::filesystem::exists(folder) == hadFiles);
+        CHECK_FALSE(std::filesystem::exists(folder / "Menu.g.cs"));
+
+        // Repair the invalid source in place. The old document need not resolve for the edit to succeed.
+        const auto fix = core::json::document::parse(R"([
+          {"op":"set","node":2,"prop":"image","value":""},
+          {"op":"add_member","category":"PROPERTY",
+           "member":{"name":"Source","kind":"ASSET","direction":"in","default":"assets://ui/hud.ui.json"}}
+        ])");
+        CONJURE_REQUIRE_OK(fix);
+        constexpr std::string_view PATH = "assets://ui/menu.ui.json";
+        (void) editor.ok("ui.edit", edit_args(PATH, revision_of(editor, PATH), fix.value()));
+        (void) editor.ok("ui.generate");
+        CHECK(std::filesystem::is_regular_file(folder / "Menu.g.cs"));
+    }
+
     TEST_CASE("ui.create / ui.edit - the engine's read-only content is refused before anything is written") {
         editor_test::headless_editor_options options = {};
         options.withScene = false;
