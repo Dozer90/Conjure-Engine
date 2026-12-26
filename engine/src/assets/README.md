@@ -473,6 +473,13 @@ Each staged file keeps its name before the `.tmp-delete-<uuid>` suffix when the 
 names use the suffix alone. After an interrupted delete or replacement, `scan()` warns once per leftover and
 leaves the files in place for recovery. The watcher and hot reload ignore them.
 
+Whole-folder moves keep the source families, part claims and dependency edges together in history.
+The database checks ownership before the rename and rebuilds its indexes once after success.
+Permanent deletion first moves the folder into a marked sibling named
+`.conjure-folder.tmp-delete-<uuid>`. Its descendants are excluded from imports and watching.
+The first project scan retries a partial purge only when `remove.tmp` names that exact folder.
+It removes the staged `entry` without following links and leaves unrelated files alone.
+
 A rollback must be able to recreate the original name. Deleting a source or sidecar and capturing
 a missing asset for undo therefore require portable file and folder names. Rename any offending
 file or folder in the file manager first, keeping the source and `.meta` names together.

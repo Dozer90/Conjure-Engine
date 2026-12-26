@@ -360,6 +360,7 @@ namespace conjure::assets {
             u32 mDeferredSinceSave = 0;         // sources imported since the snapshot was last saved
             import_report mDeferredReport = {};     // of every import since the deferral began, without 'changed'
             bool mImporting = false;            // inside import_sources()
+            bool mCheckFolderRemovals = true;   // finish interrupted permanent removals on the first scan
 
         public:
             /// <summary>
@@ -689,6 +690,53 @@ namespace conjure::assets {
               deleted_source_keeper *keeper = nullptr,
               bool *outUnchanged = nullptr
             );
+
+            /// <summary>
+            /// One folder's records for a whole-tree move. Owned by local history, including while
+            /// the sources are out of the project. No source or cooked file contents are held here.
+            /// </summary>
+            class folder_records {
+                private:
+                    friend class asset_database;
+                    const asset_database *mOwner = nullptr;
+                    u32 mMount = 0;
+                    std::string mFolder = {};
+                    std::vector<entry> mSaved = {};
+                    std::vector<std::pair<asset_id, sub_asset_claim>> mClaims = {};
+                    std::vector<std::pair<std::string, left_out_file>> mExcluded = {};
+                    std::vector<taken_uuid> mTaken = {};
+                    usize mMemory = 0;
+
+                public:
+                    /// <summary>Approximate retained memory for history's limit.</summary>
+                    [[nodiscard]] usize memory() const noexcept {
+                        return mMemory;
+                    }
+            };
+
+            /// <summary>
+            /// Captures the records under a writable project folder, including parts and claims.
+            /// Main thread only. The caller checks the actual folder without following links.
+            /// </summary>
+            [[nodiscard]] core::result<folder_records> capture_folder(std::string_view assetPath) const;
+
+            /// <summary>
+            /// Checks ownership before calling 'move' once on the main thread. The callback must only
+            /// move the tree, leaving it in place on failure. On success detaches the records, or puts
+            /// them back for a restore, without an import. A failed check or move leaves records alone.
+            /// </summary>
+            [[nodiscard]] core::result<void> move_folder(
+              const folder_records &folder,
+              bool restore,
+              const std::function<core::result<void>()> &move
+            );
+
+            /// <summary>
+            /// Permanent deletion. Moves a folder into private staging beside it before removing
+            /// anything. After the move it stays deleted. A nonempty success message names a partial
+            /// purge for the next project start to finish. A failed move changes no project source.
+            /// </summary>
+            [[nodiscard]] core::result<std::string> discard_folder(const folder_records &folder);
 
             /// <summary>
             /// Marks a primary (and its sub-assets) MISSING_SOURCE without a full scan: the hot

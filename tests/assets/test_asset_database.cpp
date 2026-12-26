@@ -1904,6 +1904,108 @@ TEST_SUITE("assets/asset_database") {
         CHECK(file_contents(*fixture.fileSystem) == before);
     }
 
+    TEST_CASE("asset_database - a folder move keeps the cooked family and restores its users in one edit") {
+        const conjure::testing::temp_directory project("database_folder");
+        core::vfs::native_file_system files(project.path());
+        pipeline_fixture fixture(files);
+        auto &database = *fixture.database;
+        CONJURE_REQUIRE_OK(project.write_text("assets/prop/model.ta", "sub Body\nrobot"));
+        CONJURE_REQUIRE_OK(project.write_text("assets/props/outside.ta", "unrelated"));
+        fixture.scan_and_import();
+        const auto model = fixture.id_of("prop/model.ta");
+        const auto part = database.find_by_path("assets://prop/model.ta#Body");
+        REQUIRE(part.has_value());
+        CONJURE_REQUIRE_OK(project.write_text("assets/user.ta", std::format("dep {}\nuses it", model)));
+        fixture.scan_and_import();
+        const auto user = fixture.id_of("user.ta");
+        REQUIRE(database.dependents_of(model) == std::vector<asset_id>{user});
+        const auto saved = database.capture_folder("assets://prop");
+        CONJURE_REQUIRE_OK(saved);
+        CHECK(saved.value().memory() > 0);
+        const auto revision = database.revision();
+        const auto refuse = []() -> core::result<void> {
+            return core::error(core::error_code::IO_FAILURE, "busy");
+        };
+        CONJURE_CHECK_ERROR(database.move_folder(saved.value(), false, refuse), core::error_code::IO_FAILURE);
+        CHECK(database.revision() == revision);
+        CHECK(database.contains(model));
+        const auto take = [&]() {
+            return core::vfs::move_native_entry_below(project.path(), "assets/prop", "slot");
+        };
+        const auto restore = [&]() {
+            return core::vfs::move_native_entry_below(project.path(), "slot", "assets/prop");
+        };
+        CONJURE_REQUIRE_OK(database.move_folder(saved.value(), false, take));
+        CHECK(database.revision() == revision + 1);
+        CHECK_FALSE(database.contains(model));
+        CHECK_FALSE(database.contains(*part));
+        CHECK(database.find_by_path("assets://props/outside.ta").has_value());
+        CONJURE_REQUIRE_OK(fixture.cache().read(*part));
+        SUBCASE("another source took the id before undo") {
+            CONJURE_REQUIRE_OK(project.write_text("assets/copy.ta", "copy"));
+            const auto bytes = files.read_file("slot/model.ta.meta");
+            CONJURE_REQUIRE_OK(bytes);
+            CONJURE_REQUIRE_OK(files.write_file("assets/copy.ta.meta", bytes.value()));
+            CONJURE_REQUIRE_OK(database.add_file("assets://copy.ta"));
+            CHECK_FALSE(database.move_folder(saved.value(), true, restore).has_value());
+            CHECK(database.find_by_path("assets://copy.ta") == model);
+            CHECK(files.exists("slot/model.ta"));
+            CHECK_FALSE(files.exists("assets/prop"));
+        }
+        SUBCASE("undo and redo") {
+            CONJURE_REQUIRE_OK(database.move_folder(saved.value(), true, restore));
+            CHECK(database.revision() == revision + 2);
+            CHECK(database.find_by_path("assets://prop/model.ta") == model);
+            CHECK(database.find_by_path("assets://prop/model.ta#Body") == part);
+            CHECK(database.dependents_of(model) == std::vector<asset_id>{user});
+            CHECK_FALSE(database.is_stale(model));
+            CONJURE_REQUIRE_OK(database.move_folder(saved.value(), false, take));
+            CHECK_FALSE(database.contains(*part));
+        }
+    }
+
+    TEST_CASE("asset_database - permanent removal stages a whole folder beside it and refuses an occupied route") {
+        const conjure::testing::temp_directory project("database_discard");
+        core::vfs::native_file_system files(project.path());
+        CONJURE_REQUIRE_OK(project.write_text("assets/sub/tree/model.ta", "model"));
+        pipeline_fixture fixture(files);
+        fixture.scan_and_import();
+        auto &database = *fixture.database;
+        const auto id = fixture.id_of("sub/tree/model.ta");
+        CHECK_FALSE(database.capture_folder("assets://").has_value());
+        CHECK_FALSE(database.capture_folder("assets://sub/../tree").has_value());
+        const auto saved = database.capture_folder("assets://sub/tree");
+        CONJURE_REQUIRE_OK(saved);
+        CONJURE_REQUIRE_OK(database.discard_folder(saved.value()));
+        CHECK_FALSE(database.contains(id));
+        CHECK_FALSE(files.exists("assets/sub/tree"));
+        const auto left = core::vfs::list_native_directory(project.file("assets/sub"));
+        CONJURE_REQUIRE_OK(left);
+        CHECK(left.value().empty());
+        CHECK_FALSE(database.discard_folder(saved.value()).has_value());
+    }
+
+    TEST_CASE("asset_database - opening finishes only marked permanent folder removals and skips their contents") {
+        const conjure::testing::temp_directory project("database_purge");
+        core::vfs::native_file_system files(project.path());
+        const auto name = std::format(".conjure-folder.tmp-delete-{}", asset_id::generate());
+        const auto folder = "assets/sub/" + name;
+        const auto other = std::format("assets/.conjure-folder.tmp-delete-{}", asset_id::generate());
+        CONJURE_REQUIRE_OK(project.write_text(folder + "/entry/model.ta", "partial"));
+        CONJURE_REQUIRE_OK(project.write_text(folder + "/remove.tmp", name));
+        CONJURE_REQUIRE_OK(project.write_text(other + "/entry/keep.ta", "outside"));
+        CONJURE_REQUIRE_OK(project.write_text(other + "/remove.tmp", std::string(name.size(), 'x')));
+        CONJURE_REQUIRE_OK(project.write_text("assets/sub/keep.ta", "original"));
+        pipeline_fixture fixture(files);
+        CONJURE_REQUIRE_OK(fixture.database->scan());
+        CHECK_FALSE(files.exists(folder));
+        CHECK(files.exists(other + "/entry/keep.ta"));
+        CHECK_FALSE(files.exists(other + "/entry/keep.ta.meta"));
+        CHECK(fixture.database->record_count() == 1);
+        CHECK(fixture.database->find_by_path("assets://sub/keep.ta").has_value());
+        CHECK(is_left_out_of_scan(other + "/entry/keep.ta"));
+    }
+
     TEST_CASE("asset_database - a deleted_source_keeper gets the sources in place of their removal") {
         pipeline_fixture fixture = {};
         fixture.write_source("one.ta", std::string(32 * 1024, 'x'));

@@ -11,12 +11,15 @@
 #include "conjure/core/jobs/main_thread.h"
 #include "conjure/core/jobs/parallel_for.h"
 #include "conjure/core/log.h"
+#include "conjure/core/native_path.h"
 #include "conjure/core/string_utils.h"
+#include "conjure/core/vfs/native_file_system.h"
 #include "conjure/core/vfs/path_utils.h"
 
 #include <algorithm>
 #include <cstddef>
 #include <deque>
+#include <filesystem>
 #include <format>
 #include <functional>
 #include <memory>
@@ -26,6 +29,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -553,6 +557,54 @@ std::string_view conjure::assets::to_string(asset_record_status status) noexcept
     return "UNKNOWN";
 }
 
+namespace {
+    std::filesystem::path folder_name_on_disk(std::string_view name) {
+        return std::filesystem::path(std::u8string(name.begin(), name.end()));
+    }
+
+    // Never recursively remove the envelope itself. Another file in it is not part of the deletion.
+    core::result<void> finish_folder_removal(core::vfs::native_file_system &files, std::string_view path) {
+        const auto folder = folder_name_on_disk(path);
+        const auto &root = files.root();
+        CONJURE_TRY(core::vfs::remove_native_entry_below(root, folder / "entry"));
+        CONJURE_TRY(core::vfs::remove_native_entry_below(root, folder / "remove.tmp"));
+        std::error_code error = {};
+        std::filesystem::remove(core::native_path(root / folder), error);
+        if (error) {
+            return core::make_error(assets_error::IO_ERROR, "remove '{}': {}", path, core::system_error_message(error));
+        }
+        return core::status::success();
+    }
+
+    void resume_folder_removal(core::vfs::native_file_system &files, const std::string &path) {
+        const auto marker = path_utils::join(path, "remove.tmp");
+        const auto relative = folder_name_on_disk(marker);
+        // Check every parent before reading a marker. A lookalike or a link grants no permission.
+        const auto route = core::vfs::move_native_entry_below(
+          files.root(), relative, relative.parent_path() / "probe.tmp", core::vfs::native_move::CHECK
+        );
+        if (!route.has_value()) {
+            return;
+        }
+        const auto kind = core::vfs::native_kind_of(files.root() / relative);
+        if (!kind.has_value() || kind.value() != core::vfs::native_entry_kind::REGULAR_FILE) {
+            return;
+        }
+        const auto size = files.stat(marker);
+        if (!size.has_value() || size.value().size != path_utils::filename(path).size()) {
+            return;
+        }
+        const auto text = files.read_text_file(marker);
+        if (!text.has_value() || text.value() != path_utils::filename(path)) {
+            return;
+        }
+        const auto finished = finish_folder_removal(files, path);
+        if (!finished.has_value()) {
+            CONJURE_LOG_WARN(LOG_ASSETS, "Cannot finish deleting '{}': {}", path, finished.get_error().message());
+        }
+    }
+}
+
 core::result<std::string> conjure::assets::set_aside_name(core::vfs::file_system &files, std::string_view path) {
     return asset_delete_sibling(files, path);
 }
@@ -747,6 +799,8 @@ core::result<scan_report> asset_database::scan() {
         meta_access access = meta_access::WRITABLE;
     };
     std::vector<scanned_source> sources = {};
+    std::vector<std::string> removals = {};
+    auto *local = dynamic_cast<core::vfs::native_file_system *>(mFileSystem);
     for (u32 mountIndex = 0; mountIndex < mMounts.size(); ++mountIndex) {
         const asset_mount &mount = mMounts[mountIndex];
         if (!mount.fileSystem->exists(mount.rootPath)) {
@@ -771,6 +825,15 @@ core::result<scan_report> asset_database::scan() {
                   return;
               }
               if (detail::is_temporary_path(path)) {
+                  if (mCheckFolderRemovals && local != nullptr && mount.fileSystem == local &&
+                    mount.name == "assets" && !mount.readOnly && !local->is_read_only() &&
+                    path_utils::filename(path) == "remove.tmp") {
+                      const auto parent = path_utils::parent(path);
+                      if (detail::is_folder_stage(path_utils::filename(parent)) &&
+                        !detail::in_folder_stage(path_utils::parent(parent))) {
+                          removals.emplace_back(parent);
+                      }
+                  }
                   if (is_asset_delete_sibling(path)) {
                       CONJURE_LOG_WARN(
                         LOG_ASSETS,
@@ -785,6 +848,12 @@ core::result<scan_report> asset_database::scan() {
         );
         if (!enumerated.has_value()) {
             return io_error("enumerate mount", mount.rootPath, enumerated.get_error());
+        }
+    }
+    mCheckFolderRemovals = false;
+    if (local != nullptr) {
+        for (const auto &removal : removals) {
+            resume_folder_removal(*local, removal);
         }
     }
     // The walk below gives a uuid to the first source that names it, so its order is the rule for a uuid that
@@ -3625,6 +3694,189 @@ core::result<void> asset_database::delete_assets(
     return core::status::success();
 }
 
+core::result<asset_database::folder_records> asset_database::capture_folder(std::string_view assetPath) const {
+    CONJURE_ASSERT(core::jobs::is_main_thread(), "asset_database::capture_folder is main-thread only");
+    CONJURE_TRY(ensure_open());
+    const auto parts = split_asset_path(assetPath);
+    if (!parts.has_value() || parts->mount != "assets" || assetPath.find('#') != std::string_view::npos ||
+      !stays_in_mount(parts->relativePath) || path_utils::normalize(parts->relativePath) != parts->relativePath ||
+      detail::in_folder_stage(parts->relativePath)) {
+        return leaves_mount(assetPath);
+    }
+    const auto index = mount_index(parts->mount);
+    if (!index.has_value() || file_system_of(*index).is_read_only() || &file_system_of(*index) != mFileSystem ||
+      is_editor_source(*index, parts->relativePath) ||
+      is_at_or_below(mCacheRoot, file_path_for(*index, parts->relativePath))) {
+        return core::error(core::error_code::PERMISSION_DENIED, std::format("Cannot remove '{}'", assetPath));
+    }
+    CONJURE_TRY(ensure_writable(*index, parts->relativePath));
+    folder_records folder = {};
+    folder.mMount = *index;
+    folder.mFolder = parts->relativePath;
+    folder.mOwner = this;
+    folder.mMemory = sizeof(folder_records) + folder.mFolder.size();
+    const std::shared_lock lock(mMutex);
+    core::flat_hash_set<asset_id> ids = {};
+    for (const entry &item : mEntries) {
+        const auto &record = item.record;
+        if (record.mountIndex != *index || !is_at_or_below(record.relativePath, folder.mFolder)) {
+            continue;
+        }
+        ids.insert(record.id);
+        folder.mSaved.push_back(item);
+        folder.mMemory += record.relativePath.size() + record.subPath.size() + record.importerId.size() +
+          record.displayName.size() + item.dependencies.size() * sizeof(asset_id);
+        for (const auto &path : item.sideFiles) {
+            folder.mMemory += sizeof(std::string) + path.size();
+        }
+    }
+    folder.mMemory += folder.mSaved.capacity() * sizeof(entry);
+    for (const auto &[id, claim] : mSubAssetClaims) {
+        if (ids.contains(claim.source)) {
+            folder.mClaims.emplace_back(id, claim);
+        }
+    }
+    for (const auto &[path, excluded] : mLeftOut) {
+        if (is_at_or_below(path, assetPath)) {
+            folder.mExcluded.emplace_back(path, excluded);
+            folder.mMemory += path.size();
+        }
+    }
+    for (const auto &taken : mTaken) {
+        if (ids.contains(taken.id)) {
+            folder.mTaken.push_back(taken);
+            folder.mMemory += taken.originalPath.size();
+        }
+    }
+    folder.mMemory += folder.mClaims.capacity() * sizeof(folder.mClaims.front()) +
+      folder.mExcluded.capacity() * sizeof(folder.mExcluded.front()) + folder.mTaken.capacity() * sizeof(taken_uuid);
+    return folder;
+}
+
+core::result<void> asset_database::move_folder(
+  const folder_records &folder,
+  bool restore,
+  const std::function<core::result<void>()> &move
+) {
+    CONJURE_ASSERT(core::jobs::is_main_thread(), "asset_database::move_folder is main-thread only");
+    if (folder.mOwner != this || !move || mImporting || has_open_batch() || !mDeferred.empty()) {
+        return core::error(core::error_code::INVALID_STATE, "Folder is unavailable or an import is in progress");
+    }
+    CONJURE_TRY(ensure_writable(folder.mMount, folder.mFolder));
+    const auto conflict = [&]() {
+        return core::error(
+          core::error_code::ALREADY_EXISTS, std::format("Asset ownership changed under '{}'", folder.mFolder)
+        );
+    };
+    const auto belongs = [&](const entry &item) {
+        return item.record.mountIndex == folder.mMount && is_at_or_below(item.record.relativePath, folder.mFolder);
+    };
+    core::flat_hash_set<asset_id> ids = {};
+    {
+        const std::shared_lock lock(mMutex);
+        const auto count = static_cast<usize>(std::count_if(mEntries.begin(), mEntries.end(), belongs));
+        if (count != (restore ? 0 : folder.mSaved.size())) {
+            return conflict();
+        }
+        for (const entry &item : folder.mSaved) {
+            const auto &record = item.record;
+            ids.insert(record.id);
+            const auto *live = find_entry_locked(record.id);
+            if (restore) {
+                if (live != nullptr || mSubAssetClaims.contains(record.id)) {
+                    return conflict();
+                }
+            } else if (live == nullptr || !belongs(*live) || live->record.relativePath != record.relativePath ||
+              live->record.parentId != record.parentId || live->record.subPath != record.subPath) {
+                return conflict();
+            }
+        }
+        for (const auto &[id, claim] : folder.mClaims) {
+            const auto current = mSubAssetClaims.find(id);
+            if (restore ? (current != mSubAssetClaims.end() || find_entry_locked(id) != nullptr) :
+              (current == mSubAssetClaims.end() || current->second.source != claim.source)) {
+                return conflict();
+            }
+        }
+    }
+    // Only the main thread changes ownership. Do not hold up background readers during the rename.
+    CONJURE_TRY(move());
+    {
+        const std::unique_lock lock(mMutex);
+        if (restore) {
+            mEntries.insert(mEntries.end(), folder.mSaved.begin(), folder.mSaved.end());
+            for (const auto &[id, claim] : folder.mClaims) {
+                mSubAssetClaims.try_emplace(id, claim);
+            }
+            for (const auto &[path, excluded] : folder.mExcluded) {
+                mLeftOut.try_emplace(path, excluded);
+            }
+            mTaken.insert(mTaken.end(), folder.mTaken.begin(), folder.mTaken.end());
+        } else {
+            std::erase_if(mEntries, belongs);
+            for (const auto &claim : folder.mClaims) {
+                mSubAssetClaims.erase(claim.first);
+            }
+            for (const auto &excluded : folder.mExcluded) {
+                mLeftOut.erase(excluded.first);
+            }
+            std::erase_if(mTaken, [&](const taken_uuid &taken) { return ids.contains(taken.id); });
+        }
+        rebuild_indexes_locked();
+        rebuild_graphs_locked();
+        detect_cycles_locked();
+    }
+    const auto saved = persist_snapshot();
+    if (!saved.has_value()) {
+        CONJURE_LOG_WARN(LOG_ASSETS, "{}", saved.get_error().message());
+    }
+    return core::status::success();
+}
+
+core::result<std::string> asset_database::discard_folder(const folder_records &folder) {
+    auto *files = dynamic_cast<core::vfs::native_file_system *>(mFileSystem);
+    if (folder.mOwner != this || files == nullptr || files->is_read_only()) {
+        return core::error(core::error_code::PERMISSION_DENIED, "A writable project folder is required");
+    }
+    const auto source = file_path_for(folder.mMount, folder.mFolder);
+    const auto beside = path_utils::join(path_utils::parent(source), ".conjure-folder");
+    CONJURE_TRY_ASSIGN(const auto stage, set_aside_name(*files, beside));
+    const auto from = folder_name_on_disk(source);
+    const auto envelope = folder_name_on_disk(stage);
+    const auto &root = files->root();
+    const auto move = [&]() -> core::result<void> {
+        CONJURE_TRY(core::vfs::move_native_entry_below(root, from, envelope, core::vfs::native_move::CHECK));
+        std::error_code error = {};
+        if (!std::filesystem::create_directory(core::native_path(root / envelope), error)) {
+            return core::make_error(
+              assets_error::IO_ERROR, "Cannot stage '{}' at '{}': {}", source, stage, core::system_error_message(error)
+            );
+        }
+        const auto marked = files->write_text_file(path_utils::join(stage, "remove.tmp"), path_utils::filename(stage));
+        if (!marked.has_value()) {
+            std::filesystem::remove(core::native_path(root / envelope), error);
+            return marked.get_error();
+        }
+        const auto moved = core::vfs::move_native_entry_below(root, from, envelope / "entry");
+        if (!moved.has_value()) {
+            // Nothing was put in 'entry'. Never clear an occupant that made the rename fail.
+            (void) core::vfs::remove_native_entry_below(root, envelope / "remove.tmp");
+            std::filesystem::remove(core::native_path(root / envelope), error);
+            return moved.get_error();
+        }
+        return core::status::success();
+    };
+    CONJURE_TRY(move_folder(folder, false, move));
+    const auto purged = finish_folder_removal(*files, stage);
+    if (!purged.has_value()) {
+        return std::format(
+          "Deleted '{}'. Files remain at '{}'. The next project start will retry. {}",
+          source, stage, purged.get_error().message()
+        );
+    }
+    return std::string{};
+}
+
 core::result<asset_meta> asset_database::read_meta(const asset_id &id) const {
     std::optional<asset_record> record = find(id);
     if (!record.has_value()) {
@@ -4426,7 +4678,7 @@ std::string asset_database::file_path_for(u32 mountIndex, std::string_view relat
 }
 
 bool asset_database::is_editor_source(u32 mountIndex, std::string_view relativePath) const {
-    if (detail::is_in_state_folder(relativePath)) {
+    if (detail::is_in_state_folder(relativePath) || detail::in_folder_stage(relativePath)) {
         return true;
     }
     if (mountIndex >= mMounts.size() || mMounts[mountIndex].fileSystem != mFileSystem) {
