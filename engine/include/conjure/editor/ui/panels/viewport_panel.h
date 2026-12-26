@@ -8,6 +8,7 @@
 #include "conjure/core/api.h"
 #include "conjure/core/math.h"
 #include "conjure/core/types.h"
+#include "conjure/core/uuid.h"
 
 #include <array>
 #include <memory>
@@ -31,7 +32,8 @@
 // would make. It stops at the picture's edge and goes on when the pointer leaves the panel; Escape, another
 // application taking the keyboard, another scene or the panel being hidden give it up with the selection as it was.
 // Over a gizmo handle the left button is the gizmo's, while the wheel, F and a right or middle drag still move the
-// camera; a camera drag goes on from its press over the picture until its release, wherever the cursor goes.
+// camera. A drag continues outside the picture. A right click below the drag threshold opens the shared object
+// menu on release, or offers creation at the asset drop point on a miss.
 //
 // The options strip holds the controls whose features exist, each an icon with its name in its tooltip, but the first,
 // which says 2D or 3D, the view it is in: the 2D and Orthographic toggles (view.set_mode; the 3D camera's projection,
@@ -148,6 +150,13 @@ namespace conjure::editor::ui {
             bool mBoundsPartial = false;        // the last frame's Bounds left entities out (overlay_walk::complete)
             bool mCollidersPartial = false;     // the last frame's Physics left shapes out
             bool mWorkspaceShortcuts = false;
+            std::optional<math::vec2> mRightPress = std::nullopt;
+            scene_moment mMenuMoment = {};
+            core::uuid mMenuTarget = {};
+            math::vec3 mMenuPosition = math::vec3(0.0f);
+            kit::rect mMenuAnchor = {};
+            bool mMenuOpen = false;
+            bool mRequestRename = false;
             camera_drag mCameraDrag = camera_drag::NONE;    // pressed over the picture, held until released
             std::optional<math::vec3> mCursorPoint = std::nullopt;     // the world point under the pointer, last frame
             // The camera frame's label and the rectangle around the frame, written where the frame is drawn (under the
@@ -319,6 +328,9 @@ namespace conjure::editor::ui {
             void draw_camera_label(const kit::rect &picture, std::span<const kit::rect> taken);
             void draw_overlays(editor_context &context, const kit::rect &picture, bool hovered);
             void draw_view_axes(editor_context &context, const kit::rect &picture);
+            [[nodiscard]] std::optional<core::uuid> pick_target(editor_context &context, const math::vec2 &uv);
+            [[nodiscard]] std::optional<math::vec2> context_click(editor_context &context, bool hovered);
+            void update_context_menu(editor_context &context, bool hovered);
             void handle_tool_shortcuts();
             void handle_camera_input(editor_context &context, bool hovered, bool surfaceActive);
     };

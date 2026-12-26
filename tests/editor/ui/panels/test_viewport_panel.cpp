@@ -1104,6 +1104,230 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         CHECK(editor.context().selection().primary().to_string() == guid);
     }
 
+    TEST_CASE("regression - #437 Scene menu picks like the left button and preserves a selection holding the hit") {
+        editor_test::headless_editor editor = {};
+        const auto back = add_centred_sprite(editor);
+        const auto front = add_centred_sprite(editor);
+        (void) editor.ok("entity.set_transform", core::json::object({
+          {"entity", front}, {"position", core::json::array({0, 0, 2})},
+        }));
+        editor.pump(2);
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        const auto draw = [&] { draw_pinned(editor, panel, scope); };
+        draw();
+        const auto centre = picture_of(panel).centre();
+        panel.pick_at(editor.context(), math::vec2(0.5f), false);
+        const auto &selection = editor.context().selection();
+        REQUIRE(selection.primary().to_string() == front);
+        (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({back})}}));
+        bool multiple = false;
+        bool escape = false;
+        SUBCASE("select and duplicate") {
+            CHECK(selection.size() == 1);
+        }
+        SUBCASE("keep the set and dismiss with Escape") {
+            multiple = true;
+            escape = true;
+        }
+        SUBCASE("keep the set and dismiss with a click") {
+            multiple = true;
+        }
+        if (multiple) {
+            (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({front, back})}}));
+        }
+        const u32 count = editor.scene().world().entity_count();
+        scope.set_mouse(centre, false);
+        draw();
+        ImGuiIO &io = ImGui::GetIO();
+        io.AddMouseButtonEvent(ImGuiMouseButton_Right, true);
+        draw();
+        CHECK_FALSE(has_recorded("duplicate"));
+        CHECK(selection.primary().to_string() == back);
+        io.AddMouseButtonEvent(ImGuiMouseButton_Right, false);
+        draw();
+        draw();
+        REQUIRE(has_recorded("create"));
+        CHECK(has_recorded("rename"));
+        CHECK(has_recorded("focus"));
+        CHECK(has_recorded("delete"));
+        CHECK_FALSE(has_recorded("enabled"));
+        REQUIRE(has_recorded("duplicate"));
+        CHECK(panel.pick_count() == 2);
+        if (multiple) {
+            REQUIRE(selection.size() == 2);
+            CHECK(selection.primary().to_string() == back);
+            if (escape) {
+                io.AddKeyEvent(ImGuiKey_Escape, true);
+                draw();
+                io.AddKeyEvent(ImGuiKey_Escape, false);
+                draw();
+            } else {
+                const auto outside = panel.rect_min() + math::vec2(36.0f, 100.0f);
+                scope.set_mouse(outside, false);
+                draw();
+                scope.set_mouse(outside, true);
+                draw();
+                scope.set_mouse(outside, false);
+                draw();
+            }
+            CHECK_FALSE(has_recorded("duplicate"));
+            CHECK(selection.size() == 2);
+            CHECK(selection.primary().to_string() == back);
+            CHECK(editor.scene().world().entity_count() == count);
+            return;
+        }
+        REQUIRE(selection.size() == 1);
+        CHECK(selection.primary().to_string() == front);
+        click(editor, panel, scope, "duplicate");
+        CHECK(editor.scene().world().entity_count() == count + 1);
+        CHECK(selection.primary().to_string() != front);
+    }
+
+    TEST_CASE("regression - #437 right release on empty space offers a selected root at the drop point") {
+        editor_test::headless_editor editor = {};
+        place_level_camera(editor);
+        auto &camera = editor.context().camera();
+        camera.set_look_at(math::vec3(0.0f, 4.0f, 10.0f), math::vec3(0.0f, 4.0f, 0.0f));
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        const auto draw = [&] { draw_pinned(editor, panel, scope); };
+        draw();
+        const auto centre = picture_of(panel).centre();
+        const auto point = glm::floor(centre + math::vec2(80.0f, 75.0f));
+        const auto offset = (point - centre) * camera.world_units_per_pixel(panel.rect_size().y);
+        const math::vec3 ray(offset.x, -offset.y, -10.0f);
+        auto expected = camera.position() + ray * (4.0f / offset.y);
+        SUBCASE("ground") {
+            CHECK(std::abs(expected.y) < 1.0e-4f);
+        }
+        SUBCASE("beyond the far plane") {
+            camera.set_planes(0.1f, 12.0f);
+            expected = camera.position() + ray;
+        }
+        const usize roots = editor.scene().roots().size();
+        scope.set_mouse(point - math::vec2(1.0f, 0.0f), false);
+        draw();
+        ImGuiIO &io = ImGui::GetIO();
+        io.AddMouseButtonEvent(ImGuiMouseButton_Right, true);
+        draw();
+        scope.set_mouse(point, false);
+        draw();
+        io.AddMouseButtonEvent(ImGuiMouseButton_Right, false);
+        draw();
+        draw();
+        CHECK_FALSE(has_recorded("duplicate"));
+        CHECK(editor.scene().roots().size() == roots);
+        CHECK(recorded_text("create_empty") == "Create empty");
+        click(editor, panel, scope, "create_empty");
+        REQUIRE(editor.scene().roots().size() == roots + 1);
+        const auto root = editor.scene().roots().back().entity;
+        CHECK(editor.context().selection().contains(root));
+        const auto pose = editor.scene().local_transform_of(root);
+        REQUIRE(pose.has_value());
+        CHECK(glm::length(pose->position - expected) < 1.0e-3f);
+        (void) editor.ok("history.undo");
+        CHECK(editor.scene().roots().size() == roots);
+    }
+
+    TEST_CASE("regression - #437 empty creation takes the drop grid in effect at right release") {
+        editor_test::headless_editor editor = {};
+        auto &camera = editor.context().camera();
+        bool twoD = false;
+        SUBCASE("snap X and Y in 2D") {
+            (void) editor.ok("view.set_mode", core::json::object({{"mode", "2d"}}));
+            twoD = true;
+        }
+        SUBCASE("snap X and Z on the ground in 3D") {
+            place_level_camera(editor);
+            camera.set_look_at(math::vec3(0.0f, 4.0f, 10.0f), math::vec3(0.0f, 4.0f, 0.0f));
+        }
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        const auto draw = [&] { draw_pinned(editor, panel, scope); };
+        draw();
+        const auto centre = picture_of(panel).centre();
+        // The 3D ray crosses the orbit plane at (1.2, 1.5, 0), then the ground near (1.92, 0, -6).
+        // Both points are well off the grid even after rounding the pointer to a whole pixel.
+        const auto offset = math::vec2(1.2f, twoD ? 1.6f : 2.5f);
+        const auto point = glm::round(centre + offset / camera.world_units_per_pixel(panel.rect_size().y));
+        const auto expected = twoD ? math::vec3(2.0f, -2.0f, camera.target().z) : math::vec3(2.5f, 0.0f, -5.0f);
+        const usize roots = editor.scene().roots().size();
+        scope.set_mouse(point, false);
+        draw();
+        ImGuiIO &io = ImGui::GetIO();
+        io.AddMouseButtonEvent(ImGuiMouseButton_Right, true);
+        draw();
+        panel.gizmo().set_snap(true, twoD ? 2.0f : 2.5f, 15.0f, 0.1f);
+        io.AddMouseButtonEvent(ImGuiMouseButton_Right, false);
+        draw();
+        panel.gizmo().set_snap(false, 1.0f, 15.0f, 0.1f);
+        draw();
+        REQUIRE(has_recorded("create_empty"));
+        click(editor, panel, scope, "create_empty");
+        REQUIRE(editor.scene().roots().size() == roots + 1);
+        const auto root = editor.scene().roots().back().entity;
+        CHECK(editor.context().selection().contains(root));
+        const auto pose = editor.scene().local_transform_of(root);
+        REQUIRE(pose.has_value());
+        CHECK(glm::length(pose->position - expected) < 1.0e-3f);
+    }
+
+    TEST_CASE("regression - #437 a drag or cancelled right press never picks or opens a menu") {
+        editor_test::headless_editor editor = {};
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        const auto draw = [&] { draw_pinned(editor, panel, scope); };
+        draw();
+        const auto centre = picture_of(panel).centre();
+        const auto away = centre + math::vec2(50.0f, 0.0f);
+        scope.set_mouse(centre, false);
+        draw();
+        ImGuiIO &io = ImGui::GetIO();
+        io.AddMouseButtonEvent(ImGuiMouseButton_Right, true);
+        draw();
+        SUBCASE("drag and return") {
+            const auto position = editor.context().camera().position();
+            scope.set_mouse(away, false);
+            draw();
+            CHECK(glm::length(editor.context().camera().position() - position) > 1.0e-3f);
+            scope.set_mouse(centre, false);
+            draw();
+        }
+        SUBCASE("move and release together") {
+            scope.set_mouse(away, false);
+        }
+        SUBCASE("hidden tab") {
+            hidden_frame(editor, panel, scope);
+            draw();
+        }
+        SUBCASE("application lost focus") {
+            io.AddFocusEvent(false);
+            draw();
+        }
+        SUBCASE("scene replaced") {
+            (void) editor.ok("scene.new", core::json::object({{"name", "Other"}, {"discard", true}}));
+        }
+        SUBCASE("Play changed") {
+            (void) editor.ok("play.start");
+        }
+        SUBCASE("Escape during the press") {
+            io.AddKeyEvent(ImGuiKey_Escape, true);
+            draw();
+            io.AddKeyEvent(ImGuiKey_Escape, false);
+        }
+        io.AddMouseButtonEvent(ImGuiMouseButton_Right, false);
+        draw();
+        draw();
+        CHECK(panel.pick_count() == 0);
+        CHECK_FALSE(has_recorded("create_empty"));
+        CHECK_FALSE(has_recorded("duplicate"));
+    }
+
     TEST_CASE("regression - F518 viewport_panel a right drag keeps orbiting after the cursor leaves the panel") {
         editor_test::headless_editor editor = {};
         viewport_panel panel = {};
