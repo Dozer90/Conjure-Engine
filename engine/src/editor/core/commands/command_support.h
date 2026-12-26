@@ -651,6 +651,12 @@ namespace conjure::editor::support {
     // Project settings
 
     /// <summary>
+    /// After a successful scene write, set an empty startup_scene to that asset without a history step.
+    /// Warn on a failed settings write. The saved scene is already durable and remains the active file.
+    /// </summary>
+    void set_first_startup_scene(editor_context &context, std::string_view path);
+
+    /// <summary>
     /// The arguments of the project.set_settings request that undoes a change of 'project's settings, taken before
     /// the change is saved. When project.json still describes the project, replace with its parsed "settings" and
     /// its original "text" so undo writes the file back exactly (docs/design/04_editor.md 4.4). A file

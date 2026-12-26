@@ -715,6 +715,23 @@ namespace conjure::editor::support {
             return core::result<void>::success();
         }
 
+        // Publish in memory only after the atomic replacement. The optional text is the exact file for Undo.
+        core::result<void> write_project_settings(
+          engine::project &current,
+          engine::project edited,
+          const core::json::value &text = {}
+        ) {
+            if (text.is_string()) {
+                CONJURE_TRY(core::vfs::write_native_file_atomic(
+                  edited.file_path(), std::as_bytes(std::span(text.as_string()))
+                ));
+            } else {
+                CONJURE_TRY(edited.save());
+            }
+            current = std::move(edited);
+            return core::result<void>::success();
+        }
+
         core::result<command_outcome> project_set_settings(command_invocation &invocation) {
             editor_context &context = invocation.context;
             engine::project *project = context.project();
@@ -795,16 +812,12 @@ namespace conjure::editor::support {
 #endif
             // Saved before it replaces the editor's copy: the save replaces project.json in one step, so any failed
             // save leaves project.json, the editor's copy and the live rendering defaults agreeing on the old settings.
-            engine::project edited = std::move(parsed).value();
-            const core::result<void> saved = textArg.is_string()
-              ? core::vfs::write_native_file_atomic(edited.file_path(), std::as_bytes(std::span(textArg.as_string())))
-              : edited.save();
+            const std::filesystem::path previousStartupScene = project->description().startupScene;
+            const auto saved = write_project_settings(*project, std::move(parsed).value(), textArg);
             if (!saved.has_value()) {
                 tell_history(invocation, true);
                 return io_error(std::format("cannot write project.json: {}", saved.get_error().message()));
             }
-            const std::filesystem::path previousStartupScene = project->description().startupScene;
-            *project = std::move(edited);
             warn_about_unknown_startup_scene(context, previousStartupScene);
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
             // The next frame's extraction reads the new defaults, so the picture follows the edit and its undo.
@@ -1664,6 +1677,38 @@ namespace conjure::editor::support {
             outcome.result = core::json::object({{"cancelling", wasHeld || cancel != nullptr}});
             return outcome;
         }
+    }
+
+    void set_first_startup_scene(editor_context &context, std::string_view path) {
+        engine::project *project = context.project();
+        if (project == nullptr || !project->description().startupScene.empty()) {
+            return;
+        }
+        constexpr std::string_view ASSETS = "assets://";
+        constexpr std::string_view PROJECT = "project://";
+        std::filesystem::path relative = {};
+        if (path.starts_with(ASSETS)) {
+            relative = path.substr(ASSETS.size());
+        } else if (path.starts_with(PROJECT)) {
+            // The same asset can also be reached through the project's folder.
+            const auto file = project->root_directory() / path.substr(PROJECT.size());
+            relative = file.lexically_normal().lexically_relative(project->assets_directory());
+        }
+        if (relative.empty() || relative == "." || *relative.begin() == "..") {
+            return;
+        }
+        auto edited = *project;
+        edited.description().startupScene = relative;
+        const auto saved = write_project_settings(*project, std::move(edited));
+        if (!saved.has_value()) {
+            CONJURE_LOG_WARN(
+              LOG_EDITOR,
+              "Scene saved. Could not set startup_scene in project.json: {}. The next save will try again.",
+              saved.get_error().message()
+            );
+            return;
+        }
+        CONJURE_LOG_INFO(LOG_EDITOR, "Set '{}' as the project's startup scene.", relative.generic_string());
     }
 
     void register_project_commands(command_registry &registry) {
