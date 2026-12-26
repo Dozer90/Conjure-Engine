@@ -33,13 +33,14 @@ def flat(plane):
     vertices = []
     indices = []
     for normal in [(0, 1, 0), (0, -1, 0), (1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1)]:
-        tangent = (0, 0, 1) if normal[0] else (1, 0, 0)
+        # Right as seen from outside. The shader's green channel points up, towards decreasing v.
+        tangent = (0, 0, -normal[0]) if normal[0] else (normal[2] or 1, 0, 0)
         bitangent = cross(normal, tangent)
         base = len(vertices)
         for u, v in ((0, 0), (1, 0), (1, 1), (0, 1)):
             position = tuple((u - .5) * t + (v - .5) * b for t, b in zip(tangent, bitangent))
             position = tuple(p * 10 if plane else p + .5 * n for p, n in zip(position, normal))
-            vertices.append((*position, *normal, *tangent, 1, u, v))
+            vertices.append((*position, *normal, *tangent, 1, u, 1 - v))
         indices.extend(base + i for i in (0, 1, 2, 0, 2, 3))
         if plane:
             break
@@ -62,7 +63,7 @@ def round_shape(name):
             x, z = circle(step)
             normal = (horizontal * x, up, horizontal * z)
             position = (normal[0] * radius, up * radius + offset, normal[2] * radius)
-            vertices.append((*position, *normal, -z, 0, x, 1, step / SIDES, 1 - row / (len(rings) - 1)))
+            vertices.append((*position, *normal, z, 0, -x, 1, 1 - step / SIDES, 1 - row / (len(rings) - 1)))
             if row and step:
                 high = len(vertices) - 2
                 low = high - SIDES - 1
@@ -75,7 +76,7 @@ def round_shape(name):
             base = len(vertices)
             for step in range(SIDES):
                 x, z = circle(step)
-                vertices.append((x / 2, side / 2, z / 2, 0, side, 0, 1, 0, 0, 1, .5 + x / 2, .5 - side * z / 2))
+                vertices.append((x / 2, side / 2, z / 2, 0, side, 0, 1, 0, 0, 1, .5 + x / 2, .5 + side * z / 2))
             for step in range(1, SIDES - 1):
                 b = base + step
                 indices.extend((base, b + 1, b) if side > 0 else (base, b, b + 1))
