@@ -228,6 +228,10 @@ ui/panels/             one file per panel; toolbar_panel is the fixed strip unde
    A material texture slot accepts a texture UUID or asset path. The three data maps offer a
    guarded linear import of a standalone sRGB texture after a progress frame. Pending settings
    on the texture block it. A texture in a model stays read-only.
+   Open a model's Materials section for read-only parts. Make a Copy to Change passes the
+   part UUID, parent, model path, and cooked payload hash to `asset.create_material` in `copyFrom`.
+   It checks the source stamp and sidecar and creates a neighbouring file with the whole descriptor.
+   No object changes. The file has its own UUID, preserved across Undo and Redo.
    Missing-source deletion also checks script fields in saved scenes, prefabs and the dirty edit scene.
    When a class is unavailable, a field holding a possible asset UUID is kept conservatively.
    With Play stopped and no import in progress, `asset.unload_unused` releases unheld payloads.

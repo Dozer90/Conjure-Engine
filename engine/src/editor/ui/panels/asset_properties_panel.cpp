@@ -16,6 +16,7 @@
 #include "conjure/assets/asset_database.h"
 #include "conjure/assets/asset_meta.h"
 #include "conjure/assets/asset_type_registry.h"
+#include "conjure/assets/asset_types.h"
 #include "conjure/core/assert.h"
 #include "conjure/core/clock.h"
 #include "conjure/core/jobs/job_system.h"
@@ -24,6 +25,7 @@
 #include "conjure/core/vfs/native_file_system.h"
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    #include "conjure/renderer/gltf_importer.h"
     #include "conjure/renderer/material_asset.h"
 #endif
 
@@ -429,6 +431,45 @@ namespace conjure::editor::ui {
     struct asset_properties_panel::state {
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
         material_properties paint = {};
+        assets::asset_id copied = {};
+        assets::asset_id listedModel = {};
+        assets::asset_id shownPart = {};
+        u64 listedRevision = 0;
+        std::vector<assets::asset_record> materials = {};
+
+        void model_materials(
+          kit::property_grid &grid,
+          const assets::asset_database &database,
+          assets::asset_id model
+        ) {
+            const auto revision = database.revision();
+            if (model != listedModel || revision != listedRevision) {
+                listedModel = model;
+                listedRevision = revision;
+                materials.clear();
+                for (auto &part : database.records()) {
+                    if (part.parentId == model &&
+                      part.type == assets::asset_type_traits<renderer::material_asset>::id()) {
+                        materials.push_back(std::move(part));
+                    }
+                }
+                std::ranges::sort(materials, {}, &assets::asset_record::subPath);
+            }
+            if (materials.empty()) {
+                return;
+            }
+            kit::property_section section(grid, "materials", {.title = "Materials"});
+            if (section.open()) {
+                for (const auto &part : materials) {
+                    const auto &name = part.displayName.empty() ? part.subPath : part.displayName;
+                    const kit::property_row row(section, part.subPath, {.label = name, .hint = part.subPath});
+                    if (kit::button("part_" + part.id.to_string(), {.label = "View Material"}, row.line(0))) {
+                        shownPart = part.id;
+                        id = part.id;
+                    }
+                }
+            }
+        }
 #endif
         assets::asset_id id = {};
         bool locked = false;
@@ -1018,12 +1059,27 @@ namespace conjure::editor::ui {
         const auto *database = context.asset_database();
         const auto file = database != nullptr ? database->find(shown()) : std::nullopt;
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
-        const bool material = file && file->importerId == renderer::MATERIAL_IMPORTER_ID;
+        const bool part = file && file->is_sub_asset() &&
+          file->type == assets::asset_type_traits<renderer::material_asset>::id();
+        const bool material = part || (file && file->importerId == renderer::MATERIAL_IMPORTER_ID);
+        if (data.copied != shown()) {
+            data.copied = {};
+        }
         if (!material) {
             data.paint.update(context, {});
         }
 #endif
         if (!file) {
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+            if (!data.shownPart.is_null() && data.shownPart == shown() && database &&
+              database->find(data.listedModel)) {
+                property_notice("The model no longer has that material.", kit::colour_token::WARNING);
+                if (kit::button("back_to_model", {.label = "Back to Model", .fill = true})) {
+                    show(data.listedModel, true);
+                }
+                return;
+            }
+#endif
             const auto missing = data.sources.find(shown());
             if (missing != data.sources.end() && !missing->second.failure.empty()) {
                 (void) property_problem(missing->second.failure, false, false);
@@ -1035,7 +1091,8 @@ namespace conjure::editor::ui {
         const auto messages = database->last_import(file->id);
         data.refresh(context, *database, *file, messages.attempt);
         const auto path = database->asset_path_of(file->id).value_or(file->relativePath);
-        const auto name = std::string_view(path).substr(path.rfind('/') + 1);
+        const auto name = file->is_sub_asset() && !file->displayName.empty() ?
+          std::string_view(file->displayName) : std::string_view(path).substr(path.rfind('/') + 1);
         const auto *type = database->types().find(file->type);
         const auto registered = type != nullptr ? std::string_view(type->name) :
           asset_type_of_importer(file->importerId);
@@ -1067,7 +1124,8 @@ namespace conjure::editor::ui {
         if (reason.empty()) {
             reason = "Reimport the file to see why it failed.";
         }
-        if (failed && property_problem(reason, file->payloadHash != 0) && data.queued.is_null()) {
+        if (failed && property_problem(reason, file->payloadHash != 0, !file->is_sub_asset()) &&
+          data.queued.is_null()) {
             data.queue(true);
         }
         if (database->is_import_deferred(file->id)) {
@@ -1076,11 +1134,42 @@ namespace conjure::editor::ui {
         for (const std::string &warning : messages.warnings) {
             property_notice(warning, kit::colour_token::WARNING);
         }
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        if (part) {
+            const kit::id_scope source(file->id.to_string());
+            if (kit::button("back_to_model", {.label = "Back to Model", .fill = true})) {
+                show(file->parentId, true);
+                return;
+            }
+            property_notice("This material comes from the model. Reimporting the model replaces it.",
+              kit::colour_token::MUTED);
+            const auto &mount = database->mounts()[file->mountIndex];
+            const bool local = !mount.readOnly && mount.fileSystem == &database->vfs();
+            const kit::disabled_scope disabled(!local || failed || !data.queued.is_null() ||
+              database->is_import_deferred(file->parentId) || !data.paint.can_copy(*file));
+            if (kit::button("copy_material", {.label = "Make a Copy to Change", .fill = true})) {
+                data.copied = data.paint.copy(context);
+                if (!data.copied.is_null()) {
+                    show(data.copied, true);
+                    return;
+                }
+            }
+        } else if (data.copied == file->id) {
+            property_notice("Copy created. Drag it to a material slot in the Inspector to use it.",
+              kit::colour_token::MUTED);
+        }
+#endif
         kit::property_grid grid("properties", {
           .pinColumn = false, .resizable = true, .persistScope = "asset_properties",
         });
         const bool compatible = pending == data.sources.end() || pending->second.importer == file->importerId;
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        if (!file->is_sub_asset() && file->importerId == renderer::GLTF_IMPORTER_ID) {
+            data.model_materials(grid, *database, file->id);
+            if (shown() != file->id) {
+                return;
+            }
+        }
         if (material && context.project() != nullptr) {
             const bool editable = !failed && property_editable(*database, *file) && data.queued.is_null() &&
               !database->is_import_deferred(file->id);
@@ -1092,6 +1181,9 @@ namespace conjure::editor::ui {
             }
             if (!data.paint.problem().empty()) {
                 property_notice(data.paint.problem(), kit::colour_token::WARNING);
+            }
+            if (part) {
+                return;
             }
         }
 #endif

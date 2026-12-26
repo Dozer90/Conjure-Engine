@@ -22,6 +22,10 @@
 #include "conjure/editor/undo_stack.h"
 #include "conjure/engine/engine_context.h"
 
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    #include "gltf_test_builder.h"
+#endif
+
 #include <algorithm>
 #include <array>
 #include <initializer_list>
@@ -470,6 +474,75 @@ TEST_SUITE("editor/ui/panels/asset_properties_panel") {
         CHECK(view.editor.context().undo().size() == steps + 1);
         (void) view.editor.ok("history.undo");
         CHECK(view.meta() == guard);
+    }
+
+    TEST_CASE("asset_properties_panel - model paint is read-only and opens its separate numbered copy") {
+        using testing::gltf_builder::gltf_test_builder;
+        properties_view view = {};
+        auto &context = view.editor.context();
+        auto &files = context.filesystem();
+        const auto &database = CONJURE_REQUIRE_NOT_NULL(context.asset_database());
+        gltf_test_builder builder = {};
+        const auto paint = builder.add_material({.name = "Blue", .metallic = 0.5f});
+        builder.add_node({.mesh = builder.add_mesh(gltf_test_builder::quad(1.0f, paint))});
+        const auto original = builder.build_embedded();
+        CONJURE_REQUIRE_OK(files.write_text_file("assets://lamp.gltf", original));
+        (void) view.editor.ok("asset.import", core::json::object({{"source", "lamp.gltf"}}));
+        const auto model = database.find_by_path("assets://lamp.gltf");
+        const auto part = database.find_by_path("assets://lamp.gltf#material/0");
+        REQUIRE(model.has_value());
+        REQUIRE(part.has_value());
+        (void) view.editor.ok("asset.create_material", core::json::object({{"path", "Blue"}}));
+        const auto first = database.find_by_path("assets://Blue.cmat");
+        REQUIRE(first.has_value());
+        CONJURE_REQUIRE_OK(files.write_text_file("assets://Blue 2.cmat.meta", "an orphan"));
+        CONJURE_REQUIRE_OK(files.write_text_file("assets://Blue 3.cmat", "a file"));
+        (void) view.editor.ok("history.clear");
+        view.panel.show(*model, true);
+        view.wait_for("Materials");
+        view.activate("part_" + part->to_string());
+        view.wait_for("Metal");
+        CHECK(view.panel.shown() == *part);
+        CHECK(view.shows("Make a Copy to Change"));
+        SUBCASE("a stale click cannot copy the old part after re-export") {
+            view.editor.log().allow_errors();
+            auto edited = core::json::document::parse(original);
+            CONJURE_REQUIRE_OK(edited);
+            REQUIRE(edited->set_pointer("/materials/0/pbrMetallicRoughness/metallicFactor", 0.75));
+            CONJURE_REQUIRE_OK(files.write_text_file("assets://lamp.gltf", edited->to_string()));
+            (void) view.editor.ok("asset.reimport", core::json::object({{"asset", "lamp.gltf"}}));
+            (void) view.editor.ok("history.clear");
+            view.activate("copy_material");
+            CHECK(view.panel.shown() == *part);
+            CHECK(context.undo().size() == 0);
+            CHECK_FALSE(files.exists("assets://Blue 4.cmat"));
+            return;
+        }
+        SUBCASE("the published values are disabled and copied into a new file") {
+            CHECK_FALSE(view.panel.stage(context, "scale", core::json::document::object()));
+        }
+        const auto point = view.drag_metal();
+        view.scope.set_mouse(point, false);
+        view.frame();
+        CHECK(context.undo().size() == 0);
+        CHECK(editor_test::read_text_file(view.editor.project_directory() / "assets/lamp.gltf") == original);
+        view.activate("back_to_model");
+        CHECK(view.panel.shown() == *model);
+        view.wait_for("Materials");
+        view.activate("part_" + part->to_string());
+        view.wait_for("Metal");
+        view.activate("copy_material");
+        view.wait_for("Metal");
+        const auto copy = database.find_by_path("assets://Blue 4.cmat");
+        REQUIRE(copy.has_value());
+        CHECK(view.panel.shown() == *copy);
+        CHECK(context.undo().size() == 1);
+        CHECK(database.find_by_path("assets://Blue.cmat") == first);
+        CHECK_FALSE(files.exists("assets://Blue 2.cmat"));
+        const auto folder = view.editor.project_directory() / "assets";
+        CHECK(editor_test::read_text_file(folder / "Blue 2.cmat.meta") == "an orphan");
+        CHECK(editor_test::read_text_file(folder / "Blue 3.cmat") == "a file");
+        CHECK(editor_test::read_text_file(folder / "lamp.gltf") == original);
     }
 
     TEST_CASE("asset_properties_panel - a failed material shows its last good fields disabled") {

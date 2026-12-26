@@ -57,6 +57,8 @@ namespace conjure::editor::ui {
               bool editable
             );
             [[nodiscard]] assets::asset_id take_fix();
+            [[nodiscard]] bool can_copy(const assets::asset_record &part) const;
+            [[nodiscard]] assets::asset_id copy(editor_context &context);
             void fix(editor_context &context, const import_changes &changes, assets::asset_id texture);
             [[nodiscard]] const std::string &problem() const noexcept {
                 return mProblem;

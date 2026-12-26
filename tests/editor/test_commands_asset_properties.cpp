@@ -16,6 +16,7 @@
 #include "conjure/core/jobs/job_system.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/json/value.h"
+#include "conjure/core/math.h"
 #include "conjure/core/uuid.h"
 #include "conjure/core/vfs/file_system.h"
 #include "conjure/core/vfs/memory_file_system.h"
@@ -23,6 +24,11 @@
 #include "conjure/editor/editor_error.h"
 #include "conjure/editor/undo_stack.h"
 #include "conjure/engine/engine_context.h"
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    #include "conjure/renderer/material_asset.h"
+    #include "gltf_test_builder.h"
+#endif
 
 #include <atomic>
 #include <filesystem>
@@ -363,6 +369,100 @@ TEST_SUITE("editor/commands_asset_properties") {
 #endif
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("asset.create_material - a model copy keeps the full descriptor and its own identity") {
+        using testing::gltf_builder::gltf_test_builder;
+        editor_test::headless_editor editor = {};
+        auto &context = editor.context();
+        auto &files = context.filesystem();
+        const auto &database = CONJURE_REQUIRE_NOT_NULL(context.asset_database());
+        gltf_test_builder builder = {};
+        const auto texture = builder.add_solid_texture(2, 2, 90, 40, 12);
+        const auto paint = builder.add_material({
+          .name = "Paint", .metallic = 0.75f, .baseColourTexture = texture, .normalTexture = texture,
+          .emissive = math::vec3(0.25f), .alphaMode = "MASK", .alphaCutoff = 0.4f, .doubleSided = true
+        });
+        builder.add_node({.mesh = builder.add_mesh(gltf_test_builder::quad(1.0f, paint))});
+        auto source = core::json::document::parse(builder.build_embedded());
+        CONJURE_REQUIRE_OK(source);
+        REQUIRE(source->set_pointer("/materials/0/pbrMetallicRoughness/baseColorTexture/texCoord", 1));
+        REQUIRE(source->set_pointer("/materials/0/normalTexture/scale", 0.6));
+        const auto original = source->to_string();
+        CONJURE_REQUIRE_OK(files.write_text_file("assets://vase.gltf", original));
+        (void) editor.ok("asset.import", core::json::object({{"source", "vase.gltf"}}));
+        const auto id = database.find_by_path("assets://vase.gltf#material/0");
+        REQUIRE(id.has_value());
+        const auto part = database.find(*id);
+        REQUIRE(part.has_value());
+        auto copy = core::json::object({
+          {"uuid", id->to_string()}, {"parent", part->parentId.to_string()},
+          {"model", "assets://vase.gltf"}, {"payload", std::to_string(part->payloadHash)}
+        });
+        const auto folder = editor.project_directory() / "assets";
+        const auto meta = editor_test::read_text_file(folder / "vase.gltf.meta");
+        const auto entity = editor.create_entity("Vase");
+        (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({entity})}}));
+        (void) editor.ok("history.clear");
+        bool refused = true;
+        SUBCASE("copy then undo and redo") {
+            refused = false;
+        }
+        SUBCASE("different parent") {
+            copy.set("parent", id->to_string());
+        }
+        SUBCASE("source replaced before the watcher saw it") {
+            CONJURE_REQUIRE_OK(files.write_text_file("assets://vase.gltf", original + " "));
+        }
+        SUBCASE("different sub-asset in metadata") {
+            auto edited = assets::parse_asset_meta(meta);
+            CONJURE_REQUIRE_OK(edited);
+            for (auto &entry : edited->subAssets) {
+                if (entry.id == *id) {
+                    entry.id = core::uuid::generate();
+                }
+            }
+            CONJURE_REQUIRE_OK(assets::write_asset_meta(files, "assets://vase.gltf.meta", *edited));
+        }
+        SUBCASE("re-exported part still has the same UUID") {
+            REQUIRE(source->set_pointer("/materials/0/alphaCutoff", 0.7));
+            CONJURE_REQUIRE_OK(files.write_text_file("assets://vase.gltf", source->to_string()));
+            (void) editor.ok("asset.reimport", core::json::object({{"asset", "vase.gltf"}}));
+            REQUIRE(database.find_by_path("assets://vase.gltf#material/0") == id);
+            (void) editor.ok("history.clear");
+        }
+        const auto args = core::json::object({{"path", "Ink.cmat"}, {"copyFrom", copy}});
+        if (refused) {
+            editor.log().allow_errors();
+            CHECK_FALSE(editor.send("asset.create_material", args).ok);
+            CHECK_FALSE(files.exists("assets://Ink.cmat"));
+            CHECK_FALSE(files.exists("assets://Ink.cmat.meta"));
+            CHECK(context.undo().size() == 0);
+            return;
+        }
+        const auto made = editor.ok("asset.create_material", args);
+        const auto newId = core::uuid::parse(made.root()["uuid"].as_string());
+        REQUIRE(newId.has_value());
+        CHECK(newId != id);
+        CHECK(context.undo().size() == 1);
+        const auto &cache = CONJURE_REQUIRE_NOT_NULL(database.cache());
+        const auto blob = cache.read(*id);
+        CONJURE_REQUIRE_OK(blob);
+        const auto material = renderer::material_asset::parse_blob(blob->payload);
+        CONJURE_REQUIRE_OK(material);
+        REQUIRE(material->texture_flags() != 0);
+        REQUIRE(material->desc().textureUvSets[0] == 1);
+        const renderer::material_asset expected(material->desc(), "Ink");
+        CHECK(editor_test::read_text_file(folder / "Ink.cmat") == expected.to_json());
+        CHECK(editor.ok("selection.get").root()["primary"].as_string() == entity);
+        (void) editor.ok("history.undo");
+        CHECK_FALSE(files.exists("assets://Ink.cmat"));
+        CHECK_FALSE(files.exists("assets://Ink.cmat.meta"));
+        (void) editor.ok("history.redo");
+        CHECK(database.find_by_path("assets://Ink.cmat") == newId);
+        CHECK(editor_test::read_text_file(folder / "Ink.cmat") == expected.to_json());
+        CHECK(editor_test::read_text_file(folder / "vase.gltf") == original);
+        CHECK(editor_test::read_text_file(folder / "vase.gltf.meta") == meta);
+    }
+
     TEST_CASE("asset.set - guarded paint edits splice one value and replay exact bytes") {
         editor_test::headless_editor editor = {};
         auto &files = editor.context().filesystem();

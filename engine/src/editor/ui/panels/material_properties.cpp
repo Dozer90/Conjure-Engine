@@ -20,7 +20,9 @@
 #include "conjure/core/json/value.h"
 #include "conjure/core/result.h"
 #include "conjure/core/uuid.h"
+#include "conjure/core/vfs/file_system.h"
 #include "conjure/core/vfs/native_file_system.h"
+#include "conjure/core/vfs/path_utils.h"
 #include "conjure/editor/kit/kit.h"
 #include "conjure/editor/play_controller.h"
 #include "conjure/editor/ui/property_drawer.h"
@@ -105,7 +107,11 @@ namespace conjure::editor::ui {
                 const auto asset = renderer::material_asset::parse_blob(blob->payload);
                 if (asset.has_value()) {
                     answer.fields = material_fields(*asset);
+                } else {
+                    answer.problem = "The saved material cannot be read. Reimport the source.";
                 }
+            } else if (file.is_sub_asset()) {
+                answer.problem = "The model material is unavailable. Reimport the model.";
             }
         }
 
@@ -567,6 +573,48 @@ namespace conjure::editor::ui {
         }
         const auto text = waiting || !local ? hint : "This texture uses sRGB. This map needs linear data.";
         section.note(text, kit::colour_token::WARNING);
+    }
+
+    bool material_properties::can_copy(const assets::asset_record &part) const {
+        return part.is_sub_asset() && part.id == mFile.id && part.parentId == mFile.parentId &&
+          part.payloadHash == mFile.payloadHash && part.relativePath == mFile.relativePath && mRead &&
+          !mPending && mRead->fields.root().is_object();
+    }
+
+    assets::asset_id material_properties::copy(editor_context &context) {
+        const auto &database = *context.asset_database();
+        const auto model = database.asset_path_of(mFile.parentId);
+        if (!model) {
+            mProblem = "The model is no longer available.";
+            return {};
+        }
+        // The label came from a foreign file. Use it only as a single portable filename.
+        const auto &name = mFile.displayName;
+        const auto stem = !name.empty() && name.size() <= 180 && name.find('#') == std::string::npos &&
+          core::vfs::path_utils::is_portable_name(name) ? std::string_view(name) : std::string_view("Material");
+        const auto folder = model->substr(0, model->rfind('/') + 1);
+        auto &files = context.filesystem();
+        for (u32 index = 1; index <= 1000; ++index) {
+            const auto suffix = index == 1 ? std::string() : std::format(" {}", index);
+            const auto path = std::format("{}{}{}.cmat", folder, stem, suffix);
+            if (database.find_by_path(path) || files.exists(path) || files.exists(assets::meta_path_of(path))) {
+                continue;
+            }
+            const auto from = core::json::object({
+              {"uuid", mFile.id.to_string()}, {"parent", mFile.parentId.to_string()},
+              {"model", *model}, {"payload", std::to_string(mFile.payloadHash)}
+            });
+            auto result = support::run_command(context, "asset.create_material", core::json::object({
+              {"path", path}, {"copyFrom", from}
+            }));
+            if (!result.has_value()) {
+                mProblem = result.get_error().message();
+                return {};
+            }
+            return core::uuid::parse(result->root()["uuid"].as_string()).value_or(assets::asset_id{});
+        }
+        mProblem = "No free name for a material copy beside this model.";
+        return {};
     }
 
     assets::asset_id material_properties::take_fix() {

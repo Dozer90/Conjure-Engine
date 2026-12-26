@@ -11,12 +11,14 @@
 #include "editor/core/import_help.h"
 #include "editor/core/script_source.h"
 
+#include "conjure/assets/asset_cache.h"
 #include "conjure/assets/asset_database.h"
 #include "conjure/assets/asset_importer.h"
 #include "conjure/assets/asset_manager.h"
 #include "conjure/assets/asset_meta.h"
 #include "conjure/assets/asset_ref.h"
 #include "conjure/assets/asset_type_registry.h"
+#include "conjure/assets/asset_types.h"
 #include "conjure/assets/assets_error.h"
 #include "conjure/core/error.h"
 #include "conjure/core/hash.h"
@@ -3989,6 +3991,52 @@ namespace conjure::editor::support {
             return outcome;
         }
 
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        // The user saw a particular cooked part. Never substitute a part of a later export with the same name.
+        [[nodiscard]] core::result<renderer::material_desc> copy_model_material(
+          const assets::asset_database &database,
+          const core::json::value &copy,
+          std::string_view destination
+        ) {
+            const auto id = core::uuid::parse(copy["uuid"].as_string());
+            const auto parent = core::uuid::parse(copy["parent"].as_string());
+            const auto model = copy["model"].as_string();
+            if (!id || !parent || model.empty() || copy["payload"].as_string().empty() ||
+              core::vfs::path_utils::parent(model) != core::vfs::path_utils::parent(destination)) {
+                return invalid_args("args.copyFrom: specify a model, parent, part, and payload beside the new file");
+            }
+            const auto part = database.find(*id);
+            const auto owner = database.find(*parent);
+            const auto *cache = database.cache();
+            if (!part || !owner || !part->is_sub_asset() || part->parentId != *parent ||
+              part->type != assets::asset_type_traits<renderer::material_asset>::id() || owner->is_sub_asset() ||
+              owner->importerId != renderer::GLTF_IMPORTER_ID || database.asset_path_of(*parent) != model ||
+              owner->status != assets::asset_record_status::OK || part->status != assets::asset_record_status::OK ||
+              database.is_import_deferred(*parent) || cache == nullptr) {
+                return invalid_args("The model or its material is unavailable. Choose the material again.");
+            }
+            const auto file = database.file_path_of(*parent);
+            const auto meta = database.read_meta(*parent);
+            const auto *entry = meta.has_value() ? meta->find_sub_asset(part->subPath) : nullptr;
+            if (!file || !entry || entry->id != *id || meta->id != *parent || meta->importerId != owner->importerId) {
+                return invalid_args("The model's metadata changed. Reimport it before making a copy.");
+            }
+            const auto stat = database.mounts()[owner->mountIndex].fileSystem->stat(*file);
+            if (!stat.has_value() || stat->size != owner->sourceSize ||
+              static_cast<i64>(stat->writeTimeNanoseconds) != owner->sourceWriteTime) {
+                return invalid_args("The model file changed. Reimport it before making a copy.");
+            }
+            const auto blob = cache->read(*id);
+            if (!blob.has_value() || blob->header.id != *id || blob->header.type != part->type ||
+              blob->header.payloadHash != part->payloadHash ||
+              copy["payload"].as_string() != std::to_string(part->payloadHash)) {
+                return invalid_args("The material has changed or is unavailable. Choose it again.");
+            }
+            CONJURE_TRY_ASSIGN(const auto material, renderer::material_asset::parse_blob(blob->payload));
+            return material.desc();
+        }
+#endif
+
         core::result<command_outcome> asset_create_material(command_invocation &invocation) {
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
             editor_context &context = invocation.context;
@@ -4042,6 +4090,12 @@ namespace conjure::editor::support {
                     );
                     desc.textures[static_cast<usize>(slot)] = assets::asset_ref<renderer::texture_asset>(texture);
                 }
+            }
+            if (invocation.args.contains("copyFrom")) {
+                if (invocation.args.size() != 2) {
+                    return invalid_args("Give path and copyFrom alone when copying a material.");
+                }
+                CONJURE_TRY_ASSIGN(desc, copy_model_material(*database, invocation.args["copyFrom"], path));
             }
             const renderer::material_asset material(desc, std::string(core::vfs::path_utils::stem(path)));
             const std::string text = material.to_json();
@@ -5743,8 +5797,10 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "asset.create_material",
-            "Writes a .cmat material with the given factors and texture references and imports it.",
+            "Writes and imports a .cmat from factors and textures, or copies a model material beside its source.",
             R"({"type":"object","properties":{"path":{"type":"string"},)"
+            R"("copyFrom":{"type":"object","properties":{"uuid":{"type":"string"},"parent":{"type":"string"},)"
+            R"("model":{"type":"string"},"payload":{"type":"string"}},"required":["uuid","parent","model","payload"]},)"
             R"("baseColor":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":4},)"
             R"("metallic":{"type":"number","minimum":0,"maximum":1},"roughness":{"type":"number","minimum":0,)"
             R"("maximum":1},)"
