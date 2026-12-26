@@ -500,11 +500,12 @@ namespace conjure::editor::kit {
             {"dragStarted", "The tile whose drag began."},
         }};
 
-        constexpr std::array<prop_desc, 4> LOG_LINE_PROPS = {{
+        constexpr std::array<prop_desc, 5> LOG_LINE_PROPS = {{
             {"time", STRING, "", {}, BOUND, "The time it was logged at (\"12:02:41.118\")."},
             {"category", STRING, "", {}, BOUND, "Its category."},
             {"message", STRING, "", {}, BOUND, "Its message, cut with an ellipsis."},
             {"level", ENUM, "info", LOG_LEVELS, BOUND, "Its level, which colours the line."},
+            {"pressable", BOOL, "false", {}, FIXED, "It shows that it is under the pointer, and tells of a click."},
         }};
 
         constexpr std::array<prop_desc, 4> HISTORY_ENTRY_PROPS = {{

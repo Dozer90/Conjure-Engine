@@ -1217,7 +1217,7 @@ namespace conjure::editor {
             const std::string &name = section(hash, {}).name;
             const std::string_view object = mContext->scene().name_of(lost.first).view();
             const std::string others = lost.objects == 1 ? "" :
-              std::format(" and {} more", counted(lost.objects - 1, "object", "objects"));
+              std::format(" and {} more {}", lost.objects - 1, lost.objects == 2 ? "object" : "objects");
             CONJURE_LOG_WARN(
               LOG_EDITOR,
               "Missing Script: {} on '{}'{}. No script in {}/ declares this class. "
