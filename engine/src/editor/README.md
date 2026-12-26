@@ -126,15 +126,18 @@ ui/panels/             one file per panel; toolbar_panel is the fixed strip unde
    `asset.delete_folder` moves an entire project asset folder to one F756 slot. Preview counts ordinary
    files separately from sidecars. References to a missing source, a part or a linked asset still count
    even when no source bytes travel. A registered file link has only its asset row. Confirmation and Redo
-   compare the sorted entry metadata and uses. Links move without their targets. An open scene or
+   compare sorted names, kinds, sizes and uses. Only confirmation compares file write times.
+   A missing source in use sets `missingInUse`. Links move without their targets. An open scene or
    pending import settings in Properties block removal of their parent folders. The tree, List and
    Tiles send the same preview on Del or Delete. The dry command writes nothing. Before offering Undo
    and again on first execution, the editor checks that it can create and remove an empty directory
    in the actual Undo session. A later refusal never upgrades a reversible choice
    to permanent removal. An unused empty folder with Undo available goes immediately. The one question
    for a nonempty folder names uses and warns about Missing Script. The panel opens the parent if
-   the open folder goes. Undo needs a free name and restores the records without scanning or importing. When Undo
-   cannot keep the folder, permanent deletion needs explicit consent. It first stages the entire tree
+   the open folder goes. Undo waits for a free name and recreates missing parent folders, refusing
+   links along the route. It restores records directly. A watcher can then reimport a model whose
+   side files came back. A separate assets root or a refusal by the Undo store requires explicit
+   consent for permanent deletion. That path first stages the entire tree
    beside its old name. A partial cleanup names the remaining folder for removal at the next start.
 
    If its source is gone, `asset.delete` can forget a record and any surviving sidecar. References in
