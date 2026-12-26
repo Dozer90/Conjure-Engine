@@ -38,6 +38,10 @@ namespace {
             core::small_vector<JPH::BodyID, 257> mRiders = {};
 
         public:
+            [[nodiscard]] bool is_rider(const JPH::BodyID &id) const noexcept {
+                return std::find(mRiders.begin(), mRiders.end(), id) != mRiders.end();
+            }
+
             void remember(const body_record &row, const JPH::PhysicsSystem &system) {
                 // The virtual contacts include predictions. Check Jolt's last pair cache for an actual
                 // inner-body contact and resolve the full id against this push's bodies and masses.
@@ -47,7 +51,8 @@ namespace {
                         continue;
                     }
                     const JPH::Body *body = system.GetBodyLockInterfaceNoLock().TryGetBody(contact.mBodyB);
-                    if (body != nullptr && row.can_carry(*body, -contact.mContactNormal)
+                    // A body with several colliders can touch at more than one of them and still rides once.
+                    if (body != nullptr && !is_rider(contact.mBodyB) && row.can_carry(*body, -contact.mContactNormal)
                       && system.WereBodiesInContact(row.bodyId, contact.mBodyB)) {
                         mRiders.push_back(contact.mBodyB);
                     }
@@ -58,12 +63,50 @@ namespace {
                 return mRiders.empty();
             }
 
+            /// <summary>
+            /// The character walked at 'before' in the last step and at 'now' in this one: gives the riders the
+            /// change as a whole. Friction at the one point where they touch the round head would tip them over
+            /// as soon as the character speeds up or slows down. Their damping counts from the head they ride,
+            /// so what it takes from the walking speed comes back too. A change that friction could not hold in
+            /// 'seconds' is left to the contact: the body slides or tips.
+            /// </summary>
+            void carry(
+              const body_record &row,
+              JPH::PhysicsSystem &system,
+              JPH::Vec3Arg before,
+              JPH::Vec3Arg now,
+              f32 seconds
+            ) const {
+                if (mRiders.empty() || (before.IsNearZero() && now.IsNearZero())) {
+                    return;
+                }
+                const f32 weightSpeed = system.GetGravity().Length() * seconds;
+                const JPH::BodyLockInterface &bodies = system.GetBodyLockInterfaceNoLock();
+                const JPH::Body *head = bodies.TryGetBody(row.bodyId);
+                if (head == nullptr) {
+                    return;
+                }
+                for (const JPH::BodyID &id : mRiders) {
+                    const JPH::Body *rider = bodies.TryGetBody(id);
+                    if (rider == nullptr) {
+                        continue;
+                    }
+                    const JPH::SubShapeID whole = {};
+                    const f32 friction = system.GetCombineFriction()(*head, whole, *rider, whole);
+                    const f32 damping = rider->GetMotionProperties()->GetLinearDamping();
+                    const JPH::Vec3 change = now - before + now * (damping * seconds);
+                    if (change.Length() <= friction * weightSpeed) {
+                        system.GetBodyInterfaceNoLock().AddLinearVelocity(id, change);
+                    }
+                }
+            }
+
             bool OnContactValidate(
               const JPH::CharacterVirtual *,
               const JPH::BodyID &id,
               const JPH::SubShapeID &
             ) override {
-                return std::find(mRiders.begin(), mRiders.end(), id) == mRiders.end();
+                return !is_rider(id);
             }
     };
 
@@ -80,6 +123,15 @@ namespace {
         return JPH::RefConst<JPH::Shape>(
           JPH::RotatedTranslatedShapeSettings(lift, JPH::Quat::sIdentity(), capsule.GetPtr()).Create().Get()
         );
+    }
+
+    /// <summary>
+    /// Puts the solid capsule where the character would have it with its feet at 'feet': above them by the
+    /// character's padding, as Jolt does.
+    /// </summary>
+    void place_inner_body(JPH::PhysicsSystem &system, const body_record &row, JPH::RVec3Arg feet) {
+        const JPH::Vec3 lift = row.character->GetCharacterPadding() * row.character->GetUp();
+        system.GetBodyInterfaceNoLock().SetPosition(row.bodyId, feet + lift, JPH::EActivation::DontActivate);
     }
 
     [[nodiscard]] ground_state to_ground_state(JPH::CharacterBase::EGroundState state) noexcept {
@@ -249,6 +301,7 @@ void physics_world::state::step_characters(f32 fixedDeltaTime) {
             if (!row.hasDesiredVelocity) {
                 row.stepVelocity = math::vec3(0.0f);
             }
+            row.walkedVelocity = math::vec3(0.0f);
             continue;
         }
         JPH::CharacterVirtual &character = *row.character;
@@ -334,7 +387,28 @@ void physics_world::state::step_characters(f32 fixedDeltaTime) {
         // Friction follows the motion actually achieved, including what the ground contributed.
         // A character pressing into a wall must not drive a crate forward while standing still.
         const JPH::Vec3 moved = JPH::Vec3(character.GetPosition() - start);
-        row.stepVelocity = jolt::from_jolt((moved - up * moved.Dot(up)) / fixedDeltaTime);
+        const JPH::Vec3 along = moved - up * moved.Dot(up);
+        const JPH::Vec3 walked = along / fixedDeltaTime;
+        riders.carry(row, *physicsSystem, jolt::to_jolt(row.walkedVelocity), walked, fixedDeltaTime);
+        row.walkedVelocity = jolt::from_jolt(walked);
+        row.stepVelocity = row.walkedVelocity;
+        // The character has made its move, and what it carries makes the same move during the Jolt step. Until
+        // then the inner body waits under the load: one step ahead, the round head would tip it over backwards.
+        if (!riders.empty() && !along.IsNearZero()) {
+            place_inner_body(*physicsSystem, row, character.GetPosition() - along);
+            row.trailsLoad = true;
+        }
+    }
+}
+
+void physics_world::state::settle_trailing_characters() {
+    for (const u32 rowIndex : characterRows) {
+        body_record &row = records[rowIndex];
+        if (!row.trailsLoad) {
+            continue;
+        }
+        row.trailsLoad = false;
+        place_inner_body(*physicsSystem, row, row.character->GetPosition());
     }
 }
 

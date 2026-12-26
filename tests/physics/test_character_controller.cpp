@@ -545,6 +545,40 @@ TEST_SUITE("physics/character_controller") {
         });
     }
 
+    TEST_CASE("regression - #359 a crate that touches the head with two colliders is carried once") {
+        core::jobs::job_system jobs = {};
+        physics_fixture fixture(jobs);
+        // The ball inside the crate touches the head at the same point as the crate's floor.
+        const head_load load = rest_on_head(fixture, 0.5f);
+        physics::sphere_collider ball = {};
+        ball.radius = load.half;
+        CONJURE_REQUIRE_OK(fixture.world.add<physics::sphere_collider>(load.crate, ball));
+        fixture.run_steps(30);
+        REQUIRE(still_on_head(fixture, load));
+        for (u32 step = 1; step <= 120; ++step) {
+            CAPTURE(step);
+            const f32 speed = 2.0f * STEP * static_cast<f32>(step);
+            drive(fixture, load.character, math::vec3(speed, 0.0f, 0.0f), 1);
+            const f32 lag = fixture.position_of(load.crate).x - fixture.position_of(load.character).x;
+            REQUIRE(std::abs(lag) < 0.02f);
+        }
+        CHECK(still_on_head(fixture, load));
+    }
+
+    TEST_CASE("regression - #359 a character that slows down gradually keeps its crate") {
+        core::jobs::job_system jobs = {};
+        physics_fixture fixture(jobs);
+        const head_load load = rest_on_head(fixture, 0.2f);
+        for (u32 step = 1; step <= 240; ++step) {
+            const f32 pace = 2.0f * STEP * static_cast<f32>(step <= 120 ? step : 240 - step);
+            drive(fixture, load.character, math::vec3(pace, 0.0f, 0.0f), 1);
+        }
+        CHECK(std::abs(controller_of(fixture, load.character).velocity.x) < 0.01f);
+        CHECK(still_on_head(fixture, load));
+        const f32 offset = fixture.position_of(load.crate).x - fixture.position_of(load.character).x;
+        CHECK(std::abs(offset) < 0.05f);
+    }
+
     TEST_CASE("regression - #359 a crate stays still and awake on a standing character") {
         core::jobs::job_system jobs = {};
         physics_fixture fixture(jobs);

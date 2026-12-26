@@ -550,6 +550,11 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
   duration in the consumed `stepVelocity` slot. While the Jolt jobs run the listener reads the rows
   without changing them. On both new and continuing contacts it gives friction the relative surface
   velocity (body 2 minus body 1), so a crate can slide off. The capsule itself has already moved.
+  Friction at the one point where a load touches the round head would tip it as soon as the character
+  speeds up. `rider_filter::carry` therefore gives a rider the character's change of horizontal speed as a
+  whole, plus what the rider's own damping takes from that speed, as long as friction could hold that change
+  for a step. A harder start is left to the contact, where the load slides or tips. The inner body waits one
+  horizontal step behind, under the load, until the Jolt step is over (`settle_trailing_characters`).
   A resting crate stays awake with the character. Destruction, switching off, teleporting, moving or
   tipping through the transform, and a change of capsule or layer note the old support for the wake
   pass above. This resets the crate's sleep timer so it can fall.
