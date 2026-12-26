@@ -702,7 +702,8 @@ core::result<void> conjure::ecs::write_archive_json(const entity_archive &archiv
 
 core::result<entity_archive> conjure::ecs::read_archive_json(
   const core::json::value &in,
-  const component_registry &registry
+  const component_registry &registry,
+  archive_source source
 ) {
     if (!in.is_object()) {
         return core::make_error(ecs_error::SERIALIZATION_FAILED, "archive root must be an object");
@@ -713,7 +714,7 @@ core::result<entity_archive> conjure::ecs::read_archive_json(
     }
 
     const read_mode_scope archiveRead(false);
-    entity_archive archive(registry);
+    entity_archive archive(registry, source);
     const component_info &unresolvedInfo = registry.info(component_id{0});
     usize entityIndex = 0;
     for (const core::json::value entityValue : entities) {

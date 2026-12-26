@@ -100,11 +100,12 @@ namespace conjure::scene {
             /// <summary>
             /// Like parse_document for the prefab format; BAD_FORMAT for an empty archive,
             /// PREFAB_MULTIPLE_ROOTS unless entry 0 is the only entry without a parent, DUPLICATE_GUID when
-            /// two entries share a guid.
+            /// two entries share a guid. Only an in-session subtree restore uses SESSION to keep outside links.
             /// </summary>
             [[nodiscard]] static core::result<prefab_document> parse_prefab(
               const core::json::value &in,
-              const ecs::component_registry &registry
+              const ecs::component_registry &registry,
+              ecs::archive_source source = ecs::archive_source::PERSISTED
             );
 
             /// <summary>
@@ -147,7 +148,8 @@ namespace conjure::scene {
             );
 
             /// <summary>
-            /// Writes a subtree in the prefab format (the root keeps its name).
+            /// Writes a subtree in the prefab format for a same-session restore, keeping outside script links.
+            /// Use prefab::build_document and write_prefab for a file.
             /// </summary>
             [[nodiscard]] static core::result<void> save_subtree(
               const scene &source,

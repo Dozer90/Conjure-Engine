@@ -196,11 +196,13 @@ namespace conjure::ecs {
     /// in an unresolved_components component (one INFO log each). A "<name>:off" key without its component, or
     /// for a type that cannot be switched off, is dropped with a WARN log. Malformed component JSON fails the whole
     /// load with SERIALIZATION_FAILED and an "<entity index>/<component>/<field>" path; an entity
-    /// reference outside the archive fails with ARCHIVE_CORRUPT.
+    /// reference outside the archive fails with ARCHIVE_CORRUPT. Pass PERSISTED for a file or cached
+    /// payload so a serializer cannot bind a saved session id to a new entity when instantiated.
     /// </summary>
     [[nodiscard]] CONJURE_API core::result<entity_archive> read_archive_json(
       const core::json::value &in,
-      const component_registry &registry
+      const component_registry &registry,
+      archive_source source = archive_source::SESSION
     );
 
     /// <summary>

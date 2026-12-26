@@ -1580,7 +1580,7 @@ void script_runtime::remap_set_entities(u32 handle, const ecs::entity_remap &map
         return;
     }
     const auto remap = [&map](ecs::entity value) -> ecs::entity {
-        return map.remap(value);
+        return map.remap_reference(value);
     };
     for (script_entry &entryValue : set->entries) {
         if (!remap_entry_entities(entryValue, remap) || !entryValue.is_live()) {
