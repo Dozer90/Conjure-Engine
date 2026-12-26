@@ -8,6 +8,7 @@
     #include "conjure/core/clock.h"
     #include "conjure/core/error.h"
     #include "conjure/core/jobs/job_system.h"
+    #include "conjure/core/jobs/main_thread.h"
     #include "conjure/renderer/imgui_renderer.h"
     #include "conjure/renderer/renderer.h"
     #include "conjure/renderer/renderer_error.h"
@@ -49,6 +50,10 @@ namespace conjure::editor::ui {
           u64 payloadHash,
           u32 side
         ) {
+            // Even LOW jobs can run inline if the queue is full, or when draining it on the main thread.
+            if (core::jobs::is_main_thread()) {
+                return core::make_error(core::error_code::INVALID_STATE, "a picture needs a worker");
+            }
             cooked_file cooked = {};
             CONJURE_TRY_ASSIGN(cooked, open_cooked_file(place, id, payloadHash));
             renderer::texture_asset picture = {};
@@ -85,14 +90,19 @@ namespace conjure::editor::ui {
     struct asset_pictures::reads {};
 #endif
 
-    assets::asset_id asset_pictures::picture_id(const assets::asset_id &id) noexcept {
-        constexpr u64 HIGH = 0x7069637475726521ull;
+    assets::asset_id asset_pictures::picture_id(const assets::asset_id &id, bool properties) noexcept {
+        constexpr u64 TILE_HIGH = 0x7069637475726521ull;
+        constexpr u64 PROPERTIES_HIGH = 0x70726f7065727479ull;
         constexpr u64 LOW = 0x9e3779b97f4a7c15ull;
-        return assets::asset_id(id.high() ^ HIGH, id.low() ^ LOW);
+        return assets::asset_id(id.high() ^ (properties ? PROPERTIES_HIGH : TILE_HIGH), id.low() ^ LOW);
     }
 
     asset_pictures::asset_pictures() :
-        mReads(std::make_shared<reads>()) {}
+        asset_pictures(false) {}
+
+    asset_pictures::asset_pictures(bool properties) :
+        mReads(std::make_shared<reads>()),
+        mProperties(properties) {}
 
     // The textures stay with the renderer, which may be gone by now: a panel goes with its layer.
     asset_pictures::~asset_pictures() = default;
@@ -135,7 +145,7 @@ namespace conjure::editor::ui {
             return 0;
         }
         picture &entry = mPictures[id];
-        if (entry.imguiTexture != 0 && context.renderer()->find_texture(picture_id(id)) != entry.texture) {
+        if (entry.imguiTexture != 0 && context.renderer()->find_texture(picture_id(id, mProperties)) != entry.texture) {
             // A new renderer at the old one's address: it never had this picture.
             mBytes -= entry.bytes;
             entry = picture{};
@@ -254,7 +264,7 @@ namespace conjure::editor::ui {
                 bytes += level.pixels.size();
             }
             // Under the id it has already when it was imported again: the renderer replaces the picture.
-            entry.texture = instance->upload_texture(picture_id(read.id), *read.texture);
+            entry.texture = instance->upload_texture(picture_id(read.id, mProperties), *read.texture);
             if (!entry.texture.is_valid()) {
                 continue;
             }

@@ -15,6 +15,7 @@
 #include "conjure/editor/protocol/protocol_server.h"
 #include "conjure/editor/selection_set.h"
 #include "conjure/editor/ui/panels/asset_browser_panel.h"
+#include "conjure/editor/ui/panels/asset_properties_panel.h"
 #include "conjure/editor/ui/panels/game_panel.h"
 #include "conjure/editor/ui/panels/theme_editor_panel.h"
 #include "conjure/editor/ui/panels/viewport_panel.h"
@@ -606,6 +607,15 @@ namespace conjure::editor::ui {
         asset_browser_panel *assets = dynamic_cast<asset_browser_panel *>(found);
         if (assets == nullptr) {
             return;
+        }
+        if (const auto request = assets->take_properties_request(); request.has_value()) {
+            constexpr std::string_view NAME = asset_properties_panel::REGISTRY_NAME;
+            const auto id = core::uuid::parse(request->uuid);
+            if (id && (!request->open || bring_forward(NAME))) {
+                if (auto *panel = dynamic_cast<asset_properties_panel *>(find_panel(NAME)); panel != nullptr) {
+                    panel->show(*id, request->open);
+                }
+            }
         }
         const std::optional<std::string> scene = assets->take_open_scene_request();
         if (!scene.has_value()) {
