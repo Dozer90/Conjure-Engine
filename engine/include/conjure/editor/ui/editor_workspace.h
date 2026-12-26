@@ -54,15 +54,15 @@
 // first draw whose display is not degenerate; until then nothing is saved. Window > Reset layout and
 // editor.layout.reset rebuild that default.
 //
-// The global shortcuts (Ctrl+Z, Ctrl+Y, Ctrl+S, Ctrl+D, F, F5, Shift+F5) wait while any modal dialog is up.
-// Duplicate and Focus also wait during text input. Ctrl+Z and Edit > Undo in Properties take the displayed file's waiting
-// edits first. What stops a running project.export (opening or creating a project, Quit, closing the window) asks
-// about that first: "An export is running. Stop it?", then about unapplied import settings. Those actions, opening
-// a scene and New scene ask about unsaved scene changes before going on
-// (Save, Discard, Cancel): "The scene '<path>' has unsaved changes. Do you wish to save before <action>?", where
-// <action> names what asked ("quitting", "loading the new scene", "creating a new scene", "opening another project",
-// "creating a new project"). Every action goes through the command dispatcher as the UI client (client 0); only UI
-// state (which panels are open, the layout, the gizmo tools) is written directly. Main thread only.
+// The global shortcuts (Ctrl+Z, Ctrl+Y, Ctrl+S, Ctrl+D, F, F5, Shift+F5) wait while any modal dialog is up. Duplicate
+// and Focus also wait during text input. Ctrl+Z and Edit > Undo in Properties take the displayed file's waiting edits
+// first. What stops a running project.export (opening or creating a project, Quit, closing the window) asks about that
+// first: "An export is running. Stop it?", then about unapplied import settings. Those actions, opening a scene and
+// New scene ask about unsaved scene changes before going on (Save, Discard, Cancel): "The scene '<path>' has unsaved
+// changes. Do you wish to save before <action>?", where <action> names what asked ("quitting", "loading the new
+// scene", "creating a new scene", "opening another project", "creating a new project"). Every action goes through the
+// command dispatcher as the UI client (client 0); only UI state (which panels are open, the layout, the gizmo tools)
+// is written directly. Main thread only.
 //
 // The project trust question (decision D27: "Do you trust the authors of this project?") is a kit dialog shown while
 // the context's trust_prompt() names a project, over the start screen or the panels. It waits for an action held
