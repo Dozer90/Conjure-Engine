@@ -540,6 +540,11 @@ namespace conjure::editor::support {
     [[nodiscard]] bool restores_script_project(file_history_step files);
 
     /// <summary>
+    /// Keep the original deletion step in sync with the project file it actually removed on redo.
+    /// </summary>
+    void note_script_project_removal(const std::shared_ptr<asset_edit> &edit, bool removed);
+
+    /// <summary>
     /// Whether a redo of 'entry', which has just been undone, would miss a file: the undo could not keep one that the
     /// step had brought (undo_payload_store.h), or it was gone by then.
     /// </summary>
@@ -679,9 +684,20 @@ namespace conjure::editor::support {
     };
 
     /// <summary>
-    /// The first setting an unsuccessful patch tried to save, in one line for the message.
+    /// Keep raw settings (including extension fields and precise numbers) alongside the project's defaults.
     /// </summary>
-    [[nodiscard]] std::string project_setting_label(const core::json::value &patch);
+    [[nodiscard]] core::json::document project_settings_for_write(
+      const engine::project &project,
+      const core::json::value &raw
+    );
+
+    /// <summary>
+    /// The first edited setting, including a full replacement made by undo or redo.
+    /// </summary>
+    [[nodiscard]] std::string project_setting_label(
+      const core::json::value &patch,
+      const core::json::value &before = {}
+    );
 
     /// <summary>
     /// Check a write against the file on disk. A history step already checked both versions before dispatch.

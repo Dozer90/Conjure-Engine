@@ -424,8 +424,8 @@ namespace conjure::editor::support {
 
         core::result<command_outcome> project_save(command_invocation &invocation) {
             engine::project *project = invocation.context.project();
-            CONJURE_TRY(read_project_settings(*project, {}, true));
-            const core::result<void> saved = project->save();
+            CONJURE_TRY_ASSIGN(const auto file, read_project_settings(*project, {}, true));
+            const core::result<void> saved = file.settings.write_file(project->file_path(), true);
             if (!saved.has_value()) {
                 return io_error(std::format("cannot write project.json: {}", saved.get_error().message()));
             }
@@ -733,6 +733,7 @@ namespace conjure::editor::support {
         core::result<void> write_project_settings(
           engine::project &current,
           engine::project edited,
+          const core::json::document &written,
           const core::json::value &text = {}
         ) {
             if (text.is_string()) {
@@ -740,7 +741,7 @@ namespace conjure::editor::support {
                   edited.file_path(), std::as_bytes(std::span(text.as_string()))
                 ));
             } else {
-                CONJURE_TRY(edited.save());
+                CONJURE_TRY(written.write_file(edited.file_path(), true));
             }
             current = std::move(edited);
             return core::result<void>::success();
@@ -766,7 +767,7 @@ namespace conjure::editor::support {
                 return checked.get_error();
             }
             auto file = std::move(checked).value();
-            auto next = replace ? core::json::document::from_value(settings) : std::move(file.settings);
+            auto next = replace ? core::json::document::from_value(settings) : file.settings;
             if (!replace && !next.merge_patch(settings)) {
                 return internal("merging the settings failed");
             }
@@ -831,14 +832,16 @@ namespace conjure::editor::support {
 #endif
             // Saved before it replaces the editor's copy: the save replaces project.json in one step, so any failed
             // save leaves project.json, the editor's copy and the live rendering defaults agreeing on the old settings.
+            engine::project edited = std::move(parsed).value();
+            const auto written = project_settings_for_write(edited, next.root());
             const std::filesystem::path previousStartupScene = project->description().startupScene;
-            const auto saved = write_project_settings(*project, std::move(parsed).value(), textArg);
+            const auto saved = write_project_settings(*project, std::move(edited), written, textArg);
             if (!saved.has_value()) {
                 tell_history(invocation, true);
+                const auto label = replace ? project_setting_label(written.root(), file.settings.root()) :
+                  project_setting_label(settings);
                 return io_error(std::format(
-                  "Cannot write project.json. '{}' was not saved. {}",
-                  replace ? "Project settings" : project_setting_label(settings),
-                  saved.get_error().message()
+                  "Cannot write project.json. '{}' was not saved. {}", label, saved.get_error().message()
                 ));
             }
             warn_about_unknown_startup_scene(context, previousStartupScene);
@@ -854,7 +857,6 @@ namespace conjure::editor::support {
             outcome.inverse = command_inverse{"project.set_settings", std::move(file.inverse)};
             // Both directions need the actual endpoints. A patch alone cannot say which keys changed or
             // distinguish them from another program's edit after a previous undo.
-            const auto written = project->to_json();
             const auto text = textArg.is_string() ? std::string(textArg.as_string()) : written.to_string(true);
             guard_native_file(*outcome.inverse, project->file_path(), text, file.text);
             outcome.replay = command_request{
@@ -1755,7 +1757,8 @@ namespace conjure::editor::support {
         }
         auto edited = *project;
         edited.description().startupScene = relative;
-        const auto saved = write_project_settings(*project, std::move(edited));
+        const auto written = edited.to_json();
+        const auto saved = write_project_settings(*project, std::move(edited), written);
         if (!saved.has_value()) {
             CONJURE_LOG_WARN(
               LOG_EDITOR,
