@@ -1765,6 +1765,68 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         CHECK_FALSE(has_recorded("duplicate"));
     }
 
+    TEST_CASE("regression - #437 a right press of the 2D view ends with its scene, its editing, and Escape") {
+        // No flight starts there, so nothing else would drop the press.
+        editor_test::headless_editor editor = {};
+        editor.context().set_view_mode(editor_context::view_mode::TWO_D);
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        const auto draw = [&] { draw_pinned(editor, panel, scope); };
+        draw();
+        scope.set_mouse(picture_of(panel).centre(), false);
+        draw();
+        ImGuiIO &io = ImGui::GetIO();
+        io.AddMouseButtonEvent(ImGuiMouseButton_Right, true);
+        draw();
+        REQUIRE_FALSE(editor.context().scene_flying());
+        bool opens = false;
+        SUBCASE("held still") {
+            opens = true;
+        }
+        SUBCASE("scene replaced") {
+            (void) editor.ok("scene.new", core::json::object({{"name", "Other"}, {"discard", true}}));
+        }
+        SUBCASE("Play started") {
+            (void) editor.ok("play.start");
+        }
+        SUBCASE("Escape during the press") {
+            io.AddKeyEvent(ImGuiKey_Escape, true);
+            draw();
+            io.AddKeyEvent(ImGuiKey_Escape, false);
+        }
+        REQUIRE(editor.context().current_view_mode() == editor_context::view_mode::TWO_D);
+        io.AddMouseButtonEvent(ImGuiMouseButton_Right, false);
+        draw();
+        draw();
+        CHECK(has_recorded("create_empty") == opens);
+    }
+
+    TEST_CASE("viewport_panel - no flight starts while the game holds the cursor") {
+        editor_test::headless_editor editor = {};
+        place_level_camera(editor);
+        platform::window &window = CONJURE_REQUIRE_NOT_NULL(editor.context().engine_context().window);
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        const auto draw = [&] { draw_pinned(editor, panel, scope); };
+        draw();
+        scope.set_mouse(picture_of(panel).centre(), false);
+        draw();
+        bool flies = true;
+        SUBCASE("the editor's") {}
+        SUBCASE("the game's") {
+            CONJURE_REQUIRE_OK(window.set_cursor_mode(platform::cursor_mode::DISABLED));
+            flies = false;
+        }
+        ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, true);
+        draw();
+        CHECK(editor.context().scene_flying() == flies);
+        ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, false);
+        draw();
+        CONJURE_REQUIRE_OK(window.set_cursor_mode(platform::cursor_mode::NORMAL));
+    }
+
     TEST_CASE("viewport_panel - a Scene right press takes a live text field into a flight or menu") {
         editor_test::headless_editor editor = {};
         place_level_camera(editor);
