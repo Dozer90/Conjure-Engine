@@ -23,6 +23,7 @@
 #include <memory>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 using namespace conjure;
@@ -99,6 +100,71 @@ namespace {
 }
 
 TEST_SUITE("audio/clip_asset") {
+
+    TEST_CASE("audio_clip_importer - setting descriptions cover the defaults and optional kind in display order") {
+        const audio_clip_importer importer = {};
+        const core::json::document defaults = importer.default_settings();
+        const core::json::document descriptions = importer.describe_settings();
+        const core::json::value rows = descriptions.root();
+        constexpr std::array<std::string_view, 6> KEYS = {
+            "kind", "storage", "streamThresholdSeconds", "forceMono", "sampleRate", "normalize"
+        };
+        REQUIRE(rows.size() == KEYS.size());
+        CHECK(defaults.root().size() + 1 == KEYS.size());
+        for (usize index = 0; index < KEYS.size(); ++index) {
+            CAPTURE(index);
+            CHECK(rows[index]["key"].as_string() == KEYS[index]);
+            CHECK_FALSE(rows[index]["label"].as_string().empty());
+            CHECK(defaults.root().contains(KEYS[index]) == (index != 0));
+            CHECK_FALSE(rows[index].contains("tooltip"));
+        }
+        CHECK(rows[0]["choices"][0]["value"].is_null());
+        CHECK(rows[1]["choices"][1]["value"].as_string() == "pcm");
+        CHECK(rows[2]["onlyWhile"]["values"][0].as_string() == "auto");
+        CHECK(rows[3]["onlyWhile"]["fact"].as_string() == "storage");
+        CHECK(rows[4]["min"].as_u64() == MIN_SAMPLE_RATE);
+        CHECK(rows[4]["max"].as_u64() == MAX_SAMPLE_RATE);
+        CHECK(rows[4]["choices"][0]["value"].as_u64() == 0);
+    }
+
+    TEST_CASE("audio_clip_importer - facts describe cooked channels and storage, including an automatic stream") {
+        const audio_clip_importer importer = {};
+        const auto awaiting = importer.describe_cooked(nullptr, 0, 0);
+        CONJURE_REQUIRE_OK(awaiting);
+        REQUIRE(awaiting.value().size() == 6);
+        const std::vector<byte> wav = tone_wav(0.5, 2, 44100);
+        for (const bool streamed : {false, true}) {
+            CAPTURE(streamed);
+            clip_import_settings settings = {};
+            settings.forceMono = true;
+            settings.streamThresholdSeconds = streamed ? 0.0 : 1.0;
+            const auto blob = cook_clip(wav, settings);
+            CONJURE_REQUIRE_OK(blob);
+            core::vfs::memory_file_system files = {};
+            CONJURE_REQUIRE_OK(files.write_file("sound", blob.value()));
+            auto file = files.open_read("sound");
+            CONJURE_REQUIRE_OK(file);
+            const auto facts = importer.describe_cooked(file.value().get(), 0, blob.value().size());
+            CONJURE_REQUIRE_OK(facts);
+            const auto &rows = facts.value();
+            REQUIRE(rows.size() == awaiting.value().size());
+            for (usize index = 0; index < rows.size(); ++index) {
+                CAPTURE(index);
+                CHECK(rows[index].key == awaiting.value()[index].key);
+                CHECK(rows[index].label == awaiting.value()[index].label);
+                CHECK(awaiting.value()[index].text.empty());
+            }
+            CHECK(rows[0].text == "0:00.5");
+            CHECK(rows[1].text == (streamed ? "2 (stereo)" : "1 (mono)"));
+            CHECK(rows[2].text == "44,100 Hz");
+            CHECK(rows[3].text == (streamed ? "WAV" : "PCM, 32 bit float"));
+            CHECK(rows[4].text == (streamed ? "172.3 KiB" : "86.1 KiB"));
+            CHECK(rows[5].key == "storage");
+            CHECK(rows[5].label.empty());
+            CHECK(rows[5].text == (streamed ? "streamed" : "pcm"));
+            CONJURE_CHECK_ERROR(importer.describe_cooked(file.value().get(), 0, 1), audio_error::INVALID_CLIP);
+        }
+    }
 
     TEST_CASE("clip_blob_header - 32 bytes, CJAC magic, version 1") {
         const clip_blob_header header = {};
