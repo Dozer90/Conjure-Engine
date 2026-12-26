@@ -237,6 +237,287 @@ TEST_SUITE("editor/persist_list") {
     /*-----------------------------------------------------------------------*/
     // The design's cases (04_editor.md section 10)
 
+    TEST_CASE("regression - #439 reflected links follow a delete and an atomic rollback") {
+        editor_test::headless_editor editor = {};
+        register_follow(editor);
+        const std::string holder = editor.create_entity("Holder");
+        const std::string target = editor.create_entity("Target");
+        const ecs::entity old = entity_of(editor, target);
+        (void) editor.ok("component.add", args({{"entity", holder}, {"type", "test.follow"}}));
+        set_target(editor, holder, target);
+        SUBCASE("undo after slot reuse") {
+            (void) editor.ok("entity.destroy", args({{"entity", target}}));
+            // Reuse the place outside the history. The old handle must stay dead.
+            const auto spare = editor.scene().create_entity(core::string_id::intern("Spare"));
+            CONJURE_REQUIRE_OK(spare);
+            REQUIRE(spare.value().index == old.index);
+            (void) editor.ok("history.undo");
+            REQUIRE(editor.scene().contains(spare.value()));
+        }
+        SUBCASE("rollback restores links too") {
+            const auto destroy = [](const std::string &guid) {
+                return args({{"cmd", "entity.destroy"}, {"args", args({{"entity", guid}})}});
+            };
+            const auto result = editor.send("editor.batch", args({
+              {"commands", core::json::array({destroy(target), destroy(target)})},
+            }));
+            REQUIRE_FALSE(result.ok);
+            REQUIRE(result.errorDetails.root()["failedIndex"].as_i64() == 1);
+        }
+        REQUIRE_FALSE(entity_of(editor, target).is_null());
+        CHECK_FALSE(editor.scene().contains(old));
+        CHECK(value_of(editor, holder, "test.follow.target").root().as_string() == target);
+    }
+
+    TEST_CASE("regression - #439 separate deletes keep reflected links through rollback and repeated Undo") {
+        editor_test::headless_editor editor = {};
+        register_follow(editor);
+        const std::string holder = editor.create_entity("Holder");
+        const std::string target = editor.create_entity("Target");
+        const std::string other = editor.create_entity("Other");
+        (void) editor.ok("component.add", args({{"entity", holder}, {"type", "test.follow"}}));
+        set_target(editor, holder, target);
+        const auto oldHolder = entity_of(editor, holder);
+        const auto oldTarget = entity_of(editor, target);
+        const auto check = [&]() {
+            REQUIRE_FALSE(entity_of(editor, holder).is_null());
+            REQUIRE_FALSE(entity_of(editor, target).is_null());
+            REQUIRE(entity_of(editor, holder) != oldHolder);
+            REQUIRE(entity_of(editor, target) != oldTarget);
+            CHECK(value_of(editor, holder, "test.follow.target").root().as_string() == target);
+        };
+        const auto destroy = [](const std::string &guid) {
+            return args({{"cmd", "entity.destroy"}, {"args", args({{"entity", guid}})}});
+        };
+        SUBCASE("the third command fails after both objects disappeared") {
+            const auto result = editor.send("editor.batch", args({
+              {"commands", core::json::array({destroy(target), destroy(holder), destroy(target)})},
+            }));
+            REQUIRE_FALSE(result.ok);
+            REQUIRE(result.errorDetails.root()["failedIndex"].as_i64() == 2);
+            check();
+        }
+        SUBCASE("the holder is a root in another bulk delete") {
+            (void) editor.ok("entity.destroy", args({{"entity", target}}));
+            (void) editor.ok("entity.destroy_many", args({{"entities", core::json::array({holder, other})}}));
+            (void) editor.ok("history.undo");
+            (void) editor.ok("history.undo");
+            check();
+            (void) editor.ok("history.redo");
+            (void) editor.ok("history.redo");
+            (void) editor.ok("history.undo");
+            (void) editor.ok("history.undo");
+            check();
+        }
+        SUBCASE("the holder leaves first while its target is alive") {
+            (void) editor.ok("entity.destroy", args({{"entity", holder}}));
+            (void) editor.ok("history.undo");
+            CHECK(value_of(editor, holder, "test.follow.target").root().as_string() == target);
+        }
+    }
+
+    TEST_CASE("regression - #439 the holder leaves before its reflected target in separate deletes") {
+        editor_test::headless_editor editor = {};
+        register_follow(editor);
+        const auto holder = editor.create_entity("Holder");
+        const auto target = editor.create_entity("Target");
+        (void) editor.ok("component.add", args({{"entity", holder}, {"type", "test.follow"}}));
+        set_target(editor, holder, target);
+        const auto oldHolder = entity_of(editor, holder);
+        const auto oldTarget = entity_of(editor, target);
+        const auto check = [&]() {
+            REQUIRE_FALSE(entity_of(editor, holder).is_null());
+            REQUIRE_FALSE(entity_of(editor, target).is_null());
+            REQUIRE(entity_of(editor, holder) != oldHolder);
+            REQUIRE(entity_of(editor, target) != oldTarget);
+            CHECK(value_of(editor, holder, "test.follow.target").root().as_string() == target);
+        };
+        SUBCASE("atomic rollback restores the target first") {
+            const auto destroy = [](const std::string &guid) {
+                return args({{"cmd", "entity.destroy"}, {"args", args({{"entity", guid}})}});
+            };
+            const auto result = editor.send("editor.batch", args({
+              {"commands", core::json::array({destroy(holder), destroy(target), destroy(target)})},
+            }));
+            REQUIRE_FALSE(result.ok);
+            REQUIRE(result.errorDetails.root()["failedIndex"].as_i64() == 2);
+            check();
+        }
+        SUBCASE("two history entries") {
+            bool cycle = false;
+            SUBCASE("the target has no links of its own") {
+                const auto &world = editor.scene().world();
+                const auto id = world.registry().find(core::string_id::intern("test.follow"));
+                REQUIRE(id.is_valid());
+                REQUIRE_FALSE(world.has_raw(oldTarget, id));
+            }
+            SUBCASE("a cycle needs both directions") {
+                (void) editor.ok("component.add", args({{"entity", target}, {"type", "test.follow"}}));
+                set_target(editor, target, holder);
+                cycle = true;
+            }
+            (void) editor.ok("entity.destroy", args({{"entity", holder}}));
+            (void) editor.ok("entity.destroy", args({{"entity", target}}));
+            for (u32 pass = 0; pass < 3; ++pass) {
+                if (pass != 0) {
+                    (void) editor.ok("history.redo");
+                    (void) editor.ok("history.redo");
+                }
+                REQUIRE(entity_of(editor, holder).is_null());
+                REQUIRE(entity_of(editor, target).is_null());
+                (void) editor.ok("history.undo");
+                (void) editor.ok("history.undo");
+                check();
+                if (cycle) {
+                    CHECK(value_of(editor, target, "test.follow.target").root().as_string() == holder);
+                }
+            }
+        }
+    }
+
+    TEST_CASE("regression - #439 the delete budget charges each archived identity and the shared table") {
+        editor_test::headless_editor editor = {};
+        register_follow(editor);
+        const auto holder = editor.create_entity("Holder");
+        const auto target = editor.create_entity("Target");
+        (void) editor.ok("component.add", args({{"entity", holder}, {"type", "test.follow"}}));
+        const auto charge = [&]() {
+            (void) editor.ok("entity.destroy", args({{"entity", holder}}));
+            auto step = *editor.context().undo().entries().back();
+            REQUIRE(step.undo.size() == 1);
+            REQUIRE(step.redo.size() == 1);
+            REQUIRE(step.undo.front().links == step.redo.front().links);
+            const usize with = undo_stack::size_of(step).memory;
+            step.undo.front().links.reset();
+            step.redo.front().links.reset();
+            const usize without = undo_stack::size_of(step).memory;
+            REQUIRE(with > without);
+            return with - without;
+        };
+        const usize member = charge();
+        (void) editor.ok("history.undo");
+        set_target(editor, holder, target);
+        CHECK(charge() == member);
+        (void) editor.ok("history.undo");
+        (void) editor.create_entity("Child", holder);
+        CHECK(charge() > member);
+        (void) editor.ok("history.undo");
+        auto &history = editor.context().undo();
+        usize steps = 0;
+        for (const auto *entry : history.entries()) {
+            steps += entry->byteSize;
+        }
+        CHECK(history.byte_size() > steps);
+        history.clear();
+        CHECK(history.byte_size() == 0);
+    }
+
+    TEST_CASE("regression - #439 putting back an oversized deletion repairs an earlier batch member") {
+        editor_test::headless_editor editor = {};
+        register_follow(editor);
+        const auto holder = editor.create_entity("Holder");
+        const auto target = editor.create_entity("Large");
+        (void) editor.ok("component.add", args({{"entity", holder}, {"type", "test.follow"}}));
+        set_target(editor, holder, target);
+        for (u32 index = 0; index < 64; ++index) {
+            (void) editor.create_entity("Part", target);
+        }
+        const auto old = entity_of(editor, target);
+        const auto remove = [](const std::string &guid) {
+            return args({{"cmd", "entity.destroy"}, {"args", args({{"entity", guid}})}});
+        };
+        editor.context().undo().set_byte_budget(8 * KIB);
+        const auto result = editor.send("editor.batch", args({
+          {"commands", core::json::array({remove(holder), remove(target)})},
+        }));
+        REQUIRE(result.errorCode == protocol_error_code::UNDO_TOO_LARGE);
+        REQUIRE(result.errorDetails.root()["failedIndex"].as_i64() == 1);
+        REQUIRE(entity_of(editor, target) != old);
+        CHECK(value_of(editor, holder, "test.follow.target").root().as_string() == target);
+    }
+
+    TEST_CASE("regression - #439 a scene change discards former ids before another world can reuse them") {
+        const auto first = []() {
+            editor_test::headless_editor editor = {};
+            const auto guid = editor.create_entity("Old");
+            const auto old = entity_of(editor, guid);
+            (void) editor.ok("entity.destroy", args({{"entity", guid}}));
+            (void) editor.ok("history.undo");
+            REQUIRE(entity_of(editor, guid) != old);
+            (void) editor.ok("scene.new", args({{"name", "Next"}, {"discard", true}}));
+            CHECK(editor.context().undo().byte_size() == 0);
+            return old;
+        }();
+        editor_test::headless_editor editor = {};
+        register_follow(editor);
+        const auto reused = editor.create_entity("New");
+        REQUIRE(entity_of(editor, reused) == first);
+        (void) editor.ok("entity.destroy", args({{"entity", reused}}));
+        const auto holder = editor.create_entity("Holder");
+        (void) editor.ok("component.add", args({{"entity", holder}, {"type", "test.follow"}}));
+        const auto id = editor.context().components().find(core::string_id::intern("test.follow"));
+        auto *data = editor.scene().world().get_raw(entity_of(editor, holder), id, true);
+        REQUIRE(data != nullptr);
+        std::memcpy(data, &first, sizeof(first));
+        (void) editor.create_entity("Later");
+        (void) editor.ok("history.undo");
+        const ecs::world &world = editor.scene().world();
+        const auto *after = world.get_raw(entity_of(editor, holder), id);
+        REQUIRE(after != nullptr);
+        ecs::entity link = {};
+        std::memcpy(&link, after, sizeof(link));
+        CHECK(link == first);
+    }
+
+    TEST_CASE("regression - #439 one bulk Undo reconnects surviving and separately restored roots") {
+        editor_test::headless_editor editor = {};
+        register_follow(editor);
+        const std::string holder = editor.create_entity("Holder");
+        const std::string a = editor.create_entity("A");
+        const std::string b = editor.create_entity("B");
+        const std::string child = editor.create_entity("Child", b);
+        for (const auto &guid : {holder, a, child}) {
+            (void) editor.ok("component.add", args({{"entity", guid}, {"type", "test.follow"}}));
+        }
+        set_target(editor, holder, a);
+        set_target(editor, a, child);
+        set_target(editor, child, a);
+        (void) editor.ok("entity.destroy_many", args({{"entities", core::json::array({b, a, child})}}));
+        for (u32 pass = 0; pass < 2; ++pass) {
+            if (pass != 0) {
+                (void) editor.ok("history.redo");
+            }
+            REQUIRE(entity_of(editor, a).is_null());
+            REQUIRE(entity_of(editor, child).is_null());
+            (void) editor.ok("history.undo");
+            CHECK(value_of(editor, holder, "test.follow.target").root().as_string() == a);
+            CHECK(value_of(editor, a, "test.follow.target").root().as_string() == child);
+            CHECK(value_of(editor, child, "test.follow.target").root().as_string() == a);
+        }
+    }
+
+    TEST_CASE("regression - #439 a link to a duplicate is redone after the duplicate") {
+        editor_test::headless_editor editor = {};
+        register_follow(editor);
+        const std::string holder = editor.create_entity("Holder");
+        const std::string original = editor.create_entity("Original");
+        (void) editor.ok("component.add", args({{"entity", holder}, {"type", "test.follow"}}));
+        set_target(editor, holder, original);
+        const auto result = editor.ok("entity.duplicate", args({{"entity", original}}));
+        const std::string copy(result.root()["guids"][0].as_string());
+        const ecs::entity first = entity_of(editor, copy);
+        set_target(editor, holder, copy);
+        (void) editor.ok("history.undo");
+        CHECK(value_of(editor, holder, "test.follow.target").root().as_string() == original);
+        (void) editor.ok("history.undo");
+        REQUIRE(entity_of(editor, copy).is_null());
+        (void) editor.ok("history.redo");
+        REQUIRE(entity_of(editor, copy) != first);
+        CHECK(value_of(editor, holder, "test.follow.target").root().as_string() == original);
+        (void) editor.ok("history.redo");
+        CHECK(value_of(editor, holder, "test.follow.target").root().as_string() == copy);
+    }
+
     TEST_CASE("persist_list - pinning needs the playing or paused state") {
         editor_test::headless_editor editor = {};
         const std::string guid = editor.create_entity("Thing");

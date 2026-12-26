@@ -1057,7 +1057,7 @@ TEST_SUITE("editor/commands_component") {
         (void) editor.ok("entity.destroy", core::json::object({{"entity", anchor}}));
         (void) editor.ok("history.undo");
         REQUIRE(packed_of(anchor) != first);
-        CHECK(target_of() == first);
+        CHECK(target_of() == packed_of(anchor));
         (void) editor.ok("history.undo");
         CHECK(target_of() == 0);
         (void) editor.ok("history.redo");

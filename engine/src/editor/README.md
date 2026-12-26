@@ -270,6 +270,12 @@ byte and remaps the selection by guid. Both call `application::restore_configure
 `play.start` before the scripts' OnCreate, so a scale OnCreate sets wins, and `play.stop` after OnDestroy, so a game's
 `Time.TimeScale` ends with its session.
 
+Undo reconnects script and reflected entity fields that still hold a former ID of an object the editor
+has restored. The history remembers each session ID and the object it named. Only restoring that object
+from history or the Play snapshot gives it a new ID. Passing a guid to another object gives it no links.
+Clearing a field leaves it empty. While the target is gone, editing another field of the same reflected
+component or running Play and Stop can empty its link for good, including on C# `[EcsComponent]` structs.
+
 A change too large to undo (F756): when even an empty history could not hold its record (`undo_stack::fits`), the
 command answers `UNDO_TOO_LARGE`, and nothing is changed. `details` holds `label`, `reason`, `neededBytes`,
 `limitBytes`, `limit` (`size`: the size limit; `memory`: the most one step may hold in memory; `copy`: the undo folder

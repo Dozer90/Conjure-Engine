@@ -1873,6 +1873,555 @@ TEST_SUITE("editor/commands_script") {
 #endif
 
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    TEST_CASE("regression - #439 undo of delete saves the restored script target even after an intervening save") {
+        editor_test::headless_editor editor = {};
+        set_known_script_classes(editor, {follower_class()});
+        const std::string holder = editor.create_entity("Holder");
+        const std::string parent = editor.create_entity("Parent");
+        const std::string child = editor.create_entity("Target", parent);
+        const auto packed = [&](const std::string &guid) {
+            return editor.scene().find_guid(core::uuid::parse(guid).value()).to_u64();
+        };
+        const u64 old = packed(child);
+        (void) editor.ok("script.attach", core::json::object({
+          {"entity", holder},
+          {"className", "Game.Follower"},
+          {"fields", core::json::object({
+            {"Target", old}, {"Others", core::json::array({old, packed(parent), packed(holder)})},
+          })},
+        }));
+        const auto check = [&]() {
+            const auto script =
+              editor.ok("component.get", core::json::object({{"entity", holder}, {"path", "script"}}));
+            const auto fields = script.root()["value"]["scripts"][0]["fields"];
+            REQUIRE(packed(child) != ecs::NULL_ENTITY.to_u64());
+            CHECK(fields["Target"].as_u64() == packed(child));
+            CHECK(fields["Others"][0].as_u64() == packed(child));
+            CHECK(fields["Others"][1].as_u64() == packed(parent));
+            CHECK(fields["Others"][2].as_u64() == packed(holder));
+        };
+        (void) editor.ok("entity.destroy", core::json::object({{"entity", parent}}));
+        (void) editor.ok("scene.save");
+        (void) editor.ok("history.undo");
+        REQUIRE(packed(child) != old);
+        check();
+        const u64 first = packed(child);
+        (void) editor.ok("history.redo");
+        (void) editor.ok("history.undo");
+        REQUIRE(packed(child) != first);
+        check();
+        (void) editor.ok("scene.save");
+        (void) editor.ok("scene.open", core::json::object({{"path", "scenes/test"}}));
+        check();
+    }
+
+    TEST_CASE("regression - #439 undo rebinds only unchanged Missing Script links") {
+        editor_test::headless_editor editor = {};
+        const std::string holder = editor.create_entity("Holder");
+        const std::string target = editor.create_entity("Target");
+        const std::string other = editor.create_entity("Other");
+        const auto packed = [&](const std::string &guid) {
+            return editor.scene().find_guid(core::uuid::parse(guid).value()).to_u64();
+        };
+        const u64 old = packed(target);
+        const auto ref = [&](const char *pointer) {
+            return core::json::object({{"pointer", pointer}, {"guid", target}});
+        };
+        (void) editor.ok("script.attach", core::json::object({
+          {"entity", holder},
+          {"className", "Game.FieldZoo"},
+          {"fields", core::json::object({{"Link", 0}, {"Links", core::json::array({0, 0})}, {"Count", old}})},
+          {"entityRefs", core::json::array({ref("/Link"), ref("/Links/0"), ref("/Links/1")})},
+        }));
+        const auto value = [&](const char *path) {
+            return editor.ok("component.get", core::json::object({{"entity", holder}, {"path", path}}))
+              .root()["value"].as_u64();
+        };
+        constexpr const char *LINK = "script.scripts[0].fields.Link";
+        REQUIRE(value(LINK) == old);
+        (void) editor.ok("editor.begin_transaction", core::json::object({{"label", "Delete target"}}));
+        (void) editor.ok("entity.destroy", core::json::object({{"entity", target}}));
+        const auto clear = core::json::object({
+          {"entity", holder}, {"path", LINK}, {"value", 1},
+          {"entityRefs", core::json::array({core::json::object({{"pointer", ""}, {"guid", nullptr}})})},
+        });
+        u64 expected = ecs::NULL_ENTITY.to_u64();
+        SUBCASE("another client clears the scalar and points one list element at a live entity") {
+            editor_test::parked_client client(editor);
+            const auto cleared = client.dispatch("component.set", clear);
+            REQUIRE(cleared.has_value());
+            REQUIRE(cleared->ok);
+            REQUIRE(value(LINK) == ecs::NULL_ENTITY.to_u64());
+            const auto changed = client.dispatch("component.set", core::json::object({
+              {"entity", holder}, {"path", "script.scripts[0].fields.Links[1]"}, {"value", packed(other)},
+            }));
+            REQUIRE(changed.has_value());
+            REQUIRE(changed->ok);
+            expected = packed(other);
+        }
+        SUBCASE("a clear pinned in Play survives Stop and Undo") {
+            (void) editor.ok("play.start");
+            (void) editor.ok("component.set", clear);
+            (void) editor.ok("play.persist", core::json::object({{"entity", holder}, {"path", LINK}}));
+            const auto stopped = editor.ok("play.stop");
+            REQUIRE(stopped.root()["undoLabel"].as_string() == "Persist from play (1)");
+            REQUIRE(value(LINK) == ecs::NULL_ENTITY.to_u64());
+        }
+        (void) editor.ok("editor.end_transaction");
+        (void) editor.ok("history.undo");
+        REQUIRE(packed(target) != ecs::NULL_ENTITY.to_u64());
+        REQUIRE(packed(target) != old);
+        CHECK(value(LINK) == ecs::NULL_ENTITY.to_u64());
+        CHECK(value("script.scripts[0].fields.Links[0]") == packed(target));
+        CHECK(value("script.scripts[0].fields.Links[1]") ==
+          (expected == ecs::NULL_ENTITY.to_u64() ? packed(target) : expected));
+        CHECK(value("script.scripts[0].fields.Count") == old);
+    }
+
+    TEST_CASE("regression - #439 a separately archived script holder uses its own old id on each Undo") {
+        editor_test::headless_editor editor = {};
+        const auto holder = editor.create_entity("Holder");
+        const auto target = editor.create_entity("Target");
+        const auto ref = [&](const char *pointer) {
+            return core::json::object({{"pointer", pointer}, {"guid", target}});
+        };
+        (void) editor.ok("script.attach", core::json::object({
+          {"entity", holder}, {"className", "Game.Missing"},
+          {"fields", core::json::object({{"Link", 0}, {"Links", core::json::array({0})}})},
+          {"entityRefs", core::json::array({ref("/Link"), ref("/Links/0")})},
+        }));
+        const auto destroy = [](const std::string &guid) {
+            return core::json::object({{"cmd", "entity.destroy"}, {"args", core::json::object({{"entity", guid}})}});
+        };
+        const auto id = core::uuid::parse(target).value();
+        auto previous = editor.scene().find_guid(id);
+        (void) editor.ok("editor.batch", core::json::object({
+          {"commands", core::json::array({destroy(target), destroy(holder)})},
+        }));
+        for (u32 pass = 0; pass < 3; ++pass) {
+            if (pass != 0) {
+                (void) editor.ok("history.redo");
+            }
+            REQUIRE(editor.scene().find_guid(id).is_null());
+            (void) editor.ok("history.undo");
+            const auto restored = editor.scene().find_guid(id);
+            REQUIRE_FALSE(restored.is_null());
+            REQUIRE(restored != previous);
+            const auto value =
+              editor.ok("component.get", core::json::object({{"entity", holder}, {"path", "script"}}));
+            const auto fields = value.root()["value"]["scripts"][0]["fields"];
+            CHECK(fields["Link"].as_u64() == restored.to_u64());
+            CHECK(fields["Links"][0].as_u64() == restored.to_u64());
+            previous = restored;
+        }
+    }
+
+    TEST_CASE("regression - #439 an archived Missing Script follows only its own external target") {
+        editor_test::headless_editor editor = {};
+        editor_test::parked_client client(editor);
+        const auto holder = editor.create_entity("Holder");
+        const auto child = editor.create_entity("Child", holder);
+        const auto target = editor.create_entity("Target");
+        const auto spare = editor.create_entity("Spare");
+        const auto find = [&](const std::string &guid) {
+            return editor.scene().find_guid(core::uuid::parse(guid).value());
+        };
+        const auto old = find(target);
+        const auto ref = [](const char *pointer, const std::string &guid) {
+            return core::json::object({{"pointer", pointer}, {"guid", guid}});
+        };
+        (void) editor.ok("script.attach", core::json::object({
+          {"entity", holder}, {"className", "Game.Missing"},
+          {"fields", core::json::object({{"Link", 0}, {"Links", core::json::array({0, 0, 0})}})},
+          {"entityRefs", core::json::array({
+            ref("/Link", target), ref("/Links/0", target), ref("/Links/1", target), ref("/Links/2", child),
+          })},
+        }));
+        (void) editor.ok("component.set", core::json::object({
+          {"entity", holder}, {"path", "script.scripts[0].fields.Links[1]"}, {"value", 1},
+          {"entityRefs", core::json::array({core::json::object({{"pointer", ""}, {"guid", nullptr}})})},
+        }));
+        const auto check = [&](ecs::entity expected) {
+            const auto script =
+              editor.ok("component.get", core::json::object({{"entity", holder}, {"path", "script"}}));
+            const auto fields = script.root()["value"]["scripts"][0]["fields"];
+            REQUIRE_FALSE(expected.is_null());
+            REQUIRE_FALSE(find(child).is_null());
+            CHECK(fields["Link"].as_u64() == expected.to_u64());
+            CHECK(fields["Links"][0].as_u64() == expected.to_u64());
+            CHECK(fields["Links"][1].as_u64() == ecs::NULL_ENTITY.to_u64());
+            CHECK(fields["Links"][2].as_u64() == find(child).to_u64());
+        };
+        check(old);
+        SUBCASE("separate deletes replay the original holder archive") {
+            (void) editor.ok("entity.destroy", core::json::object({{"entity", holder}}));
+            (void) editor.ok("entity.destroy", core::json::object({{"entity", target}}));
+            auto previous = old;
+            for (u32 pass = 0; pass < 3; ++pass) {
+                if (pass != 0) {
+                    (void) editor.ok("history.redo");
+                    (void) editor.ok("history.redo");
+                }
+                (void) editor.ok("history.undo");
+                (void) editor.ok("history.undo");
+                REQUIRE(find(target) != previous);
+                check(find(target));
+                previous = find(target);
+            }
+        }
+        SUBCASE("Stop recreates only the target") {
+            (void) editor.ok("entity.destroy", core::json::object({{"entity", holder}}));
+            (void) editor.ok("play.start");
+            (void) editor.ok("play.stop");
+            REQUIRE(find(target) != old);
+            (void) editor.ok("history.undo");
+            check(find(target));
+        }
+        SUBCASE("a second client gives the target guid to another object before Play") {
+            const auto rename = [&](const std::string &from, const std::string &to) {
+                const auto result = client.dispatch("component.set", core::json::object({
+                  {"entity", from}, {"path", "guid.value"}, {"value", to},
+                }));
+                REQUIRE(result.has_value());
+                REQUIRE(result->ok);
+            };
+            (void) editor.ok("editor.begin_transaction", core::json::object({{"label", "Remove holder"}}));
+            (void) editor.ok("entity.destroy", core::json::object({{"entity", holder}}));
+            const auto fresh = core::uuid::generate().to_string();
+            bool gone = false;
+            SUBCASE("the target is still alive under its new guid") {
+                rename(target, fresh);
+                REQUIRE(find(fresh) == old);
+            }
+            SUBCASE("the target is already dead at freeze") {
+                const auto removed = client.dispatch("entity.destroy", core::json::object({{"entity", target}}));
+                REQUIRE(removed.has_value());
+                REQUIRE(removed->ok);
+                gone = true;
+            }
+            rename(spare, target);
+            (void) editor.ok("play.start");
+            (void) editor.ok("play.stop");
+            (void) editor.ok("editor.end_transaction");
+            (void) editor.ok("history.undo");
+            REQUIRE_FALSE(find(target).is_null());
+            REQUIRE(find(target) != old);
+            check(gone ? old : find(fresh));
+        }
+    }
+
+    TEST_CASE("regression - #439 a renamed script holder keeps its identity when another entity takes its guid") {
+        editor_test::headless_editor editor = {};
+        editor_test::parked_client client(editor);
+        const auto holder = editor.create_entity("Holder");
+        const auto spare = editor.create_entity("Spare");
+        const auto target = editor.create_entity("Target");
+        const auto fresh = core::uuid::generate().to_string();
+        const auto find = [&](const std::string &guid) {
+            return editor.scene().find_guid(core::uuid::parse(guid).value());
+        };
+        const auto old = find(target);
+        const auto original = find(holder);
+        (void) editor.ok("script.attach", core::json::object({
+          {"entity", holder}, {"className", "Game.Missing"},
+          {"fields", core::json::object({{"Link", 0}})},
+          {"entityRefs", core::json::array({core::json::object({{"pointer", "/Link"}, {"guid", target}})})},
+        }));
+        const auto write = [&](const std::string &guid, const char *path, const auto &value) {
+            const auto result = client.dispatch("component.set", core::json::object({
+              {"entity", guid}, {"path", path}, {"value", value},
+            }));
+            REQUIRE(result.has_value());
+            REQUIRE(result->ok);
+        };
+        const auto link = [&](const std::string &guid) {
+            return editor.ok("component.get", core::json::object({
+              {"entity", guid}, {"path", "script.scripts[0].fields.Link"},
+            })).root()["value"].as_u64();
+        };
+        (void) editor.ok("editor.begin_transaction", core::json::object({{"label", "Delete"}}));
+        (void) editor.ok("entity.destroy", core::json::object({{"entity", target}}));
+        write(holder, "guid.value", fresh);
+        REQUIRE(find(fresh) == original);
+        write(spare, "guid.value", holder);
+        // The replacement gets the very same stale value after the delete, with a real entity marker.
+        const auto value = editor.ok("component.get", core::json::object({{"entity", fresh}, {"path", "script"}}));
+        const auto attached = client.dispatch("component.add", core::json::object({
+          {"entity", holder}, {"type", "script"}, {"value", value.root()["value"]},
+        }));
+        REQUIRE(attached.has_value());
+        REQUIRE(attached->ok);
+        REQUIRE(link(holder) == old.to_u64());
+        bool cleared = false;
+        SUBCASE("the holder survives under the new guid") {
+            REQUIRE(find(holder) != original);
+        }
+        SUBCASE("an intentional clear on the holder stays empty") {
+            write(fresh, "script.scripts[0].fields.Link", ecs::NULL_ENTITY.to_u64());
+            cleared = true;
+        }
+        SUBCASE("Play and Stop recreate both objects under their current guids") {
+            (void) editor.ok("play.start");
+            (void) editor.ok("play.stop");
+            REQUIRE(find(fresh) != original);
+        }
+        (void) editor.ok("editor.end_transaction");
+        (void) editor.ok("history.undo");
+        REQUIRE_FALSE(find(target).is_null());
+        CHECK(link(fresh) == (cleared ? ecs::NULL_ENTITY : find(target)).to_u64());
+        // This copy also holds the exact old id of the object Undo rebuilt.
+        CHECK(link(holder) == find(target).to_u64());
+    }
+
+    TEST_CASE("regression - #439 whole script history follows a rebuilt target across older and newer edits") {
+        editor_test::headless_editor editor = {};
+        const auto holder = editor.create_entity("Holder");
+        const auto target = editor.create_entity("Target");
+        const auto target_id = [&]() {
+            return editor.scene().find_guid(core::uuid::parse(target).value()).to_u64();
+        };
+        const auto initial = target_id();
+        const auto ref = [&](const char *pointer) {
+            return core::json::object({{"pointer", pointer}, {"guid", target}});
+        };
+        (void) editor.ok("script.attach", core::json::object({
+          {"entity", holder}, {"className", "Game.Missing"},
+          {"fields", core::json::object({{"Link", 0}, {"List", core::json::array({0, 0})}, {"Speed", 1}})},
+          {"entityRefs", core::json::array({ref("/Link"), ref("/List/0"), ref("/List/1")})},
+        }));
+        const auto script = [&](const std::string &guid) {
+            const auto result = editor.ok("component.get", core::json::object({{"entity", guid}, {"path", "script"}}));
+            return core::json::document::from_value(result.root()["value"]);
+        };
+        const auto check = [&](const std::string &guid, i32 speed) {
+            const auto current = target_id();
+            REQUIRE(current != initial);
+            REQUIRE(current != ecs::NULL_ENTITY.to_u64());
+            const auto value = script(guid);
+            const auto fields = value.root()["scripts"][0]["fields"];
+            CHECK(fields["Speed"].as_i64() == speed);
+            CHECK(fields["Link"].as_u64() == current);
+            CHECK(fields["List"][0].as_u64() == current);
+            CHECK(fields["List"][1].as_u64() == current);
+        };
+        const auto edit = [&]() {
+            auto value = script(holder);
+            REQUIRE(value.set_pointer("/scripts/0/fields/Speed", 2));
+            (void) editor.ok("component.set", core::json::object({
+              {"entity", holder}, {"path", "script"}, {"value", value},
+            }));
+        };
+        const auto remove = [&](const std::string &guid) {
+            (void) editor.ok("entity.destroy", core::json::object({{"entity", guid}}));
+        };
+        const auto undo = [&]() { (void) editor.ok("history.undo"); };
+        const auto redo = [&]() { (void) editor.ok("history.redo"); };
+        SUBCASE("an edit, removal or second attachment before the delete") {
+            SUBCASE("Inspector edit") {
+                edit();
+            }
+            SUBCASE("remove the component") {
+                (void) editor.ok("component.remove", core::json::object({{"entity", holder}, {"type", "script"}}));
+            }
+            SUBCASE("attach a second script") {
+                (void) editor.ok("script.attach", core::json::object({{"entity", holder}, {"className", "Game.B"}}));
+            }
+            remove(target);
+            undo();
+            undo();
+            check(holder, 1);
+        }
+        SUBCASE("an older edit through two Plays without a second edit") {
+            edit();
+            for (u32 pass = 0; pass < 2; ++pass) {
+                (void) editor.ok("play.start");
+                (void) editor.ok("play.stop");
+            }
+            undo();
+            check(holder, 1);
+            redo();
+            check(holder, 2);
+        }
+        SUBCASE("the edit follows the delete") {
+            remove(target);
+            edit();
+            for (u32 pass = 0; pass < 2; ++pass) {
+                undo();
+                undo();
+                check(holder, 1);
+                redo();
+                redo();
+            }
+        }
+        SUBCASE("a failed batch restores the holder from a newer archive during the redo sequence") {
+            remove(target);
+            remove(holder);
+            undo();
+            undo();
+            redo();
+            const auto destroy = core::json::object({
+              {"cmd", "entity.destroy"}, {"args", core::json::object({{"entity", holder}})},
+            });
+            const auto failed = editor.send("editor.batch", core::json::object({
+              {"commands", core::json::array({destroy, destroy})},
+            }));
+            REQUIRE_FALSE(failed.ok);
+            REQUIRE(failed.errorDetails.root()["failedIndex"].as_i64() == 1);
+            redo();
+            undo();
+            undo();
+            check(holder, 1);
+        }
+        SUBCASE("Redo of Duplicate restores a copy with an outgoing link") {
+            const auto result = editor.ok("entity.duplicate", core::json::object({{"entity", holder}}));
+            const std::string copy(result.root()["guids"][0].as_string());
+            REQUIRE(script(copy).root()["scripts"][0]["fields"]["Link"].as_u64() == initial);
+            remove(target);
+            undo();
+            undo();
+            redo();
+            check(copy, 1);
+        }
+        SUBCASE("the target is itself a creation replay") {
+            edit();
+            undo();
+            undo();
+            undo();
+            REQUIRE(target_id() == ecs::NULL_ENTITY.to_u64());
+            redo();
+            redo();
+            redo();
+            check(holder, 2);
+        }
+    }
+
+    TEST_CASE("regression - #439 a bulk delete repairs both marked list elements and leaves the live one") {
+        editor_test::headless_editor editor = {};
+        const auto holder = editor.create_entity("Holder");
+        const auto one = editor.create_entity("One");
+        const auto two = editor.create_entity("Two");
+        const auto pack = [&](const std::string &guid) {
+            return editor.scene().find_guid(core::uuid::parse(guid).value()).to_u64();
+        };
+        const auto ref = [](const char *pointer, const std::string &guid) {
+            return core::json::object({{"pointer", pointer}, {"guid", guid}});
+        };
+        (void) editor.ok("script.attach", core::json::object({
+          {"entity", holder}, {"className", "Game.Missing"},
+          {"fields", core::json::object({{"Links", core::json::array({0, 0, 0})}})},
+          {"entityRefs", core::json::array({ref("/Links/0", one), ref("/Links/1", holder), ref("/Links/2", two)})},
+        }));
+        const auto live = pack(holder);
+        auto left = pack(one);
+        auto right = pack(two);
+        (void) editor.ok("entity.destroy_many", core::json::object({{"entities", core::json::array({one, two})}}));
+        for (u32 pass = 0; pass < 2; ++pass) {
+            if (pass != 0) {
+                (void) editor.ok("history.redo");
+            }
+            (void) editor.ok("history.undo");
+            REQUIRE(pack(one) != left);
+            REQUIRE(pack(two) != right);
+            left = pack(one);
+            right = pack(two);
+            REQUIRE(left != ecs::NULL_ENTITY.to_u64());
+            REQUIRE(right != ecs::NULL_ENTITY.to_u64());
+            const auto result = editor.ok("component.get", core::json::object({
+              {"entity", holder}, {"path", "script.scripts[0].fields.Links"},
+            }));
+            CHECK(result.root()["value"] == core::json::array({left, live, right}).root());
+        }
+    }
+
+    TEST_CASE("regression - #439 deleting an earlier unrelated script leaves the linked class occurrence") {
+        editor_test::headless_editor editor = {};
+        editor_test::parked_client client(editor);
+        const auto holder = editor.create_entity("Holder");
+        const auto target = editor.create_entity("Target");
+        (void) editor.ok("script.attach", core::json::object({{"entity", holder}, {"className", "Game.Other"}}));
+        (void) editor.ok("script.attach", core::json::object({
+          {"entity", holder}, {"className", "Game.Missing"},
+          {"fields", core::json::object({{"Link", 0}})},
+          {"entityRefs", core::json::array({core::json::object({{"pointer", "/Link"}, {"guid", target}})})},
+        }));
+        (void) editor.ok("editor.begin_transaction", core::json::object({{"label", "Delete"}}));
+        (void) editor.ok("entity.destroy", core::json::object({{"entity", target}}));
+        const auto scripts = editor.ok("component.get", core::json::object({{"entity", holder}, {"path", "script"}}));
+        const auto shifted = client.dispatch("component.set", core::json::object({
+          {"entity", holder}, {"path", "script.scripts"},
+          {"value", core::json::array({scripts.root()["value"]["scripts"][1]})},
+        }));
+        REQUIRE(shifted.has_value());
+        REQUIRE(shifted->ok);
+        (void) editor.ok("editor.end_transaction");
+        (void) editor.ok("history.undo");
+        const auto restored = editor.scene().find_guid(core::uuid::parse(target).value());
+        REQUIRE_FALSE(restored.is_null());
+        const auto link = editor.ok("component.get", core::json::object({
+          {"entity", holder}, {"path", "script.scripts[0].fields.Link"},
+        }));
+        CHECK(link.root()["value"].as_u64() == restored.to_u64());
+    }
+
+    TEST_CASE("regression - #439 undoing a prefab child deletion introduces no script override") {
+        editor_test::headless_editor editor = {};
+        set_known_script_classes(editor, {follower_class()});
+        const std::string holder = editor.create_entity("Holder");
+        const std::string target = editor.create_entity("Child", holder);
+        const auto root = editor.scene().find_guid(core::uuid::parse(holder).value());
+        const auto child = core::uuid::parse(target).value();
+        const auto before = editor.scene().find_guid(child);
+        (void) editor.ok("script.attach", core::json::object({
+          {"entity", holder}, {"className", "Game.Follower"},
+          {"fields", core::json::object({
+            {"Target", before.to_u64()}, {"Others", core::json::array({before.to_u64()})},
+          })},
+        }));
+        (void) editor.ok("prefab.create", core::json::object({{"entity", holder}, {"path", "links"}}));
+        const auto original = scene::prefab::diff(editor.scene(), root);
+        CONJURE_REQUIRE_OK(original);
+        REQUIRE(original->entries.empty());
+        (void) editor.ok("entity.destroy", core::json::object({{"entity", target}}));
+        (void) editor.ok("history.undo");
+        const auto after = editor.scene().find_guid(child);
+        REQUIRE_FALSE(after.is_null());
+        REQUIRE(after != before);
+        const auto script = editor.ok("component.get", core::json::object({{"entity", holder}, {"path", "script"}}));
+        const auto fields = script.root()["value"]["scripts"][0]["fields"];
+        CHECK(fields["Target"].as_u64() == after.to_u64());
+        CHECK(fields["Others"][0].as_u64() == after.to_u64());
+        const auto restored = scene::prefab::diff(editor.scene(), root);
+        CONJURE_REQUIRE_OK(restored);
+        CHECK(restored->entries.empty());
+    }
+
+    TEST_CASE("regression - #439 delete then Play and Stop keeps the script id that Undo repairs") {
+        editor_test::headless_editor editor = {};
+        const std::string holder = editor.create_entity("Holder");
+        const std::string target = editor.create_entity("Target");
+        const auto guid = core::uuid::parse(target).value();
+        const u64 old = editor.scene().find_guid(guid).to_u64();
+        (void) editor.ok("script.attach", core::json::object({
+          {"entity", holder}, {"className", "Game.Missing"},
+          {"fields", core::json::object({{"Link", 0}})},
+          {"entityRefs", core::json::array({core::json::object({{"pointer", "/Link"}, {"guid", target}})})},
+        }));
+        const auto link = [&]() {
+            return editor.ok("component.get", core::json::object({
+              {"entity", holder}, {"path", "script.scripts[0].fields.Link"},
+            })).root()["value"].as_u64();
+        };
+        (void) editor.ok("entity.destroy", core::json::object({{"entity", target}}));
+        (void) editor.ok("play.start");
+        (void) editor.ok("play.stop");
+        REQUIRE(link() == old);
+        (void) editor.ok("history.undo");
+        const ecs::entity restored = editor.scene().find_guid(guid);
+        REQUIRE_FALSE(restored.is_null());
+        REQUIRE(restored.to_u64() != old);
+        CHECK(link() == restored.to_u64());
+    }
+
     TEST_CASE("regression - code sweep W5-FEATURE-TEST-I script.attach entityRefs author entity fields that survive a "
               "save and an open under the null host") {
         // The null host has no class metadata: the fields entityRefs mark are the only way the scene writer and reader

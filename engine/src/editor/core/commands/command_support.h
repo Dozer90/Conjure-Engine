@@ -187,6 +187,21 @@ namespace conjure::editor::support {
     [[nodiscard]] core::json::document entity_summary(scene::scene &scene, ecs::entity entity);
 
     /// <summary>
+    /// Saves archive identities and keeps plain reflected references in private inverses.
+    /// </summary>
+    [[nodiscard]] std::shared_ptr<entity_links> capture_links(
+      editor_context &context,
+      std::span<const ecs::entity> roots,
+      std::span<command_inverse> archives
+    );
+    void remember_creation(editor_context &context, command_inverse &inverse);
+    void restore_links(editor_context &context, const std::shared_ptr<entity_links> &links, bool undo);
+    void repair_links(editor_context &context);
+    void freeze_links(editor_context &context, bool frozen, bool edited);
+    [[nodiscard]] usize link_bytes(const std::shared_ptr<entity_links> &links) noexcept;
+    [[nodiscard]] usize history_bytes(const std::shared_ptr<link_history> &history) noexcept;
+
+    /// <summary>
     /// The subtree in the prefab file format (guids kept), the payload of entity.restore.
     /// </summary>
     [[nodiscard]] core::result<core::json::document> capture_subtree(const scene::scene &scene, ecs::entity root);

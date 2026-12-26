@@ -7,11 +7,15 @@
 #include "conjure/editor/editor_context.h"
 #include "conjure/editor/editor_error.h"
 #include "conjure/editor/entity_ref.h"
+#include "conjure/editor/log_category.h"
 #include "conjure/editor/play_controller.h"
 #include "conjure/editor/reflection_path.h"
 #include "conjure/editor/undo_stack.h"
 
 #include "conjure/core/json/writer.h"
+#include "conjure/core/log.h"
+#include "conjure/core/string_id.h"
+#include "conjure/ecs/archetype.h"
 #include "conjure/ecs/component_registry.h"
 #include "conjure/ecs/serialization.h"
 #include "conjure/ecs/world.h"
@@ -19,6 +23,12 @@
 #include "conjure/scene/scene.h"
 #include "conjure/scene/scene_serializer.h"
 #include "conjure/scene/scene_snapshot.h"
+
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    #include "conjure/scripting/script_class_registry.h"
+    #include "conjure/scripting/script_component.h"
+    #include "conjure/scripting/script_runtime.h"
+#endif
 
 #include <algorithm>
 #include <charconv>
@@ -1213,6 +1223,364 @@ namespace conjure::editor {
             }
             return apply_each(false);
         }
+    }
+
+    /*-----------------------------------------------------------------------*/
+    // History spans many generations of an entity. Its first full handle is a session identity.
+    // A guid locates a member of one known archive, never a successor on its own.
+
+    struct entity_links {
+        struct member {
+            core::uuid guid = {};
+            ecs::entity identity = {};
+        };
+
+        std::vector<member> before = {};
+        std::vector<member> after = {};
+    };
+
+    struct link_history {
+        std::unordered_map<ecs::entity, ecs::entity> former = {};
+        std::unordered_map<ecs::entity, ecs::entity> current = {};
+        std::unordered_map<ecs::entity, ecs::entity> active = {};
+        std::vector<entity_links::member> snapshot = {};
+
+        [[nodiscard]] static std::shared_ptr<link_history> &of(editor_context &context) {
+            return context.undo().mLinks;
+        }
+
+        [[nodiscard]] static link_history &acquire(editor_context &context) {
+            auto &history = of(context);
+            if (history == nullptr) {
+                history = std::make_shared<link_history>();
+            }
+            return *history;
+        }
+
+        [[nodiscard]] ecs::entity identity_of(ecs::entity handle) const {
+            const auto found = active.find(handle);
+            return found == active.end() ? handle : found->second;
+        }
+
+        void publish(const scene::scene &scene, const entity_links::member &member) {
+            const auto handle = scene.find_guid(member.guid);
+            if (handle.is_null()) {
+                return;
+            }
+            auto [row, inserted] = current.try_emplace(member.identity, member.identity);
+            const auto prior = row->second;
+            if (scene.contains(prior) && prior != handle) {
+                // Its guid was transferred while it was alive. Never redirect the original.
+                return;
+            }
+            if (!inserted) {
+                active.erase(prior);
+            }
+            row->second = handle;
+            active[handle] = member.identity;
+        }
+
+        [[nodiscard]] ecs::entity replacement(const ecs::world &world, ecs::entity handle) const {
+            if (handle.is_null() || world.is_alive(handle)) {
+                return ecs::NULL_ENTITY;
+            }
+            const auto old = former.find(handle);
+            if (old == former.end()) {
+                return ecs::NULL_ENTITY;
+            }
+            const auto next = current.find(old->second);
+            if (next == current.end() || !world.is_alive(next->second)) {
+                return ecs::NULL_ENTITY;
+            }
+            return next->second;
+        }
+    };
+
+    namespace {
+        [[nodiscard]] ecs::entity read_link(const void *component, u32 offset) noexcept {
+            ecs::entity value = {};
+            std::memcpy(&value, static_cast<const std::byte *>(component) + offset, sizeof(value));
+            return value;
+        }
+
+        // Only a plain reflected type keeps its JSON layout through module unload. A serializer
+        // owned by a module may instead disappear, leaving its archive as unresolved file data.
+        void keep_archive_links(
+          const scene::scene &scene,
+          ecs::entity member,
+          usize row,
+          core::json::document &args
+        ) {
+            const auto &world = scene.world();
+            world.mask_of(member).for_each_set([&](ecs::component_id id) {
+                const auto &info = world.registry().info(id);
+                const auto &ops = info.ops;
+                const auto &hooks = info.serializer;
+                if (info.entityFieldOffsets.empty() || info.is_transient() || id == scene.ids().parent ||
+                    info.name == core::string_id("conjure.physics.character_controller") ||
+                    ops.constructDefault != nullptr || ops.destruct != nullptr || ops.relocate != nullptr ||
+                    ops.copy != nullptr || hooks.writeJson != nullptr || hooks.readJson != nullptr ||
+                    hooks.remapEntities != nullptr || !world.registry().is_available(id)) {
+                    return;
+                }
+                const auto paths = access::entity_field_pointers(info.reflection);
+                const auto *data = world.get_raw(member, id);
+                if (data == nullptr || paths.size() != info.entityFieldOffsets.size()) {
+                    return;
+                }
+                for (usize index = 0; index < paths.size(); ++index) {
+                    const auto value = read_link(data, info.entityFieldOffsets[index]);
+                    if (value.is_null()) {
+                        continue;
+                    }
+                    const auto path = std::format(
+                      "/archive/archive/entities/{}/components/{}{}", row, pointer_token(info.name.view()), paths[index]
+                    );
+                    const auto previous = args.at_pointer(path);
+                    if (previous.is_valid() && previous.is_null()) {
+                        // A local reference already has an archive index. Keep that mapping intact.
+                        const auto saved = core::json::object({
+                          {"external", std::format("{}:{}", value.index, value.generation)},
+                        });
+                        (void) args.set_pointer(path, saved);
+                    }
+                }
+            });
+        }
+
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+        void repair_script_links(
+          const link_history &history,
+          const ecs::world &world,
+          scripting::script_runtime &runtime,
+          const scripting::script_component &component
+        ) {
+            const auto *set = runtime.store().find(component.setHandle);
+            if (set == nullptr) {
+                return;
+            }
+            for (usize index = 0; index < set->entries.size(); ++index) {
+                const scripting::script_entry_id id = {component.setHandle, static_cast<u8>(index)};
+                auto *entry = runtime.store().find_entry(id);
+                if (entry == nullptr || (entry->is_live() && !runtime.collect_entry_fields(id).has_value())) {
+                    continue;
+                }
+                const auto *schema = runtime.classes().find(entry->classHash);
+                // Defer writes until no iterator or string view into the old document is in use.
+                std::vector<std::pair<std::string, core::json::document>> edits = {};
+                for (const auto [key, field] : entry->fields.root().members()) {
+                    using kind = scripting::script_field_kind;
+                    const auto *known = schema == nullptr ? nullptr : schema->find_field(key);
+                    if (known != nullptr) {
+                        const bool list = known->kind == kind::LIST && known->elementKind == kind::ENTITY;
+                        if (field.is_array() ? !list : known->kind != kind::ENTITY) {
+                            continue;
+                        }
+                    } else if (!std::binary_search(entry->entityFields.begin(), entry->entityFields.end(), key)) {
+                        continue;
+                    }
+                    const auto replacement = [&](const core::json::value &value) {
+                        return value.is_integer() ? history.replacement(world, ecs::entity::from_u64(value.as_u64())) :
+                          ecs::NULL_ENTITY;
+                    };
+                    if (field.is_array()) {
+                        // JSON arrays are linked lists. Walk once to check, once to rebuild only on a hit.
+                        if (std::none_of(field.begin(), field.end(), [&](const auto item) {
+                                return !replacement(item).is_null();
+                            })) {
+                            continue;
+                        }
+                        auto updated = core::json::document::array();
+                        for (const auto item : field) {
+                            const auto next = replacement(item);
+                            if (next.is_null()) {
+                                updated.push_back(item);
+                            } else {
+                                updated.push_back(next.to_u64());
+                            }
+                        }
+                        edits.emplace_back(key, std::move(updated));
+                    } else if (const auto next = replacement(field); !next.is_null()) {
+                        auto updated = core::json::document();
+                        (void) updated.set_pointer("", next.to_u64());
+                        edits.emplace_back(key, std::move(updated));
+                    }
+                }
+                for (const auto &[name, value] : edits) {
+                    const auto *known = schema == nullptr ? nullptr : schema->find_field(name);
+                    if (entry->is_live() && known != nullptr) {
+                        const auto applied = runtime.set_field(id, known->hash, value.root());
+                        if (!applied.has_value()) {
+                            CONJURE_LOG_WARN(LOG_EDITOR, "Restoring a live script link: {}", applied.get_error());
+                        }
+                    } else {
+                        (void) entry->fields.set_pointer("/" + pointer_token(name), value);
+                    }
+                }
+            }
+        }
+#endif
+    }
+
+    std::shared_ptr<entity_links> support::capture_links(
+      editor_context &context,
+      std::span<const ecs::entity> roots,
+      std::span<command_inverse> archives
+    ) {
+        if (context.undo().frozen() && !context.dispatcher().in_batch()) {
+            return {};
+        }
+        const auto &scene = context.scene();
+        auto &history = link_history::acquire(context);
+        auto links = std::make_shared<entity_links>();
+        for (usize index = 0; index < roots.size(); ++index) {
+            usize row = 0;
+            scene.tree().for_each_in_subtree(roots[index], [&](ecs::entity member) {
+                if (const auto guid = scene.guid_of(member)) {
+                    const auto identity = history.identity_of(member);
+                    history.former.emplace(member, identity);
+                    links->before.push_back({*guid, identity});
+                }
+                keep_archive_links(scene, member, row, archives[index].args);
+                ++row;
+            });
+        }
+        return links;
+    }
+
+    void support::remember_creation(editor_context &context, command_inverse &inverse) {
+        if (inverse.links != nullptr || (inverse.name != "entity.destroy" && inverse.name != "entity.destroy_many")) {
+            return;
+        }
+        // Only the members the recorded creation made can be given successors by its replay.
+        const auto &scene = context.scene();
+        auto links = std::make_shared<entity_links>();
+        const auto remember = [&](const core::json::value &value) {
+            const auto guid = core::uuid::parse(value.as_string());
+            const auto root = guid ? scene.find_guid(*guid) : ecs::NULL_ENTITY;
+            if (!root.is_null()) {
+                scene.tree().for_each_in_subtree(root, [&](ecs::entity member) {
+                    if (const auto name = scene.guid_of(member)) {
+                        links->after.push_back({*name, member});
+                    }
+                });
+            }
+        };
+        if (inverse.name == "entity.destroy") {
+            remember(inverse.args.root()["entity"]);
+        } else {
+            for (const auto item : inverse.args.root()["entities"]) {
+                remember(item);
+            }
+        }
+        inverse.links = std::move(links);
+    }
+
+    void support::restore_links(editor_context &context, const std::shared_ptr<entity_links> &links, bool undo) {
+        if (links == nullptr) {
+            return;
+        }
+        auto &history = link_history::acquire(context);
+        for (const auto &member : undo ? links->before : links->after) {
+            history.publish(context.scene(), member);
+        }
+    }
+
+    void support::repair_links(editor_context &context) {
+        const auto &history = link_history::of(context);
+        if (history == nullptr || history->former.empty() || history->current.empty() || !context.has_scene()) {
+            return;
+        }
+        const auto &scene = context.scene();
+        const auto &world = scene.world();
+        for (const auto *owner : world.archetypes()) {
+            for (const auto id : owner->layout().components) {
+                const auto &info = world.registry().info(id);
+                if (info.is_transient() || id == scene.ids().parent ||
+                    info.name == core::string_id("conjure.physics.character_controller")) {
+                    continue;
+                }
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+                auto *runtime = context.scripting();
+                if (runtime != nullptr && runtime->world() == &world && id == runtime->script_component_id()) {
+                    for (u32 chunk = 0; chunk < owner->chunk_count(); ++chunk) {
+                        for (const auto holder : owner->chunk_entities(chunk)) {
+                            if (const auto *script = world.get<scripting::script_component>(holder)) {
+                                repair_script_links(*history, world, *runtime, *script);
+                            }
+                        }
+                    }
+                    continue;
+                }
+#endif
+                if (info.entityFieldOffsets.empty()) {
+                    continue;
+                }
+                for (u32 chunk = 0; chunk < owner->chunk_count(); ++chunk) {
+                    for (const auto holder : owner->chunk_entities(chunk)) {
+                        const void *component = world.get_raw(holder, id);
+                        for (const auto offset : info.entityFieldOffsets) {
+                            const auto next = history->replacement(world, read_link(component, offset));
+                            if (!next.is_null()) {
+                                auto *data = static_cast<std::byte *>(context.world().get_raw(holder, id, true));
+                                std::memcpy(data + offset, &next, sizeof(next));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    void support::freeze_links(editor_context &context, bool frozen, bool edited) {
+        const auto &scene = context.scene();
+        if (!frozen) {
+            if (auto &history = link_history::of(context)) {
+                for (const auto &member : history->snapshot) {
+                    history->publish(scene, member);
+                }
+                history->snapshot.clear();
+            }
+            return;
+        }
+        if (edited) {
+            auto &history = link_history::acquire(context);
+            for (const auto &root : scene.roots()) {
+                scene.tree().for_each_in_subtree(root.entity, [&](ecs::entity member) {
+                    if (const auto guid = scene.guid_of(member)) {
+                        const auto identity = history.identity_of(member);
+                        history.former.emplace(member, identity);
+                        history.snapshot.push_back({*guid, identity});
+                    }
+                });
+            }
+        } else if (auto &history = link_history::of(context)) {
+            // No step can contain the intermediate ids. Refresh current identities only.
+            for (const auto &[handle, identity] : history->active) {
+                if (const auto guid = scene.guid_of(handle)) {
+                    history->snapshot.push_back({*guid, identity});
+                }
+            }
+        }
+    }
+
+    usize support::link_bytes(const std::shared_ptr<entity_links> &links) noexcept {
+        if (links == nullptr) {
+            return 0;
+        }
+        const usize capacity = links->before.capacity() + links->after.capacity();
+        return sizeof(entity_links) + sizeof(entity_links::member) * capacity;
+    }
+
+    usize support::history_bytes(const std::shared_ptr<link_history> &history) noexcept {
+        if (history == nullptr) {
+            return 0;
+        }
+        const auto bytes = [](const auto &rows) {
+            return rows.size() * (sizeof(ecs::entity) * 2 + sizeof(void *) * 2) + rows.bucket_count() * sizeof(void *);
+        };
+        return sizeof(link_history) + bytes(history->former) + bytes(history->current) + bytes(history->active) +
+          history->snapshot.capacity() * sizeof(entity_links::member);
     }
 
     std::string_view to_string(persist_scope scope) noexcept {

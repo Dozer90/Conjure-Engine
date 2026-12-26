@@ -473,6 +473,7 @@ namespace conjure::editor::support {
             CONJURE_TRY_ASSIGN(const ecs::entity entity, resolve_entity(invocation, invocation.args["entity"]));
             const std::string name = scene.name_of(entity).to_string();
             CONJURE_TRY_ASSIGN(command_inverse inverse, restore_inverse(scene, entity));
+            inverse.links = capture_links(invocation.context, std::span(&entity, 1), std::span(&inverse, 1));
             const u32 subtreeSize = scene.tree().subtree_size(entity);
             std::vector<core::uuid> removed = {};
             scene.tree().for_each_in_subtree(entity, [&](ecs::entity member) {
@@ -536,6 +537,7 @@ namespace conjure::editor::support {
                 inverses.push_back(std::move(inverse));
                 roots.push_back(root);
             }
+            auto links = capture_links(invocation.context, roots, inverses);
             std::vector<core::uuid> removed = {};
             u32 destroyed = 0;
             for (usize index = 0; index < roots.size(); ++index) {
@@ -561,6 +563,8 @@ namespace conjure::editor::support {
                             );
                         }
                     }
+                    restore_links(invocation.context, links, true);
+                    repair_links(invocation.context);
                     return internal(std::format(
                       "entity.destroy_many: destroying '{}' failed: {}",
                       scene.name_of(root).to_string(),
@@ -574,6 +578,7 @@ namespace conjure::editor::support {
               std::format("Destroy {} entities", roots.size());
             outcome.result = core::json::object({{"destroyed", destroyed}});
             outcome.inverse = command_inverse{"editor.batch", batch_args(inverses, "Restore entities")};
+            outcome.inverse->links = std::move(links);
             return outcome;
         }
 

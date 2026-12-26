@@ -156,9 +156,13 @@ namespace conjure::editor {
     command_dispatcher::command_dispatcher(editor_context &context, command_registry &registry, undo_stack &undo) :
         mContext(&context),
         mRegistry(&registry),
-        mUndo(&undo) {}
+        mUndo(&undo) {
+        mUndo->mContext = &context;
+    }
 
-    command_dispatcher::~command_dispatcher() = default;
+    command_dispatcher::~command_dispatcher() {
+        mUndo->mContext = nullptr;
+    }
 
     std::optional<protocol_response> command_dispatcher::dispatch(const protocol_request &request) {
         const editor_context::editing_work work(*mContext);
@@ -579,6 +583,7 @@ namespace conjure::editor {
                       rolledBack.has_value() ? rolledBack->errorMessage : "asynchronous inverse"
                     );
                 } else {
+                    support::restore_links(*mContext, inverse.links, true);
                     step.complete(*mContext, inverse.fileEdit, true);
                     if (forGood) {
                         release_files_of(inverse);
@@ -586,6 +591,9 @@ namespace conjure::editor {
                 }
             }
             --mSuppressRecording;
+            if (mSuppressRecording == 0) {
+                support::repair_links(*mContext);
+            }
             outDetails.set("batchUnchanged", canRestore);
             // A file command such as prefab.apply may also change the scene's links.
             const bool restoreMark = canRestore && mContext->scene_dirty() != wasDirty;
@@ -710,11 +718,13 @@ namespace conjure::editor {
             if (rolledBack.has_value() && !rolledBack->ok && !gone) {
                 CONJURE_LOG_ERROR(LOG_EDITOR, "step rollback: '{}' failed: {}", inverse.name, rolledBack->errorMessage);
             } else {
+                support::restore_links(*mContext, inverse.links, true);
                 step.complete(*mContext, inverse.fileEdit, true);
                 release_files_of(inverse);
             }
         }
         --mSuppressRecording;
+        support::repair_links(*mContext);
         entry.undo.erase(entry.undo.begin() + static_cast<isize>(first), entry.undo.end());
         entry.redo.erase(entry.redo.begin() + static_cast<isize>(std::min(first, entry.redo.size())), entry.redo.end());
     }
@@ -775,6 +785,8 @@ namespace conjure::editor {
                 const bool removed = response->result.root()["projectRemoved"].as_bool();
                 support::note_script_project_removal(request.fileEdit, removed);
             }
+            // A restore can be a batch. Publish its identities only after the last child has succeeded.
+            support::restore_links(*mContext, request.links, backwards);
             step.complete(*mContext, request.fileEdit, backwards);
             outRan = true;
             return step_failure{};
@@ -828,6 +840,7 @@ namespace conjure::editor {
                 failure.cause = core::make_error(protocol_error_code::INTERNAL, std::string_view(message));
             }
         }
+        support::repair_links(*mContext);
         --mSuppressRevision;
         --mSuppressRecording;
         if (outUnchanged != nullptr) {
@@ -883,9 +896,11 @@ namespace conjure::editor {
             if (response.has_value() && !response->ok && response->errorCode != protocol_error_code::ASSET_NOT_FOUND) {
                 stayed.push_back(response->errorMessage);
             } else {
+                support::restore_links(*mContext, inverse.links, true);
                 step.complete(*mContext, inverse.fileEdit, true);
             }
         }
+        support::repair_links(*mContext);
         --mSuppressRevision;
         --mSuppressRecording;
         return stayed;
@@ -1216,6 +1231,7 @@ namespace conjure::editor {
         const bool recorded = !has_flag(flags, command_flags::NO_UNDO) && !outcome.skipRecording &&
           mSuppressRecording == 0 && (!mUndo->frozen() || has_flag(flags, command_flags::ON_DISK));
         if (recorded && !outcome.unrecorded && outcome.inverse.has_value()) {
+            support::remember_creation(*mContext, *outcome.inverse);
             if (!outcome.replay.has_value()) {
                 outcome.replay = command_request{request.command, request.args};
             }
@@ -1438,6 +1454,7 @@ namespace conjure::editor {
             replay.args = request.args;
         }
         replay.fileEdit = outcome.inverse->fileEdit;
+        replay.links = outcome.inverse->links;
         replay.clientId = request.clientId;
         support::name_file_edit(replay.fileEdit, request.command);
         const u64 coalesceKey = request.coalesceKey;
