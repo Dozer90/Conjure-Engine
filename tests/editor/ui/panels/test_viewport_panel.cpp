@@ -1288,6 +1288,74 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         draw();
     }
 
+    TEST_CASE("regression - #437 the Scene menu that replaces a menu of Assets keeps the keyboard in the Scene") {
+        // ImGui gives the keyboard back to the window that had it when the menu opened: closing the Scene's menu must
+        // not leave Del with the file selected in Assets.
+        editor_test::headless_editor editor = {};
+        const auto guid = add_centred_sprite(editor);
+        (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({guid})}}));
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        auto &context = editor.context();
+        const auto draw = [&](bool openMenu = false) {
+            panel.update(context);
+            scope.begin_frame();
+            {
+                const editor_test::kit_frame frame(context);
+                ImGui::SetNextWindowPos(ImVec2(400.0f, 0.0f));
+                ImGui::SetNextWindowSize(ImVec2(400.0f, 600.0f));
+                if (openMenu) {
+                    ImGui::SetNextWindowFocus();
+                }
+                ImGui::Begin("Assets");
+                if (openMenu) {
+                    ImGui::OpenPopup("menu");
+                }
+                if (ImGui::BeginPopup("menu")) {
+                    ImGui::TextUnformatted("Rename");
+                    ImGui::EndPopup();
+                }
+                ImGui::End();
+                ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+                ImGui::SetNextWindowSize(ImVec2(400.0f, 600.0f));
+                panel.draw(context);
+            }
+            scope.end_frame();
+        };
+        const auto keyboard = [] {
+            const ImGuiWindow *window = ImGui::GetCurrentContext()->NavWindow;
+            REQUIRE(window != nullptr);
+            return std::string(window->RootWindow->Name);
+        };
+        ImGuiIO &io = ImGui::GetIO();
+        io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;       // Escape closes a popup only with it
+        draw();
+        draw();
+        scope.set_mouse(math::vec2(600.0f, 300.0f), false);
+        draw(true);
+        draw();
+        REQUIRE(kit::any_popup_open());
+        const math::vec2 centre = picture_of(panel).centre();
+        scope.set_mouse(centre, false);
+        draw();
+        REQUIRE(kit::any_popup_open());
+        io.AddMouseButtonEvent(ImGuiMouseButton_Right, true);
+        draw();
+        io.AddMouseButtonEvent(ImGuiMouseButton_Right, false);
+        draw();
+        draw();
+        draw();
+        REQUIRE(has_recorded("duplicate"));
+        io.AddKeyEvent(ImGuiKey_Escape, true);
+        draw();
+        io.AddKeyEvent(ImGuiKey_Escape, false);
+        draw();
+        draw();
+        REQUIRE_FALSE(kit::any_popup_open());
+        CHECK(keyboard() != "Assets");
+    }
+
     TEST_CASE("regression - #437 the press dismissing a Scene menu keeps both Move axis colours") {
         editor_test::headless_editor editor = {};
         const auto guid = add_centred_sprite(editor);

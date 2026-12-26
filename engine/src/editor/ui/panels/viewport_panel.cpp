@@ -1910,7 +1910,8 @@ namespace conjure::editor::ui {
                     context.selection().rebuild(context.scene());
                 }
                 mMenuAnchor = kit::rect{*click, *click};
-                // A handle skipped the input surface. Return the keyboard here after dismissal, never to Assets.
+                // The press may have closed a menu of another panel, which left the keyboard there. The Scene keeps it
+                // after this menu, never Assets.
                 kit::focus_window();
                 kit::open_popup(MENU);
             }
