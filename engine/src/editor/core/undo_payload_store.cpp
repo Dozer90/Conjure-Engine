@@ -1026,6 +1026,10 @@ namespace conjure::editor {
         if (restore) {
             // CHECK walks existing parents without following a link. COMMIT checks the completed route again.
             CONJURE_TRY(core::vfs::move_native_entry_below(mProject, slot, source, core::vfs::native_move::CHECK));
+            if (!safe_session(*mSession, location.parent_path())) {
+                return undo_io_error("Cannot safely reach the folder kept for Undo");
+            }
+            note_move(payload);
             std::error_code error = {};
             std::filesystem::create_directories(core::native_path((mProject / source).parent_path()), error);
             if (error) {

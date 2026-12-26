@@ -199,6 +199,39 @@ TEST_SUITE("editor/undo_payload_store") {
         CHECK_FALSE(std::filesystem::exists(kept));
     }
 
+    TEST_CASE("undo_payload_store - restoring a folder notes its slot before the command ends") {
+        const testing::temp_directory project("folder_restore");
+        const testing::temp_directory outside("unrelated");
+        undo_payload_store store(project.path());
+        const auto payload = store.reserve(undo_payload_use::UNDO, "assets://box");
+        CONJURE_REQUIRE_OK(project.write_text("assets/box/item", "kept"));
+        {
+            const undo_move_scope scope(store);
+            CONJURE_REQUIRE_OK(store.move_folder(*payload, "assets/box", 4, false));
+        }
+        const auto files = undo_files(project.path());
+        REQUIRE(files.size() == 1);
+        const auto note = files.front().parent_path() / "moving.txt";
+        CHECK_FALSE(std::filesystem::exists(note));
+        SUBCASE("a redirected note refuses the restore") {
+            const auto made = testing::link_folder(outside.path(), note);
+            REQUIRE_MESSAGE(made.empty(), made);
+            CHECK_FALSE(store.move_folder(*payload, "assets/box", 4, true).has_value());
+            CHECK(text_of(files.front() / "item") == "kept");
+            CHECK_FALSE(std::filesystem::exists(project.file("assets/box")));
+            CHECK(std::filesystem::is_empty(outside.path()));
+            CONJURE_REQUIRE_OK(core::vfs::remove_native_entry(note));
+        }
+        SUBCASE("the session stays available") {}
+        {
+            const undo_move_scope scope(store);
+            CONJURE_REQUIRE_OK(store.move_folder(*payload, "assets/box", 4, true));
+            CHECK(text_of(note).find(payload->name()) != std::string::npos);
+        }
+        CHECK_FALSE(std::filesystem::exists(note));
+        CHECK(text_of(project.file("assets/box/item")) == "kept");
+    }
+
     TEST_CASE("undo_payload_store - a stored file is found by its name and leaves the folder with its last handle") {
         const testing::temp_directory project("undo");
         undo_payload_store store(project.path());
