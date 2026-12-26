@@ -17,6 +17,7 @@ kind: header
 
 | File | Description |
 |---|---|
+| [`import_fact`](asset-importer/import-fact.md) | One fact about the cooked result. A row without a label supplies a value to other rows only. |
 | [`import_output`](asset-importer/import-output.md) | Result of an import: exactly one entry has an empty sub path. |
 | [`imported_asset`](asset-importer/imported-asset.md) | One cooked asset produced by an import: the primary (empty sub path) or a sub-asset. |
 
@@ -38,6 +39,22 @@ using asset_path_resolver = std::function<std::optional<asset_id>(std::string_vi
 ```
 
 Resolves a mount-relative source path to the uuid of its primary asset.
+
+### `cooked_fact_reader` {#symbol-cooked-fact-reader}
+
+```cpp
+using cooked_fact_reader = std::function<core::result<std::vector<import_fact>>(core::vfs::file &, u64, u64)>;
+```
+
+Reads facts from a bounded payload on a worker. An expired registration returns <code>NOT_FOUND</code>.
+
+## Forward Declarations
+
+### `importer_registry::registration` {#symbol-importer-registry-registration}
+
+```cpp
+struct registration;
+```
 
 <!-- doc-content:notes:start -->
 

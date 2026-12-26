@@ -142,7 +142,7 @@ class CONJURE_API editor_workspace
     <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context,
     <span class="k">bool</span> trust);</code></pre></div>
 
-<p>Answers the question the context&#x27;s <code>trust_prompt()</code> asks; <code>false</code>, and nothing happens, when it asks none. With <code>trust</code> (the &quot;Trust and open&quot; button) the project is trusted through <code>project.trust</code> and then opened through <code>project.open</code>, the same two requests a protocol client sends: <code>true</code> when both were accepted. A <code>project.trust</code> that fails leaves the question open and its error in <code><a href="#function-trust-prompt-error-1">trust_prompt_error</a>()</code>; a <code>project.open</code> that fails afterwards (playing, say) is logged like any menu command, and the project stays trusted. While editing, the open goes through the unsaved-changes prompt as File &gt; Open project does. With <code>trust</code> while the unsaved-changes prompt or Save scene as holds an action (a Quit, say), nothing is recorded, the question stays up and <code><a href="#function-trust-prompt-error-1">trust_prompt_error</a>()</code> asks for that answer first: <code>false</code>. Without <code>trust</code> (&quot;Don&#x27;t open&quot;) the question is closed, nothing is recorded and the editor stays as it is: <code>true</code>.</p>
+<p>Answers the question the context&#x27;s <code>trust_prompt()</code> asks; <code>false</code>, and nothing happens, when it asks none. With <code>trust</code> (the &quot;Trust and open&quot; button) the project is trusted through <code>project.trust</code> and then opened through <code>project.open</code>, the same two requests a protocol client sends: <code>true</code> when both were accepted. A <code>project.trust</code> that fails leaves the question open and its error in <code><a href="#function-trust-prompt-error-1">trust_prompt_error</a>()</code>; a <code>project.open</code> that fails afterwards (playing, say) is logged like any menu command, and the project stays trusted. While editing, the open goes through the same questions as File &gt; Open project. With <code>trust</code> while another question or Save scene as holds an action (a Quit, say), nothing is recorded, the question stays up and <code><a href="#function-trust-prompt-error-1">trust_prompt_error</a>()</code> asks for that answer first: <code>false</code>. Without <code>trust</code> (&quot;Don&#x27;t open&quot;) the question is closed, nothing is recorded and the editor stays as it is: <code>true</code>.</p>
 
 #### `assets_importing` {#function-assets-importing}
 
@@ -228,6 +228,12 @@ class CONJURE_API editor_workspace
 
 <div class="function-declaration" id="function-frames-drawn-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../../engine/core/types.html#symbol-u32">u32</a> frames_drawn() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
+#### `import_question_pending` {#function-import-question-pending}
+
+<div class="function-declaration" id="function-import-question-pending-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> import_question_pending() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>True while a quit or project switch waits for Apply, Discard or Cancel on unapplied import settings.</p>
+
 #### `instance_count` {#function-instance-count}
 
 <div class="function-declaration" id="function-instance-count-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../../engine/core/types.html#symbol-usize">usize</a> instance_count() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
@@ -309,7 +315,7 @@ class CONJURE_API editor_workspace
 <div class="function-declaration" id="function-request-close-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> request_close(
     <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
 
-<p>The window was asked to close (its close button, Alt+<code>F4</code>; the UI layer&#x27;s <code>layer::on_close_request</code>). True when the window stays open: an export runs or the scene has unsaved changes, so a question now holds a quit, or one of the two or Save scene as is up already and the user answers it first. False when nothing needs asking: nothing is done and the caller quits as it would.</p>
+<p>The window was asked to close (its close button, Alt+<code>F4</code>; the UI layer&#x27;s <code>layer::on_close_request</code>). True when a question about an export, import settings or scene changes holds a quit, or a question or Save scene as is up already. False when nothing needs asking and the caller can quit as it would.</p>
 
 #### `request_create_project` {#function-request-create-project}
 
@@ -318,7 +324,7 @@ class CONJURE_API editor_workspace
     std::string_view parentFolder,
     std::string_view name);</code></pre></div>
 
-<p>File &gt; New project: checks the name and the folder to create the project in, then sends <code>project.create</code> for &lt;<code>parentFolder</code>&gt;/&lt;name&gt; and <code>project.open</code>, or first asks while the scene has unsaved changes. Fails like <code>request_open_project</code> (<code>ALREADY_EXISTS</code> for a folder in the way).</p>
+<p>File &gt; New project: checks the name and the folder to create the project in, then sends <code>project.create</code> for &lt;<code>parentFolder</code>&gt;/&lt;name&gt; and <code>project.open</code> after the same questions as <code>request_open_project</code>. Fails like <code>request_open_project</code> (<code>ALREADY_EXISTS</code> for a folder in the way).</p>
 
 #### `request_layout_reset` {#function-request-layout-reset}
 
@@ -339,7 +345,7 @@ class CONJURE_API editor_workspace
     <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context,
     std::string_view folder);</code></pre></div>
 
-<p>File &gt; Open project and Recent projects: checks the folder (<code>project_flow</code>: a project&#x27;s folder or its <code>project.json</code>), then sends <code>project.open</code>, or first asks while the scene has unsaved changes. An untrusted project is then asked about (<code>trust_prompt</code>), and its Trust and open goes through the unsaved-changes prompt again (<code>answer_trust_prompt</code>). The check&#x27;s error (<code>INVALID_ARGUMENT</code>, <code>NOT_FOUND</code>, with a sentence for the user), <code>INVALID_STATE</code> while playing or paused, or the command&#x27;s error.</p>
+<p>File &gt; Open project and Recent projects: checks the folder (<code>project_flow</code>: a project&#x27;s folder or its <code>project.json</code>). After any trust question it asks about a running export, unapplied import settings and unsaved scene changes before sending <code>project.open</code>. The check&#x27;s error (<code>INVALID_ARGUMENT</code>, <code>NOT_FOUND</code>, with a sentence for the user), <code>INVALID_STATE</code> while playing or paused, or the command&#x27;s error.</p>
 
 #### `request_open_scene` {#function-request-open-scene}
 
@@ -354,7 +360,7 @@ class CONJURE_API editor_workspace
 <div class="function-declaration" id="function-request-quit-1"><pre><code><span class="k">void</span> request_quit(
     <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
 
-<p>File &gt; Quit: <code>editor.quit</code>, or first the question about a running export and the unsaved-changes prompt (also while playing or paused).</p>
+<p>File &gt; Quit: <code>editor.quit</code>, asking first about a running export, unapplied import settings and unsaved scene changes (also while playing or paused).</p>
 
 #### `request_save_scene` {#function-request-save-scene}
 
@@ -376,7 +382,7 @@ class CONJURE_API editor_workspace
     <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context,
     <span class="k">bool</span> stop);</code></pre></div>
 
-<p>Answers the question about the running export. True goes on with the held action, through the unsaved-changes prompt when the scene has unsaved changes; the export ends only when the quit or the project switch happens, so Cancel in that prompt leaves it alone. False drops the action. <code>INVALID_STATE</code> without the question, else the action&#x27;s error.</p>
+<p>Answers the question about the running export. True goes on to the import and scene questions if needed. The export ends only when the quit or the project switch happens, so Cancel in either question leaves it alone. False drops the action. <code>INVALID_STATE</code> without the question, else the action&#x27;s error.</p>
 
 #### `resolve_unsaved_prompt` {#function-resolve-unsaved-prompt}
 
@@ -469,7 +475,7 @@ class CONJURE_API editor_workspace
 
 <div class="function-declaration" id="function-trust-prompt-error-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> std::string &amp;trust_prompt_error() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The error of the last &quot;Trust and open&quot; whose <code>project.trust</code> failed, or that was refused while the unsaved-changes prompt or Save scene as held an action (&quot;&quot; otherwise).</p>
+<p>The error of the last &quot;Trust and open&quot; whose <code>project.trust</code> failed, or that was refused while the workspace held an action for a question or Save scene as (&quot;&quot; otherwise).</p>
 
 #### `unsaved_prompt_pending` {#function-unsaved-prompt-pending}
 
@@ -565,6 +571,12 @@ class CONJURE_API editor_workspace
 
 <div class="function-declaration" id="function-draw-help-menu-1"><pre><code><span class="k">void</span> draw_help_menu(
     <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
+#### `draw_import_question` {#function-draw-import-question}
+
+<div class="function-declaration" id="function-draw-import-question-1"><pre><code><span class="k">void</span> draw_import_question(
+    <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <a href="../../kit/popups/kit-modal-dialog.html">kit::modal_dialog</a> &amp;dialog);</code></pre></div>
 
 #### `draw_import_wait` {#function-draw-import-wait}
 

@@ -102,6 +102,7 @@ class CONJURE_API asset_browser_panel final : public editor_panel
 <tr><td>private</td><td><code class="signature">mPendingPlan</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../asset-browser-panel.html">drop_<wbr>plan</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mPictures</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../asset-browser-panel.html">asset_<wbr>pictures</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Progress<wbr>Requested</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Properties<wbr>Request</code></td><td><code class="signature">std::<wbr>optional&lt;<wbr><a href="ui-properties-request.html">properties_<wbr>request</a>&gt;</code></td><td><code class="signature">std::nullopt</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Reveal<wbr>Folder</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Reveal<wbr>Selected</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mRows</code></td><td><code class="signature">std::vector&lt;<a href="ui-asset-browser-panel-asset-row.html">asset_row</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
@@ -120,6 +121,7 @@ class CONJURE_API asset_browser_panel final : public editor_panel
 <tr><td>public</td><td><code class="signature">OPEN_<wbr>SCENE_<wbr>ITEM</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"open_scene"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">OPEN_<wbr>SCRIPT_<wbr>ITEM</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"open_script"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">PROGRESS_<wbr>DIALOG_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"import_<wbr>progress"</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">PROPERTIES_<wbr>ITEM</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"properties"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">REGISTRY_<wbr>NAME</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> <span class="k">const</span> <span class="k">char</span> *</code></td><td><code class="signature"><span class="s">"assets"</span></code></td><td>The panel&#x27;s registry name (the workspace&#x27;s Window menu and layout key).</td></tr>
 <tr><td>public</td><td><code class="signature">REIMPORT_<wbr>ITEM</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"reimport"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">SHOW_<wbr>IN_<wbr>FOLDER_<wbr>ITEM</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"show_in_folder"</span></code></td><td></td></tr>
@@ -245,7 +247,7 @@ class CONJURE_API asset_browser_panel final : public editor_panel
     std::string_view path,
     std::string_view uuid);</code></pre></div>
 
-<p>Opens an asset as a double click on its row does: a scene (&quot;.<code>scene.json</code>&quot;) becomes the request the workspace takes (<code>take_open_scene_request</code>), a prefab (&quot;.<code>prefab.json</code>&quot;) is instantiated into the open scene through <code>prefab.instantiate</code>, and a script opens by path through <code>script.open</code>. Returns whether the asset was asked to open, <code>false</code> for another asset or a prefab without an open scene.</p>
+<p>Opens an asset as a double click on its row does: a scene (&quot;.<code>scene.json</code>&quot;) becomes the request the workspace takes (<code>take_open_scene_request</code>), a prefab (&quot;.<code>prefab.json</code>&quot;) is instantiated into the open scene through <code>prefab.instantiate</code>, and a script opens by path through <code>script.open</code>. Other files and prefabs without an open scene ask for Properties. Returns whether the asset was asked to open.</p>
 
 #### `pending_delete_path` {#function-pending-delete-path}
 
@@ -279,6 +281,12 @@ class CONJURE_API asset_browser_panel final : public editor_panel
 <div class="function-declaration" id="function-take-open-scene-request-1"><pre><code>[[<span class="na">nodiscard</span>]] std::optional&lt;std::string&gt; take_open_scene_request() <span class="k">noexcept</span>;</code></pre></div>
 
 <p>Takes the scene the panel last asked to open (its asset path), once: the workspace opens it through <code>request_open_scene</code>, which asks first while the open scene has unsaved changes (<code>scene.open</code> drops them and clears the undo stack). nullopt when none is waiting.</p>
+
+#### `take_properties_request` {#function-take-properties-request}
+
+<div class="function-declaration" id="function-take-properties-request-1"><pre><code>[[<span class="na">nodiscard</span>]] std::optional&lt;<a href="ui-properties-request.html">properties_request</a>&gt; take_properties_request() <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Takes this frame&#x27;s file selection or explicit Properties request once. Folders send neither.</p>
 
 #### `withdraw_drop` {#function-withdraw-drop}
 

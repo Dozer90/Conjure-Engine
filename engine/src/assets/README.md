@@ -130,6 +130,8 @@ so its output can still hold the closing binary's values when it lands.
 
 `asset_database::last_import(id)` gives Properties the failure and warnings of a source's latest import.
 Sub-assets read their primary's messages. A scan keeps them with the source uuid, even when a file moves.
+An in-memory attempt counter lets the editor retire a failed Apply message after another import of the same file,
+even when the payload is identical. A clean result needs no allocation for messages.
 The next import of that source replaces them, including clearing them on a clean import. They live only in
 memory and stay out of `db.bin`. The import report and log retain their path and error prefixes.
 For importers that describe settings, the database checks the keys in each sidecar against that description
