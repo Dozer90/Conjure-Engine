@@ -3097,6 +3097,41 @@ TEST_SUITE("editor/ui/editor_workspace") {
         }
     }
 
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("editor_workspace - Entity creates and reveals a ready-made root even with a selection") {
+        editor_test::headless_editor editor = {};
+        const auto parent = editor.create_entity("Parent");
+        (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({parent})}}));
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope(math::vec2(1600.0f, 1000.0f));
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        draw_frame(editor, workspace, scope);
+        auto &tree = CONJURE_REQUIRE_NOT_NULL(dynamic_cast<hierarchy_panel *>(workspace.find_panel("hierarchy")));
+        tree.cache().set_filter("Parent");
+        draw_frame(editor, workspace, scope);
+        const char *name = "Point";
+        SUBCASE("light") {
+            click_menu(editor, workspace, scope, "Entity", "Light > Point");
+        }
+#if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+        SUBCASE("shape") {
+            name = "Cube";
+            click_menu(editor, workspace, scope, "Entity", "Shape > Cube");
+        }
+#endif
+        draw_frame(editor, workspace, scope);
+        REQUIRE(editor.scene().roots().size() == 2);
+        const auto made = editor.ok("entity.get", core::json::object({{"entity", name}}));
+        CHECK(editor.context().selection().primary().to_string() == made.root()["guid"].as_string());
+        CHECK(tree.cache().filter().empty());
+        CHECK(tree.cache().find_row(editor.scene().roots().back().entity).has_value());
+        (void) editor.ok("history.undo");
+        CHECK(editor.scene().roots().size() == 1);
+    }
+#endif
+
     TEST_CASE("regression - #436 top bar creation selects the new object and reveals its Hierarchy row") {
         editor_test::headless_editor editor = {};
         const auto parent = editor.create_entity("Parent");

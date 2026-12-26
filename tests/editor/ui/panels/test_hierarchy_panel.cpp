@@ -2192,6 +2192,38 @@ TEST_SUITE("editor/ui/panels/hierarchy_panel") {
         CHECK(editor.scene().world().entity_count() == 3);
     }
 
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("hierarchy_panel - Create on a row parents a kind and the scene row makes a root") {
+        editor_test::headless_editor editor = {};
+        const auto root = editor.create_entity("Root");
+        hierarchy_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 2000.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        SUBCASE("row") {
+            right_click(editor, panel, scope, row_point("Root"));
+            choose(editor, panel, scope, "create");
+            choose(editor, panel, scope, "Camera");
+            const auto children = editor.scene().tree().children_of(entity_of(editor, root));
+            REQUIRE(children.size() == 1);
+            CHECK(editor.context().selection().contains(children.front()));
+            CHECK(panel.cache().is_expanded(editor.scene(), entity_of(editor, root)));
+            const auto pose = editor.scene().local_transform_of(children.front());
+            REQUIRE(pose.has_value());
+            CHECK(pose->position == math::vec3(0.0f));
+        }
+        SUBCASE("scene") {
+            const std::string name(editor.scene().name().empty() ? "Untitled" : editor.scene().name());
+            right_click(editor, panel, scope, row_point(name));
+            choose(editor, panel, scope, "Sprite");
+            REQUIRE(editor.scene().roots().size() == 2);
+            CHECK(editor.context().selection().contains(editor.scene().roots().back().entity));
+        }
+        (void) editor.ok("history.undo");
+        CHECK(editor.scene().world().entity_count() == 1);
+    }
+#endif
+
     TEST_CASE("hierarchy_panel - the context menu acts on its row in sentence case, each item one command") {
         editor_test::headless_editor editor = {};
         const std::string root = editor.create_entity("Root");

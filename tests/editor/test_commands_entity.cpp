@@ -32,6 +32,152 @@ namespace {
 
 TEST_SUITE("editor/commands_entity") {
 
+    TEST_CASE("entity.create - a kind rejects ambiguous or incomplete arguments without a step") {
+        editor_test::headless_editor editor = {};
+        CHECK(editor.fail("entity.create", core::json::object({{"kind", "other"}}))
+              == protocol_error_code::INVALID_ARGS);
+        CHECK(editor.fail("entity.create", core::json::object({{"position", vec3(1.0f, 2.0f, 3.0f)}}))
+              == protocol_error_code::INVALID_ARGS);
+        CHECK(editor.fail(
+          "entity.create",
+          core::json::object({{"kind", "sprite"}, {"components", core::json::document::object()}})
+        ) == protocol_error_code::INVALID_ARGS);
+        CHECK(editor.context().undo().size() == 0);
+        CHECK(editor.scene().world().entity_count() == 0);
+    }
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("entity.create - only an active main camera counts and Redo keeps the expanded request") {
+        editor_test::headless_editor editor = {};
+        const auto parent = editor.create_entity("Rig");
+        const auto request = core::json::object({{"kind", "camera"}});
+        const auto first = editor.ok("entity.create", core::json::object({{"kind", "camera"}, {"parent", parent}}));
+        CHECK(first.root()["name"].as_string() == "Camera");
+        const auto isMain = [&editor](const core::json::document &result) {
+            const auto entity = editor.ok("entity.get", core::json::object({{"entity", result.root()["guid"]}}));
+            return entity.root()["components"]["conjure.renderer.camera"]["isMain"].as_bool();
+        };
+        CHECK(isMain(first));
+        const auto second = editor.ok("entity.create", request);
+        CHECK_FALSE(isMain(second));
+        SUBCASE("off parent") {
+            (void) editor.ok("entity.set_enabled", core::json::object({{"entity", parent}, {"enabled", false}}));
+        }
+        SUBCASE("off object") {
+            const auto args = core::json::object({{"entity", first.root()["guid"]}, {"enabled", false}});
+            (void) editor.ok("entity.set_enabled", args);
+        }
+        const auto third = editor.ok("entity.create", request);
+        CHECK(isMain(third));
+        const auto entries = editor.context().undo().entries();
+        REQUIRE_FALSE(entries.empty());
+        REQUIRE(entries.back()->redo.size() == 1);
+        const auto replay = entries.back()->redo.front().args.root();
+        CHECK_FALSE(replay.contains("kind"));
+        CHECK(replay["components"]["camera"]["isMain"].as_bool());
+        (void) editor.ok("history.undo");
+        (void) editor.ok("history.redo");
+        CHECK(isMain(third));
+    }
+
+    TEST_CASE("entity.create - lights and sprite keep their kinds and local placement in a transaction") {
+        editor_test::headless_editor editor = {};
+        const auto parent = editor.create_entity("Rig");
+        (void) editor.ok("editor.begin_transaction", core::json::object({{"label", "Lighting"}}));
+        for (const auto kind : {"directional", "point", "spot", "sprite"}) {
+            CAPTURE(kind);
+            const auto made = editor.ok("entity.create", core::json::object({
+              {"kind", kind}, {"position", vec3(1.0f, 2.0f, 3.0f)}, {"parent", parent}, {"name", "Custom"},
+            }));
+            CHECK(made.root()["name"].as_string() == "Custom");
+            const auto got = editor.ok("entity.get", core::json::object({{"entity", made.root()["guid"]}}));
+            CHECK(got.root()["parent"].as_string() == parent);
+            const auto components = got.root()["components"];
+            CHECK(components["conjure.scene.local_transform"]["position"][2].as_f32() == doctest::Approx(3.0f));
+            const std::string_view key = kind;
+            if (key == "sprite") {
+                CHECK(components.contains("conjure.renderer.sprite"));
+            } else {
+                const std::string_view type = key == "point" ? "POINT" : (key == "spot" ? "SPOT" : "DIRECTIONAL");
+                CHECK(components["conjure.renderer.light"]["lightData"]["type"].as_string() == type);
+            }
+        }
+        (void) editor.ok("editor.end_transaction");
+        CHECK(editor.scene().world().entity_count() == 5);
+        (void) editor.ok("history.undo");
+        CHECK(editor.scene().world().entity_count() == 1);
+    }
+
+    TEST_CASE("entity.create - each shape is one neutral mesh part and its matching static collider") {
+        editor_test::headless_editor editor = {};
+#if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+        struct shape_case {
+            std::string_view kind;
+            std::string_view label;
+            std::string_view mesh;
+            std::string_view collider;
+        };
+        constexpr shape_case SHAPES[] = {
+            {"cube", "Cube", "9cd32a43-ae2e-5086-a197-5795cadfe40b", "conjure.physics.box_collider"},
+            {"sphere", "Sphere", "072c5790-fba1-58f2-8bfc-a2f23353d674", "conjure.physics.sphere_collider"},
+            {"plane", "Plane", "c305a666-5cc3-5893-8fe5-a9c9331a248e", "conjure.physics.box_collider"},
+            {"cylinder", "Cylinder", "eb2a6557-a4ff-5a90-83db-f380bf14dfa4", "conjure.physics.convex_collider"},
+            {"capsule", "Capsule", "f810d3e3-85c5-5492-af39-fcef89dc93a4", "conjure.physics.capsule_collider"},
+        };
+        for (const auto &shape : SHAPES) {
+            CAPTURE(shape.kind);
+            const usize before = editor.scene().roots().size();
+            const auto made = editor.ok("entity.create", core::json::object({{"kind", shape.kind}}));
+            CHECK(made.root()["name"].as_string() == shape.label);
+            const auto query = core::json::object({{"entity", made.root()["guid"]}});
+            CHECK(editor.context().undo().size() == before + 1);
+            (void) editor.ok("history.undo");
+            CHECK(editor.scene().roots().size() == before);
+            (void) editor.ok("history.redo");
+            const auto got = editor.ok("entity.get", query);
+            const auto components = got.root()["components"];
+            const auto renderer = components["conjure.renderer.mesh_renderer"];
+            CHECK(renderer["mesh"].as_string() == shape.mesh);
+            CHECK(renderer["materials"][0].as_string() == "022d4848-b2a2-5f7c-8af2-f61606c176c9");
+            CHECK_FALSE(components.contains("conjure.physics.rigid_body"));
+            REQUIRE(components.contains(shape.collider));
+            const auto collider = components[shape.collider];
+            if (shape.kind == "plane") {
+                CHECK(collider["halfExtents"][0].as_f32() == doctest::Approx(5.0f));
+                CHECK(collider["halfExtents"][1].as_f32() == doctest::Approx(0.1f));
+                CHECK(collider["halfExtents"][2].as_f32() == doctest::Approx(5.0f));
+                CHECK(collider["offset"][1].as_f32() == doctest::Approx(-0.1f));
+            } else if (shape.kind == "cylinder") {
+                CHECK(collider["mesh"].as_string() == "f2b8e600-f833-5a77-a054-0bbcb93c5316");
+            } else if (shape.kind == "capsule") {
+                CHECK(collider["radius"].as_f32() == doctest::Approx(0.25f));
+                CHECK(collider["halfHeight"].as_f32() == doctest::Approx(0.25f));
+            } else if (shape.kind == "sphere") {
+                CHECK(collider["radius"].as_f32() == doctest::Approx(0.5f));
+            } else {
+                CHECK(collider["halfExtents"][0].as_f32() == doctest::Approx(0.5f));
+            }
+        }
+#else
+        CHECK(editor.fail("entity.create", core::json::object({{"kind", "cube"}}))
+              == protocol_error_code::INVALID_ARGS);
+#endif
+    }
+#endif
+
+    TEST_CASE("entity.create - Sound needs audio and adds a source without a listener") {
+        editor_test::headless_editor editor = {};
+        const auto args = core::json::object({{"kind", "sound"}});
+#if defined(CONJURE_WITH_AUDIO) && CONJURE_WITH_AUDIO
+        const auto made = editor.ok("entity.create", args);
+        const auto got = editor.ok("entity.get", core::json::object({{"entity", made.root()["guid"]}}));
+        CHECK(got.root()["components"].contains("conjure.audio.audio_source"));
+        CHECK_FALSE(got.root()["components"].contains("conjure.audio.audio_listener"));
+#else
+        CHECK(editor.fail("entity.create", args) == protocol_error_code::INVALID_ARGS);
+#endif
+    }
+
     TEST_CASE("entity.create - assigns a guid and undo destroys it") {
         editor_test::headless_editor editor = {};
         const core::json::document result = editor.ok("entity.create", core::json::object({{"name", "Wall"}}));

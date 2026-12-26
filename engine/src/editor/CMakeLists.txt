@@ -190,6 +190,8 @@ set(CONJURE_EDITOR_CORE_SOURCES
     core/commands/commands_view.cpp
     core/commands/script_files.cpp
     core/commands/script_files.h
+    core/commands/starting_objects.cpp
+    core/commands/starting_objects.h
     core/game_ui/game_ui_codegen.cpp
     core/game_ui/game_ui_codegen.h
     core/net/socket.h

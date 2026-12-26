@@ -1580,6 +1580,59 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         CHECK(editor.scene().roots().size() == roots);
     }
 
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("viewport_panel - Create lifts a Sprite from the release surface or snapped ground") {
+        editor_test::headless_editor editor = {};
+        auto &camera = editor.context().camera();
+        bool hit = false;
+        SUBCASE("over an object") {
+            const auto sprite = add_centred_sprite(editor);
+            (void) editor.ok("entity.set_transform", core::json::object({
+              {"entity", sprite}, {"position", core::json::array({0, 0, 2})},
+            }));
+            editor.pump(2);
+            hit = true;
+        }
+        SUBCASE("over snapped ground") {
+            place_level_camera(editor);
+            camera.set_look_at(math::vec3(0.0f, 4.0f, 10.0f), math::vec3(0.0f, 4.0f, 0.0f));
+        }
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        const auto draw = [&] { draw_pinned(editor, panel, scope); };
+        draw();
+        auto point = picture_of(panel).centre();
+        if (!hit) {
+            const auto step = camera.world_units_per_pixel(panel.rect_size().y);
+            point = glm::round(point + math::vec2(1.2f, 2.5f) / step);
+        }
+        const usize before = editor.scene().roots().size();
+        scope.set_mouse(point, false);
+        draw();
+        ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, true);
+        draw();
+        panel.gizmo().set_snap(!hit, 2.5f, 15.0f, 0.1f);
+        ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, false);
+        draw();
+        panel.gizmo().set_snap(false, 1.0f, 15.0f, 0.1f);
+        draw();
+        if (hit) {
+            click(editor, panel, scope, "create");
+        }
+        click(editor, panel, scope, "Sprite");
+        REQUIRE(editor.scene().roots().size() == before + 1);
+        const auto root = editor.scene().roots().back().entity;
+        CHECK(editor.context().selection().contains(root));
+        const auto pose = editor.scene().local_transform_of(root);
+        REQUIRE(pose.has_value());
+        const auto expected = hit ? math::vec3(0.0f, 0.5f, 2.0f) : math::vec3(2.5f, 0.5f, -5.0f);
+        CHECK(glm::length(pose->position - expected) < 0.02f);
+        (void) editor.ok("history.undo");
+        CHECK(editor.scene().roots().size() == before);
+    }
+#endif
+
     TEST_CASE("regression - #437 empty creation takes the drop grid in effect at right release") {
         editor_test::headless_editor editor = {};
         auto &camera = editor.context().camera();

@@ -1194,6 +1194,9 @@ namespace conjure::editor::ui {
         if (item("Create child", {}, hasScene && !primary.is_null()) && entity_menu::create(context, primary)) {
             reveal_created(context);
         }
+        if (hasScene && entity_menu::draw_kinds(context)) {
+            reveal_created(context);
+        }
         if (item("Duplicate", "Ctrl+D", selected) && entity_menu::duplicate(context)) {
             reveal_created(context);
         }

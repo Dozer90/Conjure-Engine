@@ -557,6 +557,9 @@ namespace conjure::editor::ui {
             if (kit::menu_item("create_empty", {.label = "Create empty"}) && entity_menu::create(context)) {
                 reveal_created(context);
             }
+            if (entity_menu::draw_kinds(context)) {
+                reveal_created(context);
+            }
             return;
         }
         const auto result = entity_menu::draw(context, mMenuGuid);

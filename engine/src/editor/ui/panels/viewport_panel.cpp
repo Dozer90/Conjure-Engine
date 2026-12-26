@@ -1887,10 +1887,9 @@ namespace conjure::editor::ui {
             const auto hit = pick_target(context, uv);
             if (hit.has_value()) {
                 mMenuTarget = *hit;
-                if (hit->is_null()) {
-                    const bool twoD = context.current_view_mode() == editor_context::view_mode::TWO_D;
-                    mMenuPosition = placement_position(context, uv, twoD, mGizmo);
-                } else if (!context.selection().contains(*hit)) {
+                const bool twoD = context.current_view_mode() == editor_context::view_mode::TWO_D;
+                mMenuPosition = placement_position(context, uv, twoD, mGizmo);
+                if (!hit->is_null() && !context.selection().contains(*hit)) {
                     context.selection().set(std::array{*hit});
                     context.selection().rebuild(context.scene());
                 }
@@ -1911,8 +1910,11 @@ namespace conjure::editor::ui {
             if (kit::menu_item("create_empty", {.label = "Create empty"})) {
                 mRequestReveal = entity_menu::create(context, {}, mMenuPosition);
             }
+            if (entity_menu::draw_kinds(context, {}, mMenuPosition)) {
+                mRequestReveal = true;
+            }
         } else {
-            const auto result = entity_menu::draw(context, mMenuTarget);
+            const auto result = entity_menu::draw(context, mMenuTarget, mMenuPosition);
             mRequestRename = result.rename;
             mRequestReveal = result.created;
         }
