@@ -722,7 +722,7 @@ namespace conjure::editor {
     }
 
     void script_build::compile() {
-        const auto isOwn = [this](const std::vector<std::filesystem::path> &files) {
+        const auto isOwn = [](const std::vector<std::filesystem::path> &files) {
             return std::ranges::any_of(files, is_own_library);
         };
         // Once for these files: while another editor compiles the project, this one asks again every second.
