@@ -2710,4 +2710,239 @@ TEST_SUITE("editor/persist_list") {
             check(right, left);
         }
     }
+
+    TEST_CASE("regression - #439 a deletion must fit with its shared identities under either limit") {
+        editor_test::headless_editor editor = {};
+        const auto first = editor.create_entity("First");
+        const auto other = editor.create_entity("Other");
+        auto &history = editor.context().undo();
+        history.clear();
+        const auto request = args({{"entity", first}});
+        (void) editor.ok("entity.destroy", request);
+        REQUIRE(history.size() == 1);
+        const auto step = undo_stack::size_of(*history.entries().back());
+        REQUIRE(step.disk == 0);
+        const auto required = history.byte_size();
+        REQUIRE(required > step.memory);
+        (void) editor.ok("history.undo");
+        history.clear();
+
+        bool memory = false;
+        SUBCASE("memory") {
+            memory = true;
+        }
+        SUBCASE("memory and disk") {}
+        const auto limit = [&](usize bytes) {
+            if (memory) {
+                history.set_byte_budget(bytes);
+            } else {
+                history.set_size_limit(bytes);
+            }
+        };
+        limit(step.memory);
+        for (u32 attempt = 0; attempt < 3; ++attempt) {
+            CAPTURE(attempt);
+            const auto rejected = editor.send("entity.destroy", request);
+            REQUIRE_FALSE(rejected.ok);
+            CHECK(rejected.errorCode == protocol_error_code::UNDO_TOO_LARGE);
+            const auto details = rejected.errorDetails.root();
+            CHECK(details["limit"].as_string() == (memory ? "memory" : "size"));
+            CHECK(details["limitBytes"].as_u64() == step.memory);
+            CHECK(details["neededBytes"].as_u64() == required);
+            CHECK_FALSE(entity_of(editor, first).is_null());
+            CHECK(history.size() == 0);
+            CHECK(history.byte_size() == 0);
+        }
+        const auto remove = args({{"cmd", "entity.destroy"}, {"args", request}});
+        const auto batch = editor.ok("editor.batch", args({
+          {"atomic", false}, {"commands", core::json::array({remove, remove})},
+        }));
+        REQUIRE(batch.root()["results"].size() == 2);
+        for (const auto reply : batch.root()["results"]) {
+            CHECK_FALSE(reply["ok"].as_bool());
+            CHECK(reply["error"]["code"].as_string() == "UNDO_TOO_LARGE");
+        }
+        CHECK_FALSE(entity_of(editor, first).is_null());
+        CHECK(history.size() == 0);
+        CHECK(history.byte_size() == 0);
+        limit(required);
+        (void) editor.ok("entity.destroy", request);
+        REQUIRE(history.can_undo());
+        CHECK(history.byte_size() == required);
+        // There is room for either delete by itself. Only the older step and its row can go.
+        (void) editor.ok("entity.destroy", args({{"entity", other}}));
+        REQUIRE(history.size() == 1);
+        REQUIRE(history.can_undo());
+        CHECK(history.byte_size() == required);
+        (void) editor.ok("history.undo");
+        CHECK(entity_of(editor, first).is_null());
+        CHECK_FALSE(entity_of(editor, other).is_null());
+    }
+
+    TEST_CASE("regression - #439 failed batches discard temporary links but keep earlier archived ones") {
+        editor_test::headless_editor editor = {};
+        register_follow(editor);
+        const auto holder = editor.create_entity("Holder");
+        const auto target = editor.create_entity("Target");
+        (void) editor.ok("component.add", args({{"entity", holder}, {"type", "test.follow"}}));
+        set_target(editor, holder, target);
+        auto &history = editor.context().undo();
+        history.clear();
+        bool archived = false;
+        usize limit = 0;
+        SUBCASE("empty history") {}
+        SUBCASE("earlier holder archive") {
+            (void) editor.ok("entity.destroy", args({{"entity", holder}}));
+            archived = true;
+            limit = history.byte_size();
+            SUBCASE("memory") {
+                history.set_byte_budget(limit);
+            }
+            SUBCASE("memory and disk") {
+                history.set_size_limit(limit);
+            }
+        }
+        const auto remove = args({{"cmd", "entity.destroy"}, {"args", args({{"entity", target}})}});
+        const auto batch = args({{"commands", core::json::array({remove, remove})}});
+        usize retained = 0;
+        for (u32 attempt = 0; attempt < 4; ++attempt) {
+            CAPTURE(attempt);
+            const auto previous = entity_of(editor, target);
+            const auto failed = editor.send("editor.batch", batch);
+            REQUIRE_FALSE(failed.ok);
+            REQUIRE(failed.errorDetails.root()["failedIndex"].as_i64() == 1);
+            REQUIRE_FALSE(entity_of(editor, target).is_null());
+            REQUIRE(previous != entity_of(editor, target));
+            REQUIRE(history.size() == (archived ? 1u : 0u));
+            if (archived && attempt == 0) {
+                retained = history.byte_size();
+                CHECK(retained > limit);
+            }
+            CHECK(history.byte_size() == retained);
+        }
+        if (archived) {
+            REQUIRE(history.can_undo());
+            (void) editor.ok("history.undo");
+            CHECK(history.size() == 1);
+            CHECK(history.can_redo());
+        }
+        CHECK(value_of(editor, holder, "test.follow.target").root().as_string() == target);
+    }
+
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    TEST_CASE("regression - #439 a failed edit keeps a former id held only in a Missing Script archive") {
+        editor_test::headless_editor editor = {};
+        const auto holder = editor.create_entity("Holder");
+        const auto target = editor.create_entity("Target");
+        const auto ref = args({{"pointer", "/Links/0"}, {"guid", target}});
+        (void) editor.ok("script.attach", args({
+          {"entity", holder}, {"className", "Game.Missing"},
+          {"fields", args({{"Links", core::json::array({0})}})},
+          {"entityRefs", core::json::array({ref})},
+        }));
+        auto &history = editor.context().undo();
+        history.clear();
+        (void) editor.ok("entity.destroy", args({{"entity", holder}}));
+        history.set_size_limit(history.byte_size());
+        const auto old = entity_of(editor, target);
+        const auto remove = args({{"cmd", "entity.destroy"}, {"args", args({{"entity", target}})}});
+        const auto failed = editor.send("editor.batch", args({{"commands", core::json::array({remove, remove})}}));
+        REQUIRE_FALSE(failed.ok);
+        REQUIRE(failed.errorDetails.root()["failedIndex"].as_i64() == 1);
+        REQUIRE(history.size() == 1);
+        SUBCASE("undo after rollback") {}
+        SUBCASE("no intervening edit in Play") {
+            (void) editor.ok("play.start");
+            (void) editor.ok("play.stop");
+            REQUIRE(history.size() == 1);
+        }
+        const auto now = entity_of(editor, target);
+        REQUIRE_FALSE(now.is_null());
+        REQUIRE(now != old);
+        (void) editor.ok("history.undo");
+        const auto value = value_of(editor, holder, "script");
+        CHECK(value.root()["scripts"][0]["fields"]["Links"][0].as_u64() == now.to_u64());
+    }
+#endif
+
+    TEST_CASE("regression - #439 grouping deletes at the limit must leave the last delete undoable") {
+        editor_test::headless_editor editor = {};
+        const auto first = editor.create_entity("First");
+        const auto other = editor.create_entity("Other");
+        auto &history = editor.context().undo();
+        history.clear();
+        bool grouped = false;
+        SUBCASE("coalescing") {}
+        SUBCASE("splitting a transaction") {
+            grouped = true;
+        }
+        const auto remove = [&](const std::string &guid, i64 sequence) {
+            protocol_request request = {};
+            request.id = make_id(sequence);
+            request.command = "entity.destroy";
+            request.args = args({{"entity", guid}});
+            request.coalesceKey = 87;
+            const auto result = editor.context().dispatcher().dispatch(request);
+            REQUIRE(result.has_value());
+            REQUIRE(result->ok);
+        };
+        const auto pair = [&](bool fits) {
+            if (grouped) {
+                CONJURE_REQUIRE_OK(history.begin_transaction("Pair", 0));
+            }
+            remove(first, 1);
+            remove(other, 2);
+            if (grouped) {
+                const auto ended = history.end_transaction(0);
+                REQUIRE(ended.has_value());
+                CHECK(ended.value() == (fits ? undo_push::RECORDED : undo_push::SPLIT));
+            }
+            REQUIRE(history.size() == 1);
+            REQUIRE(history.can_undo());
+        };
+        pair(true);
+        const auto required = history.byte_size();
+        REQUIRE(required > history.entries().back()->byteSize);
+        (void) editor.ok("history.undo");
+        history.clear();
+        history.set_size_limit(required - 1);
+        pair(false);
+        CHECK(history.byte_size() < required);
+        (void) editor.ok("history.undo");
+        CHECK(entity_of(editor, first).is_null());
+        CHECK_FALSE(entity_of(editor, other).is_null());
+    }
+
+    TEST_CASE("regression - #439 an indispensable rollback mapping lasts until the next edit or lower limit") {
+        editor_test::headless_editor editor = {};
+        register_follow(editor);
+        const auto holder = editor.create_entity("Holder");
+        const auto target = editor.create_entity("Target");
+        (void) editor.ok("component.add", args({{"entity", holder}, {"type", "test.follow"}}));
+        set_target(editor, holder, target);
+        auto &history = editor.context().undo();
+        history.clear();
+        (void) editor.ok("entity.destroy", args({{"entity", holder}}));
+        const auto limit = history.byte_size();
+        history.set_byte_budget(limit);
+        const auto remove = args({{"cmd", "entity.destroy"}, {"args", args({{"entity", target}})}});
+        const auto failed = editor.send("editor.batch", args({{"commands", core::json::array({remove, remove})}}));
+        REQUIRE_FALSE(failed.ok);
+        REQUIRE(failed.errorDetails.root()["failedIndex"].as_i64() == 1);
+        REQUIRE(history.size() == 1);
+        REQUIRE(history.byte_size() > limit);
+        SUBCASE("a lower limit") {
+            history.set_byte_budget(limit - 1);
+            CHECK(history.size() == 0);
+            CHECK(history.byte_size() == 0);
+        }
+        SUBCASE("a smaller step alone fits") {
+            move(editor, target, 1.0f, 2.0f, 3.0f);
+            REQUIRE(history.size() == 1);
+            CHECK(history.byte_size() <= limit);
+            (void) editor.ok("history.undo");
+            CHECK(position_of(editor, target).root()[0].as_f32() == doctest::Approx(0.0f));
+            CHECK(entity_of(editor, holder).is_null());
+        }
+    }
 }
