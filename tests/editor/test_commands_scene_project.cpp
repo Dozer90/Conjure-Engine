@@ -2746,6 +2746,59 @@ TEST_SUITE("editor/commands_scene_project") {
         }
     }
 
+    TEST_CASE("regression - #394 a replacement keeps unknown members of abbreviated audio groups") {
+        editor_test::headless_editor_options options = {};
+        options.extraProjectJson = R"("audio":{"groups":[{"name":"music","custom":17}]})";
+        editor_test::headless_editor editor(options);
+        const auto file = editor.project_directory() / "project.json";
+        const auto original = editor_test::read_text_file(file);
+        auto settings = core::json::document::parse(original);
+        CONJURE_REQUIRE_OK(settings);
+        const auto group = settings.value().root()["audio"]["groups"][0];
+        REQUIRE_FALSE(group.contains("parent"));
+        REQUIRE_FALSE(group.contains("gain"));
+        REQUIRE(group["custom"].as_u64() == 17);
+        const auto opened = editor.context().project()->to_json();
+        const auto &history = editor.context().undo();
+        const auto entries = history.size();
+        const auto cursor = history.cursor();
+        auto requested = settings.value();
+        requested.set("name", "Edited");
+        SUBCASE("a different project name keeps the group through undo and redo") {
+            (void) editor.ok("project.set_settings", core::json::object({
+              {"settings", requested}, {"replace", true}
+            }));
+            const auto saved = editor_test::read_text_file(file);
+            const auto parsed = core::json::document::parse(saved);
+            CONJURE_REQUIRE_OK(parsed);
+            CHECK(parsed.value().root()["audio"]["groups"][0] == group);
+            CHECK(parsed.value().root()["name"].as_string() == "Edited");
+            CHECK(editor.context().project()->to_json().root()["name"].as_string() == "Edited");
+            (void) editor.ok("history.undo");
+            CHECK(editor_test::read_text_file(file) == original);
+            CHECK(editor.context().project()->to_json() == opened);
+            (void) editor.ok("history.redo");
+            CHECK(editor_test::read_text_file(file) == saved);
+            return;
+        }
+        SUBCASE("the member is missing") {
+            REQUIRE(requested.set_pointer("/audio/groups/0", core::json::object({{"name", "music"}})));
+        }
+        SUBCASE("the member is changed") {
+            REQUIRE(requested.set_pointer("/audio/groups/0/custom", 18));
+        }
+        const auto refused = editor.send("project.set_settings", core::json::object({
+          {"settings", requested}, {"replace", true}
+        }));
+        REQUIRE_FALSE(refused.ok);
+        CHECK(refused.errorCode == protocol_error_code::STALE_STATE);
+        CHECK(refused.errorMessage.find("groups") != std::string::npos);
+        CHECK(editor_test::read_text_file(file) == original);
+        CHECK(editor.context().project()->to_json() == opened);
+        CHECK(history.size() == entries);
+        CHECK(history.cursor() == cursor);
+    }
+
     TEST_CASE("regression - #394 a temporary missing or broken project keeps the history step in either direction") {
         bool missing = false;
         SUBCASE("absent") {
