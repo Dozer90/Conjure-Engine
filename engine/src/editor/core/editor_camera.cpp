@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace conjure::editor {
 
@@ -59,14 +60,36 @@ namespace conjure::editor {
     editor_camera::editor_camera() = default;
     editor_camera::~editor_camera() = default;
 
+    void editor_camera::reset_flight() noexcept {
+        mFlightAim = math::vec3(0.0f);
+        mFlightRemainder = math::vec3(0.0f);
+    }
+
+    void editor_camera::update_flight_target() noexcept {
+        mTarget = mPosition + mFlightAim;
+        if (mTarget == mPosition) {
+            // Keep a distinct orbit pivot even where a single float step exceeds the focus distance.
+            glm::length_t axis = 0;
+            for (glm::length_t i = 1; i < 3; ++i) {
+                if (std::abs(mFlightAim[i]) > std::abs(mFlightAim[axis])) {
+                    axis = i;
+                }
+            }
+            const f32 limit = std::copysign(std::numeric_limits<f32>::max(), mFlightAim[axis]);
+            mTarget[axis] = std::nextafter(mPosition[axis], limit);
+        }
+    }
+
     void editor_camera::set_look_at(const math::vec3 &position, const math::vec3 &target) {
         const math::vec3 offset = target - position;
         if (glm::dot(offset, offset) < MIN_DISTANCE * MIN_DISTANCE) {
             const math::vec3 direction = forward();
+            reset_flight();
             mPosition = position;
             mTarget = position + direction * std::max(glm::length(mTarget - mPosition), 1.0f);
             return;
         }
+        reset_flight();
         mPosition = position;
         mTarget = target;
         // Keep the up vector from collapsing when looking straight up or down.
@@ -94,21 +117,64 @@ namespace conjure::editor {
         if (mOrthographic) {
             mOrthographicHeight = held_height(radius * 2.2f);
         }
+        reset_flight();
         mTarget = center;
         mPosition = position;
     }
 
+    namespace {
+        [[nodiscard]] math::vec3 orbit_offset(const math::vec3 &offset, f32 yawRadians, f32 pitchRadians) {
+            const f32 distance = std::max(glm::length(offset), MIN_DISTANCE);
+            const math::vec3 direction = offset / distance;
+            f32 pitch = std::asin(std::clamp(direction.y, -1.0f, 1.0f));
+            const f32 yaw = std::atan2(direction.x, direction.z) + yawRadians;
+            pitch = std::clamp(pitch + pitchRadians, -MAX_PITCH, MAX_PITCH);
+            const f32 flat = std::cos(pitch);
+            return math::vec3(flat * std::sin(yaw), std::sin(pitch), flat * std::cos(yaw)) * distance;
+        }
+    }
+
     void editor_camera::orbit(f32 yawRadians, f32 pitchRadians) {
-        const math::vec3 offset = mPosition - mTarget;
-        const f32 distance = std::max(glm::length(offset), MIN_DISTANCE);
-        const math::vec3 direction = offset / distance;
-        f32 pitch = std::asin(std::clamp(direction.y, -1.0f, 1.0f));
-        f32 yaw = std::atan2(direction.x, direction.z);
-        yaw += yawRadians;
-        pitch = std::clamp(pitch + pitchRadians, -MAX_PITCH, MAX_PITCH);
-        const math::vec3 rotated(std::cos(pitch) * std::sin(yaw), std::sin(pitch), std::cos(pitch) * std::cos(yaw));
-        mPosition = mTarget + rotated * distance;
+        reset_flight();
+        mPosition = mTarget + orbit_offset(mPosition - mTarget, yawRadians, pitchRadians);
         mUp = math::vec3(0.0f, 1.0f, 0.0f);
+    }
+
+    void editor_camera::fly(const flight &motion) {
+        const math::vec3 up(0.0f, 1.0f, 0.0f);
+        if (motion.look != math::vec2(0.0f) && std::isfinite(motion.look.x) && std::isfinite(motion.look.y)) {
+            const auto offset = mFlightAim == math::vec3(0.0f) ? mPosition - mTarget : -mFlightAim;
+            mFlightAim = -orbit_offset(offset, -motion.look.x, -motion.look.y);
+            mUp = up;
+            update_flight_target();
+        }
+        if (!(motion.seconds > 0.0f) || !std::isfinite(motion.seconds) || !std::isfinite(motion.speed)) {
+            return;
+        }
+        const math::vec3 ahead = forward();
+        const math::vec3 right = math::safe_normalize(glm::cross(ahead, up), math::vec3(1.0f, 0.0f, 0.0f));
+        const math::vec3 travel = right * motion.axes.x + up * motion.axes.y + ahead * motion.axes.z;
+        const f32 length = glm::length(travel);
+        if (!(length > 0.0f) || !std::isfinite(length)) {
+            return;
+        }
+        const f32 speed = std::clamp(motion.speed, MIN_SPEED, MAX_SPEED) * (motion.boost ? 3.0f : 1.0f);
+        if (mFlightAim == math::vec3(0.0f)) {
+            mFlightAim = mTarget - mPosition;
+        }
+        const math::vec3 step = (travel / length) * (speed * std::min(motion.seconds, 0.1f));
+        const math::vec3 requested = step + mFlightRemainder;
+        const math::vec3 position = mPosition + requested;
+        mFlightRemainder = requested - (position - mPosition);
+        mPosition = position;
+        update_flight_target();
+    }
+
+    f32 editor_camera::wheel_speed(f32 speed, f32 notches) noexcept {
+        const f32 base = std::isfinite(speed) ? std::clamp(speed, MIN_SPEED, MAX_SPEED) : DEFAULT_SPEED;
+        // 100 notches already covers the full range. Bound the exponent even on a faulty device.
+        const f32 steps = std::isfinite(notches) ? std::clamp(notches, -100.0f, 100.0f) : 0.0f;
+        return std::clamp(base * std::pow(1.2f, steps), MIN_SPEED, MAX_SPEED);
     }
 
     void editor_camera::pan(const math::vec2 &viewOffset) {
@@ -116,8 +182,14 @@ namespace conjure::editor {
         const math::vec3 right = math::vec3(worldFromView[0]);
         const math::vec3 up = math::vec3(worldFromView[1]);
         const math::vec3 delta = right * viewOffset.x + up * viewOffset.y;
+        const bool flying = mFlightAim != math::vec3(0.0f);
+        mFlightRemainder = math::vec3(0.0f);
         mPosition += delta;
-        mTarget += delta;
+        if (flying) {
+            update_flight_target();
+        } else {
+            mTarget += delta;
+        }
     }
 
     void editor_camera::zoom(f32 factor) {
@@ -128,7 +200,8 @@ namespace conjure::editor {
             mOrthographicHeight = held_height(mOrthographicHeight * factor);
             return;
         }
-        const math::vec3 offset = mPosition - mTarget;
+        const math::vec3 offset = mFlightAim == math::vec3(0.0f) ? mPosition - mTarget : -mFlightAim;
+        reset_flight();
         const f32 distance = std::max(glm::length(offset) * factor, MIN_DISTANCE);
         mPosition = mTarget + math::safe_normalize(offset, math::vec3(0.0f, 0.0f, 1.0f)) * distance;
     }
@@ -157,11 +230,26 @@ namespace conjure::editor {
     }
 
     math::vec3 editor_camera::forward() const noexcept {
-        return math::safe_normalize(mTarget - mPosition, math::vec3(0.0f, 0.0f, -1.0f));
+        const math::vec3 aim = mFlightAim == math::vec3(0.0f) ? mTarget - mPosition : mFlightAim;
+        return math::safe_normalize(aim, math::vec3(0.0f, 0.0f, -1.0f));
     }
 
     math::mat4 editor_camera::view_matrix() const noexcept {
-        return glm::lookAtRH(mPosition, mTarget, mUp);
+        // A tiny horizontal component can disappear in the rounded world target near a pole.
+        // Use the relative heading during flight. Zooming back onto the rounded pivot can also
+        // leave the heading parallel to the old up axis, or both endpoints on the same float.
+        const math::vec3 heading = forward();
+        const math::vec3 side = glm::cross(heading, mUp);
+        math::vec3 up = mUp;
+        if (glm::dot(side, side) < 1.0e-12f) {
+            up = std::abs(heading.y) > 0.99f ? math::vec3(0.0f, 0.0f, 1.0f) : math::vec3(0.0f, 1.0f, 0.0f);
+        }
+        if (mFlightAim != math::vec3(0.0f) || mTarget == mPosition) {
+            math::mat4 view = glm::lookAtRH(math::vec3(0.0f), heading, up);
+            view[3] = view * math::vec4(-mPosition, 1.0f);
+            return view;
+        }
+        return glm::lookAtRH(mPosition, mTarget, up);
     }
 
     math::mat4 editor_camera::world_from_view() const noexcept {
